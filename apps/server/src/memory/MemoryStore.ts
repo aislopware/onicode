@@ -322,6 +322,8 @@ export type MemoryStoreMutationEvent =
 export interface MemoryStoreRekeyEvent {
   readonly from: MemoryScopeId;
   readonly to: MemoryScopeId;
+  readonly label?: string;
+  readonly movedTaskId?: ScheduledTaskId;
 }
 
 export interface SyncConsolidationGateOptions {
@@ -1120,7 +1122,15 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     const outcome = yield* lockFor(first).withPermits(1)(
       lockFor(second).withPermits(1)(
         Effect.gen(function* () {
-          if (isRekeyed(from, to.scope)) return { moved: false as const, displaced: undefined };
+          if (isRekeyed(from, to.scope)) {
+            return {
+              moved: false as const,
+              displaced: undefined,
+              movedTaskId: undefined,
+            };
+          }
+          const fromKey = repoKeyOf(from);
+          const toKey = repoKeyOf(to.scope);
           let moved = false;
           if (yield* fs.exists(source).pipe(Effect.orElseSucceed(() => false))) {
             moved = true;
@@ -1139,12 +1149,34 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
               persistedLabels.delete(scope);
             }
             yield* persistScopeFile(to.scope, to.label);
+          } else if (
+            toKey !== undefined &&
+            (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            // Repair scope.json if a prior rekey renamed the directory and crashed before writing it.
+            const currentScope = Option.flatMap(
+              yield* readText(path.join(target, SCOPE_FILE)),
+              decodeScopeFile,
+            );
+            if (
+              Option.isNone(currentScope) ||
+              currentScope.value.key !== toKey ||
+              currentScope.value.label !== to.label
+            ) {
+              if (Option.isNone(currentScope) || currentScope.value.key !== toKey) {
+                moved = true;
+                cache.delete(to.scope);
+                deletedCache.delete(to.scope);
+              }
+              desiredLabels.delete(to.scope);
+              persistedLabels.delete(to.scope);
+              yield* persistScopeFile(to.scope, to.label);
+            }
           }
           // The repository's consolidation task follows its notes, or could no longer write them;
           // when the target has its own, the moved one has nothing left to tidy.
-          const fromKey = repoKeyOf(from);
-          const toKey = repoKeyOf(to.scope);
           let displaced: ScheduledTaskId | undefined;
+          let movedTaskId: ScheduledTaskId | undefined;
           const currentConfig = yield* readConfig;
           if (
             fromKey !== undefined &&
@@ -1159,6 +1191,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
               if (task !== undefined) {
                 const kept = rest[toKey];
                 displaced = kept === undefined || kept === task ? undefined : task;
+                movedTaskId = kept === undefined || kept === task ? task : undefined;
                 next = { ...next, consolidation: { ...rest, [toKey]: kept ?? task } };
               }
               const { [fromKey]: movedTidy, ...restTidy } = next.tidy ?? {};
@@ -1230,13 +1263,18 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
             .remove(consolidationGateFile(from), { force: true })
             .pipe(Effect.orElseSucceed(() => undefined));
           markRekeyed(from, to.scope);
-          return { moved, displaced };
+          return { moved, displaced, movedTaskId };
         }),
       ),
     );
     if (outcome.moved) {
-      yield* notifyRekey({ from, to: to.scope });
       yield* syncConsolidationGate(to.scope, { label: to.label });
+      yield* notifyRekey({
+        from,
+        to: to.scope,
+        label: to.label,
+        ...(outcome.movedTaskId === undefined ? {} : { movedTaskId: outcome.movedTaskId }),
+      });
     }
     return outcome.displaced;
   });

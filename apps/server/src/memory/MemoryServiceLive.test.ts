@@ -5,6 +5,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  type ScheduledTask,
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
   ThreadId,
@@ -467,6 +468,299 @@ describe("MemoryServiceLive", () => {
             remoteSuppressed.scopes.find((entry) => entry.scope === repo)?.tidySuggestion,
           );
           assert.strictEqual(statusCalls, 0);
+        }),
+      ),
+  );
+
+  it.effect(
+    "updates nightly consolidation gateScript and syncs the new gate after scope rekey (P1-3, M7DVM2O)",
+    () =>
+      withMemoryLive((fixture) =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          const store = yield* MemoryStore;
+          const fs = yield* FileSystem.FileSystem;
+          const taskId = ScheduledTaskId.make("task-rekey-1");
+          const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
+          const upserts: Array<ScheduledTaskUpsertInput> = [];
+          const storedTasks = new Map<ScheduledTaskId, ScheduledTask>();
+
+          const upsertTask = (input: ScheduledTaskUpsertInput): ScheduledTask => {
+            upserts.push(input);
+            const id = input.id ?? taskId;
+            const prev = storedTasks.get(id);
+            const schedule =
+              input.schedule.type === "webhook"
+                ? { type: "webhook" as const, signature: null }
+                : input.schedule;
+            const nextGate =
+              input.gateScript === undefined
+                ? prev?.gateScript
+                : input.gateScript === null
+                  ? undefined
+                  : input.gateScript;
+            const next: ScheduledTask = {
+              id,
+              title: input.title,
+              prompt: input.prompt,
+              enabled: input.enabled,
+              schedule,
+              projectId: input.projectId,
+              threadId: input.threadId ?? prev?.threadId ?? null,
+              ...(input.threadMode === undefined ? {} : { threadMode: input.threadMode }),
+              workspaceStrategy: input.workspaceStrategy,
+              modelSelection: input.modelSelection,
+              runtimeMode: input.runtimeMode,
+              interactionMode: input.interactionMode,
+              createdBy: input.createdBy ?? prev?.createdBy ?? "user",
+              creationSource: prev?.creationSource ?? input.creationSource ?? "web",
+              createdAt: prev?.createdAt ?? "2026-12-10T12:00:00.000Z",
+              updatedAt: "2026-12-10T12:00:00.000Z",
+              nextRunAt: "2026-12-11T04:00:00.000Z",
+              lastRunAt: prev?.lastRunAt ?? null,
+              lastRunStatus: prev?.lastRunStatus ?? "never",
+              lastRunError: prev?.lastRunError ?? null,
+              runCount: prev?.runCount ?? 0,
+              ...(nextGate === undefined ? {} : { gateScript: nextGate }),
+            };
+            storedTasks.set(id, next);
+            return next;
+          };
+
+          const tasksLayer = Layer.succeed(ScheduledTaskService, {
+            upsert: (input: ScheduledTaskUpsertInput) =>
+              Effect.sync(() => ({ task: upsertTask(input) })),
+            delete: (input: { readonly id: ScheduledTaskId }) =>
+              Effect.sync(() => {
+                storedTasks.delete(input.id);
+                return { deleted: true, id: input.id };
+              }),
+            list: () => Effect.sync(() => ({ tasks: [...storedTasks.values()] })),
+            find: (id: ScheduledTaskId) => Effect.sync(() => storedTasks.get(id) ?? null),
+            checkMemoryConsolidationDuplicates: () => Effect.succeed([]),
+          } as unknown as ScheduledTaskService["Service"]);
+          const settingsLayer = ServerSettingsService.layerTest({
+            defaultModelSelection: model,
+          });
+          const envLayer = Layer.merge(tasksLayer, settingsLayer);
+
+          yield* TestClock.setTime(Date.UTC(2026, 11, 10, 12, 0, 0));
+          fixture.scope = localRepo;
+          fixture.reason = "unbound";
+          for (let i = 0; i < 18; i += 1) {
+            yield* memory.write({
+              scope: localRepo,
+              type: "project",
+              name: `local-fact-${i}`,
+              title: `Local Fact ${i}`,
+              description: `Local fact ${i}`,
+              body: `Body ${i}`,
+            });
+          }
+
+          yield* memory
+            .setConsolidation({ projectId, enabled: true })
+            .pipe(Effect.provide(envLayer));
+          const localGateFile = store.consolidationGateFile(localRepo);
+          const repoGateFile = store.consolidationGateFile(repo);
+          assert.isTrue(yield* fs.exists(localGateFile));
+          assert.isFalse(yield* fs.exists(repoGateFile));
+          assert.include(storedTasks.get(taskId)?.gateScript ?? "", localGateFile);
+
+          // Rekey from local scope to remote repo scope via memory.list with ScheduledTaskService.
+          fixture.scope = repo;
+          fixture.reason = "bound";
+          yield* memory.list.pipe(Effect.provide(envLayer));
+
+          assert.isFalse(yield* fs.exists(localGateFile));
+          assert.isTrue(yield* fs.exists(repoGateFile));
+          assert.deepStrictEqual((yield* store.config).consolidation, {
+            "github.com/acme/live-app": taskId,
+          });
+          const rekeyedTask = storedTasks.get(taskId);
+          assert.isDefined(rekeyedTask?.gateScript);
+          assert.include(rekeyedTask?.gateScript ?? "", repoGateFile);
+          assert.notInclude(rekeyedTask?.gateScript ?? "", localGateFile);
+          assert.strictEqual(upserts.at(-1)?.requireExisting, true);
+
+          // Verify the new scope's gate clears on consolidation writes and re-opens on new notes.
+          yield* TestClock.adjust("1 minute");
+          yield* memory.agentUpdate(agent({ scheduledTaskId: taskId }), {
+            name: "local-fact-0",
+            body: "Consolidated on remote scope.",
+          });
+          assert.isFalse(yield* fs.exists(repoGateFile));
+
+          yield* TestClock.adjust("1 minute");
+          yield* memory.write({
+            scope: repo,
+            type: "project",
+            name: "post-rekey-fact",
+            title: "Post Rekey Fact",
+            description: "Added after rekey",
+            body: "Fresh content.",
+          });
+          assert.isTrue(yield* fs.exists(repoGateFile));
+
+          // Also verify deferred flush when rekey ran outside a context carrying ScheduledTaskService.
+          const deferredLocal = repoScope("local:/work/deferred-app");
+          const deferredRemote = repoScope("github.com/acme/deferred-app");
+          const deferredTaskId = ScheduledTaskId.make("task-rekey-deferred");
+          upsertTask({
+            id: deferredTaskId,
+            title: "Consolidate memory",
+            prompt: "Tidy notes",
+            enabled: true,
+            schedule: { type: "fixed_time", timeOfDay: "04:00" },
+            projectId,
+            workspaceStrategy: { type: "root" },
+            modelSelection: model,
+            runtimeMode: "auto",
+            interactionMode: "default",
+            gateScript: `test -f '${store.consolidationGateFile(deferredLocal)}'`,
+          });
+          yield* store.updateConfig((cfg) => ({
+            ...cfg,
+            consolidation: {
+              ...cfg.consolidation,
+              "local:/work/deferred-app": deferredTaskId,
+            },
+          }));
+          yield* store.rekey(deferredLocal, { scope: deferredRemote, label: "acme/deferred-app" });
+          // Before ScheduledTaskService is available, gateScript still points to deferredLocal.
+          assert.include(
+            storedTasks.get(deferredTaskId)?.gateScript ?? "",
+            store.consolidationGateFile(deferredLocal),
+          );
+          yield* memory.list.pipe(Effect.provide(envLayer));
+          assert.include(
+            storedTasks.get(deferredTaskId)?.gateScript ?? "",
+            store.consolidationGateFile(deferredRemote),
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "does not let a failed consolidation run's lastRunAt suppress the nightly gate (M7DVM2H)",
+    () =>
+      withMemoryLive(() =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          const store = yield* MemoryStore;
+          const fs = yield* FileSystem.FileSystem;
+          const taskId = ScheduledTaskId.make("task-failed-run");
+          const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
+
+          let taskState: ScheduledTask = {
+            id: taskId,
+            title: "Consolidate memory",
+            prompt: "Tidy notes",
+            enabled: true,
+            schedule: { type: "fixed_time", timeOfDay: "04:00" },
+            projectId,
+            threadId: null,
+            threadMode: "new_thread",
+            workspaceStrategy: { type: "root" },
+            modelSelection: model,
+            runtimeMode: "auto",
+            interactionMode: "default",
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: "2026-12-10T12:00:00.000Z",
+            updatedAt: "2026-12-10T12:00:00.000Z",
+            nextRunAt: "2026-12-11T04:00:00.000Z",
+            lastRunAt: null,
+            lastRunStatus: "never",
+            lastRunError: null,
+            runCount: 0,
+          };
+
+          const tasksLayer = Layer.succeed(ScheduledTaskService, {
+            upsert: (input: ScheduledTaskUpsertInput) =>
+              Effect.sync(() => {
+                taskState = {
+                  ...taskState,
+                  ...(input.gateScript == null ? {} : { gateScript: input.gateScript }),
+                };
+                return { task: taskState };
+              }),
+            delete: () => Effect.succeed({ deleted: true, id: taskId }),
+            list: () => Effect.sync(() => ({ tasks: [taskState] })),
+            runNow: () => Effect.sync(() => ({ task: taskState, threadId: null })),
+            checkMemoryConsolidationDuplicates: () => Effect.succeed([]),
+          } as unknown as ScheduledTaskService["Service"]);
+          const settingsLayer = ServerSettingsService.layerTest({
+            defaultModelSelection: model,
+          });
+          const envLayer = Layer.merge(tasksLayer, settingsLayer);
+
+          yield* TestClock.setTime(Date.UTC(2026, 11, 10, 12, 0, 0));
+          for (let i = 0; i < 18; i += 1) {
+            yield* memory.write({
+              scope: repo,
+              type: "project",
+              name: `fact-${i}`,
+              title: `Fact ${i}`,
+              description: `Repo fact ${i}`,
+              body: `Body ${i}`,
+            });
+          }
+
+          yield* memory
+            .setConsolidation({ projectId, enabled: true })
+            .pipe(Effect.provide(envLayer));
+          const gateFile = store.consolidationGateFile(repo);
+          assert.isTrue(yield* fs.exists(gateFile));
+
+          // Simulate a failed scheduled attempt whose lastRunAt is newer than every note.
+          yield* TestClock.adjust("5 minutes");
+          const failedAt = "2026-12-10T12:05:00.000Z";
+          taskState = {
+            ...taskState,
+            lastRunAt: failedAt,
+            lastRunStatus: "failed",
+            lastRunError: "Provider dispatch failed",
+            runCount: 1,
+          };
+
+          yield* memory.indexFor(projectId).pipe(Effect.provide(envLayer));
+          assert.isTrue(yield* fs.exists(gateFile));
+          assert.isUndefined((yield* store.config).tidy?.["github.com/acme/live-app"]?.lastRunAt);
+
+          // Even if the gate script already deleted .ready before dispatch failed, list restores it.
+          yield* fs.remove(gateFile, { force: true });
+          assert.isFalse(yield* fs.exists(gateFile));
+          yield* memory.list.pipe(Effect.provide(envLayer));
+          assert.isTrue(yield* fs.exists(gateFile));
+          assert.isUndefined((yield* store.config).tidy?.["github.com/acme/live-app"]?.lastRunAt);
+
+          // An in-progress attempt also must not prematurely suppress the gate via task overview.
+          taskState = { ...taskState, lastRunStatus: "running", lastRunError: null };
+          yield* memory.indexFor(projectId).pipe(Effect.provide(envLayer));
+          assert.isTrue(yield* fs.exists(gateFile));
+          assert.isUndefined((yield* store.config).tidy?.["github.com/acme/live-app"]?.lastRunAt);
+
+          // A failed manual tidy dispatch (runNow returning threadId: null) must not clear the gate.
+          const failedTidy = yield* memory.tidy({ projectId }).pipe(Effect.provide(envLayer));
+          assert.isNull(failedTidy.threadId);
+          assert.isTrue(yield* fs.exists(gateFile));
+          assert.isUndefined((yield* store.config).tidy?.["github.com/acme/live-app"]?.lastRunAt);
+
+          // Once the scheduled consolidation actually succeeds, lastRunAt records and clears the gate.
+          const succeededAt = "2026-12-10T12:06:00.000Z";
+          taskState = {
+            ...taskState,
+            lastRunAt: succeededAt,
+            lastRunStatus: "succeeded",
+            lastRunError: null,
+          };
+          yield* memory.list.pipe(Effect.provide(envLayer));
+          assert.strictEqual(
+            (yield* store.config).tidy?.["github.com/acme/live-app"]?.lastRunAt,
+            succeededAt,
+          );
+          assert.isFalse(yield* fs.exists(gateFile));
         }),
       ),
   );

@@ -81,26 +81,44 @@ function nativePluginNameOf(
   return undefined;
 }
 
-function pluginNameForSkillPath(
+function isSkillPathInsidePluginViews(
+  skillPath: string,
+  viewsRoot: string,
+  pluginId: string,
+): boolean {
+  const normalizedRoot = normalizeSkillPath(viewsRoot).replace(/\/+$/, "");
+  if (normalizedRoot.length === 0) return false;
+  const normalizedFile = normalizeSkillPath(skillPath);
+  if (!normalizedFile.startsWith(`${normalizedRoot}/`)) return false;
+  const segments = normalizedFile
+    .slice(normalizedRoot.length + 1)
+    .split("/")
+    .filter((segment) => segment.length > 0);
+  // PluginViews writes `<viewsRoot>/<driver>/<plugin.id>/<key>/...`; keep `<viewsRoot>/<plugin.id>/...` too.
+  return segments[0] === pluginId || (segments.length >= 2 && segments[1] === pluginId);
+}
+
+function pluginSkillForPath(
   skillPath: string,
   plugins: ReadonlyArray<PluginSkillDescriptor> | undefined,
   skillName: string,
-): string | undefined {
+): { readonly pluginName: string; readonly declaredName: string } | undefined {
   if (plugins === undefined || plugins.length === 0) return undefined;
   const lowered = skillName.toLowerCase();
   for (const plugin of plugins) {
-    if (!plugin.skills.some((entry) => entry.name.toLowerCase() === lowered)) continue;
+    const matched = plugin.skills.find(
+      (entry) =>
+        entry.name.toLowerCase() === lowered || skillSlugFor(entry.name).toLowerCase() === lowered,
+    );
+    if (matched === undefined) continue;
     if (plugin.root !== undefined && isSkillPathInside(skillPath, plugin.root)) {
-      return plugin.name;
+      return { pluginName: plugin.name, declaredName: matched.name };
     }
     if (
       plugin.viewsRoot !== undefined &&
-      isSkillPathInside(
-        skillPath,
-        `${normalizeSkillPath(plugin.viewsRoot).replace(/\/+$/, "")}/${plugin.id}`,
-      )
+      isSkillPathInsidePluginViews(skillPath, plugin.viewsRoot, plugin.id)
     ) {
-      return plugin.name;
+      return { pluginName: plugin.name, declaredName: matched.name };
     }
   }
   return undefined;
@@ -164,6 +182,10 @@ export function pluginNamesBySkill(
   for (const plugin of plugins ?? []) {
     for (const skill of plugin.skills) {
       record(skill.name, plugin.name);
+      const slug = skillSlugFor(skill.name);
+      if (slug !== skill.name.toLowerCase()) {
+        record(slug, plugin.name);
+      }
     }
   }
   for (const provider of providers ?? []) {
@@ -450,6 +472,23 @@ export function resolveSkillCatalog(input: ResolveSkillCatalogInput): ResolvedSk
     }
   };
 
+  const addPluginQualifiedNames = (
+    row: CatalogRowState,
+    match: { readonly pluginName: string; readonly declaredName: string } | undefined,
+  ) => {
+    if (match === undefined) return;
+    const addUnique = (candidate: string) => {
+      const lower = candidate.toLowerCase();
+      for (const existing of row.qualifiedNames) {
+        if (existing.toLowerCase() === lower) return;
+      }
+      row.qualifiedNames.add(candidate);
+    };
+    addUnique(`${match.pluginName}:${row.base.name}`);
+    addUnique(`${match.pluginName}:${match.declaredName}`);
+    addUnique(`${match.pluginName}:${skillSlugFor(match.declaredName)}`);
+  };
+
   for (const provider of providers) {
     if (!provider.enabled) continue;
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
@@ -461,10 +500,7 @@ export function resolveSkillCatalog(input: ResolveSkillCatalogInput): ResolvedSk
           addView(own, { instanceId: provider.instanceId });
         } else {
           const row = linkedRow(provider, skill, true);
-          const owningPlugin = pluginNameForSkillPath(skill.path, input.plugins, skill.name);
-          if (owningPlugin !== undefined) {
-            row.qualifiedNames.add(`${owningPlugin}:${row.base.name}`);
-          }
+          addPluginQualifiedNames(row, pluginSkillForPath(skill.path, input.plugins, skill.name));
           addView(row, { instanceId: provider.instanceId, delivered: true });
         }
         continue;
@@ -476,10 +512,7 @@ export function resolveSkillCatalog(input: ResolveSkillCatalogInput): ResolvedSk
       if (skill.displayName?.includes(":")) {
         row.qualifiedNames.add(skill.displayName);
       } else {
-        const owningPlugin = pluginNameForSkillPath(skill.path, input.plugins, skill.name);
-        if (owningPlugin !== undefined) {
-          row.qualifiedNames.add(`${owningPlugin}:${row.base.name}`);
-        }
+        addPluginQualifiedNames(row, pluginSkillForPath(skill.path, input.plugins, skill.name));
       }
       if (row.readableNativePath === undefined && SKILL_MD_PATH.test(skill.path)) {
         row.readableNativePath = skill.path;

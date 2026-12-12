@@ -32,11 +32,12 @@ import * as MemoryStore from "../memory/MemoryStore.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as AgentInstructions from "../persistence/AgentInstructions.ts";
+import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as RepoBindings from "../persistence/RepoBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import { backfillCursorKey } from "./ProfileBackfill.ts";
+import { backfillCursorKey, upgradeGrandfatherCursorKey } from "./ProfileBackfill.ts";
 import {
   generateMemberKeys,
   type MemberKeyPair,
@@ -59,6 +60,8 @@ import {
   ProfileSyncService,
   type ProfileSyncServiceOptions,
 } from "./ProfileSyncService.ts";
+import { createMemoryByteStreamPair, syncSession } from "./ProfileTransport.ts";
+import type { CollectRepoBindingEvidenceInput } from "./RepoBindingPolicy.ts";
 
 const UTF8_ENCODER = new TextEncoder();
 
@@ -2125,7 +2128,30 @@ describe("ProfileSyncService", () => {
         expect(yield* ledgerB.getEntry("repo-settings", repoKey)).toBeNull();
 
         // First reconcile pulls Node A's omitted entries & tombstones FIRST, then runs deferred backfill.
-        yield* syncLedgerEntries(nodeA.ledger, ledgerB);
+        const transportA = yield* nodeA.sync.getTransportContext();
+        const transportB = yield* syncB.getTransportContext();
+        expect(transportA).not.toBeNull();
+        expect(transportB).not.toBeNull();
+        const [streamA, streamB] = createMemoryByteStreamPair();
+        yield* Effect.all(
+          [
+            syncSession(
+              streamA,
+              "initiator",
+              transportA!.ledger,
+              transportA!.keys,
+              transportA!.sessionOptions,
+            ),
+            syncSession(
+              streamB,
+              "responder",
+              transportB!.ledger,
+              transportB!.keys,
+              transportB!.sessionOptions,
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
         yield* syncB.reconcileNow({ force: true });
 
         // Peer's omitted note won (not clobbered), local copy saved in revision history!
@@ -2376,6 +2402,580 @@ describe("ProfileSyncService", () => {
         yield* applyProjectMutationBindingHook({ type: "deleted", projectId: pHook }, hookDeps);
         expect(Option.isNone(yield* repoBindings.get(pHook))).toBe(true);
         expect((yield* sync.attentionItems()).some((item) => item.key === pHook)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Opus R2 P1-1 + CR M7DVMK3: projectSettingsOverrideKeys edits and tombstones survive repeated reconciles without applied-hash wipes",
+    () =>
+      Effect.gen(function* () {
+        const persistCtx = yield* Layer.build(
+          RepoBindings.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+        );
+        const repoBindings = Context.get(persistCtx, RepoBindings.RepoBindingRepository);
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const policy = yield* ManagedPolicy.fromDocument("/test/managed-policy.json", undefined);
+
+        const repoKey = "github.com/acme/override-persist";
+        const p1 = ProjectId.make("proj-override-persist");
+        let settings: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          projectSettingsOverrides: {
+            [p1]: { defaultAutoPull: true },
+          },
+        };
+        let applyRepoSettingsCalls = 0;
+
+        const sync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-override-persist"),
+          label: "Override Box",
+          platform: { os: "darwin", arch: "arm64" },
+          listProjects: () =>
+            Effect.succeed([
+              {
+                projectId: p1,
+                title: "Override Repo",
+                workspaceRoot: "/work/override-persist",
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+            ]),
+          readRepositoryIdentity: () =>
+            Effect.succeed({
+              canonicalKey: repoKey,
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/acme/override-persist.git",
+              },
+            } as unknown as RepositoryIdentity),
+          hooks: {
+            getServerSettings: () => Effect.succeed(settings),
+            applyServerSettings: (next) =>
+              Effect.sync(() => {
+                settings = next;
+              }),
+            applyRepoSettings: (_key: string, payload: SyncedRepoSettingsPayload) =>
+              Effect.sync(() => {
+                applyRepoSettingsCalls += 1;
+                settings = {
+                  ...settings,
+                  projectSettingsOverrides: {
+                    ...settings.projectSettingsOverrides,
+                    [p1]: {
+                      ...settings.projectSettingsOverrides[p1],
+                      ...payload.overrides,
+                    },
+                  },
+                };
+                return { matchedCount: 1 };
+              }),
+          },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, policy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+            ),
+          ),
+        );
+
+        yield* sync.createProfile({ profileName: "Override Fleet" });
+        yield* sync.reconcileNow({ force: true });
+
+        // Routine reconcile must leave the applied projection hash intact (never wiped by backfill).
+        const hashesBeforeEdit = yield* ledger.listAppliedProjectionHashes();
+        expect(hashesBeforeEdit.some((h) => h.ns === "repo-settings" && h.key === repoKey)).toBe(
+          true,
+        );
+
+        // User edits project override via `projectSettingsOverrideKeys` (matching current WS clients).
+        settings = {
+          ...settings,
+          projectSettingsOverrides: {
+            [p1]: { defaultAutoPull: false },
+          },
+        };
+        const editPub = yield* sync.publishLocalSettingsChange({
+          userSettings: settings,
+          explicitlyChangedKeys: new Set(["projectSettingsOverrideKeys"]),
+        });
+        expect(editPub.publishedCount).toBe(1);
+
+        // Reconcile twice: the edit survives both reconciles and the second reconcile does not re-apply.
+        yield* sync.reconcileNow({ force: true });
+        const callsAfterFirst = applyRepoSettingsCalls;
+        yield* sync.reconcileNow({ force: true });
+        expect(applyRepoSettingsCalls).toBe(callsAfterFirst);
+        expect(settings.projectSettingsOverrides[p1]?.defaultAutoPull).toBe(false);
+        const updatedEntry = yield* ledger.getEntry("repo-settings", repoKey);
+        expect(updatedEntry?.deleted).toBe(0);
+        expect(decodeEntryJsonPayload(updatedEntry?.value ?? null)).toEqual({
+          overrides: { defaultAutoPull: false },
+        });
+
+        // Clearing the last override on the bound project authors a tombstone and survives two reconciles.
+        settings = {
+          ...settings,
+          projectSettingsOverrides: {},
+        };
+        const clearPub = yield* sync.publishLocalSettingsChange({
+          userSettings: settings,
+          explicitlyChangedKeys: new Set(["projectSettingsOverrideKeys"]),
+        });
+        expect(clearPub.publishedCount).toBe(1);
+        const tombEntry = yield* ledger.getEntry("repo-settings", repoKey);
+        expect(tombEntry?.deleted).toBe(1);
+
+        yield* sync.reconcileNow({ force: true });
+        yield* sync.reconcileNow({ force: true });
+        expect(settings.projectSettingsOverrides[p1]).toBeUndefined();
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Opus R2 P1-2 + CR M7DVMLF: OID proof targets origin.remoteUrl (never upstream) on fork repositories",
+    () =>
+      Effect.gen(function* () {
+        const persistCtx = yield* Layer.build(
+          RepoBindings.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+        );
+        const repoBindings = Context.get(persistCtx, RepoBindings.RepoBindingRepository);
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const policy = yield* ManagedPolicy.fromDocument("/test/managed-policy.json", undefined);
+
+        const pFork = ProjectId.make("proj-fork-oid");
+        const pMissingOriginUrl = ProjectId.make("proj-fork-missing-url");
+        const observedEvidenceInputs: Array<CollectRepoBindingEvidenceInput> = [];
+
+        const sync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-fork-oid"),
+          label: "Fork Box",
+          platform: { os: "darwin", arch: "arm64" },
+          readRepositoryIdentity: (root) => {
+            if (root === "/work/fork") {
+              return Effect.succeed({
+                canonicalKey: "github.com/public/oss-upstream",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "upstream",
+                  remoteUrl: "https://github.com/public/oss-upstream.git",
+                },
+                origin: {
+                  canonicalKey: "github.com/private/fork-origin",
+                  remoteUrl: "https://github.com/private/fork-origin.git",
+                },
+              } as unknown as RepositoryIdentity);
+            }
+            if (root === "/work/fork-no-origin-url") {
+              return Effect.succeed({
+                canonicalKey: "github.com/public/oss-upstream",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "upstream",
+                  remoteUrl: "https://github.com/public/oss-upstream.git",
+                },
+                origin: {
+                  canonicalKey: "github.com/private/fork-origin",
+                },
+              } as unknown as RepositoryIdentity);
+            }
+            return Effect.succeed(null);
+          },
+          collectRepoBindingEvidence: (input) =>
+            Effect.sync(() => {
+              observedEvidenceInputs.push(input);
+              return {
+                hasRealGit: true,
+                configSafe: true,
+                isWorktree: false,
+                reciprocalWorktreeParentRoot: null,
+                boundParentRepoKey: null,
+                oidProofStatus: "failed" as const,
+              };
+            }),
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, policy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+            ),
+          ),
+        );
+
+        yield* sync.createProfile({ profileName: "Fork Guard Fleet" });
+
+        const forkDecision = yield* sync.evaluateProjectBinding({
+          projectId: pFork,
+          workspaceRoot: "/work/fork",
+          source: "user_add_folder",
+        });
+        expect(forkDecision).toEqual({
+          action: "prompt",
+          repoScopeKey: "github.com/private/fork-origin",
+          reason: "oid_proof_failed",
+        });
+        expect(observedEvidenceInputs[0]?.remoteUrl).toBe(
+          "https://github.com/private/fork-origin.git",
+        );
+
+        // When origin.remoteUrl is absent, OID proof receives null (never falls back to upstream).
+        yield* sync.evaluateProjectBinding({
+          projectId: pMissingOriginUrl,
+          workspaceRoot: "/work/fork-no-origin-url",
+          source: "user_add_folder",
+        });
+        expect(observedEvidenceInputs[1]?.remoteUrl).toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Opus R2 P1-4: pending_join_backfill stays pending across 0-attempt reconciles against an unrouted member until a real sync succeeds",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "profile-join-0-attempts-" });
+
+        const nodeA = yield* makeNode({ environmentId: "env-p14-a", label: "Founder A" });
+        yield* nodeA.sync.createProfile({ profileName: "Zero-Attempt Guard Fleet" });
+
+        const storeB = yield* MemoryStore.make(path.join(tmp, "memory-b"));
+        yield* storeB.write(
+          MemoryStore.GLOBAL_SCOPE,
+          {
+            name: "local-only-b",
+            type: "project",
+            title: "Local B Note",
+            description: "Wait for peer sync before backfill",
+            writer: "user",
+            body: "Must wait until real sync completes",
+          },
+          "save",
+        );
+
+        const ledgerB = yield* openProfileLedger(":memory:");
+        const cryptoB = yield* makeMemoryCrypto();
+        const policyB = yield* ManagedPolicy.fromDocument("/test/managed-policy.json", undefined);
+
+        const syncB = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-p14-b"),
+          label: "Joiner B",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledgerB),
+              Layer.succeed(ProfileCrypto, cryptoB),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, policyB),
+              Layer.succeed(MemoryStore.MemoryStore, storeB),
+            ),
+          ),
+        );
+
+        const candB = yield* syncB.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate: candB });
+        yield* syncB.completeJoin(bundle, { keepLocalOverrides: false });
+
+        // Reconcile twice with 0 attempts (no offered route, no relay, no inbound sync):
+        // Node A is an active member, so pending_join_backfill MUST remain pending.
+        yield* syncB.reconcileNow({ force: true });
+        yield* syncB.reconcileNow({ force: true });
+        expect((yield* ledgerB.listLocalDecisions("pending_join_backfill")).length).toBe(1);
+        expect(
+          yield* ledgerB.getEntry("memory", `${MemoryStore.GLOBAL_SCOPE}/local-only-b`),
+        ).toBeNull();
+
+        // Complete a real inbound sync session from Node A -> next reconcile runs backfill and clears pending_join_backfill!
+        const transportA = yield* nodeA.sync.getTransportContext();
+        const transportB = yield* syncB.getTransportContext();
+        const [streamA, streamB] = createMemoryByteStreamPair();
+        yield* Effect.all(
+          [
+            syncSession(
+              streamA,
+              "initiator",
+              transportA!.ledger,
+              transportA!.keys,
+              transportA!.sessionOptions,
+            ),
+            syncSession(
+              streamB,
+              "responder",
+              transportB!.ledger,
+              transportB!.keys,
+              transportB!.sessionOptions,
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        yield* syncB.reconcileNow({ force: true });
+        expect(yield* ledgerB.listLocalDecisions("pending_join_backfill")).toEqual([]);
+        const backfilled = yield* ledgerB.getEntry(
+          "memory",
+          `${MemoryStore.GLOBAL_SCOPE}/local-only-b`,
+        );
+        expect(backfilled?.deleted).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "CR M7DVMLB, M7DVMK_, M7DVMLD: policy denial skips repo backfill/projection, failed grandfather bind stays retryable, and workspace_root_changed delete failure propagates",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "profile-r2-p2-" });
+
+        // 1. M7DVMLB: ManagedPolicy sync.enabled=false blocks repo projection & backfill on bind/evaluate.
+        const ledgerPolicy = yield* openProfileLedger(":memory:");
+        const cryptoPolicy = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const deniedPolicy = yield* ManagedPolicy.fromDocument("/test/managed-policy.json", {
+          schemaVersion: 1,
+          organization: "NoSyncCorp",
+          limits: { sync: { enabled: false } },
+        });
+        const persistPolicy = yield* Layer.build(
+          Layer.mergeAll(RepoBindings.layer, AgentInstructions.layer).pipe(
+            Layer.provideMerge(SqlitePersistence.layerMemory),
+          ),
+        );
+        const repoBindingsPolicy = Context.get(persistPolicy, RepoBindings.RepoBindingRepository);
+        const agentInstrPolicy = Context.get(
+          persistPolicy,
+          AgentInstructions.AgentInstructionsRepository,
+        );
+        const storePolicy = yield* MemoryStore.make(path.join(tmp, "memory-policy"));
+
+        // Bootstrap an existing profile while policy is allowed, then restart service with policy denied.
+        const bootstrapSync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-policy-repo"),
+          label: "Policy Box",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledgerPolicy),
+              Layer.succeed(ProfileCrypto, cryptoPolicy),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+            ),
+          ),
+        );
+        yield* bootstrapSync.createProfile({ profileName: "Policy Fleet" });
+        const entriesBeforeDeny = (yield* ledgerPolicy.listEntries()).length;
+
+        const pDeniedBind = ProjectId.make("proj-denied-bind");
+        const pDeniedClone = ProjectId.make("proj-denied-clone");
+        const rootDenied1 = path.join(tmp, "denied-1");
+        const rootDenied2 = path.join(tmp, "denied-2");
+        yield* fs.makeDirectory(rootDenied1, { recursive: true });
+        yield* fs.makeDirectory(rootDenied2, { recursive: true });
+        yield* agentInstrPolicy.set({
+          key: AgentInstructions.projectScopeKey(pDeniedBind),
+          text: "Do not sync when policy denied",
+          updatedAt: "2026-12-10T00:00:00.000Z",
+        });
+
+        let deniedProjectionCalls = 0;
+        const deniedSync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-policy-repo"),
+          label: "Policy Box",
+          platform: { os: "darwin", arch: "arm64" },
+          listProjects: () =>
+            Effect.succeed([
+              {
+                projectId: pDeniedBind,
+                title: "Denied Bind",
+                workspaceRoot: rootDenied1,
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+              {
+                projectId: pDeniedClone,
+                title: "Denied Clone",
+                workspaceRoot: rootDenied2,
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+            ]),
+          readRepositoryIdentity: (root) =>
+            Effect.succeed({
+              canonicalKey:
+                root === rootDenied1
+                  ? "github.com/acme/denied-bind"
+                  : "github.com/acme/denied-clone",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl:
+                  root === rootDenied1
+                    ? "https://github.com/acme/denied-bind.git"
+                    : "https://github.com/acme/denied-clone.git",
+              },
+            } as unknown as RepositoryIdentity),
+          hooks: {
+            getServerSettings: () =>
+              Effect.succeed({
+                ...DEFAULT_SERVER_SETTINGS,
+                projectSettingsOverrides: {
+                  [pDeniedBind]: { defaultAutoPull: true },
+                  [pDeniedClone]: { defaultAutoPull: true },
+                },
+              }),
+            applyRepoSettings: () =>
+              Effect.sync(() => {
+                deniedProjectionCalls += 1;
+                return { matchedCount: 1 };
+              }),
+          },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledgerPolicy),
+              Layer.succeed(ProfileCrypto, cryptoPolicy),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, deniedPolicy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, repoBindingsPolicy),
+              Layer.succeed(AgentInstructions.AgentInstructionsRepository, agentInstrPolicy),
+              Layer.succeed(MemoryStore.MemoryStore, storePolicy),
+            ),
+          ),
+        );
+
+        yield* deniedSync.bindRepoProject({
+          projectId: pDeniedBind,
+          boundVia: "confirmed",
+          explicitJoinOrBind: true,
+        });
+        yield* deniedSync.evaluateProjectBinding({
+          projectId: pDeniedClone,
+          workspaceRoot: rootDenied2,
+          source: "clone",
+          requestedCloneUrl: "https://github.com/acme/denied-clone.git",
+        });
+        expect(deniedProjectionCalls).toBe(0);
+        expect((yield* ledgerPolicy.listEntries()).length).toBe(entriesBeforeDeny);
+        expect(
+          yield* ledgerPolicy.getEntry("repo-settings", "github.com/acme/denied-bind"),
+        ).toBeNull();
+        expect(
+          yield* ledgerPolicy.getEntry("repo-settings", "github.com/acme/denied-clone"),
+        ).toBeNull();
+        expect(
+          yield* ledgerPolicy.getEntry("instructions", "repo/github.com/acme/denied-bind"),
+        ).toBeNull();
+
+        // 2. M7DVMK_ + M7DVMLD: failed grandfather bind leaves cursor unset for retry, and
+        // workspace_root_changed fails cleanly if deleting the stale binding fails.
+        const persistRetry = yield* Layer.build(
+          RepoBindings.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+        );
+        const rawBindings = Context.get(persistRetry, RepoBindings.RepoBindingRepository);
+        let failNextBind = true;
+        let failRemove = false;
+        const flakyBindings: RepoBindings.RepoBindingRepository["Service"] = {
+          ...rawBindings,
+          bind: (input) =>
+            failNextBind
+              ? Effect.suspend(() => {
+                  failNextBind = false;
+                  return Effect.fail(
+                    new PersistenceSqlError({
+                      operation: "repoBindings.bind",
+                      detail: "transient sqlite busy",
+                    }),
+                  );
+                })
+              : rawBindings.bind(input),
+          remove: (projectId) =>
+            failRemove
+              ? Effect.fail(
+                  new PersistenceSqlError({
+                    operation: "repoBindings.remove",
+                    detail: "remove failed",
+                  }),
+                )
+              : rawBindings.remove(projectId),
+        };
+
+        const ledgerRetry = yield* openProfileLedger(":memory:");
+        const cryptoRetry = yield* makeMemoryCrypto();
+        const storeRetry = yield* MemoryStore.make(path.join(tmp, "memory-retry"));
+        const pRetry = ProjectId.make("proj-gf-retry");
+        const retryRoot = path.join(tmp, "retry-root");
+        yield* fs.makeDirectory(retryRoot, { recursive: true });
+        const realRetryRoot = yield* fs.realPath(retryRoot);
+        yield* storeRetry.updateConfig(() => ({
+          roots: {
+            [`local:${realRetryRoot}`]: {
+              key: "github.com/acme/retry-repo",
+              label: "acme/retry-repo",
+            },
+          },
+        }));
+
+        const retrySync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-gf-retry"),
+          label: "Retry Box",
+          platform: { os: "darwin", arch: "arm64" },
+          listProjects: () =>
+            Effect.succeed([
+              {
+                projectId: pRetry,
+                title: "Retry Repo",
+                workspaceRoot: retryRoot,
+                createdAt: "1969-12-31T00:00:00.000Z",
+              },
+            ]),
+          readRepositoryIdentity: () =>
+            Effect.succeed({
+              canonicalKey: "github.com/acme/retry-repo",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/acme/retry-repo.git",
+              },
+            } as unknown as RepositoryIdentity),
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledgerRetry),
+              Layer.succeed(ProfileCrypto, cryptoRetry),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, flakyBindings),
+              Layer.succeed(MemoryStore.MemoryStore, storeRetry),
+            ),
+          ),
+        );
+
+        // createProfile runs grandfatherProjectsOnCreateOrJoin -> first bind fails -> cursor MUST stay 0!
+        const createdRetry = yield* retrySync.createProfile({ profileName: "Retry Fleet" });
+        const gfCursorKey = upgradeGrandfatherCursorKey(createdRetry.profileId!);
+        expect(yield* ledgerRetry.getCursor(gfCursorKey)).toBe(0);
+        expect(Option.isNone(yield* rawBindings.get(pRetry))).toBe(true);
+
+        // Next reconcile retries upgrade grandfather pass -> bind succeeds and saves cursor!
+        yield* retrySync.reconcileNow({ force: true });
+        expect(yield* ledgerRetry.getCursor(gfCursorKey)).toBeGreaterThan(0);
+        expect(Option.isSome(yield* rawBindings.get(pRetry))).toBe(true);
+
+        // workspace_root_changed with failing remove fails cleanly instead of returning stay_local.
+        failRemove = true;
+        const removeErr = yield* Effect.flip(
+          retrySync.evaluateProjectBinding({
+            projectId: pRetry,
+            workspaceRoot: path.join(tmp, "moved-root"),
+            source: "workspace_root_changed",
+          }),
+        );
+        expect(removeErr.reason).toBe("storage_error");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

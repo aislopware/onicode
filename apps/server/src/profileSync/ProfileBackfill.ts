@@ -190,6 +190,11 @@ export interface BackfillMemoryScopeInput {
   readonly ledger: ProfileLedger["Service"];
   readonly signPrivDer: Uint8Array;
   readonly memoryStore: MemoryStore.MemoryStore["Service"];
+  /** Optional shared export cache across scopes in a single backfill pass (bypassed after rekey). */
+  readonly exportSyncableNotes?: () => Effect.Effect<
+    ReadonlyArray<MemoryStore.ExportedSyncableMemoryNote>,
+    ProfileSyncError
+  >;
   readonly publishSemaphore: Semaphore.Semaphore;
   readonly pullAndProjectFirst?: () => Effect.Effect<void, ProfileSyncError>;
   readonly onChunkAuthored?: (count: number) => Effect.Effect<void>;
@@ -267,12 +272,14 @@ export const backfillMemoryScope = Effect.fn("ProfileBackfill.backfillMemoryScop
 
   // 2. Rekey local -> repo (target wins clashes; loser saved as revision).
   const targetLabel = input.scopeLabel ?? MemoryStore.repoKeyOf(input.scope) ?? input.scope;
+  let rekeyedLocalNotes = false;
   for (const localScope of input.localScopesToRekey ?? []) {
     if (localScope === input.scope) continue;
     const localNotes = yield* input.memoryStore
       .notes(localScope)
       .pipe(Effect.orElseSucceed(() => []));
     if (localNotes.length > 0) {
+      rekeyedLocalNotes = true;
       const targetKnown = yield* input.memoryStore
         .knownNames(input.scope)
         .pipe(Effect.orElseSucceed(() => new Set<string>()));
@@ -291,9 +298,18 @@ export const backfillMemoryScope = Effect.fn("ProfileBackfill.backfillMemoryScop
   }
 
   // 3. Export notes outside publishSemaphore and re-run screening/secret checks.
-  const allExported = yield* input.memoryStore
-    .exportSyncableNotes()
-    .pipe(Effect.mapError(toStorageError("exportSyncableNotes")));
+  // Check the target scope first so empty scopes avoid scanning every scope on disk.
+  const currentScopeNotes = yield* input.memoryStore
+    .notes(input.scope)
+    .pipe(Effect.mapError(toStorageError("readScopeMemoryNotes")));
+  const allExported =
+    currentScopeNotes.length === 0
+      ? ([] as ReadonlyArray<MemoryStore.ExportedSyncableMemoryNote>)
+      : !rekeyedLocalNotes && input.exportSyncableNotes !== undefined
+        ? yield* input.exportSyncableNotes()
+        : yield* input.memoryStore
+            .exportSyncableNotes()
+            .pipe(Effect.mapError(toStorageError("exportSyncableNotes")));
   const scopeNotes = allExported.filter((item) => item.scope === input.scope);
 
   const screenedNotes: Array<MemoryStore.ExportedSyncableMemoryNote> = [];
@@ -466,7 +482,10 @@ export interface BackfillRepoInstructionsInput {
   readonly readProjectInstruction: (projectId: ProjectId) => Effect.Effect<string>;
   readonly clearProjectInstruction: (projectId: ProjectId) => Effect.Effect<void>;
   readonly readRepoInstruction: (repoScopeKey: string) => Effect.Effect<string>;
-  readonly applyRepoInstruction: (repoScopeKey: string, text: string) => Effect.Effect<void>;
+  readonly applyRepoInstruction: (
+    repoScopeKey: string,
+    text: string,
+  ) => Effect.Effect<void, ProfileSyncError>;
 }
 
 export interface BackfillRepoInstructionsResult {
@@ -577,23 +596,41 @@ export const backfillRepoInstructions = Effect.fn("ProfileBackfill.backfillRepoI
 
     yield* input.ledger.deleteAttention(secretAttentionId).pipe(Effect.ignore);
 
+    // Re-read each project row before clearing so concurrent local edits are never wiped.
+    const clearUnchangedProjectInstructions = Effect.fnUntraced(function* () {
+      let movedProjects = 0;
+      let leftLocalProjects = 0;
+      for (const projectId of input.boundProjectIds) {
+        const currentText = normalizeInstructionText(
+          stripInvisible(yield* input.readProjectInstruction(projectId)),
+        );
+        if (currentText !== screened.text) {
+          if (currentText.length > 0) {
+            leftLocalProjects += 1;
+          }
+          continue;
+        }
+        yield* input.clearProjectInstruction(projectId);
+        movedProjects += 1;
+      }
+      return { movedProjects, leftLocalProjects };
+    });
+
     const existingLocalRepo = normalizeInstructionText(
       stripInvisible(yield* input.readRepoInstruction(input.repoScopeKey)),
     );
     if (existingLocalRepo.length > 0) {
       yield* emitBackfillCount("instructions", "present", 1);
       if (existingLocalRepo === screened.text) {
-        for (const projectId of input.boundProjectIds) {
-          yield* input.clearProjectInstruction(projectId);
-        }
+        const { movedProjects, leftLocalProjects } = yield* clearUnchangedProjectInstructions();
         const doneAtMs = yield* Clock.currentTimeMillis;
         yield* input.ledger
           .setCursor(cursorKey, Math.max(1, doneAtMs))
           .pipe(Effect.mapError(toStorageError("setInstructionsBackfillCursor")));
         return {
           outcome: "present",
-          movedProjects: input.boundProjectIds.length,
-          leftLocalProjects: 0,
+          movedProjects,
+          leftLocalProjects,
         } satisfies BackfillRepoInstructionsResult;
       }
       // Existing repo instructions differ from local project text: preserve project rows and
@@ -649,11 +686,11 @@ export const backfillRepoInstructions = Effect.fn("ProfileBackfill.backfillRepoI
     );
 
     if (authoredOutcome.outcome === "authored") {
-      // Materialize to repo scope and MOVE (clear) the project-local rows so prompts never double.
-      yield* input.applyRepoInstruction(input.repoScopeKey, screened.text);
-      for (const projectId of input.boundProjectIds) {
-        yield* input.clearProjectInstruction(projectId);
-      }
+      // Materialize to repo scope first; propagate failure before clearing any project rows.
+      yield* input
+        .applyRepoInstruction(input.repoScopeKey, screened.text)
+        .pipe(Effect.tapError(() => emitBackfillCount("instructions", "failed", 1)));
+      const { movedProjects, leftLocalProjects } = yield* clearUnchangedProjectInstructions();
       yield* emitBackfillCount("instructions", "authored", 1);
       const doneAtMs = yield* Clock.currentTimeMillis;
       yield* input.ledger
@@ -661,26 +698,26 @@ export const backfillRepoInstructions = Effect.fn("ProfileBackfill.backfillRepoI
         .pipe(Effect.mapError(toStorageError("setInstructionsBackfillCursor")));
       return {
         outcome: "authored",
-        movedProjects: input.boundProjectIds.length,
-        leftLocalProjects: 0,
+        movedProjects,
+        leftLocalProjects,
       } satisfies BackfillRepoInstructionsResult;
     }
 
     if (authoredOutcome.outcome === "present") {
       yield* emitBackfillCount("instructions", "present", 1);
       if (authoredOutcome.matchesExisting) {
-        yield* input.applyRepoInstruction(input.repoScopeKey, screened.text);
-        for (const projectId of input.boundProjectIds) {
-          yield* input.clearProjectInstruction(projectId);
-        }
+        yield* input
+          .applyRepoInstruction(input.repoScopeKey, screened.text)
+          .pipe(Effect.tapError(() => emitBackfillCount("instructions", "failed", 1)));
+        const { movedProjects, leftLocalProjects } = yield* clearUnchangedProjectInstructions();
         const doneAtMs = yield* Clock.currentTimeMillis;
         yield* input.ledger
           .setCursor(cursorKey, Math.max(1, doneAtMs))
           .pipe(Effect.mapError(toStorageError("setInstructionsBackfillCursor")));
         return {
           outcome: "present",
-          movedProjects: input.boundProjectIds.length,
-          leftLocalProjects: 0,
+          movedProjects,
+          leftLocalProjects,
         } satisfies BackfillRepoInstructionsResult;
       }
       return {
@@ -721,15 +758,12 @@ export interface BackfillRepoSettingsResult {
 }
 
 /**
- * On bind: clears applied projection hashes for `repoScopeKey`, reprojects so fleet values win
- * collisions, then publishes ONLY absent `repo-settings` / `repo-exec` keys.
+ * Checks the completion cursor first, then clears applied hashes and reprojects so fleet values win
+ * collisions before publishing ONLY absent `repo-settings` / `repo-exec` keys.
  */
 export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSettings")(function* (
   input: BackfillRepoSettingsInput,
 ) {
-  // Always clear applied hashes and reproject FIRST so newly bound checkouts get fleet settings.
-  yield* input.clearHashesAndReprojectFirst();
-
   if (input.boundProjectIds.length === 0) {
     return { authored: 0, present: 0, tombstoned: 0 } satisfies BackfillRepoSettingsResult;
   }
@@ -741,6 +775,10 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
   if (!input.force && completedAt > 0) {
     return { authored: 0, present: 0, tombstoned: 0 } satisfies BackfillRepoSettingsResult;
   }
+
+  // Only clear applied hashes and reproject when backfill is actually running (explicit bind or
+  // first uncompleted pass) so routine background reconciles never wipe applied hashes.
+  yield* input.clearHashesAndReprojectFirst();
 
   if (input.promoteLocalOverrides === false) {
     const doneAtMs = yield* Clock.currentTimeMillis;

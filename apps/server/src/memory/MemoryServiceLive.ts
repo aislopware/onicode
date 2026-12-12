@@ -28,6 +28,7 @@ import {
   type MemoryWriteInput,
   type ProjectId,
   type RunId,
+  type ScheduledTask,
   type ScheduledTaskId,
   ThreadId,
 } from "@onicode/contracts";
@@ -530,6 +531,15 @@ export const make = Effect.gen(function* () {
     return identity?.memberId ?? undefined;
   });
 
+  const succeededTaskLastRunAt = (
+    task: Pick<ScheduledTask, "lastRunAt" | "lastRunStatus">,
+  ): string | undefined =>
+    task.lastRunStatus === "succeeded" &&
+    typeof task.lastRunAt === "string" &&
+    task.lastRunAt.length > 0
+      ? task.lastRunAt
+      : undefined;
+
   const scheduledTaskOverview = Effect.gen(function* () {
     const tasksOpt = yield* scheduledTaskService;
     if (Option.isNone(tasksOpt)) return undefined;
@@ -542,8 +552,9 @@ export const make = Effect.gen(function* () {
     const lastRunById = new Map<string, string>();
     for (const task of listed.value.tasks) {
       if (task.enabled) enabled.add(task.id);
-      if (typeof task.lastRunAt === "string" && task.lastRunAt.length > 0) {
-        lastRunById.set(task.id, task.lastRunAt);
+      const succeededAt = succeededTaskLastRunAt(task);
+      if (succeededAt !== undefined) {
+        lastRunById.set(task.id, succeededAt);
       }
     }
     return { tasks, enabled, lastRunById };
@@ -834,13 +845,107 @@ export const make = Effect.gen(function* () {
     MemoryScopeId,
     { readonly projectIds: ReadonlyArray<ProjectId>; readonly expiresAt: number }
   >();
+  // Deferred gateScript rewrites when rekey ran outside a context carrying ScheduledTaskService.
+  const pendingGateScriptRekeys = new Map<
+    MemoryScopeId,
+    { readonly taskId: ScheduledTaskId; readonly label?: string }
+  >();
+
+  const syncRekeyedConsolidationTask = Effect.fnUntraced(function* (
+    to: MemoryScopeId,
+    taskId: ScheduledTaskId,
+    label?: string,
+  ) {
+    const tasksOpt = yield* scheduledTaskService;
+    if (Option.isNone(tasksOpt)) {
+      pendingGateScriptRekeys.set(to, {
+        taskId,
+        ...(label === undefined ? {} : { label }),
+      });
+      return;
+    }
+    const tasks = tasksOpt.value;
+    const listed = yield* tasks.list().pipe(Effect.option);
+    if (Option.isNone(listed)) {
+      pendingGateScriptRekeys.set(to, {
+        taskId,
+        ...(label === undefined ? {} : { label }),
+      });
+      return;
+    }
+    const existing = listed.value.tasks.find((task) => task.id === taskId);
+    if (existing === undefined) {
+      pendingGateScriptRekeys.delete(to);
+      return;
+    }
+    const nextGateScript = consolidationGateScript(
+      store.consolidationGateFile(to),
+      yield* HostProcess.isWindows,
+    );
+    if (existing.schedule.type !== "webhook" && existing.gateScript !== nextGateScript) {
+      const updated = yield* tasks
+        .upsert(
+          {
+            id: existing.id,
+            requireExisting: true,
+            title: existing.title,
+            prompt: existing.prompt,
+            enabled: existing.enabled,
+            schedule: existing.schedule,
+            projectId: existing.projectId,
+            ...(existing.threadMode === undefined ? {} : { threadMode: existing.threadMode }),
+            workspaceStrategy: existing.workspaceStrategy,
+            modelSelection: existing.modelSelection,
+            runtimeMode: existing.runtimeMode,
+            interactionMode: existing.interactionMode,
+            gateScript: nextGateScript,
+            createdBy: existing.createdBy,
+            creationSource: existing.creationSource,
+          },
+          { keepWorkspace: true, keepModelSelection: true },
+        )
+        .pipe(
+          Effect.as(true),
+          Effect.catch((error) =>
+            Effect.logError("memory could not update rekeyed consolidation gateScript", {
+              taskId: existing.id,
+              scope: to,
+              error,
+            }).pipe(Effect.as(false)),
+          ),
+        );
+      if (!updated) {
+        pendingGateScriptRekeys.set(to, {
+          taskId,
+          ...(label === undefined ? {} : { label }),
+        });
+        return;
+      }
+    }
+    pendingGateScriptRekeys.delete(to);
+    yield* store.syncConsolidationGate(to, {
+      ...(label === undefined ? {} : { label }),
+      taskLastRunAt: succeededTaskLastRunAt(existing) ?? null,
+    });
+  });
+
+  const flushPendingGateScriptRekeys = Effect.gen(function* () {
+    if (pendingGateScriptRekeys.size === 0) return;
+    for (const [scope, pending] of Array.from(pendingGateScriptRekeys.entries())) {
+      yield* syncRekeyedConsolidationTask(scope, pending.taskId, pending.label);
+    }
+  });
 
   if (store.registerRekeyListener !== undefined) {
-    yield* store.registerRekeyListener(({ from, to }) =>
-      Effect.sync(() => {
+    yield* store.registerRekeyListener(({ from, to, label, movedTaskId }) =>
+      Effect.gen(function* () {
         shownSuggestions.delete(from);
         shownSuggestions.delete(to);
+        pendingGateScriptRekeys.delete(from);
         recallProjectsCache.clear();
+        if (movedTaskId !== undefined) {
+          yield* syncRekeyedConsolidationTask(to, movedTaskId, label);
+        }
       }),
     );
   }
@@ -1028,6 +1133,7 @@ export const make = Effect.gen(function* () {
           : yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
       const configured = key === undefined ? undefined : config?.consolidation?.[key];
       if (configured !== undefined) {
+        yield* flushPendingGateScriptRekeys;
         let isConsolidationTurn =
           conversation !== undefined &&
           tidyRuns.get(conversation.threadId)?.scope === resolved.scope;
@@ -1652,6 +1758,7 @@ export const make = Effect.gen(function* () {
         if (current.label.length === 0) current.label = project.label;
       }
     }
+    yield* flushPendingGateScriptRekeys;
     const config = yield* store.config.pipe(Effect.mapError(storeFailure));
     const taskOverview = yield* scheduledTaskOverview;
     const runningTasks = taskOverview?.enabled;
@@ -2100,6 +2207,7 @@ export const make = Effect.gen(function* () {
           yield* fs
             .remove(store.consolidationGateFile(resolved.scope), { force: true })
             .pipe(Effect.ignore);
+          pendingGateScriptRekeys.delete(resolved.scope);
           return {
             scope: resolved.scope,
             scheduledTaskId: null,
@@ -2171,6 +2279,7 @@ export const make = Effect.gen(function* () {
             };
           })
           .pipe(Effect.mapError(storeFailure));
+        pendingGateScriptRekeys.delete(resolved.scope);
         yield* store.syncConsolidationGate(resolved.scope, {
           label: resolved.label,
           config: updatedConfig,
@@ -2300,8 +2409,8 @@ export const make = Effect.gen(function* () {
                   threadId: run.threadId,
                   runId: shell?.activeRunId ?? undefined,
                 });
+                yield* recordTidyRun;
               }
-              yield* recordTidyRun;
               return { scope: resolved.scope, threadId: run.threadId } satisfies MemoryTidyResult;
             }
           }

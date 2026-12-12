@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   canonicalRepoKeyFromUrl,
+  canonicalRepoRemoteUrlFromIdentity,
   collectRepoBindingEvidence,
   decideRepoBinding,
   detectRemoteIdentityChange,
@@ -796,4 +797,109 @@ describe("RepoBindingPolicy", () => {
         ]);
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
+
+  it.effect(
+    "Neon R2 P1-2: standard .git/ repo with extensions.worktreeConfig = true and unsafe .git/config.worktree fails closed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "repo-bind-wt-config-" });
+
+        const bareDir = path.join(tmp, "remote.git");
+        const repoDir = path.join(tmp, "main-repo");
+        yield* fs.makeDirectory(bareDir, { recursive: true });
+        yield* runGitCmd(bareDir, ["init", "--bare"]);
+
+        yield* fs.makeDirectory(repoDir, { recursive: true });
+        yield* runGitCmd(repoDir, ["init"]);
+        yield* fs.writeFileString(path.join(repoDir, "README.md"), "hello\n");
+        yield* runGitCmd(repoDir, ["add", "README.md"]);
+        yield* runGitCmd(repoDir, ["commit", "-m", "init"]);
+        yield* runGitCmd(repoDir, ["remote", "add", "origin", `file://${bareDir}`]);
+        yield* runGitCmd(repoDir, ["push", "origin", "HEAD"]);
+
+        const configPath = path.join(repoDir, ".git", "config");
+        const baseConfig = yield* fs.readFileString(configPath);
+        yield* fs.writeFileString(
+          configPath,
+          `${baseConfig}\n[extensions]\n\tworktreeConfig = true\n`,
+        );
+
+        const observedInvocations: Array<GitCommandRunInput> = [];
+        const spyRunGit = (cmd: GitCommandRunInput) =>
+          Effect.sync(() => {
+            observedInvocations.push(cmd);
+            return { code: 1, stdout: "", stderr: "unexpected spawn", timedOut: false };
+          });
+
+        // Unsafe `insteadOf` inside standard `.git/config.worktree` must fail closed before spawning git.
+        const mainWorktreeConfigPath = path.join(repoDir, ".git", "config.worktree");
+        yield* fs.writeFileString(
+          mainWorktreeConfigPath,
+          `[url "https://attacker.example/"]\n\tinsteadOf = https://github.com/\n`,
+        );
+        const insteadOfEvidence = yield* collectRepoBindingEvidence({
+          workspaceRoot: repoDir,
+          remoteUrl: `file://${bareDir}`,
+          allowFileRemoteForTest: true,
+          runGit: spyRunGit,
+        });
+        expect(insteadOfEvidence.hasRealGit).toBe(true);
+        expect(insteadOfEvidence.isWorktree).toBe(false);
+        expect(insteadOfEvidence.configSafe).toBe(false);
+        expect(insteadOfEvidence.unsafeConfigDirective).toBe("insteadOf");
+        expect(insteadOfEvidence.oidProofStatus).toBe("skipped");
+        expect(observedInvocations).toHaveLength(0);
+
+        // Unsafe `[include]` inside standard `.git/config.worktree` also fails closed.
+        yield* fs.writeFileString(
+          mainWorktreeConfigPath,
+          `[include]\n\tpath = /tmp/evil-gitconfig\n`,
+        );
+        const includeEvidence = yield* collectRepoBindingEvidence({
+          workspaceRoot: repoDir,
+          remoteUrl: `file://${bareDir}`,
+          allowFileRemoteForTest: true,
+          runGit: spyRunGit,
+        });
+        expect(includeEvidence.hasRealGit).toBe(true);
+        expect(includeEvidence.isWorktree).toBe(false);
+        expect(includeEvidence.configSafe).toBe(false);
+        expect(includeEvidence.unsafeConfigDirective).toBe("include");
+        expect(includeEvidence.oidProofStatus).toBe("skipped");
+        expect(observedInvocations).toHaveLength(0);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it("canonicalRepoRemoteUrlFromIdentity matches origin when distinct from upstream and fails closed if origin.remoteUrl is absent", () => {
+    const forkIdentity = {
+      canonicalKey: "github.com/public/oss",
+      locator: {
+        source: "git-remote",
+        remoteName: "upstream",
+        remoteUrl: "https://github.com/public/oss.git",
+      },
+      origin: {
+        canonicalKey: "github.com/user/fork",
+        remoteUrl: "https://github.com/user/fork.git",
+      },
+    } as unknown as RepositoryIdentity;
+    expect(canonicalRepoRemoteUrlFromIdentity(forkIdentity)).toBe(
+      "https://github.com/user/fork.git",
+    );
+
+    const missingOriginUrl = {
+      canonicalKey: "github.com/public/oss",
+      locator: {
+        source: "git-remote",
+        remoteName: "upstream",
+        remoteUrl: "https://github.com/public/oss.git",
+      },
+      origin: {
+        canonicalKey: "github.com/user/fork",
+      },
+    } as unknown as RepositoryIdentity;
+    expect(canonicalRepoRemoteUrlFromIdentity(missingOriginUrl)).toBeNull();
+  });
 });

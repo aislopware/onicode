@@ -482,4 +482,38 @@ describe("recordPromptSent", () => {
     stop();
     vi.unstubAllGlobals();
   });
+
+  it("ignores buffered onClose replay after silent close during temporary toast provider unmount (P2-b)", async () => {
+    const store = setup({ sent: 5 });
+    const deferredCloses: Array<() => void> = [];
+    closeToast.mockImplementation((id) => {
+      if (id === undefined) return;
+      const onClose = toastCallbacks.get(id);
+      toastCallbacks.delete(id);
+      if (onClose !== undefined) deferredCloses.push(onClose);
+    });
+
+    const session = await startSession();
+    const stop = session.startSync();
+
+    await session.send();
+    expect(add).toHaveBeenCalledOnce();
+    expect(serverUpdateCalls).toEqual([]);
+
+    // Silent close is buffered while no toast provider is subscribed.
+    store.set(DISMISSED_KEY, "true");
+    page.events.dispatchEvent(Object.assign(new Event("storage"), { key: DISMISSED_KEY }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closeToast).toHaveBeenCalledOnce();
+    expect(deferredCloses).toHaveLength(1);
+
+    // Replaying the buffered close event later must NOT trigger dismiss() or mutate server state.
+    for (const replay of deferredCloses) replay();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(serverUpdateCalls).toEqual([]);
+    expect(serverDismissed(environmentId)).toBe(false);
+
+    stop();
+    vi.unstubAllGlobals();
+  });
 });

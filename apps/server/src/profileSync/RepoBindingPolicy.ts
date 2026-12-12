@@ -177,6 +177,22 @@ export function canonicalRepoKeyFromIdentity(identity: RepositoryIdentity | null
   return key;
 }
 
+/** Remote URL matching `canonicalRepoKeyFromIdentity` so OID proof and binding target the same remote. */
+export function canonicalRepoRemoteUrlFromIdentity(
+  identity: RepositoryIdentity | null,
+): string | null {
+  if (identity === null) return null;
+  if (identity.origin !== undefined) {
+    if (identity.origin.remoteUrl !== undefined) {
+      return identity.origin.remoteUrl;
+    }
+    return identity.origin.canonicalKey === identity.canonicalKey
+      ? identity.locator.remoteUrl
+      : null;
+  }
+  return identity.locator.remoteUrl;
+}
+
 export type ManualRepoScopeKeyResult =
   | { readonly ok: true; readonly repoScopeKey: string }
   | { readonly ok: false; readonly reason: string };
@@ -285,7 +301,7 @@ export function resolveCloneRepoBindingIdentity(input: {
   }
 
   if (input.resolvedIdentity !== null && cleanedRequested.length > 0) {
-    const resolvedRemote = input.resolvedIdentity.locator.remoteUrl?.trim() ?? "";
+    const resolvedRemote = canonicalRepoRemoteUrlFromIdentity(input.resolvedIdentity)?.trim() ?? "";
     const cleanedResolvedRemote = withoutRemoteUrlCredentials(resolvedRemote).trim();
     if (cleanedResolvedRemote === cleanedRequested) {
       const identityKey = canonicalRepoKeyFromIdentity(input.resolvedIdentity);
@@ -654,7 +670,7 @@ export function detectRemoteIdentityChange(input: RemoteChangeCheckInput): Remot
   return {
     changed,
     currentGroupingKey,
-    currentRemoteUrl: input.currentIdentity.locator.remoteUrl,
+    currentRemoteUrl: canonicalRepoRemoteUrlFromIdentity(input.currentIdentity),
   };
 }
 
@@ -883,6 +899,7 @@ export const collectRepoBindingEvidence = Effect.fn("RepoBindingPolicy.collectEv
     realGitDir = yield* realPathOf(dotGitPath);
     realCommonDir = realGitDir;
     configsToInspect.push({ path: path.join(realCommonDir, "config"), required: true });
+    configsToInspect.push({ path: path.join(realGitDir, "config.worktree"), required: false });
   } else if (dotGitStat.value.type === "File") {
     isWorktree = true;
     const dotGitRead = yield* readBoundedText(dotGitPath);

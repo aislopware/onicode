@@ -543,4 +543,98 @@ describe("MemoryStore sync hooks", () => {
         assert.strictEqual((yield* store.read(repoC, "direct-note"))?.body, "Direct body.");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "rekey repairs missing or stale scope.json when retrying after a completed directory move (M7DVM2K)",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const reposRoot = path.join(dir, "repos");
+
+        // Case 1: moved target directory is missing scope.json altogether.
+        const initial = yield* make(dir);
+        const localMissing = repoScope("local:/work/crash-missing");
+        const repoMissing = repoScope("github.com/acme/crash-missing");
+        yield* initial.ensureScope({ scope: localMissing, label: "Local Missing" });
+        yield* initial.write(
+          localMissing,
+          sampleNote({ name: "recovered-note", body: "Survived crash." }),
+          "save",
+        );
+        yield* initial.write(repoMissing, sampleNote({ name: "placeholder" }), "save");
+
+        const dirs1 = yield* fs.readDirectory(reposRoot);
+        const localMissingDir = path.join(
+          reposRoot,
+          dirs1.find((entry) => entry.includes("crash-missing") && entry.includes("local"))!,
+        );
+        const repoMissingDir = path.join(
+          reposRoot,
+          dirs1.find((entry) => entry.includes("crash-missing") && !entry.includes("local"))!,
+        );
+        yield* fs.remove(repoMissingDir, { recursive: true, force: true });
+        yield* fs.rename(localMissingDir, repoMissingDir);
+        yield* fs.remove(path.join(repoMissingDir, "scope.json"), { force: true });
+
+        const retriedMissing = yield* make(dir);
+        assert.isFalse((yield* retriedMissing.scopes).some((entry) => entry.scope === repoMissing));
+
+        yield* retriedMissing.rekey(localMissing, {
+          scope: repoMissing,
+          label: "acme/crash-missing",
+        });
+
+        assert.deepStrictEqual(
+          (yield* retriedMissing.scopes).find((entry) => entry.scope === repoMissing),
+          { scope: repoMissing, label: "acme/crash-missing" },
+        );
+        assert.deepStrictEqual(
+          JSON.parse(yield* fs.readFileString(path.join(repoMissingDir, "scope.json"))),
+          { key: "github.com/acme/crash-missing", label: "acme/crash-missing" },
+        );
+        assert.strictEqual(
+          (yield* retriedMissing.read(repoMissing, "recovered-note"))?.body,
+          "Survived crash.",
+        );
+
+        // Case 2: moved target directory still holds the old local scope.json from before a crash.
+        const localStale = repoScope("local:/work/crash-stale");
+        const repoStale = repoScope("github.com/acme/crash-stale");
+        yield* retriedMissing.ensureScope({ scope: localStale, label: "Local Stale" });
+        yield* retriedMissing.write(
+          localStale,
+          sampleNote({ name: "stale-scope-note", body: "Stale scope repaired." }),
+          "save",
+        );
+        yield* retriedMissing.write(repoStale, sampleNote({ name: "placeholder" }), "save");
+
+        const dirs2 = yield* fs.readDirectory(reposRoot);
+        const localStaleDir = path.join(
+          reposRoot,
+          dirs2.find((entry) => entry.includes("crash-stale") && entry.includes("local"))!,
+        );
+        const repoStaleDir = path.join(
+          reposRoot,
+          dirs2.find((entry) => entry.includes("crash-stale") && !entry.includes("local"))!,
+        );
+        yield* fs.remove(repoStaleDir, { recursive: true, force: true });
+        yield* fs.rename(localStaleDir, repoStaleDir);
+
+        const retriedStale = yield* make(dir);
+        assert.isFalse((yield* retriedStale.scopes).some((entry) => entry.scope === repoStale));
+
+        yield* retriedStale.rekey(localStale, { scope: repoStale, label: "acme/crash-stale" });
+
+        assert.deepStrictEqual(
+          (yield* retriedStale.scopes).find((entry) => entry.scope === repoStale),
+          { scope: repoStale, label: "acme/crash-stale" },
+        );
+        assert.strictEqual(
+          (yield* retriedStale.read(repoStale, "stale-scope-note"))?.body,
+          "Stale scope repaired.",
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

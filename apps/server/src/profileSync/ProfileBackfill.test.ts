@@ -5,6 +5,7 @@ import {
   ProfileId,
   ProfileMemberId,
   ProfileReplicaId,
+  ProfileSyncError,
   ProjectId,
   type ServerSettings,
 } from "@onicode/contracts";
@@ -453,6 +454,177 @@ describe("ProfileBackfill", () => {
         expect(
           yield* ledger.getCursor(backfillCursorKey("repo-settings", profileId, repoKey)),
         ).toBeGreaterThan(0);
+
+        // Opus R2 P1-1: once completion cursor is set, routine backfill does NOT clear hashes or reproject.
+        const secondRes = yield* backfillRepoSettings({
+          profileId,
+          repoScopeKey: repoKey,
+          boundProjectIds: [p1],
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          publishSemaphore,
+          getServerSettings: () => Effect.succeed(settings),
+          clearHashesAndReprojectFirst: () =>
+            Effect.sync(() => {
+              reprojectedCount += 1;
+            }),
+        });
+        expect(secondRes).toEqual({ authored: 0, present: 0, tombstoned: 0 });
+        expect(reprojectedCount).toBe(1);
+
+        // Explicit bind (`force: true`) still clears hashes and reprojects.
+        yield* backfillRepoSettings({
+          profileId,
+          repoScopeKey: repoKey,
+          boundProjectIds: [p1],
+          force: true,
+          promoteLocalOverrides: false,
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          publishSemaphore,
+          getServerSettings: () => Effect.succeed(settings),
+          clearHashesAndReprojectFirst: () =>
+            Effect.sync(() => {
+              reprojectedCount += 1;
+            }),
+        });
+        expect(reprojectedCount).toBe(2);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "CR M7DVMK7 + M7DVMK0: backfillRepoInstructions propagates applyRepoInstruction failures and preserves concurrently edited project rows",
+    () =>
+      Effect.gen(function* () {
+        const { ledger, keys, profileId } = yield* makeInitializedLedger();
+        const publishSemaphore = yield* Semaphore.make(1);
+
+        // M7DVMK7: applyRepoInstruction failure preserves project rows and leaves cursor unset.
+        const failRepoKey = "github.com/acme/apply-fail";
+        const pFail = ProjectId.make("proj-apply-fail");
+        const projectRows = new Map<ProjectId, string>([[pFail, "Keep me until applied"]]);
+        const repoRows = new Map<string, string>();
+        let shouldFailApply = true;
+
+        const failedErr = yield* Effect.flip(
+          backfillRepoInstructions({
+            profileId,
+            repoScopeKey: failRepoKey,
+            boundProjectIds: [pFail],
+            explicitJoinOrBind: true,
+            ledger,
+            signPrivDer: keys.signPrivDer,
+            publishSemaphore,
+            readProjectInstruction: (id) => Effect.succeed(projectRows.get(id) ?? ""),
+            clearProjectInstruction: (id) => Effect.sync(() => void projectRows.delete(id)),
+            readRepoInstruction: (key) => Effect.succeed(repoRows.get(key) ?? ""),
+            applyRepoInstruction: (key, text) =>
+              shouldFailApply
+                ? Effect.fail(
+                    new ProfileSyncError({
+                      reason: "storage_error",
+                      detail: "simulated disk write failure",
+                    }),
+                  )
+                : Effect.sync(() => void repoRows.set(key, text)),
+          }),
+        );
+        expect(failedErr.reason).toBe("storage_error");
+        expect(projectRows.get(pFail)).toBe("Keep me until applied");
+        expect(repoRows.has(failRepoKey)).toBe(false);
+        expect(
+          yield* ledger.getCursor(
+            backfillCursorKey("instructions", profileId, `repo:${failRepoKey}`),
+          ),
+        ).toBe(0);
+
+        // Retry once applyRepoInstruction succeeds: materializes, clears project row, and sets cursor.
+        shouldFailApply = false;
+        const retryRes = yield* backfillRepoInstructions({
+          profileId,
+          repoScopeKey: failRepoKey,
+          boundProjectIds: [pFail],
+          explicitJoinOrBind: true,
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          publishSemaphore,
+          readProjectInstruction: (id) => Effect.succeed(projectRows.get(id) ?? ""),
+          clearProjectInstruction: (id) => Effect.sync(() => void projectRows.delete(id)),
+          readRepoInstruction: (key) => Effect.succeed(repoRows.get(key) ?? ""),
+          applyRepoInstruction: (key, text) => Effect.sync(() => void repoRows.set(key, text)),
+        });
+        expect(retryRes).toEqual({ outcome: "present", movedProjects: 1, leftLocalProjects: 0 });
+        expect(projectRows.has(pFail)).toBe(false);
+        expect(repoRows.get(failRepoKey)).toBe("Keep me until applied");
+        expect(
+          yield* ledger.getCursor(
+            backfillCursorKey("instructions", profileId, `repo:${failRepoKey}`),
+          ),
+        ).toBeGreaterThan(0);
+
+        // M7DVMK0: concurrent edit to pEdited during applyRepoInstruction skips clearing pEdited while clearing pUnchanged.
+        const raceRepoKey = "github.com/acme/race-edit";
+        const pEdited = ProjectId.make("proj-race-edited");
+        const pUnchanged = ProjectId.make("proj-race-unchanged");
+        projectRows.set(pEdited, "Original shared text");
+        projectRows.set(pUnchanged, "Original shared text");
+
+        const raceRes = yield* backfillRepoInstructions({
+          profileId,
+          repoScopeKey: raceRepoKey,
+          boundProjectIds: [pEdited, pUnchanged],
+          explicitJoinOrBind: true,
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          publishSemaphore,
+          readProjectInstruction: (id) => Effect.succeed(projectRows.get(id) ?? ""),
+          clearProjectInstruction: (id) => Effect.sync(() => void projectRows.delete(id)),
+          readRepoInstruction: (key) => Effect.succeed(repoRows.get(key) ?? ""),
+          applyRepoInstruction: (key, text) =>
+            Effect.sync(() => {
+              repoRows.set(key, text);
+              // Simulate a concurrent user edit to pEdited right before clearing.
+              projectRows.set(pEdited, "User edited concurrently");
+            }),
+        });
+        expect(raceRes).toEqual({
+          outcome: "authored",
+          movedProjects: 1,
+          leftLocalProjects: 1,
+        });
+        expect(repoRows.get(raceRepoKey)).toBe("Original shared text");
+        expect(projectRows.get(pEdited)).toBe("User edited concurrently");
+        expect(projectRows.has(pUnchanged)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("CR M7DVMKs: backfillMemoryScope skips exportSyncableNotes on empty scopes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "profile-backfill-empty-scope-" });
+      const rawStore = yield* MemoryStore.make(path.join(tmp, "memory"));
+      let exportCalls = 0;
+      const spyStore: MemoryStore.MemoryStore["Service"] = {
+        ...rawStore,
+        exportSyncableNotes: () => {
+          exportCalls += 1;
+          return rawStore.exportSyncableNotes();
+        },
+      };
+      const { ledger, keys, profileId } = yield* makeInitializedLedger();
+      const publishSemaphore = yield* Semaphore.make(1);
+
+      const res = yield* backfillMemoryScope({
+        profileId,
+        scope: MemoryStore.repoScope("github.com/acme/empty-repo"),
+        ledger,
+        signPrivDer: keys.signPrivDer,
+        memoryStore: spyStore,
+        publishSemaphore,
+      });
+      expect(res.authored).toBe(0);
+      expect(exportCalls).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

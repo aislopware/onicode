@@ -610,4 +610,117 @@ describe("resolveSkills plugin qualification, native displayName, and Antigravit
     assert.strictEqual(viewFor("mismatched")?.switchUnsupported, true);
     assert.strictEqual(viewFor("plugin-skill")?.switchUnsupported, true);
   });
+
+  it("matches driver-scoped plugin view paths and multi-word slugified skill names (P1-1)", () => {
+    const acmePlugin = {
+      id: "acme-plugin",
+      name: "Acme",
+      root: "/data/plugins/installed/acme-plugin",
+      viewsRoot: "/data/plugins/views",
+      skills: [{ name: "Code Review" }],
+    };
+    const driverViewPath =
+      "/data/plugins/views/claude/acme-plugin/0123456789abcdef-fedcba9876543210/skills/code-review/SKILL.md";
+
+    // Slugified provider skill name (`code-review`) under `<viewsRoot>/<driver>/<plugin.id>/<key>/...`.
+    const disabledBySlug = resolveSkillCatalog({
+      plugins: [acmePlugin],
+      providers: [
+        makeProvider("claudeAgent", true, [providerSkill("code-review", driverViewPath)]),
+      ],
+      settings: { ...DEFAULT_SERVER_SETTINGS, disabledSkills: ["Acme:code-review"] },
+      projectId: null,
+      overrides: undefined,
+    });
+    assert.strictEqual(
+      disabledBySlug.rows.find((row) => row.name === "code-review")?.settingsEnabled,
+      false,
+    );
+    assert.strictEqual(
+      disabledBySlug.rows.find((row) => row.name === "code-review")?.enabled,
+      false,
+    );
+    assert.strictEqual(
+      resolveSkillReadTarget(disabledBySlug, "Acme:code-review")?.name,
+      "code-review",
+    );
+    assert.strictEqual(
+      resolveSkillReadTarget(disabledBySlug, "Acme:Code Review")?.name,
+      "code-review",
+    );
+
+    // Re-enabling via bare slug thread override clears `Acme:code-review` via pluginNamesBySkill.
+    const reenabledByBareSlug = resolveSkillCatalog({
+      plugins: [acmePlugin],
+      providers: [
+        makeProvider("claudeAgent", true, [providerSkill("code-review", driverViewPath)]),
+      ],
+      settings: { ...DEFAULT_SERVER_SETTINGS, disabledSkills: ["Acme:code-review"] },
+      projectId: null,
+      overrides: { skills: { "code-review": true } },
+    });
+    assert.strictEqual(
+      reenabledByBareSlug.rows.find((row) => row.name === "code-review")?.enabled,
+      true,
+    );
+
+    // Declared multi-word provider skill name (`Code Review`) also matches slug-based switch `Acme:code-review`.
+    const declaredNameCatalog = resolveSkillCatalog({
+      plugins: [acmePlugin],
+      providers: [
+        makeProvider("claudeAgent", true, [providerSkill("Code Review", driverViewPath)]),
+      ],
+      settings: { ...DEFAULT_SERVER_SETTINGS, disabledSkills: ["Acme:code-review"] },
+      projectId: null,
+      overrides: undefined,
+    });
+    assert.strictEqual(
+      declaredNameCatalog.rows.find((row) => row.name === "Code Review")?.enabled,
+      false,
+    );
+
+    // Windows separators and flat `<viewsRoot>/<plugin.id>/...` paths both resolve to the plugin.
+    const winPlugin = {
+      id: "acme-plugin",
+      name: "Acme",
+      viewsRoot: "C:\\data\\plugins\\views\\",
+      skills: [{ name: "Code Review" }],
+    };
+    const winCatalog = resolveSkillCatalog({
+      plugins: [winPlugin],
+      providers: [
+        makeProvider("codex", true, [
+          providerSkill(
+            "code-review",
+            "C:\\data\\plugins\\views\\codex\\acme-plugin\\hash-key\\skills\\code-review\\SKILL.md",
+          ),
+        ]),
+      ],
+      settings: { ...DEFAULT_SERVER_SETTINGS, disabledSkills: ["Acme:Code Review"] },
+      projectId: null,
+      overrides: undefined,
+    });
+    assert.strictEqual(winCatalog.rows.find((row) => row.name === "code-review")?.enabled, false);
+
+    // Unrelated plugin view `<viewsRoot>/claude/other-plugin/...` must NOT match `Acme`.
+    const otherPluginCatalog = resolveSkillCatalog({
+      plugins: [acmePlugin],
+      providers: [
+        makeProvider("claudeAgent", true, [
+          providerSkill(
+            "code-review",
+            "/data/plugins/views/claude/other-plugin/hash-key/skills/code-review/SKILL.md",
+          ),
+        ]),
+      ],
+      settings: { ...DEFAULT_SERVER_SETTINGS, disabledSkills: ["Acme:code-review"] },
+      projectId: null,
+      overrides: undefined,
+    });
+    assert.strictEqual(
+      otherPluginCatalog.rows.find((row) => row.name === "code-review")?.enabled,
+      true,
+    );
+    assert.isUndefined(resolveSkillReadTarget(otherPluginCatalog, "Acme:code-review"));
+  });
 });

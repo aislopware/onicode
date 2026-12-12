@@ -71,7 +71,8 @@ let promptCheckInFlight = false;
 // Set only by an explicit user dismiss (or confirmed star check) during this session.
 let dismissedThisSession = false;
 let activeToastId: string | null = null;
-let closingToastSilently = false;
+// Track silently closed toast IDs across buffered/deferred toastManager replays.
+const silentlyClosedToastIdsRef = new Set<string>();
 // One write per connection: a server too old to know the field accepts the patch and drops it.
 const stampedGenerations = new Map<EnvironmentId, number>();
 
@@ -118,12 +119,8 @@ function syncDismissal(): void {
   if (activeToastId !== null) {
     const id = activeToastId;
     activeToastId = null;
-    closingToastSilently = true;
-    try {
-      toastManager.close(id);
-    } finally {
-      closingToastSilently = false;
-    }
+    silentlyClosedToastIdsRef.add(id);
+    toastManager.close(id);
   }
 
   if (!shouldPropagate) return;
@@ -219,7 +216,8 @@ function showStarPrompt(environmentId: EnvironmentId) {
     onClose: () => {
       closed = true;
       if (activeToastId === id) activeToastId = null;
-      if (!closingToastSilently) dismiss();
+      if (silentlyClosedToastIdsRef.delete(id)) return;
+      dismiss();
     },
     actionProps: { children: m(msg("Star on GitHub")), onClick: () => void starInPlace() },
     data: {
