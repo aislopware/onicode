@@ -323,7 +323,17 @@ export const Thread = {
       label: `delegated_task.request (${clip(task, 28)})`,
       threadId: parentThreadId,
       build: Effect.fn("Story.Thread.delegate")(function* (ctx, tid) {
-        const parentRun = (yield* projectionOf(ctx.orchestrator, tid)).runs.at(-1);
+        const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+        const parentRun =
+          runs.findLast(
+            (run) =>
+              run.status === "preparing" ||
+              run.status === "starting" ||
+              run.status === "running" ||
+              run.status === "waiting",
+          ) ??
+          runs.findLast((run) => run.status !== "queued") ??
+          runs.at(-1);
         if (parentRun === undefined || parentRun.rootNodeId === null) {
           return yield* new StepFailed({
             message: `Thread.delegate: ${tid} has no run with a root node`,

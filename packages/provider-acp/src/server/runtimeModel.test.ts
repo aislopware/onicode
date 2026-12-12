@@ -1604,6 +1604,19 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
+  it("does not treat a bare toolCall.data.name without server qualification as Onicode", () => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "other-server-html-render-1",
+      name: "html_render",
+      kind: "other",
+      title: "Render HTML",
+      status: "pending",
+    } as EffectAcpSchema.SessionNotification["update"]);
+
+    expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
+  });
+
   it("recovers server, tool, and arguments from Antigravity call_mcp_tool calls", () => {
     // agy 1.5.12 reaches MCP tools its context budget left out through call_mcp_tool.
     const toolCall = toolCallFromUpdate({

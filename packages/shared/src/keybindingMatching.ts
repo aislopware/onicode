@@ -122,9 +122,25 @@ export function duplicateSymbolLetterKey(
 }
 
 // Shift+"[" types "{" (US, JIS, ABNT2); AltGr and unshifted (Programmer Dvorak) braces stay braces.
-export function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">) {
+function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">) {
   if (!event.shiftKey || event.altKey) return undefined;
   return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
+}
+
+const SHORTCUT_SYMBOL_KEYS: ReadonlySet<string> = new Set(Object.values(EVENT_CODE_SHORTCUT_KEYS));
+
+/**
+ * Ranks a matched shortcut key for an event: a typed symbol ranks first (2),
+ * then the bracket a Shift-typed brace stands for (1), then positional fallbacks (0).
+ */
+export function shortcutKeyMatchRank(
+  event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">,
+  shortcutKey: string,
+): 0 | 1 | 2 {
+  const typedKey = normalizeEventKey(event.key);
+  const bracketKey = shiftedBracketKey(event);
+  const typedSymbol = SHORTCUT_SYMBOL_KEYS.has(typedKey) || bracketKey ? typedKey : undefined;
+  return shortcutKey === typedSymbol ? 2 : shortcutKey === bracketKey ? 1 : 0;
 }
 
 export function resolveEventKeys(

@@ -42,12 +42,12 @@ export type Step =
   | {
       readonly _tag: "Projection";
       readonly threadId: ThreadId;
-      readonly check: (projection: OrchestrationV2ThreadProjection) => void;
+      readonly check: (projection: OrchestrationV2ThreadProjection) => void | Promise<void>;
     }
   | {
       readonly _tag: "Events";
       readonly threadId: ThreadId;
-      readonly check: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => void;
+      readonly check: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => void | Promise<void>;
     }
   | {
       readonly _tag: "Runs";
@@ -124,12 +124,12 @@ export const emit = (event: ProviderEventBuilder): Step => ({ _tag: "Emit", even
 
 export const projection = (
   threadId: ThreadId,
-  check: (projection: OrchestrationV2ThreadProjection) => void,
+  check: (projection: OrchestrationV2ThreadProjection) => void | Promise<void>,
 ): Step => ({ _tag: "Projection", threadId, check });
 
 export const events = (
   threadId: ThreadId,
-  check: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => void,
+  check: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => void | Promise<void>,
 ): Step => ({ _tag: "Events", threadId, check });
 
 export const runs = (threadId: ThreadId, expected: ReadonlyArray<RunStatusSpec>): Step => ({

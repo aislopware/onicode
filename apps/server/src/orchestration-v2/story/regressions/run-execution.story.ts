@@ -1,5 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { OrchestrationV2ThreadProjection } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -103,7 +107,9 @@ describe("Regressions: Run Execution", () => {
               message.includes("provider event stream closed unexpectedly"),
             ),
           );
-          assert.notEqual(p.turnItems.find((item) => item.id === "cmd:tests")?.status, "running");
+          const cmd = p.turnItems.find((item) => item.id === "cmd:tests");
+          assert.isDefined(cmd);
+          assert.oneOf(cmd.status, ["failed", "interrupted", "cancelled", "completed"]);
         }),
       );
     },
@@ -204,26 +210,58 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
-  it.effect("[PR #35710] captures a fork's baseline before prompting the provider", () => {
-    const forkStory = Story.make({ name: "run-execution-fork-baseline" });
-    const parent = Thread.ref("baseline-parent");
-    const fork = Thread.ref("baseline-fork");
-    return forkStory(
-      Story.runningTurn(parent, "explore"),
-      Story.emit(Provider.turnCompleted(parent)),
-      Story.when(Thread.fork(parent, fork)),
-      Story.when(Thread.send(fork, "try another approach")),
-      Story.call(Provider.forkThread, { threadId: fork }),
-      Story.succeed(Provider.forkThread),
-      Story.turnStarts(fork),
-      Story.emit(Provider.turnCompleted(fork)),
-      // The baseline the fork captured before its first prompt is a usable checkpoint.
-      Story.projection(fork, (p) => {
-        const baseline = p.checkpoints.find((checkpoint) => checkpoint.ordinalWithinScope === 0);
-        assert.equal(baseline?.status, "ready");
-      }),
-    );
-  });
+  it.effect("[PR #35710] captures a fork's baseline before prompting the provider", () =>
+    Effect.gen(function* () {
+      const releaseBaseline = yield* Deferred.make<void>();
+      let baselineEntered = false;
+      let baselineCompletedAt: number | undefined;
+      const forkStory = Story.make({
+        name: "run-execution-fork-baseline",
+        onBaselineCapture: (threadId) =>
+          threadId.includes("baseline-fork")
+            ? Effect.gen(function* () {
+                baselineEntered = true;
+                yield* Deferred.await(releaseBaseline);
+                baselineCompletedAt = DateTime.toEpochMillis(yield* DateTime.now);
+              })
+            : Effect.void,
+      });
+      const parent = Thread.ref("baseline-parent");
+      const fork = Thread.ref("baseline-fork");
+      yield* forkStory(
+        Story.runningTurn(parent, "explore"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, fork)),
+        Story.when(Thread.send(fork, "try another approach")),
+        Story.call(Provider.forkThread, { threadId: fork }),
+        Story.succeed(Provider.forkThread),
+        // Hold baseline capture past a clock advance so startTurn cannot run before capture finishes.
+        Story.advance("1 second"),
+        Story.projection(fork, () => {
+          assert.isTrue(baselineEntered);
+          assert.isUndefined(baselineCompletedAt);
+          Deferred.doneUnsafe(releaseBaseline, Exit.void);
+        }),
+        Story.advance("1 millis"),
+        Story.call(Provider.startTurn, { threadId: fork }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(fork)),
+        Story.projection(fork, (p) => {
+          assert.isDefined(baselineCompletedAt);
+          const startedAt = p.providerTurns[0]?.startedAt;
+          assert.isTrue(startedAt != null);
+          if (startedAt == null) return;
+          assert.isAtLeast(DateTime.toEpochMillis(startedAt), baselineCompletedAt);
+        }),
+        Story.emit(Provider.turnCompleted(fork)),
+        // The baseline the fork captured before its first prompt is also materialized as a ready checkpoint.
+        Story.projection(fork, (p) => {
+          const baseline = p.checkpoints.find((checkpoint) => checkpoint.ordinalWithinScope === 0);
+          assert.equal(baseline?.status, "ready");
+        }),
+      );
+    }),
+  );
 
   it.effect(
     "[#17154] Stop settles a run's native children and a late child completion cannot reopen them",
