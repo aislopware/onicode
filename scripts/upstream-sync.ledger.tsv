@@ -9012,3 +9012,4 @@ cdc1f9ebde	take	ported ACP v2 state_update background terminals; preserved fx co
 461f8e1536	take	fix(web): keep right-to-left commit messages in order while typing (#54500)
 0608e73358	take	ported Homebrew brew wrapper prefix check preserving Onicode AppImage test
 2f9b3d97e9	take	fix(web): respect right-to-left text in worktree branch naming instructions (#54518)
+ac1e1d3d58	take	fix(web): register bundled math speech rules before the engine starts (#54512)
