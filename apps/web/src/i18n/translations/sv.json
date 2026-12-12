@@ -19043,7 +19043,6 @@
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "d15c3375b72fa1de": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
   "6601877529f4e924": "Mapprader på två rader",
-  "3c308ae0ad70a2b1": "Högerklicka på en tråd för att öppna den i ett eget fönster.",
   "d5955ff43dc976f4": "Fristående trådfönster",
   "c7db92800b6b1f4c": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns Onicode-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "b43641ed4dc3539a": "Arbetsflöden",
@@ -24491,6 +24490,26 @@
       }
     ]
   ],
+  "44f4b38d4af447bd": [
+    "Uppdatera ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ],
+    " på ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " dator"],
+        "other": [["machines"], " datorer"]
+      }
+    ]
+  ],
   "e1d8d85e5aa14824": [
     "Uppdatera ",
     [
@@ -25496,5 +25515,17 @@
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
   "0a669d9783403000": "Öppna diff",
-  "75564189a4660dd1": "Sök i terminalen"
+  "75564189a4660dd1": "Sök i terminalen",
+  "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
+  "1fc9a5b50f2757e7": "Det gick inte att öppna trådfönstret",
+  "9bcd5d376f71671d": "Den här webbläsarfliken finns i huvudfönstret",
+  "8d5cae422ef84b98": "Återgå till huvudfönstret för att visa webbläsaren",
+  "33f48a29f21532b7": "Tråd: öppna i eget fönster",
+  "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn.",
+  "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Flytta upp",
+  "020d18c320e5dd3f": "Flytta ned",
+  "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
+  "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]]
 }

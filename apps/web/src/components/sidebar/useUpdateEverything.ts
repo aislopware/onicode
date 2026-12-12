@@ -1,7 +1,6 @@
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@onicode/client-runtime/connection";
-import { PROVIDER_DISPLAY_NAMES } from "@onicode/contracts";
 
 import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -82,13 +81,7 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
       localMachines: machines.filter((machine) => machine.hostedByThisApp),
       servers,
       skipped,
-      providerMachines: providers.machines.map((machine) => ({
-        environmentId: machine.environmentId,
-        label: machine.label,
-        providers: machine.candidates.map(
-          (candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver,
-        ),
-      })),
+      providerMachines: providers.machines,
     },
     resolve,
   );

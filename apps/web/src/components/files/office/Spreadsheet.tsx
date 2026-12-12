@@ -230,7 +230,7 @@ export default function Spreadsheet(props: {
             onClick={() => show(tab.index)}
             className={cn(
               panelTabVariants({ active: tab.index === opened.layout.info.activeSheet }),
-              "px-2.5",
+              "px-2.5 forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:focus-visible:outline-4 forced-colors:aria-selected:focus-visible:-outline-offset-4",
             )}
           >
             {tab.name}

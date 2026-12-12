@@ -221,6 +221,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   canSteer: boolean;
   alternateShortcuts?: ReadonlyArray<KeybindingShortcut> | undefined;
   alternateShortcutLabel: string | null;
+  stopShortcutLabel?: string | null;
   voiceInputActive?: boolean;
   isSendBusy: boolean;
   isSendHeld?: boolean;
@@ -252,6 +253,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         canSteer={props.canSteer}
         alternateShortcuts={props.alternateShortcuts}
         alternateShortcutLabel={props.alternateShortcutLabel}
+        stopShortcutLabel={props.stopShortcutLabel ?? null}
         voiceInputActive={props.voiceInputActive ?? false}
         isSendBusy={props.isSendBusy}
         isSendHeld={props.isSendHeld ?? false}

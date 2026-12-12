@@ -926,7 +926,7 @@ export const layer: Layer.Layer<
         const checkpointCaptureCommandId = CommandId.make(
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
-        // Stopped runs capture rollback points for the next message; enqueue before later starts on this effect lane.
+        // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
         // Mid-turn unexpected CLI crashes enqueue a separate crash-continuation effect (capped at 1
         // per chain via `restartContinuationOfRunId === undefined`) atomically with the failed run.
         const eligibleMidTurnCrash =
@@ -956,22 +956,16 @@ export const layer: Layer.Layer<
             : [];
         const finalization = {
           effects: [
-            ...(input.terminal.status === "completed" ||
-            input.terminal.status === "interrupted" ||
-            input.terminal.status === "cancelled"
-              ? [
-                  {
-                    id: checkpointCaptureEffectId(input.run.id, input.attempt.id),
-                    commandId: checkpointCaptureCommandId,
-                    threadId: input.run.threadId,
-                    request: {
-                      type: "checkpoint.capture" as const,
-                      runId: input.run.id,
-                      scopeId: input.checkpointScope.id,
-                    },
-                  },
-                ]
-              : []),
+            {
+              id: checkpointCaptureEffectId(input.run.id, input.attempt.id),
+              commandId: checkpointCaptureCommandId,
+              threadId: input.run.threadId,
+              request: {
+                type: "checkpoint.capture" as const,
+                runId: input.run.id,
+                scopeId: input.checkpointScope.id,
+              },
+            },
             ...crashContinuationEffect,
           ],
           events: [

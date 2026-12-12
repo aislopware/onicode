@@ -8834,3 +8834,44 @@ a91ed384af	take	Port high-contrast stroke swatch styling in ImageAnnotationOverl
 90e275a07a	take	Port paste PR URL into search to open PR on web & mobile (preserved openEnvironmentSettings and isImeKeyDown)
 31a79a56dc	take	Port RTL textDirection on PullRequestStackLayerContent + browser test
 aeb638c8cc	take	Port high-contrast forced-color-adjust classes in color-picker.tsx (preserved outline-ring-inset and rounded-sm)
+47ea20114e	take	fix(web): Find in rendered Markdown starts on the first visible match instead of jumping past a Mermaid diagram (#54004)
+b202ad0b2a	take	Port dev app single-instance cleanup & backoff (remapped DesktopClerk second-instance guard to DesktopDeepLinks.ts + test; preserved inspectPort/mockKeychain/loadedBuild)
+1e7b9f4637	take	Port distinct provider counting across machines + 11-locale plural key (preserved single-channel updater imports, updated updateEverything.logic.test.ts)
+4da26d0149	take	fix(web): an issue title in the detail panel reads right to left (#54012)
+8099508415	take	fix(shared): preview XML external entity attachments as text (#53810)
+f301016c74	take	Port thread pop-outs full workspace (retargeted @pierre/diffs@1.7.3 shadow-root sheet patch + vp i; added SquareArrowDownLeftIcon to ~/icons; omitted GuestShareControls/guestShareDialogState/docs/internals; preserved onicode.json, ONICODE_FILE_ICON_SPRITE, oni-thread-popout, fallbackProjects, per-document bundled terminal fonts, and 11-locale i18n)
+59f7df5494	take	fix(web): provider accent colours show in high contrast mode (#54008)
+7c0420f297	take	fix(pi): whitespace-only text blocks no longer show as "(empty response)" (#54022)
+7fb43516ad	take	fix(shared): licence and copying file attachments preview as text (#54028)
+b053e81696	take	Port legacy protocol-3 service update start guard (remapped cloud/serviceProtocol.ts -> service/serviceProtocol.ts; scrubbed T3 Code -> Onicode)
+3cc5aa270d	take	fix(web): the open draft stays marked in the sidebar in high contrast mode (#54036)
+e4eacd797d	take	Port high-contrast open sheet tab outline in Spreadsheet.tsx (preserved Capy panelTabVariants)
+7289d32435	take	fix(shared): preview desktop entry attachments as text on Linux (#54030)
+4ce65c3f72	take	Port moved-thread archived continuation hiding across client-runtime, web, and classic RN mobile (omitted removed mobile-nitro)
+43280ec66b	take	fix(provider-core): offer Update now behind Omarchy's account dispatcher (#54069)
+934147c857	take	Port high-contrast menu/select/separator forced-colors (preserved Capy -mx-1 in menu.tsx)
+229314ac0e	take	fix(provider-core): update the Bun install that owns the provider CLI (#54049)
+67ca9ea7d3	take	Port failed-turn checkpoint capture & Edit from here (adapted to isCaptured/awaitsCapture + failed stopSignals guard in CheckpointCaptureService.ts; preserved checkpointCaptureEffectId & PR #1110 crashContinuationEffect in RunExecutionService.ts)
+709781de6a	take	fix(client-runtime): work-log commands show \u and \U escapes as their characters (#54050)
+c7d0a59533	take	fix(web): the selected pull request and issue rows show in high contrast mode (#54051)
+8f44ca3e56	take	preserve link-jump tracking across pinch zoom
+3377e2b448	take	preserve hover:bg-accent/60
+76e3011345	take	preserve useLinkedIssueSummary imports
+249c01bb1e	take	omit mobile-nitro Swift files; narrow Animated.ScrollView className
+16e3e96445	take	test(web): drop the flaky unsaved-comment-edit Timeline browser test (#54091)
+f52be6faaa	take	preserve Capy border/accent tokens with forced-colors outline
+2e0447e88a	take	apply forced-colors classes to shared SEGMENT class
+50ab01ebad	take	use await using _settings = setup() in browser test
+eecdc4ac0b	take	fix(web): the current Workflows inbox row shows in high contrast mode (#54096)
+7da7ba4342	take	fix(shared): preview GNUmakefile, Pipfile, Podfile, Caddyfile and Tiltfile as text (#54092)
+36df167dc7	take	fix(models): prompt for a Codex update when GPT-6.3 Astra is missing (#54108)
+a76626422d	take	preserve SPEECH_ANSWER_TIMEOUT in stream.ts and replayable CPU-recovery cap in SpeechService.ts
+1e53a999a1	take	omit mobile-nitro; preserve moveQueuedRunFirst, sendQueuedRunNow/awaitsCompaction, and context breakdown
+6da40b3302	take	omit mobile-nitro files; keep firstLineTitle export
+c309072ddc	take	preserve inlineContextLength (#968), corruptedNotes (#1018), and steer replaceAppNotes
+1234e16ec5	take	fix(pi): a subagent whose launch fails shows as failed instead of running (#54107)
+36024a8dd1	take	keep retireThread/otherWorkingThreads; add holdForTurnStart to ProviderTurnControlService.test.ts mock
+13e8bab99a	take	fix(web): copying compact raw HTML lists keeps each block on its own line (#54109)
+acf7a72103	take	remap client-runtime/state/threadOrder.ts to apps/mobile/src/features/threads/threadOrder.ts; preserve groupsFirst planIds
+ceed760210	take	preserve turn-item.updated branch in deliverDeferredSteers
+71469b0f91	take	preserve delegated fast-settle queued-run guard in Orchestrator.ts, payloadField() in ProjectionStore.ts, and CommandId/MessageId imports in UsageLimitRecoveryWorker.ts

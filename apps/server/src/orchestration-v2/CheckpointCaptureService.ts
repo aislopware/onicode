@@ -46,12 +46,16 @@ const isStopped = (run: OrchestrationV2Run) =>
 // uses the same lane and can precede a capture retry; preserve the restored workspace and run.
 const isCaptured = (run: OrchestrationV2Run) =>
   run.status === "rolled_back" ||
-  (run.checkpointId !== null && (run.status === "completed" || isStopped(run)));
+  (run.checkpointId !== null &&
+    (run.status === "completed" || isStopped(run) || run.status === "failed"));
 
 // Runs settle before capture; `waiting` is a run persisted before captures ran after settling, or
 // one a command that read it as held wrote back.
 const awaitsCapture = (run: OrchestrationV2Run) =>
-  run.status === "waiting" || run.status === "completed" || isStopped(run);
+  run.status === "waiting" ||
+  run.status === "completed" ||
+  isStopped(run) ||
+  run.status === "failed";
 
 export interface CheckpointCaptureServiceV2Shape {
   readonly execute: (input: {
@@ -261,13 +265,14 @@ export const layer: Layer.Layer<
           }
           // A Stop accepted once the provider's turn had ended stored only its request. That Stop
           // still wins, and gets its result here.
-          const stopSignals = isStopped(currentRun)
-            ? []
-            : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
-                turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
-                turnItemStatuses: ["completed", "interrupted"],
-                turnItemRunIds: [currentRun.id],
-              })).turnItems;
+          const stopSignals =
+            isStopped(currentRun) || currentRun.status === "failed"
+              ? []
+              : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
+                  turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+                  turnItemStatuses: ["completed", "interrupted"],
+                  turnItemRunIds: [currentRun.id],
+                })).turnItems;
           // A Stop that reached a completed turn with no provider turn to interrupt came after the
           // turn ended: the turn stays completed, as Stop reported no active run.
           const stopRequest = stopSignals.some((item) => item.type === "run_interrupt_result")

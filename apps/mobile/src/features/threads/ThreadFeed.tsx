@@ -100,6 +100,7 @@ import type { ToolCallVisibility } from "@onicode/contracts/settings";
 import { encodeComposerContextFragment } from "@onicode/shared/composerContextClipboard";
 import { hasThreadLinks, parseThreadLinkHref, threadLinkRefs } from "@onicode/shared/threadLinks";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH, sanitizeLinkedPrompt } from "@onicode/shared/promptLinks";
+import { parseWorkflowRunHref } from "@onicode/shared/workflowRunLinks";
 import {
   parseComposerContextHref,
   collectComposerContextReferences,
@@ -1336,7 +1337,13 @@ const THREAD_MEDIA_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 };
 function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animated.ScrollView>) {
   return (
     <NativeScrollViewMarker style={{ flex: 1 }}>
-      <Animated.ScrollView {...props} />
+      <Animated.ScrollView
+        {...props}
+        className={cn(
+          typeof props.className === "string" ? props.className : undefined,
+          "bg-screen",
+        )}
+      />
     </NativeScrollViewMarker>
   );
 }
@@ -3867,6 +3874,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (parseMessageThreadLink(href)) {
       const target = resolveLinkedThread(href);
       if (target) openThreadLink(target);
+      return;
+    }
+    const workflowRun = parseWorkflowRunHref(href);
+    if (workflowRun) {
+      navigation.navigate("WorkflowRun", workflowRun);
       return;
     }
     const media = resolveMarkdownMediaPreview(href, {

@@ -896,6 +896,8 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStoreV2Error>;
   readonly getLimitRecoveryCandidates: (options: {
+    readonly threadId?: ThreadId;
+    readonly includePendingResumes?: boolean;
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
@@ -6827,6 +6829,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1
           )
           WHERE t.deleted_at IS NULL
+            AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
+            AND t.provider_instance_id = r.provider_instance_id
             -- The sweep runs every scheduler tick. Without this list the latest-run
             -- lookup above sorts every run of every thread, tens of milliseconds
             -- for one long thread; only threads with a usage-limit failure qualify.
@@ -6834,6 +6838,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
               -- Spelled as in 104_BackgroundRecoveryIndexes so the partial index serves it.
               WHERE failure.type = 'error' AND failure.status = 'failed'
+                AND ${options.threadId === undefined ? sql`1` : sql`failure.thread_id = ${options.threadId}`}
                 AND CASE WHEN json_valid(failure.payload_json) THEN
                   json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
                   ELSE 0 END
@@ -6848,10 +6853,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${payloadField("t.payload_json", "$.limitRecovery.runId")} IS r.run_id
                 AND ${payloadField("t.payload_json", "$.limitRecovery.resetAt")} IS ${payloadField("item.payload_json", "$.failure.resetAt")}
                 AND ${payloadField("t.payload_json", "$.limitRecovery.autoResume")} = 1
-                AND julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) <= julianday(${DateTime.formatIso(options.now)})
                 AND (
-                  ${payloadField("t.payload_json", "$.snoozedUntil")} IS NULL
-                  OR julianday(${payloadField("t.payload_json", "$.snoozedUntil")}) <= julianday(${DateTime.formatIso(options.now)})
+                  ${booleanInt(options.includePendingResumes === true)}
+                  OR (
+                    julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) <= julianday(${DateTime.formatIso(options.now)})
+                    AND (
+                      ${payloadField("t.payload_json", "$.snoozedUntil")} IS NULL
+                      OR julianday(${payloadField("t.payload_json", "$.snoozedUntil")}) <= julianday(${DateTime.formatIso(options.now)})
+                    )
+                  )
                 )
               )
               OR (

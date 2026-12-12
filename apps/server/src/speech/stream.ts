@@ -61,7 +61,10 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         if (command.type === "start") {
           if (stream) return yield* fail("Speech stream already started.");
           stream = yield* speech
-            .startStream(command.options)
+            .startStream(command.options, {
+              audioEncoding: command.audioEncoding,
+              partialText: command.partialText,
+            })
             .pipe(Scope.provide(scope), Effect.timeout(SPEECH_ANSWER_TIMEOUT));
           yield* send({ type: "ready" });
           return;

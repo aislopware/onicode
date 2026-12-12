@@ -56,6 +56,7 @@ vi.mock("react", () => ({
     if (cleanup) state.cleanups.push(cleanup);
   },
 }));
+vi.mock("../threadPopoutActions", () => ({ popOutThread: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
 }));

@@ -263,6 +263,7 @@ function makeIntegrationLayer(options?: {
           dispatchLocalEnvironmentBootstrapsChanged: Effect.void,
           zoomMain: () => Effect.die("unexpected zoom"),
           allowThreadPopout: () => Effect.void,
+          threadPopout: () => Effect.succeedNone,
           revealThreadPopout: () => Effect.void,
           runMainContentsCommand: () => Effect.die("unexpected main contents command"),
           syncAppearance: Effect.void,

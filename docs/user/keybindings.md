@@ -179,8 +179,11 @@ a shortcut.
 
 ## Commands with special behavior
 
-`thread.stop` interrupts the running turn in the focused thread. It has no default
-shortcut; assign one in **Settings → Keybindings**.
+`thread.stop` (`Escape` by default) interrupts the running turn in the focused thread
+when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
+
+`thread.popout` (desktop only) opens the thread in its own window or returns it to the main
+window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 
 `thread.regenerateTitle` generates a new title for the focused thread, like
 **Regenerate title** in the thread menu. It has no default shortcut.
