@@ -22825,7 +22825,6 @@
   "a836a4f621b15434": "Apple Speech (nicht verfügbar)",
   "f08f50f15e5fb4d4": "Schlüssel verwalten",
   "a00f790f49e96b07": "Nicht heruntergeladen",
-  "5d91deb6e6c5cb88": "Bereit",
   "d659486fcc3a2f0b": [
     "Dein erstes Diktat nutzt ",
     ["label"],
@@ -24835,5 +24834,8 @@
   "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
   "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text",
   "c6fcc247fc1ddb08": "„Nächsten Prompt vorschlagen“ auf Standard zurücksetzen",
-  "c58b93a7d1fc5b54": "Issue"
+  "c58b93a7d1fc5b54": "Issue",
+  "fd57ce952a2aa416": "optional",
+  "22061727f95c9104": "Gate-Skript",
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
 }

@@ -20440,7 +20440,7 @@
   "c65abbd37077ac5b": ["Leverantör som inte stöds (", ["kind"], ")"],
   "ba78c6716c210007": ["Kunde inte låsa ", ["label"]],
   "780f93405e758d08": ["Låste ", ["label"]],
-  "5d91deb6e6c5cb88": "Redo",
+  "5d91deb6e6c5cb88": "Klar",
   "2da10feda785e931": "Inte inloggad",
   "bc5b6345bd95438a": "CLI saknas",
   "921e608e5fef7ef6": "Fel",
@@ -22676,7 +22676,6 @@
   "a836a4f621b15434": "Apple Speech (inte tillgängligt)",
   "f08f50f15e5fb4d4": "Hantera nyckel",
   "a00f790f49e96b07": "Inte nedladdad",
-  "5d91deb6e6c5cb88": "Klar",
   "d659486fcc3a2f0b": [
     "Din första diktering använder ",
     ["label"],
@@ -24648,5 +24647,8 @@
   "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
   "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext",
   "c6fcc247fc1ddb08": "Återställ förslag på nästa prompt till standard",
-  "c58b93a7d1fc5b54": "Ärende"
+  "c58b93a7d1fc5b54": "Ärende",
+  "fd57ce952a2aa416": "valfritt",
+  "22061727f95c9104": "Kontrollskript",
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
 }

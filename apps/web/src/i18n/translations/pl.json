@@ -24524,7 +24524,6 @@
   "a836a4f621b15434": "Apple Speech (niedostępne)",
   "f08f50f15e5fb4d4": "Zarządzaj kluczem",
   "a00f790f49e96b07": "Nie pobrano",
-  "5d91deb6e6c5cb88": "Gotowy",
   "d659486fcc3a2f0b": [
     "Pierwsze dyktowanie użyje ",
     ["label"],
@@ -26668,5 +26667,8 @@
   "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
   "d2f2aa0fd4e21fc9": "tab complete autouzupełnianie uzupełnianie przewiduj następny prompt wiadomość claude codex tekst widmo",
   "c6fcc247fc1ddb08": "Przywróć domyślne ustawienie sugerowania następnego promptu",
-  "c58b93a7d1fc5b54": "Zgłoszenie"
+  "c58b93a7d1fc5b54": "Zgłoszenie",
+  "fd57ce952a2aa416": "opcjonalnie",
+  "22061727f95c9104": "Skrypt warunku",
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
 }

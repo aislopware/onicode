@@ -22910,7 +22910,6 @@
   "a836a4f621b15434": "Apple Speech (indisponible)",
   "f08f50f15e5fb4d4": "Gérer la clé",
   "a00f790f49e96b07": "Non téléchargé",
-  "5d91deb6e6c5cb88": "Prêt",
   "d659486fcc3a2f0b": [
     "Votre première dictée utilise ",
     ["label"],
@@ -24925,5 +24924,8 @@
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
   "d2f2aa0fd4e21fc9": "tab complete autocomplétion complétion prédire prochain prompt message claude codex texte fantôme",
   "c6fcc247fc1ddb08": "Réinitialiser la suggestion du prochain prompt à la valeur par défaut",
-  "c58b93a7d1fc5b54": "Ticket"
+  "c58b93a7d1fc5b54": "Ticket",
+  "fd57ce952a2aa416": "facultatif",
+  "22061727f95c9104": "Script de contrôle",
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
 }

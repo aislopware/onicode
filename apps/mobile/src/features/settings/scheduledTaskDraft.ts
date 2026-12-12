@@ -228,6 +228,7 @@ export type ScheduledTaskDraft = {
   readonly enabled: boolean;
   readonly startFromOrigin: boolean;
   readonly runtimeMode: RuntimeMode;
+  readonly gateScript: string;
 };
 
 // Fields a mode leaves behind when the user switches away and back are not edits.
@@ -287,6 +288,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.enabled,
     worktree ? draft.startFromOrigin : null,
     draft.runtimeMode,
+    draft.gateScript,
   ]);
 }
 
@@ -349,6 +351,7 @@ export function createDraft(
     enabled: true,
     startFromOrigin: true,
     runtimeMode: "full-access",
+    gateScript: "",
   };
 }
 
@@ -431,5 +434,6 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
         ? (task.workspaceStrategy.startFromOrigin ?? false)
         : true,
     runtimeMode: task.runtimeMode,
+    gateScript: task.gateScript ?? "",
   };
 }

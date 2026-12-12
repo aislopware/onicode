@@ -22798,7 +22798,6 @@
   "a836a4f621b15434": "Apple Speech (no disponible)",
   "f08f50f15e5fb4d4": "Gestionar clave",
   "a00f790f49e96b07": "No descargado",
-  "5d91deb6e6c5cb88": "Listo",
   "d659486fcc3a2f0b": [
     "Tu primer dictado usa ",
     ["label"],
@@ -24819,5 +24818,8 @@
   "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
   "d2f2aa0fd4e21fc9": "tab complete autocompletar completado predecir siguiente prompt mensaje claude codex texto fantasma",
   "c6fcc247fc1ddb08": "Restablecer la sugerencia del siguiente prompt al valor predeterminado",
-  "c58b93a7d1fc5b54": "Issue"
+  "c58b93a7d1fc5b54": "Issue",
+  "fd57ce952a2aa416": "opcional",
+  "22061727f95c9104": "Script de control",
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
 }
