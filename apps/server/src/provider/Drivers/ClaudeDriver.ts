@@ -1,4 +1,9 @@
-import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@onicode/contracts";
+import {
+  ClaudeSettings,
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  type ServerProvider,
+} from "@onicode/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -64,10 +69,21 @@ import {
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
+  makeClaudeCredentialKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
+import {
+  buildServerProviderManagedPool,
+  detectManagedClaudeBinary,
+  hasManagedPoolLaunchArg,
+  MANAGED_STATUS_CACHE_FILENAME,
+  managedFleetUsageToServerLimits,
+  managedPoolSlug,
+  managedZoneConfigDir,
+  readClaudeManagedStatus,
+} from "./ClaudeManaged.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
@@ -95,7 +111,11 @@ export type ClaudeDriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ServerConfig.ServerConfig;
 
-export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.Path> = {
+export const ClaudeDriver: ProviderDriver<
+  ClaudeSettings,
+  ClaudeDriverEnv,
+  Path.Path | FileSystem.FileSystem
+> = {
   driverKind: DRIVER_KIND,
   metadata: {
     displayName: "Claude",
@@ -141,9 +161,83 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       enabled,
       binaryPath: expandHomePath(config.binaryPath, homeDirectory),
     } satisfies ClaudeSettings;
+    const { isManaged } = yield* detectManagedClaudeBinary(effectiveConfig.binaryPath, processEnv);
+    const managedStatusCachePath = path.join(
+      host.paths.providerStatusCacheDir,
+      MANAGED_STATUS_CACHE_FILENAME,
+    );
+    const managedStatus =
+      isManaged && enabled
+        ? yield* readClaudeManagedStatus(effectiveConfig.binaryPath, processEnv, {
+            cacheFilePath: managedStatusCachePath,
+          }).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          )
+        : undefined;
+    const configuredPool = environment
+      ?.findLast((variable) => variable.name.toUpperCase() === "SCC_POOL")
+      ?.value.trim();
+    const isDefaultClaudeInstance = instanceId === defaultInstanceIdForDriver(DRIVER_KIND);
+    const defaultPoolFromStatus = managedStatus?.pools?.find((pool) => pool.isDefault)?.name;
+    const managedPoolConfigError = !isManaged
+      ? undefined
+      : hasManagedPoolLaunchArg(effectiveConfig.launchArgs)
+        ? "Remove --pool from Launch arguments; configure SCC_POOL in Environment variables so pool isolation stays enforced."
+        : !isDefaultClaudeInstance && !configuredPool
+          ? "Managed Claude pool (SCC_POOL) is missing or awaiting sync approval."
+          : undefined;
+    // Hard-block misconfigured enabled managed instances at creation so turns, queued runs,
+    // schedules, and text generation can never bypass pool isolation.
+    if (enabled && managedPoolConfigError !== undefined) {
+      return yield* new ProviderDriverError({
+        driver: DRIVER_KIND,
+        instanceId,
+        detail: managedPoolConfigError,
+      });
+    }
+    const effectivePool = isManaged
+      ? configuredPool || (isDefaultClaudeInstance ? defaultPoolFromStatus : undefined)
+      : undefined;
+    const managedPoolInfo =
+      isManaged && effectivePool
+        ? managedStatus?.pools?.find(
+            (pool) => pool.name.toLowerCase() === effectivePool.toLowerCase(),
+          )
+        : undefined;
+    let managedZone: string | undefined = managedPoolInfo?.egressZone?.trim() || undefined;
+    if (isManaged && managedZone === undefined && effectivePool !== undefined) {
+      const slug = managedPoolSlug(effectivePool);
+      const diskZoneDir = slug ? managedZoneConfigDir(homeDirectory, slug, path) : undefined;
+      if (
+        diskZoneDir &&
+        (yield* fileSystem.exists(diskZoneDir).pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        managedZone = slug;
+      }
+    }
+    const regionalTranscriptHome =
+      isManaged && managedZone !== undefined && managedZone !== "default"
+        ? managedZoneConfigDir(homeDirectory, managedZone, path)
+        : undefined;
+    const transcriptHome = isManaged
+      ? (regionalTranscriptHome ?? path.resolve(homeDirectory, ".claude"))
+      : yield* resolveClaudeHomePath(effectiveConfig, processEnv);
+    const spawnProcessEnv: NodeJS.ProcessEnv = isManaged
+      ? {
+          ...processEnv,
+          CLAUDE_CONFIG_DIR: undefined,
+          ...(effectivePool ? { SCC_POOL: effectivePool } : {}),
+        }
+      : processEnv;
+    // Managed launchers own CLAUDE_CONFIG_DIR via SCC_PINNED_ENV; clear homePath for spawns.
+    const spawnConfig: ClaudeSettings = isManaged
+      ? { ...effectiveConfig, homePath: "" }
+      : effectiveConfig;
     const resolveMaintenance = yield* makeClaudeMaintenanceResolution({
-      binaryPath: effectiveConfig.binaryPath,
-      env: processEnv,
+      binaryPath: spawnConfig.binaryPath,
+      env: spawnProcessEnv,
       npmCacheDir: path.join(host.paths.providerStatusCacheDir, "npm"),
     }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -151,8 +245,35 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.provideService(Path.Path, path),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
-    const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
-    const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
+    // When managed status (live and persisted cache) is completely unavailable on an offline
+    // first boot, treat the continuation key as unknown so threads neither compare nor flip
+    // between `local` and the real server URL once online.
+    const managedServerUrl = managedStatus?.serverUrl?.trim();
+    const continuationGroupKey = isManaged
+      ? managedServerUrl
+        ? yield* makeClaudeContinuationGroupKey(spawnConfig, spawnProcessEnv, {
+            managed: {
+              serverUrl: managedServerUrl,
+              pool: effectivePool,
+              egressZone: managedZone,
+              transcriptHome,
+            },
+          })
+        : undefined
+      : yield* makeClaudeContinuationGroupKey(spawnConfig, spawnProcessEnv);
+    const credentialKey = isManaged
+      ? undefined
+      : yield* makeClaudeCredentialKey(effectiveConfig, processEnv);
+    const configDir = transcriptHome;
+    const managedPoolMeta =
+      isManaged && effectivePool
+        ? buildServerProviderManagedPool({
+            status: managedStatus,
+            poolName: effectivePool,
+            poolInfo: managedPoolInfo,
+            egressZone: managedZone,
+          })
+        : undefined;
     const stampInstanceIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -164,7 +285,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const canInstall = ["", "claude"].includes(config.binaryPath.trim());
     const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
       ...stampInstanceIdentity(provider),
-      setup: { canAuthenticate: true, canInstall },
+      setup: { canAuthenticate: !isManaged, canInstall: !isManaged && canInstall },
+      ...(managedPoolMeta === undefined ? {} : { managedPool: managedPoolMeta }),
     });
 
     const scopedLimitNames = yield* makeClaudeScopedLimitNames;
@@ -177,8 +299,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
     // The SDK's user source is the host's home, not a custom one; same rule as the adapter.
     const customHome =
-      effectiveConfig.homePath.trim().length > 0 ||
-      processEnv.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR;
+      !isManaged &&
+      (effectiveConfig.homePath.trim().length > 0 ||
+        spawnProcessEnv.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR);
     // Only a successful probe records routes, so a failed one never sends turns back to slugs
     // the backend rejects.
     const modelRoutes = yield* makeClaudeCodeModelRoutes(
@@ -205,7 +328,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         accentColor,
         environment,
         enabled,
-        config,
+        config: isManaged ? { ...config, homePath: "" } : config,
       },
       {
         scopedLimitNames,
@@ -217,6 +340,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.map((current) => current?.version),
         ),
         usesApiCredentials,
+        isManaged,
+        managedPool: effectivePool,
+        ...(regionalTranscriptHome === undefined ? {} : { transcriptHome: regionalTranscriptHome }),
       },
     ).pipe(
       Effect.mapError(
@@ -230,20 +356,20 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       ),
     );
     const textGeneration = yield* makeClaudeTextGeneration(
-      effectiveConfig,
-      processEnv,
+      spawnConfig,
+      spawnProcessEnv,
       turnModelCatalog,
       modelRoutes.route,
       usesApiCredentials,
     );
 
-    // Per-instance capabilities cache: keyed on binary + resolved HOME so
+    // Per-instance capabilities cache: keyed on binary + resolved HOME + pool so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
     const lastGoodCapabilities = yield* Ref.make<ClaudeCapabilitiesProbe | undefined>(undefined);
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
-        probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
+        probeClaudeCapabilities(spawnConfig, spawnProcessEnv, stateDir).pipe(
           Effect.map((capabilities) => ({ _tag: "fresh" as const, capabilities })),
           Effect.tap(({ capabilities }) =>
             Effect.all([
@@ -284,9 +410,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       },
     );
     const capabilitiesCacheKey = yield* makeClaudeCapabilitiesCacheKey(
-      effectiveConfig,
+      spawnConfig,
       stateDir,
-      processEnv,
+      spawnProcessEnv,
     );
     const resolveCapabilities = Cache.get(capabilitiesProbeCache, capabilitiesCacheKey).pipe(
       Effect.map((result) => result.capabilities),
@@ -296,14 +422,24 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.andThen(
         modelCatalog.pipe(
           Effect.flatMap((catalog) =>
-            checkClaudeProviderStatus(
-              effectiveConfig,
-              () => resolveCapabilities,
-              processEnv,
-              stateDir,
-              catalog,
-              scopedLimitNames,
-            ),
+            managedPoolConfigError !== undefined
+              ? makePendingClaudeProvider(spawnConfig, catalog).pipe(
+                  Effect.map((pending) => ({
+                    ...pending,
+                    status: "error" as const,
+                    availability: "unavailable" as const,
+                    unavailableReason: managedPoolConfigError,
+                    message: managedPoolConfigError,
+                  })),
+                )
+              : checkClaudeProviderStatus(
+                  spawnConfig,
+                  () => resolveCapabilities,
+                  spawnProcessEnv,
+                  stateDir,
+                  catalog,
+                  scopedLimitNames,
+                ),
           ),
           Effect.tap((provider) =>
             provider.auth.status === "unauthenticated"
@@ -322,12 +458,28 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkUsageLimits = Effect.gen(function* () {
-      if (!effectiveConfig.enabled) return undefined;
+      if (!effectiveConfig.enabled || managedPoolConfigError !== undefined) return undefined;
       const current = yield* readCurrentSnapshot;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      if (isManaged && effectivePool) {
+        const latestManagedStatus = yield* readClaudeManagedStatus(
+          spawnConfig.binaryPath,
+          spawnProcessEnv,
+          { bypassCache: true, cacheFilePath: managedStatusCachePath },
+        );
+        const latestPool = latestManagedStatus?.pools?.find(
+          (pool) => pool.name.toLowerCase() === effectivePool.toLowerCase(),
+        );
+        const fleetLimits = latestPool?.fleetUsage
+          ? managedFleetUsageToServerLimits(latestPool.fleetUsage, checkedAt)
+          : undefined;
+        if (fleetLimits !== undefined) {
+          return { usageLimits: fleetLimits };
+        }
+      }
       const probed = yield* probeClaudeCapabilities(
-        effectiveConfig,
-        processEnv,
+        spawnConfig,
+        spawnProcessEnv,
         stateDir,
         "usageOnly",
       ).pipe(Effect.result);
@@ -410,23 +562,32 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
     readCurrentSnapshot = snapshot.getSnapshot;
 
-    const auth = yield* makeClaudeAuth({
-      instanceId,
-      credentialKey: continuationGroupKey,
-      binaryPath: effectiveConfig.binaryPath,
-      environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
-      onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
-        Effect.andThen(snapshot.refresh),
-        Effect.ignore,
-      ),
-    });
+    const auth =
+      isManaged || credentialKey === undefined
+        ? undefined
+        : yield* makeClaudeAuth({
+            instanceId,
+            credentialKey,
+            binaryPath: effectiveConfig.binaryPath,
+            environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
+            onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+              Effect.andThen(snapshot.refresh),
+              Effect.ignore,
+            ),
+          });
     return {
       instanceId,
       driverKind: DRIVER_KIND,
-      continuationIdentity: {
-        ...fallbackContinuationIdentity,
-        continuationKey: continuationGroupKey,
-      },
+      continuationIdentity:
+        continuationGroupKey === undefined
+          ? {
+              ...fallbackContinuationIdentity,
+              continuationKeyUnknown: true,
+            }
+          : {
+              ...fallbackContinuationIdentity,
+              continuationKey: continuationGroupKey,
+            },
       displayName,
       accentColor,
       enabled,
@@ -436,7 +597,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.
       runtimeModeLimitsForCwd: (cwd: string) =>
         resolveClaudeModeAvailability({
-          settings: effectiveConfig,
+          settings: spawnConfig,
           homePath: configDir,
           customHome,
           cwd,
@@ -454,7 +615,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       snapshotForCwd: (cwd: string) =>
         snapshot.getSnapshot.pipe(
           Effect.flatMap((machineSnapshot) =>
-            probeClaudeWorkspaceSnapshot(effectiveConfig, machineSnapshot, cwd, processEnv),
+            probeClaudeWorkspaceSnapshot(spawnConfig, machineSnapshot, cwd, spawnProcessEnv),
           ),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -463,7 +624,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,
-      auth,
+      ...(auth === undefined ? {} : { auth }),
     } satisfies ProviderInstance;
   }),
 };

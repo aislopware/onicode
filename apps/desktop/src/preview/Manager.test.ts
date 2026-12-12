@@ -992,6 +992,47 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect(
+    "prefers the typed-symbol shortcut over an inferred bracket shortcut in desktop preview",
+    () =>
+      withManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const preview = makeFaviconWebContents();
+            const send = vi.fn();
+            Object.assign(preview.webContents, {
+              hostWebContents: { isDestroyed: () => false, send },
+            });
+            fromId.mockReturnValue(preview.webContents);
+            yield* manager.createTab("tab_shifted_brace");
+            yield* manager.registerWebview("tab_shifted_brace", 42);
+            yield* manager.setForwardedShortcuts([
+              { shortcut: parseKeybindingShortcut("mod+shift+[")!, command: "sidebar.toggle" },
+              { shortcut: parseKeybindingShortcut("mod+shift+{")!, command: "rightPanel.toggle" },
+            ]);
+            const preventDefault = vi.fn();
+            preview.listeners.get("before-input-event")!(
+              { preventDefault } as never,
+              {
+                type: "keyDown",
+                key: "{",
+                code: "BracketRight",
+                shift: true,
+                alt: false,
+                control: true,
+                meta: false,
+              } as never,
+            );
+            expect(send).toHaveBeenCalledExactlyOnceWith(
+              "desktop:menu-action",
+              "rightPanel.toggle",
+            );
+            expect(preventDefault).toHaveBeenCalledOnce();
+          }),
+        "win32",
+      ),
+  );
+
   effectIt.effect("keeps editing and forwarded shortcuts in whichever tab holds focus", () =>
     withManager((manager) =>
       Effect.gen(function* () {

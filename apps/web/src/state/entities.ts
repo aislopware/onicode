@@ -31,6 +31,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItem,
   NodeId,
   ThreadId,
   TurnItemId,
@@ -79,6 +80,10 @@ const EMPTY_CHECKPOINT_SUMMARIES_ATOM = Atom.make<ReadonlyArray<ThreadCheckpoint
 const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
   Atom.withLabel("web-assistant-message-text:empty"),
 );
+const EMPTY_TURN_ITEM_OUTPUT_ATOM = Atom.make<Extract<
+  OrchestrationV2TurnItem,
+  { readonly type: "command_execution" | "dynamic_tool" }
+> | null>(null).pipe(Atom.withLabel("web-turn-item-output:empty"));
 const EMPTY_LAST_VISITED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
   Atom.withLabel("web-thread-last-visited:empty"),
 );
@@ -299,6 +304,21 @@ export function useAssistantMessageText(
     ref === null || itemId === undefined
       ? EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM
       : environmentThreadDetails.assistantMessageTextAtom(ref, itemId),
+  );
+}
+
+/** One running command or dynamic tool item's live state (output / codeModeProgress). */
+export function useTurnItemOutput(
+  ref: ScopedThreadRef | null,
+  itemId: string | undefined,
+): Extract<
+  OrchestrationV2TurnItem,
+  { readonly type: "command_execution" | "dynamic_tool" }
+> | null {
+  return useAtomValue(
+    ref === null || itemId === undefined
+      ? EMPTY_TURN_ITEM_OUTPUT_ATOM
+      : environmentThreadDetails.turnItemOutputAtom(ref, itemId),
   );
 }
 

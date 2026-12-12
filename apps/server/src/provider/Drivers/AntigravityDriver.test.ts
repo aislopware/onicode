@@ -132,6 +132,7 @@ const outdatedManagedRuntime: ProviderInstallState = {
 
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
+    readonly instanceId?: ProviderInstanceId;
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent Onicode turn already exported. */
@@ -168,17 +169,40 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
+  const host = yield* ProviderHost.ProviderHost;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const nodePath = yield* HostProcess.ExecutablePath;
   const baseEnv = yield* HostProcess.Environment;
   const bundledCatalog = yield* ModelCatalog.ModelCatalog;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-antigravity-driver-" });
-  const instanceId = ProviderInstanceId.make(path.basename(root));
+  const instanceId = options.instanceId ?? ProviderInstanceId.make(path.basename(root));
+  const effectiveConfig =
+    options.instanceId === undefined
+      ? config
+      : {
+          ...config,
+          stateDir: path.join(root, "state"),
+          providerStatusCacheDir: path.join(root, "state", "provider-status-cache"),
+        };
+  const effectiveHost =
+    options.instanceId === undefined
+      ? host
+      : {
+          ...host,
+          paths: {
+            ...host.paths,
+            stateDir: effectiveConfig.stateDir,
+            providerStatusCacheDir: effectiveConfig.providerStatusCacheDir,
+          },
+        };
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
   const requestLog = path.join(root, "requests.jsonl");
-  const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
+  const directories = yield* resolveAntigravityInstanceDirectories(
+    effectiveConfig.stateDir,
+    instanceId,
+  );
   const profileDirectory = directories.profile;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
   const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
@@ -392,7 +416,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   );
   if (options.statusCache) {
     yield* writeProviderStatusCache({
-      filePath: path.join(config.providerStatusCacheDir, `${instanceId}.json`),
+      filePath: path.join(effectiveConfig.providerStatusCacheDir, `${instanceId}.json`),
       provider: options.statusCache(instanceId),
     });
   }
@@ -427,6 +451,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       ...(options.environment ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
   }).pipe(
+    Effect.provideService(ProviderHost.ProviderHost, effectiveHost),
+    Effect.provideService(ServerConfig.ServerConfig, effectiveConfig),
     Effect.provide(layerInstallation),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
     Effect.provideService(
@@ -584,7 +610,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const h = yield* makeHarness({ instanceId: ProviderInstanceId.make("antigravity") });
         yield* h.refresh();
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("ready");
@@ -2467,13 +2493,20 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             return acpLaunches.map((launch) => launch.forceFileStorage);
           });
 
-        const withFileToken = yield* makeHarness({ signedIn: true }).pipe(
+        const defaultInstance = ProviderInstanceId.make("antigravity");
+        const withFileToken = yield* makeHarness({
+          instanceId: defaultInstance,
+          signedIn: true,
+        }).pipe(
           Effect.provideService(HostProcess.Platform, "darwin"),
           Effect.provide(MacOsKeychain.layerConstant("unlocked")),
         );
         expect(yield* startCatalog(withFileToken)).toEqual(["1"]);
 
-        const lockedKeychain = yield* makeHarness({ signedIn: false }).pipe(
+        const lockedKeychain = yield* makeHarness({
+          instanceId: defaultInstance,
+          signedIn: false,
+        }).pipe(
           Effect.provideService(HostProcess.Platform, "darwin"),
           Effect.provide(MacOsKeychain.layerConstant("locked")),
         );
@@ -2489,11 +2522,21 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         yield* lockedKeychain.assertClosed;
 
-        const unlockedKeychain = yield* makeHarness({ signedIn: false }).pipe(
+        const unlockedKeychain = yield* makeHarness({
+          instanceId: defaultInstance,
+          signedIn: false,
+        }).pipe(
           Effect.provideService(HostProcess.Platform, "darwin"),
           Effect.provide(MacOsKeychain.layerConstant("unlocked")),
         );
         expect(yield* startCatalog(unlockedKeychain)).toEqual([undefined]);
+
+        // Secondary Antigravity instances always isolate via file token storage and never touch Keychain.
+        const secondaryLockedKeychain = yield* makeHarness({ signedIn: false }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provide(MacOsKeychain.layerConstant("locked")),
+        );
+        expect(yield* startCatalog(secondaryLockedKeychain)).toEqual(["1"]);
       }),
   );
 });

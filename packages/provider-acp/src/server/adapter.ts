@@ -431,6 +431,37 @@ export function acpDefaultPromptFailureClass(cause: unknown): OrchestrationV2Pro
   }
 }
 
+const isInitialPromptDropped = (context: {
+  readonly promptSentAt: number | null;
+  readonly promptSequence: number;
+  readonly promptDispatched: Deferred.Deferred<void, never>;
+}): Effect.Effect<boolean> =>
+  context.promptSentAt === null
+    ? Effect.succeed(true)
+    : context.promptSequence <= 1
+      ? Effect.map(Deferred.isDone(context.promptDispatched), (done) => !done)
+      : Effect.succeed(false);
+
+export function acpProcessExitFailureCode(
+  cause: unknown,
+): "process_killed_by_signal" | "process_exited_nonzero" | undefined {
+  let current: unknown = cause;
+  for (let depth = 0; depth < 4 && typeof current === "object" && current !== null; depth++) {
+    const record = current as Record<string, unknown>;
+    if (record._tag === "AcpProcessExitedError") {
+      if (typeof record.signal === "string" && record.signal.length > 0) {
+        return "process_killed_by_signal";
+      }
+      if (typeof record.code === "number" && record.code !== 0) {
+        return "process_exited_nonzero";
+      }
+      return undefined;
+    }
+    current = record.cause;
+  }
+  return undefined;
+}
+
 // Token schemas take safe non-negative integers only; clamp sums and drop malformed counts.
 function safeAcpTokenCount(value: number | null | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return 0;
@@ -613,6 +644,7 @@ export interface AcpAdapterV2Flavor {
   readonly watchPromptOutcome?: (
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
+    model?: string,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
@@ -4385,10 +4417,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
         });
-        const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
+        const handleRuntimeTerminationAtGeneration = (
+          runtimeGeneration: number,
+          error?: EffectAcpErrors.AcpError,
+        ) =>
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
             Effect.gen(function* () {
+              const exitCode = acpProcessExitFailureCode(error);
+              const terminationFailure = makeProviderFailure({
+                ...(error === undefined ? {} : { cause: error }),
+                ...(exitCode === undefined ? {} : { code: exitCode }),
+                class: "transport_error",
+              });
               runtimeExits += 1;
               yield* requireRuntimeRestart;
               if (!followsAgentWorkState) {
@@ -4433,10 +4474,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                   }
                   yield* terminalizeOpenSubagents(held, "failed");
+                  const heldPromptDropped = yield* isInitialPromptDropped(held);
                   yield* finalizeTurn(
                     held,
                     "failed",
-                    makeProviderFailure({ class: "transport_error" }),
+                    terminationFailure,
+                    heldPromptDropped ? { promptDropped: true } : undefined,
                   );
                 }
                 yield* clearTerminatedBackgroundWork(exitedBetweenTurns);
@@ -4464,10 +4507,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* terminalizeOpenForegroundTools(context, "failed");
                   yield* terminalizeOpenSubagents(context, "failed");
                 }
+                const activePromptDropped = yield* isInitialPromptDropped(context);
                 yield* finalizeTurn(
                   context,
                   "failed",
-                  makeProviderFailure({ class: "transport_error" }),
+                  terminationFailure,
+                  activePromptDropped ? { promptDropped: true } : undefined,
                 );
               }
             }),
@@ -4493,8 +4538,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           agentTracking: AcpAgentTracking,
           mcpContext: AcpMcpContext,
           resumeSessionId?: string,
-          onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
-            handleRuntimeTerminationAtGeneration(runtimeGeneration),
+          onTermination: AcpAdapterV2RuntimeInput["onTermination"] = (error) =>
+            handleRuntimeTerminationAtGeneration(runtimeGeneration, error),
         ): AcpAdapterV2RuntimeInput => {
           return {
             threadId: input.threadId,
@@ -11318,7 +11363,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 candidateLifecycle,
                 (current): readonly [Effect.Effect<void>, CandidateLifecycle] => {
                   if (current._tag === "Committed") {
-                    return [handleRuntimeTerminationAtGeneration(replacementGeneration), current];
+                    return [
+                      handleRuntimeTerminationAtGeneration(replacementGeneration, error),
+                      current,
+                    ];
                   }
                   return [
                     Effect.void,
@@ -14414,12 +14462,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* clearTerminatedBackgroundWork();
                         }
                       }
-                      const promptError =
+                      const rawPromptError =
                         flavor.promptFailure?.(failure) ??
                         makeProviderFailure({
                           cause: failure,
                           class: acpDefaultPromptFailureClass(failure),
                         });
+                      const exitCode = acpProcessExitFailureCode(failure);
+                      const promptError =
+                        rawPromptError.code == null && exitCode !== undefined
+                          ? { ...rawPromptError, class: "transport_error" as const, code: exitCode }
+                          : rawPromptError;
+                      const promptDropped =
+                        !interrupted && (yield* isInitialPromptDropped(context));
                       yield* finalizeTurn(
                         context,
                         interrupted ? "interrupted" : "failed",
@@ -14428,6 +14483,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           ...(agentAnswered && !interrupted
                             ? { childTurnsContinue: hasSurvivingBackgroundWork(context) }
                             : {}),
+                          ...(promptDropped ? { promptDropped: true } : {}),
                           ...(promptError.code === "CORRUPTED_MEDIA"
                             ? { threadDisposition: "broken" as const }
                             : {}),
@@ -14952,7 +15008,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const checkPromptOutcome =
               watchPromptOutcome === undefined
                 ? undefined
-                : yield* watchPromptOutcome(requestedSessionId);
+                : yield* watchPromptOutcome(
+                    requestedSessionId,
+                    undefined,
+                    context.input.modelSelection.model,
+                  );
             context.turnOutcomeCheck = checkPromptOutcome;
             context.inactivityOutcomeCheck = checkPromptOutcome;
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -15121,10 +15181,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   modelSelectionApplied = true;
                 }
                 const generation = yield* Ref.get(runtimeCallbackGeneration);
+                const appliedModel =
+                  (yield* Ref.get(activeSelection))?.model ?? context.input.modelSelection.model;
                 const checkPromptOutcome =
                   watchPromptOutcome === undefined
                     ? undefined
-                    : yield* watchPromptOutcome(context.nativeThreadId, context.turnOutcomeCheck);
+                    : yield* watchPromptOutcome(
+                        context.nativeThreadId,
+                        context.turnOutcomeCheck,
+                        appliedModel,
+                      );
                 const dispatched = yield* Deferred.make<void, never>();
                 const steerSettled = yield* Deferred.make<void, never>();
                 let pendingSteer: PendingPromptSteer | undefined;
@@ -16051,12 +16117,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 readonly bypassSteerNowGate: Deferred.Deferred<void, never>;
                               },
                             ) {
+                              const appliedModel =
+                                (yield* Ref.get(activeSelection))?.model ??
+                                current.input.modelSelection.model;
                               const checkPromptOutcome =
                                 watchPromptOutcome === undefined
                                   ? undefined
                                   : yield* watchPromptOutcome(
                                       current.nativeThreadId,
                                       current.turnOutcomeCheck,
+                                      appliedModel,
                                     );
                               const resendDispatched = yield* Deferred.make<void, never>();
                               const resendFinished = yield* Deferred.make<void, never>();

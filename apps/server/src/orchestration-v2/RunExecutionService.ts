@@ -43,6 +43,7 @@ import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -58,6 +59,7 @@ import {
   makeProviderFailureTurnItem,
 } from "@onicode/provider-core/server/failure";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+import { isCrashContinuationEligibleFailure } from "./RestartBackgroundNote.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -718,6 +720,22 @@ export interface RunExecutionServiceV2Shape {
   readonly forkBaseline: (input: RunBaselineInput) => Effect.Effect<Effect.Effect<void>>;
 }
 
+export interface ProviderEventObserverShape {
+  readonly onStart: (providerSessionId: ProviderSessionId) => () => void;
+  readonly onHandled: (event: ProviderAdapter.ProviderAdapterV2Event) => void;
+  readonly onBaselineCapture?: (threadId: ThreadId) => Effect.Effect<void>;
+}
+
+/**
+ * Optional runtime hook for deterministic provider-event acknowledgement in Story tests.
+ * Defaults to `undefined` (zero overhead) in production.
+ */
+export class ProviderEventObserver extends Context.Reference<
+  ProviderEventObserverShape | undefined
+>("onicode/orchestration-v2/RunExecutionService/ProviderEventObserver", {
+  defaultValue: () => undefined,
+}) {}
+
 export class RunExecutionServiceV2 extends Context.Service<
   RunExecutionServiceV2,
   RunExecutionServiceV2Shape
@@ -896,9 +914,36 @@ export const layer: Layer.Layer<
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
         // Stopped runs capture rollback points for the next message; enqueue before later starts on this effect lane.
+        // Mid-turn unexpected CLI crashes enqueue a separate crash-continuation effect (capped at 1
+        // per chain via `restartContinuationOfRunId === undefined`) atomically with the failed run.
+        const eligibleMidTurnCrash =
+          input.terminal.status === "failed" &&
+          input.terminal.promptDropped !== true &&
+          isCrashContinuationEligibleFailure(input.terminal.failure);
+        if (eligibleMidTurnCrash && input.run.restartContinuationOfRunId !== undefined) {
+          yield* FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
+            provider: FeatureMetrics.providerKind(input.providerThread.driver),
+            outcome: "capped",
+          });
+        }
+        const crashContinuationEffect =
+          eligibleMidTurnCrash && input.run.restartContinuationOfRunId === undefined
+            ? [
+                {
+                  id: `effect:crash-continuation:${input.run.id}`,
+                  commandId: CommandId.make(`command:crash-continuation:${input.run.id}`),
+                  threadId: input.run.threadId,
+                  request: {
+                    type: "provider-runtime.continue" as const,
+                    sourceRunId: input.run.id,
+                    cause: "provider_exit" as const,
+                  },
+                },
+              ]
+            : [];
         const finalization = {
-          effects:
-            input.terminal.status === "completed" ||
+          effects: [
+            ...(input.terminal.status === "completed" ||
             input.terminal.status === "interrupted" ||
             input.terminal.status === "cancelled"
               ? [
@@ -913,7 +958,9 @@ export const layer: Layer.Layer<
                     },
                   },
                 ]
-              : [],
+              : []),
+            ...crashContinuationEffect,
+          ],
           events: [
             ...cascadedSubagentEvents,
             ...(yield* interruptLostToolCalls({
@@ -1107,6 +1154,7 @@ export const layer: Layer.Layer<
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
       if (input.appThread.lineage.sideChat === true) return;
+      const eventObserver = yield* ProviderEventObserver;
       yield* checkpointService
         .captureBaseline({
           scope: input.checkpointScope,
@@ -1115,6 +1163,7 @@ export const layer: Layer.Layer<
           thread: input.appThread,
         })
         .pipe(
+          Effect.tap(() => eventObserver?.onBaselineCapture?.(input.appThread.id) ?? Effect.void),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
@@ -2014,6 +2063,8 @@ export const layer: Layer.Layer<
           yield* trackChildLifecycle(event, deliveredEvent !== null);
           yield* scheduleIdleFlush;
         });
+        const eventObserver = yield* ProviderEventObserver;
+        const stopObservingEvents = eventObserver?.onStart(input.providerSessionId);
         const providerEventFiber = yield* eventSink
           .consumeProviderEvents(
             eventSubscription.events.pipe(
@@ -2024,7 +2075,11 @@ export const layer: Layer.Layer<
                 ? flushIdleAssistantText(event.at)
                 : Effect.gen(function* () {
                     yield* ingestEvent(yield* routeEvent(event));
-                  }),
+                  }).pipe(
+                    eventObserver === undefined
+                      ? (effect) => effect
+                      : Effect.ensuring(Effect.sync(() => eventObserver.onHandled(event))),
+                  ),
             Effect.gen(function* () {
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
@@ -2047,7 +2102,11 @@ export const layer: Layer.Layer<
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
           )
           .pipe(
-            Effect.ensuring(closeIdleFlush),
+            Effect.ensuring(
+              stopObservingEvents === undefined
+                ? closeIdleFlush
+                : closeIdleFlush.pipe(Effect.andThen(Effect.sync(stopObservingEvents))),
+            ),
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
               Effect.gen(function* () {

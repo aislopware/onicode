@@ -210,6 +210,7 @@ import * as SecretRequests from "./secrets/SecretRequests.ts";
 import {
   applyShellStreamWireOptions,
   bufferShellLiveStream,
+  canSkipStreamingShellRead,
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
@@ -227,6 +228,7 @@ import {
   skipUnchangedThreadShells,
   toShellApplicationEvent,
   type ShellApplicationEvent,
+  type TrackedShellEntry,
 } from "./orchestration-v2/ShellStream.ts";
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
 import {
@@ -1927,11 +1929,22 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       });
     });
 
+    // Shared with downstream dedupe (`skipUnchangedThreadShells` or `applyShellStreamWireOptions`)
+    // so streaming-only assistant text deltas skip redundant `getThreadShell` SQLite reads while
+    // producing an identical wire sequence (including periodic cursor resends).
+    const lastSentShells = new Map<ThreadId, TrackedShellEntry>();
+
     const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems")(function* (
       events: ReadonlyArray<ShellApplicationEvent>,
     ) {
       const coalesced = coalesceShellApplicationEvents(events);
-      const threadIds = coalesced.flatMap((stored) =>
+      const now = yield* Clock.currentTimeMillis;
+      const retained = coalesced.filter(
+        (stored) =>
+          "aggregateKind" in stored || !canSkipStreamingShellRead(lastSentShells, stored, now),
+      );
+      if (retained.length === 0) return [];
+      const threadIds = retained.flatMap((stored) =>
         "aggregateKind" in stored ? [] : [stored.event.threadId],
       );
       // A failed batch can't name its thread, so the scalar reads below report which one is bad.
@@ -1950,7 +1963,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               ),
             );
       return yield* Effect.forEach(
-        coalesced,
+        retained,
         (stored) =>
           Effect.gen(function* () {
             if ("aggregateKind" in stored) {
@@ -2172,12 +2185,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           )
         : stream;
     const deduped = (
-      input.acceptShellDeltas === true ? guarded : skipUnchangedThreadShells(guarded)
+      input.acceptShellDeltas === true
+        ? guarded
+        : skipUnchangedThreadShells(guarded, lastSentShells)
     ).pipe(dedupeShellEnrichment);
     return applyShellStreamWireOptions(deduped, {
       compactShell: input.compactShell === true,
       compactIds: input.compactIds === true,
       acceptShellDeltas: input.acceptShellDeltas === true,
+      ...(input.acceptShellDeltas === true ? { lastSent: lastSentShells } : {}),
     }).pipe(
       Stream.mapError(
         (cause) =>

@@ -113,6 +113,7 @@ import {
   FRESH_CONTEXT_DETACH_REASON,
   handoffRuns,
   handoffSourceEndpoints,
+  isCompatibleContinuationKey,
   isHandoffSourceRun,
   lastDeliveredRunForProviderThread,
   providerThreadPredatesBoundary,
@@ -197,6 +198,7 @@ import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
+  isProviderExitContinuationSource,
   isRestartContinuationSource,
   latestContinuation,
   runOutcome,
@@ -3188,6 +3190,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         contextBoundary,
       );
       // A delegated task's completion keeps a scheduled fresh session on threads of its own.
+      const targetContinuationKey =
+        providerAdapters.getMetadata !== undefined
+          ? yield* providerAdapters.getMetadata(queuedRun.providerInstanceId).pipe(
+              Effect.map((meta) => meta.continuationKey),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
+      const queuedContinuationKeyChanged =
+        !freshContext &&
+        activeProviderThread !== undefined &&
+        activeProviderThread.providerInstanceId === queuedRun.providerInstanceId &&
+        activeProviderThread.continuationKey !== undefined &&
+        targetContinuationKey !== undefined &&
+        activeProviderThread.continuationKey !== targetContinuationKey;
       const sessionStart = wokenSessionStart(projection, queuedMessage, activeProviderThread);
       const targetProviderThread = queuedRunTargetProviderThread({
         projection,
@@ -3198,6 +3214,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeProviderThread,
         sessionStart,
         storedProviderThread,
+        continuationKey: targetContinuationKey,
       });
       const queuedProviderThread: OrchestrationV2ProviderThread = targetProviderThread ?? {
         id: idAllocator.derive.providerThread({
@@ -3222,6 +3239,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         lastRunOrdinal: null,
         handoffIds: [],
         forkedFrom: null,
+        ...(targetContinuationKey === undefined ? {} : { continuationKey: targetContinuationKey }),
         createdAt: now,
         updatedAt: now,
       };
@@ -3231,9 +3249,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       // The picker may already have moved ahead of the native conversation.
       const switchFromActiveProvider =
-        followsCurrent &&
         activeProviderThread !== undefined &&
-        activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
+        (queuedContinuationKeyChanged ||
+          (followsCurrent &&
+            activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId));
       // Another provider is handed what ran since it last saw the thread, so a provider switch
       // reads the whole history before planning the handoff.
       if (
@@ -3358,7 +3377,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         freshContext ||
         canResumeAcrossInstances ||
         latestHandoffRun === undefined ||
-        latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId
+        (!queuedContinuationKeyChanged &&
+          latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId)
           ? []
           : conversationHandoffRuns.filter(
               (run) =>
@@ -3933,14 +3953,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { run, delayMs } = retry;
     const commandId = CommandId.make(`command:restart-continuation-retry:${run.id}`);
     // A start retry is not a crash: carry the crash budget forward unchanged.
-    const previous =
-      run.restartContinuationOfRunId === undefined
-        ? undefined
-        : Option.getOrUndefined(
-            yield* effectOutbox.get(
-              `effect:restart-continuation:${run.restartContinuationOfRunId}`,
-            ),
-          )?.request;
+    let previous: EffectOutbox.OrchestrationEffectV2["request"] | undefined;
+    if (run.restartContinuationOfRunId !== undefined) {
+      const restartPrev = yield* effectOutbox.get(
+        `effect:restart-continuation:${run.restartContinuationOfRunId}`,
+      );
+      const prevEffect = Option.isSome(restartPrev)
+        ? restartPrev
+        : yield* effectOutbox.get(`effect:crash-continuation:${run.restartContinuationOfRunId}`);
+      previous = Option.getOrUndefined(prevEffect)?.request;
+    }
     const processLossCount =
       previous?.type === "provider-runtime.continue" ? previous.processLossCount : undefined;
     yield* writeSystemEvents(
@@ -4008,22 +4030,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (held.length === 0) return;
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
-      ["runs", "messages", "turnItems"],
+      ["runs", "messages", "providerTurns", "turnItems"],
       {
         messageIds: held.map((run) => run.userMessageId),
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemStatuses: ["completed"],
-        turnItemRunIds: [completedRunId],
+        turnItemTypes: ["run_interrupt_request", "error"],
       },
+    );
+    const completedRunInterrupts = projection.turnItems.filter(
+      (item) =>
+        item.type === "run_interrupt_request" &&
+        item.status === "completed" &&
+        item.runId === completedRunId,
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
       latestExecutedRun(projection.runs)?.id !== completedRunId ||
-      projection.turnItems.length > 0 ||
+      completedRunInterrupts.length > 0 ||
       worktreeSetupPending(projection)
     )
       return;
+    const completedRun = projection.runs.find((run) => run.id === completedRunId);
+    const sourceRun =
+      completedRun?.restartContinuationOfRunId === undefined
+        ? undefined
+        : projection.runs.find((run) => run.id === completedRun.restartContinuationOfRunId);
+    // Only a crash auto-continuation (whose root source failed from an unexpected mid-turn
+    // provider exit) releases queued runs held after that crash; server-restart continuations
+    // (including retries of failed starts) keep user holds intact for human review.
+    const releasesCrashHolds =
+      sourceRun !== undefined &&
+      sourceRun.restartContinuationOfRunId === undefined &&
+      isProviderExitContinuationSource(
+        sourceRun,
+        projection.providerTurns,
+        latestRootProviderFailure(sourceRun, projection.turnItems),
+      );
+    const settings = releasesCrashHolds
+      ? yield* serverSettings.getSettings.pipe(Effect.orDie)
+      : null;
     const { messages } = projection;
     const unattended = new Set(
       messages
@@ -4031,7 +4076,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const released = held.filter(
+      (run) =>
+        unattended.has(run.userMessageId) ||
+        (releasesCrashHolds &&
+          sourceRun !== undefined &&
+          run.ordinal > sourceRun.ordinal &&
+          !(
+            run.workspacePreparation?.type === "worktree" && projection.thread.worktreePath === null
+          ) &&
+          (settings === null ||
+            !instanceDisabledForProject(
+              settings,
+              projection.thread.projectId,
+              run.providerInstanceId,
+            ))),
+    );
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -4210,6 +4270,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
+    options?: { readonly ignoreCrashContinuationOfRunId?: RunId },
   ) {
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
       turnItemTypes: ["user_message", "notification"],
@@ -4245,7 +4306,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const placed = [];
     for (const item of unread) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
-      if (run === undefined || isActiveRun(run) || (yield* awaitsCheckpointCapture(run))) continue;
+      if (
+        run === undefined ||
+        isActiveRun(run) ||
+        (yield* awaitsCheckpointCapture(run)) ||
+        (run.status === "failed" &&
+          run.id !== options?.ignoreCrashContinuationOfRunId &&
+          (yield* awaitsRestartContinuation(run)))
+      )
+        continue;
       const message = (item.type === "user_message" ? projection.messages : notices).find(
         (candidate) =>
           candidate.runId === item.runId &&
@@ -4857,6 +4926,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
+      const importedContinuationKey =
+        providerAdapters.getMetadata !== undefined
+          ? yield* providerAdapters.getMetadata(command.modelSelection.instanceId).pipe(
+              Effect.map((meta) => meta.continuationKey),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
       yield* emitEvent({
         type: "provider-thread.updated",
         threadId: command.threadId,
@@ -4881,6 +4957,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           forkedFrom: null,
           contextUsage: null,
           nativeMetadata: command.importedNativeThread.metadata ?? null,
+          ...(importedContinuationKey === undefined
+            ? {}
+            : { continuationKey: importedContinuationKey }),
           createdAt: now,
           updatedAt: now,
         },
@@ -7946,6 +8025,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | null = null;
     let restartHandoff: OrchestrationV2ContextHandoff | null = null;
     let restartTransfer: OrchestrationV2ContextTransfer | null = null;
+    const restartTargetContinuationKey =
+      providerAdapters.getMetadata !== undefined
+        ? yield* providerAdapters.getMetadata(input.modelSelection.instanceId).pipe(
+            Effect.map((meta) => meta.continuationKey),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+    const restartContinuationKeyChanged = !isCompatibleContinuationKey(
+      providerThread.continuationKey,
+      restartTargetContinuationKey,
+    );
     const canResumeAcrossInstances =
       providerInstanceChanged &&
       providerThread.nativeThreadRef !== null &&
@@ -7960,6 +8050,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(mapDispatchError(input.command))).transition.type === "restart_and_resume";
     const requiresProviderThreadHandoff =
       (providerInstanceChanged && !canResumeAcrossInstances) ||
+      restartContinuationKeyChanged ||
       selectionTransition?.type === "create_with_handoff";
     const requiresProviderSessionRestart =
       canResumeAcrossInstances || selectionTransition?.type === "restart_session";
@@ -7999,9 +8090,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const existingTargetProviderThread =
         scheduledSessionStart !== undefined
           ? undefined
-          : rootProviderThreadsForProvider(input.projection, input.modelSelection.instanceId).find(
-              (candidate) => candidate.id !== providerThread.id,
-            );
+          : rootProviderThreadsForProvider(
+              input.projection,
+              input.modelSelection.instanceId,
+              undefined,
+              restartTargetContinuationKey,
+            ).find((candidate) => candidate.id !== providerThread.id);
       const targetProviderSessionId =
         existingTargetProviderThread?.providerSessionId ??
         (yield* mapDispatchError(input.command)(
@@ -8030,6 +8124,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               lastRunOrdinal: targetRun.ordinal,
               handoffIds: [],
               forkedFrom: null,
+              ...(restartTargetContinuationKey === undefined
+                ? {}
+                : { continuationKey: restartTargetContinuationKey }),
               createdAt: now,
               updatedAt: now,
             }
@@ -8037,6 +8134,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...existingTargetProviderThread,
               providerSessionId: targetProviderSessionId,
               lastRunOrdinal: targetRun.ordinal,
+              ...(existingTargetProviderThread.continuationKey === undefined &&
+              restartTargetContinuationKey !== undefined
+                ? { continuationKey: restartTargetContinuationKey }
+                : {}),
               updatedAt: now,
             };
       const transferId = yield* mapDispatchError(input.command)(
@@ -8557,19 +8658,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const targetInstanceId = (command.modelSelection ?? projection.thread.modelSelection)
       .instanceId;
-    const activeProviderInstanceId = projection.providerThreads.find(
+    const activeProviderThreadAtDispatch = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-    )?.providerInstanceId;
-    const routedProviderInstanceId =
+    );
+    const activeProviderInstanceId = activeProviderThreadAtDispatch?.providerInstanceId;
+    const routedProviderThreadAtDispatch =
       command.freshContext === true
-        ? activeProviderInstanceId
-        : (conversationProviderThread(projection, contextBoundaryOrdinal(projection))
-            ?.providerInstanceId ?? activeProviderInstanceId);
-    // Another provider is handed what ran since it last saw the thread, which can be older than
-    // the recent runs, so a provider switch reads the whole history.
+        ? activeProviderThreadAtDispatch
+        : (conversationProviderThread(projection, contextBoundaryOrdinal(projection)) ??
+          activeProviderThreadAtDispatch);
+    const routedProviderInstanceId = routedProviderThreadAtDispatch?.providerInstanceId;
+    const targetContinuationKeyAtDispatch =
+      providerAdapters.getMetadata !== undefined &&
+      (activeProviderThreadAtDispatch?.continuationKey !== undefined ||
+        routedProviderThreadAtDispatch?.continuationKey !== undefined)
+        ? yield* providerAdapters.getMetadata(targetInstanceId).pipe(
+            Effect.map((meta) => meta.continuationKey),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+    const continuationKeyChangedAtDispatch =
+      !isCompatibleContinuationKey(
+        activeProviderThreadAtDispatch?.continuationKey,
+        targetContinuationKeyAtDispatch,
+      ) ||
+      !isCompatibleContinuationKey(
+        routedProviderThreadAtDispatch?.continuationKey,
+        targetContinuationKeyAtDispatch,
+      );
+    // Another provider (or same instance after a continuation-key change) is handed what ran
+    // since it last saw the thread, which can be older than the recent runs, so read full history.
     if (
       (activeProviderInstanceId !== undefined && activeProviderInstanceId !== targetInstanceId) ||
-      (routedProviderInstanceId !== undefined && routedProviderInstanceId !== targetInstanceId)
+      (routedProviderInstanceId !== undefined && routedProviderInstanceId !== targetInstanceId) ||
+      continuationKeyChangedAtDispatch
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }
@@ -8643,10 +8765,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (command.restartContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
+      const sourceFailure =
+        source === undefined ? null : latestRootProviderFailure(source, projection.turnItems);
       if (
         !source ||
         !(
           isRestartContinuationSource(source, projection.providerTurns) ||
+          isProviderExitContinuationSource(source, projection.providerTurns, sourceFailure) ||
           continuationFailedBeforePrompt(source, projection.providerTurns)
         ) ||
         projection.thread.archivedAt !== null ||
@@ -9558,14 +9683,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const now = yield* DateTime.now;
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
+      const queuedContinuationKey =
+        providerAdapters.getMetadata !== undefined
+          ? yield* providerAdapters.getMetadata(modelSelection.instanceId).pipe(
+              Effect.map((meta) => meta.continuationKey),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
       const targetProviderThread = freshContext
         ? undefined
-        : modelSelection.instanceId === queueProviderThread.providerInstanceId
+        : modelSelection.instanceId === queueProviderThread.providerInstanceId &&
+            isCompatibleContinuationKey(queueProviderThread.continuationKey, queuedContinuationKey)
           ? queueProviderThread
           : sessionProviderThreadForProvider(
               projection,
               modelSelection.instanceId,
               resumedSessionStart,
+              undefined,
+              queuedContinuationKey,
             );
       const queuedAdapter = yield* providerAdapters
         .get(modelSelection.instanceId)
@@ -9605,6 +9740,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         lastRunOrdinal: null,
         handoffIds: [],
         forkedFrom: null,
+        ...(queuedContinuationKey === undefined ? {} : { continuationKey: queuedContinuationKey }),
         createdAt: now,
         updatedAt: now,
       };
@@ -10009,9 +10145,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       resumedSessionStart === undefined
         ? readHandoffItems(command.threadId, [null])
         : Effect.succeed([]);
+    const targetContinuationKey =
+      providerAdapters.getMetadata !== undefined
+        ? yield* providerAdapters.getMetadata(modelSelection.instanceId).pipe(
+            Effect.map((meta) => meta.continuationKey),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+    const continuationKeyChanged =
+      activeProviderThread !== undefined &&
+      activeProviderThread.continuationKey !== undefined &&
+      targetContinuationKey !== undefined &&
+      activeProviderThread.continuationKey !== targetContinuationKey;
     const isProviderSwitch =
       activeProviderThread !== undefined &&
-      activeProviderThread.providerInstanceId !== modelSelection.instanceId;
+      (activeProviderThread.providerInstanceId !== modelSelection.instanceId ||
+        continuationKeyChanged);
     // Account overlays share native history. Selection commands may already
     // have updated the app thread, so classify against the native thread's owner.
     const providerSwitchPlan = isProviderSwitch
@@ -10136,6 +10285,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               lastRunOrdinal: ordinal,
               handoffIds: legacyImportHandoff === null ? [] : [legacyImportHandoff.id],
               forkedFrom: null,
+              ...(targetContinuationKey === undefined
+                ? {}
+                : { continuationKey: targetContinuationKey }),
               createdAt: now,
               updatedAt: now,
             }
@@ -10147,6 +10299,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 reusableProviderThread.handoffIds,
                 legacyImportHandoff?.id ?? null,
               ),
+              ...(reusableProviderThread.continuationKey === undefined &&
+              targetContinuationKey !== undefined
+                ? { continuationKey: targetContinuationKey }
+                : {}),
               updatedAt: now,
             };
       const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
@@ -10575,8 +10731,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             projection,
             modelSelection.instanceId,
             resumedSessionStart,
+            undefined,
+            targetContinuationKey,
           )
-        : activeProviderThread;
+        : activeProviderThread !== undefined &&
+            isCompatibleContinuationKey(activeProviderThread.continuationKey, targetContinuationKey)
+          ? activeProviderThread
+          : undefined;
     const providerSessionId =
       (canResumeAcrossInstances ? undefined : targetProviderThread?.providerSessionId) ??
       (yield* mapDispatchError(command)(
@@ -10658,7 +10819,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               providerInstanceId: modelSelection.instanceId,
               capabilities: forkCapabilities,
               sameProvider:
-                pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
+                pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId &&
+                isCompatibleContinuationKey(
+                  sourceProviderThread?.continuationKey,
+                  targetContinuationKey,
+                ),
               hasStrongNativeSource:
                 sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
                 !sourceSessionLostForkHistory,
@@ -10710,6 +10875,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       : { providerTurnId: sourceProviderTurnId }),
                   }
                 : null,
+            ...(targetContinuationKey === undefined
+              ? {}
+              : { continuationKey: targetContinuationKey }),
             createdAt: now,
             updatedAt: now,
           }
@@ -10717,6 +10885,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...targetProviderThread,
             providerInstanceId: modelSelection.instanceId,
             providerSessionId,
+            ...(targetProviderThread.continuationKey === undefined &&
+            targetContinuationKey !== undefined
+              ? { continuationKey: targetContinuationKey }
+              : {}),
             updatedAt: now,
           };
     const portableForkItems =
@@ -18093,11 +18265,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const getRestartContinuation = (run: OrchestrationV2Run) =>
     effectOutbox.get(`effect:restart-continuation:${run.id}`);
 
+  const getCrashContinuation = (run: OrchestrationV2Run) =>
+    effectOutbox.get(`effect:crash-continuation:${run.id}`);
+
   const isPendingRestartContinuation = (effect: EffectOutbox.OrchestrationEffectV2) =>
     effect.status === "pending" || effect.status === "running";
 
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
-    getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
+    Effect.all([getRestartContinuation(run), getCrashContinuation(run)]).pipe(
+      Effect.map(
+        ([restartEffect, crashEffect]) =>
+          Option.exists(restartEffect, isPendingRestartContinuation) ||
+          Option.exists(crashEffect, isPendingRestartContinuation),
+      ),
+    );
 
   const childAwaitsRestartContinuation = (
     runs: ReadonlyArray<OrchestrationV2Run>,
@@ -20634,15 +20815,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const dispatch = yield* dispatchWithReceiptEffect(target);
             return { run, dispatch };
           }
-          const continuation = yield* getRestartContinuation(run).pipe(mapDispatchError(command));
-          // The failure reactor may not have acquired this lock to queue its retry yet.
-          const owesContinuation = Option.isSome(continuation)
-            ? isPendingRestartContinuation(continuation.value)
-            : run.status === "failed" &&
+          const owesContinuation =
+            (yield* awaitsRestartContinuation(run).pipe(mapDispatchError(command))) ||
+            (run.status === "failed" &&
               run.restartContinuationOfRunId !== undefined &&
               (yield* readContinuationStartRetry(command.threadId, run.id).pipe(
                 mapDispatchError(command),
-              )) !== undefined;
+              )) !== undefined);
           if (!owesContinuation) return { run };
           if (run.rootNodeId === null || run.providerThreadId === null) {
             return yield* new OrchestratorDispatchError({
@@ -21446,6 +21625,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!runs.some((run) => run.restartContinuationOfRunId === sourceRunId)) {
           yield* endRestartLoad(threadId, sourceRunId);
         }
+        // Unread steers deferred while a crash continuation was pending either queue behind the
+        // dispatched continuation or fall back to normal post-failure requeue if it declined.
+        yield* threadDispatch
+          .withLock(
+            threadId,
+            requeueUnreadSteers(threadId, [sourceRunId], {
+              ignoreCrashContinuationOfRunId: sourceRunId,
+            }),
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to requeue unread steers after continuation", {
+                threadId,
+                sourceRunId,
+                cause,
+              }),
+            ),
+          );
       }
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
       if (parentThreadId === undefined) return;
@@ -21609,7 +21806,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
     ),
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
-      return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
+      return Effect.all(
+        [
+          effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore),
+          effectOutbox.awaitSettled(`effect:crash-continuation:${run.id}`).pipe(Effect.ignore),
+        ],
+        { discard: true },
+      );
     }),
     steerDeliveryPending: Effect.fn("OrchestratorV2.steerDeliveryPending")(
       function (threadId, messageId) {

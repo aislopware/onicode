@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { sessionProviderThreadForProvider } from "./ConversationRouting.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { acpSelectionTransition } from "@onicode/provider-core/server/selectionTransition";
 import * as ProviderSwitch from "./ProviderSwitchService.ts";
@@ -319,4 +320,106 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect(
+  "creates a clean handoff and releases the active session when an instance's continuationKey changed since thread creation",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+      const base = projection();
+      const threadId = ProviderThreadId.make("provider-thread-1");
+      const result = yield* service.plan({
+        projection: {
+          ...base,
+          thread: {
+            ...base.thread,
+            activeProviderThreadId: threadId,
+          },
+          providerThreads: [
+            {
+              id: threadId,
+              driver,
+              providerInstanceId: currentInstanceId,
+              providerSessionId: currentSessionId,
+              appThreadId: base.thread.id,
+              ownerNodeId: null,
+              nativeThreadRef: { provider: driver, value: "native-1", strength: "strong" },
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              continuationKey: "claude:managed:https://cc.jmango360.dev:zone:default:/home/.claude",
+              createdAt: now,
+              updatedAt: now,
+            } as unknown as OrchestrationV2ThreadProjection["providerThreads"][number],
+          ],
+        },
+        targetModelSelection: {
+          instanceId: currentInstanceId,
+          model: "gpt-5.1-codex",
+        },
+      });
+      assert.equal(result.transition.type, "create_with_handoff");
+      assert.deepEqual(result.releaseProviderSessionIds, [base.providerSessions[0]!.id]);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          [currentInstanceId]: {
+            continuationKey:
+              "claude:managed:https://cc.jmango360.dev:zone:au:/home/.config/claude-managed/zones/au",
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "reuses the matching thread on A→B→A continuationKey round-trips for the same instance",
+  () =>
+    Effect.sync(() => {
+      const base = projection();
+      const keyA = "claude:managed:https://cc.jmango360.dev:zone:default:/home/.claude";
+      const keyB =
+        "claude:managed:https://cc.jmango360.dev:zone:au:/home/.config/claude-managed/zones/au";
+      const threadAId = ProviderThreadId.make("provider-thread-a");
+      const threadBId = ProviderThreadId.make("provider-thread-b");
+      const makeThread = (id: ProviderThreadId, lastRunOrdinal: number, continuationKey: string) =>
+        ({
+          id,
+          driver,
+          providerInstanceId: currentInstanceId,
+          providerSessionId: currentSessionId,
+          appThreadId: base.thread.id,
+          ownerNodeId: null,
+          nativeThreadRef: { driver, nativeId: id, strength: "strong" },
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: lastRunOrdinal,
+          lastRunOrdinal,
+          handoffIds: [],
+          forkedFrom: null,
+          continuationKey,
+          createdAt: now,
+          updatedAt: now,
+        }) as unknown as OrchestrationV2ThreadProjection["providerThreads"][number];
+      const roundTripProjection: OrchestrationV2ThreadProjection = {
+        ...base,
+        runs: [],
+        turnItems: [],
+        providerThreads: [makeThread(threadAId, 1, keyA), makeThread(threadBId, 2, keyB)],
+      };
+      assert.equal(
+        sessionProviderThreadForProvider(roundTripProjection, currentInstanceId, undefined, 0, keyA)
+          ?.id,
+        threadAId,
+      );
+      assert.equal(
+        sessionProviderThreadForProvider(roundTripProjection, currentInstanceId, undefined, 0, keyB)
+          ?.id,
+        threadBId,
+      );
+    }),
 );

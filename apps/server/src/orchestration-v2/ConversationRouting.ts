@@ -220,6 +220,13 @@ export function runInWokenConversation(
   return sessionOf(run.providerThreadId) === sessionOf(woken.id);
 }
 
+export function isCompatibleContinuationKey(
+  candidateKey: string | undefined,
+  targetKey: string | undefined,
+): boolean {
+  return candidateKey === undefined || targetKey === undefined || candidateKey === targetKey;
+}
+
 /** `providerInstanceId`'s root thread of the fresh session at `sessionStart`, or the main one. */
 export function sessionProviderThreadForProvider(
   projection: Pick<
@@ -229,15 +236,22 @@ export function sessionProviderThreadForProvider(
   providerInstanceId: ModelSelection["instanceId"],
   sessionStart: number | undefined,
   contextBoundary?: number,
+  continuationKey?: string,
 ): OrchestrationV2ProviderThread | undefined {
   return sessionStart === undefined
-    ? rootProviderThreadsForProvider(projection, providerInstanceId, contextBoundary)[0]
+    ? rootProviderThreadsForProvider(
+        projection,
+        providerInstanceId,
+        contextBoundary,
+        continuationKey,
+      )[0]
     : projection.providerThreads.findLast(
         (candidate) =>
           candidate.appThreadId === projection.thread.id &&
           candidate.providerInstanceId === providerInstanceId &&
           candidate.ownerNodeId === null &&
-          candidate.firstRunOrdinal === sessionStart,
+          candidate.firstRunOrdinal === sessionStart &&
+          isCompatibleContinuationKey(candidate.continuationKey, continuationKey),
       );
 }
 
@@ -296,6 +310,7 @@ export function rootProviderThreadsForProvider(
   >,
   providerInstanceId: ModelSelection["instanceId"],
   precomputedBoundary?: number,
+  continuationKey?: string,
 ): ReadonlyArray<OrchestrationV2ProviderThread> {
   const indexed = projection.runs.some((run) => run.freshContext === true)
     ? indexPromptTurnItems(projection.turnItems)
@@ -311,6 +326,7 @@ export function rootProviderThreadsForProvider(
         providerThread.appThreadId === projection.thread.id &&
         providerThread.ownerNodeId === null &&
         !providerThreadPredatesBoundary(providerThread, boundary) &&
+        isCompatibleContinuationKey(providerThread.continuationKey, continuationKey) &&
         (providerThread.firstRunOrdinal === null ||
           !scheduledFreshOrdinals.has(providerThread.firstRunOrdinal)),
     )
@@ -334,8 +350,9 @@ export function queuedRunTargetProviderThread(input: {
   readonly activeProviderThread: OrchestrationV2ProviderThread | undefined;
   readonly sessionStart: number | undefined;
   readonly storedProviderThread: OrchestrationV2ProviderThread;
+  readonly continuationKey?: string | undefined;
 }): OrchestrationV2ProviderThread | undefined {
-  const { activeProviderThread, contextBoundary, storedProviderThread } = input;
+  const { activeProviderThread, contextBoundary, storedProviderThread, continuationKey } = input;
   // A run queued before a fresh run started is bound to the conversation that run left behind.
   const followsLatestContext =
     !input.freshContext &&
@@ -344,13 +361,15 @@ export function queuedRunTargetProviderThread(input: {
       providerThreadPredatesBoundary(storedProviderThread, contextBoundary));
   return followsLatestContext
     ? activeProviderThread?.providerInstanceId === input.providerInstanceId &&
-      !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
+      !providerThreadPredatesBoundary(activeProviderThread, contextBoundary) &&
+      isCompatibleContinuationKey(activeProviderThread.continuationKey, continuationKey)
       ? activeProviderThread
       : sessionProviderThreadForProvider(
           input.projection,
           input.providerInstanceId,
           input.sessionStart,
           contextBoundary,
+          continuationKey,
         )
     : input.freshContext &&
         // The reserved row belongs to the instance the run queued on, which may have changed.
@@ -358,7 +377,9 @@ export function queuedRunTargetProviderThread(input: {
           storedProviderThread.firstRunOrdinal !== null ||
           storedProviderThread.nativeThreadRef !== null)
       ? undefined
-      : storedProviderThread;
+      : isCompatibleContinuationKey(storedProviderThread.continuationKey, continuationKey)
+        ? storedProviderThread
+        : undefined;
 }
 
 export function isHandoffSourceRun(run: OrchestrationV2Run): boolean {

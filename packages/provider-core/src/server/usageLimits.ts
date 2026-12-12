@@ -30,8 +30,21 @@ function sortWindows(
 export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
+  readonly zeroSpendCap?: ServerProviderUsageLimits["zeroSpendCap"];
+  readonly credentialFingerprint?: ServerProviderUsageLimits["credentialFingerprint"];
+  readonly resetCredits?: ServerProviderUsageLimits["resetCredits"];
+  readonly externalUsage?: ServerProviderUsageLimits["externalUsage"];
 }): ServerProviderUsageLimits {
-  return { checkedAt: input.checkedAt, windows: sortWindows(input.windows) };
+  return {
+    checkedAt: input.checkedAt,
+    windows: sortWindows(input.windows),
+    ...(input.zeroSpendCap !== undefined ? { zeroSpendCap: input.zeroSpendCap } : {}),
+    ...(input.credentialFingerprint !== undefined
+      ? { credentialFingerprint: input.credentialFingerprint }
+      : {}),
+    ...(input.resetCredits !== undefined ? { resetCredits: input.resetCredits } : {}),
+    ...(input.externalUsage !== undefined ? { externalUsage: input.externalUsage } : {}),
+  };
 }
 
 export function makeUnavailableUsageLimits(input: {

@@ -13,6 +13,7 @@ import {
   ThreadId,
 } from "@onicode/contracts";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -25,6 +26,7 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   applyShellStreamWireOptions,
   bufferShellLiveStream,
+  canSkipStreamingShellRead,
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
@@ -39,6 +41,7 @@ import {
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
+  type TrackedShellEntry,
 } from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
@@ -1402,6 +1405,133 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
             patch: { title: "Leaf progress", updatedAt: at(2_000) },
           },
         ]);
+      }),
+  );
+
+  it.effect(
+    "skips getThreadShell for streaming-only assistant message deltas with an identical wire sequence",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-stream");
+        const streamingMsg = (sequence: number) =>
+          toShellApplicationEvent({
+            sequence,
+            event: {
+              threadId,
+              type: "message.updated",
+              payload: { role: "assistant", streaming: true },
+            },
+          } as unknown as ApplicationStoredEvent);
+        const finalMsg = (sequence: number) =>
+          toShellApplicationEvent({
+            sequence,
+            event: {
+              threadId,
+              type: "message.updated",
+              payload: { role: "assistant", streaming: false },
+            },
+          } as unknown as ApplicationStoredEvent);
+        const runStarted = (sequence: number) =>
+          toShellApplicationEvent({
+            sequence,
+            event: { threadId, type: "run.updated", payload: {} },
+          } as unknown as ApplicationStoredEvent);
+
+        // Coalescing combines streamingOnly with AND across a batch.
+        const pureStreaming = coalesceShellApplicationEvents([streamingMsg(2), streamingMsg(3)]);
+        expect(pureStreaming).toHaveLength(1);
+        expect("streamingOnly" in pureStreaming[0]! && pureStreaming[0]!.streamingOnly).toBe(true);
+        const mixed = coalesceShellApplicationEvents([runStarted(4), streamingMsg(5)]);
+        expect(mixed).toHaveLength(1);
+        expect("streamingOnly" in mixed[0]!).toBe(false);
+        expect("streamingOnly" in finalMsg(6)).toBe(false);
+
+        const activeShell = (
+          updatedAtMs: number,
+          overrides: Partial<OrchestrationV2ThreadShell> = {},
+        ) =>
+          fullShell("thread-stream", {
+            activeRunId: RunId.make("run-1"),
+            itemCount: 2,
+            visibleItemCount: 2,
+            updatedAt: at(updatedAtMs),
+            ...overrides,
+          });
+
+        type BatchStep =
+          | { readonly advanceMs: number }
+          | {
+              readonly events: ReadonlyArray<ReturnType<typeof toShellApplicationEvent>>;
+              readonly shell: OrchestrationV2ThreadShell;
+            };
+
+        const steps: ReadonlyArray<BatchStep> = [
+          { events: [runStarted(1)], shell: activeShell(0) },
+          { advanceMs: 500 },
+          { events: [streamingMsg(2), streamingMsg(3)], shell: activeShell(500) },
+          { advanceMs: 1_000 },
+          { events: [streamingMsg(4)], shell: activeShell(1_500) },
+          { advanceMs: 4_000 },
+          // Past 5s resend interval: cursor/shell resend MUST still fire identically.
+          { events: [streamingMsg(5)], shell: activeShell(5_500) },
+          { advanceMs: 200 },
+          {
+            events: [finalMsg(6)],
+            shell: activeShell(5_700, { activeRunId: null, status: "completed" }),
+          },
+        ];
+
+        const runPipeline = (options: {
+          readonly useSkip: boolean;
+          readonly acceptShellDeltas: boolean;
+        }) =>
+          Effect.gen(function* () {
+            const lastSent = new Map<ThreadId, TrackedShellEntry>();
+            let reads = 0;
+            const projected = Stream.fromIterable(steps).pipe(
+              Stream.mapEffect((step) => {
+                if ("advanceMs" in step) {
+                  return TestClock.adjust(Duration.millis(step.advanceMs)).pipe(Effect.as([]));
+                }
+                return Effect.gen(function* () {
+                  const coalesced = coalesceShellApplicationEvents(step.events);
+                  const now = yield* Clock.currentTimeMillis;
+                  const retained = options.useSkip
+                    ? coalesced.filter(
+                        (stored) =>
+                          "aggregateKind" in stored ||
+                          !canSkipStreamingShellRead(lastSent, stored, now),
+                      )
+                    : coalesced;
+                  return retained.map((stored) => {
+                    reads += 1;
+                    return shellStreamItemFromThreadShell({
+                      stored: stored as Extract<typeof stored, { readonly event: unknown }>,
+                      shell: step.shell,
+                    });
+                  });
+                });
+              }),
+              Stream.flatMap(Stream.fromIterable),
+            );
+            const stream = options.acceptShellDeltas
+              ? applyShellStreamWireOptions(projected, {
+                  acceptShellDeltas: true,
+                  ...(options.useSkip ? { lastSent } : {}),
+                })
+              : skipUnchangedThreadShells(projected, options.useSkip ? lastSent : undefined);
+            const wire = yield* Stream.runCollect(stream);
+            return { wire, reads };
+          });
+
+        for (const acceptShellDeltas of [false, true]) {
+          const withoutSkip = yield* runPipeline({ useSkip: false, acceptShellDeltas });
+          const withSkip = yield* runPipeline({ useSkip: true, acceptShellDeltas });
+          expect(withSkip.wire).toEqual(withoutSkip.wire);
+          expect(withoutSkip.reads).toBe(5);
+          // Steps 2 & 3 (within 5s window) skipped getThreadShell completely.
+          expect(withSkip.reads).toBe(3);
+        }
       }),
   );
 });

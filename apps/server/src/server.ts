@@ -400,6 +400,7 @@ const layerUsage = UsageService.layer.pipe(
 
 const layerResourceDiagnostics = Layer.mergeAll(
   HostResources.layer.pipe(
+    Layer.provide(layerBackground),
     Layer.provide(layerNativeTelemetry),
     Layer.provide(ProjectStore.layer),
     Layer.provide(layerServerSettings),

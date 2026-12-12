@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RuntimeMode,
+  stepDownRuntimeMode,
   ThreadId,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
@@ -79,15 +80,15 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
   "onicode/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
+/**
+ * Picks the highest-ranked supported mode at or below `runtimeMode` (never escalating above it),
+ * falling back to `"approval-required"` when no supported mode fits.
+ */
 export function providerRuntimeMode(
   runtimeMode: RuntimeMode,
   supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
 ): RuntimeMode {
-  return supportedRuntimeModes === undefined ||
-    supportedRuntimeModes.length === 0 ||
-    supportedRuntimeModes.includes(runtimeMode)
-    ? runtimeMode
-    : "approval-required";
+  return stepDownRuntimeMode(runtimeMode, supportedRuntimeModes);
 }
 
 const refuseAboveCeiling = (

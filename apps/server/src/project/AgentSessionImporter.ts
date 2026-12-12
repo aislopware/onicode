@@ -380,6 +380,13 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
+          const importedContinuationKey =
+            Object.hasOwn(registry, "getMetadata") && registry.getMetadata !== undefined
+              ? yield* registry.getMetadata(thread.providerInstanceId).pipe(
+                  Effect.map((meta) => meta.continuationKey),
+                  Effect.orElseSucceed(() => undefined),
+                )
+              : undefined;
           const providerThread: OrchestrationV2ProviderThread = {
             id: providerThreadId,
             driver,
@@ -399,6 +406,9 @@ const make = Effect.gen(function* () {
             handoffIds: [],
             forkedFrom: null,
             pendingBackgroundTasks: [],
+            ...(importedContinuationKey === undefined
+              ? {}
+              : { continuationKey: importedContinuationKey }),
             createdAt,
             updatedAt,
           };

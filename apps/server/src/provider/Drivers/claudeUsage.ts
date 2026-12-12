@@ -1,5 +1,6 @@
 import type { ClaudeSettings } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
@@ -11,6 +12,8 @@ import {
   type UsageRecord,
 } from "@onicode/provider-core/server/usage";
 import * as HostProcess from "@onicode/shared/HostProcess";
+
+import { isManagedZoneConfigDir, listExistingManagedZoneHomes } from "./ClaudeManaged.ts";
 
 // Claude Code uses this model for local placeholders that never reached the API.
 export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
@@ -132,7 +135,10 @@ export const claudeUsageFormat: TranscriptUsageFormat<void> = {
   parseProjected: (projected) => parseClaudeRecord(projected),
 };
 
-export const claudeUsageReader: ProviderUsageReader<ClaudeSettings, Path.Path> = {
+export const claudeUsageReader: ProviderUsageReader<
+  ClaudeSettings,
+  Path.Path | FileSystem.FileSystem
+> = {
   kind: "transcripts",
   provider: "claude",
   format: claudeUsageFormat,
@@ -140,10 +146,26 @@ export const claudeUsageReader: ProviderUsageReader<ClaudeSettings, Path.Path> =
     if (config === undefined) return [];
     const path = yield* Path.Path;
     const homeDirectory = yield* HostProcess.HomeDirectory;
+    const platform = yield* HostProcess.Platform;
     const configured = config.homePath.trim();
+    const rawEnvConfigDir = environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
+    // Ignore inherited managed zone CLAUDE_CONFIG_DIR (e.g. when Onicode started from an AU shell)
+    // so usage scanning still covers ~/.claude and every regional zone.
+    const explicitConfigDir = isManagedZoneConfigDir(rawEnvConfigDir, homeDirectory, platform, path)
+      ? ""
+      : rawEnvConfigDir;
     const home = configured
       ? expandHomePath(configured, homeDirectory)
-      : environment.CLAUDE_CONFIG_DIR?.trim() || path.join(homeDirectory, ".claude");
-    return [{ dir: path.resolve(home, "projects") }];
+      : explicitConfigDir || path.join(homeDirectory, ".claude");
+    const dirs: Array<{ readonly dir: string }> = [{ dir: path.resolve(home, "projects") }];
+    // Read-only scan of managed Claude regional zone directories (`~/.config/claude-managed/zones/<zone>/projects`)
+    // when no explicit custom homePath/CLAUDE_CONFIG_DIR is configured, so regional pool spend is counted.
+    if (!configured && !explicitConfigDir) {
+      const zoneHomes = yield* listExistingManagedZoneHomes();
+      for (const zone of zoneHomes) {
+        dirs.push({ dir: path.resolve(zone.dir, "projects") });
+      }
+    }
+    return dirs;
   }),
 };

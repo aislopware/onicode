@@ -79,7 +79,7 @@ import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
-import { useThreadShellTitle } from "../../state/entities";
+import { useThreadShellTitle, useTurnItemOutput } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/presentation";
@@ -114,6 +114,7 @@ import {
   workEntryIconName,
   sliceThoughtPreviewSource,
   thoughtPreviewMarkdown,
+  withLiveToolItem,
 } from "./TimelineWorkEntryRow.logic";
 import { inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
@@ -587,14 +588,22 @@ export function ViewedImagesTimelineRow({
 }
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {
-  const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
+  const { workEntry: rawWorkEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
-  const workPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, m);
-  const serverIcon = useMcpServerIcon(workEntry.toolSource?.key ?? workPresentation?.mcpServerKey);
   const { threadRef, onImageExpand, timestampFormat } = ctx;
   const { retryableWorkspacePreparationRunIds, onRetryWorkspacePreparation } = ctx;
+  const rawItem = rawWorkEntry.projectedItem?.item;
+  const isStreamingTool =
+    rawItem !== undefined &&
+    rawItem.status === "running" &&
+    (rawItem.type === "command_execution" || rawItem.type === "dynamic_tool");
+  const liveToolItem = useTurnItemOutput(isStreamingTool ? threadRef : null, rawItem?.id);
+  const workEntry = withLiveToolItem(rawWorkEntry, liveToolItem);
+  const item = workEntry.projectedItem?.item;
+  const workPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, m);
+  const serverIcon = useMcpServerIcon(workEntry.toolSource?.key ?? workPresentation?.mcpServerKey);
   const threadTarget = useThreadReadTarget(
     workEntry,
     ctx.activeThreadEnvironmentId,
@@ -627,6 +636,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
+  const hasLiveOverlay = liveToolItem !== null && liveToolItem !== rawItem;
   const previewText =
     isReasoning && expanded
       ? workEntry.toolLifecycleStatus === "inProgress"
@@ -634,8 +644,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : reasoningDurationMs !== null
           ? formatThoughtDurationLabel(reasoningDurationMs, m)
           : gt`Thought`
-      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
-  const item = workEntry.projectedItem?.item;
+      : questionHeading ||
+        ((hasLiveOverlay ? undefined : displayLabel) ??
+          workEntryDisplayLabel(workEntry, workspaceRoot, m));
   // A notice is its message: it wraps, and a long one opens in place instead of in a panel.
   const isNotice = workEntry.itemType === "system_notice";
   // Other rows whose details only repeat the label open in place the same way, when it is cut off.
@@ -764,14 +775,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
-  const activeExec =
-    workEntry.projectedItem === undefined
-      ? undefined
-      : activeCodeExecOfTurnItem(workEntry.projectedItem.item);
-  const memorySaved =
-    workEntry.projectedItem?.item.type === "dynamic_tool"
-      ? memorySavedOfToolOutput(workEntry.projectedItem.item.output)
-      : [];
+  const activeExec = item === undefined ? undefined : activeCodeExecOfTurnItem(item);
+  const memorySaved = item?.type === "dynamic_tool" ? memorySavedOfToolOutput(item.output) : [];
   const skill =
     payload?.type === "dynamic_tool"
       ? claudeSkillInvocation(payload.toolName, payload.input)
@@ -1119,6 +1124,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <V2ItemInspector
               projectedItem={workEntry.projectedItem}
               environmentId={ctx.activeThreadEnvironmentId}
+              threadRef={threadRef}
               cwd={ctx.markdownCwd}
               workspaceRoot={workspaceRoot}
               onOpenToolDiff={ctx.onOpenToolDiff}
@@ -1129,6 +1135,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <FetchedToolOutput
               projectedItem={workEntry.projectedItem}
               environmentId={ctx.activeThreadEnvironmentId}
+              threadRef={threadRef}
               fileRead={fileRead}
               cwd={ctx.markdownCwd ?? workspaceRoot}
               workspaceRoot={workspaceRoot}

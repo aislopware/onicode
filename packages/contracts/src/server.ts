@@ -87,6 +87,8 @@ export const ServerProviderAuth = Schema.Struct({
   endpoint: Schema.optional(TrimmedNonEmptyString),
   /** Origin and base path of that endpoint; `endpoint` stays the origin for older clients. */
   endpointUrl: Schema.optional(TrimmedNonEmptyString),
+  /** True when the instance currently relies on a shared OS keyring instead of an isolated profile token. */
+  usesSharedKeyring: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerProviderAuth = typeof ServerProviderAuth.Type;
 
@@ -216,6 +218,17 @@ export const ServerProviderContinuation = Schema.Struct({
 });
 export type ServerProviderContinuation = typeof ServerProviderContinuation.Type;
 
+export const ServerProviderManagedPool = Schema.Struct({
+  serverUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
+  pool: TrimmedNonEmptyString,
+  egressZone: Schema.optionalKey(TrimmedNonEmptyString),
+  countryCode: Schema.optionalKey(TrimmedNonEmptyString),
+  kind: Schema.optionalKey(Schema.Literals(["personal", "team"])),
+  activeAccounts: Schema.optionalKey(NonNegativeInt),
+  launcherVersion: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerProviderManagedPool = typeof ServerProviderManagedPool.Type;
+
 export const ServerProviderCompatibilityStatus = Schema.Literals([
   "unknown",
   "supported",
@@ -280,6 +293,7 @@ export const ServerProvider = Schema.Struct({
   iconUrl: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
   badgeLabel: Schema.optional(TrimmedNonEmptyString),
   continuation: Schema.optional(ServerProviderContinuation),
+  managedPool: Schema.optionalKey(ServerProviderManagedPool),
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
   /** The live session answers `providerSession.contextUsage` with a per-category breakdown. */

@@ -4740,7 +4740,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE thread_id = ${threadId}
           AND status IN ('pending', 'running')
           AND effect_type = 'provider-runtime.continue'
-          AND effect_id GLOB 'effect:restart-continuation:*'`
+          AND effect_id GLOB 'effect:restart-continuation:*'
+        UNION
+        SELECT substr(effect_id, length('effect:crash-continuation:') + 1)
+        FROM orchestration_v2_effect_outbox
+        WHERE thread_id = ${threadId}
+          AND status IN ('pending', 'running')
+          AND effect_type = 'provider-runtime.continue'
+          AND effect_id GLOB 'effect:crash-continuation:*'`
             : sql``
         }
       `;

@@ -16,6 +16,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as Config from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1146,4 +1147,73 @@ describe("HostResources pressure on Windows", () => {
       expect(pressure.memory).toBe("severe");
     }).pipe(Effect.provide(linuxHost({}, {}, "win32"))),
   );
+});
+
+const layerBackgroundForeground = (readForeground: () => boolean) =>
+  Layer.succeed(
+    BackgroundPolicy.BackgroundPolicy,
+    BackgroundPolicy.BackgroundPolicy.of({
+      reportClientActivity: () => Effect.void,
+      removeRpcClient: () => Effect.void,
+      snapshot: Effect.die("unused in HostResources.test"),
+      shouldRunScopeWork: () => Effect.sync(readForeground),
+      shouldRunOpportunisticWork: Effect.sync(readForeground),
+      shouldRunHostWork: Effect.sync(readForeground),
+    }),
+  );
+
+describe("HostResources adaptive pressure interval", () => {
+  it.effect("slows pressure sampling from 5s to 30s while backgrounded", () => {
+    let foreground = false;
+    const layer = layerDarwin(Effect.succeed(1)).pipe(
+      Layer.provide(layerBackgroundForeground(() => foreground)),
+    );
+    return Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const startCalls = host.statfsCalls;
+      const watch = yield* Effect.forkScoped(Stream.runDrain(hostResources.pressure), {
+        startImmediately: true,
+      });
+      yield* TestClock.adjust("200 millis");
+      const afterFirst = host.statfsCalls;
+      expect(afterFirst).toBeGreaterThan(startCalls);
+
+      // While backgrounded, 10s is not enough for a second sample (30s interval).
+      yield* TestClock.adjust("10 seconds");
+      expect(host.statfsCalls).toBe(afterFirst);
+
+      // Crossing 30s triggers the idle sample.
+      yield* TestClock.adjust("21 seconds");
+      const afterIdleSample = host.statfsCalls;
+      expect(afterIdleSample).toBeGreaterThan(afterFirst);
+
+      // Switching back to foreground resumes 5s polling after the in-flight sleep finishes.
+      foreground = true;
+      yield* TestClock.adjust("31 seconds");
+      const afterReturn = host.statfsCalls;
+      yield* TestClock.adjust("6 seconds");
+      expect(host.statfsCalls).toBeGreaterThan(afterReturn);
+      yield* Fiber.interrupt(watch);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  });
+
+  it.effect("keeps CPU pressure deltas valid across 30s backgrounded intervals", () => {
+    const layer = layerDarwin(Effect.succeed(1)).pipe(
+      Layer.provide(layerBackgroundForeground(() => false)),
+    );
+    return Effect.gen(function* () {
+      setup(0.98);
+      host.load = 32;
+      const hostResources = yield* HostResources.HostResources;
+      // First reading establishes CPU baseline via the initial 200ms pair; second reading 35s
+      // later exceeds the old 30s stale cutoff (matching a 30s idle sleep plus sample work) and
+      // must reuse the prior baseline directly (no 200ms fallback sleep) while still grading CPU.
+      const first = yield* readPressure;
+      expect(first.cpu).toBe("severe");
+      yield* TestClock.adjust("35 seconds");
+      const second = yield* hostResources.readPressure;
+      expect(second.cpu).toBe("severe");
+    }).pipe(Effect.provide(layer));
+  });
 });

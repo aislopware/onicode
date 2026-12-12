@@ -70,10 +70,14 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
 const CAPACITY_REASON = /\b(MODEL_CAPACITY_EXHAUSTED|PREFILL_QUEUE_OVERLOADED)\b/;
 const ANTIGRAVITY_CAPACITY_MAX_RETRIES = 5;
-// Claude rejects a saved thinking block without a valid signature. It sits in the native
-// history, so every later prompt to that session fails the same way.
+// Claude and Gemini reject a saved thinking/thought block without a valid signature. It sits in
+// the native history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
   /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/;
+const GEMINI_INVALID_THOUGHT_SIGNATURE =
+  /\b(?:corrupted|invalid|missing|malformed)\s+(?:a\s+)?thought[_\s]signature\b|\bthought[_\s]signature\b[^\n]{0,80}\b(?:corrupted|invalid|missing|required|mismatch)\b/i;
+const UNKNOWN_MODEL_KEY =
+  /\bunknown model key\b|\b(?:unknown|unsupported|invalid)\s+model\b[^\n]{0,60}\bMODEL_PLACEHOLDER_[A-Z0-9_]+\b/i;
 // Gemini refuses the whole request for one tool whose declaration it cannot read, such as an
 // array schema without `items`.
 const REJECTED_TOOL_DECLARATION =
@@ -358,10 +362,19 @@ function turnFailure(
         code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
         retryable: true,
         resetAt: resetAtFrom(text, now) ?? null,
+        limitKind: "quota",
       }),
     );
   }
-  if (INVALID_THINKING_SIGNATURE.test(text)) {
+  const isBadRequestApiError =
+    apiError === null ||
+    apiError[1] === "400" ||
+    apiError[3] === "INVALID_ARGUMENT" ||
+    /\binvalid_request_error\b/.test(text);
+  if (
+    INVALID_THINKING_SIGNATURE.test(text) ||
+    (isBadRequestApiError && GEMINI_INVALID_THOUGHT_SIGNATURE.test(text))
+  ) {
     return {
       failure: makeProviderFailure({
         class: "provider_error",
@@ -412,7 +425,12 @@ function turnFailure(
       }),
     );
   }
-  if (apiError === null) {
+  const isTransportWrappedApiError =
+    apiError === null ||
+    Number(apiError[1]) >= 500 ||
+    apiError[3] === "INTERNAL" ||
+    apiError[3] === "UNAVAILABLE";
+  if (isTransportWrappedApiError) {
     const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
     if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {
       const failure = makeProviderFailure({
@@ -429,6 +447,20 @@ function turnFailure(
     }
   }
   const capacityReason = CAPACITY_REASON.exec(text)?.[1];
+  const isModelRejectionApiError =
+    isBadRequestApiError || apiError?.[1] === "404" || apiError?.[3] === "NOT_FOUND";
+  if (capacityReason === undefined && isModelRejectionApiError && UNKNOWN_MODEL_KEY.test(text)) {
+    return reusable(
+      makeProviderFailure({
+        class: "provider_error",
+        message:
+          apiError?.[2]?.trim() ||
+          "Antigravity rejected the selected model key. Pick another model and retry.",
+        code: "UNKNOWN_MODEL",
+        retryable: false,
+      }),
+    );
+  }
   if (apiError === null) {
     const failure = makeProviderFailure({
       class: "provider_error",
@@ -451,12 +483,15 @@ function turnFailure(
     !capacityOverloaded && (httpStatus === "429" || status === "RESOURCE_EXHAUSTED");
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
+  const hasQuotaResetHint =
+    RESET_TIMESTAMP.test(text) || RESET_DELAY.test(text) || RESETS_IN.test(text);
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),
     code: capacityReason ?? status ?? null,
     retryable: rateLimited || capacityOverloaded || transientNotFound || Number(httpStatus) >= 500,
     resetAt: resetAtFrom(text, now) ?? null,
+    ...(rateLimited ? { limitKind: hasQuotaResetHint ? "quota" : "throttle" } : {}),
   });
   if (capacityOverloaded) {
     return {

@@ -3,6 +3,7 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ProviderInstallState,
   ProviderSetupError,
@@ -493,6 +494,7 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
+    const isDefaultAntigravityInstance = instanceId === defaultInstanceIdForDriver(DRIVER);
     const profileDirectory = directories.profile;
     const acpDirectory = path.join(profileDirectory, ANTIGRAVITY_ACP_DIRECTORY_NAME);
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
@@ -728,7 +730,8 @@ export const AntigravityDriver: ProviderDriver<
                 Effect.as(options.profileMcpLogFile),
                 Effect.orElseSucceed(() => undefined),
               );
-      let forceFileTokenStorage = options?.forceFileTokenStorage === true;
+      let forceFileTokenStorage =
+        options?.forceFileTokenStorage === true || !isDefaultAntigravityInstance;
       if (!forceFileTokenStorage && antigravityAuthUsesBrowser(auth.authMethod)) {
         const hasProfileToken = yield* hasAntigravityProfileToken(profile.acpDirectory).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1259,12 +1262,21 @@ export const AntigravityDriver: ProviderDriver<
       authMethod: auth.authMethod,
       environment: processEnvironment,
       authStatus: Effect.suspend(() => readProviderAuthStatus),
+      allowKeyringFallback: isDefaultAntigravityInstance,
       executable: installation.acquire(settings.binaryPath, processEnvironment),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    const readUsesSharedKeyring =
+      isDefaultAntigravityInstance && antigravityAuthUsesBrowser(auth.authMethod)
+        ? hasAntigravityProfileToken(acpDirectory).pipe(
+            Effect.map((hasToken) => !hasToken),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          )
+        : Effect.succeed(false);
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
@@ -1304,6 +1316,7 @@ export const AntigravityDriver: ProviderDriver<
       usageAccess,
       clearUsage: usage.clear,
       readAccountEmail: usage.accountEmail,
+      readUsesSharedKeyring,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
@@ -1374,6 +1387,7 @@ export const AntigravityDriver: ProviderDriver<
           ? provider.onAvailableCommands(event.availableCommands, cwd)
           : Effect.void;
       },
+      onQuotaExhausted: (quotaInput) => provider.onQuotaExhausted(quotaInput),
       continuationRequests,
       nativeLogging: (threadId) =>
         makeNativeLogger({

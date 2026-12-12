@@ -332,7 +332,7 @@ const appServerGone = (error: unknown): boolean =>
   unansweredCodexRequest(error, true) ||
   (Predicate.hasProperty(error, "cause") && appServerGone(error.cause));
 
-export const refusedBeforePrompt = (error: unknown): boolean =>
+const refusedBeforePrompt = (error: unknown): boolean =>
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   appServerGone(error) ||
   acpFailedBeforePrompt(error) ||
@@ -2803,6 +2803,9 @@ export const layer: Layer.Layer<
             ? providerThread.handoffIds
             : [...providerThread.handoffIds, portableForkFallback.id],
         forkedFrom: portableForkFallback === undefined ? providerThread.forkedFrom : null,
+        ...(providerThread.continuationKey === undefined
+          ? {}
+          : { continuationKey: providerThread.continuationKey }),
         status: "active",
         createdAt: providerThread.createdAt,
         updatedAt: now,
