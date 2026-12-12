@@ -282,6 +282,17 @@ fn has_credential_minting_aws_action(haystack: &str) -> bool {
     check(&decoded)
 }
 
+/// Request attributes checked by [`evaluate_http_request_with_body`].
+pub struct HttpPolicyRequest<'a> {
+    pub host: &'a str,
+    pub port: u16,
+    pub method: &'a str,
+    pub path: &'a str,
+    pub query: Option<&'a str>,
+    pub body: Option<&'a [u8]>,
+    pub unattended: bool,
+}
+
 /// Evaluate whether `(host, port, method, path)` is permitted under `routes`.
 /// When `unattended` is true, destructive methods (`DELETE`) are always denied.
 pub fn evaluate_http_request(
@@ -293,38 +304,43 @@ pub fn evaluate_http_request(
     query: Option<&str>,
     unattended: bool,
 ) -> PolicyVerdict {
-    evaluate_http_request_with_body(routes, host, port, method, path, query, None, unattended)
+    evaluate_http_request_with_body(
+        routes,
+        &HttpPolicyRequest {
+            host,
+            port,
+            method,
+            path,
+            query,
+            body: None,
+            unattended,
+        },
+    )
 }
 
 pub fn evaluate_http_request_with_body(
     routes: &[RouteRule],
-    host: &str,
-    port: u16,
-    method: &str,
-    path: &str,
-    query: Option<&str>,
-    body: Option<&[u8]>,
-    unattended: bool,
+    req: &HttpPolicyRequest<'_>,
 ) -> PolicyVerdict {
-    let method_up = method.to_ascii_uppercase();
-    let clean_path = match canonicalize_path(path) {
+    let method_up = req.method.to_ascii_uppercase();
+    let clean_path = match canonicalize_path(req.path) {
         Ok(p) => p,
         Err(reason) => return PolicyVerdict::Deny(reason),
     };
 
-    if unattended && DESTRUCTIVE_UNATTENDED_METHODS.contains(&method_up.as_str()) {
+    if req.unattended && DESTRUCTIVE_UNATTENDED_METHODS.contains(&method_up.as_str()) {
         return PolicyVerdict::Deny(format!(
             "destructive method {method_up} forbidden in unattended mode"
         ));
     }
 
     // Block `_method=` query/form-body method overrides (e.g., Rails/GitLab method spoofing).
-    if let Some(q) = query
+    if let Some(q) = req.query
         && has_method_override_param(q)
     {
         return PolicyVerdict::Deny("query parameter '_method' override is forbidden".into());
     }
-    if let Some(b) = body
+    if let Some(b) = req.body
         && let Ok(bs) = std::str::from_utf8(b)
         && has_method_override_param(bs)
     {
@@ -335,14 +351,14 @@ pub fn evaluate_http_request_with_body(
     let stripped_path = strip_format_extension(&clean_path);
     for &(deny_m, deny_p) in CREDENTIAL_MINTING_DENY_PATTERNS {
         if deny_p == "/" {
-            if let Some(q) = query
+            if let Some(q) = req.query
                 && has_credential_minting_aws_action(q)
             {
                 return PolicyVerdict::Deny(
                     "credential-minting AWS IAM/STS query action denied".into(),
                 );
             }
-            if let Some(b) = body
+            if let Some(b) = req.body
                 && let Ok(bs) = std::str::from_utf8(b)
                 && has_credential_minting_aws_action(bs)
             {
@@ -361,9 +377,9 @@ pub fn evaluate_http_request_with_body(
         }
     }
 
-    let norm_host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let norm_host = req.host.trim().trim_end_matches('.').to_ascii_lowercase();
     for route in routes {
-        if route.host.to_ascii_lowercase() != norm_host || route.port != port {
+        if route.host.to_ascii_lowercase() != norm_host || route.port != req.port {
             continue;
         }
         if !route
@@ -383,7 +399,8 @@ pub fn evaluate_http_request_with_body(
     }
 
     PolicyVerdict::Deny(format!(
-        "route not granted: {method_up} {norm_host}:{port}{clean_path}"
+        "route not granted: {method_up} {norm_host}:{}{clean_path}",
+        req.port
     ))
 }
 
@@ -543,60 +560,70 @@ mod tests {
         // `_method=DELETE` override must be blocked in query or form body.
         let method_override_q = evaluate_http_request_with_body(
             &routes,
-            "gitlab.example.com",
-            443,
-            "POST",
-            "/api/v4/projects/1",
-            Some("_method=DELETE"),
-            None,
-            true,
+            &HttpPolicyRequest {
+                host: "gitlab.example.com",
+                port: 443,
+                method: "POST",
+                path: "/api/v4/projects/1",
+                query: Some("_method=DELETE"),
+                body: None,
+                unattended: true,
+            },
         );
         assert!(matches!(method_override_q, PolicyVerdict::Deny(_)));
         let method_override_b = evaluate_http_request_with_body(
             &routes,
-            "gitlab.example.com",
-            443,
-            "POST",
-            "/api/v4/projects/1",
-            None,
-            Some(b"_method=DELETE"),
-            true,
+            &HttpPolicyRequest {
+                host: "gitlab.example.com",
+                port: 443,
+                method: "POST",
+                path: "/api/v4/projects/1",
+                query: None,
+                body: Some(b"_method=DELETE"),
+                unattended: true,
+            },
         );
         assert!(matches!(method_override_b, PolicyVerdict::Deny(_)));
         let aws_deny = evaluate_http_request_with_body(
             &routes,
-            "gitlab.example.com",
-            443,
-            "POST",
-            "/",
-            None,
-            Some(b"Action=CreateAccessKey&Version=2010-05-08"),
-            false,
+            &HttpPolicyRequest {
+                host: "gitlab.example.com",
+                port: 443,
+                method: "POST",
+                path: "/",
+                query: None,
+                body: Some(b"Action=CreateAccessKey&Version=2010-05-08"),
+                unattended: false,
+            },
         );
         assert!(matches!(aws_deny, PolicyVerdict::Deny(_)));
 
         // Percent-encoded AWS IAM/STS Action values in query or form body must also be blocked.
         let aws_encoded_body = evaluate_http_request_with_body(
             &routes,
-            "gitlab.example.com",
-            443,
-            "POST",
-            "/",
-            None,
-            Some(b"Action=Create%41ccessKey&Version=2010-05-08"),
-            false,
+            &HttpPolicyRequest {
+                host: "gitlab.example.com",
+                port: 443,
+                method: "POST",
+                path: "/",
+                query: None,
+                body: Some(b"Action=Create%41ccessKey&Version=2010-05-08"),
+                unattended: false,
+            },
         );
         assert!(matches!(aws_encoded_body, PolicyVerdict::Deny(_)));
 
         let aws_encoded_query = evaluate_http_request_with_body(
             &routes,
-            "gitlab.example.com",
-            443,
-            "GET",
-            "/",
-            Some("Action=Assume%52ole&Version=2011-06-15"),
-            None,
-            false,
+            &HttpPolicyRequest {
+                host: "gitlab.example.com",
+                port: 443,
+                method: "GET",
+                path: "/",
+                query: Some("Action=Assume%52ole&Version=2011-06-15"),
+                body: None,
+                unattended: false,
+            },
         );
         assert!(matches!(aws_encoded_query, PolicyVerdict::Deny(_)));
 

@@ -1,4 +1,7 @@
-use ed25519_dalek::{Signature as EdSignature, Signer as _, SigningKey as EdSigningKey, Verifier as _, VerifyingKey as EdVerifyingKey};
+use ed25519_dalek::{
+    Signature as EdSignature, Signer as _, SigningKey as EdSigningKey, Verifier as _,
+    VerifyingKey as EdVerifyingKey,
+};
 use hpke::{
     Deserializable, OpModeR, OpModeS, Serializable, aead::ChaCha20Poly1305, kdf::HkdfSha256,
     kem::X25519HkdfSha256,
@@ -6,23 +9,9 @@ use hpke::{
 use p256::ecdsa::{
     Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey,
 };
-use rand::RngCore as _;
+use p256::elliptic_curve::scalar::IsHigh as _;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
-
-struct HpkeOsRng;
-impl hpke::rand_core::RngCore for HpkeOsRng {
-    fn next_u32(&mut self) -> u32 {
-        rand::rngs::OsRng.next_u32()
-    }
-    fn next_u64(&mut self) -> u64 {
-        rand::rngs::OsRng.next_u64()
-    }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        rand::rngs::OsRng.fill_bytes(dest);
-    }
-}
-impl hpke::rand_core::CryptoRng for HpkeOsRng {}
 
 use crate::{
     ProtoError, ProtoResult,
@@ -114,8 +103,7 @@ pub fn verify_descriptor(
 pub fn sign_p256_low_s(signing_key: &P256SigningKey, tag: &str, payload: &[u8]) -> [u8; 64] {
     let msg = domain_separated(tag, payload);
     let sig: P256Signature = signing_key.sign(&msg);
-    let normalized = sig.normalize_s().unwrap_or(sig);
-    normalized.to_bytes().into()
+    sig.normalize_s().to_bytes().into()
 }
 
 /// Verify a 64-byte raw `r || s` P-256 ECDSA signature, strictly rejecting high-S signatures.
@@ -126,7 +114,7 @@ pub fn verify_p256_low_s(
     sig_raw: &[u8],
 ) -> ProtoResult<()> {
     let sig = P256Signature::from_slice(sig_raw).map_err(|_| ProtoError::InvalidKeyOrSigLength)?;
-    if sig.normalize_s().is_some() {
+    if bool::from(sig.s().is_high()) {
         return Err(ProtoError::HighSEcdsaSignature);
     }
     let msg = domain_separated(tag, payload);
@@ -146,8 +134,7 @@ pub fn hpke_aad(desc_hash: &[u8; 32], field_idx: u32, appr_key_id: &[u8]) -> Vec
 
 /// Generate an X25519 HPKE keypair `(secret_bytes, public_bytes)`.
 pub fn generate_hpke_keypair() -> (Zeroizing<[u8; 32]>, [u8; 32]) {
-    let mut rng = HpkeOsRng;
-    let (sk, pk) = <X25519HkdfSha256 as hpke::Kem>::gen_keypair(&mut rng);
+    let (sk, pk) = <X25519HkdfSha256 as hpke::Kem>::gen_keypair();
     let sk_bytes: [u8; 32] = sk.to_bytes().as_slice().try_into().expect("32-byte X25519 sk");
     let pk_bytes: [u8; 32] = pk.to_bytes().as_slice().try_into().expect("32-byte X25519 pk");
     (Zeroizing::new(sk_bytes), pk_bytes)
@@ -164,12 +151,10 @@ pub fn hpke_seal_value(
 ) -> ProtoResult<SealedValue> {
     let recipient_pk = <X25519HkdfSha256 as hpke::Kem>::PublicKey::from_bytes(recipient_pk_bytes)
         .map_err(|e| ProtoError::Hpke(e.to_string()))?;
-    let mut rng = HpkeOsRng;
-    let (enc, mut sender_ctx) = hpke::setup_sender::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256, _>(
+    let (enc, mut sender_ctx) = hpke::setup_sender::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
         &OpModeS::Base,
         &recipient_pk,
         HPKE_INFO,
-        &mut rng,
     )
     .map_err(|e| ProtoError::Hpke(e.to_string()))?;
 
@@ -297,6 +282,8 @@ pub fn verify_narrowing(descriptor: &Descriptor, narrowed: &NarrowedPolicy) -> P
 mod tests {
     use super::*;
     use crate::types::{BudgetSpec, FieldRef, ItemReq, LifetimeSpec, OriginMeta, RouteRule};
+    use p256::elliptic_curve::Generate as _;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
 
     fn sample_descriptor(kem_pk: [u8; 32]) -> Descriptor {
         Descriptor {
@@ -349,7 +336,7 @@ mod tests {
 
     #[test]
     fn ed25519_descriptor_and_hpke_roundtrip() {
-        let ed_sk = EdSigningKey::generate(&mut rand::rngs::OsRng);
+        let ed_sk = EdSigningKey::generate(&mut UnwrapErr(SysRng));
         let ed_vk = ed_sk.verifying_key();
         let (kem_sk, kem_pk) = generate_hpke_keypair();
         let desc = sample_descriptor(kem_pk);
@@ -378,7 +365,7 @@ mod tests {
 
     #[test]
     fn dev_tag_rejected_by_production_approver() {
-        let ed_sk = EdSigningKey::generate(&mut rand::rngs::OsRng);
+        let ed_sk = EdSigningKey::generate(&mut UnwrapErr(SysRng));
         let (_, kem_pk) = generate_hpke_keypair();
         let mut desc = sample_descriptor(kem_pk);
         desc.tag = TAG_DESCRIPTOR_DEV.into();
@@ -392,10 +379,139 @@ mod tests {
 
     #[test]
     fn p256_low_s_sign_and_verify() {
-        let sk = P256SigningKey::random(&mut rand::rngs::OsRng);
+        let sk = P256SigningKey::generate();
         let vk = *sk.verifying_key();
         let sig = sign_p256_low_s(&sk, "oni/grant/v1", b"payload");
         verify_p256_low_s(&vk, "oni/grant/v1", b"payload", &sig).unwrap();
         assert!(verify_p256_low_s(&vk, "oni/desc/v1", b"payload", &sig).is_err());
+
+        // Construct the malleable high-S counterpart (r, n - s) and assert strict rejection.
+        let parsed = P256Signature::from_slice(&sig).unwrap();
+        let (r, s) = parsed.split_scalars();
+        let high_s_sig = P256Signature::from_scalars(r, -s).unwrap();
+        assert!(bool::from(high_s_sig.s().is_high()));
+        assert!(matches!(
+            verify_p256_low_s(&vk, "oni/grant/v1", b"payload", &high_s_sig.to_bytes()),
+            Err(ProtoError::HighSEcdsaSignature)
+        ));
+    }
+
+    #[test]
+    fn rfc8032_ed25519_test_vector_1_and_cryptokit_interop() {
+        // RFC 8032 §7.1 TEST 1 (empty message)
+        let seed: [u8; 32] = hex::decode(
+            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        let expected_pk = hex::decode(
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        )
+        .unwrap();
+        let expected_sig = hex::decode(
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155\
+             5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+        )
+        .unwrap();
+
+        let sk = EdSigningKey::from_bytes(&seed);
+        let vk = sk.verifying_key();
+        assert_eq!(vk.as_bytes(), expected_pk.as_slice());
+
+        let sig = sk.sign(b"");
+        assert_eq!(sig.to_bytes().as_slice(), expected_sig.as_slice());
+        vk.verify(b"", &sig).unwrap();
+
+        // Independently generated Apple CryptoKit Curve25519.Signing signature for the same key & b""
+        let cryptokit_sig_bytes: [u8; 64] = hex::decode(
+            "c7bc3b6c8ac76697b353171190be5546bfd4301bd47204b7289c21306fcca007\
+             dbee12baa37d6b35a65481261a6c1a91a84255190c97a31307c9637d97bc0106",
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        let cryptokit_sig = EdSignature::from_bytes(&cryptokit_sig_bytes);
+        vk.verify(b"", &cryptokit_sig).unwrap();
+    }
+
+    #[test]
+    fn rfc6979_p256_deterministic_vector_and_sec1_roundtrip() {
+        // RFC 6979 Appendix A.2.5 (NIST P-256 + SHA-256)
+        let priv_bytes: [u8; 32] = hex::decode(
+            "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        let sk = P256SigningKey::from_bytes(&priv_bytes.into()).unwrap();
+        let sec1 = sk.verifying_key().to_sec1_point(false);
+        assert_eq!(sec1.as_bytes().len(), 65);
+        assert_eq!(sec1.as_bytes()[0], 0x04);
+        let vk = P256VerifyingKey::from_sec1_bytes(sec1.as_bytes()).unwrap();
+
+        let sig_sample: P256Signature = sk.sign(b"sample");
+        let expected_sample = hex::decode(
+            "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716\
+             f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8",
+        )
+        .unwrap();
+        assert_eq!(sig_sample.to_bytes().as_slice(), expected_sample.as_slice());
+        // RFC 6979 "sample" s is high-S; normalizing yields a low-S signature accepted by verify.
+        assert!(bool::from(sig_sample.s().is_high()));
+        let norm_sample = sig_sample.normalize_s();
+        assert!(!bool::from(norm_sample.s().is_high()));
+        vk.verify(b"sample", &norm_sample).unwrap();
+
+        let sig_test: P256Signature = sk.sign(b"test");
+        let expected_test = hex::decode(
+            "f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d38367\
+             019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083",
+        )
+        .unwrap();
+        assert_eq!(sig_test.to_bytes().as_slice(), expected_test.as_slice());
+        assert!(!bool::from(sig_test.s().is_high()));
+        vk.verify(b"test", &sig_test).unwrap();
+    }
+
+    #[test]
+    fn rfc9180_hpke_base_cryptokit_interop_vector() {
+        // Independently sealed by Apple CryptoKit HPKE.Sender (X25519-HKDF-SHA256 / HKDF-SHA256 / ChaCha20Poly1305)
+        // using Onicode's exact HPKE_INFO ("oni/seal/v1").
+        let sk_bytes = hex::decode(
+            "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        )
+        .unwrap();
+        let enc_bytes = hex::decode(
+            "47a10aa2dc34b79b3c3ddd2abe94d4535c42efd58395b67e3db6c0c2ce8ec737",
+        )
+        .unwrap();
+        let ct_bytes = hex::decode(
+            "d2f31e83cc16966402ad6097dcce0ad24331b1beabe554a76451457bee889851\
+             1da6dc4a934f13f262794b651df827",
+        )
+        .unwrap();
+
+        let sk = <X25519HkdfSha256 as hpke::Kem>::PrivateKey::from_bytes(&sk_bytes).unwrap();
+        let enc = <X25519HkdfSha256 as hpke::Kem>::EncappedKey::from_bytes(&enc_bytes).unwrap();
+        let mut recv = hpke::setup_receiver::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
+            &OpModeR::Base,
+            &sk,
+            &enc,
+            HPKE_INFO,
+        )
+        .unwrap();
+        let opened = recv.open(&ct_bytes, b"cryptokit-rust-interop-aad").unwrap();
+        assert_eq!(opened, b"hello-from-apple-cryptokit-hpke");
+
+        // Wrong AAD must fail AEAD authentication.
+        let mut recv_bad = hpke::setup_receiver::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
+            &OpModeR::Base,
+            &sk,
+            &enc,
+            HPKE_INFO,
+        )
+        .unwrap();
+        assert!(recv_bad.open(&ct_bytes, b"wrong-aad").is_err());
     }
 }

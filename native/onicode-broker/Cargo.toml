@@ -26,22 +26,27 @@ url = "2.5"
 # Cryptography (zero OpenSSL / native-tls)
 zeroize = { version = "1.8", features = ["derive"] }
 subtle = "2.6"
-sha2 = "0.10"
-sha1 = "0.10"
-hmac = "0.12"
-hkdf = "0.12"
-aes = "0.8"
-cbc = { version = "0.1", features = ["alloc"] }
-aes-gcm = "0.10"
-chacha20poly1305 = "0.10"
-pbkdf2 = { version = "0.12", features = ["hmac", "simple"] }
-argon2 = "0.5"
-rsa = { version = "0.9", features = ["sha1", "sha2"] }
-ed25519-dalek = { version = "2.1", features = ["rand_core", "zeroize"] }
-x25519-dalek = { version = "2.0", features = ["static_secrets", "zeroize"] }
-p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
-hpke = { version = "0.13", default-features = false, features = ["x25519", "alloc", "std"] }
-rand = "0.8"
+sha2 = "0.11"
+sha1 = "0.11"
+hmac = "0.13"
+hkdf = "0.13"
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+aes-gcm = "0.11"
+chacha20poly1305 = "0.11"
+pbkdf2 = { version = "0.13", features = ["hmac"] }
+argon2 = "0.6"
+rsa = { version = "0.10", features = ["sha1"] }
+ed25519-dalek = { version = "3.0", features = ["rand_core", "zeroize"] }
+x25519-dalek = { version = "3.0", features = ["static_secrets", "zeroize"] }
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+hpke = { version = "0.15.2", default-features = false, features = [
+  "x25519",
+  "chacha",
+  "alloc",
+  "getrandom",
+] }
+rand = "0.10"
 thiserror = "2.0"
 
 # Data plane & runtime
@@ -69,8 +74,8 @@ aho-corasick = "1.1"
 flate2 = "1.1"
 brotli = "9.1"
 zstd = "0.14"
-ssh-key = { version = "0.6", features = ["ed25519", "rsa", "ecdsa", "alloc"] }
-ssh-encoding = "0.2"
+ssh-key = { version = "0.7", features = ["ed25519", "rsa", "ecdsa", "p256", "alloc"] }
+ssh-encoding = "0.4"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 clap = { version = "4.5", features = ["derive"] }
 tracing = "0.1"

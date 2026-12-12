@@ -17,7 +17,7 @@ mod store;
 #[allow(unsafe_code, dead_code)]
 mod sys;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
@@ -325,7 +325,7 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                     }
                 }
                 if let Ok(exe) = std::env::current_exe()
-                    && exe != PathBuf::from(&bin)
+                    && exe != Path::new(&bin)
                 {
                     if let Some(parent) = PathBuf::from(&bin).parent() {
                         std::fs::create_dir_all(parent)
@@ -387,7 +387,7 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                     }
                 }
                 if let Ok(exe) = std::env::current_exe()
-                    && exe != PathBuf::from(&bin)
+                    && exe != Path::new(&bin)
                 {
                     if let Some(parent) = PathBuf::from(&bin).parent() {
                         std::fs::create_dir_all(parent)

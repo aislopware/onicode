@@ -3,11 +3,11 @@
 use aes::Aes256;
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
-use cbc::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
+use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use hkdf::Hkdf;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use pbkdf2::pbkdf2_hmac;
-use rsa::{Oaep, RsaPrivateKey, pkcs8::DecodePrivateKey};
+use rsa::{Oaep, PrivateKey as RsaPrivateKey, pkcs8::DecodePrivateKey};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -166,8 +166,8 @@ pub fn encrypt_enc_string_type2(
     key: &SymmetricKey64,
     iv: &[u8; 16],
 ) -> VaultResult<String> {
-    let ct = Aes256CbcEnc::new(&key.enc_key.into(), iv.into()).encrypt_padded_vec_mut::<Pkcs7>(plaintext);
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(&key.mac_key)
+    let ct = Aes256CbcEnc::new(&key.enc_key.into(), iv.into()).encrypt_padded_vec::<Pkcs7>(plaintext);
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&key.mac_key)
         .map_err(|_| VaultError::DecryptFailed("hmac init".into()))?;
     mac.update(iv);
     mac.update(&ct);
@@ -218,11 +218,15 @@ pub fn decrypt_enc_string(enc_string: &str, key: &SymmetricKey64) -> VaultResult
                 .decode(mac_b64)
                 .map_err(|_| VaultError::MalformedCipher("bad mac b64".into()))?;
 
-            if iv.len() != 16 || expected_mac.len() != 32 || ct.is_empty() || ct.len() % 16 != 0 {
+            if iv.len() != 16
+                || expected_mac.len() != 32
+                || ct.is_empty()
+                || !ct.len().is_multiple_of(16)
+            {
                 return Err(VaultError::MalformedCipher("invalid iv/ct/mac lengths".into()));
             }
 
-            let mut mac = <HmacSha256 as Mac>::new_from_slice(&key.mac_key)
+            let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&key.mac_key)
                 .map_err(|_| VaultError::DecryptFailed("hmac init".into()))?;
             mac.update(&iv);
             mac.update(&ct);
@@ -233,7 +237,7 @@ pub fn decrypt_enc_string(enc_string: &str, key: &SymmetricKey64) -> VaultResult
 
             let iv_arr: [u8; 16] = iv.try_into().expect("checked 16B iv");
             let pt = Aes256CbcDec::new(&key.enc_key.into(), &iv_arr.into())
-                .decrypt_padded_vec_mut::<Pkcs7>(&ct)
+                .decrypt_padded_vec::<Pkcs7>(&ct)
                 .map_err(|_| VaultError::DecryptFailed("aes-cbc padding failure".into()))?;
             Ok(Zeroizing::new(pt))
         }
@@ -275,10 +279,10 @@ pub fn unwrap_org_key_rsa(enc_org_key: &str, pkcs8_der: &[u8]) -> VaultResult<Sy
 
     let raw = match enc_type {
         3 | 5 => private_key
-            .decrypt(Oaep::new::<Sha256>(), &ct)
+            .decrypt(Oaep::<Sha256>::new(), &ct)
             .map_err(|e| VaultError::RsaFailed(e.to_string()))?,
         4 | 6 => private_key
-            .decrypt(Oaep::new::<Sha1>(), &ct)
+            .decrypt(Oaep::<Sha1>::new(), &ct)
             .map_err(|e| VaultError::RsaFailed(e.to_string()))?,
         other => return Err(VaultError::UnsupportedCipherType(other)),
     };
@@ -303,10 +307,10 @@ pub fn decrypt_enc_buffer(buf: &[u8], key: &SymmetricKey64) -> VaultResult<Zeroi
             let iv: [u8; 16] = buf[1..17].try_into().expect("16B iv");
             let expected_mac = &buf[17..49];
             let ct = &buf[49..];
-            if ct.len() % 16 != 0 {
+            if !ct.len().is_multiple_of(16) {
                 return Err(VaultError::MalformedCipher("unaligned attachment ct".into()));
             }
-            let mut mac = <HmacSha256 as Mac>::new_from_slice(&key.mac_key)
+            let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&key.mac_key)
                 .map_err(|_| VaultError::DecryptFailed("hmac init".into()))?;
             mac.update(&iv);
             mac.update(ct);
@@ -315,7 +319,7 @@ pub fn decrypt_enc_buffer(buf: &[u8], key: &SymmetricKey64) -> VaultResult<Zeroi
                 return Err(VaultError::MacMismatch);
             }
             let pt = Aes256CbcDec::new(&key.enc_key.into(), &iv.into())
-                .decrypt_padded_vec_mut::<Pkcs7>(ct)
+                .decrypt_padded_vec::<Pkcs7>(ct)
                 .map_err(|_| VaultError::DecryptFailed("attachment padding failure".into()))?;
             Ok(Zeroizing::new(pt))
         }
@@ -409,6 +413,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(&*k1, &*k2);
+        // Independently verified against OpenSSL / Node `crypto.argon2Sync("argon2id", ...)`
+        // with `nonce = SHA-256("alice@example.com")`, `passes = 1`, `memory = 1024 KiB`, `parallelism = 1`.
+        assert_eq!(
+            hex::encode(k1.as_slice()),
+            "d59d211fac29b91bbef7cb54ccc5d8c935e1f2747fdf0bb62458b821ff7da567"
+        );
     }
 
     #[test]
@@ -419,8 +429,8 @@ mod tests {
         };
         let iv = [0x33u8; 16];
         let pt = b"-----BEGIN OPENSSH PRIVATE KEY-----\ntest\n";
-        let ct = Aes256CbcEnc::new(&key.enc_key.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(pt);
-        let mut mac = <HmacSha256 as Mac>::new_from_slice(&key.mac_key).unwrap();
+        let ct = Aes256CbcEnc::new(&key.enc_key.into(), &iv.into()).encrypt_padded_vec::<Pkcs7>(pt);
+        let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&key.mac_key).unwrap();
         mac.update(&iv);
         mac.update(&ct);
         let tag = mac.finalize().into_bytes();
@@ -433,5 +443,118 @@ mod tests {
 
         let dec = decrypt_enc_buffer(&buf, &key).unwrap();
         assert_eq!(&*dec, pt);
+    }
+
+    #[test]
+    fn rfc6070_pbkdf2_sha256_and_bitwarden_type2_known_answer_vector() {
+        // RFC 6070 / RFC 7914 PBKDF2-HMAC-SHA256 known-answer vectors
+        let dk1 = derive_master_key_unchecked(
+            "password",
+            "salt",
+            KdfConfig::Pbkdf2Sha256 { iterations: 1 },
+        )
+        .unwrap();
+        assert_eq!(
+            hex::encode(dk1.as_slice()),
+            "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+        );
+        let dk4096 = derive_master_key_unchecked(
+            "password",
+            "salt",
+            KdfConfig::Pbkdf2Sha256 { iterations: 4096 },
+        )
+        .unwrap();
+        assert_eq!(
+            hex::encode(dk4096.as_slice()),
+            "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+        );
+
+        // Independent Python hashlib + OpenSSL AES-256-CBC + HMAC-SHA256 Bitwarden Type-2 vector
+        let mk = derive_master_key_unchecked(
+            "correct-horse",
+            "User@Example.com ",
+            KdfConfig::Pbkdf2Sha256 { iterations: 1000 },
+        )
+        .unwrap();
+        assert_eq!(
+            hex::encode(mk.as_slice()),
+            "340833d92f8e7264543ae733a9e1e2fe73fdd0c68f2a5b7668050b22fa7eff54"
+        );
+        let stretched = stretch_master_key(&mk).unwrap();
+        assert_eq!(
+            hex::encode(stretched.enc_key),
+            "fde7f30a2c9ec0b396d1a450bbcf772a885002cff5444c93f6f52f1aef1b0ead"
+        );
+        assert_eq!(
+            hex::encode(stretched.mac_key),
+            "0291d8e8e842e2c1b77700395ee7c678663b7d9708da4abe738dccadee88b89d"
+        );
+
+        let expected_enc = "2.AAECAwQFBgcICQoLDA0ODw==|eN7oXnPooayHX3W26R/UB1xr02Sp88spF8Ge29eKWus=|cy0a79ClSXZFrPBkhohFKfdXD1A/nhzT0rkEIXrRnbY=";
+        let iv: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        assert_eq!(
+            encrypt_enc_string_type2(b"bitwarden-known-answer-secret", &stretched, &iv).unwrap(),
+            expected_enc
+        );
+        assert_eq!(
+            &*decrypt_enc_string_utf8(expected_enc, &stretched).unwrap(),
+            "bitwarden-known-answer-secret"
+        );
+    }
+
+    #[test]
+    fn unwrap_org_key_rsa_oaep_sha256_and_sha1() {
+        use rand::{rand_core::UnwrapErr, rngs::SysRng};
+        use rsa::pkcs8::EncodePrivateKey as _;
+
+        let mut rng = UnwrapErr(SysRng);
+        let priv_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let pub_key = priv_key.to_public_key();
+        let pkcs8_der = priv_key.to_pkcs8_der().unwrap();
+
+        let org_key = SymmetricKey64 {
+            enc_key: [0x5a; 32],
+            mac_key: [0xa5; 32],
+        };
+        let raw_org_key = org_key.to_bytes();
+
+        // Type 3 (RSA-OAEP-SHA256) and legacy Type 5 (with ignored MAC segment)
+        let ct_sha256 = pub_key
+            .encrypt(&mut rng, Oaep::<Sha256>::new(), raw_org_key.as_slice())
+            .unwrap();
+        let type3 = format!("3.{}", B64.encode(&ct_sha256));
+        let unwrapped3 = unwrap_org_key_rsa(&type3, pkcs8_der.as_bytes()).unwrap();
+        assert_eq!(unwrapped3.enc_key, org_key.enc_key);
+        assert_eq!(unwrapped3.mac_key, org_key.mac_key);
+
+        let type5 = format!("5.{}|ignored-legacy-mac", B64.encode(&ct_sha256));
+        let unwrapped5 = unwrap_org_key_rsa(&type5, pkcs8_der.as_bytes()).unwrap();
+        assert_eq!(unwrapped5.enc_key, org_key.enc_key);
+        assert_eq!(unwrapped5.mac_key, org_key.mac_key);
+
+        // Type 4 (RSA-OAEP-SHA1) and legacy Type 6
+        let ct_sha1 = pub_key
+            .encrypt(&mut rng, Oaep::<Sha1>::new(), raw_org_key.as_slice())
+            .unwrap();
+        let type4 = format!("4.{}", B64.encode(&ct_sha1));
+        let unwrapped4 = unwrap_org_key_rsa(&type4, pkcs8_der.as_bytes()).unwrap();
+        assert_eq!(unwrapped4.enc_key, org_key.enc_key);
+        assert_eq!(unwrapped4.mac_key, org_key.mac_key);
+
+        let type6 = format!("6.{}|ignored-legacy-mac", B64.encode(&ct_sha1));
+        let unwrapped6 = unwrap_org_key_rsa(&type6, pkcs8_der.as_bytes()).unwrap();
+        assert_eq!(unwrapped6.enc_key, org_key.enc_key);
+        assert_eq!(unwrapped6.mac_key, org_key.mac_key);
+
+        // Mismatched hash type must fail OAEP verification.
+        let wrong_type = format!("4.{}", B64.encode(&ct_sha256));
+        assert!(matches!(
+            unwrap_org_key_rsa(&wrong_type, pkcs8_der.as_bytes()),
+            Err(VaultError::RsaFailed(_))
+        ));
+        assert!(matches!(
+            unwrap_org_key_rsa(&format!("7.{}", B64.encode(&ct_sha256)), pkcs8_der.as_bytes()),
+            Err(VaultError::UnsupportedCipherType(7))
+        ));
     }
 }

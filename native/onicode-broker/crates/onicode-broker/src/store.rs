@@ -12,7 +12,7 @@ use std::path::Path;
 
 use ed25519_dalek::{Signature, Signer, SigningKey as EdSigningKey, Verifier, VerifyingKey as EdVerifyingKey};
 use oni_proto::crypto::{compute_broker_id, generate_hpke_keypair, sha256};
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -151,7 +151,7 @@ impl BrokerStore {
                 )
             }
             None => {
-                let ed_sk = EdSigningKey::generate(&mut OsRng);
+                let ed_sk = EdSigningKey::generate(&mut UnwrapErr(SysRng));
                 let (kem_sk, kem_pk) = generate_hpke_keypair();
                 conn.execute(
                     "INSERT INTO broker_identity (id, ed_sk, kem_sk, kem_pk) VALUES (1, ?1, ?2, ?3)",

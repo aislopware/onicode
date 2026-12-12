@@ -59,7 +59,10 @@ pub fn host_key_sha256_fingerprint(host_key_blob: &[u8]) -> String {
 pub fn parse_non_ca_private_key(pem: &str) -> Result<PrivateKey, BrokerError> {
     let key = PrivateKey::from_openssh(pem)
         .map_err(|e| BrokerError::Crypto(format!("invalid openssh private key: {e}")))?;
-    if key.public_key().comment().to_ascii_lowercase().contains("cert-authority") {
+    if String::from_utf8_lossy(key.public_key().comment().as_bytes())
+        .to_ascii_lowercase()
+        .contains("cert-authority")
+    {
         return Err(BrokerError::PolicyDenied("SSH CA keys are forbidden".into()));
     }
     Ok(key)
@@ -97,11 +100,13 @@ pub fn sign_constrained_userauth(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ssh_key::{Algorithm, LineEnding};
+    use ed25519_dalek::Verifier;
+    use ssh_key::{Algorithm, EcdsaCurve, HashAlg, LineEnding, Signature as SshSignature};
 
     #[test]
     fn enforces_session_bind_and_userauth_only() {
-        let priv_key = PrivateKey::random(&mut rand::rngs::OsRng, Algorithm::Ed25519).unwrap();
+        let mut rng = rand::rand_core::UnwrapErr(rand::rngs::SysRng);
+        let priv_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
         let pem = priv_key.to_openssh(LineEnding::LF).unwrap().to_string();
         let fp = host_key_sha256_fingerprint(b"fake-host-key-blob");
         let mut allowed = HashSet::new();
@@ -123,7 +128,61 @@ mod tests {
         // Arbitrary non-userauth payload (e.g. ssh-keygen -Y sign) -> denied
         let arbitrary = b"SSHSIG\x00\x00\x00\x03git";
         assert!(sign_constrained_userauth(&eph, Some(&fp), arbitrary).is_err());
-        // Bound host + valid userauth -> succeeds
-        assert!(sign_constrained_userauth(&eph, Some(&fp), &valid_payload).is_ok());
+        // Bound host + valid userauth -> succeeds and verifies against the OpenSSH public key.
+        let sig_bytes = sign_constrained_userauth(&eph, Some(&fp), &valid_payload).unwrap();
+        let sig = SshSignature::new(Algorithm::Ed25519, sig_bytes).unwrap();
+        Verifier::verify(priv_key.public_key(), &valid_payload, &sig).unwrap();
+    }
+
+    #[test]
+    fn supports_ecdsa_p256_and_rejects_cert_authority_keys() {
+        let mut rng = rand::rand_core::UnwrapErr(rand::rngs::SysRng);
+        let p256_alg = Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP256,
+        };
+        let p256_key = PrivateKey::random(&mut rng, p256_alg.clone()).unwrap();
+        let p256_pem = p256_key.to_openssh(LineEnding::LF).unwrap().to_string();
+        let fp = host_key_sha256_fingerprint(b"p256-host-key-blob");
+        let mut allowed = HashSet::new();
+        allowed.insert(fp.clone());
+        let eph = EphemeralSshKey {
+            label: "p256-ssh".into(),
+            openssh_pem: p256_pem,
+            allowed_host_key_sha256: allowed,
+        };
+
+        let mut valid_payload = vec![0, 0, 0, 4, 9, 8, 7, 6, 50];
+        valid_payload.extend_from_slice(b"git-user");
+        let sig_bytes = sign_constrained_userauth(&eph, Some(&fp), &valid_payload).unwrap();
+        let sig = SshSignature::new(p256_alg, sig_bytes).unwrap();
+        Verifier::verify(p256_key.public_key(), &valid_payload, &sig).unwrap();
+
+        // RSA OpenSSH key signing + verification (exercises ssh-key 0.7 + rsa 0.10 integration).
+        let rsa_key =
+            PrivateKey::from(ssh_key::private::RsaKeypair::random(&mut rng, 2048).unwrap());
+        let rsa_pem = rsa_key.to_openssh(LineEnding::LF).unwrap().to_string();
+        let rsa_eph = EphemeralSshKey {
+            label: "rsa-ssh".into(),
+            openssh_pem: rsa_pem,
+            allowed_host_key_sha256: eph.allowed_host_key_sha256.clone(),
+        };
+        let rsa_sig_bytes = sign_constrained_userauth(&rsa_eph, Some(&fp), &valid_payload).unwrap();
+        let rsa_sig = SshSignature::new(
+            Algorithm::Rsa {
+                hash: Some(HashAlg::Sha512),
+            },
+            rsa_sig_bytes,
+        )
+        .unwrap();
+        Verifier::verify(rsa_key.public_key(), &valid_payload, &rsa_sig).unwrap();
+
+        // Reject keys tagged with cert-authority (case-insensitive) in comment.
+        let mut ca_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
+        ca_key.set_comment("prod-CERT-AUTHORITY-key");
+        let ca_pem = ca_key.to_openssh(LineEnding::LF).unwrap().to_string();
+        assert!(matches!(
+            parse_non_ca_private_key(&ca_pem),
+            Err(BrokerError::PolicyDenied(_))
+        ));
     }
 }

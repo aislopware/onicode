@@ -56,6 +56,12 @@ unsafe fn read_c_str<'a>(ptr: *const c_char) -> Result<&'a str, String> {
         .map_err(|_| "input is not valid UTF-8".into())
 }
 
+/// Free a UTF-8 JSON C string previously returned by any `oni_vault_*` function.
+///
+/// # Safety
+///
+/// `ptr` must either be null or a pointer previously returned by an `oni_vault_*` FFI function
+/// in this library that has not already been freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oni_vault_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
@@ -83,6 +89,13 @@ struct VerifyDescRes {
     seal_to_b64: String,
 }
 
+/// Verify a broker-signed CBOR descriptor and return a JSON summary string.
+///
+/// # Safety
+///
+/// `req_json` must either be null (in which case an error JSON response is returned) or point to
+/// a valid, NUL-terminated UTF-8 C string readable for the duration of this call. The caller must
+/// free the returned pointer with [`oni_vault_free_string`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oni_vault_verify_and_summarize(req_json: *const c_char) -> *mut c_char {
     let result = (|| -> Result<VerifyDescRes, String> {
@@ -130,6 +143,13 @@ struct UnwrapUserKeyRes {
     user_key_b64: String,
 }
 
+/// Derive the Bitwarden master key and unwrap the protected `UserKey` strictly inside Rust.
+///
+/// # Safety
+///
+/// `req_json` must either be null (in which case an error JSON response is returned) or point to
+/// a valid, NUL-terminated UTF-8 C string readable for the duration of this call. The caller must
+/// free the returned pointer with [`oni_vault_free_string`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oni_vault_unwrap_user_key(req_json: *const c_char) -> *mut c_char {
     let result = (|| -> Result<UnwrapUserKeyRes, String> {
@@ -150,8 +170,9 @@ pub unsafe extern "C" fn oni_vault_unwrap_user_key(req_json: *const c_char) -> *
         let stretched = stretch_master_key(&mk).map_err(|e| e.to_string())?;
         let user_key = unwrap_symmetric_key(&req.protected_user_key, &stretched)
             .map_err(|e| e.to_string())?;
+        let user_key_bytes = user_key.to_bytes();
         Ok(UnwrapUserKeyRes {
-            user_key_b64: B64URL.encode(&*user_key.to_bytes()),
+            user_key_b64: B64URL.encode(user_key_bytes.as_slice()),
         })
     })();
     to_c_json(result)
@@ -181,6 +202,12 @@ struct DecryptAndSealFieldRes {
 
 /// Decrypt a single Bitwarden field inside native Rust memory and immediately HPKE-seal it to
 /// the broker's `seal_to` public key so plaintext NEVER crosses into JS!
+///
+/// # Safety
+///
+/// `req_json` must either be null (in which case an error JSON response is returned) or point to
+/// a valid, NUL-terminated UTF-8 C string readable for the duration of this call. The caller must
+/// free the returned pointer with [`oni_vault_free_string`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oni_vault_decrypt_and_seal_field(req_json: *const c_char) -> *mut c_char {
     let result = (|| -> Result<DecryptAndSealFieldRes, String> {
@@ -248,6 +275,12 @@ struct PrepareDecisionRes {
 
 /// Build the canonical CBOR `Decision` and return the exact domain-separated bytes
 /// (`TAG_DECISION || 0x00 || decision_cbor`) for Secure Enclave / StrongBox P-256 signing.
+///
+/// # Safety
+///
+/// `req_json` must either be null (in which case an error JSON response is returned) or point to
+/// a valid, NUL-terminated UTF-8 C string readable for the duration of this call. The caller must
+/// free the returned pointer with [`oni_vault_free_string`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oni_vault_prepare_decision(req_json: *const c_char) -> *mut c_char {
     let result = (|| -> Result<PrepareDecisionRes, String> {
@@ -311,6 +344,12 @@ struct AssembleSignedDecisionRes {
 
 /// Assemble a canonical CBOR `SignedDecision` from `decision_cbor`, a 64-byte raw low-S P-256
 /// signature, and the HPKE-sealed `SealedValue` envelopes.
+///
+/// # Safety
+///
+/// `req_json` must either be null (in which case an error JSON response is returned) or point to
+/// a valid, NUL-terminated UTF-8 C string readable for the duration of this call. The caller must
+/// free the returned pointer with [`oni_vault_free_string`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oni_vault_assemble_signed_decision(
     req_json: *const c_char,
@@ -346,4 +385,205 @@ pub unsafe extern "C" fn oni_vault_assemble_signed_decision(
         })
     })();
     to_c_json(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bitwarden::encrypt_enc_string_type2;
+    use ed25519_dalek::SigningKey as EdSigningKey;
+    use oni_proto::{
+        cbor::encode_canonical,
+        crypto::{
+            compute_approver_key_id, generate_hpke_keypair, hpke_open_value, sign_descriptor,
+            sign_p256_low_s, verify_p256_low_s,
+        },
+        types::{
+            BudgetSpec, Descriptor, FieldRef, ItemReq, LifetimeSpec, NarrowedPolicy, OriginMeta,
+            RouteRule, SignedDecision, TAG_DESCRIPTOR, TAG_GRANT,
+        },
+    };
+    use p256::{ecdsa::SigningKey as P256SigningKey, elliptic_curve::Generate as _};
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
+    use serde_json::{Value, json};
+
+    unsafe fn call_json_ffi(
+        func: unsafe extern "C" fn(*const c_char) -> *mut c_char,
+        payload: &Value,
+    ) -> Value {
+        let c_in = CString::new(payload.to_string()).unwrap();
+        let ptr = unsafe { func(c_in.as_ptr()) };
+        assert!(!ptr.is_null());
+        let text = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+        unsafe { oni_vault_free_string(ptr) };
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn ffi_handles_null_pointer_safely() {
+        let ptr = unsafe { oni_vault_verify_and_summarize(std::ptr::null()) };
+        assert!(!ptr.is_null());
+        let text = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+        unsafe { oni_vault_free_string(ptr) };
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["ok"], false);
+        // Freeing null must be a safe no-op.
+        unsafe { oni_vault_free_string(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn ffi_verify_decrypt_seal_prepare_and_assemble_roundtrip() {
+        let broker_ed = EdSigningKey::generate(&mut UnwrapErr(SysRng));
+        let (kem_sk, kem_pk) = generate_hpke_keypair();
+        let desc = Descriptor {
+            tag: TAG_DESCRIPTOR.into(),
+            broker_id: vec![0x11; 16],
+            request_id: vec![0x22; 16],
+            created_at: 1_797_000_000,
+            expires_at: 1_797_000_900,
+            nonce: vec![0x33; 16],
+            origin: OriginMeta {
+                thread_id: "thread:ffi".into(),
+                run_id: "run:ffi".into(),
+                scheduled_task_id: None,
+            },
+            agent_note: "FFI roundtrip".into(),
+            items: vec![ItemReq {
+                vault: 0,
+                org_id: None,
+                cipher_id: vec![0x44; 16],
+                fields: vec![FieldRef {
+                    kind: 3,
+                    name: "API_TOKEN".into(),
+                }],
+            }],
+            exposure: 1,
+            routes: vec![RouteRule {
+                host: "api.example.com".into(),
+                port: 443,
+                methods: vec!["GET".into()],
+                path_globs: vec!["/v1/**".into()],
+                template: "default".into(),
+                tier: 1,
+            }],
+            lifetime: LifetimeSpec {
+                mode: 1,
+                idle_secs: 600,
+                max_secs: 3600,
+                windows: vec![],
+            },
+            budget: BudgetSpec {
+                max_requests: 10,
+                max_bytes: 1_000_000,
+                max_distinct_paths: 5,
+            },
+            seal_to: kem_pk.to_vec(),
+            seal_kind: 0,
+            ledger_head: vec![0x55; 32],
+        };
+        let signed_desc = sign_descriptor(&broker_ed, &desc).unwrap();
+        let signed_desc_cbor = encode_canonical(&signed_desc).unwrap();
+
+        // 1. Verify and summarize descriptor over C-ABI.
+        let verify_res = unsafe {
+            call_json_ffi(
+                oni_vault_verify_and_summarize,
+                &json!({
+                    "broker_ed25519_pk_b64": B64URL.encode(broker_ed.verifying_key().to_bytes()),
+                    "signed_descriptor_b64": B64URL.encode(&signed_desc_cbor),
+                    "decrypted_item_names": ["env: Example"],
+                    "allow_dev_tag": false,
+                }),
+            )
+        };
+        assert_eq!(verify_res["ok"], true, "{verify_res}");
+        let desc_hash_hex = verify_res["data"]["desc_hash_hex"].as_str().unwrap();
+        let seal_to_b64 = verify_res["data"]["seal_to_b64"].as_str().unwrap();
+
+        // 2. Decrypt a Bitwarden Type-2 field and HPKE-seal it inside Rust over C-ABI.
+        let item_key = SymmetricKey64 {
+            enc_key: [0x21; 32],
+            mac_key: [0x42; 32],
+        };
+        let enc_field =
+            encrypt_enc_string_type2(b"super-secret-ffi-value", &item_key, &[0x77; 16]).unwrap();
+        let appr_sk = P256SigningKey::generate();
+        let appr_sec1 = appr_sk.verifying_key().to_sec1_point(false);
+        let appr_key_id = compute_approver_key_id(appr_sec1.as_bytes());
+
+        let seal_res = unsafe {
+            call_json_ffi(
+                oni_vault_decrypt_and_seal_field,
+                &json!({
+                    "item_key_b64": B64URL.encode(item_key.to_bytes().as_slice()),
+                    "enc_string": enc_field,
+                    "is_totp": false,
+                    "unix_time_secs": null,
+                    "recipient_pk_b64": seal_to_b64,
+                    "desc_hash_hex": desc_hash_hex,
+                    "field_idx": 0,
+                    "appr_key_id_b64": B64URL.encode(appr_key_id),
+                    "field_kind": 3,
+                    "provenance": 0,
+                    "env_name": "API_TOKEN",
+                }),
+            )
+        };
+        assert_eq!(seal_res["ok"], true, "{seal_res}");
+        let sealed_cbor_b64 = seal_res["data"]["sealed_value_cbor_b64"].as_str().unwrap();
+
+        // 3. Prepare Decision CBOR + signing message over C-ABI.
+        let narrowed = NarrowedPolicy {
+            items_mask: vec![1],
+            routes: desc.routes.clone(),
+            lifetime: desc.lifetime.clone(),
+            budget: desc.budget.clone(),
+        };
+        let prep_res = unsafe {
+            call_json_ffi(
+                oni_vault_prepare_decision,
+                &json!({
+                    "desc_hash_hex": desc_hash_hex,
+                    "appr_key_id_b64": B64URL.encode(appr_key_id),
+                    "counter": 1,
+                    "signed_at": 1_797_000_010,
+                    "verdict": 1,
+                    "narrowed": narrowed,
+                    "sealed_values_cbor_b64": [sealed_cbor_b64],
+                }),
+            )
+        };
+        assert_eq!(prep_res["ok"], true, "{prep_res}");
+        let decision_cbor_b64 = prep_res["data"]["decision_cbor_b64"].as_str().unwrap();
+        let decision_cbor = B64URL.decode(decision_cbor_b64).unwrap();
+        let sig = sign_p256_low_s(&appr_sk, TAG_GRANT, &decision_cbor);
+
+        // 4. Assemble SignedDecision over C-ABI and open it as the broker.
+        let asm_res = unsafe {
+            call_json_ffi(
+                oni_vault_assemble_signed_decision,
+                &json!({
+                    "decision_cbor_b64": decision_cbor_b64,
+                    "ecdsa_sig_raw_low_s_b64": B64URL.encode(sig),
+                    "sealed_values_cbor_b64": [sealed_cbor_b64],
+                }),
+            )
+        };
+        assert_eq!(asm_res["ok"], true, "{asm_res}");
+        let signed_dec_bytes = B64URL
+            .decode(asm_res["data"]["signed_decision_b64"].as_str().unwrap())
+            .unwrap();
+        let signed_dec: SignedDecision = decode_canonical(&signed_dec_bytes).unwrap();
+        verify_p256_low_s(
+            appr_sk.verifying_key(),
+            TAG_GRANT,
+            &signed_dec.decision_cbor,
+            &signed_dec.ecdsa_sig,
+        )
+        .unwrap();
+        let desc_hash: [u8; 32] = hex::decode(desc_hash_hex).unwrap().try_into().unwrap();
+        let opened =
+            hpke_open_value(&kem_sk, &desc_hash, &appr_key_id, &signed_dec.envelopes[0]).unwrap();
+        assert_eq!(opened.value, b"super-secret-ffi-value");
+    }
 }
