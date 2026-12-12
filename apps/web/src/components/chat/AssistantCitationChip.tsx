@@ -58,7 +58,7 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
-export const citationCardClassName =
+const citationCardClassName =
   "block min-w-0 rounded-lg bg-secondary px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word outline-none hover:bg-secondary-hover focus-visible:outline-ring-inset";
 
 export function CitationCardTitle({ children }: { children: ReactNode }) {

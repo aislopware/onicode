@@ -54,6 +54,12 @@ vi.mock("../../components/ui/AppSymbol", () => ({
 vi.mock("../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ scale: 1 }),
 }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => ({ session: { showSilenceNote: () => false } }),
+}));
+vi.mock("./VoiceInputProvider", () => ({
+  voiceInputAtom: {},
+}));
 
 import { ComposerDictationButton, ComposerDictationCancelAction } from "./ComposerDictationControl";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";

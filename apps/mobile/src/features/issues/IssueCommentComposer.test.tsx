@@ -59,22 +59,12 @@ vi.mock("../settings/appearance/useScaledTextRole", () => ({
   useComposerTextRole: () => ({ lineHeight: 20 }),
 }));
 vi.mock("../voice-input/ComposerDictationControl", () => {
-  const Pass = (props: { children?: ReactNode }) => <>{props.children}</>;
   const Empty = () => null;
   return {
-    ComposerDictationCancelAction: Empty,
-    ComposerDictationDraftContent: Pass,
+    ComposerDictationButton: Empty,
     ComposerDictationError: Empty,
-    ComposerDictationPrimaryAction: Empty,
-    ComposerDictationStartAction: Empty,
-    ComposerDictationStatus: Empty,
-    ComposerDictationToolbar: Pass,
-    useDictationAccessibilityFocus: () => ({
-      startRef: { current: null },
-      finishRef: { current: null },
-      focusStart: () => {},
-      focusFinish: () => {},
-    }),
+    ComposerDictationLevelPill: Empty,
+    VoiceWaveform: Empty,
   };
 });
 vi.mock("../voice-input/useVoiceInputController", () => ({
