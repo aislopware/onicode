@@ -1859,7 +1859,7 @@ export const layer: Layer.Layer<
           ),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"
-            : isSlashCommandMessage(providerMessage)
+            : isNativeCommandMessage(session, providerMessage)
               ? "other_slash"
               : "normal",
           run,

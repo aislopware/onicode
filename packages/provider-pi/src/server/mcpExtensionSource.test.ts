@@ -781,10 +781,9 @@ describe("Pi background compaction", () => {
         status = text;
       },
     };
-    await (commands.get(PI_ONI_COMPACTION_POINT_COMMAND) as (args: string, ctx: unknown) => unknown)(
-      "",
-      { ui },
-    );
+    await (
+      commands.get(PI_ONI_COMPACTION_POINT_COMMAND) as (args: string, ctx: unknown) => unknown
+    )("", { ui });
     await hand(prepared);
     handlers.get("model_select")!(
       { model: { provider: "openai", id: "small", contextWindow: 32_000 } },

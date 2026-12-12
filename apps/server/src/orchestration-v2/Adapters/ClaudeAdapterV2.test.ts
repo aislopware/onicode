@@ -3814,7 +3814,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
           offer,
           setModel: () => Effect.void,
           applyFlagSettings: () => Effect.void,
-          setPermissionMode: () => Effect.void,
+          setPermissionMode: () => Effect.undefined,
           renameSession: () => Effect.void,
           backgroundTasks: () => Effect.succeed(false),
           mcpServerStatus: Effect.succeed([]),

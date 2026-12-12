@@ -337,19 +337,17 @@ it("folds settled subagent wakes into the response that launched them", () => {
       [
         userMessage(at(1)),
         command(at(2)),
-        ...["wake-a", "wake-b"].map(
-          (id, index): OrchestrationV2TurnItem => ({
-            ...base(`child-${id}`, at(2), index + 2),
-            type: "subagent",
-            subagentId: NodeId.make(id),
-            origin: "app_owned",
-            driver: ProviderDriverKind.make("codex"),
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            childThreadId: ThreadId.make(`thread-${id}`),
-            prompt: id,
-            result: null,
-          }),
-        ),
+        ...["wake-a", "wake-b"].map((id, index): OrchestrationV2TurnItem => ({
+          ...base(`child-${id}`, at(2), index + 2),
+          type: "subagent",
+          subagentId: NodeId.make(id),
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          childThreadId: ThreadId.make(`thread-${id}`),
+          prompt: id,
+          result: null,
+        })),
         reply("launched", "run-1", 3, 4),
         wake("wake-a", "wake-a", 10, 5),
         inRun("wake-a", {

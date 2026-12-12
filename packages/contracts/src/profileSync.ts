@@ -121,6 +121,7 @@ export const SERVER_SETTINGS_SYNC = {
   sidebarAutoSettleAfterDays: "shared",
   compactIdleThreads: "shared",
   idleCompaction: "shared",
+  backgroundCompactionEnabled: "shared",
   snoozeLimitedThreads: "shared",
   autoResumeLimitedThreads: "shared",
   snoozePresets: "shared",

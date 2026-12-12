@@ -11901,8 +11901,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const runlessWorkShellColumn = (column: "status" | "started_at") => {
       const value = sql.literal(`n.${column}`);
       return sql`CASE
-        WHEN json_extract(t.payload_json, '$.creationSource') = 'provider'
-          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        WHEN ${payloadField("t.payload_json", "$.creationSource")} = 'provider'
+          AND ${payloadField("t.payload_json", "$.lineage.relationshipToParent")} = 'subagent'
         THEN (
           SELECT ${value}
           FROM orchestration_v2_projection_nodes n

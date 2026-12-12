@@ -180,6 +180,7 @@ describe("profileSync contracts", () => {
   it("pins every Class A shared key across server, project, and client sync maps", () => {
     const PINNED_SHARED_SERVER_KEYS = [
       "autoResumeLimitedThreads",
+      "backgroundCompactionEnabled",
       "branchNameInstructions",
       "branchNamePrefix",
       "branchNamingMode",
