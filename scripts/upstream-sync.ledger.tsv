@@ -8613,3 +8613,4 @@ fe5a0bc67c	take	Story testing framework, no-mock-soup lint rule with regenerated
 d06407a42c	take	Enable type-aware Oxlint typeCheck, drop per-package typecheck across all Onicode packages, add tsrs 7.1.0-rc.2 override for @effect/tsgo 0.76.2 compatibility, update CI/scripts/docs
 aebbc37bc2	take	Scheduled task destination search matches any word
 63be812bd6	take	RTL direction on SidebarThreadGroup name
+c6fb47dd76	take	Link rejected secret reference error to input via aria-describedby
