@@ -217,6 +217,24 @@ export function clampManagedRuntimeMode(
   return modes.findLast((candidate) => !isRuntimeModeAbove(candidate, ceiling));
 }
 
+/**
+ * Picks the broadest supported mode at or below `mode` (never escalating above it), falling back
+ * to `"approval-required"` when `supported` only advertises modes broader than `mode`.
+ */
+export function stepDownRuntimeMode(
+  mode: RuntimeMode,
+  supported: ReadonlyArray<RuntimeMode> | undefined,
+): RuntimeMode {
+  if (supported === undefined || supported.length === 0 || supported.includes(mode)) {
+    return mode;
+  }
+  return (
+    RuntimeMode.literals.findLast(
+      (candidate) => !isRuntimeModeAbove(candidate, mode) && supported.includes(candidate),
+    ) ?? "approval-required"
+  );
+}
+
 const CAPABILITY_LABELS = {
   remoteClients: "connecting from other devices",
   webhookTasks: "webhook tasks",

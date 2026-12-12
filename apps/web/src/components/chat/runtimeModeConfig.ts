@@ -2,10 +2,11 @@ import {
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
 } from "@onicode/client-runtime/contract-labels";
-import type {
-  ManagedPolicySummary,
-  ProviderRuntimeModeLimit,
-  RuntimeMode,
+import {
+  stepDownRuntimeMode,
+  type ManagedPolicySummary,
+  type ProviderRuntimeModeLimit,
+  type RuntimeMode,
 } from "@onicode/contracts";
 import { msg, type Msg } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -49,7 +50,7 @@ export function resolveCompatibleRuntimeMode(
     supportedRuntimeModes && supportedRuntimeModes.length > 0
       ? runtimeModeOptions.filter((mode) => supportedRuntimeModes.includes(mode))
       : runtimeModeOptions;
-  return { modes, mode: modes.includes(runtimeMode) ? runtimeMode : (modes[0] ?? runtimeMode) };
+  return { modes, mode: stepDownRuntimeMode(runtimeMode, modes) };
 }
 
 /**

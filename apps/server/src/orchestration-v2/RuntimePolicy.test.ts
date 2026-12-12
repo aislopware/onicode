@@ -167,7 +167,7 @@ const layerTaskFolderPolicy = layerWithPolicy(
 ).pipe(Layer.provideMerge(layerTaskFolderStore));
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
-  it.effect("runs a mode the provider does not offer in Supervised", () =>
+  it.effect("steps down an unsupported mode to the broadest fitting mode without escalating", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const now = yield* DateTime.now;
@@ -184,6 +184,16 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(antigravityInstanceId, "auto"), "auto-accept-edits");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
+      // Direct step-down invariants: never escalate above requested, fall back when none fits.
+      assert.equal(RuntimePolicy.providerRuntimeMode("auto", ["full-access"]), "approval-required");
+      assert.equal(
+        RuntimePolicy.providerRuntimeMode("full-access", ["approval-required", "auto"]),
+        "auto",
+      );
+      assert.equal(
+        RuntimePolicy.providerRuntimeMode("auto", ["approval-required", "auto-accept-edits"]),
+        "auto-accept-edits",
+      );
     }),
   );
 });

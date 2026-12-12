@@ -34,6 +34,20 @@ describe("draftSupportedRuntimeModes", () => {
     const modes = draftSupportedRuntimeModes(undefined, [supervisedOnly, noAuto], providers);
     expect(resolveCompatibleRuntimeMode("auto", modes).mode).toBe("approval-required");
   });
+
+  it("steps down to the broadest supported mode at or below the requested one", () => {
+    expect(
+      resolveCompatibleRuntimeMode("auto", [
+        "approval-required",
+        "auto-accept-edits",
+        "full-access",
+      ]).mode,
+    ).toBe("auto-accept-edits");
+    expect(resolveCompatibleRuntimeMode("full-access", ["approval-required", "auto"]).mode).toBe(
+      "auto",
+    );
+    expect(resolveCompatibleRuntimeMode("auto", ["full-access"]).mode).toBe("approval-required");
+  });
 });
 
 describe("draftRuntimeModeLimitsInstance", () => {

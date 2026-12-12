@@ -3672,11 +3672,15 @@ const make = Effect.gen(function* () {
           const inheritedDowngrade =
             (input.runtimeMode === undefined || input.runtimeMode === "inherit") &&
             runtimeMode !== parent.thread.runtimeMode;
-          if (!inheritedDowngrade) return taskResult;
-          const downgradeNote = `Target provider does not advertise ${parent.thread.runtimeMode}; child runs in ${runtimeMode} and may require approval for shell or script calls.`;
+          if (!inheritedDowngrade || taskResult.next === undefined) return taskResult;
+          const approvalScope =
+            runtimeMode === "approval-required"
+              ? "edits, shell, or script calls"
+              : "shell or script calls";
+          const downgradeNote = `Target provider does not advertise ${parent.thread.runtimeMode}; child runs in ${runtimeMode} and may require approval for ${approvalScope}.`;
           return {
             ...taskResult,
-            next: taskResult.next ? `${taskResult.next} ${downgradeNote}` : downgradeNote,
+            next: `${taskResult.next} ${downgradeNote}`,
           };
         }),
       );

@@ -19,6 +19,7 @@ import {
   classifyAntigravitySubagentToolCall,
   isAntigravitySteerWaitingForInteractionError,
   isAntigravityUserInputRequest,
+  isCutAntigravityToolText,
   makeAntigravityUserInputResponse,
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
@@ -93,14 +94,32 @@ describe("native Antigravity subagent tools", () => {
     expect(boundAntigravityToolText(launch)).toBe(
       `[Earlier output truncated]\n\n${"x".repeat(7_998)}`,
     );
-    const runCodeHeader = "[ok · 0.42 s · exec-1234]";
-    const runCodeBody = `${runCodeHeader}\n${"a".repeat(20_000)}\nEND_MARKER`;
-    const boundedRunCode = boundAntigravityToolText(runCodeBody);
+    // Non-command boundAntigravityToolText keeps standard tail-only bounding (even if text begins
+    // with a bracketed prefix) so subagent prompts and edit snippets never emit preview markers.
+    const fakeHeader = "[ok · not-an-exec]";
     expect(
-      boundedRunCode.startsWith(`${runCodeHeader}\n\n… [output truncated in preview] …\n\n`),
+      boundAntigravityToolText(`${fakeHeader}\n${"a".repeat(20_000)}\nEND_MARKER`).startsWith(
+        "[Earlier output truncated]\n\n",
+      ),
     ).toBe(true);
-    expect(boundedRunCode.endsWith("END_MARKER")).toBe(true);
-    expect(boundedRunCode.length).toBeLessThanOrEqual(8_000);
+    // MCP run_code outputs flow through sanitizeAntigravityToolPayload -> boundCommandText and
+    // preserve every valid formatRunCodeHeader status (`ok`, `exit 1`, `timed out`, `queued`, …).
+    for (const header of ["[ok · 0.42 s · exec-1234]", "[exit 1 · 0.12 s · exec-5678]"]) {
+      const sanitized = sanitizeAntigravityToolPayload({
+        text: `${header}\n${"a".repeat(20_000)}\nEND_MARKER`,
+      }) as { text: string };
+      expect(sanitized.text.startsWith(`${header}\n\n… [output truncated in preview] …\n\n`)).toBe(
+        true,
+      );
+      expect(sanitized.text.endsWith("END_MARKER")).toBe(true);
+      expect(sanitized.text.length).toBeLessThanOrEqual(8_000);
+      expect(isCutAntigravityToolText(sanitized.text)).toBe(true);
+    }
+    // Non-run_code command text starting with `[ok · …]` (missing `exec-`) stays tail-only.
+    const nonRunCodeCmd = sanitizeAntigravityToolPayload({
+      text: `${fakeHeader}\n${"a".repeat(20_000)}\nEND_MARKER`,
+    }) as { text: string };
+    expect(nonRunCodeCmd.text.startsWith("[Earlier output truncated]\n\n")).toBe(true);
     expect(
       comparableAntigravityToolText(`[Earlier output truncated]\n\n🏽${"x".repeat(7_998)}`),
     ).toBe(comparableAntigravityToolText(boundAntigravityToolText(launch)));

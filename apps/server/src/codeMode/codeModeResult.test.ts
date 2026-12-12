@@ -221,7 +221,7 @@ describe("buildRunCodeResult", () => {
       const log = Array.from({ length: 4_000 }, (_, n) => `line ${n}`).join("\n");
       const agy = yield* build(returned(undefined, log), "antigravity", { memory });
       const text = agy.envelope.text ?? "";
-      assert.isAtMost(new TextEncoder().encode(text).byteLength, 10_000);
+      assert.isAtMost(new TextEncoder().encode(text).byteLength, 9 * 1024);
       assert.isTrue(text.endsWith("\nline 3999\nMemory saved: ci (global)"));
     }).pipe(Effect.provide(layer)),
   );
@@ -405,9 +405,13 @@ describe("buildRunCodeResult", () => {
       assert.isAtMost(text.length - note![0].length, 24_000);
       assert.strictEqual(yield* fs.readFileString(note![3]!), `${HEADER}\n${log}`);
 
-      // Antigravity keeps inline results at <= 10_000 bytes (agy 1.5.29 spills >= 12 KB to disk).
+      // Antigravity keeps inline results up to 9 KiB (leaves JSON-escape margin under agy 1.5.29's
+      // 10-12 KB spill threshold); an 8_500-byte payload stays inline without spilling.
+      const inlinePayload = "a".repeat(8_500);
+      const agyInline = yield* build(returned(inlinePayload), "antigravity");
+      assert.isFalse(agyInline.cut);
       const agy = yield* build(returned(undefined, log), "antigravity");
-      assert.isAtMost(new TextEncoder().encode(agy.envelope.text ?? "").byteLength, 10_000);
+      assert.isAtMost(new TextEncoder().encode(agy.envelope.text ?? "").byteLength, 9 * 1024);
       assert.isTrue(agy.cut);
     }).pipe(Effect.provide(layer)),
   );
@@ -438,7 +442,7 @@ describe("buildRunCodeResult", () => {
       });
       const whole = `${HEADER}\n${log}${JSON.stringify(value, null, 2)}`;
       for (const [provider, maxBytes] of [
-        ["antigravity", 10_000],
+        ["antigravity", 9 * 1024],
         ["claude", 32 * 1024],
       ] as const) {
         const built = yield* build(ranCut(value), provider);
@@ -461,7 +465,7 @@ describe("buildRunCodeResult", () => {
       const agy = yield* build(ranCut(long), "antigravity");
       const text = agy.envelope.text ?? "";
       assert.lengthOf(text.match(/ cut; full output: /g) ?? [], 1);
-      assert.isAtMost(new TextEncoder().encode(text).byteLength, 10_000);
+      assert.isAtMost(new TextEncoder().encode(text).byteLength, 9 * 1024);
       const match = /cut; full output: ([^;\n]+); value: ([^\n]+)\n/.exec(text);
       assert.isNotNull(match);
       const full = match![1]!;
