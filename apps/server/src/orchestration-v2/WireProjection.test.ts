@@ -399,6 +399,42 @@ describe("orchestration V2 wire projection", () => {
     expect(projectDomainEventForWire(projected)).toEqual(projected);
   });
 
+  it("preserves failed and interrupted run_code item statuses and failure metadata on the wire", () => {
+    const failedRunCode = {
+      ...base,
+      status: "failed" as const,
+      toolName: "mcp__onicode__run_code",
+      input: { code: "throw new Error('boom');" },
+      output: {
+        isError: true,
+        content: [{ type: "text", text: "[exit 1 · 0.20 s · exec-wire-1]\nError: boom" }],
+        _meta: { "io.onicode/runCode": { ok: false, execId: "exec-wire-1" } },
+      },
+    } satisfies OrchestrationV2TurnItem;
+    const projectedFailed = projectTurnItemForWire(failedRunCode);
+    expect(projectedFailed).toMatchObject({
+      status: "failed",
+      toolName: "mcp__onicode__run_code",
+      output: { isError: true },
+      outputOmitted: true,
+    });
+
+    const stoppedRunCode = {
+      ...base,
+      status: "interrupted" as const,
+      toolName: "onicode.run_code",
+      input: { code: "await new Promise(() => {});" },
+      output: "[stopped · 0.10 s · exec-wire-2]\nStopped.",
+    } satisfies OrchestrationV2TurnItem;
+    const projectedStopped = projectTurnItemForWire(stoppedRunCode);
+    expect(projectedStopped).toMatchObject({
+      status: "interrupted",
+      toolName: "onicode.run_code",
+      output: { isError: true },
+      outputOmitted: true,
+    });
+  });
+
   it("sends that a run asks for a result and has one, without the schema or the value", () => {
     const run: OrchestrationV2Run = {
       id: RunId.make("run-result"),

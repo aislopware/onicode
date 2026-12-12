@@ -8,6 +8,15 @@ import type { UpstreamListing } from "./UpstreamMcpTypings.ts";
 
 export const RESOURCES_LIST = "$resources.list";
 export const RESOURCES_READ = "$resources.read";
+const RAW_PREFIX = "$raw.";
+
+/** Unwraps `mcp.<server>.$raw.<tool>`'s tool segment to `{ raw: true, tool }`. */
+export const unwrapRawTool = (
+  tool: string,
+): { readonly raw: true; readonly tool: string } | { readonly raw: false; readonly tool: string } =>
+  tool.startsWith(RAW_PREFIX) && tool.length > RAW_PREFIX.length
+    ? { raw: true, tool: tool.slice(RAW_PREFIX.length) }
+    : { raw: false, tool };
 
 const ToolArgs = Schema.Record(Schema.String, Schema.Unknown);
 const ListArgs = Schema.Struct({});
@@ -92,9 +101,12 @@ export const upstreamOpMeta = (
       ? resourceMetas(parsed.server).find((meta) => meta.tool === parsed.tool)
       : undefined;
   }
-  if (parsed.tool.startsWith("$")) return undefined;
-  const tool = listing.tools.find((candidate) => candidate.name === parsed.tool);
-  return tool === undefined ? undefined : toolMeta(parsed.server, tool);
+  const unwrapped = unwrapRawTool(parsed.tool);
+  if (unwrapped.tool.startsWith("$")) return undefined;
+  const tool = listing.tools.find((candidate) => candidate.name === unwrapped.tool);
+  if (tool === undefined) return undefined;
+  const meta = toolMeta(parsed.server, tool);
+  return unwrapped.raw ? { ...meta, op: name } : meta;
 };
 
 /** A server the boundary cannot list fails the script before it runs (canon 38). */

@@ -72,9 +72,26 @@ const brief = (text: string) => {
 };
 
 const NO_OUTPUT_NOTE = [
-  "// A tool without an output schema returns unknown: text blocks parsed as JSON (one block, or",
-  "// an array when all blocks are JSON objects/arrays), joined text when plain prose, or `{ content }`",
-  "// when non-text blocks appear (with images as ImageRef).",
+  "// A tool without an output schema returns unknown: structuredContent if present, else text",
+  "// (parsed as JSON, array of JSON objects/arrays, or joined text), else embedded resource text,",
+  "// else ImageRef[] for image-only results, else null (never wrapped in `{ content }`).",
+];
+
+const MCP_RAW_RESULT_LINES = [
+  "interface McpRawResult<T = unknown> {",
+  "  readonly value: T;",
+  "  readonly content: readonly unknown[];",
+  "  readonly links: readonly {",
+  "    readonly uri: string;",
+  "    readonly name?: string;",
+  "    readonly title?: string;",
+  "    readonly description?: string;",
+  "    readonly mimeType?: string;",
+  "  }[];",
+  "  readonly images: readonly ImageRef[];",
+  "  readonly structuredContent?: unknown;",
+  "  readonly _meta?: Record<string, unknown>;",
+  "}",
 ];
 
 const resourceLines = (pad: string) => [
@@ -82,18 +99,23 @@ const resourceLines = (pad: string) => [
   `${pad}  /** The server's resources. */`,
   `${pad}  list(): ${RESOURCE_LIST_TYPE};`,
   `${pad}  /** The contents of one resource: binary as base64 \`blob\`, an image as \`image\` for image(). */`,
-  `${pad}  read(uri: string): ${RESOURCE_READ_TYPE};`,
+  `${pad}  read(uri: string | { readonly uri: string }): ${RESOURCE_READ_TYPE};`,
   `${pad}};`,
 ];
 
-/** A tool's declaration as a member four spaces in, the server file's depth. */
+/** A tool's declaration as a callable member four spaces in, with `.$raw(args)` for raw content. */
 const toolDeclaration = (tool: McpSchema.Tool) => {
-  const args = emitType(tool.inputSchema, "input", 2);
+  const args = emitType(tool.inputSchema, "input", 3);
   const optional = inputIsOptional(tool.inputSchema) ? "?" : "";
   const output =
-    tool.outputSchema === undefined ? "unknown" : emitType(tool.outputSchema, "output", 2);
+    tool.outputSchema === undefined ? "unknown" : emitType(tool.outputSchema, "output", 3);
   const doc = docComment(tool.description ?? tool.title, "    ");
-  return `${doc}    ${propertyKey(tool.name)}(args${optional}: ${args}): Promise<${output}>;`;
+  return [
+    `${doc}    readonly ${propertyKey(tool.name)}: {`,
+    `      (args${optional}: ${args}): Promise<${output}>;`,
+    `      $raw(args${optional}: ${args}): Promise<McpRawResult<${output}>>;`,
+    "    };",
+  ].join("\n");
 };
 
 const leftOut = (tool: McpSchema.Tool) =>
@@ -129,6 +151,7 @@ export const serverTypingFiles = (
   }));
   const header = [
     `// Tools of the MCP server ${quote(server)}: call them as ${access}.<tool>(args).`,
+    "// Results are never wrapped in `{ content }`; call `.<tool>.$raw(args)` for `{ value, content, links, images, structuredContent?, _meta? }`.",
     "// Onicode rewrites this file when the server's tool list changes.",
     ...(listing.tools.some((tool) => tool.outputSchema === undefined) ? NO_OUTPUT_NOTE : []),
   ];
@@ -219,6 +242,7 @@ export const indexTypings = (servers: ReadonlyArray<readonly [string, ServerStat
   [
     "// MCP servers this thread's scripts reach through `mcp`: mcp.<server>.<tool>(args).",
     "// Each server's tools, with their required arguments, and the file that types them; `mcp` itself is in the code mode typings.",
+    ...MCP_RAW_RESULT_LINES,
     "interface McpServers {}",
     ...servers.map(([server, state]) => {
       const file = serverFileName(server);
@@ -343,7 +367,7 @@ export const mcpDocsNote = (
   const where = `The typings of your mcp.* servers are index.d.ts and the files it names in ${dir}.`;
   if (signatures.text === "") return where;
   return [
-    `${where} Their tools, as input → result; a tool without a result type returns parsed JSON (or JSON array for multi-JSON blocks), joined text, or { content } for mixed blocks:`,
+    `${where} Their tools, as input → result; results are never wrapped in { content } (a tool without a result type returns structuredContent, parsed JSON / JSON array / joined text, embedded resource text, ImageRef[], or null; use .<tool>.$raw(args) for raw content, links, and images):`,
     signatures.text,
     ...(signatures.omitted
       ? [

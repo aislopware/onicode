@@ -1,7 +1,11 @@
 import { compactOniMcpToolOutput } from "@onicode/shared/toolOutput";
 import { describe, expect, it } from "vite-plus/test";
 
-import { summarizeOniToolCalls, type OniToolSummaryCall } from "./oniToolSummary.ts";
+import {
+  oniToolResultIndicatesFailure,
+  summarizeOniToolCalls,
+  type OniToolSummaryCall,
+} from "./oniToolSummary.ts";
 
 function completed(input: unknown, output?: unknown): OniToolSummaryCall {
   return { input, output, outcome: "completed" };
@@ -224,5 +228,58 @@ describe("summarizeOniToolCalls", () => {
       label: "Waited on 1 thread",
       failedCount: 0,
     });
+  });
+
+  it("treats run_code ok: false envelopes and failed headers as failure without affecting other tools", () => {
+    for (const failedOutput of [
+      { isError: true },
+      { ok: false },
+      { ok: false, execId: "exec-1" },
+      {
+        isError: false,
+        content: [{ type: "text", text: "[exit 1 · 0.20 s · exec-2]\nError: boom" }],
+        _meta: { "io.onicode/runCode": { ok: false, execId: "exec-2" } },
+      },
+      "[exit 1 · 0.20 s · exec-3]\nError: boom",
+      [{ type: "text", text: "[error · 0.10 s · exec-4]\nOniError internal: boom" }],
+      "[timed out · 30.00 s · exec-5]\nTimed out.",
+      "[exit 1 · 0.20 s]\nError: legacy",
+    ]) {
+      expect(summarizeOniToolCalls("run-code", [completed({ code: "x" }, failedOutput)])).toEqual({
+        label: "Tried to run 1 script",
+        failedCount: 1,
+      });
+    }
+    for (const okOutput of [
+      "[ok · 0.10 s · exec-6]\n1",
+      "[running · exec-7 · detached]\nThe script runs on in the background.",
+      "[queued · exec-8 · background]",
+    ]) {
+      expect(summarizeOniToolCalls("run-code", [completed({ code: "x" }, okOutput)])).toEqual({
+        label: "Ran 1 script",
+        failedCount: 0,
+      });
+    }
+    // New rows stored with status "failed" and omitted output still summarize as failed.
+    expect(
+      summarizeOniToolCalls("run-code", [
+        { input: { code: "x" }, output: undefined, outcome: "failed" },
+      ]),
+    ).toEqual({
+      label: "Tried to run 1 script",
+      failedCount: 1,
+    });
+    // Non-run_code tools returning `{ ok: false }` without a run_code envelope stay non-failed.
+    expect(oniToolResultIndicatesFailure({ ok: false })).toBe(false);
+    expect(
+      summarizeOniToolCalls("thread-send", [
+        completed({ threadId: "t1" }, { ok: false, threadId: "t1" }),
+      ]),
+    ).toEqual({
+      label: "Sent 1 message to 1 thread",
+      failedCount: 0,
+    });
+    // Header-only stopped run_code results are interrupted, not failed.
+    expect(oniToolResultIndicatesFailure("[stopped · 0.10 s · exec-9]\nStopped.")).toBe(false);
   });
 });

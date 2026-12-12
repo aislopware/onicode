@@ -155,7 +155,42 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
 
 // `[ok · 1.25 s]`: the first line of a script's result text in the first Bun builds, which still
 // wrapped it in a JSON envelope; the header since then also names the exec.
-const RUN_CODE_STATUS_LINE = /^\[[^\]\n]{1,64} · \d+(?:\.\d+)? s\](?:\n|$)/;
+const RUN_CODE_STATUS_LINE = /^\[([^\]\n]{1,64}) · \d+(?:\.\d+)? s\](?:\n|$)/;
+
+const RUN_CODE_OK_HEADER_STATUSES: ReadonlySet<string> = new Set([
+  "ok",
+  "detached",
+  "running",
+  "queued",
+]);
+
+export type RunCodeItemStatus = "completed" | "failed" | "interrupted";
+
+function runCodeHeaderStatus(text: string): string | undefined {
+  const header = parseRunCodeHeader(text);
+  if (header !== undefined) return header.status;
+  return RUN_CODE_STATUS_LINE.exec(text)?.[1];
+}
+
+function statusFromRunCodeHeader(headerStatus: string): RunCodeItemStatus {
+  if (RUN_CODE_OK_HEADER_STATUSES.has(headerStatus)) return "completed";
+  if (headerStatus === "stopped") return "interrupted";
+  return "failed";
+}
+
+function statusFromRunCodeEnvelope(
+  envelope: Record<PropertyKey, unknown>,
+  text?: string,
+): RunCodeItemStatus {
+  if (envelope.ok === true) return "completed";
+  const error = Predicate.isObject(envelope.error) ? envelope.error : undefined;
+  if (error?.reason === "stopped") return "interrupted";
+  const headerText = typeof envelope.text === "string" ? envelope.text : text;
+  if (headerText !== undefined && runCodeHeaderStatus(headerText) === "stopped") {
+    return "interrupted";
+  }
+  return "failed";
+}
 
 /**
  * The JSON a script returned, out of its result text. That text is a header, the script's
@@ -194,9 +229,13 @@ function firstText(value: unknown, depth = 0): string | undefined {
   }
   if (!Predicate.isObject(value)) return undefined;
   if (value.type === "text") return typeof value.text === "string" ? value.text : undefined;
-  return value.type === "content" || (value.type === undefined && "content" in value)
-    ? firstText(value.content, depth + 1)
-    : undefined;
+  if (value.type === "content" || (value.type === undefined && "content" in value)) {
+    return firstText(value.content, depth + 1);
+  }
+  if (value.type === undefined && "text" in value) {
+    return firstText(value.text, depth + 1);
+  }
+  return undefined;
 }
 
 /**
@@ -237,6 +276,44 @@ const runCodeMcpAppOf = (envelope: Record<PropertyKey, unknown> | undefined) => 
 /** The envelope of a `run_code` result or turn item, by `_meta` or by its text's header. */
 export function readRunCodeEnvelope(value: unknown): Record<PropertyKey, unknown> | undefined {
   return runCodeResultOf(value)?.envelope;
+}
+
+/**
+ * Turn item status for a `run_code` envelope or raw tool output.
+ * Returns `undefined` when `value` carries neither a `run_code` envelope nor a result header.
+ */
+export function runCodeItemStatus(value: unknown): RunCodeItemStatus | undefined {
+  if (isRunCodeEnvelope(value)) {
+    return statusFromRunCodeEnvelope(value);
+  }
+  const meta =
+    Predicate.isObject(value) && Predicate.isObject(value._meta)
+      ? value._meta[RUN_CODE_META_KEY]
+      : undefined;
+  if (isRunCodeEnvelope(meta)) {
+    return statusFromRunCodeEnvelope(
+      meta,
+      typeof meta.text === "string" ? meta.text : firstText(value),
+    );
+  }
+  const text = firstText(value);
+  if (text === undefined) return undefined;
+  const headerStatus = runCodeHeaderStatus(text);
+  if (headerStatus !== undefined) {
+    return statusFromRunCodeHeader(headerStatus);
+  }
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith("{") && text.length <= RUN_CODE_PARSED_BYTES) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (isRunCodeEnvelope(parsed)) {
+        return statusFromRunCodeEnvelope(parsed);
+      }
+    } catch {
+      // Plain text that happens to start with `{`.
+    }
+  }
+  return undefined;
 }
 
 /**

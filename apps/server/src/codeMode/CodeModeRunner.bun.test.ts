@@ -717,4 +717,72 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       assert.isFalse(isCodeModeProcess(observedPid!));
     }),
   );
+
+  it.effect(
+    "prints a gate reply note to stderr at most once per op per script while keeping primitive return values pure and wiring .$raw / $resources.read",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* run(
+          `
+          const first = await mcp.t.echo({ n: 1 });
+          const second = await mcp.t.echo({ n: 2 });
+          const other = await mcp.t.other({ n: 3 });
+          const raw = await mcp.t.echo.$raw({ n: 4 });
+          const resStr = await mcp.t.$resources.read("doc://a");
+          const resObj = await mcp.t.$resources.read({ uri: "doc://b" });
+          return { first, second, other, raw, resStr, resObj };
+          `,
+          {
+            gate: (message) => {
+              if (message.op === "mcp.t.echo") {
+                return Effect.succeed({
+                  _tag: "Json" as const,
+                  value: "plain-string",
+                  note: "mcp.t.echo: also returned 1 image; use mcp.t.echo.$raw(args)",
+                });
+              }
+              if (message.op === "mcp.t.other") {
+                return Effect.succeed({
+                  _tag: "Json" as const,
+                  value: 42,
+                  note: "mcp.t.other: also returned 1 link; use mcp.t.other.$raw(args)",
+                });
+              }
+              return echoGate(message);
+            },
+          },
+        );
+        assert.deepEqual(outcome.value, {
+          first: "plain-string",
+          second: "plain-string",
+          other: 42,
+          raw: { op: "mcp.t.$raw.echo", args: { n: 4 } },
+          resStr: { op: "mcp.t.$resources.read", args: { uri: "doc://a" } },
+          resObj: { op: "mcp.t.$resources.read", args: { uri: "doc://b" } },
+        });
+        const echoNotes = outcome.log.text
+          .split("\n")
+          .filter((line) => line.includes("mcp.t.echo: also returned 1 image"));
+        const otherNotes = outcome.log.text
+          .split("\n")
+          .filter((line) => line.includes("mcp.t.other: also returned 1 link"));
+        assert.lengthOf(echoNotes, 1);
+        assert.lengthOf(otherNotes, 1);
+
+        // Primitive top-level return value stays completely uncorrupted by stderr note.
+        const primitive = yield* run("return await mcp.t.echo({});", {
+          gate: () =>
+            Effect.succeed({
+              _tag: "Json" as const,
+              value: 123,
+              note: "mcp.t.echo: also returned 2 images; use mcp.t.echo.$raw(args)",
+            }),
+        });
+        assert.strictEqual(primitive.value, 123);
+        assert.strictEqual(
+          primitive.log.text,
+          "mcp.t.echo: also returned 2 images; use mcp.t.echo.$raw(args)\n",
+        );
+      }),
+  );
 });

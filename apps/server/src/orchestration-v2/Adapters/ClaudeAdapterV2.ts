@@ -9,6 +9,7 @@ import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
   runCodeItemOutput,
+  runCodeItemStatus,
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
@@ -42,7 +43,7 @@ import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
 import { backgroundWorkTextPreview } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { pastedUrl } from "@onicode/shared/oauthCallback";
 import { graphemeFloor } from "@onicode/shared/String";
-import { ONICODE_READ_ONLY_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
+import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import {
   addClaudeLedgerUsage,
   claudeLedgerDelta,
@@ -157,6 +158,7 @@ import {
   type ProviderRequestKind,
   type ProviderUserInputAnswers,
   type ProviderThreadId,
+  RUN_CODE_TOOL_NAME,
   type RunId,
   type ThreadId,
   resolveIdleCompaction,
@@ -215,6 +217,7 @@ import * as HubExecControl from "../../codeMode/HubExecControl.ts";
 import { scriptCardAnswered, scriptCardAsked } from "../../codeMode/scriptCardMetrics.ts";
 import {
   CLAUDE_CODE_MODE_ALLOWED_TOOLS,
+  CLAUDE_CODE_MODE_READ_ONLY_ALLOWED_TOOLS,
   CLAUDE_RUN_CODE_MIN_VERSION,
   CLAUDE_RUN_CODE_TOOL,
   type ClaudeCodeMode,
@@ -3446,7 +3449,7 @@ const CLAUDE_TOOLS_UNUSED_UNDER_ONICODE: ReadonlyArray<string> = [
 ];
 
 export const CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS: ReadonlyArray<string> =
-  ONICODE_READ_ONLY_MCP_TOOL_NAMES.map((name) => `mcp__onicode__${name}`);
+  CLAUDE_CODE_MODE_READ_ONLY_ALLOWED_TOOLS;
 
 // The name this adapter registers Onicode's MCP server under, and so the one Claude gives for it.
 const CLAUDE_ONI_MCP_SERVER = "onicode";
@@ -11160,6 +11163,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly output: ClaudeNativeToolOutput;
           readonly completedAt: DateTime.Utc;
           readonly stopped?: boolean;
+          readonly runCodeEnvelope?: McpProviderSessions.RunCodeItemEnvelope | undefined;
         }) {
           const { toolCall } = input;
           const toolNonExecutionKind = claudeToolNonExecutionKind(
@@ -11174,6 +11178,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               input.context !== null &&
               (yield* Ref.get(interruptedTurns)).has(input.context.providerTurnId));
           yield* stopTaskOutputTail(toolCall.nativeItemId);
+          const isRunCode =
+            toolCall.toolName === CLAUDE_RUN_CODE_TOOL ||
+            resolveOniMcpToolId(toolCall.toolName.replace(/^mcp__claude_ai_/u, "mcp__")) ===
+              RUN_CODE_TOOL_NAME;
+          const runCodeStatus = isRunCode
+            ? (runCodeItemStatus(claudeNativeToolOutputValue(input.output)) ??
+              runCodeItemStatus(input.runCodeEnvelope))
+            : undefined;
+          const status =
+            toolNonExecutionKind === "cancelled" || toolNonExecutionKind === "interrupted"
+              ? toolNonExecutionKind
+              : isClaudeToolResultError(input.toolResult)
+                ? stopped || runCodeStatus === "interrupted"
+                  ? "interrupted"
+                  : "failed"
+                : runCodeStatus === "failed" && stopped
+                  ? "interrupted"
+                  : (runCodeStatus ?? "completed");
           yield* emitToolCallArtifacts(
             buildToolCallArtifacts({
               context: input.context,
@@ -11187,20 +11209,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               parentNodeId: toolCall.parentNodeId,
               ordinal: toolCall.ordinal,
               output: input.output,
-              status:
-                toolNonExecutionKind === "cancelled" || toolNonExecutionKind === "interrupted"
-                  ? toolNonExecutionKind
-                  : isClaudeToolResultError(input.toolResult)
-                    ? stopped
-                      ? "interrupted"
-                      : "failed"
-                    : "completed",
+              status,
               ...(toolNonExecutionKind === undefined ? {} : { toolNonExecutionKind }),
               startedAt: toolCall.startedAt,
               updatedAt: input.completedAt,
               presentation: toolCall.presentation,
             }),
           );
+          if (
+            isRunCode &&
+            (status === "completed" || status === "failed" || status === "interrupted")
+          ) {
+            yield* FeatureMetrics.count(FeatureMetrics.codeModeItemStatus, {
+              provider: FeatureMetrics.providerKind(CLAUDE_PROVIDER),
+              status,
+            });
+          }
           input.registry.delete(toolCall.nativeItemId);
         });
 
@@ -14727,6 +14751,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               toolResult,
               output: claudeRunCodeOutput(settledOutput, runCodeEnvelope),
               completedAt: yield* DateTime.now,
+              ...(runCodeEnvelope === undefined ? {} : { runCodeEnvelope }),
             });
             // Subagents write to the session's shared task store, so their
             // task tools update the parent turn's list. Failed or never-run

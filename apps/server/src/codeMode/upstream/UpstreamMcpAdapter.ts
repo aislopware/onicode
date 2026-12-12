@@ -1,4 +1,10 @@
-import { type ImageRef, oniError, type OniError, type ThreadId } from "@onicode/contracts";
+import {
+  type ImageRef,
+  oniError,
+  type OniError,
+  type OpAccess,
+  type ThreadId,
+} from "@onicode/contracts";
 import { mcpAppToolResourceUri } from "@onicode/shared/mcpApp";
 import { graphemeFloor } from "@onicode/shared/String";
 import * as Clock from "effect/Clock";
@@ -11,6 +17,7 @@ import * as Schema from "effect/Schema";
 import type { McpClientError, McpSchema } from "effect/ai";
 
 import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
+import { isOpWithheld } from "../../mcp/McpToolExposure.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import type { ExecContext } from "../CodeModeContext.ts";
 import { CodeModeMcpApps } from "../CodeModeMcpApps.ts";
@@ -24,6 +31,7 @@ import {
   RESOURCES_LIST,
   RESOURCES_READ,
   type ReadArgs,
+  unwrapRawTool,
   upstreamListingError,
   upstreamOpMeta,
   upstreamOpMetas,
@@ -34,7 +42,206 @@ const ERROR_TEXT_MAX = 4_096;
 const INPUT_ROUNDS_MAX = 16;
 /** Bounds the `ui://` read an app call adds to the script's call. */
 const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
+/** Bounds auto-following a truncated preview's `resource_link`. */
+const LINK_FOLLOW_TIMEOUT = "20 seconds";
+/** Caps resource reads (both `$resources.read` and auto-follow) below the 12 MiB spill threshold. */
+export const RESOURCE_READ_MAX_BYTES = 8 * 1024 * 1024;
+const LINK_FOLLOW_PREVIEW_LENGTH_THRESHOLD = 4_096;
+const LINK_FOLLOW_PREFIX_CHARS = 2_000;
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const HTTP_URI = /^https?:\/\//i;
+const utf8Encoder = new TextEncoder();
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
+/**
+ * Set on one script call's fiber by `CodeModeRunner`; upstream MCP calls can attach a one-line
+ * stderr note without wrapping or mutating the op's pure return value.
+ */
+export class ScriptCallNote extends Context.Reference<{ note?: string | undefined } | undefined>(
+  "onicode/codeMode/ScriptCallNote",
+  { defaultValue: () => undefined },
+) {}
+
+export interface RawMcpResourceLink {
+  readonly uri: string;
+  readonly name?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly mimeType?: string;
+}
+
+export interface RawMcpToolResult {
+  readonly value: unknown;
+  readonly content: ReadonlyArray<unknown>;
+  readonly links: ReadonlyArray<RawMcpResourceLink>;
+  readonly images: ReadonlyArray<ImageRef>;
+  readonly structuredContent?: unknown;
+  readonly _meta?: Readonly<Record<string, unknown>>;
+}
+
+interface DroppedBlockCounts {
+  readonly image: number;
+  readonly link: number;
+  readonly resource: number;
+  readonly audio: number;
+}
+
+const NO_DROPPED_BLOCKS: DroppedBlockCounts = { image: 0, link: 0, resource: 0, audio: 0 };
+
+const hasDroppedBlocks = (counts: DroppedBlockCounts): boolean =>
+  counts.image > 0 || counts.link > 0 || counts.resource > 0 || counts.audio > 0;
+
+const mcpServerExpr = (server: string): string =>
+  IDENTIFIER.test(server) ? `mcp.${server}` : `mcp[${JSON.stringify(server)}]`;
+
+const mcpToolExpr = (server: string, tool: string): string =>
+  `${mcpServerExpr(server)}${IDENTIFIER.test(tool) ? `.${tool}` : `[${JSON.stringify(tool)}]`}`;
+
+const isJsonMimeType = (mimeType: string | undefined): boolean => {
+  if (mimeType === undefined) return false;
+  const base = mimeType.split(";")[0]!.trim().toLowerCase();
+  return base === "application/json" || base.endsWith("+json") || base === "text/json";
+};
+
+/**
+ * Parses single text block as JSON (guarding bare numbers for lossless round-trip so IDs/timestamps
+ * stay strings) or multiple blocks as a JSON array when all parse as containers, else joined text.
+ */
+const parseTextValue = (
+  texts: ReadonlyArray<string>,
+): { readonly value: unknown; readonly shape: "json" | "text" } => {
+  if (texts.length === 1) {
+    const raw = texts[0]!;
+    const decoded = decodeJsonText(raw);
+    if (Option.isSome(decoded)) {
+      if (typeof decoded.value === "number") {
+        const trimmed = raw.trim();
+        if (String(Number(trimmed)) === trimmed) {
+          return { value: decoded.value, shape: "json" };
+        }
+        return { value: raw, shape: "text" };
+      }
+      return { value: decoded.value, shape: "json" };
+    }
+    return { value: raw, shape: "text" };
+  }
+  const parsedContainers: Array<unknown> = [];
+  let allJsonContainers = true;
+  for (const raw of texts) {
+    const decoded = decodeJsonText(raw);
+    if (Option.isSome(decoded) && typeof decoded.value === "object" && decoded.value !== null) {
+      parsedContainers.push(decoded.value);
+    } else {
+      allJsonContainers = false;
+      break;
+    }
+  }
+  if (allJsonContainers) {
+    return { value: parsedContainers, shape: "json" };
+  }
+  return { value: texts.join("\n"), shape: "text" };
+};
+
+/** Removes common trailing truncation notices/ellipses so short previews prefix-match full text. */
+const stripTrailingTruncationMarker = (text: string): string => {
+  let out = text.trimEnd();
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = out
+      .replace(
+        /(?:\r?\n)?(?:\.\.\.|…)?\s*(?:\[[^\]\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^\]\n]{0,120}\]|\([^)\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^)\n]{0,120}\)|<[^>\n]{0,120}\b(?:truncat\w*|omitted)[^>\n]{0,120}>)\s*$/iu,
+        "",
+      )
+      .replace(/(?:\r?\n)+(?:output\s+)?truncat(?:ed|ion)\b[^\n]*$/iu, "")
+      .replace(/(?:\.\.\.|…)+\s*$/u, "")
+      .trimEnd();
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+};
+
+/** Adopts a followed resource iff the preview's whitespace-stripped prefix matches the resource. */
+const matchesResourcePrefix = (previewText: string, resourceText: string): boolean => {
+  const strippedPreview = stripTrailingTruncationMarker(previewText).replace(/\s+/g, "");
+  if (strippedPreview.length === 0) return false;
+  const strippedResource = resourceText.replace(/\s+/g, "");
+  const prefixLen = Math.min(LINK_FOLLOW_PREFIX_CHARS, strippedPreview.length);
+  return strippedResource.startsWith(strippedPreview.slice(0, prefixLen));
+};
+
+const resourceContentsBytes = (
+  contents: McpSchema.ReadResourceResult["contents"],
+  cap: number,
+): number => {
+  let total = 0;
+  for (const entry of contents) {
+    if ("text" in entry && typeof entry.text === "string") {
+      // UTF-8 byte length is always >= UTF-16 code unit length, so avoid encoding oversized text.
+      if (entry.text.length > cap - total) return cap + 1;
+      total += utf8Encoder.encode(entry.text).byteLength;
+    } else if ("blob" in entry && entry.blob instanceof Uint8Array) {
+      total += entry.blob.byteLength;
+    }
+    if (total > cap) return total;
+  }
+  return total;
+};
+
+const formatDroppedSummary = (counts: DroppedBlockCounts): string => {
+  const parts: Array<string> = [];
+  if (counts.image > 0) parts.push(`${counts.image} ${counts.image === 1 ? "image" : "images"}`);
+  if (counts.link > 0) parts.push(`${counts.link} ${counts.link === 1 ? "link" : "links"}`);
+  if (counts.resource > 0) {
+    parts.push(
+      `${counts.resource} ${counts.resource === 1 ? "embedded resource" : "embedded resources"}`,
+    );
+  }
+  if (counts.audio > 0) {
+    parts.push(`${counts.audio} ${counts.audio === 1 ? "audio block" : "audio blocks"}`);
+  }
+  return parts.join(", ");
+};
+
+const rawHint = (toolPath: string, isWrite: boolean): string =>
+  isWrite ? `note: calling ${toolPath}.$raw(args) re-runs the tool` : `use ${toolPath}.$raw(args)`;
+
+const formatDroppedNote = (
+  server: string,
+  tool: string,
+  counts: DroppedBlockCounts,
+  isWrite: boolean,
+): string => {
+  const toolPath = mcpToolExpr(server, tool);
+  return `${toolPath}: also returned ${formatDroppedSummary(counts)}; ${rawHint(toolPath, isWrite)}`;
+};
+
+const formatFollowFallbackNote = (input: {
+  readonly server: string;
+  readonly tool: string;
+  readonly uri: string;
+  readonly reason: Exclude<FeatureMetrics.McpLinkFollowOutcome, "adopted">;
+  readonly canReadResource: boolean;
+  readonly otherDropped: DroppedBlockCounts;
+  readonly isWrite: boolean;
+}): string => {
+  const toolPath = mcpToolExpr(input.server, input.tool);
+  const serverPath = mcpServerExpr(input.server);
+  const quotedUri = JSON.stringify(input.uri);
+  const action = input.canReadResource
+    ? `read it with ${serverPath}.$resources.read({ uri: ${quotedUri} })`
+    : rawHint(toolPath, input.isWrite);
+  const base =
+    input.reason === "skipped"
+      ? `${toolPath}: skipped auto-follow for resource_link ${quotedUri}; ${action}`
+      : `${toolPath}: could not auto-follow resource_link ${quotedUri} (${input.reason}); ${action}`;
+  if (!hasDroppedBlocks(input.otherDropped)) return base;
+  return `${base}; also returned ${formatDroppedSummary(input.otherDropped)}; ${rawHint(toolPath, input.isWrite)}`;
+};
+
+const isTextResource = (
+  block: McpSchema.EmbeddedResource,
+): block is McpSchema.EmbeddedResource & { readonly resource: McpSchema.TextResourceContents } =>
+  "text" in block.resource && typeof block.resource.text === "string";
 
 const textOf = (content: ReadonlyArray<McpSchema.ContentBlock>) => {
   const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
@@ -229,64 +436,395 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const emitNote = Effect.fnUntraced(function* (note: string) {
+    const cell = yield* ScriptCallNote;
+    if (cell !== undefined) cell.note = note;
+  });
+
+  const recordDroppedBlocks = Effect.fnUntraced(function* (counts: DroppedBlockCounts) {
+    if (counts.image > 0) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.codeModeMcpDroppedBlocks,
+        { kind: "image" },
+        counts.image,
+      );
+    }
+    if (counts.link > 0) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.codeModeMcpDroppedBlocks,
+        { kind: "link" },
+        counts.link,
+      );
+    }
+    if (counts.resource > 0) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.codeModeMcpDroppedBlocks,
+        { kind: "resource" },
+        counts.resource,
+      );
+    }
+    if (counts.audio > 0) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.codeModeMcpDroppedBlocks,
+        { kind: "audio" },
+        counts.audio,
+      );
+    }
+  });
+
+  const readResourceRaw = Effect.fnUntraced(function* (
+    ctx: ExecContext,
+    server: string,
+    uri: string,
+  ) {
+    if (Option.isNone(pool)) {
+      return yield* failure("unavailable", `${server} is not available.`, server, RESOURCES_READ, {
+        reason: "upstream_unreachable",
+      });
+    }
+    const result = yield* pool.value
+      .readResource(ctx.threadId, server, uri)
+      .pipe(Effect.catch((error) => failWith(ctx, server, RESOURCES_READ, error)));
+    if (resourceContentsBytes(result.contents, RESOURCE_READ_MAX_BYTES) > RESOURCE_READ_MAX_BYTES) {
+      return yield* failure(
+        "result_too_large",
+        `${server} resource ${uri} exceeds the ${RESOURCE_READ_MAX_BYTES / (1024 * 1024)} MiB read limit.`,
+        server,
+        RESOURCES_READ,
+        { reason: "resource_too_large", data: { uri, maxBytes: RESOURCE_READ_MAX_BYTES } },
+      );
+    }
+    return result;
+  });
+
+  const canFollowResourceRead = (ctx: ExecContext, server: string): boolean => {
+    if (Option.isNone(pool)) return false;
+    const readMeta = upstreamOpMeta(
+      pool.value.listed(ctx.threadId),
+      `mcp.${server}.${RESOURCES_READ}`,
+    );
+    return readMeta !== undefined && !isOpWithheld(ctx.capabilities(), readMeta);
+  };
+
+  /** Depth-1 auto-follow of a truncated preview's `resource_link`. Never throws. */
+  const followResourceLink = Effect.fnUntraced(function* (
+    ctx: ExecContext,
+    server: string,
+    previewText: string,
+    uri: string,
+  ): Effect.fn.Return<
+    | { readonly _tag: "Adopted"; readonly resourceText: string }
+    | {
+        readonly _tag: "Fallback";
+        readonly outcome: Exclude<FeatureMetrics.McpLinkFollowOutcome, "adopted" | "skipped">;
+      }
+  > {
+    const attempt = yield* readResourceRaw(ctx, server, uri).pipe(
+      Effect.timeoutOption(LINK_FOLLOW_TIMEOUT),
+      Effect.result,
+    );
+    if (attempt._tag === "Failure") {
+      const error = attempt.failure;
+      const outcome =
+        error.code === "result_too_large"
+          ? ("too_large" as const)
+          : error.reason === "upstream_timeout"
+            ? ("timeout" as const)
+            : ("read_failed" as const);
+      return { _tag: "Fallback", outcome };
+    }
+    if (Option.isNone(attempt.success)) {
+      return { _tag: "Fallback", outcome: "timeout" };
+    }
+    const textParts = attempt.success.value.contents.flatMap((entry) =>
+      "text" in entry && typeof entry.text === "string" ? [entry.text] : [],
+    );
+    const resourceText = textParts.join("\n");
+    if (!matchesResourcePrefix(previewText, resourceText)) {
+      return { _tag: "Fallback", outcome: "prefix_mismatch" };
+    }
+    return { _tag: "Adopted", resourceText };
+  });
+
+  const mapRawResult = Effect.fnUntraced(function* (
+    ctx: ExecContext,
+    result: McpSchema.CallToolResult,
+  ): Effect.fn.Return<RawMcpToolResult, OniError> {
+    yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpRawCall, {});
+    const images: Array<ImageRef> = [];
+    const content: Array<unknown> = [];
+    const links: Array<RawMcpResourceLink> = [];
+    const textBlocks: Array<McpSchema.TextContent> = [];
+    const textResources: Array<string> = [];
+    for (const block of result.content) {
+      if (block.type === "image") {
+        const ref = yield* imageOf(ctx, block.data, block.mimeType);
+        if (ref !== undefined) {
+          images.push(ref);
+          content.push(ref);
+        } else {
+          content.push(jsonNative(block));
+        }
+      } else {
+        if (block.type === "text") {
+          textBlocks.push(block);
+        } else if (block.type === "resource_link") {
+          links.push({
+            uri: block.uri,
+            ...(block.name === undefined ? {} : { name: block.name }),
+            ...(block.title === undefined ? {} : { title: block.title }),
+            ...(block.description === undefined ? {} : { description: block.description }),
+            ...(block.mimeType === undefined ? {} : { mimeType: block.mimeType }),
+          });
+        } else if (block.type === "resource" && isTextResource(block)) {
+          textResources.push(block.resource.text);
+        }
+        content.push(jsonNative(block));
+      }
+    }
+    let value: unknown;
+    if (result.structuredContent !== undefined) {
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "structured" });
+      value = result.structuredContent;
+    } else if (textBlocks.length > 0) {
+      const parsed = parseTextValue(textBlocks.map((block) => block.text));
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: parsed.shape });
+      value = parsed.value;
+    } else if (textResources.length > 0) {
+      const parsed = parseTextValue(textResources);
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
+        shape: "resource_text",
+      });
+      value = parsed.value;
+    } else if (images.length > 0) {
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "images" });
+      value = images;
+    } else {
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "empty" });
+      value = null;
+    }
+    return {
+      value,
+      content,
+      links,
+      images,
+      ...(result.structuredContent === undefined
+        ? {}
+        : { structuredContent: result.structuredContent }),
+      ...(result._meta === undefined ? {} : { _meta: result._meta }),
+    };
+  });
+
   const mapResult = Effect.fnUntraced(function* (
     ctx: ExecContext,
     server: string,
     tool: string,
     result: McpSchema.CallToolResult,
+    options: { readonly raw: boolean; readonly access: OpAccess },
   ) {
     if (result.isError === true) {
       return yield* failure("upstream_error", `${server}/${tool} failed.`, server, tool, {
         data: { text: textOf(result.content) },
       });
     }
+    if (options.raw) {
+      return yield* mapRawResult(ctx, result);
+    }
+
+    const isWrite = options.access !== "read";
+    const textBlocks: Array<McpSchema.TextContent> = [];
+    const resourceLinks: Array<McpSchema.ResourceLink> = [];
+    const textResources: Array<string> = [];
+    const imageBlocks: Array<McpSchema.ImageContent> = [];
+    let blobResourceCount = 0;
+    let audioCount = 0;
+    for (const block of result.content) {
+      switch (block.type) {
+        case "text":
+          textBlocks.push(block);
+          break;
+        case "resource_link":
+          resourceLinks.push(block);
+          break;
+        case "resource":
+          if (isTextResource(block)) textResources.push(block.resource.text);
+          else blobResourceCount += 1;
+          break;
+        case "image":
+          imageBlocks.push(block);
+          break;
+        case "audio":
+          audioCount += 1;
+          break;
+      }
+    }
+    const embeddedResourceCount = textResources.length + blobResourceCount;
+
+    const noteDropped = (counts: DroppedBlockCounts) =>
+      hasDroppedBlocks(counts)
+        ? recordDroppedBlocks(counts).pipe(
+            Effect.andThen(emitNote(formatDroppedNote(server, tool, counts, isWrite))),
+          )
+        : Effect.void;
+
+    // Rung 1: structuredContent
     if (result.structuredContent !== undefined) {
       yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "structured" });
+      yield* noteDropped({
+        image: imageBlocks.length,
+        link: resourceLinks.length,
+        resource: embeddedResourceCount,
+        audio: audioCount,
+      });
       return result.structuredContent;
     }
-    const [only, ...rest] = result.content;
-    if (only !== undefined && rest.length === 0 && only.type === "text") {
-      const decoded = decodeJsonText(only.text);
-      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
-        shape: Option.isSome(decoded) ? "single_json" : "single_text",
-      });
-      return Option.getOrElse(decoded, () => only.text);
-    }
-    if (
-      result.content.length >= 2 &&
-      result.content.every((block): block is McpSchema.TextContent => block.type === "text")
-    ) {
-      const parsedObjects: Array<unknown> = [];
-      let allJsonContainers = true;
-      for (const block of result.content) {
-        const decoded = decodeJsonText(block.text);
-        if (Option.isSome(decoded) && typeof decoded.value === "object" && decoded.value !== null) {
-          parsedObjects.push(decoded.value);
-        } else {
-          allJsonContainers = false;
-          break;
+
+    // Rung 2: text blocks (with optional depth-1 auto-follow of a single truncated resource_link)
+    if (textBlocks.length > 0) {
+      const otherDropped: DroppedBlockCounts = {
+        image: imageBlocks.length,
+        link: 0,
+        resource: embeddedResourceCount,
+        audio: audioCount,
+      };
+      if (resourceLinks.length > 0) {
+        const previewText = textBlocks.map((block) => block.text).join("\n");
+        const trimmedPreview = previewText.trimStart();
+        const singleLink = resourceLinks.length === 1 ? resourceLinks[0] : undefined;
+        const looksLikeJson =
+          (singleLink !== undefined && isJsonMimeType(singleLink.mimeType)) ||
+          trimmedPreview.startsWith("{") ||
+          trimmedPreview.startsWith("[");
+        const allBlocksValidJson =
+          textBlocks.length > 1 &&
+          textBlocks.every((block) => Option.isSome(decodeJsonText(block.text)));
+        const previewFailsJson = !allBlocksValidJson && Option.isNone(decodeJsonText(previewText));
+        const triggered =
+          (looksLikeJson && previewFailsJson) ||
+          previewText.length >= LINK_FOLLOW_PREVIEW_LENGTH_THRESHOLD;
+        const isNonHttp = singleLink !== undefined && !HTTP_URI.test(singleLink.uri);
+        const canRead = isNonHttp && canFollowResourceRead(ctx, server);
+
+        if (singleLink !== undefined && isNonHttp && triggered && canRead) {
+          const followed = yield* followResourceLink(ctx, server, previewText, singleLink.uri);
+          if (followed._tag === "Adopted") {
+            yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpLinkFollow, {
+              outcome: "adopted",
+            });
+            const parsed = parseTextValue([followed.resourceText]);
+            yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
+              shape: parsed.shape,
+            });
+            yield* noteDropped(otherDropped);
+            return parsed.value;
+          }
+          yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpLinkFollow, {
+            outcome: followed.outcome,
+          });
+          const parsed = parseTextValue(textBlocks.map((block) => block.text));
+          yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
+            shape: parsed.shape,
+          });
+          yield* recordDroppedBlocks({ ...otherDropped, link: resourceLinks.length });
+          yield* emitNote(
+            formatFollowFallbackNote({
+              server,
+              tool,
+              uri: singleLink.uri,
+              reason: followed.outcome,
+              canReadResource: true,
+              otherDropped,
+              isWrite,
+            }),
+          );
+          return parsed.value;
         }
-      }
-      if (allJsonContainers) {
+
+        yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpLinkFollow, { outcome: "skipped" });
+        const parsed = parseTextValue(textBlocks.map((block) => block.text));
         yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
-          shape: "json_array",
+          shape: parsed.shape,
         });
-        return parsedObjects;
+        const dropped: DroppedBlockCounts = { ...otherDropped, link: resourceLinks.length };
+        if (triggered && singleLink !== undefined) {
+          yield* recordDroppedBlocks(dropped);
+          yield* emitNote(
+            formatFollowFallbackNote({
+              server,
+              tool,
+              uri: singleLink.uri,
+              reason: "skipped",
+              canReadResource: canRead,
+              otherDropped,
+              isWrite,
+            }),
+          );
+        } else {
+          yield* noteDropped(dropped);
+        }
+        return parsed.value;
       }
-      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "joined_text" });
-      return result.content.map((block) => block.text).join("\n");
+
+      const parsed = parseTextValue(textBlocks.map((block) => block.text));
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: parsed.shape });
+      yield* noteDropped(otherDropped);
+      return parsed.value;
     }
-    const content = yield* Effect.forEach(
-      result.content,
-      (block): Effect.Effect<unknown, OniError> =>
-        block.type === "image"
-          ? imageOf(ctx, block.data, block.mimeType).pipe(
-              Effect.map((ref) => ref ?? jsonNative(block)),
-            )
-          : Effect.succeed(jsonNative(block)),
-    );
-    yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "content" });
-    return { content };
+
+    // Rung 3: embedded resource block(s) with text
+    if (textResources.length > 0) {
+      const parsed = parseTextValue(textResources);
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
+        shape: "resource_text",
+      });
+      yield* noteDropped({
+        image: imageBlocks.length,
+        link: resourceLinks.length,
+        resource: blobResourceCount,
+        audio: audioCount,
+      });
+      return parsed.value;
+    }
+
+    // Rung 4: image-only blocks (supported mime types -> ImageRef[], always an array)
+    if (imageBlocks.length > 0) {
+      const supportedImages: Array<ImageRef> = [];
+      let unsupportedImageCount = 0;
+      for (const block of imageBlocks) {
+        const ref = yield* imageOf(ctx, block.data, block.mimeType);
+        if (ref !== undefined) supportedImages.push(ref);
+        else unsupportedImageCount += 1;
+      }
+      if (supportedImages.length > 0) {
+        yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "images" });
+        yield* noteDropped({
+          image: unsupportedImageCount,
+          link: resourceLinks.length,
+          resource: blobResourceCount,
+          audio: audioCount,
+        });
+        return supportedImages;
+      }
+      // Only unsupported images remained; fall through to Rung 5 without leaking base64.
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "empty" });
+      yield* noteDropped({
+        image: unsupportedImageCount,
+        link: resourceLinks.length,
+        resource: blobResourceCount,
+        audio: audioCount,
+      });
+      return null;
+    }
+
+    // Rung 5: empty / non-value blocks only
+    yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "empty" });
+    yield* noteDropped({
+      ...NO_DROPPED_BLOCKS,
+      link: resourceLinks.length,
+      resource: blobResourceCount,
+      audio: audioCount,
+    });
+    return null;
   });
 
   /** A tool that declares an MCP App (`_meta.ui.resourceUri`) puts its app on the script's item. */
@@ -330,6 +868,10 @@ const make = Effect.gen(function* () {
     server: string,
     tool: string,
     args: unknown,
+    options: { readonly raw: boolean; readonly access: OpAccess } = {
+      raw: false,
+      access: "write",
+    },
   ) {
     if (Option.isNone(pool)) {
       return yield* failure("unavailable", `${server} is not available.`, server, tool, {
@@ -350,7 +892,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.result);
       if (attempt._tag === "Success") {
-        const value = yield* mapResult(ctx, server, tool, attempt.success);
+        const value = yield* mapResult(ctx, server, tool, attempt.success, options);
         yield* captureApp(ctx, server, tool, args, attempt.success);
         return value;
       }
@@ -431,14 +973,7 @@ const make = Effect.gen(function* () {
   });
 
   const readResource = Effect.fnUntraced(function* (ctx: ExecContext, server: string, uri: string) {
-    if (Option.isNone(pool)) {
-      return yield* failure("unavailable", `${server} is not available.`, server, RESOURCES_READ, {
-        reason: "upstream_unreachable",
-      });
-    }
-    const result = yield* pool.value
-      .readResource(ctx.threadId, server, uri)
-      .pipe(Effect.catch((error) => failWith(ctx, server, RESOURCES_READ, error)));
+    const result = yield* readResourceRaw(ctx, server, uri);
     return yield* Effect.forEach(result.contents, (entry): Effect.Effect<unknown, OniError> => {
       const blob = "blob" in entry ? entry.blob : undefined;
       const mimeType = entry.mimeType;
@@ -467,7 +1002,12 @@ const make = Effect.gen(function* () {
         run: (ctx, args) => readResource(ctx, server, (args as typeof ReadArgs.Type).uri),
       };
     }
-    return { ...meta, run: (ctx, args) => call(ctx, server, tool, args) };
+    const unwrapped = unwrapRawTool(tool);
+    return {
+      ...meta,
+      run: (ctx, args) =>
+        call(ctx, server, unwrapped.tool, args, { raw: unwrapped.raw, access: meta.access }),
+    };
   };
 
   const resolve = Effect.fn("UpstreamMcpAdapter.resolve")(function* (
@@ -505,27 +1045,28 @@ const make = Effect.gen(function* () {
     if (Option.isNone(pool)) return undefined;
     const servers = yield* pool.value.serversForThread(threadId);
     const fullOp = `mcp.${server}.${tool}`;
+    const unwrapped = unwrapRawTool(tool);
     if (!servers.includes(server)) {
       const sorted = [...servers].toSorted();
       const suffix =
         sorted.length === 0 ? " No MCP servers are enabled." : ` Servers: ${sorted.join(", ")}.`;
       return oniError("not_found", `No MCP server "${server}" in this thread.${suffix}`, {
         tool: fullOp,
-        data: { server, tool },
+        data: { server, tool: unwrapped.tool },
       });
     }
     const listing = pool.value.listed(threadId).get(server);
     if (listing === undefined) return undefined;
     const names = listing.tools.map((entry) => entry.name).filter((name) => !name.startsWith("$"));
-    const closest = closestToolNames(tool, names);
+    const closest = closestToolNames(unwrapped.tool, names);
     const hint =
       closest.length > 0
         ? `Closest tools on ${server} (${names.length} total): ${closest.join(", ")}.`
         : `${server} lists ${names.length} tools.`;
-    return oniError("not_found", `${server} has no tool "${tool}" in this thread.`, {
+    return oniError("not_found", `${server} has no tool "${unwrapped.tool}" in this thread.`, {
       tool: fullOp,
       hint,
-      data: { server, tool },
+      data: { server, tool: unwrapped.tool },
     });
   });
 

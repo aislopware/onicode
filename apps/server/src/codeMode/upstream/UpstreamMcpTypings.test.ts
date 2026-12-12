@@ -78,12 +78,18 @@ it.effect("writes the index, each listed server's file, and only real changes", 
     });
     const text = yield* read(linearFile);
     assert.include(text, "interface McpServers {\n  readonly linear: {");
-    assert.include(text, '    /** Lists issues. */\n    "list-issues"(args: {');
-    assert.include(text, "      readonly team: string;");
-    assert.include(text, "count?: number;\n    } & { [key: string]: any }>;");
+    assert.include(text, '    /** Lists issues. */\n    readonly "list-issues": {\n      (args: {');
+    assert.include(text, "        readonly team: string;");
+    assert.include(text, "count?: number;\n      } & { [key: string]: any }>;");
+    assert.include(
+      text,
+      "      $raw(args: {\n        readonly team: string;\n      }): Promise<McpRawResult<",
+    );
+    assert.include(text, "never wrapped in `{ content }`");
     assert.include(text, '    // "$secret" is left out: names starting with $ belong to Onicode.');
     assert.include(text, "    readonly $resources: {");
     const index = yield* read(path.join(dir, "index.d.ts"));
+    assert.include(index, "interface McpRawResult<T = unknown> {");
     assert.include(index, '// linear: mcp-linear.d.ts: "list-issues"(team)\n');
     assert.include(index, "// google-drive: mcp-google-drive.d.ts (loading)");
     assert.deepEqual(JSON.parse(yield* read(path.join(dir, "tools.json"))), {
@@ -92,6 +98,8 @@ it.effect("writes the index, each listed server's file, and only real changes", 
     // The turn note carries listed servers' signatures; one still loading is left to its file.
     const note = yield* typings.note(thread);
     assert.include(note, `in ${dir}. Their tools`);
+    assert.include(note, "never wrapped in { content }");
+    assert.include(note, ".$raw(args)");
     assert.include(
       note,
       'mcp.linear:\n  ["list-issues"]({ team }) → {count?: number} // Lists issues.',
@@ -158,7 +166,7 @@ it.effect("writes the index, each listed server's file, and only real changes", 
     yield* typings.listed(thread, "linear", { tools: [search], resources: false });
     yield* fs.remove(linearFile, { recursive: true });
     yield* typings.listed(thread, "linear", { tools: [search], resources: false });
-    assert.include(yield* read(linearFile), "search(args: {");
+    assert.include(yield* read(linearFile), "readonly search: {\n      (args: {");
 
     yield* typings.setServers(thread, ["google-drive", "sentry"]);
     assert.isFalse(yield* exists(linearFile));
@@ -181,8 +189,13 @@ it("quotes odd server names and says what a tool without an output schema return
   });
   assert.include(text, 'call them as mcp["google-drive"].<tool>(args).');
   assert.include(text, '  readonly "google-drive": {');
-  assert.include(text, "    search(args?: { readonly [key: string]: never }): Promise<unknown>;");
+  assert.include(
+    text,
+    "    readonly search: {\n      (args?: { readonly [key: string]: never }): Promise<unknown>;\n      $raw(args?: { readonly [key: string]: never }): Promise<McpRawResult<unknown>>;\n    };",
+  );
   assert.include(text, "// A tool without an output schema returns unknown:");
+  assert.include(text, "never wrapped in `{ content }`");
+  assert.include(text, ".$raw(args)");
   assert.notMatch(text, /\bany\b/);
   assert.notInclude(
     UpstreamMcpTypings.serverTypings("linear", { tools: [listIssues], resources: false }),
@@ -226,7 +239,11 @@ it("splits a large server into a listing and one file per tool", () => {
   assert.include(listing, "interface McpTools_linear {\n  readonly $resources: {");
   assert.include(
     files["mcp-linear/list-issues.d.ts"]!,
-    'interface McpTools_linear {\n  /** Lists issues. */\n  "list-issues"(args: {\n    readonly team: string;\n  }): Promise<',
+    'interface McpTools_linear {\n  /** Lists issues. */\n  readonly "list-issues": {\n    (args: {\n      readonly team: string;\n    }): Promise<',
+  );
+  assert.include(
+    files["mcp-linear/list-issues.d.ts"]!,
+    "    $raw(args: {\n      readonly team: string;\n    }): Promise<McpRawResult<",
   );
   // Under the threshold a server stays one file.
   assert.deepEqual(
@@ -255,14 +272,20 @@ it.effect("writes a split server's files and drops them when it shrinks", () =>
       yield* read(path.join(dir, "mcp-big.d.ts")),
       "// tool_7() → mcp-big/tool_7.d.ts",
     );
-    assert.include(yield* read(path.join(dir, "mcp-big", "tool_7.d.ts")), "tool_7(args?:");
+    assert.include(
+      yield* read(path.join(dir, "mcp-big", "tool_7.d.ts")),
+      "readonly tool_7: {\n    (args?:",
+    );
     assert.include(
       yield* read(path.join(dir, "index.d.ts")),
       "// big: mcp-big.d.ts (one file per tool in mcp-big/): tool_0(), ",
     );
     yield* typings.listed(thread, "big", { tools: many.slice(0, 1), resources: false });
     assert.isFalse(yield* exists(path.join(dir, "mcp-big")));
-    assert.include(yield* read(path.join(dir, "mcp-big.d.ts")), "    tool_0(args?:");
+    assert.include(
+      yield* read(path.join(dir, "mcp-big.d.ts")),
+      "    readonly tool_0: {\n      (args?:",
+    );
     yield* typings.forgetThread(thread);
   }).pipe(Effect.provide(layerTest)),
 );

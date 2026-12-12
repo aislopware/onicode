@@ -1268,6 +1268,11 @@ export function makeAntigravityAcpAdapterFlavor(
           executedModel: (sessionId: string) =>
             readAntigravityExecutedModel({ profileDirectory, sessionId }),
         }),
+    onRunCodeItemSettled: (status) =>
+      FeatureMetrics.count(FeatureMetrics.codeModeItemStatus, {
+        provider: "antigravity",
+        status,
+      }),
   };
 }
 
