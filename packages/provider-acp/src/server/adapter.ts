@@ -2421,7 +2421,7 @@ export interface AcpPromptSteerBoundary {
     readonly hasOpenForegroundTools?: boolean;
     readonly isForegroundToolUpdate?: boolean;
     readonly isKnownToolCall: boolean;
-  }) => "mark_reply_complete" | "release_deferred" | "none";
+  }) => "mark_reply_complete" | "release_deferred" | "finalize_reply" | "none";
   /** Called for a root-session `session/request_permission` before emitting its question or approval item. */
   readonly onPermissionRequest?: (input: {
     readonly request: EffectAcpSchema.RequestPermissionRequest;
@@ -5640,6 +5640,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             if (update.sessionUpdate === "usage_update") {
               yield* syncSteerDelivery(context);
+            }
+            return;
+          }
+          if (action === "finalize_reply") {
+            const reply = lastAssistantReply(context);
+            if (reply !== null && reply.text.trim().length > 0) {
+              yield* finalizePreSteerReply(context, reply);
             }
             return;
           }
