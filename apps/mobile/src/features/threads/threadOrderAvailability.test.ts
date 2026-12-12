@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentId } from "@onicode/contracts";
+import { adjacentGroupMembers } from "@onicode/client-runtime/state/thread-groups";
+import { sortActiveThreadsByOrderKey } from "@onicode/client-runtime/state/thread-sort";
 
 import {
   computeThreadMoveAvailability,
@@ -67,11 +69,12 @@ function referenceAvailability(
   ordered: readonly OrderRow[],
   allThreads: readonly OrderRow[],
   writable: ReadonlySet<EnvironmentId>,
+  section: "pinned" | "active" = "pinned",
 ) {
   const planner = createThreadMovePlanner({
     ordered,
     allThreads,
-    section: "pinned",
+    section,
     reorderableEnvironmentIds: writable,
   });
   const answers = new Map<string, { canMoveUp: boolean; canMoveDown: boolean }>();
@@ -181,5 +184,235 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
     expect(availability.get("env-w:g2")).toEqual({ canMoveUp: true, canMoveDown: false });
     expect(availability.get("env-w:u1")).toEqual({ canMoveUp: false, canMoveDown: true });
     expect(availability.get("env-w:u2")).toEqual({ canMoveUp: true, canMoveDown: false });
+  });
+
+  it("bounds ungrouped active moves only by ungrouped neighbors (ignores higher grouped keys and non-writable groups)", () => {
+    const groupA = {
+      id: "group-a",
+      name: "Group A",
+      color: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const g1: OrderRow = {
+      ...makeRow("g1", "env-x", "z", false),
+      group: groupA,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const g2: OrderRow = {
+      ...makeRow("g2", "env-w", null, false),
+      group: groupA,
+      createdAt: "2026-01-01T00:01:00.000Z",
+    };
+    const u1 = makeRow("u1", "env-w", "c", false);
+    const u2 = makeRow("u2", "env-w", "d", false);
+    const u3 = makeRow("u3", "env-w", "e", false);
+    const incoming = makeRow("incoming", "env-w", null, true);
+    const ordered = [g1, g2, u1, u2, u3];
+    const allThreads = [...ordered, incoming];
+
+    const planner = createThreadMovePlanner({
+      ordered,
+      allThreads,
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+    const availability = computeThreadMoveAvailability({
+      ordered,
+      allThreads,
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+
+    // Moving u2 up to the top of ungrouped rows must only write u2, with a key before u1 ("c"),
+    // even though g2's sort key ("zn") sorts after "c" and g1 belongs to a non-writable env.
+    const upPlan = planner("env-w:u2", "up");
+    expect(upPlan).toHaveLength(1);
+    expect(upPlan![0]!.id).toBe("env-w:u2");
+    expect(upPlan![0]!.orderKey < "c").toBe(true);
+    expect(availability.get("env-w:u2")).toEqual({ canMoveUp: true, canMoveDown: true });
+
+    const savedUp = ordered.map((row) =>
+      `${row.environmentId}:${row.id}` === upPlan![0]!.id
+        ? { ...row, activeOrderKey: upPlan![0]!.orderKey }
+        : row,
+    );
+    expect(
+      adjacentGroupMembers(sortActiveThreadsByOrderKey(savedUp), true).map((row) => row.id),
+    ).toEqual(["g1", "g2", "u2", "u1", "u3"]);
+
+    // Dragging u3 before u1 uses only ungrouped bounds too.
+    const dragPlan = planner("env-w:u3", { targetId: "env-w:u1", placement: "before" });
+    expect(dragPlan).toHaveLength(1);
+    expect(dragPlan![0]!.id).toBe("env-w:u3");
+    expect(dragPlan![0]!.orderKey < "c").toBe(true);
+
+    // Cross-section ungrouped drop at the top of ungrouped rows or section header.
+    const crossBeforeU1 = planner("env-w:incoming", {
+      section: "active",
+      targetId: "env-w:u1",
+      placement: "before",
+    });
+    expect(crossBeforeU1).toHaveLength(1);
+    expect(crossBeforeU1![0]!.id).toBe("env-w:incoming");
+    expect(crossBeforeU1![0]!.orderKey < "c").toBe(true);
+
+    const crossHeader = planner("env-w:incoming", {
+      section: "active",
+      targetId: null,
+      placement: "before",
+    });
+    expect(crossHeader).toHaveLength(1);
+    expect(crossHeader![0]!.id).toBe("env-w:incoming");
+    expect(crossHeader![0]!.orderKey < "c").toBe(true);
+
+    // A forced rewrite in the ungrouped band (corrupt trailing-"a" key) rewrites only ungrouped rows
+    // and is not blocked by a non-writable grouped row.
+    const corruptRows = [
+      g1,
+      makeRow("u1", "env-w", "a", false),
+      makeRow("u2", "env-w", "b", false),
+    ];
+    const corruptPlanner = createThreadMovePlanner({
+      ordered: corruptRows,
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+    const corruptPlan = corruptPlanner("env-w:u2", "up");
+    expect(corruptPlan).not.toBeNull();
+    expect(corruptPlan!.every((assignment) => assignment.id !== "env-x:g1")).toBe(true);
+    expect(
+      computeThreadMoveAvailability({
+        ordered: corruptRows,
+        section: "active",
+        reorderableEnvironmentIds: WRITABLE,
+      }).get("env-w:u2"),
+    ).toEqual({ canMoveUp: true, canMoveDown: false });
+
+    // Cross-band collision avoidance: if a grouped row holds pinOrderKeyBetween(null, "c") ("b"),
+    // moving u2 above u1 still avoids colliding with the grouped row's key.
+    const collisionRows = [
+      { ...makeRow("g1", "env-x", "b", false), group: groupA },
+      makeRow("u1", "env-w", "c", false),
+      makeRow("u2", "env-w", "d", false),
+    ];
+    const collisionPlan = createThreadMovePlanner({
+      ordered: collisionRows,
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    })("env-w:u2", "up");
+    expect(collisionPlan).toHaveLength(1);
+    expect(collisionPlan![0]!.orderKey < "c").toBe(true);
+    expect(collisionPlan![0]!.orderKey).not.toBe("b");
+  });
+
+  it("bounds grouped active moves only by grouped neighbors (ignores lower ungrouped keys and non-writable ungrouped rows)", () => {
+    const groupA = {
+      id: "group-a",
+      name: "Group A",
+      color: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const g1: OrderRow = {
+      ...makeRow("g1", "env-w", "m", false),
+      group: groupA,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const g2: OrderRow = {
+      ...makeRow("g2", "env-w", "n", false),
+      group: groupA,
+      createdAt: "2026-01-01T00:01:00.000Z",
+    };
+    const g3: OrderRow = {
+      ...makeRow("g3", "env-w", "p", false),
+      group: groupA,
+      createdAt: "2026-01-01T00:02:00.000Z",
+    };
+    const u1 = makeRow("u1", "env-x", "0b", false);
+    const ordered = [g1, g2, g3, u1];
+
+    const planner = createThreadMovePlanner({
+      ordered,
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+    const availability = computeThreadMoveAvailability({
+      ordered,
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+
+    const downPlan = planner("env-w:g2", "down");
+    expect(downPlan).toHaveLength(1);
+    expect(downPlan![0]!.id).toBe("env-w:g2");
+    expect(downPlan![0]!.orderKey > "p").toBe(true);
+    expect(availability.get("env-w:g2")).toEqual({ canMoveUp: true, canMoveDown: true });
+
+    const savedDown = ordered.map((row) =>
+      `${row.environmentId}:${row.id}` === downPlan![0]!.id
+        ? { ...row, activeOrderKey: downPlan![0]!.orderKey }
+        : row,
+    );
+    expect(
+      adjacentGroupMembers(sortActiveThreadsByOrderKey(savedDown), true).map((row) => row.id),
+    ).toEqual(["g1", "g3", "g2", "u1"]);
+  });
+
+  it("agrees across randomized active sections with mixed grouped and ungrouped bands", () => {
+    const groups = [
+      { id: "group-a", name: "Group A", color: null, createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "group-b", name: "Group B", color: null, createdAt: "2026-01-01T00:00:00.000Z" },
+    ];
+    for (let seed = 1; seed <= 2_000; seed += 1) {
+      const rng = makeRng(seed + 100_000);
+      const groupCount = Math.floor(rng() * 5);
+      const ungroupedCount = Math.floor(rng() * 5);
+      if (groupCount + ungroupedCount === 0) continue;
+      const groupedRows: OrderRow[] = [];
+      for (let index = 0; index < groupCount; index += 1) {
+        const environment = rng() < 0.75 ? "env-w" : "env-x";
+        const key = KEY_POOL[Math.floor(rng() * KEY_POOL.length)] ?? null;
+        const group = groups[index < Math.ceil(groupCount / 2) ? 0 : 1]!;
+        groupedRows.push({
+          ...makeRow(`g${index}`, environment, key, false),
+          createdAt: `2026-01-01T00:0${index}:00.000Z`,
+          group,
+        });
+      }
+      const ungroupedRows: OrderRow[] = [];
+      for (let index = 0; index < ungroupedCount; index += 1) {
+        const environment = rng() < 0.75 ? "env-w" : "env-x";
+        const key = KEY_POOL[Math.floor(rng() * KEY_POOL.length)] ?? null;
+        ungroupedRows.push({
+          ...makeRow(`u${index}`, environment, key, false),
+          createdAt: `2026-01-01T01:0${index}:00.000Z`,
+        });
+      }
+      const ordered = [...groupedRows, ...ungroupedRows];
+      const hidden: OrderRow[] = [];
+      const hiddenCount = Math.floor(rng() * 4);
+      for (let index = 0; index < hiddenCount; index += 1) {
+        const key = KEY_POOL[Math.floor(rng() * KEY_POOL.length)] ?? null;
+        hidden.push(makeRow(`h${index}`, rng() < 0.75 ? "env-w" : "env-x", key, false));
+      }
+      const allThreads = [...ordered, ...hidden];
+      const batch = computeThreadMoveAvailability({
+        ordered,
+        allThreads,
+        section: "active",
+        reorderableEnvironmentIds: WRITABLE,
+      });
+      const reference = referenceAvailability(ordered, allThreads, WRITABLE, "active");
+      for (const [id, answer] of reference) {
+        expect(
+          batch.get(id) ?? { canMoveUp: false, canMoveDown: false },
+          `seed ${seed} row ${id} ordered=${ordered
+            .map(
+              (row) =>
+                `${row.id}:${row.group?.id ?? "-"}:${row.activeOrderKey ?? "-"}:${row.environmentId}`,
+            )
+            .join(",")}`,
+        ).toEqual(answer);
+      }
+    }
   });
 });
