@@ -8998,3 +8998,4 @@ d530c4bf0d	take	cancel audio download on unmount + AudioPreview browser test
 e8b0bb2408	take	fix(cli): keep the completed reply after a Codex reconnect (#54469)
 731e6b9c1c	take	fix(server): file glob searches match paths with uppercase letters (#54462)
 38eebcd618	take	fix(server): review guide checkouts follow the worktree location setting (#54463)
+7a084aa6a1	take	fix(web): cancel a sent video's download when its preview closes (#54464)
