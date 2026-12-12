@@ -8536,3 +8536,4 @@ f0d2300131	take	fix(web): copying a file chip right after an exclamation mark no
 20a23fa00a	take	fix(shared): preview JSON5 attachments as text (#53289)
 752a21fd04	take	fix(shared): keep Bengali র‍্য and Sinhala touching conjuncts intact in project monograms (#53286)
 1bfd214cfa	take	fix(shared): open local addresses with spaces in queries and fragments (#53295)
+056d4ecb99	take	fix(server): a scheduled task's gate script checks its thread's worktree (#53283)
