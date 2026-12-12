@@ -15705,36 +15705,6 @@
   ],
   "fb2fe827fc0ce688": "Conectado",
   "689e6589f69aad05": "Origem",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "usado"
-  ],
-  "15e5138588b1ae1d": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "restante"
-  ],
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15832,34 +15802,7 @@
   "68fe54fc4a6d82fb": "Tokens processados por hora",
   "49d64133cd934a93": "Custo por dia",
   "0c581a229e4b9f18": "Tokens processados por dia",
-  "7b93ae1a94cbf801": "Custo bruto de tokens",
   "1970dd579f8318a4": "Tokens processados",
-  "5adf08393a398d50": "* se cobrado pela taxa cheia da API",
-  "f76787a89714a83e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Em ", ["sessions"], " sessão"],
-        "other": ["Em ", ["sessions"], " sessões"]
-      }
-    ]
-  ],
-  "a9f93d88f46da966": [
-    ["share"],
-    " do custo · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "537e46319d96bb6d": [["share"], " dos tokens · ", ["cost"]],
   "9a72bddd0bfab649": "Totais",
   "09babaefe414c995": [["tokens"], " por hora ativa"],
   "e21525aaf4d46f6c": [["tokens"], " por dia ativo"],
@@ -15895,20 +15838,6 @@
   "3c3cbf29e6cffcaa": "Por velocidade",
   "482bf515e244b65c": [["cost"], " de adicional"],
   "6c9aa89730dc32f3": "Por modelo",
-  "fa9f7f538b97854d": [["share"], " dos tokens · sem taxas conhecidas"],
-  "cf2ff8847f78cd79": [
-    "sem taxas conhecidas · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
   "2f3938b87c64406c": "Sem preço",
   "6ae2efb2b48d3ff6": [
     "Contado uma vez entre ambientes que compartilham um diretório de transcrições:",
@@ -16569,5 +16498,29 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "b40f317a248dc666": "Gravando"
+  "b40f317a248dc666": "Gravando",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " sessão"],
+        "other": [["formatted"], " sessões"]
+      }
+    ]
+  ],
+  "b8edb943bfbbf168": [["share"], " do custo"],
+  "c7450e8d6a3fcc4a": [["share"], " dos tokens"],
+  "d818fe0e2e529c56": "Estimativa da API",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "95937b8d260b6a03": [["timeLeft"], "% da janela restante"]
 }

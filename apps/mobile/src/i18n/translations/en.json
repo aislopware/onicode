@@ -15496,36 +15496,6 @@
   ],
   "fb2fe827fc0ce688": "Signed in",
   "689e6589f69aad05": "Source",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "used"
-  ],
-  "15e5138588b1ae1d": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "left"
-  ],
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15623,34 +15593,7 @@
   "68fe54fc4a6d82fb": "Hourly processed tokens",
   "49d64133cd934a93": "Daily cost",
   "0c581a229e4b9f18": "Daily processed tokens",
-  "7b93ae1a94cbf801": "Raw token cost",
   "1970dd579f8318a4": "Processed tokens",
-  "5adf08393a398d50": "* if billed at full API rate",
-  "f76787a89714a83e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Across ", ["sessions"], " session"],
-        "other": ["Across ", ["sessions"], " sessions"]
-      }
-    ]
-  ],
-  "a9f93d88f46da966": [
-    ["share"],
-    " of cost · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "537e46319d96bb6d": [["share"], " of tokens · ", ["cost"]],
   "9a72bddd0bfab649": "Totals",
   "09babaefe414c995": [["tokens"], " per active hour"],
   "e21525aaf4d46f6c": [["tokens"], " per active day"],
@@ -15686,20 +15629,6 @@
   "3c3cbf29e6cffcaa": "By speed",
   "482bf515e244b65c": [["cost"], " premium"],
   "6c9aa89730dc32f3": "By model",
-  "fa9f7f538b97854d": [["share"], " of tokens · no known rates"],
-  "cf2ff8847f78cd79": [
-    "no known rates · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
   "2f3938b87c64406c": "Unpriced",
   "6ae2efb2b48d3ff6": [
     "Counted once across environments sharing a transcript directory:",
@@ -16360,5 +16289,29 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
   "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "b40f317a248dc666": "Recording"
+  "b40f317a248dc666": "Recording",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " session"],
+        "other": [["formatted"], " sessions"]
+      }
+    ]
+  ],
+  "b8edb943bfbbf168": [["share"], " of cost"],
+  "c7450e8d6a3fcc4a": [["share"], " of tokens"],
+  "d818fe0e2e529c56": "API estimate",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "95937b8d260b6a03": [["timeLeft"], "% of the window left"]
 }

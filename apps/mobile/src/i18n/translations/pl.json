@@ -17057,36 +17057,6 @@
   ],
   "fb2fe827fc0ce688": "Zalogowano",
   "689e6589f69aad05": "Źródło",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "wykorzystano"
-  ],
-  "15e5138588b1ae1d": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "pozostało"
-  ],
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -17184,38 +17154,7 @@
   "68fe54fc4a6d82fb": "Przetworzone tokeny godzinne",
   "49d64133cd934a93": "Koszt dzienny",
   "0c581a229e4b9f18": "Przetworzone tokeny dzienne",
-  "7b93ae1a94cbf801": "Koszt surowych tokenów",
   "1970dd579f8318a4": "Przetworzone tokeny",
-  "5adf08393a398d50": "* przy rozliczaniu w pełnej stawce API",
-  "f76787a89714a83e": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["W ", ["sessions"], " sesjach"],
-        "many": ["W ", ["sessions"], " sesjach"],
-        "one": ["W ", ["sessions"], " sesji"],
-        "other": ["W ", ["sessions"], " sesjach"]
-      }
-    ]
-  ],
-  "a9f93d88f46da966": [
-    ["share"],
-    " kosztu · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "few": "tokeny",
-        "many": "tokenów",
-        "one": "token",
-        "other": "tokena"
-      }
-    ]
-  ],
-  "537e46319d96bb6d": [["share"], " tokenów · ", ["cost"]],
   "9a72bddd0bfab649": "Sumy",
   "09babaefe414c995": [["tokens"], " na aktywną godzinę"],
   "e21525aaf4d46f6c": [["tokens"], " na aktywny dzień"],
@@ -17242,22 +17181,6 @@
   "3c3cbf29e6cffcaa": "Wg prędkości",
   "482bf515e244b65c": [["cost"], " dopłaty"],
   "6c9aa89730dc32f3": "Wg modelu",
-  "fa9f7f538b97854d": [["share"], " tokenów · brak znanych stawek"],
-  "cf2ff8847f78cd79": [
-    "brak znanych stawek · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "few": "tokeny",
-        "many": "tokenów",
-        "one": "token",
-        "other": "tokena"
-      }
-    ]
-  ],
   "2f3938b87c64406c": "Niewycenione",
   "6ae2efb2b48d3ff6": [
     "Liczone raz w środowiskach współdzielących katalog transkrypcji:",
@@ -17932,5 +17855,33 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
   "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "b40f317a248dc666": "Nagrywanie"
+  "b40f317a248dc666": "Nagrywanie",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["formatted"], " sesje"],
+        "many": [["formatted"], " sesji"],
+        "one": [["formatted"], " sesja"],
+        "other": [["formatted"], " sesji"]
+      }
+    ]
+  ],
+  "b8edb943bfbbf168": [["share"], " kosztów"],
+  "c7450e8d6a3fcc4a": [["share"], " tokenów"],
+  "d818fe0e2e529c56": "Szacunkowy koszt API",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["tokens"], " tokeny"],
+        "many": [["tokens"], " tokenów"],
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokena"]
+      }
+    ]
+  ],
+  "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"]
 }

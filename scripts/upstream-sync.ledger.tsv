@@ -8886,3 +8886,4 @@ a63dc9ee90	take	preserved PR #1105 kind === reasoning branch in WorkLog.tsx
 ed478ae0ae	take	kept !imagesLoading/loadingImages guard + discardRenderedImage, updated Onicode-only use-composer-attachment-actions.test.tsx for narrowed ComposerMediaSource
 aea7d3dbf7	take	clean port
 cdbfc4156c	take	clean port
+9e3d84f81c	take	preserved PR #1012 sections/limitSectionHeading/ProviderInstanceIcon/source.quotaAccounts, preserved desktop-only Settings copy and 4-arg usageAxisHourLabel, omitted 6 mobile-nitro files
