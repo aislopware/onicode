@@ -2133,6 +2133,56 @@ describe("makeAcpAdapterV2 run_code item status", () => {
     );
 
     it.effect(
+      "does not set promptDropped when an already-delivered turn exhausts a continue retry returning resumeWith resend",
+      () =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-acp-continue-resend-not-dropped");
+          const promptCallbacks = yield* Queue.unbounded<void>();
+          let outcomeCall = 0;
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            testHooks: {
+              afterPromptCallback: () =>
+                Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
+            },
+            flavor: {
+              steersWithPrompt: () => true,
+              watchPromptOutcome: () =>
+                Effect.succeed(() => {
+                  outcomeCall += 1;
+                  return Effect.succeed({
+                    failure: networkError,
+                    threadDisposition: "reusable" as const,
+                    // First prompt was received (continue); follow-up "continue" never landed (resend).
+                    resumeWith: outcomeCall === 1 ? "continue" : "resend",
+                    maxResumes: 1,
+                  });
+                }),
+            },
+            prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+          });
+          const collector = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          );
+          yield* Queue.take(promptCallbacks);
+          yield* TestClock.adjust(Duration.millis(2_000));
+          yield* Queue.take(promptCallbacks);
+          const events = Array.from(yield* Fiber.join(collector));
+          const terminal = events.at(-1);
+          if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+            return assert.fail("expected failed terminal after exhausted continue retry");
+          }
+          assert.isUndefined(terminal.promptDropped);
+          assert.strictEqual(terminal.priorNetworkRetries, 1);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
       "resends the exact steer blocks when an ordinary steer fails with resumeWith resend",
       () =>
         Effect.gen(function* () {

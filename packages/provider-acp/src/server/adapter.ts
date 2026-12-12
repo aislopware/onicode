@@ -2726,6 +2726,8 @@ interface ActiveAcpTurn {
   /** The concrete model the session reported running this turn. */
   executedModel: string | undefined;
   inactivityOutcomeCheck: AcpPromptOutcomeCheck | undefined;
+  /** Whether the prompt currently watched by the inactivity watchdog is the turn's initial prompt. */
+  inactivityPromptIsInitial: boolean;
   /** The outcome check of the turn's first prompt, which later prompt-steers build on. */
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** Per-turn steer boundary classifier supplied by `flavor.promptSteerBoundary`. */
@@ -14128,7 +14130,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const recoveryBlocked = !processConfirmedDead || failed?.unknownPromptDelivery === true;
             yield* finalizeTurn(context, "failed", terminalFailure, {
               ...(failed === undefined ? {} : { threadDisposition: failed.threadDisposition }),
-              ...(processConfirmedDead && failed?.resumeWith === "resend"
+              ...(processConfirmedDead &&
+              context.inactivityPromptIsInitial &&
+              failed?.resumeWith === "resend"
                 ? { promptDropped: true as const }
                 : {}),
               ...(reportedNetworkRetries > 0
@@ -15299,7 +15303,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                     yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
                                       childTurnsContinue: hasSurvivingBackgroundWork(context),
                                       threadDisposition: hiddenFailure.threadDisposition,
-                                      ...(hiddenFailure.resumeWith === "resend"
+                                      ...(settle.promptParts !== null &&
+                                      hiddenFailure.resumeWith === "resend"
                                         ? { promptDropped: true as const }
                                         : {}),
                                       ...(reportedNetworkRetries > 0
@@ -15355,7 +15360,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* finalizeTurn(context, "failed", failure, {
                             childTurnsContinue: hasSurvivingBackgroundWork(context),
                             ...(result.stopReason === "refusal" ||
-                            hiddenFailure?.resumeWith === "resend"
+                            (settle.promptParts !== null && hiddenFailure?.resumeWith === "resend")
                               ? { promptDropped: true as const }
                               : {}),
                             ...(hiddenFailure === undefined
@@ -15939,6 +15944,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               inactivityWatchdog: undefined,
               executedModel: yield* readCurrentSessionModel,
               inactivityOutcomeCheck: undefined,
+              inactivityPromptIsInitial: true,
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
@@ -16168,6 +16174,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
             context.turnOutcomeCheck = checkPromptOutcome;
             context.inactivityOutcomeCheck = checkPromptOutcome;
+            context.inactivityPromptIsInitial = true;
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
               dispatched: context.promptDispatched,
@@ -16501,6 +16508,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context.promptDispatched = yield* Deferred.make<void, never>();
                     }
                     context.inactivityOutcomeCheck = checkPromptOutcome;
+                    context.inactivityPromptIsInitial = overridePrompt?.promptParts != null;
                     if (promptInactivityTimeoutMillis !== undefined) {
                       const watchdog = context.inactivityWatchdog;
                       // Replacing an unsettled prompt does not record provider progress.
@@ -17359,6 +17367,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   }
                                   const promptDispatched = current.promptDispatched;
                                   current.inactivityOutcomeCheck = checkPromptOutcome;
+                                  current.inactivityPromptIsInitial = false;
                                   if (promptInactivityTimeoutMillis !== undefined) {
                                     const watchdog = current.inactivityWatchdog;
                                     if (

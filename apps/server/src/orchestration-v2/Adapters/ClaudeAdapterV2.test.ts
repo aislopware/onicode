@@ -14580,7 +14580,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.equal(terminal.failure.code, "NETWORK_ERROR");
         assert.equal(terminal.failure.retryable, true);
         assert.equal(terminal.failure.message, "API Error: Request timed out.");
-        assert.equal(terminal.priorNetworkRetries, 3);
+        // Claude CLI's opaque internal HTTP api_retry count (max_retries: 10 in production)
+        // must not consume Onicode's run-level C5 network recovery budget.
+        assert.isUndefined(terminal.priorNetworkRetries);
         assert.isFalse(
           harness.events.some(
             (event) =>
@@ -14592,7 +14594,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect(
-    "suppresses assistant_message progress for synthetic API error frames and reports priorNetworkRetries",
+    "suppresses assistant_message progress for synthetic API error frames without exhausting run-level network recovery",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
@@ -14664,7 +14666,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.equal(terminal.failure.class, "transport_error");
         assert.equal(terminal.failure.code, "NETWORK_ERROR");
         assert.equal(terminal.failure.retryable, true);
-        assert.equal(terminal.priorNetworkRetries, 2);
+        assert.isUndefined(terminal.priorNetworkRetries);
         assert.isFalse(
           harness.events.some(
             (event) =>

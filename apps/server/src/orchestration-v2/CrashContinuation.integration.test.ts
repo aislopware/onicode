@@ -1971,7 +1971,7 @@ it.effect(
             p.runs.filter((r) => r.status === "failed").length === 3 ? true : undefined,
           ),
         );
-        // Attempt 1 after progress (<= 5.75s) -> turn 4 sees remainingNetworkRetries = undefined (full allowance) and completes.
+        // Attempt 1 after progress (<= 5.75s) -> turn 4 sees remainingNetworkRetries = 4 (5 - attempt 1) and completes.
         yield* advanceClockAndWake(worker, 6_000);
         yield* withLiveTimeout(
           awaitCondition(orchestrator, netThreadId, (p) =>
@@ -1982,7 +1982,7 @@ it.effect(
         const netTurns = harness.startedTurns.filter((t) => t.threadId === netThreadId);
         assert.deepEqual(
           netTurns.map((t) => t.remainingNetworkRetries),
-          [undefined, 4, 1, undefined],
+          [undefined, 4, 1, 4],
         );
       }).pipe(Effect.provide(harness.layer));
     }),

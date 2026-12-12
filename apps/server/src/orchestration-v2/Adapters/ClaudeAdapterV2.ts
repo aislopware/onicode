@@ -126,7 +126,6 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
-  NonNegativeInt,
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
   isCompactionCommandMessage,
@@ -6248,7 +6247,6 @@ interface ClaudeNetworkRetryEvidence {
   lastRetryErrorStatus: number | null;
   modelOutputAfterLastRetry: boolean;
   recordedNonNetworkFailure: boolean;
-  networkRetryCount: number;
 }
 
 const CLAUDE_NON_NETWORK_ASSISTANT_ERRORS: ReadonlySet<string> = new Set([
@@ -12583,15 +12581,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         retry: providerRetry.retry,
                         retryStartedAt: providerRetry.startedAt,
                       }),
-                  ...(input.failure?.class === "transport_error" &&
-                  input.failure.code === "NETWORK_ERROR" &&
-                  input.context.networkRetryEvidence.networkRetryCount > 0
-                    ? {
-                        priorNetworkRetries: NonNegativeInt.make(
-                          input.context.networkRetryEvidence.networkRetryCount,
-                        ),
-                      }
-                    : {}),
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 }
@@ -14112,7 +14101,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   (event.delta.type === "input_json_delta" && event.delta.partial_json.length > 0)))
             ) {
               context.networkRetryEvidence.modelOutputAfterLastRetry = true;
-              context.networkRetryEvidence.networkRetryCount = 0;
             }
             const reasoning = context.reasoning;
             if (event.type === "message_start") {
@@ -14314,7 +14302,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               if (hasClaudeModelOutput(message)) {
                 context.networkRetryEvidence.modelOutputAfterLastRetry = true;
-                context.networkRetryEvidence.networkRetryCount = 0;
               }
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
               if (message.message.model && message.message.model !== "<synthetic>") {
@@ -14590,15 +14577,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             context.networkRetryEvidence.lastRetryError = message.error;
             context.networkRetryEvidence.lastRetryErrorStatus = message.error_status;
             context.networkRetryEvidence.modelOutputAfterLastRetry = false;
-            if (
-              message.error_status === null &&
-              (message.error === "unknown" || message.error === "server_error")
-            ) {
-              context.networkRetryEvidence.networkRetryCount = Math.max(
-                context.networkRetryEvidence.networkRetryCount + 1,
-                attempt,
-              );
-            }
             if (
               isClaudeNonNetworkAssistantError(message.error) ||
               message.error_status === 401 ||
@@ -18052,7 +18030,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 lastRetryErrorStatus: null,
                 modelOutputAfterLastRetry: false,
                 recordedNonNetworkFailure: false,
-                networkRetryCount: 0,
               },
               compactionFailure: null,
               nativeSessionTitle: null,

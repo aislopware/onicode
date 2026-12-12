@@ -609,13 +609,11 @@ export const layer: Layer.Layer<
         readonly effect_id: string;
         readonly kind: string | null;
         readonly attempt: number | null;
-        readonly progress_before_failure: number | boolean | null;
       }>`
         SELECT
           effect_id,
           json_extract(payload_json, '$.recovery.kind') AS kind,
-          json_extract(payload_json, '$.recovery.attempt') AS attempt,
-          json_extract(payload_json, '$.recovery.progressBeforeFailure') AS progress_before_failure
+          json_extract(payload_json, '$.recovery.attempt') AS attempt
         FROM orchestration_v2_effect_outbox
         WHERE thread_id = ${threadId}
           AND effect_id IN (${crashEffectId}, ${restartEffectId})
@@ -625,13 +623,7 @@ export const layer: Layer.Layer<
           const row =
             rows.find((candidate) => candidate.effect_id === crashEffectId) ??
             rows.find((candidate) => candidate.effect_id === restartEffectId);
-          if (
-            row === undefined ||
-            row.kind !== "network" ||
-            typeof row.attempt !== "number" ||
-            row.progress_before_failure === 1 ||
-            row.progress_before_failure === true
-          ) {
+          if (row === undefined || row.kind !== "network" || typeof row.attempt !== "number") {
             return undefined;
           }
           return Math.max(0, MAX_NO_PROGRESS_ATTEMPTS.network - row.attempt);
