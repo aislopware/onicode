@@ -8484,3 +8484,4 @@ d93ad2704d	take	fix(shared): extract JSON after a quoted brace in prose (#53152)
 6c2f35c2d9	take	fix(web): ignore whitespace keeps Unicode space changes (#53183)
 e2c8e390f8	take	preserved Onicode NFD \p{M}* lookbehind in QUOTED_CHAR alongside QUOTED_SUFFIX
 bbb6955c16	skip	removed apps/mobile-nitro surface; classic RN apps/mobile/src/lib/markdownDocument.ts markdownWithHtml already converts HTML img tags in tables, lists, and paragraphs
+a1189116e6	take	preserved Onicode Capy CommandItem wash classes and added forced-colors highlight classes
