@@ -8812,3 +8812,4 @@ f0b0b976f4	take	fix(server): one-line setup scripts complete in zsh with line-ed
 fb6d888cd8	take	fold settled subagent wakes under launching turn (remapped threadFeed to apps/mobile/src/lib/threadActivity.{ts,test.ts}, preserved countSubagentsBlockingRun)
 b06748386b	take	add Labs switch for Codex native background compaction (omitted mobile-nitro, preserved pinnedStdioMcpServers/pinnedNativeMcpOff, Onicode Labs UI, and 11-locale i18n)
 ca5eaf2f34	take	open chat file link in thread diff from context menu (+1 web i18n key x11)
+d770e1844e	take	set textDirection on IssueLinkPreview summary.title
