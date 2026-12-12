@@ -1,5 +1,6 @@
 import { assistantCitationsToPlainText } from "@onicode/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@onicode/shared/composerContextReferences";
+import { markdownLinkDestinationScanner } from "@onicode/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@onicode/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -78,9 +79,6 @@ const readableText = (row: string) =>
 // holds the label as it reads, so search can find the name as typed. As CommonMark allows, a label
 // may hold balanced brackets or nested images, an address balanced or escaped parentheses, or spaces
 // inside <...> (as file citations and image embeds write it), and either address may carry a "title".
-const LINK_TAIL =
-  /\]\((?:<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\((?:\\[^\r\n]|[^()\\\r\n])*\)))?[ \t]*\)/y;
-
 const decodeLinkLabel = (label: string) =>
   label.replace(
     /\\([!-/:-@[-`{-~])|&#9(1|3);/g,
@@ -116,6 +114,7 @@ const decodeSearchText = (text: string) => {
   const activeLinks: Array<{ active: boolean }> = [];
   const backtickCursors = new Map<number, number>();
   let lineBackticks: Map<number, number[]> | null = null;
+  let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   let nextLf = -2;
   let nextCr = -2;
   let decodedLink = false;
@@ -123,6 +122,17 @@ const decodeSearchText = (text: string) => {
 
   const flushRaw = (end: number) => {
     if (end > sliceStart) tokens.push({ text: base.slice(sliceStart, end), isRaw: true });
+  };
+
+  const currentLineEnd = (from: number) => {
+    if (nextLf === -2 || (nextLf !== -1 && nextLf < from)) {
+      nextLf = base.indexOf("\n", from);
+    }
+    if (nextCr === -2 || (nextCr !== -1 && nextCr < from)) {
+      nextCr = base.indexOf("\r", from);
+    }
+    if (nextLf === -1) return nextCr === -1 ? base.length : nextCr;
+    return nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
   };
 
   for (let i = 0; i < base.length;) {
@@ -144,21 +154,7 @@ const decodeSearchText = (text: string) => {
       while (openEnd < base.length && base[openEnd] === "`") openEnd += 1;
       const ticks = openEnd - i;
       if (lineBackticks === null) {
-        if (nextLf === -2 || (nextLf !== -1 && nextLf < openEnd)) {
-          nextLf = base.indexOf("\n", openEnd);
-        }
-        if (nextCr === -2 || (nextCr !== -1 && nextCr < openEnd)) {
-          nextCr = base.indexOf("\r", openEnd);
-        }
-        const limit =
-          nextLf === -1
-            ? nextCr === -1
-              ? base.length
-              : nextCr
-            : nextCr === -1 || nextLf < nextCr
-              ? nextLf
-              : nextCr;
-        lineBackticks = indexLineBackticks(base, openEnd, limit);
+        lineBackticks = indexLineBackticks(base, openEnd, currentLineEnd(openEnd));
       }
       const positions = lineBackticks.get(ticks);
       let closeStart = -1;
@@ -201,9 +197,16 @@ const decodeSearchText = (text: string) => {
       flushRaw(i);
       const frame = stack.pop()!;
       if (frame.open === "[" && frame.active) activeLinks.pop();
-      LINK_TAIL.lastIndex = i;
-      const tail = frame.active && base[i + 1] === "(" ? LINK_TAIL.exec(base) : null;
-      if (tail !== null) {
+      const destination =
+        frame.active && base[i + 1] === "("
+          ? (scanDestination ??= markdownLinkDestinationScanner(base))(i + 1)
+          : null;
+      if (
+        destination !== null &&
+        destination.end <= currentLineEnd(i + 1) &&
+        (base[destination.hrefStart] !== "<" ||
+          base.slice(destination.hrefStart, destination.hrefEnd) === "<>")
+      ) {
         let resolved = "";
         for (let t = frame.tokenIndex + 1; t < tokens.length; t++) {
           const token = tokens[t]!;
@@ -221,7 +224,7 @@ const decodeSearchText = (text: string) => {
           for (const ancestor of activeLinks) ancestor.active = false;
           activeLinks.length = 0;
         }
-        i = LINK_TAIL.lastIndex;
+        i = destination.end;
         sliceStart = i;
         continue;
       }

@@ -8769,3 +8769,4 @@ a24bb3dee8	take	ThreadDetailsUsage forced-colors outline + Highlight fill includ
 9aa0cd88cf	skip	removed surface: analytics/ToolFailures.ts absent; zero user/agent-visible change
 d395837a10	take	fix(shared): SubRip subtitle attachments preview as text without a file type (#53866)
 77dc5b42bc	take	fix(web): Cite Selection shortcut works while the selection toolbar has focus (#53864)
+4dc9050a32	take	fix(server): thread search handles nested parentheses and escaped titles in Markdown link destinations (#53871)
