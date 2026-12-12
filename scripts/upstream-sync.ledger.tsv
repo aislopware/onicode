@@ -9062,3 +9062,4 @@ c16ce2cd14	take	clean port
 97e2fa51f3	take	preserved FarmDeviceHostConfigs, SettingsPatchKeyOverlap guard, and updated PR #1139 settings.test.ts disjointness test
 adb10ec32b	take	kept export on isUnconfiguredDefaultInstanceEnabled in packages/contracts/src/settings.ts for Onicode's packages/shared/src/projectSettings.ts
 443f507501	take	combined upstream single rev-parse lookup with Onicode's settleIndexRefresh and extended paused-op set (CHERRY_PICK_HEAD, REVERT_HEAD, sequencer)
+076c668210	take	preserved withWorkspaceRemovalReservation, git.stopIndexRefresh, and TaskFolders branchMadeIn check
