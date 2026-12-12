@@ -8959,3 +8959,4 @@ f8b7ed0ae8	take	Kept Onicode fontCodePages/fontCharsets split with \cpg0 support
 0cdf20ea40	take	perf(server): skip history reads when recording a new thread (#54238)
 5917e3426e	skip	removed guest-sharing surface (withGuestAttachments / guestMessageId absent; verified zero getThreadSnapshotWindow calls remain in ThreadMessageIntake.ts)
 9f9024f152	take	Kept Onicode Migration 132 covering-index listOlderSettledThreads (covers delegatedFrom & workflowStep with zero table reads); ported delegatedFrom test fixture in ProjectionStore.test.ts
+81400d8b18	take	Ported lazy subagentChainIds map & single shellTrimFacts pass; preserved shownWhenIdle/workflowStep
