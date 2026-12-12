@@ -8507,3 +8507,4 @@ a7c1766c68	take	preserved clientSessionLabel, locale, bot tooltip, and omitted r
 0a0c875355	skip	removed apps/mobile-nitro surface; classic RN ThreadUndoNotice + Toast already constrain undo toast to sidebar column
 2e689f0604	take	omitted 3 removed apps/mobile-nitro files; ported 7 classic RN mobile + 6 web files cleanly
 572ecac841	take	fix(web): a section you collapse during Find in Thread stays collapsed (#53233)
+1c3b856183	take	fix(shared): words with a colon like std::vector in the Browser address bar search instead of failing (#53223)
