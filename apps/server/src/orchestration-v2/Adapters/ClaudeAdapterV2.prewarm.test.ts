@@ -291,13 +291,14 @@ describe("ClaudeAdapterV2 prewarm & warm settings cache", () => {
         const harness = yield* makeAdapterHarness();
         assert.isDefined(harness.runtime.prewarm);
 
-        yield* harness.runtime.prewarm!({
+        const warmed = yield* harness.runtime.prewarm!({
           threadId: harness.threadId,
           appThread: harness.appThread,
           providerThread: harness.providerThread,
           modelSelection: MODEL_SELECTION,
           runtimePolicy: harness.runtimePolicy,
         });
+        assert.isTrue(warmed);
 
         assert.equal(harness.openedInputs.length, 1);
         assert.equal(harness.openedInputs[0]?.resume, harness.nativeSessionId);
@@ -341,7 +342,7 @@ describe("ClaudeAdapterV2 prewarm & warm settings cache", () => {
     Effect.gen(function* () {
       const harness = yield* makeAdapterHarness({ writeTranscript: false });
 
-      yield* harness.runtime.prewarm!({
+      const warmed = yield* harness.runtime.prewarm!({
         threadId: harness.threadId,
         appThread: harness.appThread,
         providerThread: harness.providerThread,
@@ -349,6 +350,7 @@ describe("ClaudeAdapterV2 prewarm & warm settings cache", () => {
         runtimePolicy: harness.runtimePolicy,
       });
 
+      assert.isFalse(warmed);
       assert.equal(harness.openedInputs.length, 0);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

@@ -20,9 +20,11 @@ import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import { HttpServer } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as NetAddress from "effect/net/NetAddress";
@@ -87,6 +89,8 @@ interface PoolTestHarnessOptions {
   readonly memoryAvailableBytes?: number;
   readonly holdsIdleReleaseBySession?: ReadonlyMap<ProviderSessionId, boolean>;
   readonly prewarmCalls?: Array<ThreadId>;
+  readonly prewarmHandler?: (threadId: ThreadId) => Effect.Effect<boolean>;
+  readonly currentPressureRef?: Ref.Ref<HostPressure>;
   readonly openedSessions?: Array<ProviderSessionId>;
   readonly closedSessions?: Array<ProviderSessionId>;
   readonly revokedCredentials?: Array<string>;
@@ -114,7 +118,10 @@ const makePoolHarness = (opts: PoolTestHarnessOptions = {}) =>
         read: Effect.succeed({
           availableMemoryBytes: opts.memoryAvailableBytes ?? 16 * 1024 ** 3,
         } as unknown as HostResourcesSnapshot),
-        readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+        readPressure:
+          opts.currentPressureRef === undefined
+            ? Effect.succeed(CALM_HOST_PRESSURE)
+            : Ref.get(opts.currentPressureRef),
         pressure: Stream.unwrap(
           Effect.acquireRelease(
             Effect.gen(function* () {
@@ -211,7 +218,11 @@ const makePoolHarness = (opts: PoolTestHarnessOptions = {}) =>
             prewarm: ({ threadId }) =>
               Effect.sync(() => {
                 opts.prewarmCalls?.push(threadId);
-              }),
+              }).pipe(
+                Effect.andThen(
+                  opts.prewarmHandler ? opts.prewarmHandler(threadId) : Effect.succeed(true),
+                ),
+              ),
           };
         }),
     };
@@ -719,10 +730,11 @@ it.effect(
           yield* seedReleasedClaudeThread({ threadId, providerSessionId });
         }
 
-        // 1) Prewarm t1, then open t1 with matching options -> HIT (no second openSession).
+        // 1) Prewarm t1 (hidden from isLive until adopted), then open t1 with matching options -> HIT.
         yield* manager.prewarmThread({ threadId: t1 });
         assert.deepEqual(prewarmCalls, [t1]);
         assert.equal(openedSessions.length, 1);
+        assert.isFalse(yield* manager.isLive(s1));
         yield* manager.open({
           threadId: t1,
           providerSessionId: s1,
@@ -730,6 +742,7 @@ it.effect(
           runtimePolicy: defaultRuntimePolicy,
           initialNativeThreadId: `native:${t1}`,
         });
+        assert.isTrue(yield* manager.isLive(s1));
         assert.equal(openedSessions.length, 1);
         yield* manager.close(s1);
 
@@ -738,7 +751,7 @@ it.effect(
         yield* manager.prewarmThread({ threadId: t2 });
         yield* manager.prewarmThread({ threadId: t3 });
         assert.isFalse(yield* manager.isLive(s2));
-        assert.isTrue(yield* manager.isLive(s3));
+        assert.isFalse(yield* manager.isLive(s3));
         assert.isAbove(revokedCredentials.length, revokedBeforeSupersede);
 
         // 3) Open t3 with DIFFERENT runtimeMode -> MISS_OPTIONS, revokes old MCP credential and opens fresh.
@@ -758,7 +771,7 @@ it.effect(
         // 4) Prewarm t2 and leave unused for 60s -> EXPIRED_TTL and MCP credential revoked.
         const revokedBeforeExpiry = revokedCredentials.length;
         yield* manager.prewarmThread({ threadId: t2 });
-        assert.isTrue(yield* manager.isLive(s2));
+        assert.isFalse(yield* manager.isLive(s2));
         yield* TestClock.adjust(Duration.seconds(61));
         assert.isFalse(yield* manager.isLive(s2));
         assert.isAbove(revokedCredentials.length, revokedBeforeExpiry);
@@ -773,6 +786,86 @@ it.effect(
           "miss_options",
           "expired_ttl",
         ]);
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, harness.metricSink),
+      );
+    }),
+);
+
+it.effect(
+  "protects an adopted live session if an in-flight prewarm fails, releases skipped prewarms, and respects live readPressure with 0 idle sessions",
+  () =>
+    Effect.gen(function* () {
+      const hookStarted = yield* Deferred.make<void>();
+      const releaseHook = yield* Deferred.make<boolean>();
+      const closedSessions: Array<ProviderSessionId> = [];
+      const openedSessions: Array<ProviderSessionId> = [];
+      const currentPressureRef = yield* Ref.make<HostPressure>(CALM_HOST_PRESSURE);
+      let mode: "block-then-fail" | "skip" = "block-then-fail";
+
+      const harness = yield* makePoolHarness({
+        openedSessions,
+        closedSessions,
+        currentPressureRef,
+        prewarmHandler: () =>
+          mode === "skip"
+            ? Effect.succeed(false)
+            : Deferred.succeed(hookStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseHook)),
+              ),
+      });
+
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const t1 = ThreadId.make("thread:pw-race-1");
+        const s1 = ProviderSessionId.make("session:pw-race-1");
+        const t2 = ThreadId.make("thread:pw-skip-2");
+        const s2 = ProviderSessionId.make("session:pw-skip-2");
+        yield* seedReleasedClaudeThread({ threadId: t1, providerSessionId: s1 });
+        yield* seedReleasedClaudeThread({ threadId: t2, providerSessionId: s2 });
+
+        // 1) Start prewarm in background, wait until prewarmHook is running, adopt via open(), then fail hook.
+        const prewarmFiber = yield* manager.prewarmThread({ threadId: t1 }).pipe(Effect.forkChild);
+        yield* Deferred.await(hookStarted);
+        yield* manager.open({
+          threadId: t1,
+          providerSessionId: s1,
+          modelSelection: defaultModelSelection,
+          runtimePolicy: defaultRuntimePolicy,
+          initialNativeThreadId: `native:${t1}`,
+        });
+        assert.isTrue(yield* manager.isLive(s1));
+
+        // Failing the in-flight prewarm hook MUST NOT kill the already-adopted live session.
+        yield* Deferred.succeed(releaseHook, false);
+        yield* Fiber.join(prewarmFiber);
+        assert.isTrue(yield* manager.isLive(s1));
+        assert.isFalse(closedSessions.includes(s1));
+        yield* manager.close(s1);
+
+        // 2) Prewarm returning false (e.g. no transcript) closes shell immediately and does not record "started".
+        mode = "skip";
+        const startedBeforeSkip = harness.metrics.filter(
+          (m) => m.name === "provider.prewarm" && m.attributes.outcome === "started",
+        ).length;
+        yield* manager.prewarmThread({ threadId: t2 });
+        assert.isTrue(closedSessions.includes(s2));
+        assert.equal(
+          harness.metrics.filter(
+            (m) => m.name === "provider.prewarm" && m.attributes.outcome === "started",
+          ).length,
+          startedBeforeSkip,
+        );
+
+        // 3) Under elevated live pressure with 0 idle sessions, prewarm is skipped without opening a session.
+        yield* Ref.set(currentPressureRef, {
+          ...CALM_HOST_PRESSURE,
+          memory: "elevated" as const,
+        });
+        const opensBeforePressure = openedSessions.length;
+        yield* manager.prewarmThread({ threadId: t2 });
+        assert.equal(openedSessions.length, opensBeforePressure);
       }).pipe(
         Effect.provide(harness.layer),
         Effect.provideService(FeatureMetrics.FeatureMetricSink, harness.metricSink),

@@ -37,7 +37,9 @@ export function createDraftActivityReporter(
   };
 }
 
-/** Reports a speculative prewarm hint at once and throttles repeat focus/keystroke hints per thread. */
+const MAX_PREWARM_REPORTER_ENTRIES = 64;
+
+/** Reports a speculative prewarm hint at once and throttles repeat intent hints per thread. */
 export function createPrewarmThreadReporter(
   report: (ref: ScopedThreadRef) => void,
   now: () => number = Date.now,
@@ -48,6 +50,10 @@ export function createPrewarmThreadReporter(
     const at = now();
     const last = lastReportedAt.get(key);
     if (last !== undefined && at - last < PREWARM_THREAD_REPORT_INTERVAL_MS) return;
+    if (lastReportedAt.size >= MAX_PREWARM_REPORTER_ENTRIES && !lastReportedAt.has(key)) {
+      const oldest = lastReportedAt.keys().next().value;
+      if (oldest !== undefined) lastReportedAt.delete(oldest);
+    }
     lastReportedAt.set(key, at);
     report(ref);
   };

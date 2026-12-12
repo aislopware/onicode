@@ -55,8 +55,7 @@ const make = Effect.gen(function* () {
       const { dir, index, signatures, coreSignatures } = yield* docs.ensure(capabilities);
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
       const docsRoot = codeModeRoots(config.stateDir).docs;
-      const cacheKey = `${threadId}\0${dir}`;
-      if (!ensured.has(cacheKey)) {
+      if (!ensured.has(threadId)) {
         yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
           fs.makeDirectory(path, { recursive: true }),
         ).pipe(
@@ -71,21 +70,19 @@ const make = Effect.gen(function* () {
           const oldest = ensured.values().next().value;
           if (oldest !== undefined) ensured.delete(oldest);
         }
-        ensured.add(cacheKey);
+        ensured.add(threadId);
       }
       return { docs: dir, docsRoot, ...dirs, index, signatures, coreSignatures };
     }),
     cleanupThread: Effect.fn("CodeMode.cleanupThreadDirs")(function* (threadId: ThreadId) {
-      const prefix = `${threadId}\0`;
-      for (const key of ensured) {
-        if (key.startsWith(prefix)) ensured.delete(key);
-      }
+      ensured.delete(threadId);
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
       const legacy = legacyCodeModeThreadDirs(config.stateDir, threadId);
       yield* Effect.forEach(
         [dirs.spills, dirs.media, dirs.mcpDocs, legacy.spills, legacy.media, legacy.mcpDocs],
         (path) => fs.remove(path, { recursive: true, force: true }),
       );
+      ensured.delete(threadId);
     }),
   });
 });

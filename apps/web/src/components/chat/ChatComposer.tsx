@@ -2046,6 +2046,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routeKind === "server" &&
       activeThreadId !== null &&
       phase !== "running" &&
+      phase !== "connecting" &&
       nextPrompt.length > 0
     ) {
       const threadRef = scopeThreadRef(environmentId, activeThreadId);
@@ -4578,6 +4579,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           cancelHeldSend();
         }
       }}
+      onPointerDown={(event) => {
+        const target = event.target;
+        if (
+          target instanceof Element &&
+          target.closest('[data-testid="composer-editor"]') &&
+          routeKind === "server" &&
+          activeThreadId !== null &&
+          phase !== "running" &&
+          phase !== "connecting" &&
+          selectedProviderStatus?.driver === "claudeAgent"
+        ) {
+          reportPrewarmThread(scopeThreadRef(environmentId, activeThreadId));
+        }
+      }}
       onFocusCapture={(event) => {
         const activeElement = event.target;
         if (
@@ -4585,14 +4600,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeElement.closest('[data-testid="composer-editor"]')
         ) {
           onTypingGuardFocus();
-          if (
-            routeKind === "server" &&
-            activeThreadId !== null &&
-            phase !== "running" &&
-            selectedProviderStatus?.driver === "claudeAgent"
-          ) {
-            reportPrewarmThread(scopeThreadRef(environmentId, activeThreadId));
-          }
         }
         if (composerControlsCollapsed && isInsideRestingComposerControlScope(activeElement)) {
           return;

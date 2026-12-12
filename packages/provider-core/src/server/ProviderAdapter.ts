@@ -1000,7 +1000,8 @@ export interface ProviderAdapterV2SessionRuntime {
   }) => Effect.Effect<void, ProviderAdapterV2Error>;
   /**
    * Prewarms an existing native conversation ahead of the next user turn (e.g. spawning the
-   * resumed CLI process on composer focus). Must not send a user prompt or mutate thread history.
+   * resumed CLI process on user composer intent). Must not send a user prompt or mutate thread
+   * history. Returns `true` when a process was warmed, or `false` if skipped.
    */
   readonly prewarm?: (input: {
     readonly threadId: ThreadId;
@@ -1008,7 +1009,7 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
-  }) => Effect.Effect<void, ProviderAdapterV2Error>;
+  }) => Effect.Effect<boolean, ProviderAdapterV2Error>;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterV2McpSignIn;
   readonly rollbackThread: (
