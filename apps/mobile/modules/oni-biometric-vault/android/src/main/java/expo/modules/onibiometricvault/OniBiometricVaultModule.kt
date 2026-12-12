@@ -25,7 +25,11 @@ class OniBiometricVaultModule : Module() {
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS = "dev.aislopware.onicode.approver.scope.p256"
     private const val B64URL_FLAGS = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-    private val P256_N = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+    private val P256_N =
+      BigInteger(
+        "FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551",
+        16
+      )
     private val P256_HALF_N = P256_N.shiftRight(1)
 
     private fun toFixed32(v: BigInteger): ByteArray {
@@ -97,14 +101,21 @@ class OniBiometricVaultModule : Module() {
       }
       val bm = BiometricManager.from(ctx)
       val status = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+      val biometryType =
+        if (status == BiometricManager.BIOMETRIC_SUCCESS) "biometric_strong" else "unavailable"
       mapOf(
         "available" to (status == BiometricManager.BIOMETRIC_SUCCESS),
-        "biometryType" to if (status == BiometricManager.BIOMETRIC_SUCCESS) "biometric_strong" else "unavailable",
+        "biometryType" to biometryType,
         "secureEnclave" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
       )
     }
 
-    AsyncFunction("signApprovalDecision") { requestId: String, verifiedSummary: String, messageB64Url: String, promise: Promise ->
+    AsyncFunction("signApprovalDecision") {
+        requestId: String,
+        verifiedSummary: String,
+        messageB64Url: String,
+        promise: Promise
+      ->
       val activity = appContext.currentActivity as? FragmentActivity
       if (activity == null) {
         promise.reject("NO_ACTIVITY", "FragmentActivity unavailable for biometric prompt.", null)

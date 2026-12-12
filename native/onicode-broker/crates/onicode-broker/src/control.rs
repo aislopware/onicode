@@ -109,9 +109,8 @@ pub async fn run_control_server(
 }
 
 async fn handle_client(mut stream: UnixStream, rt: Arc<BrokerRuntime>) -> Result<(), BrokerError> {
-    if !rt.dev_mode {
-        crate::sys::check_peer_uid(&stream, rt.client_uid)?;
-    }
+    // Always enforce peer UID verification, including in dev_mode (prevents multi-user /tmp exposure).
+    crate::sys::check_peer_uid(&stream, rt.client_uid)?;
     loop {
         let mut len_buf = [0u8; 4];
         match stream.read_exact(&mut len_buf).await {
@@ -290,10 +289,58 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
             let routes: Vec<RouteRule> =
                 serde_json::from_value(params.get("routes").cloned().unwrap_or(json!([])))
                     .unwrap_or_default();
-            let parsed_items: Vec<ItemReq> = params
-                .get("items")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
+            let parsed_items: Vec<ItemReq> = match params.get("items") {
+                None => Vec::new(),
+                Some(v) => {
+                    if let Ok(canonical) = serde_json::from_value::<Vec<ItemReq>>(v.clone()) {
+                        canonical
+                    } else if let Some(arr) = v.as_array() {
+                        let mut out = Vec::with_capacity(arr.len());
+                        for entry in arr {
+                            let field_names: Vec<String> = entry
+                                .get("fields")
+                                .and_then(|f| f.as_array())
+                                .map(|fs| {
+                                    fs.iter()
+                                        .filter_map(|s| s.as_str().map(String::from))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let fallback_name = entry
+                                .get("item_id")
+                                .and_then(|s| s.as_str())
+                                .ok_or_else(|| {
+                                    BrokerError::InvalidRequest(
+                                        "malformed items entry: expected canonical ItemReq or { item_id, fields }".into(),
+                                    )
+                                })?
+                                .to_string();
+                            let fields: Vec<FieldRef> = if field_names.is_empty() {
+                                vec![FieldRef {
+                                    kind: 3,
+                                    name: fallback_name,
+                                }]
+                            } else {
+                                field_names
+                                    .into_iter()
+                                    .map(|name| FieldRef { kind: 3, name })
+                                    .collect()
+                            };
+                            out.push(ItemReq {
+                                vault: 0,
+                                org_id: None,
+                                cipher_id: vec![0u8; 16],
+                                fields,
+                            });
+                        }
+                        out
+                    } else {
+                        return Err(BrokerError::InvalidRequest(
+                            "malformed items parameter: expected array".into(),
+                        ));
+                    }
+                }
+            };
             let items: Vec<ItemReq> = if !parsed_items.is_empty() {
                 parsed_items
             } else {
@@ -321,46 +368,49 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
                 (pk.to_vec(), Some(sk), if lifetime_mode == 3 { 2u8 } else { 0u8 })
             };
 
-            let store = rt.store.lock().await;
-            let ledger_head = store.ledger_head()?.to_vec();
-            let desc = Descriptor {
-                tag: if rt.dev_mode {
-                    TAG_DESCRIPTOR_DEV.into()
-                } else {
-                    TAG_DESCRIPTOR.into()
-                },
-                broker_id: store.broker_id.to_vec(),
-                request_id: request_id.clone(),
-                created_at: now,
-                expires_at: now + ttl_secs.max(900),
-                nonce,
-                origin: OriginMeta {
-                    thread_id: thread_id.clone(),
-                    run_id: run_id.clone(),
-                    scheduled_task_id,
-                },
-                agent_note,
-                items,
-                exposure,
-                routes,
-                lifetime: LifetimeSpec {
-                    mode: lifetime_mode,
-                    idle_secs: 1800,
-                    max_secs: 28_800,
-                    windows: vec![],
-                },
-                budget: BudgetSpec {
-                    max_requests: params["maxRequests"].as_u64().unwrap_or(200) as u32,
-                    max_bytes: params["maxBytes"].as_u64().unwrap_or(50 * 1024 * 1024),
-                    max_distinct_paths: params["maxDistinctPaths"].as_u64().unwrap_or(50) as u32,
-                },
-                seal_to,
-                seal_kind,
-                ledger_head,
+            let (desc, signed_cbor, desc_hash) = {
+                let store = rt.store.lock().await;
+                let ledger_head = store.ledger_head()?.to_vec();
+                let desc = Descriptor {
+                    tag: if rt.dev_mode {
+                        TAG_DESCRIPTOR_DEV.into()
+                    } else {
+                        TAG_DESCRIPTOR.into()
+                    },
+                    broker_id: store.broker_id.to_vec(),
+                    request_id: request_id.clone(),
+                    created_at: now,
+                    expires_at: now + ttl_secs.max(900),
+                    nonce,
+                    origin: OriginMeta {
+                        thread_id: thread_id.clone(),
+                        run_id: run_id.clone(),
+                        scheduled_task_id,
+                    },
+                    agent_note,
+                    items,
+                    exposure,
+                    routes,
+                    lifetime: LifetimeSpec {
+                        mode: lifetime_mode,
+                        idle_secs: 1800,
+                        max_secs: 28_800,
+                        windows: vec![],
+                    },
+                    budget: BudgetSpec {
+                        max_requests: params["maxRequests"].as_u64().unwrap_or(200) as u32,
+                        max_bytes: params["maxBytes"].as_u64().unwrap_or(50 * 1024 * 1024),
+                        max_distinct_paths: params["maxDistinctPaths"].as_u64().unwrap_or(50) as u32,
+                    },
+                    seal_to,
+                    seal_kind,
+                    ledger_head,
+                };
+                let signed = sign_descriptor(&store.ed_signing_key, &desc)?;
+                let signed_cbor = encode_canonical(&signed)?;
+                let desc_hash = sha256(&signed.desc_cbor);
+                (desc, signed_cbor, desc_hash)
             };
-            let signed = sign_descriptor(&store.ed_signing_key, &desc)?;
-            let signed_cbor = encode_canonical(&signed)?;
-            let desc_hash = sha256(&signed.desc_cbor);
             let req_id_hex = hex::encode(&request_id);
 
             let mut mgr = rt.leases.lock().await;
@@ -668,7 +718,7 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
         "fetch" => {
             let req: SealedFetchRequest = serde_json::from_value(params)
                 .map_err(|e| BrokerError::InvalidRequest(e.to_string()))?;
-            let resp = execute_sealed_fetch(&rt.leases, &rt.tls_config, req).await?;
+            let resp = execute_sealed_fetch(&rt.leases, &rt.tls_config, req, true).await?;
             Ok(serde_json::to_value(resp).unwrap_or(Value::Null))
         }
 

@@ -198,6 +198,15 @@ pub fn inject_headers_strict(
     let mut out = HeaderMap::new();
     for (k, v) in headers {
         let lower_k = k.to_ascii_lowercase();
+        // Deny HTTP method-override headers outright (prevents bypassing method allowlists & unattended DELETE ban).
+        if matches!(
+            lower_k.as_str(),
+            "x-http-method-override" | "x-http-method" | "x-method-override"
+        ) {
+            return Err(BrokerError::PolicyDenied(format!(
+                "method override header '{k}' is forbidden"
+            )));
+        }
         // Strip hop-by-hop & framing headers so hyper sets exact Content-Length without CL+TE smuggling.
         if matches!(
             lower_k.as_str(),
@@ -263,6 +272,7 @@ pub async fn execute_sealed_fetch(
     leases: &Arc<Mutex<LeaseManager>>,
     tls_config: &Arc<rustls::ClientConfig>,
     req: SealedFetchRequest,
+    allow_dollar_templates: bool,
 ) -> Result<SealedFetchResponse, BrokerError> {
     let mut body_bytes = match req.body_b64 {
         Some(ref b64) => B64_STD
@@ -319,7 +329,9 @@ pub async fn execute_sealed_fetch(
                 return Err(BrokerError::PolicyDenied(reason));
             }
 
-            if current_url.path().ends_with("/git-receive-pack") {
+            let canonical_path = crate::policy::canonicalize_path(current_url.path())
+                .map_err(BrokerError::PolicyDenied)?;
+            if canonical_path.ends_with("/git-receive-pack") {
                 let allowed_refs = if lease.unattended {
                     vec!["refs/heads/agent/".to_string()]
                 } else {
@@ -345,7 +357,9 @@ pub async fn execute_sealed_fetch(
                 };
                 raws.push(val.clone());
                 pairs.push((f.placeholder.clone(), val.clone()));
-                pairs.push((format!("${{{}}}", f.name), val));
+                if allow_dollar_templates {
+                    pairs.push((format!("${{{}}}", f.name), val));
+                }
             }
             mgr.charge_lease_usage(&req.grant_id, current_url.path(), body_bytes.len() as u64, now)?;
             (pairs, raws)
@@ -450,18 +464,11 @@ pub async fn execute_sealed_fetch(
                 "upstream response Content-Length {cl} exceeds {MAX_RESPONSE_BYTES} byte cap"
             )));
         }
-        let raw_body = resp
-            .into_body()
+        let raw_body = http_body_util::Limited::new(resp.into_body(), MAX_RESPONSE_BYTES)
             .collect()
             .await
-            .map_err(|e| BrokerError::Upstream(format!("read response body: {e}")))?
+            .map_err(|e| BrokerError::Upstream(format!("read response body (cap {MAX_RESPONSE_BYTES}B): {e}")))?
             .to_bytes();
-        if raw_body.len() > MAX_RESPONSE_BYTES {
-            return Err(BrokerError::Upstream(format!(
-                "upstream response body {} exceeds {MAX_RESPONSE_BYTES} byte cap",
-                raw_body.len()
-            )));
-        }
         {
             let mut mgr = leases.lock().await;
             mgr.charge_response_bytes(&req.grant_id, raw_body.len() as u64)?;
@@ -537,28 +544,47 @@ pub async fn start_loopback_proxy(
 const MAX_PROXY_HEADER_BYTES: usize = 64 * 1024;
 const MAX_PROXY_BODY_BYTES: usize = 8 * 1024 * 1024;
 
+fn is_forbidden_ipv4(v4: std::net::Ipv4Addr) -> bool {
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.octets()[0] == 0 // RFC 1122 0.0.0.0/8
+        || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64) // CGNAT / tailnet 100.64.0.0/10
+}
+
+fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => is_forbidden_ipv4(v4),
+        std::net::IpAddr::V6(v6) => {
+            if v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+            {
+                return true;
+            }
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_forbidden_ipv4(mapped);
+            }
+            if let Some(compat) = v6.to_ipv4() {
+                return is_forbidden_ipv4(compat);
+            }
+            false
+        }
+    }
+}
+
 fn is_forbidden_passthrough_host(host: &str) -> bool {
     let h = host.trim().trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
-    if h.is_empty() || h == "localhost" || h.ends_with(".localhost") {
+    if h.is_empty() || h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") {
         return true;
     }
     if let Ok(ip) = h.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-                    || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64) // CGNAT/tailnet
-            }
-            std::net::IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (v6.segments()[0] & 0xfe00) == 0xfc00
-                    || (v6.segments()[0] & 0xffc0) == 0xfe80
-            }
-        };
+        return is_forbidden_ip(ip);
     }
     false
 }
@@ -761,12 +787,11 @@ async fn handle_proxy_conn(
             return Ok(());
         }
 
-        stream
-            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-            .await
-            .map_err(|e| BrokerError::Upstream(e.to_string()))?;
-
         if let Some(default_grant_id) = fallback_grant {
+            stream
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .map_err(|e| BrokerError::Upstream(e.to_string()))?;
             // Terminate TLS with freshly minted ECDSA leaf cert, read full HTTP/1.1 request + body.
             let leaf_cfg = ca.mint_leaf_server_config(&norm_host)?;
             let acceptor = TlsAcceptor::from(leaf_cfg);
@@ -800,11 +825,29 @@ async fn handle_proxy_conn(
                 }
             }
 
-            // Select the exact lease via `placeholder_index` so multiple leases on one host never collide!
-            let grant_id = {
+            // Require a 192-bit opaque placeholder (`oni_sec_v1_*`) on the loopback proxy so an
+            // unauthenticated local caller cannot guess `${FIELD_NAME}` or use a fallback lease.
+            let matched_grant_id = {
                 let mgr = leases.lock().await;
-                find_grant_by_placeholder(&mgr, &header_map).unwrap_or(default_grant_id)
+                find_grant_by_placeholder(&mgr, &header_map)
             };
+            let Some(grant_id) = matched_grant_id else {
+                let body = serde_json::json!({
+                    "onicode": "missing_secret_placeholder",
+                    "host": norm_host,
+                    "detail": "loopback CONNECT proxy requires a valid oni_sec_v1_* placeholder in request headers"
+                })
+                .to_string();
+                let wire = format!(
+                    "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = tls_stream.write_all(wire.as_bytes()).await;
+                let _ = tls_stream.flush().await;
+                let _ = tls_stream.shutdown().await;
+                return Ok(());
+            };
+            let _ = default_grant_id;
 
             let full_url = format!("https://{norm_host}:{port}{path}");
             match execute_sealed_fetch(
@@ -821,6 +864,7 @@ async fn handle_proxy_conn(
                         Some(B64_STD.encode(&body))
                     },
                 },
+                false,
             )
             .await
             {
@@ -833,6 +877,8 @@ async fn handle_proxy_conn(
                     wire.push_str("\r\n");
                     let _ = tls_stream.write_all(wire.as_bytes()).await;
                     let _ = tls_stream.write_all(&body_raw).await;
+                    let _ = tls_stream.flush().await;
+                    let _ = tls_stream.shutdown().await;
                 }
                 Err(err) => {
                     let body = serde_json::json!({
@@ -846,13 +892,36 @@ async fn handle_proxy_conn(
                         body.len()
                     );
                     let _ = tls_stream.write_all(wire.as_bytes()).await;
+                    let _ = tls_stream.flush().await;
+                    let _ = tls_stream.shutdown().await;
                 }
             }
         } else {
-            // Public port-443 non-granted host -> pure raw TCP pass-through (zero TLS interception).
-            let mut upstream = TcpStream::connect((norm_host.as_str(), port))
+            // Public port-443 non-granted host -> resolve DNS, validate EVERY resolved IP is public,
+            // and connect directly to the pinned validated SocketAddr (defeats DNS-to-private & rebinding).
+            let lookup_host = norm_host.trim_matches(|c| c == '[' || c == ']');
+            let resolved: Vec<std::net::SocketAddr> = match tokio::net::lookup_host((lookup_host, port)).await {
+                Ok(addrs) => addrs.collect(),
+                Err(_) => {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return Ok(());
+                }
+            };
+            if resolved.is_empty() || resolved.iter().any(|a| is_forbidden_ip(a.ip())) {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                    .await;
+                return Ok(());
+            }
+            let mut upstream = TcpStream::connect(resolved[0])
                 .await
                 .map_err(|e| BrokerError::Upstream(format!("passthrough connect: {e}")))?;
+            stream
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .map_err(|e| BrokerError::Upstream(e.to_string()))?;
             let _ = tokio::io::copy_bidirectional(&mut stream, &mut upstream).await;
         }
         return Ok(());
@@ -906,6 +975,7 @@ async fn handle_proxy_conn(
                     Some(B64_STD.encode(&body))
                 },
             },
+            true,
         )
         .await
         {
@@ -985,6 +1055,11 @@ mod tests {
         // Placeholder in URL query -> BLOCKED!
         let q = format!("/api/v4/projects?token={ph}");
         assert!(inject_headers_strict(&h, &q, b"", &secrets).is_err());
+
+        // HTTP method-override headers -> BLOCKED!
+        let mut h_ovr = HashMap::new();
+        h_ovr.insert("X-HTTP-Method-Override".into(), "DELETE".into());
+        assert!(inject_headers_strict(&h_ovr, "/api/v4/projects/1", b"", &secrets).is_err());
     }
 
     #[test]
@@ -992,5 +1067,33 @@ mod tests {
         let ca = EphemeralCa::generate().unwrap();
         assert!(ca.ca_cert_pem.contains("BEGIN CERTIFICATE"));
         assert!(ca.mint_leaf_server_config("api.cloudflare.com").is_ok());
+    }
+
+    #[test]
+    fn passthrough_ssrf_guard_blocks_ipv4_mapped_ipv6_and_private_ranges() {
+        for forbidden in [
+            "localhost",
+            "foo.localhost",
+            "printer.local",
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "100.64.0.1",
+            "::1",
+            "[::1]",
+            "::ffff:127.0.0.1",
+            "[::ffff:127.0.0.1]",
+            "::ffff:169.254.169.254",
+            "::ffff:10.0.0.5",
+            "fc00::1",
+            "fe80::1",
+        ] {
+            assert!(
+                is_forbidden_passthrough_host(forbidden),
+                "expected forbidden passthrough host: {forbidden}"
+            );
+        }
+        assert!(!is_forbidden_passthrough_host("1.1.1.1"));
+        assert!(!is_forbidden_passthrough_host("registry.npmjs.org"));
     }
 }

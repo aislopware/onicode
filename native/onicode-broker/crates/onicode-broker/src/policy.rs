@@ -213,15 +213,73 @@ fn glob_rec(pat: &[u8], txt: &[u8]) -> bool {
     }
 }
 
+fn percent_decode_form(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+        } else if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Some(val) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .ok()
+                .and_then(|s| u8::from_str_radix(s, 16).ok())
+        {
+            out.push(val);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn strip_format_extension(path: &str) -> String {
+    let Some(slash) = path.rfind('/') else {
+        return path.to_string();
+    };
+    let last = &path[slash + 1..];
+    if let Some(dot) = last.rfind('.')
+        && dot > 0
+    {
+        return format!("{}{}", &path[..=slash], &last[..dot]);
+    }
+    path.to_string()
+}
+
+fn has_method_override_param(haystack: &str) -> bool {
+    let check = |s: &str| {
+        s.split('&').any(|pair| {
+            let key = pair.split('=').next().unwrap_or("").trim();
+            key.eq_ignore_ascii_case("_method")
+        })
+    };
+    if check(haystack) {
+        return true;
+    }
+    let decoded = percent_decode_form(haystack);
+    check(&decoded)
+}
+
 fn has_credential_minting_aws_action(haystack: &str) -> bool {
-    let hl = haystack.to_ascii_lowercase();
-    hl.contains("createaccesskey")
-        || hl.contains("updateaccesskey")
-        || hl.contains("assumerole")
-        || hl.contains("getsessiontoken")
-        || hl.contains("getfederationtoken")
-        || hl.contains("createloginprofile")
-        || hl.contains("createservice")
+    let check = |s: &str| {
+        let hl = s.to_ascii_lowercase();
+        hl.contains("createaccesskey")
+            || hl.contains("updateaccesskey")
+            || hl.contains("assumerole")
+            || hl.contains("getsessiontoken")
+            || hl.contains("getfederationtoken")
+            || hl.contains("createloginprofile")
+            || hl.contains("createservice")
+    };
+    if check(haystack) {
+        return true;
+    }
+    let decoded = percent_decode_form(haystack);
+    check(&decoded)
 }
 
 /// Evaluate whether `(host, port, method, path)` is permitted under `routes`.
@@ -260,7 +318,21 @@ pub fn evaluate_http_request_with_body(
         ));
     }
 
-    // Hard block credential-minting endpoints regardless of route allowlist.
+    // Block `_method=` query/form-body method overrides (e.g., Rails/GitLab method spoofing).
+    if let Some(q) = query
+        && has_method_override_param(q)
+    {
+        return PolicyVerdict::Deny("query parameter '_method' override is forbidden".into());
+    }
+    if let Some(b) = body
+        && let Ok(bs) = std::str::from_utf8(b)
+        && has_method_override_param(bs)
+    {
+        return PolicyVerdict::Deny("form body parameter '_method' override is forbidden".into());
+    }
+
+    // Hard block credential-minting endpoints regardless of route allowlist (also strip `.json`/`.xml` suffixes).
+    let stripped_path = strip_format_extension(&clean_path);
     for &(deny_m, deny_p) in CREDENTIAL_MINTING_DENY_PATTERNS {
         if deny_p == "/" {
             if let Some(q) = query
@@ -280,7 +352,9 @@ pub fn evaluate_http_request_with_body(
             }
             continue;
         }
-        if deny_m == method_up && path_glob_matches(deny_p, &clean_path) {
+        if deny_m == method_up
+            && (path_glob_matches(deny_p, &clean_path) || path_glob_matches(deny_p, &stripped_path))
+        {
             return PolicyVerdict::Deny(format!(
                 "credential-minting endpoint denied: {method_up} {clean_path}"
             ));
@@ -458,6 +532,7 @@ mod tests {
         }];
         for (m, p) in [
             ("POST", "/api/v4/user/personal%5faccess%5ftokens"),
+            ("POST", "/api/v4/user/personal_access_tokens.json"),
             ("POST", "/api/v4//user/personal_access_tokens/"),
             ("POST", "/api/v4/personal_access_tokens/self/rotate"),
             ("PUT", "/client/v4/user/tokens/abc/value"),
@@ -465,6 +540,29 @@ mod tests {
             let d = evaluate_http_request(&routes, "gitlab.example.com", 443, m, p, None, false);
             assert!(matches!(d, PolicyVerdict::Deny(_)), "expected deny for {m} {p}");
         }
+        // `_method=DELETE` override must be blocked in query or form body.
+        let method_override_q = evaluate_http_request_with_body(
+            &routes,
+            "gitlab.example.com",
+            443,
+            "POST",
+            "/api/v4/projects/1",
+            Some("_method=DELETE"),
+            None,
+            true,
+        );
+        assert!(matches!(method_override_q, PolicyVerdict::Deny(_)));
+        let method_override_b = evaluate_http_request_with_body(
+            &routes,
+            "gitlab.example.com",
+            443,
+            "POST",
+            "/api/v4/projects/1",
+            None,
+            Some(b"_method=DELETE"),
+            true,
+        );
+        assert!(matches!(method_override_b, PolicyVerdict::Deny(_)));
         let aws_deny = evaluate_http_request_with_body(
             &routes,
             "gitlab.example.com",
@@ -476,5 +574,34 @@ mod tests {
             false,
         );
         assert!(matches!(aws_deny, PolicyVerdict::Deny(_)));
+
+        // Percent-encoded AWS IAM/STS Action values in query or form body must also be blocked.
+        let aws_encoded_body = evaluate_http_request_with_body(
+            &routes,
+            "gitlab.example.com",
+            443,
+            "POST",
+            "/",
+            None,
+            Some(b"Action=Create%41ccessKey&Version=2010-05-08"),
+            false,
+        );
+        assert!(matches!(aws_encoded_body, PolicyVerdict::Deny(_)));
+
+        let aws_encoded_query = evaluate_http_request_with_body(
+            &routes,
+            "gitlab.example.com",
+            443,
+            "GET",
+            "/",
+            Some("Action=Assume%52ole&Version=2011-06-15"),
+            None,
+            false,
+        );
+        assert!(matches!(aws_encoded_query, PolicyVerdict::Deny(_)));
+
+        // Canonicalization normalizes trailing slash and percent-encoded unreserved chars on git-receive-pack.
+        let canonical_git = canonicalize_path("/org/repo.git/git-receive-%70ack/").unwrap();
+        assert!(canonical_git.ends_with("/git-receive-pack"));
     }
 }

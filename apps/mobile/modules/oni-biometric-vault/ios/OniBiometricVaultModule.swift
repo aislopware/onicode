@@ -142,6 +142,54 @@ public final class OniBiometricVaultModule: Module {
     SecItemDelete(query as CFDictionary)
   }
 
+  private func signWithPersistedKey(
+    messageData: Data,
+    context: LAContext
+  ) throws -> (rawLowS: Data, publicKeySec1: Data) {
+    if SecureEnclave.isAvailable {
+      let key = try loadOrCreateSecureEnclaveKey(context: context)
+      let sig = try key.signature(for: messageData)
+      return (try P256Wire.normalizeLowS(sig.rawRepresentation), key.publicKey.x963Representation)
+    }
+    let key: P256.Signing.PrivateKey
+    if let raw = loadKeychainBlob() {
+      key = try P256.Signing.PrivateKey(rawRepresentation: raw)
+    } else {
+      key = P256.Signing.PrivateKey()
+      try saveKeychainBlob(key.rawRepresentation)
+    }
+    let sig = try key.signature(for: messageData)
+    return (try P256Wire.normalizeLowS(sig.rawRepresentation), key.publicKey.x963Representation)
+  }
+
+  private func loadOrCreateSecureEnclaveKey(
+    context: LAContext
+  ) throws -> SecureEnclave.P256.Signing.PrivateKey {
+    if let blob = loadKeychainBlob() {
+      do {
+        return try SecureEnclave.P256.Signing.PrivateKey(
+          dataRepresentation: blob,
+          authenticationContext: context
+        )
+      } catch {
+        deleteKeychainBlob()
+        throw OniBiometricVaultError.keyInvalidated
+      }
+    }
+    var acError: Unmanaged<CFError>?
+    guard let ac = SecAccessControlCreateWithFlags(
+      kCFAllocatorDefault,
+      kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+      [.biometryCurrentSet, .privateKeyUsage],
+      &acError
+    ) else {
+      throw OniBiometricVaultError.signingFailed("SecAccessControl creation failed")
+    }
+    let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: ac, authenticationContext: context)
+    try saveKeychainBlob(key.dataRepresentation)
+    return key
+  }
+
   public func definition() -> ModuleDefinition {
     Name("OniBiometricVault")
 
@@ -213,50 +261,10 @@ public final class OniBiometricVaultModule: Module {
         throw OniBiometricVaultError.userCancelled
       }
 
-      let rawLowS: Data
-      let publicKeySec1: Data
-
-      if SecureEnclave.isAvailable {
-        let key: SecureEnclave.P256.Signing.PrivateKey
-        if let blob = self.loadKeychainBlob() {
-          do {
-            key = try SecureEnclave.P256.Signing.PrivateKey(
-              dataRepresentation: blob,
-              authenticationContext: context
-            )
-          } catch {
-            self.deleteKeychainBlob()
-            throw OniBiometricVaultError.keyInvalidated
-          }
-        } else {
-          var acError: Unmanaged<CFError>?
-          guard let ac = SecAccessControlCreateWithFlags(
-            kCFAllocatorDefault,
-            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            [.biometryCurrentSet, .privateKeyUsage],
-            &acError
-          ) else {
-            throw OniBiometricVaultError.signingFailed("SecAccessControl creation failed")
-          }
-          key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: ac, authenticationContext: context)
-          try self.saveKeychainBlob(key.dataRepresentation)
-        }
-        let sig = try key.signature(for: messageData)
-        rawLowS = try P256Wire.normalizeLowS(sig.rawRepresentation)
-        publicKeySec1 = key.publicKey.x963Representation
-      } else {
-        // iOS Simulator fallback (no hardware Secure Enclave): still persists key in Simulator Keychain.
-        let key: P256.Signing.PrivateKey
-        if let raw = self.loadKeychainBlob() {
-          key = try P256.Signing.PrivateKey(rawRepresentation: raw)
-        } else {
-          key = P256.Signing.PrivateKey()
-          try self.saveKeychainBlob(key.rawRepresentation)
-        }
-        let sig = try key.signature(for: messageData)
-        rawLowS = try P256Wire.normalizeLowS(sig.rawRepresentation)
-        publicKeySec1 = key.publicKey.x963Representation
-      }
+      let (rawLowS, publicKeySec1) = try self.signWithPersistedKey(
+        messageData: messageData,
+        context: context
+      )
 
       let keyId = Data(SHA256.hash(data: publicKeySec1).prefix(16))
 

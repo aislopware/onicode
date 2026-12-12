@@ -20,7 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
 const DEFAULT_RPC_TIMEOUT_MS = 10_000;
 const SEALED_FETCH_TIMEOUT_MS = 60_000;
 
@@ -351,8 +351,12 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
       reason: input.reason,
       items: [
         {
-          item_id: input.itemLabel,
-          fields: [...(input.fields ?? [])],
+          vault: 0,
+          org_id: null,
+          cipher_id: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          fields: (input.fields && input.fields.length > 0 ? input.fields : [input.itemLabel]).map(
+            (name) => ({ kind: 3, name }),
+          ),
         },
       ],
       ...(input.exposure === undefined ? {} : { exposure: input.exposure }),

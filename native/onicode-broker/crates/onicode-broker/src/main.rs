@@ -186,7 +186,10 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(0o755));
+                // Keep dev run_dir owner-only (0700); production separate-UID mode needs 0755 so
+                // `client_uid` can traverse to `control.sock` & `ca-bundle.pem`.
+                let mode = if dev { 0o700 } else { 0o755 };
+                let _ = std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(mode));
             }
             let ca_bundle_path = run_dir.join("ca-bundle.pem");
             let ca_tmp_path = run_dir.join(format!(".ca-bundle.pem.tmp.{}", std::process::id()));
@@ -269,15 +272,143 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
             }
             #[cfg(target_os = "macos")]
             {
-                std::fs::write("/Library/LaunchDaemons/dev.aislopware.onicode.broker.plist", unit)
+                use std::os::unix::fs::PermissionsExt;
+                use std::process::Command;
+                let user = "_onicode-broker";
+                let user_exists = Command::new("/usr/bin/id")
+                    .arg(user)
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if !user_exists {
+                    // Allocate a free system UID in 300..499 via dscl.
+                    let uid_str = (350u32..499)
+                        .find(|u| {
+                            !Command::new("/usr/bin/dscl")
+                                .args([".", "-search", "/Users", "UniqueID", &u.to_string()])
+                                .output()
+                                .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+                                .unwrap_or(true)
+                        })
+                        .ok_or_else(|| BrokerError::Sys("no free system UID in 350..499".into()))?
+                        .to_string();
+                    for args in [
+                        vec![".", "-create", "/Users/_onicode-broker"],
+                        vec![".", "-create", "/Users/_onicode-broker", "UniqueID", &uid_str],
+                        vec![".", "-create", "/Users/_onicode-broker", "PrimaryGroupID", "20"],
+                        vec![".", "-create", "/Users/_onicode-broker", "UserShell", "/usr/bin/false"],
+                        vec![".", "-create", "/Users/_onicode-broker", "NFSHomeDirectory", "/var/empty"],
+                        vec![".", "-create", "/Users/_onicode-broker", "RealName", "Onicode Zero-Exposure Secret Broker"],
+                    ] {
+                        let status = Command::new("/usr/bin/dscl")
+                            .args(&args)
+                            .status()
+                            .map_err(|e| BrokerError::Sys(format!("dscl failed: {e}")))?;
+                        if !status.success() {
+                            return Err(BrokerError::Sys(format!("dscl {:?} exited with {status}", args)));
+                        }
+                    }
+                }
+                for (dir, mode) in [
+                    ("/var/db/onicode-broker", 0o700u32),
+                    ("/var/run/onicode-broker", 0o755u32),
+                ] {
+                    std::fs::create_dir_all(dir).map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))
+                        .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    let chown = Command::new("/usr/sbin/chown")
+                        .args([format!("{user}:wheel"), dir.to_string()])
+                        .status()
+                        .map_err(|e| BrokerError::Sys(format!("chown {dir}: {e}")))?;
+                    if !chown.success() {
+                        return Err(BrokerError::Sys(format!("chown {dir} failed")));
+                    }
+                }
+                if let Ok(exe) = std::env::current_exe()
+                    && exe != PathBuf::from(&bin)
+                {
+                    if let Some(parent) = PathBuf::from(&bin).parent() {
+                        std::fs::create_dir_all(parent)
+                            .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    }
+                    std::fs::copy(&exe, &bin).map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                        .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                }
+                let plist_path = "/Library/LaunchDaemons/dev.aislopware.onicode.broker.plist";
+                std::fs::write(plist_path, unit).map_err(|e| BrokerError::Sys(e.to_string()))?;
+                std::fs::set_permissions(plist_path, std::fs::Permissions::from_mode(0o644))
                     .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                let _ = Command::new("/bin/launchctl")
+                    .args(["bootout", "system/dev.aislopware.onicode.broker"])
+                    .status();
+                let boot = Command::new("/bin/launchctl")
+                    .args(["bootstrap", "system", plist_path])
+                    .status()
+                    .map_err(|e| BrokerError::Sys(format!("launchctl bootstrap: {e}")))?;
+                if !boot.success() {
+                    return Err(BrokerError::Sys(format!(
+                        "launchctl bootstrap {plist_path} failed; check `sudo launchctl print system/dev.aislopware.onicode.broker`"
+                    )));
+                }
             }
             #[cfg(not(target_os = "macos"))]
             {
+                use std::os::unix::fs::PermissionsExt;
+                use std::process::Command;
+                let user = "onicode-broker";
+                let user_exists = Command::new("id")
+                    .arg(user)
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if !user_exists {
+                    let st = Command::new("useradd")
+                        .args(["--system", "--no-create-home", "--shell", "/usr/sbin/nologin", user])
+                        .status()
+                        .map_err(|e| BrokerError::Sys(format!("useradd: {e}")))?;
+                    if !st.success() {
+                        return Err(BrokerError::Sys("useradd onicode-broker failed".into()));
+                    }
+                }
+                for (dir, mode) in [
+                    ("/var/lib/onicode-broker", 0o700u32),
+                    ("/run/onicode-broker", 0o755u32),
+                ] {
+                    std::fs::create_dir_all(dir).map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))
+                        .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    let chown = Command::new("chown")
+                        .args([format!("{user}:{user}"), dir.to_string()])
+                        .status()
+                        .map_err(|e| BrokerError::Sys(format!("chown {dir}: {e}")))?;
+                    if !chown.success() {
+                        return Err(BrokerError::Sys(format!("chown {dir} failed")));
+                    }
+                }
+                if let Ok(exe) = std::env::current_exe()
+                    && exe != PathBuf::from(&bin)
+                {
+                    if let Some(parent) = PathBuf::from(&bin).parent() {
+                        std::fs::create_dir_all(parent)
+                            .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    }
+                    std::fs::copy(&exe, &bin).map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                        .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                }
                 std::fs::write("/etc/systemd/system/onicode-broker.service", unit)
                     .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                let _ = Command::new("systemctl").args(["daemon-reload"]).status();
+                let en = Command::new("systemctl")
+                    .args(["enable", "--now", "onicode-broker.service"])
+                    .status()
+                    .map_err(|e| BrokerError::Sys(format!("systemctl enable: {e}")))?;
+                if !en.success() {
+                    return Err(BrokerError::Sys("systemctl enable --now onicode-broker.service failed".into()));
+                }
             }
-            println!("Installed broker service unit for binary {bin} (client_uid={client_uid}).");
+            println!("Installed and started broker service unit for binary {bin} (client_uid={client_uid}).");
             Ok(())
         }
 
