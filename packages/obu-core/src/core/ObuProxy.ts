@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - isIPv6 validates bracketed proxy hosts.
 import * as NodeNet from "node:net";
 
 import * as Result from "effect/Result";

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Measures thread switching, right-panel cost and client memory/CPU in the real desktop app: a
 // production build on a seeded Onicode home, its window driven over CDP like a person.
-// @effect-diagnostics nodeBuiltinImport:off - NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
+// oxlint-disable effecttsgo/node-builtin-import -- NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
 

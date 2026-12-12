@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- synchronous SHA-256 frame deduplication uses node:crypto
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous SHA-256 frame deduplication uses node:crypto
 import * as NodeCrypto from "node:crypto";
 
 import * as Clock from "effect/Clock";

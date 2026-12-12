@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - The port wraps the Node/Bun IPC channel (an EventEmitter).
 import type * as NodeEvents from "node:events";
 
 import * as Effect from "effect/Effect";

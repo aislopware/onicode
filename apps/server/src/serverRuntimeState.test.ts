@@ -1,5 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Injects a real file replacement during the native SQLite transaction.
-
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

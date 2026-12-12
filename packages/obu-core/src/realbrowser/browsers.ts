@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Real browser discovery inspects OS install paths and file execute permissions.
+// oxlint-disable effecttsgo/node-builtin-import -- Real browser discovery inspects OS install paths and file execute permissions.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

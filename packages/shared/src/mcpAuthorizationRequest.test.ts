@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a free loopback port for the round trip.
-// @effect-diagnostics globalFetch:off - the browser's side of the redirect, as plain HTTP.
+// oxlint-disable effecttsgo/global-fetch -- the browser's side of the redirect, as plain HTTP.
 import * as NodeNet from "node:net";
 import { describe, expect, it } from "vite-plus/test";
 

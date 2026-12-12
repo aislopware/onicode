@@ -1,5 +1,5 @@
 // The eval reads the driver's captured MCP surface from a file beside it.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";

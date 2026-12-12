@@ -10,7 +10,7 @@ import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQ
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
 
@@ -504,10 +504,10 @@ const layerHttpServer = Layer.unwrap(
               : [];
 
           if (middleware !== undefined) {
-            // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- HttpRouter.toHttpEffect widens the HTTP app error channel to unknown
             yield* baseServer.serve(httpApp, middleware);
           } else {
-            // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- HttpRouter.toHttpEffect widens the HTTP app error channel to unknown
             yield* baseServer.serve(httpApp);
           }
 
@@ -521,10 +521,10 @@ const layerHttpServer = Layer.unwrap(
           );
           if (addedUpgradeListeners.length === 0) return;
 
-          // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- HttpRouter.toHttpEffect widens the HTTP app error channel to unknown
           const profileSyncUpgradeHandler = yield* NodeHttpServer.makeUpgradeHandler(
             Effect.succeed(profileSyncWsServer),
-            // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- HttpRouter.toHttpEffect widens the HTTP app error channel to unknown
             httpApp,
             { scope: profileUpgradeScope, middleware },
           );
@@ -1707,7 +1707,7 @@ const layerMakeServer = Layer.unwrap(
           yield* awaitActivation;
           // Taken after the build, so every global middleware is in it. Route failures are
           // untyped there; as defects the server still answers them with a 500.
-          // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context
           const app = (yield* Deferred.await(mainRouter)).asHttpEffect().pipe(Effect.orDie);
           // Traced like the main listener, so no span holds a webhook token.
           yield* PublicAccess.run(app).pipe(

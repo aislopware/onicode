@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This native boundary asks TCC through osascript, which has no Node binding.
+// oxlint-disable effecttsgo/node-builtin-import -- This native boundary asks TCC through osascript, which has no Node binding.
 import * as NodeChildProcess from "node:child_process";
 
 // TCC answers for the responsible app: Onicode when packaged, whatever launched a dev build.

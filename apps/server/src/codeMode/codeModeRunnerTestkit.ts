@@ -140,13 +140,13 @@ export const layerScripted = (options: ScriptedRunnerOptions) =>
 
       return CodeModeRunner.of({
         exec,
-        extendDeadline: Effect.fn("CodeModeRunner.extendDeadline")(function* (
-          execId: ExecId,
-          endAt: number,
-        ) {
-          const cell = deadlines.get(execId);
-          if (cell !== undefined) cell.endAt = endAt;
-        }),
+        extendDeadline: Effect.fn("CodeModeRunner.extendDeadline")(
+          (execId: ExecId, endAt: number) =>
+            Effect.sync(() => {
+              const cell = deadlines.get(execId);
+              if (cell !== undefined) cell.endAt = endAt;
+            }),
+        ),
         warm: Effect.sync(() => options.onWarm?.()),
       });
     }),

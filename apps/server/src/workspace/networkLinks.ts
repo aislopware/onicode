@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- inspects realpaths and mount tables with synchronous Node fs/os calls
 import * as NodeFSP from "node:fs/promises";
 
 import { isNetworkPath } from "@onicode/shared/path";

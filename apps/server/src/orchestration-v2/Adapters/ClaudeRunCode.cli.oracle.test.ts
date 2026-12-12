@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - drives the real Claude CLI against a local fake Messages API.
+// oxlint-disable effecttsgo/node-builtin-import -- drives the real Claude CLI against a local fake Messages API.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

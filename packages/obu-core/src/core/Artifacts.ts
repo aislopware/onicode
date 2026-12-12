@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Artifact paths are joined and compared with the platform rules.
+// oxlint-disable effecttsgo/node-builtin-import -- Artifact paths are joined and compared with the platform rules.
 import * as NodePath from "node:path";
 
 import * as Context from "effect/Context";

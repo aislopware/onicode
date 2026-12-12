@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - resolves and hashes the OBU worker script and decodes stdio output.
+// oxlint-disable effecttsgo/node-builtin-import -- resolves and hashes the OBU worker script and decodes stdio output.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";

@@ -1,4 +1,4 @@
-// @effect-diagnostics effectFnOpportunity:off
+// oxlint-disable effecttsgo/effect-fn-opportunity -- oracle history driver builds plain step thunks rather than traced spans
 // Driver for TabRegistry.oracle.test.ts: runs tab lifecycle histories against the real TabRegistry
 // across panel, isolated, and personal lanes using an in-memory SecureFs and FakeCdp transports.
 import * as Context from "effect/Context";

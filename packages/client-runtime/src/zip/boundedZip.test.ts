@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - Queues an abort as a separate task, as a UI event would be.
+// oxlint-disable effecttsgo/global-timers -- Queues an abort as a separate task, as a UI event would be.
 import * as DateTime from "effect/DateTime";
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it, vi } from "vite-plus/test";

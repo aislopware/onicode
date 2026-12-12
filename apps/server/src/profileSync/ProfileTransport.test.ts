@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests send a raw HTTP upgrade probe to verify /profile-sync rejects RPC tokens.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests send a raw HTTP upgrade probe to verify /profile-sync rejects RPC tokens.
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";

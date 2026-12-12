@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off globalDate:off - Serves the world over plain node:http and spawns tar.
+// oxlint-disable effecttsgo/node-builtin-import -- Serves the world over plain node:http and spawns tar.
 /**
  * run_code as Onicode runs it: Onicode's own runner starts a real Bun process per script (the
  * production preload, entry and IPC) in a checkout built from the case's world, and the reply is
@@ -243,12 +243,10 @@ const evalMedia = CodeModeMedia.CodeModeMedia.of({
   refOf: unused,
   bytes: unused,
   attach: unused,
-  finish: Effect.fn("evalMedia.finish")(function* () {
-    return [];
-  }),
+  finish: Effect.fn("evalMedia.finish")(() => Effect.succeed([])),
   attachedBytes: unused,
   attachedPath: () => "",
-  cleanupThread: Effect.fn("evalMedia.cleanupThread")(function* () {}),
+  cleanupThread: Effect.fn("evalMedia.cleanupThread")(() => Effect.void),
 });
 /** No case result is long enough to spill; one that is reads as unsaved. */
 const unsavedSpills = CodeModeSpills.CodeModeSpills.of({

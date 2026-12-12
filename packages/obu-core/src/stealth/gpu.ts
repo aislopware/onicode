@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Host GPU detection invokes platform inspection binaries via node:child_process.
+// oxlint-disable effecttsgo/node-builtin-import -- Host GPU detection invokes platform inspection binaries via node:child_process.
 import * as NodeChildProcess from "node:child_process";
 
 import * as HostProcess from "@onicode/shared/HostProcess";

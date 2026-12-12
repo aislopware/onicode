@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ProfileBackup generates random IDs for newly imported profiles.
+// oxlint-disable effecttsgo/node-builtin-import -- ProfileBackup generates random IDs for newly imported profiles.
 import * as NodeCrypto from "node:crypto";
 
 import type {

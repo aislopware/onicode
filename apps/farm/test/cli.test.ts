@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Unit tests read farm.rb.in fixture from disk via node:fs.
+// oxlint-disable effecttsgo/node-builtin-import -- Unit tests read farm.rb.in fixture from disk via node:fs.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

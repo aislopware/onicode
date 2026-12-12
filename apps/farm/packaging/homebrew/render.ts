@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- Standalone Homebrew formula renderer runs outside the Effect runtime.
-// @effect-diagnostics globalConsole:off -- Standalone CLI renderer prints status to stdout/stderr.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone Homebrew formula renderer runs outside the Effect runtime.
+// oxlint-disable effecttsgo/global-console -- Standalone CLI renderer prints status to stdout/stderr.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

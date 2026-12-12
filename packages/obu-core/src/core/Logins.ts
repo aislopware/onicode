@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Cookie hosts are classified with the platform's IP parser.
 import * as NodeNet from "node:net";
 
 import * as Clock from "effect/Clock";

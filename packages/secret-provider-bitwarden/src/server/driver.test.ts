@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous mock spawner reads the temp password file inline before cleanup.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous mock spawner reads the temp password file inline before cleanup.
 import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

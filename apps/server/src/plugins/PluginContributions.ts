@@ -16,7 +16,7 @@ export class PluginSkillTarget extends Context.Service<
     ) => Effect.Effect<void, { readonly message: string; readonly reason?: string }>;
     readonly unregisterPluginSkills: (pluginId: string) => Effect.Effect<void>;
   }
-  // @effect-diagnostics-next-line deterministicKeys:off - the skill store's own key.
+  // oxlint-disable-next-line effecttsgo/deterministic-keys -- the skill store's own key.
 >()("onicode/skills/SkillStore") {}
 
 /**
@@ -30,7 +30,7 @@ export class PluginMcpOAuthTarget extends Context.Service<
       server: ResolvedMcpServer,
     ) => Effect.Effect<void, { readonly detail: string }>;
   }
-  // @effect-diagnostics-next-line deterministicKeys:off - McpClientOAuth's own key.
+  // oxlint-disable-next-line effecttsgo/deterministic-keys -- McpClientOAuth's own key.
 >()("onicode/mcp/McpClientOAuth") {}
 
 /**
@@ -45,5 +45,5 @@ export class InstructionRuleSource extends Context.Service<
       readonly projectId: ProjectId | null;
     }) => Effect.Effect<ReadonlyArray<{ readonly origin: string; readonly text: string }>>;
   }
-  // @effect-diagnostics-next-line deterministicKeys:off - the instructions service's own key.
+  // oxlint-disable-next-line effecttsgo/deterministic-keys -- the instructions service's own key.
 >()("onicode/instructions/InstructionsService/InstructionRuleSource") {}

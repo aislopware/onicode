@@ -58,29 +58,28 @@ const websocketTicket = (ticket: string) =>
     expiresAt: "2026-06-06T01:00:00.000Z",
   });
 
-const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (input: {
-  readonly responses: ReadonlyArray<RecordedResponse>;
-}) {
-  const fetch = recordedFetch(input.responses);
-  const layer = RemoteEnvironmentAuthorization.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        RpcHttp.layerRemoteHttpClient(fetch.fetchFn),
-        Layer.succeed(
-          ClientCapabilities.ClientPresentation,
-          ClientCapabilities.ClientPresentation.of({
-            metadata: {
-              label: "Onicode Test",
-              deviceType: "mobile",
-              os: "test",
-            },
-          }),
+const makeHarness = (input: { readonly responses: ReadonlyArray<RecordedResponse> }) =>
+  Effect.sync(() => {
+    const fetch = recordedFetch(input.responses);
+    const layer = RemoteEnvironmentAuthorization.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          RpcHttp.layerRemoteHttpClient(fetch.fetchFn),
+          Layer.succeed(
+            ClientCapabilities.ClientPresentation,
+            ClientCapabilities.ClientPresentation.of({
+              metadata: {
+                label: "Onicode Test",
+                deviceType: "mobile",
+                os: "test",
+              },
+            }),
+          ),
         ),
       ),
-    ),
-  );
-  return { layer, fetch };
-});
+    );
+    return { layer, fetch };
+  }).pipe(Effect.withSpan("TestRemoteAuthorization.makeHarness"));
 
 const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBearer")(function* (
   harness: Effect.Success<ReturnType<typeof makeHarness>>,

@@ -9,7 +9,7 @@ import {
   type ManagedPolicySummary,
   type ServerSettings,
 } from "@onicode/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A server with production's WebSocket options.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A server with production's WebSocket options.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";

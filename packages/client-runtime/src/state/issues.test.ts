@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - The retention test forces garbage collection in Node.
 import {
   EnvironmentId,
   IssueTrackerKind,

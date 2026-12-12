@@ -10,11 +10,11 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- detached daemon spawn requires node:child_process
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- detached daemon spawn requires node:child_process
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- sha256 and cryptographically secure token generation require node:crypto
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- sha256 and cryptographically secure token generation require node:crypto
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- detached daemon log file descriptor requires node:fs
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- detached daemon log file descriptor requires node:fs
 import * as NodeFS from "node:fs";
 
 import * as ConfigStore from "./ConfigStore.ts";

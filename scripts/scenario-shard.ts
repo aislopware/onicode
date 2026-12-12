@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a CI helper that prints file names or shard plans for the shell.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a CI helper that prints file names or shard plans for the shell.
 // Usage:
 //   node scripts/scenario-shard.ts 2/3 [--suite pr|full] [--changed-files <path>] [--priority-files <path>]
 //   node scripts/scenario-shard.ts --plan [--suite pr|full] [--changed-files <path>]

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The identity test forces garbage collection in Node.
+// oxlint-disable effecttsgo/node-builtin-import -- The identity test forces garbage collection in Node.
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeV8 from "node:v8";
 import * as NodeVM from "node:vm";

@@ -95,7 +95,9 @@ it("sizes the text and narrates from the app's controls, through a dark switch",
   Object.defineProperty(audio, "currentTime", {
     configurable: true,
     get: () => position,
-    set: (value: number) => (position = value),
+    set: (value: number) => {
+      position = value;
+    },
   });
   using play = vi.spyOn(audio, "play").mockResolvedValue(undefined);
   using pause = vi.spyOn(audio, "pause");

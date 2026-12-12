@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Profile sync requires Node Ed25519, X25519, HKDF, AES-256-GCM, and scrypt.
+// oxlint-disable effecttsgo/node-builtin-import -- Profile sync requires Node Ed25519, X25519, HKDF, AES-256-GCM, and scrypt.
 import * as NodeCrypto from "node:crypto";
 
 import { PROFILE_SYNC_ENVELOPE_VERSION, PROFILE_SYNC_SIGNATURE_DOMAINS } from "@onicode/contracts";

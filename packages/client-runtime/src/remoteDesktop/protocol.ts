@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Runs in the mobile WebView script and the desktop renderer, outside any Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Runs in the mobile WebView script and the desktop renderer, outside any Effect runtime.
 // No schema imports here: this module is bundled into the mobile viewer's WebView script.
 
 /** The data channel a viewer opens for input. Messages are JSON `RemoteDesktopInputEvent`s. */

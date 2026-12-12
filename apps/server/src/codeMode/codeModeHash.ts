@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - synchronous hashes over small strings.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous hashes over small strings.
 import * as NodeCrypto from "node:crypto";
 
 /** JSON with object keys sorted at every depth and `undefined` members left out. */

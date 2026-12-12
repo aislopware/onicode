@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads credential files and host name via node:fs and node:os.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads credential files and host name via node:fs and node:os.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
@@ -142,7 +142,7 @@ export class AuditShipper extends Context.Service<
 
         const response = yield* Effect.tryPromise({
           try: () =>
-            // @effect-diagnostics-next-line globalFetchInEffect:off -- AuditShipper keeps Hub.coreLayer free of HttpClient so tests run without an HTTP client layer.
+            // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- AuditShipper keeps Hub.coreLayer free of HttpClient so tests run without an HTTP client layer.
             fetch(insertUrl(cfg.url), {
               method: "POST",
               headers: {

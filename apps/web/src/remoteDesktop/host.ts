@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off -- Drives browser WebRTC objects from their own events, outside any Effect runtime.
 import {
   iceGatheringComplete,
   REMOTE_DESKTOP_CLIPBOARD_LIMIT,

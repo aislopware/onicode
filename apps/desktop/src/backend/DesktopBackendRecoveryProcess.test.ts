@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Record files in a temporary directory; the helper fork is mocked.
+// oxlint-disable effecttsgo/node-builtin-import -- Record files in a temporary directory; the helper fork is mocked.
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";

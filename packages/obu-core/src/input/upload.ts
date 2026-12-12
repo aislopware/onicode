@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - File upload paths are normalized against platform path conventions.
+// oxlint-disable effecttsgo/node-builtin-import -- File upload paths are normalized against platform path conventions.
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";

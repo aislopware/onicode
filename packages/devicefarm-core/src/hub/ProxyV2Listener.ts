@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- PROXY v2 needs the raw node:net socket before node:http parses it.
+// oxlint-disable effecttsgo/node-builtin-import -- PROXY v2 needs the raw node:net socket before node:http parses it.
 import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 
@@ -43,7 +43,7 @@ const adopt = (socket: NodeNet.Socket, httpServer: NodeHttp.Server) => {
     ip: unmapIp(socket.remoteAddress ?? "127.0.0.1"),
     port: socket.remotePort ?? 0,
   };
-  // @effect-diagnostics-next-line globalTimers:off -- raw node:net PROXY v2 handshake timeout runs outside any Effect fiber
+  // oxlint-disable-next-line effecttsgo/global-timers -- raw node:net PROXY v2 handshake timeout runs outside any Effect fiber
   const timer = setTimeout(() => {
     cleanup();
     socket.destroy();

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Seed a local recording for the dev Replay agent.
+// oxlint-disable effecttsgo/node-builtin-import -- Seed a local recording for the dev Replay agent.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -61,12 +61,6 @@ test(
   "A live thought keeps the double asterisks of globs and exponents",
   WEB,
   async ({ onicode, app, browser, screen }) => {
-    await browser.addInitScript(() => {
-      localStorage.setItem(
-        "onicode:client-settings:v1",
-        JSON.stringify({ toolCallVisibility: "zen" }),
-      );
-    });
     const replayAgent = await NodeFSP.readFile(
       new URL("../../apps/server/scripts/dev-replay-agent.ts", import.meta.url),
       "utf8",
@@ -87,6 +81,29 @@ test(
         }).pipe(Effect.scoped, Effect.ignore),
       );
     try {
+      // Configure toolCallVisibility="zen" through Electron's desktop settings bridge before
+      // opening the thread so the live thought preview renders without leaking an init script.
+      await onicode.open("/");
+      await browser.evaluate(async () => {
+        const bridge = (
+          window as unknown as {
+            desktopBridge?: {
+              readonly setClientSettings: (
+                settings: Readonly<Record<string, unknown>>,
+              ) => Promise<unknown>;
+            };
+          }
+        ).desktopBridge;
+        if (bridge) {
+          await bridge.setClientSettings({ toolCallVisibility: "zen" });
+        } else {
+          localStorage.setItem(
+            "onicode:client-settings:v1",
+            JSON.stringify({ toolCallVisibility: "zen" }),
+          );
+        }
+        return null;
+      });
       await runPromise(
         Effect.gen(function* () {
           const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
@@ -160,6 +177,25 @@ test(
           .first(),
       ).toBeVisible();
     } finally {
+      await browser
+        .evaluate(async () => {
+          const bridge = (
+            window as unknown as {
+              desktopBridge?: {
+                readonly setClientSettings: (
+                  settings: Readonly<Record<string, unknown>>,
+                ) => Promise<unknown>;
+              };
+            }
+          ).desktopBridge;
+          if (bridge) {
+            await bridge.setClientSettings({});
+          } else {
+            localStorage.removeItem("onicode:client-settings:v1");
+          }
+          return null;
+        })
+        .catch(() => undefined);
       await removeProvider();
     }
   },

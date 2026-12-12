@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Buffer measures UTF-8 without encoding the whole string.
 import * as NodeBuffer from "node:buffer";
 
 import type { FromClientEncoded, FromServerEncoded } from "effect/rpc/RpcMessage";

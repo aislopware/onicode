@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads hub.toml with node:fs, which Node and Bun both provide.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads hub.toml with node:fs, which Node and Bun both provide.
 import * as NodeFS from "node:fs";
 
 import * as Context from "effect/Context";

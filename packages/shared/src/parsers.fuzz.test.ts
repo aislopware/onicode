@@ -21,7 +21,7 @@ const MARKDOWN_CORPUS: ReadonlyArray<string> = [
   "CRLF\r\n\r\n## Section\r\n\r\nLine 1\r\nLine 2\r\n",
   "Surrogate pairs 🚀👨‍👩‍👧‍👦 and lone surrogates \uD83D mid-line \uDE00 end",
   "~~~~\n~~~\n~~~~\n```",
-  `${"# H\n\nBody paragraph.\n\n".repeat(12)}`,
+  "# H\n\nBody paragraph.\n\n".repeat(12),
 ];
 
 const MARKDOWN_TOKENS = [

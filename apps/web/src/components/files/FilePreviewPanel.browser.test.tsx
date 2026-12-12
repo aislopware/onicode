@@ -168,7 +168,7 @@ vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 // PDF.js needs a real document; the refresh tests only follow the URL it is handed.
 vi.mock(import("./PdfViewer"), () => ({
   default: (props: { src: string; title: string }) => (
-    <iframe src={props.src} title={props.title} />
+    <iframe sandbox="" src={props.src} title={props.title} />
   ),
 }));
 vi.mock(import("./useFileDownload"), () => ({ useFileDownload: () => state.downloadFile }));

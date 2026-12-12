@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - A raw socket is the only HTTP client no proxy variable can redirect.
 import * as NodeBuffer from "node:buffer";
 import * as NodeNet from "node:net";
 

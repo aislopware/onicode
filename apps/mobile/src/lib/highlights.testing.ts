@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - test support that reads highlights.wasm from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- test support that reads highlights.wasm from disk.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 

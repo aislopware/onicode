@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no synchronous digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no synchronous digest.
 import * as NodeCrypto from "node:crypto";
 
 import { claudeMcpOAuth, type McpServerConfig, type McpServerVariable } from "@onicode/contracts";

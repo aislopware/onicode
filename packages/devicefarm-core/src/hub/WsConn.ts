@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Raw WebSocket upgrades need node:http/node:stream sockets directly so ws Ping/Pong frames stay accessible.
+// oxlint-disable effecttsgo/node-builtin-import -- Raw WebSocket upgrades need node:http/node:stream sockets directly so ws Ping/Pong frames stay accessible.
 import type * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
 
@@ -280,7 +280,7 @@ export const withRawWs = <A, E, R>(
           finish();
           return;
         }
-        // @effect-diagnostics-next-line globalTimersInEffect:off -- raw ws close handshake grace timer inside Effect.callback
+        // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- raw ws close handshake grace timer inside Effect.callback
         timer = setTimeout(finish, 250);
         ctx.socket.once("close", finish);
         try {

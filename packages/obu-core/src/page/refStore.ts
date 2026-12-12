@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Ref snapshot files are addressed under the platform paths directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Ref snapshot files are addressed under the platform paths directory.
 import * as NodePath from "node:path";
 
 import * as Clock from "effect/Clock";

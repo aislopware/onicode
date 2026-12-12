@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Flatpak export resolution and upload staging require Node fs primitives.
+// oxlint-disable effecttsgo/node-builtin-import -- Flatpak export resolution and upload staging require Node fs primitives.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

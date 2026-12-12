@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - HTTP cache slot directory mode/ownership checks require Node fs primitives.
+// oxlint-disable effecttsgo/node-builtin-import -- HTTP cache slot directory mode/ownership checks require Node fs primitives.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

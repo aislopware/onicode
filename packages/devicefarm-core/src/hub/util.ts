@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Hashes tokens and mints ids with node:crypto, which Node and Bun both provide.
+// oxlint-disable effecttsgo/node-builtin-import -- Hashes tokens and mints ids with node:crypto, which Node and Bun both provide.
 import * as NodeCrypto from "node:crypto";
 
 import * as Clock from "effect/Clock";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- spawns and communicates with the Kiro CLI over Node child process/path APIs
 import * as NodeCrypto from "node:crypto";
 
 import * as HostProcess from "@onicode/shared/HostProcess";

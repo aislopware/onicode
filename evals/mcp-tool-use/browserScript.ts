@@ -1,4 +1,4 @@
-// @effect-diagnostics globalJsonInEffect:off - Results are the world's plain JSON, shown as text.
+// oxlint-disable effecttsgo/global-json-in-effect -- Results are the world's plain JSON, shown as text.
 /**
  * A run_code script's `browser.*` ops, answered from the case's world as `browserDriver.ts`
  * answers obu's own tools, on the same driver state. Locator and `expect` ops run Onicode's

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- typing the statfs mock.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- typing the statfs mock.
 import type * as NodeFSP from "node:fs/promises";
 import type * as NodeOS from "node:os";
 import type { HostResourcesSnapshot } from "@onicode/contracts";

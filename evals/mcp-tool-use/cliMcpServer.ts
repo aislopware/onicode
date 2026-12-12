@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- standalone stdio MCP bridge script runs directly under Node
 /**
  * A stand-in for Onicode's MCP server that a real CLI connects to: it lists the tools Onicode would
  * list to the thread and answers each call through the eval's own world. JSON-RPC over plain HTTP

@@ -1,4 +1,3 @@
-// @effect-diagnostics globalJsonInEffect:off - JSON string literals embed paths safely into generated JavaScript.
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveNodeExecutable } from "@onicode/shared/nodeRuntime";
 import * as Effect from "effect/Effect";

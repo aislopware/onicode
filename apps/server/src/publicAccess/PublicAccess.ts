@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The public listener is a Node HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- The public listener is a Node HTTP server.
 // Funnel forwards to a second, loopback-only listener serving only public routes. The main
 // listener is never published: Funnel's requests arrive from loopback, which it trusts.
 import * as NodeHttp from "node:http";

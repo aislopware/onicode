@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - one fixture page for the browser panel to load
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- one fixture page for the browser panel to load
 import * as NodeHttp from "node:http";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -23,7 +23,7 @@ test(
       readDesktopStack.pipe(Effect.provide(NodeServices.layer)),
     );
     const webviews = async () => {
-      // @effect-diagnostics-next-line globalFetch:off - one read of the window's DevTools target list
+      // oxlint-disable-next-line effecttsgo/global-fetch -- one read of the window's DevTools target list
       const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
       return (targets as ReadonlyArray<CdpTarget>)
         .filter((target) => target.type === "webview")

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs the single node:http server (HTTP + raw ws + PROXY v2) and optional metrics listener.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the single node:http server (HTTP + raw ws + PROXY v2) and optional metrics listener.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 

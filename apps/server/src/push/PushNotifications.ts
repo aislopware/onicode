@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- An alert's id is one synchronous hash.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- An alert's id is one synchronous hash.
 import * as NodeCrypto from "node:crypto";
 
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - spawns Bun with a Node IPC channel and writes its runtime files.
+// oxlint-disable effecttsgo/node-builtin-import -- spawns Bun with a Node IPC channel and writes its runtime files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

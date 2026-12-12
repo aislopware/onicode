@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Worker entrypoint attaches to process IPC, signals and stderr.
+// oxlint-disable effecttsgo/node-builtin-import -- Worker entrypoint attaches to process IPC, signals and stderr.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

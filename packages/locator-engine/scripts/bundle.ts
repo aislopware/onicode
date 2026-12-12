@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a build-time script over files and one child process.
+// oxlint-disable effecttsgo/node-builtin-import -- a build-time script over files and one child process.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Test constructs a minimal valid base64 PNG header via NodeBuffer.
 import * as NodeBuffer from "node:buffer";
 
 import { assert, describe, it } from "@effect/vitest";

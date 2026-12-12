@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - XDG font symlink setup and path joining require Node builtins.
+// oxlint-disable effecttsgo/node-builtin-import -- XDG font symlink setup and path joining require Node builtins.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off - Plain promise code reading ZIP archives, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Plain promise code reading ZIP archives, outside an Effect runtime.
 import { checkZipDirectory, decodeLegacyName, readZipDirectory } from "./zipDirectory.ts";
 import { ZipError } from "./zipError.ts";
 

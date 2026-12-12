@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- detached daemon processes require node:child_process
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- detached daemon processes require node:child_process
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- detached log file descriptors require node:fs
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- detached log file descriptors require node:fs
 import * as NodeFS from "node:fs";
 
 import * as HostProcess from "@onicode/shared/HostProcess";

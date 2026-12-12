@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Xvfb display management uses Node child_process, crypto, fs and /proc inspection.
+// oxlint-disable effecttsgo/node-builtin-import -- Xvfb display management uses Node child_process, crypto, fs and /proc inspection.
 import * as NodeBuffer from "node:buffer";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

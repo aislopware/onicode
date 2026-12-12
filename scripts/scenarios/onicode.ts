@@ -165,11 +165,11 @@ const makeMcpClient = Effect.fn("scenario.makeMcpClient")(function* (
   const post = Effect.fn("scenario.mcp.post")(function* (message: unknown) {
     const response = yield* Effect.tryPromise({
       try: (signal) =>
-        // @effect-diagnostics-next-line globalFetchInEffect:off - loopback MCP endpoint for scenario seeding
+        // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- loopback MCP endpoint for scenario seeding
         fetch(endpoint, {
           method: "POST",
           headers: { "content-type": "application/json", ...requestHeaders() },
-          // @effect-diagnostics-next-line globalJsonInEffect:off - JSON-RPC wire payload
+          // oxlint-disable-next-line effecttsgo/global-json-in-effect -- JSON-RPC wire payload
           body: JSON.stringify(message),
           signal,
         }),

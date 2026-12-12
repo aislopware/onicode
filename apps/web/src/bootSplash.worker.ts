@@ -31,6 +31,7 @@ export type BootSplashEvent = "painted" | "done";
 // and the wordmark.
 const SETTLED_HOLD_MS = 166;
 
+// oxlint-disable-next-line unicorn/require-post-message-target-origin -- DedicatedWorkerGlobalScope.postMessage takes no targetOrigin
 const emit = (event: BootSplashEvent) => self.postMessage(event);
 let onMounted = () => {};
 let onResize = (_size: { width: number; height: number; unit: number }) => {};

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vite config reads src/icons/index.ts synchronously.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite config reads src/icons/index.ts synchronously.
 import * as NodeFS from "node:fs";
 import { vite as gtCompiler } from "@generaltranslation/compiler";
 import tailwindcss from "@tailwindcss/vite";

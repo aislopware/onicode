@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Raspberry Pi host compatibility reads /etc/os-release and device-tree model on Linux arm64.
+// oxlint-disable effecttsgo/node-builtin-import -- Raspberry Pi host compatibility reads /etc/os-release and device-tree model on Linux arm64.
 import * as NodeFS from "node:fs";
 
 import * as HostProcess from "@onicode/shared/HostProcess";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - pure path helpers shared by services and static modules.
+// oxlint-disable effecttsgo/node-builtin-import -- pure path helpers shared by services and static modules.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 

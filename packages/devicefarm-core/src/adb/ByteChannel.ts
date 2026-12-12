@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- wraps Node Duplex sockets and WebSocket streams
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- wraps Node Duplex sockets and WebSocket streams
 import type * as NodeStream from "node:stream";
 
 import * as Cause from "effect/Cause";

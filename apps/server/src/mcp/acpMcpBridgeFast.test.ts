@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off
+// oxlint-disable effecttsgo/node-builtin-import -- test serves a loopback node:http fake MCP endpoint
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeStream from "node:stream";

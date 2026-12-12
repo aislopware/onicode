@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - tests DOM twoFrames() under Vitest fake timers.
+// oxlint-disable effecttsgo/global-timers -- tests DOM twoFrames() under Vitest fake timers.
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { assertSingleExpression, buildBundle } from "../scripts/bundle.ts";

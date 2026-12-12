@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO or symlink fixtures directly.
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO or symlink fixtures directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

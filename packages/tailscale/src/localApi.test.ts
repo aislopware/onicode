@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests bind real local Unix socket and TCP mock servers in temporary directories.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests bind real local Unix socket and TCP mock servers in temporary directories.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";

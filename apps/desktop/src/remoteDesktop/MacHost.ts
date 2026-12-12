@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - pbpaste runs outside the main process, so a macOS paste prompt can never stop the process that also posts the viewers' input.
+// oxlint-disable effecttsgo/node-builtin-import -- pbpaste runs outside the main process, so a macOS paste prompt can never stop the process that also posts the viewers' input.
 import * as NodeChildProcess from "node:child_process";
 
 const FRAMEWORKS = "/System/Library/Frameworks";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Build-time bundler script over files and temp directories.
+// oxlint-disable effecttsgo/node-builtin-import -- Build-time bundler script over files and temp directories.
 import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - resolves real OBU worker entrypoint and observes live Bun subprocesses.
+// oxlint-disable effecttsgo/node-builtin-import -- resolves real OBU worker entrypoint and observes live Bun subprocesses.
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeStringDecoder from "node:string_decoder";

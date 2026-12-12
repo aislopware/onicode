@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Plain fuzz test reading the binary demo.dmg corpus fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Plain fuzz test reading the binary demo.dmg corpus fixture.
 // Deterministic fuzz & regression corpus for the Apple UDIF/HFS+ `.dmg` parser (`listDiskImage`).
 // Guarantees every malformed or mutated disk image either returns a bounded listing or rejects cleanly
 // with a typed `PreviewError` (zero RangeError/TypeError/SyntaxError crashes or infinite loops).

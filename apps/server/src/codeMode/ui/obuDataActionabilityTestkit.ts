@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimersInEffect:off preferSchemaTaggedError:off - a test harness around a real obu child, a browser and a fixture server.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers-in-effect, effecttsgo/prefer-schema-tagged-error -- a test harness around a real obu child, a browser and a fixture server.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The service launcher starts before the CLI runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- The service launcher starts before the CLI runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";

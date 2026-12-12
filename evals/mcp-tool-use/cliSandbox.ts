@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- prepares isolated temp sandbox directories and spawns eval CLIs
 /**
  * A per-sample directory that stands in for the case's machine when a real CLI runs the agent.
  * Case paths under the fake homes become real paths inside it, and everything the agent did is

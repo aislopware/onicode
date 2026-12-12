@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Process inspection, /proc reads and signal delivery require Node builtins.
+// oxlint-disable effecttsgo/node-builtin-import -- Process inspection, /proc reads and signal delivery require Node builtins.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

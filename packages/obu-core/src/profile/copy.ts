@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Profile copy and atomic template swap require Node fs O_NOFOLLOW writes and recursive cleanup.
+// oxlint-disable effecttsgo/node-builtin-import -- Profile copy and atomic template swap require Node fs O_NOFOLLOW writes and recursive cleanup.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

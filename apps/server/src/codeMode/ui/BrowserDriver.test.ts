@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the fake worker writes image files where it is told.
+// oxlint-disable effecttsgo/node-builtin-import -- the fake worker writes image files where it is told.
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

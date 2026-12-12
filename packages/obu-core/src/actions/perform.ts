@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Upload readback formats file basenames with platform path semantics.
+// oxlint-disable effecttsgo/node-builtin-import -- Upload readback formats file basenames with platform path semantics.
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";

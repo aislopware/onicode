@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or free-space query.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest or free-space query.
 import { collectUint8StreamText } from "@onicode/provider-core/server/collectStreamText";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";

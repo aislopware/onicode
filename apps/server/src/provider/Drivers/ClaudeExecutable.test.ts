@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Tests Windows path resolution on POSIX hosts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Tests Windows path resolution on POSIX hosts.
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

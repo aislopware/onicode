@@ -288,9 +288,9 @@ const make = Effect.gen(function* () {
     isLaunched: () => active !== undefined,
     endpointKey: () => active?.browser.base ?? "isolated",
     flatpakStagingDir: () => active?.browser.flatpakStagingDir,
-    tryAttachExisting: Effect.fn("IsolatedLane.tryAttachExisting")(function* () {
-      return active !== undefined;
-    }),
+    tryAttachExisting: Effect.fn("IsolatedLane.tryAttachExisting")(() =>
+      Effect.sync(() => active !== undefined),
+    ),
     ensure,
     listTargets,
     connect,

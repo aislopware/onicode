@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
 import type { ComputerDriverInstall } from "@onicode/contracts";
 import { cliArchiveTarCommand } from "@onicode/shared/cliRelease";
 import * as HostProcess from "@onicode/shared/HostProcess";

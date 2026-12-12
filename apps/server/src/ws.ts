@@ -8,7 +8,7 @@ import {
   type SecretBrokerStatusResult,
   type SecretProviderId,
 } from "@onicode/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- scope directory names hash the scope key synchronously.
+// oxlint-disable effecttsgo/node-builtin-import -- scope directory names hash the scope key synchronously.
 import * as NodeCrypto from "node:crypto";
 
 import {

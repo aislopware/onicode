@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - verifies PanelCapture path confinement with real temp dirs and symlinks.
+// oxlint-disable effecttsgo/node-builtin-import -- verifies PanelCapture path confinement with real temp dirs and symlinks.
 import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

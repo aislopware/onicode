@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Constant-time SHA-256 hex digest comparison via node:crypto and node:buffer.
+// oxlint-disable effecttsgo/node-builtin-import -- Constant-time SHA-256 hex digest comparison via node:crypto and node:buffer.
 import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 

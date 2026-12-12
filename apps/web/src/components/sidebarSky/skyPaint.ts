@@ -289,6 +289,7 @@ function paintClouds(
     );
   }
   painter.fillStyle = behindBody;
+  // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
   painter.fill(clouds);
   painter.fillStyle = oklch(
     Math.min(0.97, lifted(scene, lightness) + 0.13),
@@ -296,6 +297,7 @@ function paintClouds(
     hue,
     0.2 + 0.4 * (1 - palette.night * 0.6),
   );
+  // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
   painter.fill(clouds);
 }
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- zstd and sha256 for content-addressed blobs.
+// oxlint-disable effecttsgo/node-builtin-import -- zstd and sha256 for content-addressed blobs.
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";

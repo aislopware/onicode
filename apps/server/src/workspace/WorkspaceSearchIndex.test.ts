@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- fixtures create symlinks and search targets directly on disk
 import * as NodeFSP from "node:fs/promises";
 import { FileFinder, type GrepResult, type WatchEvent } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -696,10 +696,7 @@ it.live.each([
       `${"\u00b2needle\n".repeat(100)}needle\n`,
     );
     // A boundary that took the newline would count each `needle` on the `skip` line above it.
-    yield* fileSystem.writeFileString(
-      path.join(cwd, "pairs.txt"),
-      `${"skip\nneedle\n".repeat(60)}`,
-    );
+    yield* fileSystem.writeFileString(path.join(cwd, "pairs.txt"), "skip\nneedle\n".repeat(60));
     yield* fileSystem.writeFile(
       path.join(cwd, "unicode.txt"),
       Buffer.concat([

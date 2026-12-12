@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests exercise real filesystem locks, copy rules and orphan reaping in temp directories.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise real filesystem locks, copy rules and orphan reaping in temp directories.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

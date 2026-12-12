@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Credential sync reads/writes owner-only (0600) Antigravity token files and computes deterministic SHA-256 keys.
+// oxlint-disable effecttsgo/node-builtin-import -- Credential sync reads/writes owner-only (0600) Antigravity token files and computes deterministic SHA-256 keys.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

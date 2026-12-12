@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Writes agy's plugin config and speaks JSON-RPC to a child process.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Writes agy's plugin config and speaks JSON-RPC to a child process.
 /**
  * Runs a sample on the logged-in `agy acp` as Onicode launches it (profile plugin, `_meta` append,
  * ACP prompt wrapper). A `zsh` stand-in on PATH answers the agent's commands from the simulated

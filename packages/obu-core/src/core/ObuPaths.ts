@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Paths are joined with the platform separator.
+// oxlint-disable effecttsgo/node-builtin-import -- Paths are joined with the platform separator.
 import * as NodePath from "node:path";
 
 import * as Context from "effect/Context";

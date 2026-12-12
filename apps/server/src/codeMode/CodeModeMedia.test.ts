@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - checks hardlink inodes and simulates EXDEV/EEXIST fallbacks.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- checks hardlink inodes and simulates EXDEV/EEXIST fallbacks.
 import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

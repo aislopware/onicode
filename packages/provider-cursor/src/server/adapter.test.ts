@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A loopback fake of Cursor's backend drives the real SDK.
+// oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";

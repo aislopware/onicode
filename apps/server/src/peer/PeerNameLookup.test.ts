@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test serves a plain HTTP proxy.
+// oxlint-disable effecttsgo/node-builtin-import -- The test serves a plain HTTP proxy.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";

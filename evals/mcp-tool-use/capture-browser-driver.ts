@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console
 /**
  * Saves what an obu binary tells an MCP client, for `browser-driver.json`. Usage:
  * `pnpm mcp-tool-use:capture-browser-driver <path-to-obu>`, with the release Onicode pins.

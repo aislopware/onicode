@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Browser binary discovery, version probing and ephemeral port allocation require Node builtins.
+// oxlint-disable effecttsgo/node-builtin-import -- Browser binary discovery, version probing and ephemeral port allocation require Node builtins.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";

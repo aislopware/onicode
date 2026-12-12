@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Expected paths use the platform separator.
+// oxlint-disable effecttsgo/node-builtin-import -- Expected paths use the platform separator.
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";

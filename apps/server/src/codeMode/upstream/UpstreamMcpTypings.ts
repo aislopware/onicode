@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a synchronous digest of small generated files.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous digest of small generated files.
 // The typings of a thread's upstream MCP servers: `index.d.ts` and one `mcp-<server>.d.ts` per
 // server under `<stateDir>/code-mode-mcp-docs/<thread>/`, which the model reads. A large server's
 // file lists its tools, each typed in `mcp-<server>/<tool>.d.ts`.
