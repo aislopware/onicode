@@ -61,7 +61,6 @@ import {
 } from "../lib/composerAttachmentPreviewRetention";
 import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
-import { randomHex } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
@@ -775,7 +774,10 @@ let nextDraftSequence = 0;
 
 function newDraftId(): string {
   nextDraftSequence += 1;
-  return `${Date.now().toString(36)}-${nextDraftSequence.toString(36)}-${randomHex(4)}`;
+  const bytes = new Uint8Array(4);
+  globalThis.crypto?.getRandomValues?.(bytes);
+  const suffix = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${Date.now().toString(36)}-${nextDraftSequence.toString(36)}-${suffix}`;
 }
 
 export function migrateLegacyNewTaskDraft(
