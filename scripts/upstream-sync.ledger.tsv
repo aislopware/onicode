@@ -8646,3 +8646,4 @@ cf112b9e9e	take	Ported trailing-slash /usage/ close fix
 6e58f91bce	take	Ported scheduled task destination picker trim across client-runtime, web, and classic RN mobile; updated rebase test after moveDraftToThread removal
 d1d555af3a	take	Ported Legal search term on open-source-licenses; dropped removed privacy-policy item
 221c0da518	take	Ported notifyOnCompletion wake caller for oni_thread_launch; updated Onicode agentContextBudget.json measured byte counts
+7997e19e0a	take	Ported detached handoff when branch checked out on destination
