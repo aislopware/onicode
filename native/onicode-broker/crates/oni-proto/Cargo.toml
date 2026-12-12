@@ -10,13 +10,11 @@ ed25519-dalek.workspace = true
 hpke.workspace = true
 minicbor.workspace = true
 p256.workspace = true
+rand.workspace = true
 serde.workspace = true
 sha2.workspace = true
-subtle.workspace = true
 thiserror.workspace = true
-x25519-dalek.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 hex.workspace = true
-rand.workspace = true

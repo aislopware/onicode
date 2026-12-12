@@ -129,6 +129,7 @@ dependencies = [
  "blake2",
  "cpufeatures",
  "password-hash",
+ "zeroize",
 ]
 
 [[package]]
@@ -854,7 +855,6 @@ dependencies = [
  "aead",
  "chacha20poly1305",
  "curve25519-dalek",
- "getrandom 0.4.4",
  "hkdf",
  "hybrid-array",
  "rand_core",
@@ -1332,9 +1332,7 @@ dependencies = [
  "rand",
  "serde",
  "sha2",
- "subtle",
  "thiserror",
- "x25519-dalek",
  "zeroize",
 ]
 
@@ -1402,7 +1400,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "ssh-encoding",
  "ssh-key",
  "thiserror",
  "tokio",
@@ -1411,7 +1408,6 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "webpki-roots",
- "x25519-dalek",
  "zeroize",
  "zstd",
 ]

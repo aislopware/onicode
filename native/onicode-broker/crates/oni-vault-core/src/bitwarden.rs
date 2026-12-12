@@ -247,8 +247,9 @@ pub fn decrypt_enc_string(enc_string: &str, key: &SymmetricKey64) -> VaultResult
 
 pub fn decrypt_enc_string_utf8(enc_string: &str, key: &SymmetricKey64) -> VaultResult<Zeroizing<String>> {
     let bytes = decrypt_enc_string(enc_string, key)?;
-    let s = String::from_utf8(bytes.to_vec())
-        .map_err(|_| VaultError::DecryptFailed("decrypted field is not valid UTF-8".into()))?;
+    let s = std::str::from_utf8(&bytes)
+        .map_err(|_| VaultError::DecryptFailed("decrypted field is not valid UTF-8".into()))?
+        .to_owned();
     Ok(Zeroizing::new(s))
 }
 
@@ -446,8 +447,20 @@ mod tests {
     }
 
     #[test]
-    fn rfc6070_pbkdf2_sha256_and_bitwarden_type2_known_answer_vector() {
-        // RFC 6070 / RFC 7914 PBKDF2-HMAC-SHA256 known-answer vectors
+    fn pbkdf2_sha256_and_bitwarden_type2_known_answer_vector() {
+        // RFC 7914 §11 PBKDF2-HMAC-SHA256 vector (`"passwd"`, `"salt"`, c=1, first 32 bytes)
+        let rfc7914 = derive_master_key_unchecked(
+            "passwd",
+            "salt",
+            KdfConfig::Pbkdf2Sha256 { iterations: 1 },
+        )
+        .unwrap();
+        assert_eq!(
+            hex::encode(rfc7914.as_slice()),
+            "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+        );
+
+        // Standard PBKDF2-HMAC-SHA256 known-answer vectors (independently verified via Python hashlib)
         let dk1 = derive_master_key_unchecked(
             "password",
             "salt",

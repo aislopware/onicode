@@ -327,7 +327,7 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 if let Ok(exe) = std::env::current_exe()
                     && exe != Path::new(&bin)
                 {
-                    if let Some(parent) = PathBuf::from(&bin).parent() {
+                    if let Some(parent) = Path::new(&bin).parent() {
                         std::fs::create_dir_all(parent)
                             .map_err(|e| BrokerError::Sys(e.to_string()))?;
                     }
@@ -389,7 +389,7 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 if let Ok(exe) = std::env::current_exe()
                     && exe != Path::new(&bin)
                 {
-                    if let Some(parent) = PathBuf::from(&bin).parent() {
+                    if let Some(parent) = Path::new(&bin).parent() {
                         std::fs::create_dir_all(parent)
                             .map_err(|e| BrokerError::Sys(e.to_string()))?;
                     }

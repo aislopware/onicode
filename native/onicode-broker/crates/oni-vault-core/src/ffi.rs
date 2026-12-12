@@ -14,6 +14,7 @@ use oni_proto::{
     types::{SealedPlaintext, SignedDescriptor},
 };
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::{
     bitwarden::{KdfConfig, SymmetricKey64, decrypt_enc_string_utf8, derive_master_key, stretch_master_key, unwrap_symmetric_key},
@@ -43,8 +44,13 @@ fn to_c_json<T: Serialize>(res: Result<T, String>) -> *mut c_char {
             error: Some(err),
         },
     };
-    let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialize\"}".into());
-    CString::new(json).unwrap_or_else(|_| CString::new("{\"ok\":false,\"error\":\"nul\"}").unwrap()).into_raw()
+    let json = Zeroizing::new(
+        serde_json::to_string(&payload)
+            .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialize\"}".into()),
+    );
+    CString::new(json.as_str())
+        .unwrap_or_else(|_| CString::new("{\"ok\":false,\"error\":\"nul\"}").unwrap())
+        .into_raw()
 }
 
 unsafe fn read_c_str<'a>(ptr: *const c_char) -> Result<&'a str, String> {
@@ -56,16 +62,19 @@ unsafe fn read_c_str<'a>(ptr: *const c_char) -> Result<&'a str, String> {
         .map_err(|_| "input is not valid UTF-8".into())
 }
 
-/// Free a UTF-8 JSON C string previously returned by any `oni_vault_*` function.
+/// Free a UTF-8 JSON C string previously returned by any `oni_vault_*` function, wiping its
+/// heap buffer before deallocation so sensitive JSON payloads (e.g. `user_key_b64`) are zeroized.
 ///
 /// # Safety
 ///
 /// `ptr` must either be null or a pointer previously returned by an `oni_vault_*` FFI function
-/// in this library that has not already been freed.
+/// in this library that has not already been freed, and the caller must not have mutated its
+/// terminating NUL byte.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oni_vault_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
-        drop(unsafe { CString::from_raw(ptr) });
+        let mut bytes = unsafe { CString::from_raw(ptr) }.into_bytes_with_nul();
+        bytes.zeroize();
     }
 }
 
@@ -127,18 +136,24 @@ pub unsafe extern "C" fn oni_vault_verify_and_summarize(req_json: *const c_char)
     to_c_json(result)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
 struct UnwrapUserKeyReq {
     master_password: String,
+    #[zeroize(skip)]
     salt: String,
+    #[zeroize(skip)]
     kdf_type: u8,
+    #[zeroize(skip)]
     kdf_iterations: u32,
+    #[zeroize(skip)]
     kdf_memory_mib: Option<u32>,
+    #[zeroize(skip)]
     kdf_parallelism: Option<u32>,
+    #[zeroize(skip)]
     protected_user_key: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Zeroize, ZeroizeOnDrop)]
 struct UnwrapUserKeyRes {
     user_key_b64: String,
 }
@@ -178,18 +193,28 @@ pub unsafe extern "C" fn oni_vault_unwrap_user_key(req_json: *const c_char) -> *
     to_c_json(result)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
 struct DecryptAndSealFieldReq {
     item_key_b64: String,
+    #[zeroize(skip)]
     enc_string: String,
+    #[zeroize(skip)]
     is_totp: bool,
+    #[zeroize(skip)]
     unix_time_secs: Option<u64>,
+    #[zeroize(skip)]
     recipient_pk_b64: String,
+    #[zeroize(skip)]
     desc_hash_hex: String,
+    #[zeroize(skip)]
     field_idx: u32,
+    #[zeroize(skip)]
     appr_key_id_b64: String,
+    #[zeroize(skip)]
     field_kind: u8,
+    #[zeroize(skip)]
     provenance: u8,
+    #[zeroize(skip)]
     env_name: Option<String>,
 }
 
@@ -216,7 +241,7 @@ pub unsafe extern "C" fn oni_vault_decrypt_and_seal_field(req_json: *const c_cha
         if let Some(ref env_name) = req.env_name {
             validate_env_var_name(env_name).map_err(|e| e.to_string())?;
         }
-        let key_bytes = B64URL.decode(&req.item_key_b64).map_err(|e| e.to_string())?;
+        let key_bytes = Zeroizing::new(B64URL.decode(&req.item_key_b64).map_err(|e| e.to_string())?);
         let key = SymmetricKey64::from_bytes(&key_bytes).map_err(|e| e.to_string())?;
         let decrypted = decrypt_enc_string_utf8(&req.enc_string, &key).map_err(|e| e.to_string())?;
         let final_value: Vec<u8> = if req.is_totp {
@@ -241,7 +266,7 @@ pub unsafe extern "C" fn oni_vault_decrypt_and_seal_field(req_json: *const c_cha
             kind: req.field_kind,
             provenance: req.provenance,
             ct_hash: ct_hash.to_vec(),
-            env_name: req.env_name,
+            env_name: req.env_name.clone(),
         };
         let sealed = hpke_seal_value(&recipient_pk, &desc_hash, req.field_idx, &appr_key_id, &pt)
             .map_err(|e| e.to_string())?;
@@ -274,7 +299,7 @@ struct PrepareDecisionRes {
 }
 
 /// Build the canonical CBOR `Decision` and return the exact domain-separated bytes
-/// (`TAG_DECISION || 0x00 || decision_cbor`) for Secure Enclave / StrongBox P-256 signing.
+/// (`TAG_GRANT || 0x00 || decision_cbor`) for Secure Enclave / StrongBox P-256 signing.
 ///
 /// # Safety
 ///
@@ -434,7 +459,7 @@ mod tests {
     #[test]
     fn ffi_verify_decrypt_seal_prepare_and_assemble_roundtrip() {
         let broker_ed = EdSigningKey::generate(&mut UnwrapErr(SysRng));
-        let (kem_sk, kem_pk) = generate_hpke_keypair();
+        let (kem_sk, kem_pk) = generate_hpke_keypair().unwrap();
         let desc = Descriptor {
             tag: TAG_DESCRIPTOR.into(),
             broker_id: vec![0x11; 16],
@@ -556,6 +581,14 @@ mod tests {
         assert_eq!(prep_res["ok"], true, "{prep_res}");
         let decision_cbor_b64 = prep_res["data"]["decision_cbor_b64"].as_str().unwrap();
         let decision_cbor = B64URL.decode(decision_cbor_b64).unwrap();
+        let expected_signing_msg =
+            oni_proto::crypto::domain_separated(TAG_GRANT, &decision_cbor);
+        assert_eq!(
+            B64URL
+                .decode(prep_res["data"]["signing_message_b64"].as_str().unwrap())
+                .unwrap(),
+            expected_signing_msg
+        );
         let sig = sign_p256_low_s(&appr_sk, TAG_GRANT, &decision_cbor);
 
         // 4. Assemble SignedDecision over C-ABI and open it as the broker.
@@ -585,5 +618,91 @@ mod tests {
         let opened =
             hpke_open_value(&kem_sk, &desc_hash, &appr_key_id, &signed_dec.envelopes[0]).unwrap();
         assert_eq!(opened.value, b"super-secret-ffi-value");
+
+        // 5. Verify `is_totp: true` over C-ABI seals the computed RFC 6238 code (never the seed).
+        let enc_totp = encrypt_enc_string_type2(
+            b"otpauth://totp/Test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=30&algorithm=SHA1",
+            &item_key,
+            &[0x88; 16],
+        )
+        .unwrap();
+        let totp_res = unsafe {
+            call_json_ffi(
+                oni_vault_decrypt_and_seal_field,
+                &json!({
+                    "item_key_b64": B64URL.encode(item_key.to_bytes().as_slice()),
+                    "enc_string": enc_totp,
+                    "is_totp": true,
+                    "unix_time_secs": 59,
+                    "recipient_pk_b64": seal_to_b64,
+                    "desc_hash_hex": desc_hash_hex,
+                    "field_idx": 1,
+                    "appr_key_id_b64": B64URL.encode(appr_key_id),
+                    "field_kind": 2,
+                    "provenance": 0,
+                    "env_name": null,
+                }),
+            )
+        };
+        assert_eq!(totp_res["ok"], true, "{totp_res}");
+        let totp_sealed_bytes = B64URL
+            .decode(totp_res["data"]["sealed_value_cbor_b64"].as_str().unwrap())
+            .unwrap();
+        let totp_sealed: oni_proto::types::SealedValue =
+            decode_canonical(&totp_sealed_bytes).unwrap();
+        let totp_opened = hpke_open_value(&kem_sk, &desc_hash, &appr_key_id, &totp_sealed).unwrap();
+        assert_eq!(totp_opened.value, b"94287082");
+
+        // 6. Verify `oni_vault_unwrap_user_key` enforces KDF floor and unwraps a valid protected key.
+        let low_kdf_res = unsafe {
+            call_json_ffi(
+                oni_vault_unwrap_user_key,
+                &json!({
+                    "master_password": "correct-horse",
+                    "salt": "user@example.com",
+                    "kdf_type": 0,
+                    "kdf_iterations": 1000,
+                    "protected_user_key": enc_field,
+                }),
+            )
+        };
+        assert_eq!(low_kdf_res["ok"], false, "{low_kdf_res}");
+
+        let mk = derive_master_key(
+            "correct-horse",
+            "user@example.com",
+            KdfConfig::Pbkdf2Sha256 {
+                iterations: crate::bitwarden::MIN_PBKDF2_ITERATIONS,
+            },
+        )
+        .unwrap();
+        let stretched = stretch_master_key(&mk).unwrap();
+        let expected_user_key = SymmetricKey64 {
+            enc_key: [0xaa; 32],
+            mac_key: [0xbb; 32],
+        };
+        let protected_user_key = encrypt_enc_string_type2(
+            expected_user_key.to_bytes().as_slice(),
+            &stretched,
+            &[0x12; 16],
+        )
+        .unwrap();
+        let unwrap_res = unsafe {
+            call_json_ffi(
+                oni_vault_unwrap_user_key,
+                &json!({
+                    "master_password": "correct-horse",
+                    "salt": "user@example.com",
+                    "kdf_type": 0,
+                    "kdf_iterations": crate::bitwarden::MIN_PBKDF2_ITERATIONS,
+                    "protected_user_key": protected_user_key,
+                }),
+            )
+        };
+        assert_eq!(unwrap_res["ok"], true, "{unwrap_res}");
+        assert_eq!(
+            unwrap_res["data"]["user_key_b64"].as_str().unwrap(),
+            B64URL.encode(expected_user_key.to_bytes().as_slice())
+        );
     }
 }

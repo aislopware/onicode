@@ -36,16 +36,20 @@ pub fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-pub fn generate_placeholder() -> String {
+pub fn generate_placeholder() -> Result<String, BrokerError> {
     let mut bytes = [0u8; 24]; // 192 bits
-    SysRng.try_fill_bytes(&mut bytes).expect("OS RNG failed");
-    format!("{PLACEHOLDER_PREFIX}{}", B64URL.encode(bytes))
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|e| BrokerError::Crypto(format!("os rng failed: {e}")))?;
+    Ok(format!("{PLACEHOLDER_PREFIX}{}", B64URL.encode(bytes)))
 }
 
-pub fn generate_id(prefix: &str) -> String {
+pub fn generate_id(prefix: &str) -> Result<String, BrokerError> {
     let mut bytes = [0u8; 12];
-    SysRng.try_fill_bytes(&mut bytes).expect("OS RNG failed");
-    format!("{prefix}_{}", B64URL.encode(bytes))
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|e| BrokerError::Crypto(format!("os rng failed: {e}")))?;
+    Ok(format!("{prefix}_{}", B64URL.encode(bytes)))
 }
 
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
@@ -126,11 +130,13 @@ impl LeaseManager {
     }
 
     /// Create an Overnight Pass per-pass encryption key in RAM (crypto-shredded on expiry/revoke).
-    pub fn create_overnight_pass(&mut self, max_secs: u64) -> String {
+    pub fn create_overnight_pass(&mut self, max_secs: u64) -> Result<String, BrokerError> {
         let clamped = max_secs.min(12 * 3600);
-        let pass_id = generate_id("pass");
+        let pass_id = generate_id("pass")?;
         let mut key = [0u8; 32];
-        SysRng.try_fill_bytes(&mut key).expect("OS RNG failed");
+        SysRng
+            .try_fill_bytes(&mut key)
+            .map_err(|e| BrokerError::Crypto(format!("os rng failed: {e}")))?;
         let expires_at = now_unix_secs() + clamped;
         self.overnight_passes.insert(
             pass_id.clone(),
@@ -140,7 +146,7 @@ impl LeaseManager {
                 expires_at,
             },
         );
-        pass_id
+        Ok(pass_id)
     }
 
     pub fn seal_under_pass(&self, pass_id: &str, plaintext: &[u8]) -> Result<Vec<u8>, BrokerError> {
@@ -409,7 +415,7 @@ mod tests {
     fn budget_breach_triggers_unattended_circuit_breaker() {
         let mut mgr = LeaseManager::default();
         let now = now_unix_secs();
-        let pass_id = mgr.create_overnight_pass(3600);
+        let pass_id = mgr.create_overnight_pass(3600).unwrap();
         let sealed = mgr.seal_under_pass(&pass_id, b"dev-token").unwrap();
         mgr.insert_lease(ActiveLease {
             grant_id: "g_night".into(),
@@ -439,7 +445,7 @@ mod tests {
             fields: vec![LeaseField {
                 name: "NEW_RELIC_API_KEY".into(),
                 env_name: Some("NEW_RELIC_API_KEY".into()),
-                placeholder: generate_placeholder(),
+                placeholder: generate_placeholder().unwrap(),
                 is_secret: true,
                 value: sealed,
             }],
