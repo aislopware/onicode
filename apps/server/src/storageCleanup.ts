@@ -2716,6 +2716,9 @@ const make = Effect.gen(function* () {
       omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
       ...(codeModeSpills === undefined ? {} : { codeModeSpills }),
       ...codeModeState,
+      ...(claudeCompactions.sessions === 0 && claudeCompactions.files === 0
+        ? {}
+        : { claudeCompactions }),
     };
     yield* SubscriptionRef.set(reportRef, latestReport);
     return latestReport;

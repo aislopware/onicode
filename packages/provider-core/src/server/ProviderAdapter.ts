@@ -957,6 +957,14 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<OrchestrationV2ProviderThread | null, ProviderAdapterV2Error>;
   /**
+   * Called after `applyPreparedCompaction` commits the switch, while the copy is still held.
+   * Marks the transcript committed on disk so idle `/compact` sessions are never treated as orphans.
+   */
+  readonly onPreparedCompactionCommitted?: (input: {
+    readonly prepared: ProviderAdapterV2PreparedCompaction;
+    readonly title?: string | undefined;
+  }) => Effect.Effect<void>;
+  /**
    * Where the provider compacts this native session by itself, when it knows and token usage
    * leaves `autoCompactThreshold` out. Only background compaction reads it.
    */

@@ -12,6 +12,7 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import { listExistingManagedZoneHomes } from "../../provider/Drivers/ClaudeManaged.ts";
 import * as BackgroundCompactionService from "../BackgroundCompactionService.ts";
+import { field } from "../unknownField.ts";
 import {
   CLAUDE_COMPACTION_TITLE,
   createUnusedClaudeCompactionScanner,
@@ -20,13 +21,14 @@ import {
 /**
  * Minimum untouched age before an unreferenced Claude background-compaction fork is considered
  * orphaned. Exceeds `CLAUDE_BACKGROUND_COMPACTION_TIMEOUT` (20 minutes) by 3x and matches
- * `ORPHAN_WORKTREE_GRACE_MS` so co-located servers sharing `~/.claude` never collide mid-prepare.
+ * `ORPHAN_WORKTREE_GRACE_MS`; committed `/compact` copies clear their compaction title on commit.
  */
 export const STALE_CLAUDE_COMPACTION_GRACE_MS = 60 * 60 * 1_000;
 
 const TAIL_PRECHECK_BYTES = 64 * 1_024;
 const SCAN_CHUNK_BYTES = 64 * 1_024;
-const MAX_NON_COMPACTION_CACHE_ENTRIES = 8_192;
+const MAX_SCAN_LINE_CHARS = 64 * 1_024 * 1_024;
+const MAX_NON_COMPACTION_CACHE_ENTRIES = 32_768;
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 
@@ -36,9 +38,12 @@ export interface ClaudeCompactionCleanupResult {
   readonly bytes: number;
 }
 
+const isStaleMtime = (mtimeMs: number | undefined, now: number, graceMs: number): boolean =>
+  mtimeMs !== undefined && Number.isFinite(mtimeMs) && now - mtimeMs >= graceMs;
+
 const fileFingerprint = (info: FileSystem.File.Info): string | null => {
   const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
-  if (mtimeMs === undefined) return null;
+  if (mtimeMs === undefined || !Number.isFinite(mtimeMs)) return null;
   return `${info.dev}:${Option.getOrUndefined(info.ino) ?? ""}:${mtimeMs}:${info.size}`;
 };
 
@@ -123,7 +128,9 @@ const inspectCandidateFile = Effect.fn("claudeCompactionCleanup.inspectCandidate
         }
         const firstNewline = tailBytes.indexOf(10);
         if (firstNewline !== -1) {
-          const tailText = new TextDecoder().decode(tailBytes.subarray(firstNewline + 1));
+          const tailText = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+            tailBytes.subarray(firstNewline + 1),
+          );
           const tailScanner = createUnusedClaudeCompactionScanner();
           for (const line of tailText.split("\n")) {
             if (!tailScanner.push(line)) {
@@ -141,17 +148,39 @@ const inspectCandidateFile = Effect.fn("claudeCompactionCleanup.inspectCandidate
       }
 
       const scanner = createUnusedClaudeCompactionScanner();
-      const decoder = new TextDecoder();
-      let remainder = "";
+      const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+      const remainderParts: Array<string> = [];
+      let remainderChars = 0;
+      const flushLine = (tail: string): string => {
+        if (remainderParts.length === 0) return tail;
+        remainderParts.push(tail);
+        const line = remainderParts.join("");
+        remainderParts.length = 0;
+        remainderChars = 0;
+        return line;
+      };
       while (true) {
         const chunk = yield* file.readAlloc(SCAN_CHUNK_BYTES);
         if (Option.isNone(chunk)) break;
-        const text = remainder + decoder.decode(chunk.value, { stream: true });
+        const decoded = decoder.decode(chunk.value, { stream: true });
         let start = 0;
-        while (true) {
-          const newline = text.indexOf("\n", start);
-          if (newline === -1) break;
-          if (!scanner.push(text.slice(start, newline))) {
+        while (start < decoded.length) {
+          const newline = decoded.indexOf("\n", start);
+          if (newline === -1) {
+            const part = decoded.slice(start);
+            remainderChars += part.length;
+            if (remainderChars > MAX_SCAN_LINE_CHARS) {
+              return { _tag: "error" as const };
+            }
+            remainderParts.push(part);
+            break;
+          }
+          const segmentLen = newline - start;
+          if (remainderChars + segmentLen > MAX_SCAN_LINE_CHARS) {
+            return { _tag: "error" as const };
+          }
+          const line = flushLine(decoded.slice(start, newline));
+          if (!scanner.push(line)) {
             const midStat = yield* file.stat;
             return fileFingerprint(midStat) !== expectedFingerprint
               ? { _tag: "changed" as const }
@@ -159,10 +188,13 @@ const inspectCandidateFile = Effect.fn("claudeCompactionCleanup.inspectCandidate
           }
           start = newline + 1;
         }
-        remainder = text.slice(start);
       }
-      remainder += decoder.decode();
-      if (remainder.length > 0 && !scanner.push(remainder)) {
+      const trailing = decoder.decode();
+      if (remainderChars + trailing.length > MAX_SCAN_LINE_CHARS) {
+        return { _tag: "error" as const };
+      }
+      const finalLine = flushLine(trailing);
+      if (finalLine.length > 0 && !scanner.push(finalLine)) {
         const endStat = yield* file.stat;
         return fileFingerprint(endStat) !== expectedFingerprint
           ? { _tag: "changed" as const }
@@ -185,7 +217,12 @@ type SiblingDirectoryInspection =
   | { readonly _tag: "skip" }
   | { readonly _tag: "fresh" }
   | { readonly _tag: "unsafe" }
-  | { readonly _tag: "removable"; readonly files: number; readonly bytes: number };
+  | {
+      readonly _tag: "removable";
+      readonly files: number;
+      readonly bytes: number;
+      readonly fingerprint: string;
+    };
 
 const inspectSiblingDirectory = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
@@ -209,13 +246,13 @@ const inspectSiblingDirectory = Effect.fnUntraced(function* (
   if (rootStat._tag === "not-found") return { _tag: "absent" };
   if (rootStat._tag === "error") return { _tag: "unsafe" };
   if (rootStat.info.type !== "Directory") return { _tag: "skip" };
+  const rootFingerprint = fileFingerprint(rootStat.info);
+  if (rootFingerprint === null) return { _tag: "fresh" };
 
   let files = 0;
   let bytes = 0;
-  const isStale = (info: FileSystem.File.Info) => {
-    const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
-    return mtimeMs !== undefined && now - mtimeMs >= graceMs;
-  };
+  const isStale = (info: FileSystem.File.Info) =>
+    isStaleMtime(Option.getOrUndefined(info.mtime)?.getTime(), now, graceMs);
   if (!isStale(rootStat.info)) return { _tag: "fresh" };
 
   const visit: (directory: string) => Effect.Effect<"ok" | "fresh" | "error"> = Effect.fnUntraced(
@@ -245,7 +282,7 @@ const inspectSiblingDirectory = Effect.fnUntraced(function* (
   const walkResult = yield* visit(siblingDir);
   if (walkResult === "fresh") return { _tag: "fresh" };
   if (walkResult === "error") return { _tag: "unsafe" };
-  return { _tag: "removable", files, bytes };
+  return { _tag: "removable", files, bytes, fingerprint: rootFingerprint };
 });
 
 /**
@@ -273,11 +310,12 @@ export const collectClaudeCompactionProjectDirs = Effect.fn(
   for (const instance of Object.values(serverSettings.providerInstances)) {
     if (instance.driver !== "claudeAgent") continue;
     const config = decodeClaudeSettings(instance.config ?? {});
-    if (Option.isSome(config)) {
-      const configuredHome = config.value.homePath.trim();
-      if (configuredHome.length > 0) {
-        candidateHomes.push(path.resolve(expandHomePath(configuredHome, homeDirectory)));
-      }
+    const rawHomePath = Option.isSome(config)
+      ? config.value.homePath
+      : field(instance.config, "homePath");
+    const configuredHome = typeof rawHomePath === "string" ? rawHomePath.trim() : "";
+    if (configuredHome.length > 0) {
+      candidateHomes.push(path.resolve(expandHomePath(configuredHome, homeDirectory)));
     }
     const rawEnvDir = instance.environment?.findLast((variable) =>
       platform === "win32"
@@ -317,7 +355,7 @@ export const collectClaudeCompactionProjectDirs = Effect.fn(
 
 /**
  * Builds a stateful sweeper for stale orphaned Claude background-compaction forks.
- * Skips dev homes, in-flight prepares, active/held compactions, and live/archived SQLite sessions.
+ * Skips dev homes, in-flight prepares, active/held compactions, and retained SQLite sessions.
  */
 export const makeClaudeCompactionCleanup = Effect.fn("claudeCompactionCleanup.make")(
   function* (options: {
@@ -344,38 +382,89 @@ export const makeClaudeCompactionCleanup = Effect.fn("claudeCompactionCleanup.ma
     const isWindows = hostPlatform === "win32";
     const graceMs = options.graceMs ?? STALE_CLAUDE_COMPACTION_GRACE_MS;
 
-    // Bounded LRU of transcripts already verified not to be unused compactions (filePath -> fingerprint).
+    // Size-bounded cache of transcripts verified not to be unused compactions (filePath -> fingerprint).
     const nonCompactionCache = new Map<string, string>();
-    const isCachedNonCompaction = (filePath: string, fingerprint: string) => {
-      const cached = nonCompactionCache.get(filePath);
-      if (cached !== fingerprint) return false;
-      nonCompactionCache.delete(filePath);
-      nonCompactionCache.set(filePath, fingerprint);
-      return true;
-    };
+    const isCachedNonCompaction = (filePath: string, fingerprint: string) =>
+      nonCompactionCache.get(filePath) === fingerprint;
     const rememberNonCompaction = (filePath: string, fingerprint: string) => {
-      if (nonCompactionCache.has(filePath)) {
-        nonCompactionCache.delete(filePath);
-      } else if (nonCompactionCache.size >= MAX_NON_COMPACTION_CACHE_ENTRIES) {
+      if (
+        !nonCompactionCache.has(filePath) &&
+        nonCompactionCache.size >= MAX_NON_COMPACTION_CACHE_ENTRIES
+      ) {
         const oldest = nonCompactionCache.keys().next().value;
         if (oldest !== undefined) nonCompactionCache.delete(oldest);
       }
       nonCompactionCache.set(filePath, fingerprint);
     };
 
+    // Mirrors ProjectionMaintenance + CheckpointRefCleanup retention so deleted fork ancestors,
+    // pending merge-back sources, live-parent subagents, and in-flight outbox work stay protected.
     const referencedClaudeNativeThreadIds = Effect.fn(
       "claudeCompactionCleanup.referencedNativeIds",
     )(function* () {
       const rows = yield* sql<{ readonly nativeId: unknown }>`
-      SELECT json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') AS "nativeId"
-      FROM orchestration_v2_projection_provider_threads AS pt
-      LEFT JOIN orchestration_v2_projection_threads AS t
-        ON t.thread_id = pt.thread_id
-      WHERE (pt.driver = 'claudeAgent' OR pt.driver IS NULL)
-        AND (t.thread_id IS NULL OR t.deleted_at IS NULL)
-        AND json_valid(pt.payload_json)
-        AND json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
-    `.pipe(NodeSqliteClient.readOnly);
+        WITH RECURSIVE retained_threads(thread_id) AS (
+          SELECT thread_id
+          FROM orchestration_v2_projection_threads
+          WHERE deleted_at IS NULL
+          UNION
+          SELECT transfer.source_thread_id
+          FROM orchestration_v2_projection_context_transfers AS transfer
+          JOIN orchestration_v2_projection_threads AS target
+            ON target.thread_id = transfer.target_thread_id
+          WHERE transfer.type = 'merge_back'
+            AND transfer.status = 'pending'
+            AND target.deleted_at IS NULL
+          UNION
+          SELECT CASE
+            WHEN json_valid(fork.payload_json)
+            THEN json_extract(fork.payload_json, '$.forkedFrom.threadId')
+          END
+          FROM retained_threads
+          JOIN orchestration_v2_projection_threads AS fork
+            ON fork.thread_id = retained_threads.thread_id
+          WHERE CASE
+            WHEN json_valid(fork.payload_json)
+            THEN json_extract(fork.payload_json, '$.forkedFrom.type')
+          END = 'run'
+            AND CASE
+              WHEN json_valid(fork.payload_json)
+              THEN json_extract(fork.payload_json, '$.forkedFrom.threadId')
+            END IS NOT NULL
+        )
+        SELECT native_id AS "nativeId"
+        FROM (
+          SELECT
+            CASE
+              WHEN json_valid(pt.payload_json)
+              THEN json_extract(pt.payload_json, '$.nativeThreadRef.nativeId')
+            END AS native_id
+          FROM orchestration_v2_projection_provider_threads AS pt
+          LEFT JOIN orchestration_v2_projection_threads AS t
+            ON t.thread_id = pt.thread_id
+          WHERE (pt.driver = 'claudeAgent' OR pt.driver IS NULL)
+            AND (
+              t.thread_id IS NULL
+              OR t.deleted_at IS NULL
+              OR t.thread_id IN (SELECT thread_id FROM retained_threads)
+              OR EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_subagents AS task
+                JOIN orchestration_v2_projection_threads AS parent
+                  ON parent.thread_id = task.thread_id
+                WHERE (task.child_thread_id = t.thread_id OR task.provider_thread_id = pt.provider_thread_id)
+                  AND parent.deleted_at IS NULL
+              )
+              OR EXISTS (
+                SELECT 1
+                FROM orchestration_v2_effect_outbox AS effect
+                WHERE effect.thread_id = t.thread_id
+                  AND effect.status IN ('pending', 'running')
+              )
+            )
+        )
+        WHERE native_id IS NOT NULL
+      `.pipe(NodeSqliteClient.readOnly);
       const ids = new Set<string>();
       for (const row of rows) {
         if (typeof row.nativeId === "string" && row.nativeId.length > 0) {
@@ -438,7 +527,7 @@ export const makeClaudeCompactionCleanup = Effect.fn("claudeCompactionCleanup.ma
             const stat = yield* fileSystem.lstat(filePath).pipe(Effect.orElseSucceed(() => null));
             if (stat === null || stat.type !== "File") continue;
             const mtimeMs = Option.getOrUndefined(stat.mtime)?.getTime();
-            if (mtimeMs === undefined || now - mtimeMs < graceMs) continue;
+            if (!isStaleMtime(mtimeMs, now, graceMs)) continue;
             const fingerprint = fileFingerprint(stat);
             if (fingerprint === null) continue;
             if (isCachedNonCompaction(filePath, fingerprint)) continue;
@@ -499,6 +588,53 @@ export const makeClaudeCompactionCleanup = Effect.fn("claudeCompactionCleanup.ma
               continue;
             }
 
+            // Remove the sibling directory BEFORE unlinking the `.jsonl` transcript so a transient
+            // sibling removal error leaves the transcript on disk for the next sweep to rediscover,
+            // revalidate, and retry both cleanly.
+            if (siblingInspection._tag === "removable") {
+              const currentSibling = yield* fileSystem
+                .lstat(siblingDir)
+                .pipe(Effect.orElseSucceed(() => null));
+              if (currentSibling !== null) {
+                if (
+                  currentSibling.type !== "Directory" ||
+                  fileFingerprint(currentSibling) !== siblingInspection.fingerprint
+                ) {
+                  continue;
+                }
+                const siblingOutcome = yield* fileSystem
+                  .remove(siblingDir, { recursive: true })
+                  .pipe(
+                    Effect.as("removed" as const),
+                    Effect.catchReason("PlatformError", "NotFound", () =>
+                      Effect.succeed("missing" as const),
+                    ),
+                    Effect.catch((error) =>
+                      Effect.logWarning(
+                        "storage cleanup could not remove orphaned Claude compaction directory",
+                        { error },
+                      ).pipe(Effect.as("failed" as const)),
+                    ),
+                  );
+                if (siblingOutcome === "failed") continue;
+                if (siblingOutcome === "removed") {
+                  files += siblingInspection.files;
+                  bytes += siblingInspection.bytes;
+                }
+              }
+
+              const recheckedStat = yield* fileSystem
+                .lstat(filePath)
+                .pipe(Effect.orElseSucceed(() => null));
+              if (
+                recheckedStat === null ||
+                recheckedStat.type !== "File" ||
+                fileFingerprint(recheckedStat) !== fingerprint
+              ) {
+                continue;
+              }
+            }
+
             const removedFile = yield* fileSystem.remove(filePath).pipe(
               Effect.as(true),
               Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
@@ -514,34 +650,11 @@ export const makeClaudeCompactionCleanup = Effect.fn("claudeCompactionCleanup.ma
             sessions += 1;
             files += 1;
             bytes += size;
-
-            if (siblingInspection._tag === "removable") {
-              const currentSibling = yield* fileSystem
-                .lstat(siblingDir)
-                .pipe(Effect.orElseSucceed(() => null));
-              if (currentSibling !== null && currentSibling.type === "Directory") {
-                const removedSibling = yield* fileSystem
-                  .remove(siblingDir, { recursive: true, force: true })
-                  .pipe(
-                    Effect.as(true),
-                    Effect.catch((error) =>
-                      Effect.logWarning(
-                        "storage cleanup could not remove orphaned Claude compaction directory",
-                        { error },
-                      ).pipe(Effect.as(false)),
-                    ),
-                  );
-                if (removedSibling) {
-                  files += siblingInspection.files;
-                  bytes += siblingInspection.bytes;
-                }
-              }
-            }
           }
         }
       }
 
-      if (sessions > 0) {
+      if (sessions > 0 || files > 0) {
         yield* Effect.logInfo("storage cleanup removed orphaned Claude compaction transcripts", {
           sessions,
           files,

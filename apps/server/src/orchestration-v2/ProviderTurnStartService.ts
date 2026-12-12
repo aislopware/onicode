@@ -858,7 +858,9 @@ export const layer: Layer.Layer<
       readonly applyPreparedCompaction: NonNullable<
         ProviderAdapter.ProviderAdapterV2SessionRuntime["applyPreparedCompaction"]
       >;
+      readonly onCommitted?: ProviderAdapter.ProviderAdapterV2SessionRuntime["onPreparedCompactionCommitted"];
       readonly discard: ProviderAdapter.ProviderAdapterV2SessionRuntime["discardPreparedCompaction"];
+      readonly threadTitle?: string | undefined;
       readonly sessionThreshold: number | undefined;
       readonly message: "compaction" | "other_slash" | "normal";
       readonly run: OrchestrationV2Run;
@@ -1009,6 +1011,23 @@ export const layer: Layer.Layer<
             Effect.sync(() => {
               committed = outcome === "switched" || outcome === "settled";
             }),
+          ),
+          Effect.tap((outcome) =>
+            outcome === "switched" || outcome === "settled"
+              ? (
+                  input.onCommitted?.({
+                    prepared: compaction.prepared,
+                    title: input.threadTitle,
+                  }) ?? Effect.void
+                ).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("background compaction commit hook failed", {
+                      ...logContext,
+                      cause,
+                    }),
+                  ),
+                )
+              : Effect.void,
           ),
           Effect.uninterruptible,
           Effect.tap((outcome) =>
@@ -1859,7 +1878,9 @@ export const layer: Layer.Layer<
         const applied = yield* applyPreparedCompaction({
           compaction: preparedCompaction,
           applyPreparedCompaction: session.applyPreparedCompaction!,
+          onCommitted: session.onPreparedCompactionCommitted,
           discard: session.discardPreparedCompaction,
+          threadTitle: projection.thread.title,
           sessionThreshold: yield* (
             session.compactionThreshold?.(preparedCompaction.sourceNativeThreadId) ??
             Effect.undefined
