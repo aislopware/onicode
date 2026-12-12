@@ -8953,3 +8953,4 @@ eebc53a854	take	Ported custom branch naming temporary worktree prefix skip; omit
 ee8afcedf0	take	Kept Onicode self-hosted push & 4-switch Notify me about UI (already has notifyOnCompletion); ported lost-response signature-cache invalidation into pushRegistration.ts + test
 4d7841ae2e	take	Ported inline subagents across desktop & mobile; omitted mobile-nitro, remapped threadFeed to threadActivity, preserved PR #1122/PR #1105/toServerClock/Capy tokens, updated 22 i18n JSONs and 2 user docs
 c6c2fc2ca2	take	Ported KOI8-R/KOI8-U RTF preview code pages
+ce60f890ed	take	fix(web): F6 and Shift+F6 keep main chat and side chat areas in order (#54299)
