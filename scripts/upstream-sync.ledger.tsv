@@ -8740,3 +8740,4 @@ db45ccfc86	take	clean
 3d75c3a776	skip	kept Onicode's hierarchical areaNames/sameNames/focusTarget({ within }) in workspaceFocus.ts: already solves side-chat focus recovery generally without hardcoding data-side-chat-pane (tested in workspaceFocus.browser.test.ts)
 4617b29ae4	take	clean
 726c83dd12	take	kept Onicode Semaphore/path/home/settings/projects and oniDiskDirs
+3ac9b796a7	take	clean
