@@ -7,6 +7,7 @@ import {
   UnreadableZipEntryError,
   type ZipEntry,
 } from "@onicode/client-runtime/zip/directory";
+import { graphemeFloor } from "@onicode/shared/String";
 import { SaxesParser } from "saxes";
 import { externalUrl } from "./office/links";
 import { columnDigitWidth } from "./office/sheet-sizing";
@@ -431,9 +432,7 @@ function boundedWorksheet(
       const raw = cell.opening + xml.slice(cell.start, end) + `</${cell.name}>`;
       const shown = cell.shared ? (strings[Number(cell.value)] ?? "") : cell.text || cell.value;
       let limit = Math.min(4096, budget.remaining);
-      const before = shown.charCodeAt(limit - 1);
-      const after = shown.charCodeAt(limit);
-      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) limit--;
+      if (shown.length > limit) limit = graphemeFloor(shown, limit);
       const kept = shown.slice(0, limit);
       budget.remaining -= kept.length;
       if (kept.length < shown.length) {
