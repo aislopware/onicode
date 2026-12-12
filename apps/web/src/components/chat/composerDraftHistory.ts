@@ -47,16 +47,27 @@ export function markComposerDraftMounted(draftKey: string): () => void {
     } else {
       mountedDraftCounts.delete(draftKey);
       suppressedSaves.delete(draftKey);
+      const entry = draftHistoryByKey.get(draftKey);
+      if (entry) {
+        touchEntry(draftKey, entry);
+      }
+      evictOverflowEntries(draftKey);
     }
   };
 }
 
 function evictOverflowEntries(protectedKey?: string): void {
+  let unmountedCount = 0;
+  for (const key of draftHistoryByKey.keys()) {
+    if (!mountedDraftCounts.has(key)) unmountedCount += 1;
+  }
+  if (unmountedCount <= MAX_CACHED_COMPOSER_DRAFTS) return;
   for (const [key, entry] of draftHistoryByKey) {
-    if (draftHistoryByKey.size <= MAX_CACHED_COMPOSER_DRAFTS) return;
+    if (unmountedCount <= MAX_CACHED_COMPOSER_DRAFTS) return;
     if (key === protectedKey || mountedDraftCounts.has(key)) continue;
     entry.retained?.clear();
     draftHistoryByKey.delete(key);
+    unmountedCount -= 1;
   }
 }
 
