@@ -355,6 +355,7 @@ function SyncedMachinesBody({
   const syncPolicyDenial =
     status?.policyDeniedReason ?? managedCapabilityDenial(managedPolicy, "profileSync");
   const relayPolicyDenial = managedCapabilityDenial(managedPolicy, "profileSyncRelay");
+  const credentialsPolicyDenial = managedCapabilityDenial(managedPolicy, "profileSyncCredentials");
 
   const handleSyncNow = async () => {
     setReconciling(true);
@@ -687,8 +688,12 @@ function SyncedMachinesBody({
                 description={gt`End-to-end encrypted sync for provider API keys and OAuth tokens, MCP headers/env and OAuth sign-ins, source control tokens, and voice keys.`}
                 control={
                   <Switch
-                    checked={createSyncCredentials}
-                    disabled={!canCreate || syncPolicyDenial !== undefined}
+                    checked={createSyncCredentials && credentialsPolicyDenial === undefined}
+                    disabled={
+                      !canCreate ||
+                      syncPolicyDenial !== undefined ||
+                      credentialsPolicyDenial !== undefined
+                    }
                     onCheckedChange={setCreateSyncCredentials}
                     aria-label={gt`Sync credentials`}
                   />
@@ -873,7 +878,7 @@ function SyncedMachinesBody({
                     <span>
                       <T>Sync credentials</T>
                     </span>
-                    {status.syncCredentials !== false && (status.syncedCredentialCount ?? 0) > 0 ? (
+                    {status.syncCredentials === true && (status.syncedCredentialCount ?? 0) > 0 ? (
                       <Badge size="sm" variant="secondary">
                         <span className="tabular-nums">
                           {gt`${{ count: status.syncedCredentialCount ?? 0 }} encrypted`}
@@ -882,12 +887,18 @@ function SyncedMachinesBody({
                     ) : null}
                   </span>
                 }
-                description={gt`End-to-end encrypted with each machine's key. Syncs provider API keys and OAuth tokens, MCP headers/env and OAuth sign-ins, source control tokens, and voice keys. Claude CLI logins stay in each machine's OS keychain.`}
+                description={
+                  credentialsPolicyDenial ??
+                  gt`End-to-end encrypted with each machine's key. Syncs provider API keys and OAuth tokens, MCP headers/env and OAuth sign-ins, source control tokens, and voice keys. Claude CLI logins stay in each machine's OS keychain.`
+                }
                 control={
                   <Switch
-                    checked={status.syncCredentials !== false}
+                    checked={status.syncCredentials === true}
                     disabled={
-                      togglingCredentials || !canSetCredentialSync || syncPolicyDenial !== undefined
+                      togglingCredentials ||
+                      !canSetCredentialSync ||
+                      syncPolicyDenial !== undefined ||
+                      credentialsPolicyDenial !== undefined
                     }
                     onCheckedChange={(checked) => void handleToggleCredentialSync(checked)}
                     aria-label={gt`Sync credentials`}
@@ -1447,6 +1458,11 @@ function JoinProfileWizardDialog({
         return;
       }
       succeeded += 1;
+      setSelectedJoinerIds((prev) => {
+        const next = new Set(prev);
+        next.delete(joinerId);
+        return next;
+      });
     }
 
     setStep("idle");
@@ -2077,12 +2093,20 @@ function RelayAndBackupTab({
     syncPolicyDenial !== undefined ||
     relayPolicyDenial !== undefined;
   const importDisabled = !canImportBackup || importing || syncPolicyDenial !== undefined;
+  const s3HasAccessKey = s3AccessKeyId.trim().length > 0;
+  const s3HasSecretKey = s3SecretAccessKey.trim().length > 0;
+  const s3CredentialsValid = hasRelayS3Credentials
+    ? s3HasAccessKey === s3HasSecretKey
+    : s3HasAccessKey && s3HasSecretKey;
   const canSubmitRelay =
     !relayReadOnly &&
     !savingRelay &&
     ((relayKind === "none" && relayConfigured) ||
       (relayKind === "folder" && folderPath.trim().length > 0) ||
-      (relayKind === "s3" && s3Endpoint.trim().length > 0 && s3Bucket.trim().length > 0));
+      (relayKind === "s3" &&
+        s3Endpoint.trim().length > 0 &&
+        s3Bucket.trim().length > 0 &&
+        s3CredentialsValid));
 
   return (
     <div className="flex flex-col gap-6">

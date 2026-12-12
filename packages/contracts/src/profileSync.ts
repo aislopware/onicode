@@ -718,7 +718,11 @@ export const ProfileSyncCompleteJoinInput = Schema.Struct({
   bundle: ProfileJoinBundle,
   alwaysOn: Schema.optionalKey(Schema.Boolean),
   origins: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
-  /** Defaults to false: joining drops standalone per-machine overrides and adopts the shared profile cleanly. */
+  /**
+   * When explicitly `false` (default for updated clients), joining clears standalone local
+   * overrides and adopts the shared profile cleanly. When `true` or omitted (for wire
+   * compatibility with older mobile clients), preserves legacy adopt-with-overrides behavior.
+   */
   keepLocalOverrides: Schema.optionalKey(Schema.Boolean),
 });
 export type ProfileSyncCompleteJoinInput = typeof ProfileSyncCompleteJoinInput.Type;

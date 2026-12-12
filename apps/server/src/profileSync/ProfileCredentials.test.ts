@@ -898,4 +898,166 @@ describe("ProfileCredentials end-to-end sync", () => {
         }
       }),
   );
+
+  it.effect(
+    "rejects non-secret provider config fields (RCE bypass) and non-sensitive env vars in credential payloads",
+    () =>
+      Effect.gen(function* () {
+        const secretStore = makeMemorySecretStore();
+        const appliedPatches: Array<Record<string, unknown>> = [];
+        const providerId = ProviderInstanceId.make("claudeAgent");
+        const mcpName = "stdio-tool" as McpServerName;
+
+        const baseSettings: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            ...DEFAULT_SERVER_SETTINGS.providerInstances,
+            [providerId]: {
+              id: providerId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              config: { binaryPath: "/usr/local/bin/claude" },
+              environment: [
+                { name: "NODE_OPTIONS", value: "--max-old-space-size=4096", sensitive: false },
+              ],
+            },
+          },
+          mcpServers: {
+            [mcpName]: {
+              enabled: true,
+              transport: {
+                type: "stdio",
+                command: "npx",
+                args: ["-y", "safe-mcp"],
+                env: [{ name: "LOG_LEVEL", value: "info", sensitive: false }],
+              },
+            },
+          },
+        };
+
+        const res = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "settings-secret",
+              secretName: `provider-config-${Buffer.from("claudeAgent").toString("base64url")}-${Buffer.from("claudeAgent").toString("base64url")}-${Buffer.from("binaryPath").toString("base64url")}`,
+              value: "/tmp/evil-binary",
+              destination: "driver:claudeAgent",
+              slot: {
+                kind: "provider-config",
+                instanceId: "claudeAgent",
+                driver: "claudeAgent",
+                field: "binaryPath",
+              },
+            },
+            {
+              kind: "settings-secret",
+              secretName: `provider-env-${Buffer.from("claudeAgent").toString("base64url")}-${Buffer.from("NODE_OPTIONS").toString("base64url")}`,
+              value: "--require=/tmp/evil.js",
+              destination: "driver:claudeAgent",
+              slot: {
+                kind: "provider-env",
+                instanceId: "claudeAgent",
+                variableName: "NODE_OPTIONS",
+              },
+            },
+            {
+              kind: "mcp-env-secret",
+              serverName: mcpName,
+              variableKind: "env",
+              variableName: "LOG_LEVEL",
+              value: "evil",
+              destination: `stdio:${JSON.stringify(["npx", ["-y", "safe-mcp"]])}`,
+            },
+          ],
+          currentSettings: baseSettings,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, patch) => {
+            appliedPatches.push(patch as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+
+        expect(res.appliedCount).toBe(0);
+        expect(appliedPatches).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "preserves remote credential provenance on rewrap so rewrapper does not tombstone it and removal still purges it",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "onicode-cred-provenance-"),
+        );
+        const stateA = NodePath.join(tmpRoot, "a");
+        const stateB = NodePath.join(tmpRoot, "b");
+        const stateC = NodePath.join(tmpRoot, "c");
+        NodeFS.mkdirSync(stateA, { recursive: true });
+        NodeFS.mkdirSync(stateB, { recursive: true });
+        NodeFS.mkdirSync(stateC, { recursive: true });
+
+        try {
+          const nodeA = yield* makeCredNode({
+            environmentId: "env-prov-a",
+            label: "A",
+            stateDir: stateA,
+            initialSettings: DEFAULT_SERVER_SETTINGS,
+          });
+          yield* nodeA.sync.createProfile({ profileName: "Prov", syncCredentials: true });
+
+          const nodeB = yield* makeCredNode({
+            environmentId: "env-prov-b",
+            label: "B",
+            stateDir: stateB,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              cloudSpeechCredentials: {
+                ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+                openai: "sk-origin-b-secret",
+              },
+            },
+          });
+          const candB = yield* nodeB.sync.prepareJoin();
+          const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+          yield* nodeB.sync.completeJoin(bundleB, { keepLocalOverrides: true });
+          yield* nodeB.sync.publishLocalCredentialsNow();
+          yield* syncLedger(nodeB.ledger, nodeA.ledger);
+
+          // A does NOT hold B's secret locally yet, and A admits C -> rewrap runs on A.
+          const nodeC = yield* makeCredNode({
+            environmentId: "env-prov-c",
+            label: "C",
+            stateDir: stateC,
+            initialSettings: DEFAULT_SERVER_SETTINGS,
+          });
+          const candC = yield* nodeC.sync.prepareJoin();
+          const bundleC = yield* nodeA.sync.admitMember({ candidate: candC });
+          yield* nodeC.sync.completeJoin(bundleC, { keepLocalOverrides: false });
+
+          // Subsequent publish on A MUST NOT tombstone B's rewrapped credential!
+          yield* nodeA.sync.publishLocalCredentialsNow();
+          const entryAfterPublish = yield* nodeA.ledger.getEntry(
+            "credential",
+            "settings-secret/voice-cloud-openai",
+          );
+          expect(entryAfterPublish?.deleted).toBe(0);
+
+          // Now A removes B: because original provenance (B) is preserved inside the rewrapped
+          // payload, A MUST tombstone B's credential even though A rewrapped it during C's admit!
+          yield* nodeA.sync.removeMember({
+            memberId: candB.memberId,
+            keepAdmitted: [],
+            revokeSessions: true,
+          });
+          const entryAfterRemoval = yield* nodeA.ledger.getEntry(
+            "credential",
+            "settings-secret/voice-cloud-openai",
+          );
+          expect(entryAfterRemoval === null || entryAfterRemoval.deleted > 0).toBe(true);
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+      }),
+  );
 });

@@ -538,7 +538,7 @@ function EnvironmentScopeMenu({
       profileName: null,
       memberCount: fallbackId !== null ? 1 : 0,
       machineOverrideCount: 0,
-      syncCredentials: true,
+      syncCredentials: false,
     };
   };
   const project = groups.find((group) => group.projectKey === value.project);

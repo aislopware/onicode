@@ -206,9 +206,17 @@ function SettingsRouteLayout() {
   const singleEnvironment =
     ALWAYS_SINGLE_ENVIRONMENT_PATHS.has(pathname) ||
     (!hasJoinedSyncProfile && MULTI_ENV_SYNC_UNLOCKED_PATHS.has(pathname));
-  // On profile-synced pages, collapse any stale `?machine=<id>` pointing to a synced machine back
-  // into the Shared Profile scope so switching away from Diagnostics/Storage never traps the user.
+  // On profile-synced pages with a single active sync profile, collapse any stale `?machine=<id>`
+  // pointing to a synced machine back into the Shared Profile scope so switching away from
+  // Diagnostics/Storage never traps the user; multi-profile setups keep per-machine selection.
   const isMachineLocalPath = SETTINGS_MACHINE_LOCAL_PATHS.has(pathname) || singleEnvironment;
+  const distinctProfileIds = new Set<string>();
+  for (const env of environments) {
+    const pid = profileIds.has(env.environmentId)
+      ? (profileIds.get(env.environmentId) ?? null)
+      : (env.serverConfig?.profileId ?? null);
+    if (pid !== null) distinctProfileIds.add(String(pid));
+  }
   const machineEnv = rawSearch.machine
     ? environments.find((env) => env.environmentId === rawSearch.machine)
     : undefined;
@@ -219,7 +227,10 @@ function SettingsRouteLayout() {
         : (machineEnv.serverConfig?.profileId ?? null)
       : null;
   const normalizedSearch =
-    !isMachineLocalPath && !rawSearch.checkout && machineProfileId !== null
+    !isMachineLocalPath &&
+    !rawSearch.checkout &&
+    distinctProfileIds.size === 1 &&
+    machineProfileId !== null
       ? rawSearch.project
         ? { project: rawSearch.project }
         : {}

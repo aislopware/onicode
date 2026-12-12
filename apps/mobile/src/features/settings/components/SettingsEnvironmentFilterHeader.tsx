@@ -87,24 +87,26 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
               {
                 id: "all",
                 title:
-                  syncedByProfile.size > 0
+                  syncedByProfile.size === 1
                     ? gt`Synced profile & standalone machines`
                     : gt`All connected environments`,
                 selected: selectedIds === null,
                 onPress: selectAll,
               },
-              // Hide individual synced machines so they don't appear as separate per-machine profiles;
-              // only standalone unjoined machines appear individually.
-              ...(syncedByProfile.size > 0 ? standaloneTargets : availableTargets).map((entry) => ({
-                id: `environment:${entry.environmentId}`,
-                title: entry.label,
-                icon: ENVIRONMENT_MACHINE_SYMBOLS[
-                  resolveEnvironmentMachineKind(entry.serverConfig)
-                ],
-                subtitle: entry.displayUrl ?? undefined,
-                selected: selectedIds === null || selectedIds.has(entry.environmentId),
-                onPress: () => toggleEnvironment(entry.environmentId),
-              })),
+              // When there is a single active sync profile, hide individual synced machines so
+              // they don't appear as separate per-machine profiles; multi-profile fleets stay selectable.
+              ...(syncedByProfile.size === 1 ? standaloneTargets : availableTargets).map(
+                (entry) => ({
+                  id: `environment:${entry.environmentId}`,
+                  title: entry.label,
+                  icon: ENVIRONMENT_MACHINE_SYMBOLS[
+                    resolveEnvironmentMachineKind(entry.serverConfig)
+                  ],
+                  subtitle: entry.displayUrl ?? undefined,
+                  selected: selectedIds === null || selectedIds.has(entry.environmentId),
+                  onPress: () => toggleEnvironment(entry.environmentId),
+                }),
+              ),
             ],
       },
       {

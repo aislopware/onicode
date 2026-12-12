@@ -4222,8 +4222,26 @@ export const layerWsRpc = (
         [WS_METHODS.chatGptHandoffSubscribe]: (input) =>
           subscribeChatGptHandoff(input, currentSessionId),
         [WS_METHODS.providerAuthCancel]: (input) => providerAuth.cancel(input, currentSessionId),
-        [WS_METHODS.providerAuthRemoveMethod]: (input) => providerAuth.removeMethod(input),
-        [WS_METHODS.providerAuthLogout]: (input) => providerAuth.logout(input),
+        [WS_METHODS.providerAuthRemoveMethod]: (input) =>
+          providerAuth
+            .removeMethod(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
+        [WS_METHODS.providerAuthLogout]: (input) =>
+          providerAuth
+            .logout(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
         [WS_METHODS.providerAuthSubscribe]: (input) =>
           providerAuth.subscribe(input, currentSessionId),
         [WS_METHODS.providerInstallStart]: (input) => providerInstallation.start(input),

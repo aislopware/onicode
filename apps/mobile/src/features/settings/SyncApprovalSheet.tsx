@@ -112,10 +112,10 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
     reportFailure: false,
   });
 
-  // Default all eligible peers to enabled; track only explicitly unchecked peers.
-  const [deselectedPeerIds, setDeselectedPeerIds] = useState<ReadonlySet<EnvironmentId>>(
-    () => new Set(),
-  );
+  // Peers start unchecked so exec-bearing changes are opted into explicitly per machine.
+  const [explicitSelectedPeerIds, setExplicitSelectedPeerIds] = useState<
+    ReadonlySet<EnvironmentId>
+  >(() => new Set());
   const [autoAcceptUpdates, setAutoAcceptUpdates] = useState(false);
   const [busyAction, setBusyAction] = useState<"approve" | "reject" | "rollback" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -156,14 +156,14 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
   const selectedPeerIds = new Set(
     eligiblePeers
       .map((peer) => peer.environmentId)
-      .filter((peerId) => !deselectedPeerIds.has(peerId)),
+      .filter((peerId) => explicitSelectedPeerIds.has(peerId)),
   );
 
   const togglePeer = (peerId: EnvironmentId, enabled: boolean) => {
-    setDeselectedPeerIds((current) => {
+    setExplicitSelectedPeerIds((current) => {
       const next = new Set(current);
-      if (enabled) next.delete(peerId);
-      else next.add(peerId);
+      if (enabled) next.add(peerId);
+      else next.delete(peerId);
       return next;
     });
   };
@@ -348,7 +348,12 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
         : {})}
     >
       {approval === null ? (
-        <View className="gap-2 py-4">
+        <View className="gap-3 py-4">
+          {error !== null ? (
+            <View className="rounded-xl bg-danger-subtle p-3">
+              <Text className="text-xs text-danger">{error}</Text>
+            </View>
+          ) : null}
           <Text className="text-base text-foreground-muted">
             {approvalsQuery.isPending
               ? gt`Loading approval details…`

@@ -2724,9 +2724,15 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         if (splitExec !== null) {
           const { kind: _omitKind, ...rest } = splitExec;
           const mergedHost: Record<string, unknown> = { ...existingHost, ...rest };
-          // Merge per-host tokens map instead of replacing it wholesale so local literal tokens survive.
+          // Preserve local literal tokens while replacing shared secret references with the new approved set.
           if (isRecord(existingHost.tokens) && isRecord(rest.tokens)) {
-            mergedHost.tokens = { ...existingHost.tokens, ...rest.tokens };
+            const preservedLocalLiterals: Record<string, unknown> = {};
+            for (const [host, tokenValue] of Object.entries(existingHost.tokens)) {
+              if (!isSecretReference(tokenValue)) {
+                preservedLocalLiterals[host] = tokenValue;
+              }
+            }
+            mergedHost.tokens = { ...preservedLocalLiterals, ...rest.tokens };
           }
           hosts[entry.key] = mergedHost;
           settingsPatch.sourceControlHosts = hosts;
@@ -3486,6 +3492,42 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           if (!Equal.equals(nextSettings[typedKey], defaultVal)) {
             settingsPatch[typedKey] = defaultVal;
             (nextSettings as Record<string, unknown>)[typedKey] = defaultVal;
+            settingsMutated = true;
+          }
+        }
+
+        // Also clear local providerModelPreferences entries that the shared profile does not define,
+        // preserving locally overridden or policy-locked entries.
+        if (
+          !overrides.has("settings/providerModelPreferences") &&
+          !(
+            input.managedPolicySummary !== undefined &&
+            isManagedSettingPath(input.managedPolicySummary, "providerModelPreferences")
+          )
+        ) {
+          const presentModelPrefKeys = new Set(
+            input.entries
+              .filter((entry) => entry.ns === "model-pref" && entry.deleted === 0)
+              .map((entry) => entry.key),
+          );
+          const nextModelPrefs: Record<string, unknown> = {
+            ...(nextSettings.providerModelPreferences as Record<string, unknown>),
+          };
+          let modelPrefsMutated = false;
+          for (const prefKey of Object.keys(nextModelPrefs)) {
+            if (presentModelPrefKeys.has(prefKey)) continue;
+            if (overrides.has(`model-pref/${prefKey}`)) continue;
+            delete nextModelPrefs[prefKey];
+            modelPrefsMutated = true;
+          }
+          if (modelPrefsMutated) {
+            settingsPatch.providerModelPreferences =
+              nextModelPrefs as ServerSettings["providerModelPreferences"];
+            nextSettings = {
+              ...nextSettings,
+              providerModelPreferences:
+                nextModelPrefs as ServerSettings["providerModelPreferences"],
+            };
             settingsMutated = true;
           }
         }

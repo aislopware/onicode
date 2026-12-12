@@ -120,7 +120,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
             profileName: result.value.profileName,
             memberCount: result.value.memberCount,
             machineOverrideCount: result.value.machineOverrideCount ?? 0,
-            syncCredentials: result.value.syncCredentials !== false,
+            syncCredentials: result.value.syncCredentials === true,
           });
         }
       }

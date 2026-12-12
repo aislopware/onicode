@@ -24,6 +24,7 @@ import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
   isProviderEnvDestinationVariable,
   mapSettingsSecrets,
+  PROVIDER_SECRET_FIELDS,
   SECRET_REDACTED,
 } from "../settingsSecrets.ts";
 import {
@@ -104,6 +105,7 @@ export type SyncedCredentialPayload =
       readonly destination: string;
       readonly slot?: SettingsSecretSlotMeta;
       readonly originUpdatedAtMs?: number;
+      readonly originMemberId?: string;
     }
   | {
       readonly kind: "mcp-env-secret";
@@ -113,6 +115,7 @@ export type SyncedCredentialPayload =
       readonly value: string;
       readonly destination: string;
       readonly originUpdatedAtMs?: number;
+      readonly originMemberId?: string;
     }
   | {
       readonly kind: "mcp-oauth";
@@ -121,6 +124,7 @@ export type SyncedCredentialPayload =
       readonly destination: string;
       readonly tokenJson: string;
       readonly originUpdatedAtMs?: number;
+      readonly originMemberId?: string;
     }
   | {
       readonly kind: "provider-auth-store";
@@ -129,6 +133,7 @@ export type SyncedCredentialPayload =
       readonly destination: string;
       readonly valueB64: string;
       readonly originUpdatedAtMs?: number;
+      readonly originMemberId?: string;
     }
   | {
       readonly kind: "provider-auth-files";
@@ -137,6 +142,7 @@ export type SyncedCredentialPayload =
       readonly destination: string;
       readonly files: Readonly<Record<string, string>>;
       readonly originUpdatedAtMs?: number;
+      readonly originMemberId?: string;
     }
   | {
       readonly kind: "relay-s3-creds";
@@ -145,6 +151,7 @@ export type SyncedCredentialPayload =
       readonly secretAccessKey: string;
       readonly sessionToken?: string;
       readonly originUpdatedAtMs?: number;
+      readonly originMemberId?: string;
     };
 
 export interface ExtractedCredentialItem {
@@ -155,6 +162,7 @@ export interface ExtractedCredentialItem {
 export interface RelayS3TargetInfo {
   readonly endpoint: string;
   readonly bucket: string;
+  readonly prefix?: string;
 }
 
 const b64url = (value: string): string => Buffer.from(value, "utf8").toString("base64url");
@@ -183,16 +191,18 @@ function normalizeUrlDestination(raw: unknown): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) return "";
   const parsed = URL.parse(trimmed);
-  if (parsed === null) return trimmed.toLowerCase();
-  return `${parsed.protocol}//${parsed.host}${parsed.pathname}`.toLowerCase();
+  if (parsed === null) return trimmed;
+  // Normalize scheme and host (case-insensitive) while preserving case-sensitive path and query.
+  return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${parsed.pathname}${parsed.search}`;
 }
 
 function relayS3DestinationFingerprint(relayTarget: RelayS3TargetInfo | null | undefined): string {
   if (relayTarget === null || relayTarget === undefined) return "";
   const endpoint = normalizeUrlDestination(relayTarget.endpoint);
   const bucket = relayTarget.bucket.trim();
+  const prefix = (relayTarget.prefix ?? "").trim().replace(/^\/+|\/+$/g, "");
   if (endpoint.length === 0 || bucket.length === 0) return "";
-  return `s3:${endpoint}:${bucket}`;
+  return `s3:${endpoint}:${bucket}:${prefix}`;
 }
 
 function providerDestinationFingerprint(instance: ProviderInstanceConfig | undefined): string {
@@ -247,33 +257,51 @@ function mcpDestinationFingerprint(
   return `http:${normalizedUrl}`;
 }
 
+const UNSAFE_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isSafeRecordKey(key: string): boolean {
+  return key.length > 0 && !UNSAFE_RECORD_KEYS.has(key);
+}
+
+function providerConfigSecretName(slot: {
+  readonly instanceId: string;
+  readonly driver: string;
+  readonly field: string;
+  readonly serverHost?: string;
+}): string {
+  return (
+    `provider-config-${b64url(slot.instanceId)}-${b64url(slot.driver)}-${b64url(slot.field)}` +
+    (slot.serverHost === undefined ? "" : `-${b64url(slot.serverHost)}`)
+  );
+}
+
 function settingsSecretSlotMap(
   settings: ServerSettings,
 ): ReadonlyMap<string, SettingsSecretSlotMeta> {
   const map = new Map<string, SettingsSecretSlotMeta>();
 
   for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
+    const allowedSecretFields = PROVIDER_SECRET_FIELDS.get(instance.driver);
     const config =
       instance.config !== null &&
       typeof instance.config === "object" &&
       !Array.isArray(instance.config)
         ? (instance.config as Record<string, unknown>)
         : null;
-    if (config !== null) {
-      for (const field of Object.keys(config)) {
+    if (config !== null && allowedSecretFields !== undefined && allowedSecretFields.length > 0) {
+      for (const field of allowedSecretFields) {
+        if (!(field in config)) continue;
         const val = config[field];
         if (isSecretReference(val)) continue;
         for (const [serverHost] of readSecretFieldValues(val)) {
-          const name =
-            `provider-config-${b64url(instanceId)}-${b64url(instance.driver)}-${b64url(field)}` +
-            (serverHost === null ? "" : `-${b64url(serverHost)}`);
-          map.set(name, {
+          const slot: Extract<SettingsSecretSlotMeta, { readonly kind: "provider-config" }> = {
             kind: "provider-config",
             instanceId,
             driver: instance.driver,
             field,
             ...(serverHost !== null ? { serverHost } : {}),
-          });
+          };
+          map.set(providerConfigSecretName(slot), slot);
         }
       }
     }
@@ -428,8 +456,9 @@ export function credentialOwningClassBTargets(
         case "usage-limit-source":
           return [`usage-source/${slot.id}`];
         case "device-host":
+          return [`device-host/eas/${slot.id}`];
         case "farm-device-host":
-          return [`device-host/${slot.id}`];
+          return [`device-host/farm/${slot.id}`];
       }
     }
   }
@@ -439,6 +468,53 @@ export function credentialOwningClassBTargets(
  * Returns the machine_override_keys (`${ns}/${key}`) that suppress publishing or materializing
  * this credential on a machine that locally overrides the owning resource.
  */
+function validateSettingsSecretSlot(
+  secretName: string,
+  slot: SettingsSecretSlotMeta | undefined,
+): boolean {
+  if (slot === undefined) return false;
+  switch (slot.kind) {
+    case "provider-config": {
+      const allowedFields = PROVIDER_SECRET_FIELDS.get(slot.driver);
+      return (
+        isSafeRecordKey(slot.field) &&
+        allowedFields !== undefined &&
+        allowedFields.includes(slot.field) &&
+        (slot.serverHost === undefined || isSafeRecordKey(slot.serverHost)) &&
+        secretName === providerConfigSecretName(slot)
+      );
+    }
+    case "provider-env":
+      return secretName === `provider-env-${b64url(slot.instanceId)}-${b64url(slot.variableName)}`;
+    case "voice-cloud":
+      return secretName === `voice-cloud-${slot.provider}`;
+    case "source-control": {
+      const allowedFields = SOURCE_CONTROL_HOST_SECRET_FIELDS.get(slot.hostKind);
+      return (
+        isSafeRecordKey(slot.hostKind) &&
+        isSafeRecordKey(slot.field) &&
+        allowedFields !== undefined &&
+        allowedFields.includes(slot.field) &&
+        (slot.serverHost === undefined || isSafeRecordKey(slot.serverHost)) &&
+        secretName ===
+          sourceControlHostSecretName({
+            kind: slot.hostKind,
+            field: slot.field,
+            serverHost: slot.serverHost ?? null,
+          })
+      );
+    }
+    case "text-generator":
+      return secretName.startsWith(`text-generator-${b64url(slot.id)}-`);
+    case "usage-limit-source":
+      return secretName.startsWith(`usage-limit-source-${b64url(slot.id)}`);
+    case "device-host":
+      return secretName.startsWith(`device-host-${b64url(slot.id)}-`);
+    case "farm-device-host":
+      return secretName.startsWith(`farm-device-host-${b64url(slot.id)}-`);
+  }
+}
+
 export function credentialOverrideKeys(payload: SyncedCredentialPayload): ReadonlyArray<string> {
   switch (payload.kind) {
     case "mcp-env-secret":
@@ -459,14 +535,19 @@ export function credentialOverrideKeys(payload: SyncedCredentialPayload): Readon
         case "voice-cloud":
           return ["settings-exec/cloudSpeechCredentials", "settings/cloudSpeechCredentials"];
         case "source-control":
-          return [`source-control-exec/${slot.hostKind}`, `source-control/${slot.hostKind}`];
+          return [
+            `source-control-exec/${slot.hostKind}`,
+            `source-control/${slot.hostKind}`,
+            `settings/sourceControlHost.${slot.hostKind}`,
+          ];
         case "text-generator":
           return [`text-generator/${slot.id}`];
         case "usage-limit-source":
           return [`usage-source/${slot.id}`];
         case "device-host":
+          return [`device-host/eas/${slot.id}`];
         case "farm-device-host":
-          return [`device-host/${slot.id}`];
+          return [`device-host/farm/${slot.id}`];
       }
     }
   }
@@ -479,7 +560,11 @@ export function credentialPayloadDestination(payload: SyncedCredentialPayload): 
 function readAntigravityTokenFiles(
   stateDir: string,
   instanceId: string,
-): { readonly files: Readonly<Record<string, string>>; readonly maxMtimeMs: number } | null {
+): {
+  readonly files: Readonly<Record<string, string>>;
+  readonly mtimes: Readonly<Record<string, number>>;
+  readonly maxMtimeMs: number;
+} | null {
   const instanceHash = sha256Hex(instanceId);
   const acpDir = NodePath.join(
     stateDir,
@@ -489,6 +574,7 @@ function readAntigravityTokenFiles(
     "antigravity-acp",
   );
   const files: Record<string, string> = {};
+  const mtimes: Record<string, number> = {};
   let hasTokenFile = false;
   let maxMtimeMs = 0;
   for (const fileName of ANTIGRAVITY_SYNC_TOKEN_FILES) {
@@ -506,6 +592,7 @@ function readAntigravityTokenFiles(
         continue;
       }
       files[fileName] = bytesToBase64(Uint8Array.from(bytes));
+      mtimes[fileName] = stat.mtimeMs;
       if (stat.mtimeMs > maxMtimeMs) {
         maxMtimeMs = stat.mtimeMs;
       }
@@ -522,7 +609,7 @@ function readAntigravityTokenFiles(
       }
     }
   }
-  return hasTokenFile ? { files, maxMtimeMs } : null;
+  return hasTokenFile ? { files, mtimes, maxMtimeMs } : null;
 }
 
 function writeAntigravityTokenFiles(
@@ -596,12 +683,24 @@ function writeAntigravityTokenFiles(
           // Best-effort permissions.
         }
       }
-    } finally {
+      NodeFS.closeSync(writeFd);
+      writeFd = null;
+      NodeFS.renameSync(tmpPath, targetPath);
+    } catch (error) {
       if (writeFd !== null) {
-        NodeFS.closeSync(writeFd);
+        try {
+          NodeFS.closeSync(writeFd);
+        } catch {
+          // Best-effort close.
+        }
       }
+      try {
+        NodeFS.unlinkSync(tmpPath);
+      } catch {
+        // Best-effort temp cleanup.
+      }
+      throw error;
     }
-    NodeFS.renameSync(tmpPath, targetPath);
     wroteAny = true;
   }
   return wroteAny;
@@ -638,9 +737,11 @@ export const extractLocalSyncableCredentials = Effect.fn(
   } | null;
   readonly relayS3Target?: RelayS3TargetInfo | null;
   readonly machineOverrideKeys?: ReadonlySet<string>;
+  readonly originMemberId?: string;
 }) {
   const items: Array<ExtractedCredentialItem> = [];
   const seenKeys = new Set<string>();
+  const unreadableKeys = new Set<string>();
   const overrides = input.machineOverrideKeys ?? new Set<string>();
   const nowMs = input.wallNowMs ?? (yield* Clock.currentTimeMillis);
   const pushItem = (key: string, payload: SyncedCredentialPayload) => {
@@ -649,28 +750,44 @@ export const extractLocalSyncableCredentials = Effect.fn(
     if (overrideTargets.some((target) => overrides.has(target))) return;
     if (payload.destination.length === 0) return;
     seenKeys.add(key);
-    items.push({ key, payload });
+    items.push({
+      key,
+      payload:
+        input.originMemberId !== undefined
+          ? { ...payload, originMemberId: input.originMemberId }
+          : payload,
+    });
   };
 
-  const readSecretText = (secretName: string) =>
+  type SecretReadResult<T> =
+    | { readonly kind: "ok"; readonly value: T }
+    | { readonly kind: "missing" }
+    | { readonly kind: "error" };
+
+  const readSecretText = (secretName: string): Effect.Effect<SecretReadResult<string>> =>
     input.secretStore === undefined
-      ? Effect.succeed<string | null>(null)
-      : input.secretStore.get(secretName).pipe(
-          Effect.map(
-            Option.match({
-              onNone: () => null,
-              onSome: (bytes) => UTF8_DECODER.decode(bytes),
-            }),
-          ),
-          Effect.orElseSucceed(() => null),
+      ? Effect.succeed<SecretReadResult<string>>({ kind: "missing" })
+      : Effect.result(input.secretStore.get(secretName)).pipe(
+          Effect.map((res): SecretReadResult<string> => {
+            if (res._tag === "Failure") return { kind: "error" };
+            return Option.match(res.success, {
+              onNone: () => ({ kind: "missing" }),
+              onSome: (bytes) => ({ kind: "ok", value: UTF8_DECODER.decode(bytes) }),
+            });
+          }),
         );
 
-  const readSecretBytes = (secretName: string) =>
+  const readSecretBytes = (secretName: string): Effect.Effect<SecretReadResult<Uint8Array>> =>
     input.secretStore === undefined
-      ? Effect.succeed<Uint8Array | null>(null)
-      : input.secretStore.get(secretName).pipe(
-          Effect.map(Option.getOrNull),
-          Effect.orElseSucceed(() => null),
+      ? Effect.succeed<SecretReadResult<Uint8Array>>({ kind: "missing" })
+      : Effect.result(input.secretStore.get(secretName)).pipe(
+          Effect.map((res): SecretReadResult<Uint8Array> => {
+            if (res._tag === "Failure") return { kind: "error" };
+            return Option.match(res.success, {
+              onNone: () => ({ kind: "missing" }),
+              onSome: (bytes) => ({ kind: "ok", value: bytes }),
+            });
+          }),
         );
 
   // 1. Settings-backed secrets
@@ -692,17 +809,23 @@ export const extractLocalSyncableCredentials = Effect.fn(
   });
 
   for (const slot of settingsSecretSlots) {
+    const credKey = `settings-secret/${slot.secretName}`;
     let rawValue =
       !slot.redacted && slot.inMemoryValue.length > 0 && slot.inMemoryValue !== SECRET_REDACTED
         ? slot.inMemoryValue
         : null;
     if (rawValue === null) {
-      rawValue = yield* readSecretText(slot.secretName);
+      const readRes = yield* readSecretText(slot.secretName);
+      if (readRes.kind === "error") {
+        unreadableKeys.add(credKey);
+        continue;
+      }
+      rawValue = readRes.kind === "ok" ? readRes.value : null;
     }
     if (rawValue === null || rawValue.length === 0) continue;
     const slotMeta = resolveSlotFromMap(slot.secretName, slotMap);
     const destination = settingsSecretDestination(input.settings, slot.secretName, slotMeta);
-    pushItem(`settings-secret/${slot.secretName}`, {
+    pushItem(credKey, {
       kind: "settings-secret",
       secretName: slot.secretName,
       value: rawValue,
@@ -719,12 +842,18 @@ export const extractLocalSyncableCredentials = Effect.fn(
       const dest = mcpDestinationFingerprint(config, "env");
       for (const variable of transport.env) {
         if (!variable.sensitive || variable.secret !== undefined) continue;
+        const credKey = `mcp-secret/${b64url(serverName)}/env/${b64url(variable.name)}`;
         let value = !variable.valueRedacted && variable.value.length > 0 ? variable.value : null;
         if (value === null) {
-          value = yield* readSecretText(mcpEnvSecretName(serverName, "env", variable.name));
+          const readRes = yield* readSecretText(mcpEnvSecretName(serverName, "env", variable.name));
+          if (readRes.kind === "error") {
+            unreadableKeys.add(credKey);
+            continue;
+          }
+          value = readRes.kind === "ok" ? readRes.value : null;
         }
         if (value === null || value.length === 0) continue;
-        pushItem(`mcp-secret/${b64url(serverName)}/env/${b64url(variable.name)}`, {
+        pushItem(credKey, {
           kind: "mcp-env-secret",
           serverName,
           variableKind: "env",
@@ -738,12 +867,20 @@ export const extractLocalSyncableCredentials = Effect.fn(
       const headerDest = mcpDestinationFingerprint(config, "header");
       for (const variable of transport.headers) {
         if (!variable.sensitive || variable.secret !== undefined) continue;
+        const credKey = `mcp-secret/${b64url(serverName)}/header/${b64url(variable.name)}`;
         let value = !variable.valueRedacted && variable.value.length > 0 ? variable.value : null;
         if (value === null) {
-          value = yield* readSecretText(mcpEnvSecretName(serverName, "header", variable.name));
+          const readRes = yield* readSecretText(
+            mcpEnvSecretName(serverName, "header", variable.name),
+          );
+          if (readRes.kind === "error") {
+            unreadableKeys.add(credKey);
+            continue;
+          }
+          value = readRes.kind === "ok" ? readRes.value : null;
         }
         if (value === null || value.length === 0) continue;
-        pushItem(`mcp-secret/${b64url(serverName)}/header/${b64url(variable.name)}`, {
+        pushItem(credKey, {
           kind: "mcp-env-secret",
           serverName,
           variableKind: "header",
@@ -760,13 +897,22 @@ export const extractLocalSyncableCredentials = Effect.fn(
         clientSecret.sensitive &&
         clientSecret.secret === undefined
       ) {
+        const credKey = `mcp-secret/${b64url(serverName)}/oauth/clientSecret`;
         let value =
           !clientSecret.valueRedacted && clientSecret.value.length > 0 ? clientSecret.value : null;
         if (value === null) {
-          value = yield* readSecretText(mcpEnvSecretName(serverName, "oauth", "clientSecret"));
+          const readRes = yield* readSecretText(
+            mcpEnvSecretName(serverName, "oauth", "clientSecret"),
+          );
+          if (readRes.kind === "error") {
+            unreadableKeys.add(credKey);
+            value = null;
+          } else {
+            value = readRes.kind === "ok" ? readRes.value : null;
+          }
         }
         if (value !== null && value.length > 0) {
-          pushItem(`mcp-secret/${b64url(serverName)}/oauth/clientSecret`, {
+          pushItem(credKey, {
             kind: "mcp-env-secret",
             serverName,
             variableKind: "oauth",
@@ -779,15 +925,18 @@ export const extractLocalSyncableCredentials = Effect.fn(
       }
 
       const oauthKey = mcpClientOAuthSecretName(serverName, transport.url);
-      const tokenJson = yield* readSecretText(oauthKey);
-      if (tokenJson !== null && tokenJson.length > 0) {
+      const oauthCredKey = `mcp-oauth/${b64url(serverName)}/${sha256Hex(transport.url).slice(0, 16)}`;
+      const tokenRes = yield* readSecretText(oauthKey);
+      if (tokenRes.kind === "error") {
+        unreadableKeys.add(oauthCredKey);
+      } else if (tokenRes.kind === "ok" && tokenRes.value.length > 0) {
         const mtime = secretFileMtimeMs(input.secretStore, oauthKey);
-        pushItem(`mcp-oauth/${b64url(serverName)}/${sha256Hex(transport.url).slice(0, 16)}`, {
+        pushItem(oauthCredKey, {
           kind: "mcp-oauth",
           serverName,
           url: transport.url,
           destination: oauthDest,
-          tokenJson,
+          tokenJson: tokenRes.value,
           originUpdatedAtMs: mtime ?? nowMs,
         });
       }
@@ -816,15 +965,18 @@ export const extractLocalSyncableCredentials = Effect.fn(
     if (driverEntry !== undefined) {
       for (const driverKey of driverEntry.storeKeys) {
         const secretName = providerAuthStoreSecretName(driverKey, instanceId);
-        const rawBytes = yield* readSecretBytes(secretName);
-        if (rawBytes !== null && rawBytes.byteLength > 0) {
+        const credKey = `provider-auth-store/${driverKey}/${b64url(instanceId)}`;
+        const rawRes = yield* readSecretBytes(secretName);
+        if (rawRes.kind === "error") {
+          unreadableKeys.add(credKey);
+        } else if (rawRes.kind === "ok" && rawRes.value.byteLength > 0) {
           const mtime = secretFileMtimeMs(input.secretStore, secretName);
-          pushItem(`provider-auth-store/${driverKey}/${b64url(instanceId)}`, {
+          pushItem(credKey, {
             kind: "provider-auth-store",
             driverKey,
             instanceId,
             destination: providerDest,
-            valueB64: bytesToBase64(rawBytes),
+            valueB64: bytesToBase64(rawRes.value),
             originUpdatedAtMs: mtime ?? nowMs,
           });
         }
@@ -832,7 +984,7 @@ export const extractLocalSyncableCredentials = Effect.fn(
     }
   }
 
-  // 4. BYO S3 Relay credentials (bound to endpoint + bucket)
+  // 4. BYO S3 Relay credentials (bound to endpoint + bucket + prefix)
   const s3Dest = relayS3DestinationFingerprint(input.relayS3Target);
   if (
     s3Dest.length > 0 &&
@@ -853,7 +1005,10 @@ export const extractLocalSyncableCredentials = Effect.fn(
     });
   }
 
-  return items as ReadonlyArray<ExtractedCredentialItem>;
+  return {
+    items: items as ReadonlyArray<ExtractedCredentialItem>,
+    unreadableKeys: unreadableKeys as ReadonlySet<string>,
+  };
 });
 
 export function isEncryptedCredentialEnvelope(
@@ -934,6 +1089,14 @@ export function parseSyncedCredentialPayload(
       typeof record.originUpdatedAtMs === "number" && Number.isFinite(record.originUpdatedAtMs)
         ? record.originUpdatedAtMs
         : undefined;
+    const originMemberId =
+      typeof record.originMemberId === "string" && record.originMemberId.length > 0
+        ? record.originMemberId
+        : undefined;
+    const provenance = {
+      ...(originUpdatedAtMs !== undefined ? { originUpdatedAtMs } : {}),
+      ...(originMemberId !== undefined ? { originMemberId } : {}),
+    };
     switch (record.kind) {
       case "settings-secret":
         if (
@@ -948,7 +1111,7 @@ export function parseSyncedCredentialPayload(
             value: record.value,
             destination: record.destination,
             ...(slot !== undefined ? { slot } : {}),
-            ...(originUpdatedAtMs !== undefined ? { originUpdatedAtMs } : {}),
+            ...provenance,
           };
         }
         return null;
@@ -969,7 +1132,7 @@ export function parseSyncedCredentialPayload(
             variableName: record.variableName,
             value: record.value,
             destination: record.destination,
-            ...(originUpdatedAtMs !== undefined ? { originUpdatedAtMs } : {}),
+            ...provenance,
           };
         }
         return null;
@@ -986,7 +1149,7 @@ export function parseSyncedCredentialPayload(
             url: record.url,
             destination: record.destination,
             tokenJson: record.tokenJson,
-            ...(originUpdatedAtMs !== undefined ? { originUpdatedAtMs } : {}),
+            ...provenance,
           };
         }
         return null;
@@ -1003,7 +1166,7 @@ export function parseSyncedCredentialPayload(
             instanceId: record.instanceId,
             destination: record.destination,
             valueB64: record.valueB64,
-            ...(originUpdatedAtMs !== undefined ? { originUpdatedAtMs } : {}),
+            ...provenance,
           };
         }
         return null;
@@ -1022,7 +1185,7 @@ export function parseSyncedCredentialPayload(
             instanceId: record.instanceId,
             destination: record.destination,
             files: record.files as Readonly<Record<string, string>>,
-            ...(originUpdatedAtMs !== undefined ? { originUpdatedAtMs } : {}),
+            ...provenance,
           };
         }
         return null;
@@ -1040,7 +1203,7 @@ export function parseSyncedCredentialPayload(
             ...(typeof record.sessionToken === "string"
               ? { sessionToken: record.sessionToken }
               : {}),
-            ...(originUpdatedAtMs !== undefined ? { originUpdatedAtMs } : {}),
+            ...provenance,
           };
         }
         return null;
@@ -1066,8 +1229,10 @@ function updateMcpVariableSecretValue(
   if (variableKind === "env" && transport.type === "stdio") {
     let changed = false;
     const nextEnv: Array<McpServerVariable> = transport.env.map((variable) => {
-      if (variable.name !== variableName || variable.secret !== undefined) return variable;
-      if (variable.value === value && variable.sensitive && !variable.valueRedacted) {
+      if (!variable.sensitive || variable.name !== variableName || variable.secret !== undefined) {
+        return variable;
+      }
+      if (variable.value === value && !variable.valueRedacted) {
         return variable;
       }
       changed = true;
@@ -1080,8 +1245,10 @@ function updateMcpVariableSecretValue(
   if (variableKind === "header" && transport.type === "http") {
     let changed = false;
     const nextHeaders: Array<McpServerVariable> = transport.headers.map((variable) => {
-      if (variable.name !== variableName || variable.secret !== undefined) return variable;
-      if (variable.value === value && variable.sensitive && !variable.valueRedacted) {
+      if (!variable.sensitive || variable.name !== variableName || variable.secret !== undefined) {
+        return variable;
+      }
+      if (variable.value === value && !variable.valueRedacted) {
         return variable;
       }
       changed = true;
@@ -1213,6 +1380,14 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
 
     for (let index = 0; index < input.credentials.length; index += 1) {
       const cred = input.credentials[index]!;
+      // Reject untrusted or missing slot metadata BEFORE Class B / override checks so a peer
+      // cannot omit or spoof slot metadata to bypass approvals or machine overrides.
+      if (
+        cred.kind === "settings-secret" &&
+        !validateSettingsSecretSlot(cred.secretName, cred.slot)
+      ) {
+        continue;
+      }
       if (isBlockedByApprovalOrOverride(cred)) {
         continue;
       }
@@ -1278,6 +1453,15 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           const instance =
             input.currentSettings.providerInstances[cred.instanceId as ProviderInstanceId];
           if (instance === undefined) break;
+          const allowedDriverSpec = PROVIDER_CREDENTIAL_STORE_DRIVERS.find(
+            (spec) => spec.driver === instance.driver,
+          );
+          if (
+            allowedDriverSpec === undefined ||
+            !allowedDriverSpec.storeKeys.includes(cred.driverKey)
+          ) {
+            break;
+          }
           const localDest = providerDestinationFingerprint(instance);
           if (!destinationMatchesStrict(cred.destination, localDest)) break;
           const rawBytes = tryBase64ToBytes(cred.valueB64);
@@ -1321,12 +1505,27 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           const localDest = providerDestinationFingerprint(instance);
           if (!destinationMatchesStrict(cred.destination, localDest)) break;
           const existingFiles = readAntigravityTokenFiles(input.stateDir, cred.instanceId);
-          if (
-            existingFiles !== null &&
-            cred.originUpdatedAtMs !== undefined &&
-            existingFiles.maxMtimeMs > 0 &&
-            cred.originUpdatedAtMs <= existingFiles.maxMtimeMs
-          ) {
+          // Evaluate freshness per file so a partial write failure on file 2 retries file 2
+          // instead of being masked by file 1's newer local mtime.
+          const filesToWrite: Record<string, string> = {};
+          const allowedFiles = new Set<string>(ANTIGRAVITY_SYNC_TOKEN_FILES);
+          for (const [fileName, contentB64] of Object.entries(cred.files)) {
+            if (!allowedFiles.has(fileName) || typeof contentB64 !== "string") continue;
+            const existingB64 = existingFiles?.files[fileName];
+            if (existingB64 === contentB64) continue;
+            if (existingB64 !== undefined) {
+              const localFileMtime = existingFiles?.mtimes[fileName] ?? 0;
+              if (
+                cred.originUpdatedAtMs === undefined ||
+                localFileMtime <= 0 ||
+                cred.originUpdatedAtMs <= localFileMtime
+              ) {
+                continue;
+              }
+            }
+            filesToWrite[fileName] = contentB64;
+          }
+          if (Object.keys(filesToWrite).length === 0) {
             settledIndexes.add(index);
             break;
           }
@@ -1337,7 +1536,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
                 writeAntigravityTokenFiles(
                   input.stateDir!,
                   cred.instanceId,
-                  cred.files,
+                  filesToWrite,
                   hostPlatform,
                 ),
               catch: () => "write_failed" as const,
@@ -1388,6 +1587,9 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
         const currentSettingsSnapshot = nextSettings;
         const matchedSecretNames = new Set<string>();
         const mapped = mapSettingsSecrets(currentSettingsSnapshot, (secret) => {
+          if (!secret.sensitive) {
+            return { value: secret.value, redacted: secret.redacted };
+          }
           const incoming = settingsSecretsByName.get(secret.secretName);
           if (incoming === undefined) {
             return { value: secret.value, redacted: secret.redacted };
@@ -1430,6 +1632,16 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           if (slot === undefined) continue;
 
           if (slot.kind === "provider-config") {
+            const allowedFields = PROVIDER_SECRET_FIELDS.get(slot.driver);
+            if (
+              !isSafeRecordKey(slot.field) ||
+              allowedFields === undefined ||
+              !allowedFields.includes(slot.field) ||
+              (slot.serverHost !== undefined && !isSafeRecordKey(slot.serverHost)) ||
+              secretName !== providerConfigSecretName(slot)
+            ) {
+              continue;
+            }
             const instance = nextProviderInstances[slot.instanceId];
             if (instance === undefined || instance.driver !== slot.driver) continue;
             const localDest = providerDestinationFingerprint(instance);
@@ -1472,6 +1684,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
               }
             }
           } else if (slot.kind === "voice-cloud") {
+            if (secretName !== `voice-cloud-${slot.provider}`) continue;
             const localDest = `voice:${slot.provider}`;
             if (!destinationMatchesStrict(incoming.destination, localDest)) continue;
             if (
@@ -1486,6 +1699,22 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
               batchAppliedDelta += 1;
             }
           } else if (slot.kind === "source-control") {
+            const allowedFields = SOURCE_CONTROL_HOST_SECRET_FIELDS.get(slot.hostKind);
+            if (
+              !isSafeRecordKey(slot.hostKind) ||
+              !isSafeRecordKey(slot.field) ||
+              allowedFields === undefined ||
+              !allowedFields.includes(slot.field) ||
+              (slot.serverHost !== undefined && !isSafeRecordKey(slot.serverHost)) ||
+              secretName !==
+                sourceControlHostSecretName({
+                  kind: slot.hostKind,
+                  field: slot.field,
+                  serverHost: slot.serverHost ?? null,
+                })
+            ) {
+              continue;
+            }
             const existingHost = nextSourceControl[slot.hostKind];
             if (existingHost === undefined) continue;
             const localDest = `source-control:${slot.hostKind}:${slot.field}:${slot.serverHost ?? ""}`;

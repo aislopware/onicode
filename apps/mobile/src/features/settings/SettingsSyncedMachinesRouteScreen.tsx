@@ -898,7 +898,7 @@ function EnvironmentSyncSection(props: {
             icon={{ ios: "lock", android: "lock" }}
             label={gt`Sync credentials (E2EE)`}
             subtitle={
-              status.syncCredentials !== false
+              status.syncCredentials === true
                 ? status.syncedCredentialCount !== undefined && status.syncedCredentialCount > 0
                   ? gt`${plural(
                       { count: status.syncedCredentialCount },
@@ -910,7 +910,7 @@ function EnvironmentSyncSection(props: {
                   : gt`Provider keys, OAuth tokens, and MCP secrets sync end-to-end encrypted.`
                 : gt`Paused. New credential changes stay on this machine.`
             }
-            value={status.syncCredentials !== false}
+            value={status.syncCredentials === true}
             disabled={!canSetCredentialSync || busyAction !== null}
             onValueChange={(next) => void handleToggleCredentialSync(next)}
           />
