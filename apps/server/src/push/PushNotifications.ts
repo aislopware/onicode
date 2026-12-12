@@ -40,6 +40,7 @@ import {
   PUSH_ACTIVITY_KEEPALIVE_MS,
   PUSH_ACTIVITY_KEEPALIVE_RETRY_MS,
   PUSH_ANDROID_ACTIVITY_KEEPALIVE_MS,
+  PUSH_TERMINAL_ALERT_FRESH_MS,
   PUSH_TERMINAL_DISPLAY_MS,
   pushActivityIdentity,
   pushActivityCounts,
@@ -255,6 +256,16 @@ const isLive = (state: AgentAwarenessState | undefined) =>
   state !== undefined && !isTerminal(state.phase);
 const isExpiredTerminal = (state: AgentAwarenessState, now: number) =>
   isTerminal(state.phase) && now - Date.parse(state.updatedAt) > PUSH_TERMINAL_DISPLAY_MS;
+const isStaleTerminal = (thread: AgentAwarenessThread, state: AgentAwarenessState, now: number) =>
+  isExpiredTerminal(state, now) ||
+  (isTerminal(state.phase) &&
+    thread.latestRunCompletedAt != null &&
+    now - DateTime.toEpochMillis(thread.latestRunCompletedAt) > PUSH_TERMINAL_DISPLAY_MS);
+const terminalAlertKey = (thread: AgentAwarenessThread | undefined, state: AgentAwarenessState) =>
+  state.latestRunId ??
+  (thread?.latestRunCompletedAt != null
+    ? String(DateTime.toEpochMillis(thread.latestRunCompletedAt))
+    : state.updatedAt);
 
 // Checked at both current time (so snoozing a completed thread hides it immediately) and
 // completion time (so a completion processed after the wake stays silent too).
@@ -286,12 +297,7 @@ const shownAs = (state: AgentAwarenessState | undefined | null) =>
       ].join("\n");
 
 type Work =
-  | {
-      readonly _tag: "thread";
-      readonly threadId: ThreadId;
-      /** True only for explicit mark-unread, which intentionally brings an old result back. */
-      readonly allowTerminalResurface?: boolean;
-    }
+  | { readonly _tag: "thread"; readonly threadId: ThreadId }
   /** Re-project tracked threads of a renamed project so phone activities update `projectTitle`. */
   | { readonly _tag: "project"; readonly projectId: ProjectId }
   /** Re-project every tracked thread after the project-event stream (re)subscribes past a gap. */
@@ -313,6 +319,7 @@ type Work =
   | {
       readonly _tag: "relay";
       readonly sender: AuthSessionId;
+      readonly environments: ReadonlySet<EnvironmentId>;
       readonly entry: Relayed | null;
     }
   /** Publish again because time passed, not because a thread changed. */
@@ -364,6 +371,7 @@ interface Hub {
 /** A linked environment's threads this environment's card shows. */
 interface Relayed {
   readonly label: string;
+  readonly environments: ReadonlySet<EnvironmentId>;
   readonly threads: ReadonlyArray<AgentAwarenessState>;
   readonly devices: ReadonlySet<PushDeviceId>;
   /** Strictly increasing receipt order so later relays supersede older sessions even within 1 ms. */
@@ -448,10 +456,16 @@ const make = Effect.gen(function* () {
   /** When a hub is next due the threads it shows, though nothing changed. */
   let relayDueAt: number | undefined;
   /** Set while thread changes wait for the queue to empty before the activity is published. */
+  /** Recently alerted terminal runs per thread so snooze/settle/archive round-trips cannot alert twice. */
+  const alertedTerminalRuns = new Map<
+    ThreadId,
+    { readonly key: string; readonly expiresAt: number }
+  >();
   let activityStale = false;
   const pendingAlerts: Array<Alert> = [];
   let expiry: Fiber.Fiber<void> | undefined;
   let keepalive: Fiber.Fiber<void> | undefined;
+  let reseedRetry: Fiber.Fiber<void> | undefined;
 
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
@@ -575,35 +589,36 @@ const make = Effect.gen(function* () {
     for (const thread of snapshot.threads) {
       if (thread.archivedAt !== null) continue;
       const state = yield* project(thread, now);
-      if (state !== null && !isExpiredTerminal(state, now)) {
+      if (state !== null && !isStaleTerminal(thread, state, now)) {
         states.set(thread.id, state);
         threadProjects.set(thread.id, thread.projectId);
       }
     }
   });
 
-  const stopTracking = clearAllConfirmTimers.pipe(
-    Effect.andThen(
-      Effect.sync(() => {
-        tracking = false;
-        states.clear();
-        threadProjects.clear();
-        childRequests.clear();
-        delivered.clear();
-        refreshDueAt.clear();
-        paceDueAt.clear();
-        lastIosActivitySentSec.clear();
-        lastIosActivityTimestampSec.clear();
-        hubs.clear();
-        relayed.clear();
-        resurfaceThreads.clear();
-        relayDueAt = undefined;
-        activityStale = false;
-        lastReconciledAt = 0;
-        pendingAlerts.length = 0;
-      }),
-    ),
-  );
+  const stopTracking = Effect.gen(function* () {
+    yield* clearAllConfirmTimers;
+    if (reseedRetry !== undefined) {
+      yield* Fiber.interrupt(reseedRetry);
+      reseedRetry = undefined;
+    }
+    tracking = false;
+    states.clear();
+    threadProjects.clear();
+    childRequests.clear();
+    delivered.clear();
+    refreshDueAt.clear();
+    paceDueAt.clear();
+    lastIosActivitySentSec.clear();
+    lastIosActivityTimestampSec.clear();
+    hubs.clear();
+    relayed.clear();
+    alertedTerminalRuns.clear();
+    relayDueAt = undefined;
+    activityStale = false;
+    lastReconciledAt = 0;
+    pendingAlerts.length = 0;
+  });
 
   const send = Effect.fn("PushNotifications.send")(function* (
     device: PushDevices.PushDeviceRecord,
@@ -906,6 +921,9 @@ const make = Effect.gen(function* () {
         threadProjects.delete(threadId);
       }
     }
+    for (const [threadId, entry] of alertedTerminalRuns) {
+      if (entry.expiresAt <= now) alertedTerminalRuns.delete(threadId);
+    }
     const own = [...states.values()];
     const shown = pushActivityState({ title: label, states: own, nowMs: now });
     for (const [sender, entry] of relayed) {
@@ -945,6 +963,8 @@ const make = Effect.gen(function* () {
           relayedSources.push({ id: sender, label: entry.label, threads: freshThreads });
         }
       }
+      // Keep multi-peer titles deterministic across alternating keepalives so identity does not flap.
+      relayedSources.sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
       const sources = [
         ...(pushActivityShownStates(own, now).length > 0
           ? [{ id: "own", label, threads: own }]
@@ -1038,7 +1058,7 @@ const make = Effect.gen(function* () {
         const current = hub;
         current.inFlight = true;
         current.attemptedSent = sent;
-        yield* relay.report(hubId, { label: relayLabel, deviceIds, threads }).pipe(
+        yield* relay.report(hubId, { environmentId, label: relayLabel, deviceIds, threads }).pipe(
           Effect.map((covered) => ({ ok: true as const, covered: new Set(covered) })),
           Effect.catch((error) =>
             Effect.logDebug("push activity could not be shown on a linked environment's card", {
@@ -1175,10 +1195,7 @@ const make = Effect.gen(function* () {
         );
   });
 
-  const processThread = Effect.fn("PushNotifications.processThread")(function* (
-    changed: ThreadId,
-    allowTerminalResurface = false,
-  ) {
+  const processThread = Effect.fn("PushNotifications.processThread")(function* (changed: ThreadId) {
     if (!tracking) return null;
     const now = yield* Clock.currentTimeMillis;
     let threadId = changed;
@@ -1207,17 +1224,14 @@ const make = Effect.gen(function* () {
       projected.latestRunId === previous.latestRunId
         ? { ...projected, updatedAt: previous.updatedAt }
         : projected;
-    // Non-run updates (e.g. PR sync, metadata, unarchive, unsettle) bump updatedAt on already-expired
-    // terminal threads; ignore those unless the user explicitly marked the thread unread.
-    const staleTerminalResurface =
-      stabilized !== null &&
-      previous === undefined &&
-      isTerminal(stabilized.phase) &&
-      !allowTerminalResurface &&
-      thread?.latestRunCompletedAt != null &&
-      now - DateTime.toEpochMillis(thread.latestRunCompletedAt) > PUSH_TERMINAL_DISPLAY_MS;
+    // Non-run updates (e.g. PR sync, metadata, pin, unarchive, unsettle, unsnooze) bump updatedAt
+    // on already-expired terminal threads; drop them when not transitioning from a tracked state.
     const next =
-      stabilized !== null && (staleTerminalResurface || isExpiredTerminal(stabilized, now))
+      stabilized !== null &&
+      ((previous === undefined &&
+        thread !== undefined &&
+        isStaleTerminal(thread, stabilized, now)) ||
+        isExpiredTerminal(stabilized, now))
         ? null
         : stabilized;
     const runStatus = thread === undefined ? null : (thread.activityRunStatus ?? thread.status);
@@ -1288,7 +1302,7 @@ const make = Effect.gen(function* () {
       news !== null &&
       news.pendingRequestId !== undefined &&
       previous.pendingRequestId !== news.pendingRequestId;
-    const kind =
+    const rawKind =
       news === null
         ? null
         : pushAlertKind({
@@ -1302,6 +1316,23 @@ const make = Effect.gen(function* () {
                 : DateTime.toEpochMillis(thread.latestRunCompletedAt),
             nowMs: now,
           });
+    const alertKey =
+      news !== null && isTerminal(news.phase) ? terminalAlertKey(thread, news) : null;
+    const priorTerminalAlert = alertKey === null ? undefined : alertedTerminalRuns.get(threadId);
+    const kind =
+      rawKind !== null &&
+      alertKey !== null &&
+      priorTerminalAlert !== undefined &&
+      priorTerminalAlert.key === alertKey &&
+      now <= priorTerminalAlert.expiresAt
+        ? null
+        : rawKind;
+    if (kind !== null && alertKey !== null) {
+      alertedTerminalRuns.set(threadId, {
+        key: alertKey,
+        expiresAt: now + PUSH_TERMINAL_ALERT_FRESH_MS,
+      });
+    }
 
     if (next === null) {
       states.delete(threadId);
@@ -1325,7 +1356,6 @@ const make = Effect.gen(function* () {
   });
 
   const queuedThreads = new Set<ThreadId>();
-  const resurfaceThreads = new Set<ThreadId>();
   const queuedProjects = new Set<ProjectId>();
   let queuedRefreshProjects = false;
   let queuedReseed = false;
@@ -1343,11 +1373,20 @@ const make = Effect.gen(function* () {
   const reconcileTracked = Effect.fn("PushNotifications.reconcileTracked")(function* () {
     if (!tracking) return;
     const now = yield* Clock.currentTimeMillis;
-    if (now - lastReconciledAt < RECONCILE_MIN_INTERVAL_MS) return;
+    if (now >= lastReconciledAt && now - lastReconciledAt < RECONCILE_MIN_INTERVAL_MS) return;
     lastReconciledAt = now;
     const trackedIds = [...new Set([...childRequests.keys(), ...states.keys()])];
     for (const threadId of trackedIds) {
-      const alert = yield* processThread(threadId);
+      const alert = yield* processThread(threadId).pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.logWarning("push notifications periodic thread reconcile failed", {
+              threadId,
+              cause,
+            }).pipe(Effect.as(null)),
+        ),
+      );
       if (alert !== null) pendingAlerts.push(alert);
     }
   });
@@ -1356,9 +1395,7 @@ const make = Effect.gen(function* () {
       switch (work._tag) {
         case "thread": {
           queuedThreads.delete(work.threadId);
-          const allowTerminalResurface =
-            resurfaceThreads.delete(work.threadId) || work.allowTerminalResurface === true;
-          const alert = yield* processThread(work.threadId, allowTerminalResurface);
+          const alert = yield* processThread(work.threadId);
           if (alert !== null) pendingAlerts.push(alert);
           // Threads that change together cost each device one activity update, not one each.
           if (
@@ -1409,8 +1446,36 @@ const make = Effect.gen(function* () {
         case "reseed": {
           queuedReseed = false;
           if (!tracking) return;
-          yield* seed().pipe(Effect.tapCause(() => stopTracking));
-          return yield* publish(null);
+          if (reseedRetry !== undefined) {
+            yield* Fiber.interrupt(reseedRetry);
+            reseedRetry = undefined;
+          }
+          const seeded = yield* seed().pipe(
+            Effect.as(true),
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logWarning("push notifications reseed failed", { cause }).pipe(
+                  Effect.as(false),
+                ),
+            ),
+          );
+          if (!seeded) {
+            // Keep tracking enabled and retry instead of going permanently dark on transient DB errors.
+            reseedRetry = yield* Effect.sleep(PUSH_ACTIVITY_KEEPALIVE_RETRY_MS).pipe(
+              Effect.andThen(
+                Effect.suspend(() => {
+                  reseedRetry = undefined;
+                  return tracking ? enqueue({ _tag: "reseed" }) : Effect.void;
+                }),
+              ),
+              Effect.forkIn(scope),
+            );
+            return;
+          }
+          activityStale = true;
+          if (queuedThreads.size > 0 || queuedProjects.size > 0 || queuedRefreshProjects) return;
+          return yield* flushPendingAlerts;
         }
         case "end":
           return yield* endActivity(work.device);
@@ -1432,6 +1497,30 @@ const make = Effect.gen(function* () {
           return yield* publish(null);
         }
         case "relay": {
+          if (work.environments.size > 0) {
+            for (const [otherSender, otherEntry] of relayed) {
+              if (otherSender === work.sender) continue;
+              const touches = [...work.environments].some((envId) =>
+                otherEntry.environments.has(envId),
+              );
+              if (!touches) continue;
+              const remainingThreads = otherEntry.threads.filter(
+                (thread) => !work.environments.has(thread.environmentId),
+              );
+              const remainingEnvironments = new Set(
+                [...otherEntry.environments].filter((envId) => !work.environments.has(envId)),
+              );
+              if (remainingThreads.length === 0 || remainingEnvironments.size === 0) {
+                relayed.delete(otherSender);
+              } else {
+                relayed.set(otherSender, {
+                  ...otherEntry,
+                  environments: remainingEnvironments,
+                  threads: remainingThreads,
+                });
+              }
+            }
+          }
           if (work.entry === null) relayed.delete(work.sender);
           else relayed.set(work.sender, work.entry);
           if (!tracking) {
@@ -1467,7 +1556,6 @@ const make = Effect.gen(function* () {
   enqueue = (work) =>
     Effect.suspend(() => {
       if (work._tag === "thread") {
-        if (work.allowTerminalResurface === true) resurfaceThreads.add(work.threadId);
         // One queued read covers every event a thread emits before it runs.
         if (queuedThreads.has(work.threadId)) return Effect.void;
         queuedThreads.add(work.threadId);
@@ -1625,17 +1713,27 @@ const make = Effect.gen(function* () {
           .map((device) => device.deviceId),
       );
       const covered = request.deviceIds.filter((deviceId) => chose.has(deviceId));
+      const environments = new Set<EnvironmentId>();
+      if (covered.length > 0) {
+        if (request.environmentId !== undefined && request.environmentId !== environmentId) {
+          environments.add(request.environmentId);
+        }
+        for (const thread of request.threads) {
+          if (thread.environmentId !== environmentId) environments.add(thread.environmentId);
+        }
+      }
       const entry: Relayed | null =
         covered.length === 0 || request.threads.length === 0
           ? null
           : {
               label: request.label,
+              environments,
               threads: request.threads,
               devices: new Set(covered),
               seq: ++relaySeq,
               expiresAt: now + RELAY_LEASE_MS,
             };
-      yield* enqueue({ _tag: "relay", sender, entry });
+      yield* enqueue({ _tag: "relay", sender, environments, entry });
       return covered;
     }),
 
@@ -1646,9 +1744,11 @@ const make = Effect.gen(function* () {
           Stream.unwrap(
             Effect.gen(function* () {
               domainStreamAttempts += 1;
-              // Re-seed after a transient domain-event stream failure so missed transitions self-heal.
+              const afterSequence = yield* threads.getLatestEventSequence;
+              const stream = threads.streamDomainEventsFrom(afterSequence);
+              // Capture the stream cursor before queueing reseed so events committed during seed are never missed.
               if (domainStreamAttempts > 1 && tracking) yield* enqueue({ _tag: "reseed" });
-              return threads.streamDomainEvents;
+              return stream;
             }),
           ).pipe(
             Stream.tapCause((cause) =>
@@ -1660,13 +1760,7 @@ const make = Effect.gen(function* () {
           ),
           (event) =>
             tracking && changesPushActivity(event)
-              ? enqueue({
-                  _tag: "thread",
-                  threadId: event.threadId,
-                  ...(event.type === "thread.marked-unread"
-                    ? { allowTerminalResurface: true }
-                    : {}),
-                })
+              ? enqueue({ _tag: "thread", threadId: event.threadId })
               : Effect.void,
         ),
       );

@@ -163,7 +163,11 @@ const setup = Effect.fn(function* (options?: {
   ) => "delivered" | "unregistered" | "failed" | "unreachable";
   readonly onDeliver?: Effect.Effect<void>;
   /** Runs after the snapshot of every thread is read and before the service sees it. */
-  readonly onSnapshot?: Effect.Effect<void>;
+  readonly onSnapshot?: Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
+  /** Runs before reading one thread's snapshot. */
+  readonly onThreadRead?: (
+    threadId: ThreadId,
+  ) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
   /** The devices a linked environment's card takes; absent when it cannot be reached. */
   readonly hubCovers?: () => ReadonlyArray<PushDeviceId> | undefined;
   readonly onRelay?: Effect.Effect<void>;
@@ -178,6 +182,7 @@ const setup = Effect.fn(function* (options?: {
   const pulls = yield* Queue.unbounded<void>();
   const projectEvents = yield* Queue.unbounded<ApplicationStoredEvent | "fail">();
   const projectPulls = yield* Queue.unbounded<void>();
+  let domainSequence = 0;
   let projectSequence = 0;
 
   const stored = yield* Layer.build(
@@ -305,15 +310,21 @@ const setup = Effect.fn(function* (options?: {
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getAgentAwarenessSnapshot: (threadId) =>
-          Effect.sync(() => ({
-            threads: [...threads.values()]
-              .filter((thread) =>
-                threadId === undefined
-                  ? isListedThreadLineage(thread.lineage)
-                  : thread.id === threadId,
-              )
-              .map((thread) => ({ ...thread, lastVisitedAt: thread.lastVisitedAt ?? null })),
-          })).pipe(
+          (threadId === undefined
+            ? Effect.void
+            : (options?.onThreadRead?.(threadId) ?? Effect.void)
+          ).pipe(
+            Effect.andThen(
+              Effect.sync(() => ({
+                threads: [...threads.values()]
+                  .filter((thread) =>
+                    threadId === undefined
+                      ? isListedThreadLineage(thread.lineage)
+                      : thread.id === threadId,
+                  )
+                  .map((thread) => ({ ...thread, lastVisitedAt: thread.lastVisitedAt ?? null })),
+              })),
+            ),
             Effect.tap(() =>
               threadId === undefined ? (options?.onSnapshot ?? Effect.void) : Effect.void,
             ),
@@ -332,6 +343,7 @@ const setup = Effect.fn(function* (options?: {
               hasRemoteTasks: false,
             })),
           ),
+        getLatestEventSequence: Effect.sync(() => domainSequence),
         streamDomainEvents: Stream.fromEffectRepeat(
           Queue.offer(pulls, undefined).pipe(
             Effect.andThen(Queue.take(events)),
@@ -345,6 +357,20 @@ const setup = Effect.fn(function* (options?: {
             ),
           ),
         ),
+        streamDomainEventsFrom: () =>
+          Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(
+              Effect.andThen(Queue.take(events)),
+              Effect.filterOrFail(
+                (next): next is OrchestrationV2DomainEvent => next !== "fail",
+                () =>
+                  new Orchestrator.OrchestratorProjectionError({
+                    threadId: THREAD,
+                    cause: new Error("domain stream dropped"),
+                  }),
+              ),
+            ),
+          ),
       }),
     ]),
   );
@@ -445,14 +471,18 @@ const setup = Effect.fn(function* (options?: {
   const mutateWithoutEvent = (overrides: Partial<OrchestrationV2ThreadShell>) => {
     threads.set(overrides.id ?? THREAD, shell(overrides));
   };
+  /** Fails and reconnects the domain stream so `reseed` is queued without waiting for the worker to drain. */
+  const triggerDomainStreamReseed = Effect.gen(function* () {
+    yield* Queue.offer(events, "fail");
+    yield* TestClock.adjust("1 second");
+    yield* Queue.take(pulls);
+  });
   /** Fails the live domain stream and mutates thread state while disconnected, then awaits reconnect. */
   const failDomainStreamAndMutate = Effect.fn(function* (
     overrides: Partial<OrchestrationV2ThreadShell>,
   ) {
     threads.set(overrides.id ?? THREAD, shell(overrides));
-    yield* Queue.offer(events, "fail");
-    yield* TestClock.adjust("1 second");
-    yield* Queue.take(pulls);
+    yield* triggerDomainStreamReseed;
     yield* push.drain;
   });
   const register = Effect.fn(function* (
@@ -473,6 +503,7 @@ const setup = Effect.fn(function* (options?: {
     emit,
     change,
     mutateWithoutEvent,
+    triggerDomainStreamReseed,
     failDomainStreamAndMutate,
     updateProjectMeta,
     failProjectStreamAndRename,
@@ -2049,7 +2080,7 @@ describe("PushNotifications", () => {
     "hides a completed thread when snoozed later and ignores stale metadata/PR-sync resurfaces",
     () =>
       Effect.gen(function* () {
-        const { push, change, register, taken, messages } = yield* setup();
+        const { push, change, register, restart, taken, messages } = yield* setup();
         yield* register();
         taken();
 
@@ -2075,7 +2106,23 @@ describe("PushNotifications", () => {
         taken();
         messages.length = 0;
 
-        // After the 15m terminal window expires, metadata/PR-sync/unsettled events must not resurrect it.
+        // Unsnoozing within 2 minutes shows the result again without alerting a second time.
+        yield* change(
+          {
+            ...finishedAt(0),
+            snoozedAt: null,
+            snoozedUntil: null,
+            updatedAt: DateTime.makeUnsafe(20_000),
+          },
+          "thread.unsnoozed",
+        );
+        assert.strictEqual(messages.at(-1)?.activity?.state?.doneCount, 1);
+        assert.isUndefined(messages.at(-1)?.notification);
+        taken();
+        messages.length = 0;
+
+        // After the 15m terminal window expires, metadata/PR-sync/unsettled/unsnooze events must
+        // neither resurrect it live nor let a restart/reseed resurrect it.
         yield* TestClock.adjust("20 minutes");
         yield* push.drain;
         taken();
@@ -2084,6 +2131,7 @@ describe("PushNotifications", () => {
         for (const eventType of [
           "thread.pull-request-synced",
           "thread.metadata-updated",
+          "thread.pinned",
           "thread.unsettled",
           "thread.unsnoozed",
         ] as const) {
@@ -2099,23 +2147,30 @@ describe("PushNotifications", () => {
           assert.deepStrictEqual(taken(), []);
         }
 
-        // Explicit mark-unread intentionally brings the result back without alerting again.
-        yield* change(
-          {
-            ...finishedAt(0),
-            snoozedAt: null,
-            snoozedUntil: null,
-            updatedAt: DateTime.makeUnsafe(staleAt),
-          },
-          "thread.marked-unread",
-        );
+        // Restarting (re-running seed()) after updatedAt was bumped on the expired thread must also skip it.
+        const restarted = yield* restart;
+        yield* restarted.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state ?? null, null);
+        taken();
+        messages.length = 0;
+
+        // A genuinely new run after a snooze round-trip still alerts normally.
+        const freshAt = 21 * 60_000;
+        yield* TestClock.adjust("1 minute");
+        yield* change({
+          ...finishedAt(freshAt),
+          latestRunId: "run-new" as never,
+          updatedAt: DateTime.makeUnsafe(freshAt),
+        });
+        yield* TestClock.adjust("5 seconds");
+        yield* restarted.drain;
         assert.strictEqual(messages.at(-1)?.activity?.state?.doneCount, 1);
-        assert.isUndefined(messages.at(-1)?.notification);
+        assert.strictEqual(messages.at(-1)?.notification?.body, "Agent finished · onicode");
       }),
   );
 
   it.effect(
-    "deduplicates relayed hub threads across rotated peer sessions and ignores own environment echoes",
+    "deduplicates relayed hub threads across rotated peer sessions, evicts on empty relay, and keeps multi-peer titles deterministic",
     () =>
       Effect.gen(function* () {
         const { push, register, taken, messages } = yield* setup();
@@ -2151,7 +2206,7 @@ describe("PushNotifications", () => {
         assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 3);
         assert.strictEqual(messages.at(-1)?.activity?.state?.title, "mac-mini · MacBook Pro");
 
-        // Peer rotates to session 2 after peer-1 finishes; hub must supersede session 1 completely
+        // Peer rotates to session 2 after peer-1 finishes; hub must evict session 1 completely
         // (2 working total, not 3 or 4, and no duplicate label) and ignore own-env echoes.
         yield* push.acceptRelay({
           sender: AuthSessionId.make("session-peer-v2"),
@@ -2168,6 +2223,81 @@ describe("PushNotifications", () => {
           messages.at(-1)?.activity?.state?.activities.map((row) => row.threadId),
           ["peer-2", THREAD],
         );
+
+        // When session 2 later reports empty, session 1 must NOT come back as ghost working counts.
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-peer-v2"),
+          request: {
+            label: "MacBook Pro",
+            deviceIds: [PHONE],
+            threads: [],
+          },
+        });
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 1);
+        assert.strictEqual(messages.at(-1)?.activity?.state?.title, "mac-mini");
+
+        // Even if a rotated session's VERY FIRST report is already empty, carrying environmentId evicts prior sessions.
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-peer-v3"),
+          request: {
+            environmentId: EnvironmentId.make("env-peer"),
+            label: "MacBook Pro",
+            deviceIds: [PHONE],
+            threads: [relayedThread("env-peer", "peer-3")],
+          },
+        });
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 2);
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-peer-v4"),
+          request: {
+            environmentId: EnvironmentId.make("env-peer"),
+            label: "MacBook Pro",
+            deviceIds: [PHONE],
+            threads: [],
+          },
+        });
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 1);
+        assert.strictEqual(messages.at(-1)?.activity?.state?.title, "mac-mini");
+
+        // Multi-peer keepalives must keep the combined title deterministic so alternating refreshes do not flap.
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-alpha"),
+          request: {
+            environmentId: EnvironmentId.make("env-alpha"),
+            label: "Alpha",
+            deviceIds: [PHONE],
+            threads: [relayedThread("env-alpha", "alpha-1")],
+          },
+        });
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-beta"),
+          request: {
+            environmentId: EnvironmentId.make("env-beta"),
+            label: "Beta",
+            deviceIds: [PHONE],
+            threads: [relayedThread("env-beta", "beta-1")],
+          },
+        });
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state?.title, "mac-mini · Alpha · Beta");
+        taken();
+        messages.length = 0;
+
+        // Alpha refreshes later (higher seq than Beta); title stays "mac-mini · Alpha · Beta" and sends no spurious push.
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-alpha"),
+          request: {
+            environmentId: EnvironmentId.make("env-alpha"),
+            label: "Alpha",
+            deviceIds: [PHONE],
+            threads: [relayedThread("env-alpha", "alpha-1")],
+          },
+        });
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), []);
       }),
   );
 
@@ -2196,9 +2326,12 @@ describe("PushNotifications", () => {
   );
 
   it.effect(
-    "recovers after a domain-event stream outage and self-heals drifted tracked threads on keepalive",
+    "recovers after a domain-event stream outage, retries transient reseed failures, flushes deferred alerts, and isolates reconcile read errors",
     () =>
       Effect.gen(function* () {
+        let failSnapshotOnce = false;
+        let failBrokenThreadRead = false;
+        const BROKEN = ThreadId.make("thread-broken");
         const {
           push,
           change,
@@ -2207,36 +2340,105 @@ describe("PushNotifications", () => {
           register,
           taken,
           messages,
-        } = yield* setup();
+        } = yield* setup({
+          onSnapshot: Effect.suspend(() => {
+            if (!failSnapshotOnce) return Effect.void;
+            failSnapshotOnce = false;
+            return Effect.fail(
+              new Orchestrator.OrchestratorProjectionError({
+                threadId: THREAD,
+                cause: new Error("transient sqlite busy"),
+              }),
+            );
+          }),
+          onThreadRead: (threadId) =>
+            failBrokenThreadRead && threadId === BROKEN
+              ? Effect.fail(
+                  new Orchestrator.OrchestratorProjectionError({
+                    threadId,
+                    cause: new Error("corrupt row"),
+                  }),
+                )
+              : Effect.void,
+        });
         yield* register();
         taken();
         messages.length = 0;
 
-        // Simulate a thread completing while the domain-event stream drops and retries.
+        // Simulate a domain-event stream drop where the first reseed also hits a transient DB error:
+        // tracking must stay active and the scheduled reseed retry must recover and clear the card.
+        failSnapshotOnce = true;
         yield* failDomainStreamAndMutate({
           ...finishedAt(1_000),
           settledOverride: "settled",
         });
+        yield* TestClock.adjust("1 minute");
+        yield* push.drain;
         assert.strictEqual(messages.at(-1)?.activity?.state, null);
 
-        // Start a new running thread, then mutate it to settled without emitting a domain event:
-        // the periodic keepalive refresh must reconcile tracked threads and clear it.
-        yield* change({ status: "running" });
-        assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 1);
+        // Start two running threads; fail reads for BROKEN during periodic reconcile while THREAD settles.
+        // The error on BROKEN must not abort keepalive or stop THREAD from self-healing.
+        yield* change({ id: THREAD, status: "running" });
+        yield* change({ id: BROKEN, status: "running" });
+        assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 2);
         taken();
         messages.length = 0;
 
+        failBrokenThreadRead = true;
         mutateWithoutEvent({
+          id: THREAD,
           ...finishedAt(60_000),
           settledOverride: "settled",
         });
         yield* TestClock.adjust("50 minutes");
         yield* push.drain;
-        // Confirmation grace of 5s runs after reconcile detects completion; after 5s it clears.
+        // Confirmation grace of 5s runs after reconcile detects THREAD settled; BROKEN stays counted (1 active).
         yield* TestClock.adjust("5 seconds");
         yield* push.drain;
-        assert.strictEqual(messages.at(-1)?.activity?.state, null);
+        assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 1);
+
+        // Keepalive must STILL be armed after the isolated reconcile error.
+        taken();
+        messages.length = 0;
+        yield* TestClock.adjust("50 minutes");
+        yield* push.drain;
+        assert.strictEqual(taken().length, 1);
       }),
+  );
+
+  it.effect("flushes alerts deferred while a domain-event stream reseed is queued", () =>
+    Effect.gen(function* () {
+      const readStarted = yield* Deferred.make<void>();
+      const releaseRead = yield* Deferred.make<void>();
+      let blockNextRead = false;
+      const { push, emit, triggerDomainStreamReseed, register, taken, messages } = yield* setup({
+        onThreadRead: (threadId) =>
+          Effect.gen(function* () {
+            if (!blockNextRead || threadId !== THREAD) return;
+            blockNextRead = false;
+            yield* Deferred.succeed(readStarted, undefined);
+            yield* Deferred.await(releaseRead);
+          }),
+      });
+      yield* register();
+      taken();
+      messages.length = 0;
+
+      // Pause inside processThread while an approval alert is being computed.
+      blockNextRead = true;
+      yield* emit({ pendingRuntimeRequest: approval });
+      yield* Deferred.await(readStarted);
+
+      // While processThread is paused, drop & reconnect the domain stream so queuedReseed is true
+      // when case "thread" completes and defers pendingAlerts to case "reseed".
+      yield* triggerDomainStreamReseed;
+      yield* Deferred.succeed(releaseRead, undefined);
+      yield* push.drain;
+      assert.strictEqual(
+        messages.some((message) => message.notification?.body === "Approval needed · onicode"),
+        true,
+      );
+    }),
   );
 });
 

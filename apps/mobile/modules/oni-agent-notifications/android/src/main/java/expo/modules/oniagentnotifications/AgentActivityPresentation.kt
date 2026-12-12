@@ -158,7 +158,7 @@ internal class ActivityPresentation(
     if (multiThread) {
       builder.setSubText(
         listOfNotNull(
-          hero!!.project.takeIf { singleProject && it.isNotBlank() },
+          hero?.project?.takeIf { singleProject && it.isNotBlank() },
           if (activeCount > 0) {
             text.format(AgentText.ACTIVE_COUNT, activeCount)
           } else {
