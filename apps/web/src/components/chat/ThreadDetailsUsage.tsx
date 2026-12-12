@@ -489,15 +489,16 @@ export function UsageRow({
           {label}
         </span>
         {fill !== null ? (
-          <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
+          <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20 forced-colors:outline">
             {fill > 0 && segments !== null && segments.length > 0 ? (
               <span
-                className="absolute inset-y-0 left-0 flex overflow-hidden rounded-full"
+                className="absolute inset-y-0 left-0 flex overflow-hidden rounded-full forced-colors:bg-[Highlight]"
                 style={{ width: `max(${fill}%, 6px)` }}
               >
                 {segments.map((segment) => (
                   <span
                     key={segment.key}
+                    className="forced-colors:bg-[Highlight]"
                     style={{ flexGrow: segment.tokens, backgroundColor: segment.color }}
                   />
                 ))}
@@ -506,6 +507,7 @@ export function UsageRow({
               <span
                 className={cn(
                   "absolute inset-y-0 left-0 rounded-full",
+                  "forced-colors:bg-[Highlight]",
                   tone === "error"
                     ? "bg-error"
                     : tone === "warning"

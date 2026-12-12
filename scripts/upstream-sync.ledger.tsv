@@ -8764,3 +8764,4 @@ bf3d21f6fd	take	Pi standalone bun-binary maintenance resolver; isolated HostProc
 5bc75c8e44	take	fix(provider-core): Codex permission-profile rejections say Full access is blocked by policy (#53854)
 a103941880	take	fix(shared): close open raw HTML anchors at Markdown links for thread search and bare placeholders (#53852)
 ddaffabca4	take	fix(web): the active pull request mention suggestion shows in high contrast mode (#53855)
+a24bb3dee8	take	ThreadDetailsUsage forced-colors outline + Highlight fill including Onicode segmented bar branch
