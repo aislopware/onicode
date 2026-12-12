@@ -321,7 +321,7 @@ export const CLIENT_SETTINGS_SYNC = {
   wordWrap: "shared",
   mathRenderingEnabled: "shared",
 
-  // Device-local (never synced — 35 fields)
+  // Device-local (never synced — 32 fields)
   notificationMode: "local",
   inAppNotificationsEnabled: "local",
   panelAnimationDurationMs: "local",
@@ -343,9 +343,6 @@ export const CLIENT_SETTINGS_SYNC = {
   fontFamilyTerminal: "local",
   fontSmoothing: "local",
   onboardingCompletedAt: "local",
-  githubStarPromptDismissed: "local",
-  favorites: "local",
-  providerModelPreferences: "local",
   pullRequestMergeMethodOverrides: "local",
   sendShortcut: "local",
   voiceMicrophone: "local",
@@ -516,6 +513,28 @@ export const ProfileRelayConfig = Schema.Union([
 ]);
 export type ProfileRelayConfig = typeof ProfileRelayConfig.Type;
 
+export const ProfileSyncCoverageBucket = Schema.Struct({
+  local: NonNegativeInt,
+  synced: NonNegativeInt,
+  held: NonNegativeInt,
+});
+export type ProfileSyncCoverageBucket = typeof ProfileSyncCoverageBucket.Type;
+
+export const ProfileSyncRepoCoverage = Schema.Struct({
+  bound: NonNegativeInt,
+  unbound: NonNegativeInt,
+  remoteChanged: NonNegativeInt,
+});
+export type ProfileSyncRepoCoverage = typeof ProfileSyncRepoCoverage.Type;
+
+export const ProfileSyncCoverage = Schema.Struct({
+  repos: ProfileSyncRepoCoverage,
+  notes: ProfileSyncCoverageBucket,
+  instructions: ProfileSyncCoverageBucket,
+  settings: ProfileSyncCoverageBucket,
+});
+export type ProfileSyncCoverage = typeof ProfileSyncCoverage.Type;
+
 export const ProfileSyncStatus = Schema.Struct({
   enabled: Schema.Boolean,
   policyDeniedReason: Schema.optionalKey(Schema.String),
@@ -549,6 +568,9 @@ export const ProfileSyncStatus = Schema.Struct({
   syncedCredentialCount: Schema.optionalKey(NonNegativeInt),
   machineOverrideCount: Schema.optionalKey(NonNegativeInt),
   hasRelayS3Credentials: Schema.optionalKey(Schema.Boolean),
+  coverage: Schema.optionalKey(ProfileSyncCoverage),
+  relayUsable: Schema.optionalKey(Schema.Boolean),
+  relayUnusableReason: Schema.optionalKey(Schema.String),
 });
 export type ProfileSyncStatus = typeof ProfileSyncStatus.Type;
 

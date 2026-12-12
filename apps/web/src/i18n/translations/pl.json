@@ -27562,5 +27562,27 @@
   "1d693f240f41851d": "Cytuj",
   "dcb66ca96253d444": "Zacytuj zaznaczenie w kompozytorze",
   "d1e9fedec3944e77": "Skomentuj zaznaczenie",
-  "742ebcf8df19d4d8": "Skomentuj"
+  "742ebcf8df19d4d8": "Skomentuj",
+  "1e09bda1a46f3985": "Zakres synchronizacji",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " z ",
+    ["totalRepos"],
+    " repozytoriów połączonych · ",
+    ["synced"],
+    " z ",
+    ["totalNotes"],
+    " notatek zsynchronizowanych"
+  ],
+  "d83089669a5cd9ca": [["count"], " ze zmienionym remote"],
+  "8b276c8eecc61ac3": [["count"], " wstrzymanych"],
+  "c51866382504d968": "Przekaźnik skonfigurowany, ale niedostępny na tym komputerze",
+  "354e825c36692025": "Zatwierdź zsynchronizowaną konfigurację przekaźnika w sekcji Wymaga uwagi, zanim ten komputer będzie mógł z niej korzystać.",
+  "c84894029f2b1775": "Dodaj dane uwierzytelniające przekaźnika S3 na tym komputerze, aby mógł połączyć się ze wspólnym przekaźnikiem.",
+  "4abded1c659ab025": "Zasady zarządzane przez Twoją organizację blokują synchronizację przez przekaźnik na tym komputerze.",
+  "344aa4257ba93420": "Sprawdź konfigurację przekaźnika, aby komputery offline pozostawały zsynchronizowane.",
+  "8cd3bed98a2df980": "Skonfiguruj przekaźnik",
+  "ffbabef61017fb1d": "Inne komputery są nieosiągalne",
+  "1039eb8012484abc": "Żaden inny komputer nie jest obecnie połączony i nie skonfigurowano przekaźnika. Skonfiguruj przekaźnik, aby zmiany synchronizowały się nawet wtedy, gdy komputery nie są jednocześnie online.",
+  "f42e8ca9284e6e82": "Sprawdź i połącz"
 }

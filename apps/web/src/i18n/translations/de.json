@@ -25717,5 +25717,27 @@
   "1d693f240f41851d": "Zitieren",
   "dcb66ca96253d444": "Auswahl im Eingabefeld zitieren",
   "d1e9fedec3944e77": "Auswahl kommentieren",
-  "742ebcf8df19d4d8": "Kommentieren"
+  "742ebcf8df19d4d8": "Kommentieren",
+  "1e09bda1a46f3985": "Synchronisierungsabdeckung",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " von ",
+    ["totalRepos"],
+    " Repositories verknüpft · ",
+    ["synced"],
+    " von ",
+    ["totalNotes"],
+    " Notizen synchronisiert"
+  ],
+  "d83089669a5cd9ca": [["count"], " Remote geändert"],
+  "8b276c8eecc61ac3": [["count"], " zurückgehalten"],
+  "c51866382504d968": "Relay konfiguriert, aber auf diesem Gerät nicht nutzbar",
+  "354e825c36692025": "Genehmige die synchronisierte Relay-Konfiguration unter „Aufmerksamkeit erforderlich“, bevor dieses Gerät darüber synchronisieren kann.",
+  "c84894029f2b1775": "Füge auf diesem Gerät S3-Relay-Anmeldedaten hinzu, damit es dein gemeinsames Relay erreichen kann.",
+  "4abded1c659ab025": "Die verwaltete Richtlinie deiner Organisation blockiert die Relay-Synchronisierung auf diesem Gerät.",
+  "344aa4257ba93420": "Überprüfe deine Relay-Konfiguration, damit Offline-Geräte synchron bleiben.",
+  "8cd3bed98a2df980": "Relay einrichten",
+  "ffbabef61017fb1d": "Andere Geräte sind nicht erreichbar",
+  "1039eb8012484abc": "Derzeit ist kein anderes Gerät verbunden und kein Relay konfiguriert. Richte ein Relay ein, damit Änderungen auch dann synchronisiert werden, wenn Geräte nicht gleichzeitig online sind.",
+  "f42e8ca9284e6e82": "Prüfen und verknüpfen"
 }

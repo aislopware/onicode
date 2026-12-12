@@ -9,7 +9,7 @@ import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
-import { useClientSettings } from "../../hooks/useSettings";
+import { useClientSettings, useLegacyClientSettings } from "../../hooks/useSettings";
 import {
   defaultModelSelectionsAreMixed,
   getCustomModelOptionsByInstance,
@@ -56,6 +56,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const { scope, target, targets, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const clientSettings = useClientSettings();
+  const legacyClientSettings = useLegacyClientSettings();
   const updateSettings = useUpdateScopedSettings();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
@@ -92,6 +93,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       settings: candidate.settings,
       providers: providersByEnvironment.get(candidate.environmentId) ?? EMPTY_SERVER_PROVIDERS,
     })),
+    legacyClientSettings,
   );
   const automaticModel =
     targets.length > 0 &&

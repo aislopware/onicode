@@ -25703,5 +25703,27 @@
   "1d693f240f41851d": "Citar",
   "dcb66ca96253d444": "Citar selección en el cuadro de mensaje",
   "d1e9fedec3944e77": "Comentar la selección",
-  "742ebcf8df19d4d8": "Comentar"
+  "742ebcf8df19d4d8": "Comentar",
+  "1e09bda1a46f3985": "Cobertura de sincronización",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " de ",
+    ["totalRepos"],
+    " repositorios vinculados · ",
+    ["synced"],
+    " de ",
+    ["totalNotes"],
+    " notas sincronizadas"
+  ],
+  "d83089669a5cd9ca": [["count"], " con remoto cambiado"],
+  "8b276c8eecc61ac3": [["count"], " retenidas"],
+  "c51866382504d968": "Relay configurado pero no utilizable en este equipo",
+  "354e825c36692025": "Aprueba la configuración de relay sincronizada en Requiere atención antes de que este equipo pueda sincronizar a través de él.",
+  "c84894029f2b1775": "Añade credenciales de relay S3 en este equipo para que pueda conectarse a tu relay compartido.",
+  "4abded1c659ab025": "La política administrada de tu organización bloquea la sincronización por relay en este equipo.",
+  "344aa4257ba93420": "Revisa tu configuración de relay para que los equipos sin conexión sigan sincronizados.",
+  "8cd3bed98a2df980": "Configurar relay",
+  "ffbabef61017fb1d": "No se puede acceder a otros equipos",
+  "1039eb8012484abc": "No hay ningún otro equipo conectado actualmente ni un relay configurado. Configura un relay para sincronizar cambios aunque los equipos no estén en línea al mismo tiempo.",
+  "f42e8ca9284e6e82": "Revisar y vincular"
 }

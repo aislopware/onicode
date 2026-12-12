@@ -9,9 +9,13 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
+  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
+  DEFAULT_UNIFIED_SETTINGS,
+  LegacyClientSettings,
   requiredScopesForProjectMutation,
   requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
@@ -19,11 +23,16 @@ import {
   resolveProviderInstanceEnabled,
   ServerSettings,
   ServerSettingsPatch,
+  splitStoredClientSettings,
+  StoredClientSettingsSchema,
   withIdleCompaction,
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
+const decodeLegacyClientSettings = Schema.decodeUnknownSync(LegacyClientSettings);
+const decodeStoredClientSettings = Schema.decodeUnknownSync(StoredClientSettingsSchema);
+const encodeStoredClientSettings = Schema.encodeSync(StoredClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
 const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);
@@ -385,3 +394,86 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("zero-overlap unified settings and legacy client keys", () => {
+  it("keeps ServerSettings and ClientSettings schemas and patches strictly disjoint", () => {
+    const serverKeys = new Set(Object.keys(ServerSettings.fields));
+    const clientKeys = Object.keys(ClientSettingsSchema.fields);
+    const serverPatchKeys = new Set(Object.keys(ServerSettingsPatch.fields));
+    const clientPatchKeys = Object.keys(ClientSettingsPatch.fields);
+
+    expect(clientKeys.filter((key) => serverKeys.has(key))).toEqual([]);
+    expect(clientPatchKeys.filter((key) => serverPatchKeys.has(key))).toEqual([]);
+    expect(Object.hasOwn(DEFAULT_CLIENT_SETTINGS, "favorites")).toBe(false);
+    expect(Object.hasOwn(DEFAULT_CLIENT_SETTINGS, "githubStarPromptDismissed")).toBe(false);
+    expect(Object.hasOwn(DEFAULT_CLIENT_SETTINGS, "providerModelPreferences")).toBe(false);
+  });
+
+  it("builds DEFAULT_UNIFIED_SETTINGS server-last with resolved non-null model preferences", () => {
+    expect(DEFAULT_UNIFIED_SETTINGS.favorites).toEqual([]);
+    expect(DEFAULT_UNIFIED_SETTINGS.providerModelPreferences).toEqual({});
+    expect(DEFAULT_UNIFIED_SETTINGS.githubStarPromptDismissed).toBe(false);
+    expect(DEFAULT_UNIFIED_SETTINGS.wordWrap).toBe(DEFAULT_CLIENT_SETTINGS.wordWrap);
+    expect(DEFAULT_UNIFIED_SETTINGS.defaultRuntimeMode).toBe(
+      DEFAULT_SERVER_SETTINGS.defaultRuntimeMode,
+    );
+  });
+
+  it("decodes retired server-owned keys via LegacyClientSettings and preserves them in StoredClientSettingsSchema", () => {
+    const provider = ProviderInstanceId.make("codex_work");
+    const raw = {
+      wordWrap: false,
+      favorites: [{ provider, model: "gpt-5.6" }],
+      githubStarPromptDismissed: true,
+      providerModelPreferences: { [provider]: { hiddenModels: ["old"], modelOrder: ["gpt-5.6"] } },
+    };
+
+    const legacy = decodeLegacyClientSettings(raw);
+    expect(legacy).toEqual({
+      favorites: [{ provider, model: "gpt-5.6" }],
+      githubStarPromptDismissed: true,
+      providerModelPreferences: { [provider]: { hiddenModels: ["old"], modelOrder: ["gpt-5.6"] } },
+    });
+
+    const pureClient = decodeClientSettings(raw);
+    expect(pureClient.wordWrap).toBe(false);
+    expect(Object.hasOwn(pureClient, "favorites")).toBe(false);
+    expect(Object.hasOwn(pureClient, "githubStarPromptDismissed")).toBe(false);
+    expect(Object.hasOwn(pureClient, "providerModelPreferences")).toBe(false);
+
+    const stored = decodeStoredClientSettings(raw);
+    expect(encodeStoredClientSettings(stored)).toMatchObject(raw);
+    const split = splitStoredClientSettings(stored);
+    expect(split.settings).toEqual(pureClient);
+    expect(split.legacy).toEqual(legacy);
+    expect(split.unknown).toEqual({});
+  });
+
+  it("preserves unknown top-level keys across StoredClientSettings decode, update, and encode", () => {
+    const provider = ProviderInstanceId.make("codex_work");
+    const raw = {
+      wordWrap: false,
+      favorites: [{ provider, model: "gpt-5.6" }],
+      futureClientFeature: { enabled: true, threshold: 3 },
+      retiredExperimentalFlag: "kept",
+    };
+
+    const decoded = decodeStoredClientSettings(raw);
+    const updated = { ...decoded, wordWrap: true };
+    const encoded = encodeStoredClientSettings(updated) as Record<string, unknown>;
+
+    expect(encoded.wordWrap).toBe(true);
+    expect(encoded.favorites).toEqual([{ provider, model: "gpt-5.6" }]);
+    expect(encoded.futureClientFeature).toEqual({ enabled: true, threshold: 3 });
+    expect(encoded.retiredExperimentalFlag).toBe("kept");
+
+    const split = splitStoredClientSettings(decoded);
+    expect(Object.hasOwn(split.settings, "futureClientFeature")).toBe(false);
+    expect(Object.hasOwn(split.settings, "retiredExperimentalFlag")).toBe(false);
+    expect(split.legacy).toEqual({ favorites: [{ provider, model: "gpt-5.6" }] });
+    expect(split.unknown).toEqual({
+      futureClientFeature: { enabled: true, threshold: 3 },
+      retiredExperimentalFlag: "kept",
+    });
+  });
+});
