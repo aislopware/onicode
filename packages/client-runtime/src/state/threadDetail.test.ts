@@ -4,6 +4,7 @@ import {
   CheckpointScopeId,
   EnvironmentId,
   EventId,
+  ExecId,
   MessageId,
   NodeId,
   RunId,
@@ -331,6 +332,148 @@ describe("timelineVisibleTurnItemsAtom", () => {
       streaming: false,
       status: "completed",
     });
+    registry.dispose();
+  });
+
+  it("holds quiet and timeline atoms steady across running command_execution and dynamic_tool output deltas while turnItemOutputAtom streams", () => {
+    const commandItem: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }> = {
+      id: TurnItemId.make("item-cmd"),
+      threadId: ref.threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "command_execution",
+      status: "running",
+      title: null,
+      startedAt: v2Now,
+      completedAt: null,
+      updatedAt: v2Now,
+      input: "vp test",
+      output: "line 1\n",
+    };
+    const toolItem: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }> = {
+      id: TurnItemId.make("item-tool"),
+      threadId: ref.threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      type: "dynamic_tool",
+      status: "running",
+      title: null,
+      startedAt: v2Now,
+      completedAt: null,
+      updatedAt: v2Now,
+      toolName: "run_code",
+      input: { code: "return 1" },
+      output: "step 1",
+      codeModeProgress: {
+        execId: ExecId.make("exec-1"),
+        runId: RunId.make("run-1"),
+        seq: 1,
+        action: { kind: "oni_op", op: "oni.threads.wait", tool: "wait_for_thread" },
+        phase: "running",
+      },
+    };
+    const makeProjection = (
+      cmd: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>,
+      tool: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+      updatedAt = v2Now,
+    ): OrchestrationV2ThreadProjection => ({
+      ...withItem(cmd, updatedAt),
+      turnItems: [cmd, tool],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: ref.threadId,
+          sourceItemId: cmd.id,
+          item: cmd,
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: ref.threadId,
+          sourceItemId: tool.id,
+          item: tool,
+        },
+      ],
+    });
+    const stateAtom = Atom.make(
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some(makeProjection(commandItem, toolItem)),
+      }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const quietAtom = details.quietThreadAtom(ref);
+    const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
+    const cmdOutputAtom = details.turnItemOutputAtom(ref, commandItem.id);
+    const toolOutputAtom = details.turnItemOutputAtom(ref, toolItem.id);
+    const registry = AtomRegistry.make();
+    registry.mount(quietAtom);
+    registry.mount(timelineAtom);
+    registry.mount(cmdOutputAtom);
+    registry.mount(toolOutputAtom);
+
+    const firstQuiet = registry.get(quietAtom);
+    const firstTimeline = registry.get(timelineAtom);
+    expect(firstQuiet?.projection.turnItems[0]).toMatchObject({ hasOutput: true });
+    expect(firstQuiet?.projection.turnItems[1]).toMatchObject({ hasOutput: true });
+
+    // Streaming command output and codeModeProgress deltas keep both quiet & timeline atoms identical.
+    const nextCmd: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }> = {
+      ...commandItem,
+      output: "line 1\nline 2\n",
+      updatedAt: later,
+    };
+    const nextTool: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }> = {
+      ...toolItem,
+      output: "step 1\nstep 2",
+      updatedAt: later,
+      codeModeProgress: {
+        ...toolItem.codeModeProgress!,
+        seq: 2,
+      },
+    };
+    registry.set(
+      stateAtom,
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some(makeProjection(nextCmd, nextTool, later)),
+      }),
+    );
+    expect(registry.get(quietAtom)).toBe(firstQuiet);
+    expect(registry.get(timelineAtom)).toBe(firstTimeline);
+    expect(registry.get(cmdOutputAtom)).toMatchObject({ output: "line 1\nline 2\n" });
+    expect(registry.get(toolOutputAtom)).toMatchObject({
+      output: "step 1\nstep 2",
+      codeModeProgress: { seq: 2 },
+    });
+
+    // Completion status transition immediately updates quiet & timeline atoms.
+    const completedCmd: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }> = {
+      ...nextCmd,
+      status: "completed",
+      completedAt: later,
+      exitCode: 0,
+    };
+    registry.set(
+      stateAtom,
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some(makeProjection(completedCmd, nextTool, later)),
+      }),
+    );
+    expect(registry.get(quietAtom)).not.toBe(firstQuiet);
+    expect(registry.get(timelineAtom)).not.toBe(firstTimeline);
     registry.dispose();
   });
 });

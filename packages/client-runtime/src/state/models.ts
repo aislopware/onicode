@@ -44,14 +44,22 @@ export interface EnvironmentThread {
 type ProjectionTurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
 type StreamedProjectionTurnItem = Extract<
   ProjectionTurnItem,
-  { readonly type: "assistant_message" | "reasoning" }
+  { readonly type: "assistant_message" | "reasoning" | "command_execution" | "dynamic_tool" }
 >;
 
-/** A turn item without the fields that move while it streams. */
+/** A turn item without the fields that move while it streams. A full item is assignable to it. */
 export type ThreadStructureTurnItem =
   | Exclude<ProjectionTurnItem, StreamedProjectionTurnItem>
   | Omit<Extract<ProjectionTurnItem, { readonly type: "assistant_message" }>, "text" | "updatedAt">
-  | Omit<Extract<ProjectionTurnItem, { readonly type: "reasoning" }>, "text" | "updatedAt">;
+  | Omit<Extract<ProjectionTurnItem, { readonly type: "reasoning" }>, "text" | "updatedAt">
+  | (Omit<
+      Extract<ProjectionTurnItem, { readonly type: "command_execution" }>,
+      "output" | "updatedAt"
+    > & { readonly hasOutput?: boolean | undefined })
+  | (Omit<
+      Extract<ProjectionTurnItem, { readonly type: "dynamic_tool" }>,
+      "output" | "codeModeProgress" | "updatedAt"
+    > & { readonly hasOutput?: boolean | undefined });
 
 export type ThreadStructureVisibleTurnItem = Omit<
   OrchestrationV2ThreadProjection["visibleTurnItems"][number],

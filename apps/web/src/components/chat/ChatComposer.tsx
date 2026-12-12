@@ -139,7 +139,8 @@ import {
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
-  useComposerThreadDraft,
+  useComposerThreadDraftMeta,
+  useComposerThreadPrompt,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
@@ -362,6 +363,8 @@ import {
 } from "./ComposerCommandMenuLayer";
 import { useRestingComposerControlsLayout } from "./useRestingComposerControlsLayout";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
+
+const EMPTY_INLINE_FILE_ID_SET = new Set<string>();
 import {
   RuntimeModeLimitsTargetContext,
   runtimeModeLimitsTarget,
@@ -858,7 +861,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const applyThreadModelPick = useApplyThreadModelPick();
-  const composerDraft = useComposerThreadDraft(composerDraftTarget);
+  const composerDraft = useComposerThreadDraftMeta(composerDraftTarget);
+  const prompt = useComposerThreadPrompt(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
   const committedComposerDraftTargetRef = useRef(composerDraftTarget);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- publishes the committed draft target to refs read by async handlers
@@ -882,7 +886,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? removedEditingQueuedAttachments
     : undefined;
   const attachmentDraftTarget = questionAttachmentTarget ?? composerDraftTarget;
-  const attachmentDraft = useComposerThreadDraft(attachmentDraftTarget);
+  const attachmentDraft = useComposerThreadDraftMeta(attachmentDraftTarget);
   const questionTakesSnapShots =
     supportsQuestionAttachments &&
     activePendingProgress?.activeQuestion?.allowCustomAnswer !== false &&
@@ -932,11 +936,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     };
   }, []);
   const questionPreparations = useQuestionAttachmentPreparation((state) => state.counts);
-  const prompt = composerDraft.prompt;
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
   const inlineFileIdSet = (() => {
-    if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
+    if (questionAttachmentTarget || composerFiles.length === 0) return EMPTY_INLINE_FILE_ID_SET;
     const contextIds = new Set(collectInlineContextIds(prompt));
     return new Set(
       composerFiles
@@ -1612,7 +1615,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
   const showResumeAction =
     canResume &&
-    !composerDraftHasUserContent(composerDraft) &&
+    !composerDraftHasUserContent({ ...composerDraft, prompt }) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
   const collapsedComposerPrimaryActionDisabled =

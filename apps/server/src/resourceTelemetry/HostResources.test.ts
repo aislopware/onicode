@@ -16,6 +16,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as Config from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1146,4 +1147,45 @@ describe("HostResources pressure on Windows", () => {
       expect(pressure.memory).toBe("severe");
     }).pipe(Effect.provide(linuxHost({}, {}, "win32"))),
   );
+});
+
+describe("HostResources adaptive pressure interval", () => {
+  it.effect("slows pressure sampling from 5s to 30s while backgrounded", () => {
+    let foreground = false;
+    const layer = layerDarwin(Effect.succeed(1)).pipe(
+      Layer.provide(
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunOpportunisticWork: Effect.sync(() => foreground),
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const startCalls = host.statfsCalls;
+      const watch = yield* Effect.forkScoped(Stream.runDrain(hostResources.pressure), {
+        startImmediately: true,
+      });
+      yield* TestClock.adjust("200 millis");
+      const afterFirst = host.statfsCalls;
+      expect(afterFirst).toBeGreaterThan(startCalls);
+
+      // While backgrounded, 10s is not enough for a second sample (30s interval).
+      yield* TestClock.adjust("10 seconds");
+      expect(host.statfsCalls).toBe(afterFirst);
+
+      // Crossing 30s triggers the idle sample.
+      yield* TestClock.adjust("21 seconds");
+      const afterIdleSample = host.statfsCalls;
+      expect(afterIdleSample).toBeGreaterThan(afterFirst);
+
+      // Switching back to foreground resumes 5s polling after the in-flight sleep finishes.
+      foreground = true;
+      yield* TestClock.adjust("31 seconds");
+      const afterReturn = host.statfsCalls;
+      yield* TestClock.adjust("6 seconds");
+      expect(host.statfsCalls).toBeGreaterThan(afterReturn);
+      yield* Fiber.interrupt(watch);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  });
 });

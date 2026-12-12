@@ -139,7 +139,6 @@ it("offers Details for a task the line already shows only when the line is cut o
               title: null,
               startedAt: null,
               completedAt: null,
-              updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
               type: "command_execution",
               input: "sleep 600 && echo done",
             },

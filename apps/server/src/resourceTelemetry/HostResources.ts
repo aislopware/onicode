@@ -24,11 +24,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as Config from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -312,9 +312,11 @@ export function nextPressureLevels(
   return { memory, cpu, io, disk };
 }
 
-const PRESSURE_INTERVAL = "5 seconds";
-// Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
-const EPISODE_GAP_MS = 30_000;
+const PRESSURE_INTERVAL_ACTIVE = Duration.seconds(5);
+const PRESSURE_INTERVAL_IDLE = Duration.seconds(30);
+// Sampling slows while backgrounded and stops while nobody listens; allow a full idle sample
+// interval before assuming a previous severe episode cleared.
+const EPISODE_GAP_MS = 60_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
@@ -1378,9 +1380,21 @@ const make = Effect.fn("makeHostResources")(function* () {
     lookup: (_key: "host") => sample(),
     timeToLive: "5 seconds",
   });
-  const pressure = yield* Stream.fromEffectSchedule(
-    samplePressure(),
-    Schedule.spaced(PRESSURE_INTERVAL),
+  const backgroundPolicy = yield* Effect.serviceOption(BackgroundPolicy.BackgroundPolicy);
+  const nextPressureDelay =
+    backgroundPolicy._tag === "None"
+      ? Effect.succeed(PRESSURE_INTERVAL_ACTIVE)
+      : Effect.map(backgroundPolicy.value.shouldRunOpportunisticWork, (active) =>
+          active ? PRESSURE_INTERVAL_ACTIVE : PRESSURE_INTERVAL_IDLE,
+        );
+  const pressure = yield* Stream.concat(
+    Stream.fromEffect(samplePressure()),
+    Stream.fromEffect(
+      nextPressureDelay.pipe(
+        Effect.flatMap((delay) => Effect.sleep(delay)),
+        Effect.andThen(samplePressure()),
+      ),
+    ).pipe(Stream.forever),
   ).pipe(
     Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
     Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),

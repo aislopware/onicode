@@ -28,6 +28,7 @@ import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import { useTurnItemOutput } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import { Button } from "../ui/button";
 import ChatMarkdown from "../ChatMarkdown";
@@ -134,7 +135,19 @@ function useFetchedTurnItem(
 ) {
   const gt = useGT();
   const messages = useMessages();
-  const wireItem = projectedItem.item;
+  const projectedWireItem = projectedItem.item;
+  const isLiveTool =
+    source === undefined &&
+    projectedWireItem.status === "running" &&
+    (projectedWireItem.type === "command_execution" || projectedWireItem.type === "dynamic_tool");
+  const liveToolItem = useTurnItemOutput(
+    isLiveTool ? { environmentId, threadId: projectedItem.sourceThreadId } : null,
+    projectedItem.sourceItemId,
+  );
+  const wireItem =
+    liveToolItem !== null && liveToolItem.type === projectedWireItem.type
+      ? liveToolItem
+      : projectedWireItem;
   const fetches = !skip && turnItemNeedsDetailFetch(wireItem);
   const detail = useTurnItemDetail(
     fetches

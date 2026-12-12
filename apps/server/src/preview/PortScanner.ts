@@ -15,12 +15,12 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -600,6 +600,7 @@ const isCommandNotFound = (error: ProcessRunner.ProcessSpawnError): boolean =>
 
 /** @public */
 export const make = Effect.gen(function* PortDiscoveryMake() {
+  const serviceScope = yield* Scope.Scope;
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const fileSystem = yield* FileSystem.FileSystem;
   const hostPlatform = yield* HostProcess.Platform;
@@ -1265,31 +1266,73 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const scheduledPoll = Ref.get(stateRef).pipe(
     Effect.flatMap((state) =>
       state.retainCount === 0
-        ? clearIdleCaches
+        ? Effect.void
         : backgroundPolicy.shouldRunOpportunisticWork.pipe(
             Effect.flatMap((foreground) => (foreground ? pollIfRetained : Effect.void)),
           ),
     ),
   );
-  yield* Effect.forkScoped(
-    scheduledPoll.pipe(Effect.repeat(Schedule.spaced(POLL_INTERVAL)), withoutParentSpan),
-  );
+  // Start the poll loop lazily while at least one client retains discovery, and stop it when idle
+  // so no periodic wakeups fire while unused.
+  const retentionSemaphore = yield* Semaphore.make(1);
+  const pollFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
+  const idleCleanupFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
 
   const acquireRetention = Effect.fn("PortDiscovery.retain")(function* () {
     requestAgentScan();
-    const wasIdle = yield* Ref.modify(stateRef, (state) => [
-      state.retainCount === 0,
-      { ...state, retainCount: state.retainCount + 1 },
-    ]);
+    const wasIdle = yield* retentionSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const idleBefore = yield* Ref.modify(stateRef, (state) => [
+          state.retainCount === 0,
+          { ...state, retainCount: state.retainCount + 1 },
+        ]);
+        if (!idleBefore) return false;
+        const pendingCleanup = yield* Ref.getAndSet(idleCleanupFiberRef, null);
+        if (pendingCleanup !== null) {
+          yield* Fiber.interrupt(pendingCleanup);
+        }
+        const existingPoll = yield* Ref.get(pollFiberRef);
+        if (existingPoll === null) {
+          const fiber = yield* Effect.sleep(POLL_INTERVAL).pipe(
+            Effect.andThen(scheduledPoll),
+            Effect.forever,
+            Effect.asVoid,
+            withoutParentSpan,
+            Effect.forkIn(serviceScope, { startImmediately: true }),
+          );
+          yield* Ref.set(pollFiberRef, fiber);
+        }
+        return true;
+      }),
+    );
     if (wasIdle) {
       yield* pollTick();
     }
   });
 
-  const releaseRetention = Ref.update(stateRef, (state) => ({
-    ...state,
-    retainCount: Math.max(0, state.retainCount - 1),
-  }));
+  const releaseRetention = retentionSemaphore.withPermits(1)(
+    Effect.gen(function* () {
+      const becameIdle = yield* Ref.modify(stateRef, (state) => {
+        const nextCount = Math.max(0, state.retainCount - 1);
+        return [state.retainCount > 0 && nextCount === 0, { ...state, retainCount: nextCount }];
+      });
+      if (!becameIdle) return;
+      const runningPoll = yield* Ref.getAndSet(pollFiberRef, null);
+      if (runningPoll !== null) {
+        yield* Fiber.interrupt(runningPoll);
+      }
+      const existingCleanup = yield* Ref.getAndSet(idleCleanupFiberRef, null);
+      if (existingCleanup !== null) {
+        yield* Fiber.interrupt(existingCleanup);
+      }
+      const cleanupFiber = yield* Effect.sleep(POLL_INTERVAL).pipe(
+        Effect.andThen(clearIdleCaches),
+        withoutParentSpan,
+        Effect.forkIn(serviceScope, { startImmediately: true }),
+      );
+      yield* Ref.set(idleCleanupFiberRef, cleanupFiber);
+    }),
+  );
 
   const retain: PortDiscovery["Service"]["retain"] = Effect.acquireRelease(
     acquireRetention(),

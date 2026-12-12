@@ -55,7 +55,7 @@ import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
-import { useThreadShellTitle } from "../../state/entities";
+import { useThreadShellTitle, useTurnItemOutput } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/presentation";
@@ -424,6 +424,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
+  const isStreamingTool =
+    item !== undefined &&
+    item.status === "running" &&
+    (item.type === "command_execution" || item.type === "dynamic_tool");
+  const liveToolItem = useTurnItemOutput(isStreamingTool ? threadRef : null, item?.id);
+  const currentItem = liveToolItem ?? item;
   // A notice is its message: it wraps, and a long one opens in place instead of in a panel.
   const isNotice = workEntry.itemType === "system_notice";
   // Other rows whose details only repeat the label open in place the same way, when it is cut off.
@@ -552,14 +558,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
-  const activeExec =
-    workEntry.projectedItem === undefined
-      ? undefined
-      : activeCodeExecOfTurnItem(workEntry.projectedItem.item);
+  const activeExec = currentItem === undefined ? undefined : activeCodeExecOfTurnItem(currentItem);
   const memorySaved =
-    workEntry.projectedItem?.item.type === "dynamic_tool"
-      ? memorySavedOfToolOutput(workEntry.projectedItem.item.output)
-      : [];
+    currentItem?.type === "dynamic_tool" ? memorySavedOfToolOutput(currentItem.output) : [];
   const skill =
     payload?.type === "dynamic_tool"
       ? claudeSkillInvocation(payload.toolName, payload.input)
@@ -611,9 +612,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   ) : null;
   const showsPlainToolOutput =
     plainOutput !== undefined &&
-    item !== undefined &&
-    (turnItemNeedsDetailFetch(item) ||
-      (fileRead && item.type === "dynamic_tool" && item.output != null));
+    currentItem !== undefined &&
+    (turnItemNeedsDetailFetch(currentItem) ||
+      (fileRead && currentItem.type === "dynamic_tool" && currentItem.output != null));
   const canExpandProjectedItem = labelOnly
     ? expanded || labelCutOff
     : plainOutput !== undefined

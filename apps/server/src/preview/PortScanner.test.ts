@@ -1779,3 +1779,52 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
+
+effectIt.effect(
+  "lazily starts its poll loop on retain and stops polling once all retainers release",
+  () => {
+    let lsofRuns = 0;
+    const layer = PortScanner.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerForeground,
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: () =>
+              Effect.sync(() => {
+                lsofRuns += 1;
+                return processOutput("");
+              }),
+          }),
+          Layer.succeed(HostProcess.Platform, "linux"),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      yield* scanner.registerTerminalProcesses({
+        threadId: "lazy-thread",
+        terminalId: "lazy-term",
+        processIds: [1234],
+      });
+      // Idle before any retainer: advancing clock triggers zero scans.
+      yield* TestClock.adjust(Duration.seconds(30));
+      expect(lsofRuns).toBe(0);
+
+      // Retaining starts polling immediately and ticks on POLL_INTERVAL.
+      const retainScope = yield* Scope.make();
+      yield* scanner.retain.pipe(Effect.provideService(Scope.Scope, retainScope));
+      const afterRetain = lsofRuns;
+      expect(afterRetain).toBeGreaterThan(0);
+      yield* TestClock.adjust(Duration.seconds(6));
+      expect(lsofRuns).toBeGreaterThan(afterRetain);
+
+      // Releasing stops the poll loop; advancing clock well past idle cleanup triggers zero further scans.
+      yield* Scope.close(retainScope, Exit.void);
+      const afterRelease = lsofRuns;
+      yield* TestClock.adjust(Duration.seconds(30));
+      expect(lsofRuns).toBe(afterRelease);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
