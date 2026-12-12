@@ -8969,3 +8969,4 @@ f9d13c1887	take	Ported excludeSubagents in getPullRequestSnapshot using payloadF
 c39b396c44	skip	kept Onicode's HostProcess.NetworkInterfaces + isLinkLocalAddress filter (6703f593fdb/9bed5745538): already excludes IPv6 fe80::/10, IPv4 169.254/16, tunnels, bridges, and host-only adapters before sshdListensOnAny, already tested in RemoteOpenTargets.test.ts:220-257
 54795a9af0	skip	removed surface: apps/docs (blume/@astrojs/mdx absent from pnpm-workspace.yaml and pnpm-lock.yaml)
 38bf07b487	take	Ported leading-space slash command menu support; omitted mobile-nitro, preserved providerSessionViews
+a7d41cbd91	take	fix(web): screen readers name the provider display name field (#54370)
