@@ -7006,6 +7006,7 @@
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Ticket",
   "419f0d628cf40808": "Branche",
   "bbb46141e6b2842e": "ID ou lien",
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
@@ -12456,6 +12457,11 @@
   "afe1328f3e38b026": "Impossible de quitter le profil de synchronisation.",
   "0132654708c1d7f8": "Impossible de résoudre le conflit de membre.",
   "eb971e17da636581": "Impossible de réinitialiser le remplacement au profil partagé.",
+  "2a904865d42a9649": "Surcharges locales effacées. Cette machine suit désormais le profil partagé.",
+  "b7a8169cea8ad54e": "Impossible d’effacer les surcharges locales.",
+  "511a21b8c169c8d2": "Synchronisation chiffrée de bout en bout des identifiants activée.",
+  "633d6740c3f83a39": "Synchronisation des identifiants en pause. Les machines existantes conservent leurs identifiants locaux.",
+  "f92b364ec4e5fb20": "Impossible de mettre à jour le paramètre de synchronisation des identifiants.",
   "0041c6e72ce46d72": "Dissocier la synchronisation du dépôt ?",
   "218db4fe40635203": [
     ["project"],
@@ -12495,7 +12501,9 @@
   "d8b04cc793c93be1": "Résolvez localement les conflits de membres afin que la synchronisation reprenne pour les entrées concernées.",
   "951217d1dad24180": "Conflit de suppression mutuelle",
   "0934582aa2da8be9": "Réplique dupliquée détectée",
-  "1c3e515941d5f52c": [["connected"], "/", ["total"], " pairs en ligne"],
+  "5d91deb6e6c5cb88": "Prêt",
+  "bc8a80b073b7c898": "Synchronisé",
+  "631361fd3c8e6929": "En attente d’un pair",
   "3af997dd5e9d4fd5": [
     [
       "count",
@@ -12509,6 +12517,19 @@
     ["size"],
     " ressources synchronisées"
   ],
+  "c26f12142fa586d7": "Synchroniser les identifiants (E2EE)",
+  "0a18d6e7fc6c920f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " identifiant chiffré synchronisé entre vos machines."],
+        "other": [["count"], " identifiants chiffrés synchronisés entre vos machines."]
+      }
+    ]
+  ],
+  "c4236753b8478425": "Les clés fournisseurs, jetons OAuth et secrets MCP sont synchronisés avec chiffrement de bout en bout.",
+  "2ca5656ff81f22d0": "En pause. Les nouvelles modifications d’identifiants restent sur cette machine.",
   "ea9332c4741b2afe": "Synchroniser maintenant",
   "04093c35bd29f562": "Attention et approbations requises",
   "825d05acf05ab566": [
@@ -12544,12 +12565,13 @@
   "a6f47b15033b4d81": "Aucun relais hors ligne configuré",
   "2c350160bc752743": "Relais chiffré S3",
   "674d9cf9165edfc3": "Relais de dossier synchronisé",
-  "c90da13fa3cdd713": "Remplacements de la machine",
-  "95959b95ce64c90f": [
+  "510ee77f8f8928ed": "Surcharges locales",
+  "380407f86ebdba80": [
     "Ces paramètres remplacent le profil partagé sur ",
     ["machine"],
-    ". Réinitialisez une entrée pour hériter à nouveau de la valeur du profil partagé."
+    ". Effacez-les pour supprimer le profil local distinct."
   ],
+  "21cfa6f3cd6d6ac9": ["Supprimer toutes les surcharges locales (", ["count"], ")"],
   "5d81195922b55ab5": "Réinitialiser au profil partagé",
   "761a69f6c2b444b6": "Déclencheurs de workflows sur cette machine",
   "6727830246342590": "Les déclencheurs des workflows synchronisés sont désactivés par défaut sur les pairs pour éviter les exécutions automatiques en double.",
@@ -12568,7 +12590,7 @@
   "5d5749787020dab0": "Finalisation des exécutions actives avant suppression.",
   "c50712bda53ff349": "Workflow synchronisé · déclencheurs automatiques locaux",
   "fd320a2380dfb6dc": "Déclencheurs automatiques locaux",
-  "f71466c75ff94e96": "Synchronisez paramètres, instructions, mémoire, skills, plugins, serveurs MCP et workflows sur vos machines avec une synchronisation signée de bout en bout. Les modifications exécutables attendent toujours une approbation locale.",
+  "dc24b0a2eec57032": "Synchronisez paramètres, identifiants chiffrés, instructions, mémoire, compétences, plugins, serveurs MCP et workflows entre vos machines. Rejoindre un profil adopte proprement le profil partagé sans surcharges locales distinctes.",
   "05f1cbfc283ddc57": "Mettez à jour Onicode sur cette machine pour utiliser Machines synchronisées.",
   "a743f85130edd983": "Chargement de l’état de synchronisation…",
   "c0cc373effe52208": "Synchronisation désactivée par stratégie",
@@ -15625,7 +15647,9 @@
   "386970de589b9a12": "Que doit faire l’agent à chaque fois ?",
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Réordonner ", ["item"]],
+  "c43a49756f9f1333": "Profil partagé",
   "cad1b4daa85f3b10": "Filtrer les environnements et projets des paramètres",
+  "3300eb13b48c3967": [["profile"], " (", ["count"], ")"],
   "2cc08647bf57a097": [
     [
       "count",
@@ -15636,6 +15660,7 @@
       }
     ]
   ],
+  "e735b8e745f8366a": "Profil synchronisé et machines autonomes",
   "02696cd6db3aca1f": "Tous les environnements connectés",
   "a5e29a3587e3625c": [["project"], " · Archivé"],
   "7f82a2bdd249e4f9": "Utiliser les valeurs par défaut",
@@ -15938,6 +15963,5 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "c58b93a7d1fc5b54": "Ticket"
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

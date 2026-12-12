@@ -1,11 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useGT, plural, part } from "gt-react-native";
 import { resolveEnvironmentMachineKind } from "@onicode/contracts";
 
 import type { AppBarMenu } from "../../../components/ui/AppBar.types";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
-import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
+import { offersProfileSync, profileSyncEnvironment } from "../../../state/profileSync";
+import { useSettingsEnvironmentFilter, type SettingsTarget } from "../settings-environment-filter";
 
-/** The settings scope filter, as an `AppBar` menu. */
+/** The settings scope filter, as an `AppBar` menu. Collapses synced machines into their Sync Profile. */
 export function useSettingsEnvironmentMenu(): AppBarMenu {
   const gt = useGT();
   const {
@@ -18,6 +20,38 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
     selectedProjectKey,
     selectProject,
   } = useSettingsEnvironmentFilter();
+
+  const syncCapableIds = availableTargets
+    .filter((entry) => offersProfileSync(entry.serverConfig))
+    .map((entry) => entry.environmentId);
+  const profileInfoMap = useAtomValue(
+    profileSyncEnvironment.environmentProfileInfoMapAtom(syncCapableIds),
+  );
+
+  const syncedByProfile = new Map<
+    string,
+    { readonly profileName: string | null; readonly targets: SettingsTarget[] }
+  >();
+  const standaloneTargets: SettingsTarget[] = [];
+  for (const entry of availableTargets) {
+    const info = profileInfoMap.get(entry.environmentId);
+    const pid = info !== undefined ? info.profileId : (entry.serverConfig.profileId ?? null);
+    if (pid !== null) {
+      const existing = syncedByProfile.get(pid);
+      if (existing) {
+        existing.targets.push(entry);
+      } else {
+        syncedByProfile.set(pid, { profileName: info?.profileName ?? null, targets: [entry] });
+      }
+    } else {
+      standaloneTargets.push(entry);
+    }
+  }
+
+  const allInSingleProfile = syncedByProfile.size === 1 && standaloneTargets.length === 0;
+  const singleProfile = allInSingleProfile ? Array.from(syncedByProfile.values())[0]! : null;
+  const singleProfileLabel = singleProfile?.profileName ?? gt`Shared profile`;
+
   return {
     title: gt`Filter settings environments and projects`,
     icon:
@@ -28,31 +62,50 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
       {
         id: "environments",
         title:
-          selectedIds === null
-            ? gt`All environments`
-            : gt`${plural(
-                { count: selectedTargets.length },
-                {
-                  one: part`${{ count: selectedTargets.length }} environment`,
-                  other: part`${{ count: selectedTargets.length }} environments`,
-                },
-              )}`,
-        items: [
-          {
-            id: "all",
-            title: gt`All connected environments`,
-            selected: selectedIds === null,
-            onPress: selectAll,
-          },
-          ...availableTargets.map((entry) => ({
-            id: `environment:${entry.environmentId}`,
-            title: entry.label,
-            icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)],
-            subtitle: entry.displayUrl ?? undefined,
-            selected: selectedIds === null || selectedIds.has(entry.environmentId),
-            onPress: () => toggleEnvironment(entry.environmentId),
-          })),
-        ],
+          allInSingleProfile && selectedIds === null
+            ? gt`${{ profile: singleProfileLabel }} (${{ count: singleProfile!.targets.length }})`
+            : selectedIds === null
+              ? gt`All environments`
+              : gt`${plural(
+                  { count: selectedTargets.length },
+                  {
+                    one: part`${{ count: selectedTargets.length }} environment`,
+                    other: part`${{ count: selectedTargets.length }} environments`,
+                  },
+                )}`,
+        items: allInSingleProfile
+          ? [
+              {
+                id: "all",
+                title: singleProfileLabel,
+                subtitle: singleProfile!.targets.map((entry) => entry.label).join(" · "),
+                selected: true,
+                onPress: selectAll,
+              },
+            ]
+          : [
+              {
+                id: "all",
+                title:
+                  syncedByProfile.size > 0
+                    ? gt`Synced profile & standalone machines`
+                    : gt`All connected environments`,
+                selected: selectedIds === null,
+                onPress: selectAll,
+              },
+              // Hide individual synced machines so they don't appear as separate per-machine profiles;
+              // only standalone unjoined machines appear individually.
+              ...(syncedByProfile.size > 0 ? standaloneTargets : availableTargets).map((entry) => ({
+                id: `environment:${entry.environmentId}`,
+                title: entry.label,
+                icon: ENVIRONMENT_MACHINE_SYMBOLS[
+                  resolveEnvironmentMachineKind(entry.serverConfig)
+                ],
+                subtitle: entry.displayUrl ?? undefined,
+                selected: selectedIds === null || selectedIds.has(entry.environmentId),
+                onPress: () => toggleEnvironment(entry.environmentId),
+              })),
+            ],
       },
       {
         id: "projects",

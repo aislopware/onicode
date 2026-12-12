@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -14,9 +15,16 @@ import {
   useSettingsScope,
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
-import { useHasJoinedSyncProfile } from "../state/profileSync";
+import {
+  offersProfileSync,
+  profileSyncEnvironment,
+  useHasJoinedSyncProfile,
+} from "../state/profileSync";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
-import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
+import {
+  SETTINGS_DEVICE_ONLY_PATHS,
+  SETTINGS_MACHINE_LOCAL_PATHS,
+} from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";
 import {
@@ -184,13 +192,41 @@ function SettingsRouteLayout() {
   const navigate = Route.useNavigate();
   const router = useRouter();
   const pathname = useRenderedSettingsPathname();
+  const { environments } = useEnvironments();
   const hasJoinedSyncProfile = useHasJoinedSyncProfile();
+  const syncConnectedIds = environments
+    .filter(
+      (environment) =>
+        environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
+    )
+    .map((environment) => environment.environmentId);
+  const profileIds = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(syncConnectedIds),
+  );
   const singleEnvironment =
     ALWAYS_SINGLE_ENVIRONMENT_PATHS.has(pathname) ||
     (!hasJoinedSyncProfile && MULTI_ENV_SYNC_UNLOCKED_PATHS.has(pathname));
+  // On profile-synced pages, collapse any stale `?machine=<id>` pointing to a synced machine back
+  // into the Shared Profile scope so switching away from Diagnostics/Storage never traps the user.
+  const isMachineLocalPath = SETTINGS_MACHINE_LOCAL_PATHS.has(pathname) || singleEnvironment;
+  const machineEnv = rawSearch.machine
+    ? environments.find((env) => env.environmentId === rawSearch.machine)
+    : undefined;
+  const machineProfileId =
+    machineEnv !== undefined
+      ? profileIds.has(machineEnv.environmentId)
+        ? (profileIds.get(machineEnv.environmentId) ?? null)
+        : (machineEnv.serverConfig?.profileId ?? null)
+      : null;
+  const normalizedSearch =
+    !isMachineLocalPath && !rawSearch.checkout && machineProfileId !== null
+      ? rawSearch.project
+        ? { project: rawSearch.project }
+        : {}
+      : rawSearch;
   return (
     <SettingsScopeProvider
-      search={rawSearch}
+      search={normalizedSearch}
       singleEnvironment={singleEnvironment}
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

@@ -28,6 +28,7 @@ import {
   useProfileSyncAttentionSummary,
   type EnvironmentAttentionBucket,
 } from "../../state/profileSync";
+import { groupPendingApprovalsAcrossMachines } from "../settings/SyncedMachinesSettings.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -171,6 +172,9 @@ export function NeedsAttentionPanel({
     (env) => !bucketedEnvIds.has(env.environmentId),
   );
 
+  const approveCommand = useAtomCommand(profileSyncEnvironment.approve, { reportFailure: false });
+  const [approvingAll, setApprovingAll] = useState(false);
+
   if (visibleBuckets.length === 0) {
     return (
       <div className="flex flex-col gap-5">
@@ -194,6 +198,136 @@ export function NeedsAttentionPanel({
             {...(onRollbackSkillOverride ? { onRollbackSkillOverride } : {})}
           />
         ))}
+      </div>
+    );
+  }
+
+  // In fleet view (`environmentId === null`), deduplicate identical approvals across machines
+  // into one card with all waiting machines pre-checked, plus a 1-click "Approve all" action.
+  const groupedApprovals =
+    environmentId === null ? groupPendingApprovalsAcrossMachines(visibleBuckets) : [];
+
+  const handleApproveAll = async () => {
+    setApprovingAll(true);
+    let approvedTargets = 0;
+    let failedTargets = 0;
+    for (const group of groupedApprovals) {
+      for (const machine of group.machines) {
+        if (onApproveOverride) {
+          const ok = await onApproveOverride({
+            environmentId: machine.environmentId,
+            ns: group.approval.ns,
+            key: group.approval.key,
+            execHash: group.approval.execHash,
+          });
+          if (ok) approvedTargets += 1;
+          else failedTargets += 1;
+        } else {
+          const res = await approveCommand({
+            environmentId: machine.environmentId,
+            input: {
+              ns: group.approval.ns,
+              key: group.approval.key,
+              execHash: group.approval.execHash,
+            },
+          });
+          if (res._tag === "Success") approvedTargets += 1;
+          else failedTargets += 1;
+        }
+      }
+    }
+    setApprovingAll(false);
+    if (failedTargets > 0) {
+      toastManager.add({
+        type: "warning",
+        title: gt`Approved ${{ approved: approvedTargets }} item(s), ${{ failed: failedTargets }} failed`,
+      });
+    } else if (approvedTargets > 0) {
+      toastManager.add({
+        type: "success",
+        title: gt`Approved all pending synced items`,
+      });
+    }
+  };
+
+  if (environmentId === null) {
+    const attentionBuckets = visibleBuckets.filter((bucket) => bucket.attention.length > 0);
+    return (
+      <div className="flex flex-col gap-5">
+        {groupedApprovals.length > 0 ? (
+          <section className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-medium text-foreground">
+                  <T>Pending approvals</T>
+                </h3>
+                <Badge size="sm" variant="secondary">
+                  <span className="tabular-nums">{groupedApprovals.length}</span>
+                </Badge>
+              </div>
+              {groupedApprovals.length > 1 ? (
+                <Button size="xs" disabled={approvingAll} onClick={() => void handleApproveAll()}>
+                  {approvingAll ? <Spinner size="sm" /> : <CheckIcon className="size-3" />}
+                  <T>
+                    Approve all (<Var>{groupedApprovals.length}</Var>)
+                  </T>
+                </Button>
+              ) : null}
+            </div>
+            {groupedApprovals.map((group) => {
+              const primaryMachine = group.machines[0]!;
+              const peers = group.machines.slice(1);
+              return (
+                <PendingApprovalCard
+                  key={group.groupKey}
+                  environmentId={primaryMachine.environmentId}
+                  machineLabel={primaryMachine.label}
+                  approval={group.approval}
+                  peerCandidates={peers}
+                  defaultSelectPeers
+                  {...(onApproveOverride ? { onApproveOverride } : {})}
+                  {...(onRejectOverride ? { onRejectOverride } : {})}
+                  {...(onTrustSkillOriginOverride ? { onTrustSkillOriginOverride } : {})}
+                />
+              );
+            })}
+          </section>
+        ) : null}
+
+        {attentionBuckets.map((bucket) => (
+          <section key={bucket.environmentId} className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-medium text-foreground">
+                {gt`Needs attention on ${{ machine: bucket.label }}`}
+              </h3>
+              <Badge size="sm" variant={bucket.hasCritical ? "warning" : "secondary"}>
+                <span className="tabular-nums">{bucket.attention.length}</span>
+              </Badge>
+            </div>
+            {bucket.attention.map((item) => (
+              <AttentionNoticeCard
+                key={`${bucket.environmentId}:${item.id}`}
+                environmentId={bucket.environmentId}
+                machineLabel={bucket.label}
+                item={item}
+                {...(onNavigateAway ? { onNavigateAway } : {})}
+                {...(onDiscardFutureOverride ? { onDiscardFutureOverride } : {})}
+              />
+            ))}
+          </section>
+        ))}
+
+        {bucketsOverride === undefined
+          ? joinedHistoryEnvs.map((env) => (
+              <AutoAcceptedSkillHistory
+                key={env.environmentId}
+                environmentId={env.environmentId}
+                {...(joinedHistoryEnvs.length > 1 ? { machineLabel: env.label } : {})}
+                {...(onTrustSkillOriginOverride ? { onTrustSkillOriginOverride } : {})}
+                {...(onRollbackSkillOverride ? { onRollbackSkillOverride } : {})}
+              />
+            ))
+          : null}
       </div>
     );
   }
@@ -324,6 +458,7 @@ function PendingApprovalCard({
   machineLabel,
   approval,
   peerCandidates,
+  defaultSelectPeers = false,
   onApproveOverride,
   onRejectOverride,
   onTrustSkillOriginOverride,
@@ -332,6 +467,7 @@ function PendingApprovalCard({
   readonly machineLabel: string;
   readonly approval: ProfileSyncPendingApproval;
   readonly peerCandidates: ReadonlyArray<PeerApprovalCandidate>;
+  readonly defaultSelectPeers?: boolean;
   readonly onApproveOverride?: NeedsAttentionPanelProps["onApproveOverride"];
   readonly onRejectOverride?: NeedsAttentionPanelProps["onRejectOverride"];
   readonly onTrustSkillOriginOverride?: NeedsAttentionPanelProps["onTrustSkillOriginOverride"];
@@ -355,7 +491,9 @@ function PendingApprovalCard({
     reportFailure: false,
   });
 
-  const [selectedPeers, setSelectedPeers] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
+  const [selectedPeers, setSelectedPeers] = useState<ReadonlySet<EnvironmentId>>(() =>
+    defaultSelectPeers ? new Set(peerCandidates.map((peer) => peer.environmentId)) : new Set(),
+  );
   const [autoAcceptUpdates, setAutoAcceptUpdates] = useState(false);
   const [showDetail, setShowDetail] = useState(false);
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
@@ -704,7 +842,7 @@ function AttentionNoticeCard({
       void navigate({ to: "/workflows", search: { env: environmentId } });
       return;
     }
-    void navigate({ to, search: to === "/settings/sync" ? {} : { machine: environmentId } });
+    void navigate({ to, search: {} });
   };
 
   const handleDiscardFuture = async () => {
@@ -816,7 +954,19 @@ function AttentionNoticeCard({
               </Badge>
             ) : null}
           </div>
-          <p className="text-xs leading-5 text-muted-foreground">{item.detail}</p>
+          <p className="text-xs leading-5 text-muted-foreground">
+            {item.kind === "repo_bind_prompt" || item.kind === "repo_remote_changed"
+              ? (() => {
+                  const parsed = parseRepoPromptDetail(item.detail);
+                  if (parsed.repoScopeKey) {
+                    return item.kind === "repo_remote_changed"
+                      ? gt`Remote changed to ${{ repo: parsed.repoScopeKey }}. Confirm to sync repository settings and memory with this key.`
+                      : gt`Bind this checkout to ${{ repo: parsed.repoScopeKey }} to share repository settings, instructions, and memory.`;
+                  }
+                  return item.detail;
+                })()
+              : item.detail}
+          </p>
           {item.kind === "duplicate_replica" ? (
             <p className="text-xs text-muted-foreground">
               <T>

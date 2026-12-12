@@ -67,6 +67,8 @@ import {
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
+import { useProfileSyncAttentionSummary } from "../../state/profileSync";
+import { Badge } from "../ui/badge";
 
 const SnapShotIcon = createIcon([
   [
@@ -141,6 +143,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const syncAttentionSummary = useProfileSyncAttentionSummary();
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -473,6 +476,23 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   >
                                     {m(SETTINGS_NAV_LABELS[to])}
                                   </span>
+                                  {to === "/settings/sync" &&
+                                  syncAttentionSummary.totalCount > 0 ? (
+                                    <Badge
+                                      size="sm"
+                                      variant={
+                                        syncAttentionSummary.hasCritical ? "warning" : "secondary"
+                                      }
+                                      className={cn(
+                                        "ms-auto shrink-0",
+                                        !compactSearchOpen && "max-md:hidden",
+                                      )}
+                                    >
+                                      <span className="tabular-nums">
+                                        {syncAttentionSummary.totalCount}
+                                      </span>
+                                    </Badge>
+                                  ) : null}
                                 </SidebarMenuButton>
                               </SidebarMenuItem>
                             );

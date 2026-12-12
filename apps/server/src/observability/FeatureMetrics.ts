@@ -424,11 +424,13 @@ const PROFILE_SYNC_ENTRY_CLASSES = ["a", "b", "c", "opaque"] as const;
 export type ProfileSyncEntryClass = (typeof PROFILE_SYNC_ENTRY_CLASSES)[number];
 
 export const profileSyncEntryClass = (ns: string): ProfileSyncEntryClass =>
-  PROFILE_SYNC_CLASS_B_NAMESPACES.has(ns)
-    ? "b"
-    : PROFILE_SYNC_CLASS_A_NAMESPACES.has(ns)
-      ? "a"
-      : "opaque";
+  ns === "credential"
+    ? "c"
+    : PROFILE_SYNC_CLASS_B_NAMESPACES.has(ns)
+      ? "b"
+      : PROFILE_SYNC_CLASS_A_NAMESPACES.has(ns)
+        ? "a"
+        : "opaque";
 
 const PROFILE_SYNC_APPROVAL_NAMESPACES = [
   "skill",
@@ -664,6 +666,48 @@ export const browserUsePanelCaptures = counter(
   { outcome: ["ok", "refused", "failed"] },
 );
 
+const JSON_DIAGNOSIS_KINDS = [
+  "truncated",
+  "html",
+  "fence",
+  "already_parsed",
+  "jsonl",
+  "comment",
+  "trailing_comma",
+  "spill_header",
+  "python_literal",
+  "single_quote",
+  "empty",
+  "other",
+] as const;
+export type JsonDiagnosisKind = (typeof JSON_DIAGNOSIS_KINDS)[number];
+
+export const codeModeJsonParseErrors = counter(
+  "code_mode.json_parse_error",
+  "Diagnosed JSON parse failures thrown inside run_code scripts.",
+  { provider: PROVIDER_KINDS, diagnosis: JSON_DIAGNOSIS_KINDS },
+);
+
+export const codeModeMcpResultShapes = counter(
+  "code_mode.mcp.result_shape",
+  "Upstream MCP tool results decoded by Code Mode, by shape.",
+  {
+    shape: ["structured", "single_json", "single_text", "json_array", "joined_text", "content"],
+  },
+);
+
+export const skillsMissingDelivered = counter(
+  "skills.delivery.missing",
+  "Delivered Onicode skills absent from a provider session's reported command list.",
+  { provider: PROVIDER_KINDS },
+);
+
+export const skillsCopyFailed = counter(
+  "skills.delivery.copy_failed",
+  "Individual skills skipped when preparing a copied provider skill view.",
+  { provider: PROVIDER_KINDS },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -709,6 +753,10 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   browserUseWorkerSpawnMs,
   browserUseWorkerExit,
   browserUsePanelCaptures,
+  codeModeJsonParseErrors,
+  codeModeMcpResultShapes,
+  skillsMissingDelivered,
+  skillsCopyFailed,
 ];
 
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));

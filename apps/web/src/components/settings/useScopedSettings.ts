@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { AuthSettingsWriteScope } from "@onicode/contracts";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import {
+  offersProfileSync,
+  profileSyncEnvironment,
+  profileSyncMachineOverridesListAtom,
+} from "../../state/profileSync";
 import { useEnvironmentsWithScope } from "../../state/session";
 import {
   requiredScopesForServerSettingsPatch,
@@ -157,6 +162,21 @@ export function useUpdateScopedSettings() {
   const profileIdByEnvironment = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(syncConnectedIds),
   );
+  const overridesResults = useAtomValue(
+    profileSyncMachineOverridesListAtom(environmentIdsKey(syncConnectedIds)),
+  );
+  const machineOverridesByEnvironment = new Map<EnvironmentId, ReadonlySet<string>>();
+  for (let index = 0; index < syncConnectedIds.length; index += 1) {
+    const envId = syncConnectedIds[index]!;
+    const result = overridesResults[index];
+    const list = result ? AsyncResult.getOrElse(result, () => null)?.overrides : undefined;
+    if (list && list.length > 0) {
+      machineOverridesByEnvironment.set(
+        envId,
+        new Set(list.map((entry) => `${entry.ns}/${entry.key}`)),
+      );
+    }
+  }
   const writableEnvironmentIds = useEnvironmentsWithScope(
     connectedEnvironments,
     AuthSettingsWriteScope,
@@ -171,6 +191,7 @@ export function useUpdateScopedSettings() {
           deviceOnly,
           profileIdByEnvironment,
           writableEnvironmentIds,
+          machineOverridesByEnvironment,
         }),
       options?.onFailed,
     );

@@ -63,6 +63,7 @@ import {
 } from "./ProviderSettingsPanel.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { SyncedProfileStatusBar } from "./SyncedProfileStatusBar";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -74,31 +75,45 @@ const SECRET_PROVIDER_KINDS: Readonly<
 };
 
 export function SecretsSettingsPanel() {
+  const gt = useGT();
   const setting = useSearchableSetting();
-  const { scope, environment } = useSettingsScope();
-  const state = secretsSettingsState(environment);
+  const { scope, environment, connectedEnvironments } = useSettingsScope();
+  const [runtimeEnvId, setRuntimeEnvId] = useState<EnvironmentId | null>(null);
+  const activeEnvironment =
+    (runtimeEnvId !== null
+      ? connectedEnvironments.find((candidate) => candidate.environmentId === runtimeEnvId)
+      : undefined) ?? environment;
+  const state = secretsSettingsState(activeEnvironment);
   return (
     <SettingsPageContainer>
-      {environment && state === "disabled" ? (
+      {activeEnvironment ? (
+        <SyncedProfileStatusBar
+          selectedEnvironmentId={activeEnvironment.environmentId}
+          onSelectEnvironmentId={setRuntimeEnvId}
+          approvalNamespaces={["secret-provider"]}
+          runtimeSelectorLabel={gt`Vault session:`}
+        />
+      ) : null}
+      {activeEnvironment && state === "disabled" ? (
         <SettingsSection {...setting("secret-providers")}>
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
-              Secret providers are turned off on <Var>{environment.label}</Var>.
+              Secret providers are turned off on <Var>{activeEnvironment.label}</Var>.
             </T>
           </p>
         </SettingsSection>
-      ) : environment && state === "outdated" ? (
+      ) : activeEnvironment && state === "outdated" ? (
         <SettingsSection {...setting("secret-providers")}>
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
-              Update Onicode on <Var>{environment.label}</Var> to manage its secret providers.
+              Update Onicode on <Var>{activeEnvironment.label}</Var> to manage its secret providers.
             </T>
           </p>
         </SettingsSection>
-      ) : environment && state === "ready" ? (
+      ) : activeEnvironment && state === "ready" ? (
         <EnvironmentSecretProviders
-          key={environment.environmentId}
-          environment={environment}
+          key={activeEnvironment.environmentId}
+          environment={activeEnvironment}
           projectScoped={scope.kind === "project" || scope.kind === "checkout"}
         />
       ) : (

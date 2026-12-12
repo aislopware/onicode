@@ -147,6 +147,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncWriteClientPrefs]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncSetMachineOverride]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncResetToShared]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncResetAllToShared]: AuthSettingsWriteScope,
   [WS_METHODS.repoBindingsBind]: AuthSettingsWriteScope,
   [WS_METHODS.repoBindingsUnlink]: AuthSettingsWriteScope,
   // Membership, relay, and backup actions require access:write + settings:write + providers:manage.
@@ -159,6 +160,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncResolveDispute]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncStartCleanEpoch]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncConfigureRelay]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncSetCredentialSync]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncExportBackup]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncImportBackup]: AuthAccessWriteScope,
   // Execution approvals (dynamic per namespace/key) and skill trust / rollback controls.
@@ -248,6 +250,7 @@ const PROFILE_SYNC_ADMIN_METHODS: ReadonlySet<string> = new Set([
   WS_METHODS.profileSyncResolveDispute,
   WS_METHODS.profileSyncStartCleanEpoch,
   WS_METHODS.profileSyncConfigureRelay,
+  WS_METHODS.profileSyncSetCredentialSync,
   WS_METHODS.profileSyncExportBackup,
   WS_METHODS.profileSyncImportBackup,
 ]);

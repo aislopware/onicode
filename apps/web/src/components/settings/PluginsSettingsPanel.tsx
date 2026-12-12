@@ -35,6 +35,7 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { usePluginDialog } from "./PluginReviewDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SyncedProfileStatusBar } from "./SyncedProfileStatusBar";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 /**
@@ -43,8 +44,13 @@ import { useSettingsScope } from "./SettingsScopeContext";
  */
 export function PluginsSettingsPanel() {
   const gt = useGT();
-  const { environment } = useSettingsScope();
-  if (environment === null) {
+  const { environment, connectedEnvironments } = useSettingsScope();
+  const [runtimeEnvId, setRuntimeEnvId] = useState<EnvironmentId | null>(null);
+  const activeEnvironment =
+    (runtimeEnvId !== null
+      ? connectedEnvironments.find((candidate) => candidate.environmentId === runtimeEnvId)
+      : undefined) ?? environment;
+  if (activeEnvironment === null) {
     return (
       <SettingsPageContainer>
         <SettingsSection id="plugins" title={gt`Plugins`}>
@@ -53,10 +59,22 @@ export function PluginsSettingsPanel() {
       </SettingsPageContainer>
     );
   }
-  return <PluginsGate key={environment.environmentId} environmentId={environment.environmentId} />;
+  return (
+    <PluginsGate
+      key={activeEnvironment.environmentId}
+      environmentId={activeEnvironment.environmentId}
+      onSelectRuntimeEnvironment={setRuntimeEnvId}
+    />
+  );
 }
 
-function PluginsGate({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function PluginsGate({
+  environmentId,
+  onSelectRuntimeEnvironment,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly onSelectRuntimeEnvironment: (environmentId: EnvironmentId) => void;
+}) {
   const gt = useGT();
   const serverConfig = useEnvironment(environmentId)?.serverConfig;
   if (serverConfig !== undefined && serverConfig !== null) {
@@ -73,10 +91,21 @@ function PluginsGate({ environmentId }: { readonly environmentId: EnvironmentId 
       );
     }
   }
-  return <PluginsSections environmentId={environmentId} />;
+  return (
+    <PluginsSections
+      environmentId={environmentId}
+      onSelectRuntimeEnvironment={onSelectRuntimeEnvironment}
+    />
+  );
 }
 
-function PluginsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function PluginsSections({
+  environmentId,
+  onSelectRuntimeEnvironment,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly onSelectRuntimeEnvironment: (environmentId: EnvironmentId) => void;
+}) {
   const gt = useGT();
   const canManage = useAtomValue(serverEnvironment.installPlugin.permissionAtom(environmentId));
   const query = useEnvironmentQuery(
@@ -89,6 +118,12 @@ function PluginsSections({ environmentId }: { readonly environmentId: Environmen
 
   return (
     <SettingsPageContainer>
+      <SyncedProfileStatusBar
+        selectedEnvironmentId={environmentId}
+        onSelectEnvironmentId={onSelectRuntimeEnvironment}
+        approvalNamespaces={["plugin"]}
+        runtimeSelectorLabel={gt`Machine status:`}
+      />
       <SettingsSection
         id="plugins"
         title={gt`Plugins`}

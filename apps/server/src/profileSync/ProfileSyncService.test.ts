@@ -221,20 +221,99 @@ describe("ProfileSyncService", () => {
         expect(joinedStatus.profileId).toBe(created.profileId);
         expect(joinedStatus.memberCount).toBe(2);
 
-        // First-join adopt: Node B kept its colliding ghqCloneLayout as a machine override
-        // without clobbering the fleet's value (true), adopted non-colliding defaultAutoPull=true,
-        // and published its local-only reviewGuidesEnabled=true!
+        // Default clean join (keepLocalOverrides: false): Node B drops its separate per-machine
+        // overrides and adopts the shared profile cleanly (ghqCloneLayout=true, defaultAutoPull=true,
+        // and unlisted shared reviewGuidesEnabled reset back to default false).
         const overridesB = yield* nodeB.sync.listMachineOverrides();
-        expect(overridesB.some((o) => o.ns === "settings" && o.key === "ghqCloneLayout")).toBe(
+        expect(overridesB).toEqual([]);
+        expect(nodeB.getSettings().ghqCloneLayout).toBe(true);
+        expect(nodeB.getSettings().defaultAutoPull).toBe(true);
+        expect(nodeB.getSettings().reviewGuidesEnabled).toBe(false);
+
+        const fleetGhqOnB = yield* nodeB.ledger.getEntry("settings", "ghqCloneLayout");
+        expect(fleetGhqOnB?.originMemberId).toBe(created.memberId);
+        const fleetReviewOnB = yield* nodeB.ledger.getEntry("settings", "reviewGuidesEnabled");
+        expect(fleetReviewOnB).toBeNull();
+      }),
+  );
+
+  it.effect(
+    "completeJoin with keepLocalOverrides: true preserves local collisions and resetAllToShared removes them cleanly",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({
+          environmentId: "env-mac-keep-a",
+          label: "Mac A",
+          initialSettings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            ghqCloneLayout: true,
+            defaultAutoPull: true,
+          },
+          rawStoredSettings: {
+            ghqCloneLayout: true,
+            defaultAutoPull: true,
+          },
+        });
+        yield* nodeA.sync.createProfile({ profileName: "Override Test" });
+
+        const nodeB = yield* makeNode({
+          environmentId: "env-mac-keep-b",
+          label: "Mac B",
+          initialSettings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            ghqCloneLayout: false,
+            reviewGuidesEnabled: true,
+          },
+          rawStoredSettings: {
+            ghqCloneLayout: false,
+            reviewGuidesEnabled: true,
+          },
+        });
+        const candidate = yield* nodeB.sync.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate });
+        yield* nodeB.sync.completeJoin(bundle, { keepLocalOverrides: true });
+
+        const overridesBefore = yield* nodeB.sync.listMachineOverrides();
+        expect(overridesBefore.some((o) => o.ns === "settings" && o.key === "ghqCloneLayout")).toBe(
           true,
         );
         expect(nodeB.getSettings().ghqCloneLayout).toBe(false);
         expect(nodeB.getSettings().defaultAutoPull).toBe(true);
 
-        const fleetGhqOnB = yield* nodeB.ledger.getEntry("settings", "ghqCloneLayout");
-        expect(fleetGhqOnB?.originMemberId).toBe(created.memberId);
-        const fleetReviewOnB = yield* nodeB.ledger.getEntry("settings", "reviewGuidesEnabled");
-        expect(fleetReviewOnB).not.toBeNull();
+        const statusBefore = yield* nodeB.sync.status();
+        expect(statusBefore.machineOverrideCount).toBeGreaterThan(0);
+
+        const resetResult = yield* nodeB.sync.resetAllToShared();
+        expect(resetResult.clearedCount).toBeGreaterThan(0);
+        expect(yield* nodeB.sync.listMachineOverrides()).toEqual([]);
+        expect(nodeB.getSettings().ghqCloneLayout).toBe(true);
+
+        const statusAfter = yield* nodeB.sync.status();
+        expect(statusAfter.machineOverrideCount).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "setCredentialSync toggles E2EE credential sync and updates status.syncCredentials",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({
+          environmentId: "env-cred-toggle",
+          label: "Mac Mini",
+        });
+        const created = yield* nodeA.sync.createProfile({
+          profileName: "Cred Toggle Fleet",
+          syncCredentials: true,
+        });
+        expect(created.syncCredentials).toBe(true);
+
+        const disabled = yield* nodeA.sync.setCredentialSync({ enabled: false });
+        expect(disabled.enabled).toBe(false);
+        expect((yield* nodeA.sync.status()).syncCredentials).toBe(false);
+
+        const reenabled = yield* nodeA.sync.setCredentialSync({ enabled: true });
+        expect(reenabled.enabled).toBe(true);
+        expect((yield* nodeA.sync.status()).syncCredentials).toBe(true);
       }),
   );
 

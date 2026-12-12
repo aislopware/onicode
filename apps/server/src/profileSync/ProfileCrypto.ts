@@ -29,6 +29,9 @@ const RELAY_OBJECT_AAD_DOMAIN = "onicode-relay-obj-v1";
 const RELAY_BLOB_AAD_DOMAIN = "onicode-relay-blob-v1";
 const RELAY_WRAP_KEY_INFO = "onicode-relay-wrap-key-v1";
 const RELAY_WRAP_AAD_DOMAIN = "onicode-relay-wrap-gcm-v1";
+const CREDENTIAL_ENVELOPE_AAD_DOMAIN = "onicode-profile-cred-v1";
+const CREDENTIAL_WRAP_KEY_INFO = "onicode-cred-wrap-key-v1";
+const CREDENTIAL_WRAP_AAD_DOMAIN = "onicode-cred-wrap-gcm-v1";
 const SIGMA_KEY_I2R_DOMAIN = "onicode-sigma-k-i2r-v1";
 const SIGMA_KEY_R2I_DOMAIN = "onicode-sigma-k-r2i-v1";
 const SIGMA_FRAME_AAD_DOMAIN = "onicode-sigma-frame-v1";
@@ -179,6 +182,24 @@ export interface RelayWrapEntry {
   readonly ivB64: string;
   readonly ctB64: string;
   readonly tagB64: string;
+}
+
+export interface CredentialWrapEntry {
+  readonly memberId: string;
+  readonly ephPubB64: string;
+  readonly ivB64: string;
+  readonly ctB64: string;
+  readonly tagB64: string;
+}
+
+export interface EncryptedCredentialEnvelope {
+  readonly v: 1;
+  readonly senderMemberId: string;
+  readonly rosterHash: string;
+  readonly ivB64: string;
+  readonly ctB64: string;
+  readonly tagB64: string;
+  readonly wraps: ReadonlyArray<CredentialWrapEntry>;
 }
 
 export interface RelayWrapSignInput {
@@ -1413,6 +1434,268 @@ export function unwrapRelaySenderKey(input: {
       new ProfileRelayCryptoError({
         reason: "unwrap_failed",
         detail: "Failed to unwrap relay sender key.",
+        cause,
+      }),
+    );
+  }
+}
+
+function buildCredentialEnvelopeAad(
+  profileId: string,
+  key: string,
+  senderMemberId: string,
+): Uint8Array {
+  return concatBytes(
+    lp(CREDENTIAL_ENVELOPE_AAD_DOMAIN),
+    lp(profileId),
+    lp(key),
+    lp(senderMemberId),
+  );
+}
+
+function buildCredentialWrapSalt(
+  profileId: string,
+  senderMemberId: string,
+  recipientMemberId: string,
+  key: string,
+): Uint8Array {
+  return concatBytes(lp(profileId), lp(senderMemberId), lp(recipientMemberId), lp(key));
+}
+
+function buildCredentialWrapAad(
+  profileId: string,
+  senderMemberId: string,
+  recipientMemberId: string,
+  key: string,
+  ephPubRaw: Uint8Array,
+): Uint8Array {
+  return concatBytes(
+    lp(CREDENTIAL_WRAP_AAD_DOMAIN),
+    lp(profileId),
+    lp(senderMemberId),
+    lp(recipientMemberId),
+    lp(key),
+    lp(ephPubRaw),
+  );
+}
+
+/**
+ * Encrypts a credential payload under a fresh random 32-byte CEK (AES-256-GCM) and wraps
+ * that CEK independently to every active profile member's static X25519 public key.
+ * Plaintext secrets never sit in `profile.sqlite` or on relays.
+ */
+export function encryptCredentialEnvelope(input: {
+  readonly profileId: string;
+  readonly key: string;
+  readonly senderMemberId: string;
+  readonly rosterHash: string;
+  readonly plaintext: Uint8Array;
+  readonly recipients: ReadonlyArray<{
+    readonly memberId: string;
+    readonly encPubKey: Uint8Array | string;
+  }>;
+}): Result.Result<EncryptedCredentialEnvelope, ProfileCryptoError> {
+  if (input.recipients.length === 0) {
+    return Result.fail(
+      new ProfileCryptoError({
+        operation: "encryptCredentialEnvelope",
+        detail: "At least one recipient is required.",
+      }),
+    );
+  }
+  try {
+    const cek = Uint8Array.from(NodeCrypto.randomBytes(32));
+    const iv = Uint8Array.from(NodeCrypto.randomBytes(GCM_IV_BYTES));
+    const aad = buildCredentialEnvelopeAad(input.profileId, input.key, input.senderMemberId);
+    const cipher = NodeCrypto.createCipheriv("aes-256-gcm", cek, iv);
+    cipher.setAAD(aad);
+    const ct = Buffer.concat([cipher.update(input.plaintext), cipher.final()]);
+    const tag = cipher.getAuthTag();
+
+    const sortedRecipients = [...input.recipients].sort((a, b) =>
+      compareLex(a.memberId, b.memberId),
+    );
+    const wraps: Array<CredentialWrapEntry> = [];
+    for (const recipient of sortedRecipients) {
+      const recipientKey = createX25519PublicKeyObject(recipient.encPubKey);
+      if (recipientKey === null) {
+        return Result.fail(
+          new ProfileCryptoError({
+            operation: "encryptCredentialEnvelope",
+            detail: `Invalid X25519 public key for member ${recipient.memberId}.`,
+          }),
+        );
+      }
+      const ephemeral = generateEphemeralX25519KeyPair();
+      const wrapIv = Uint8Array.from(NodeCrypto.randomBytes(GCM_IV_BYTES));
+      const shared = NodeCrypto.diffieHellman({
+        privateKey: createPrivateKeyObject(ephemeral.privDer),
+        publicKey: recipientKey,
+      });
+      const wrapKey = new Uint8Array(
+        NodeCrypto.hkdfSync(
+          "sha256",
+          shared,
+          buildCredentialWrapSalt(
+            input.profileId,
+            input.senderMemberId,
+            recipient.memberId,
+            input.key,
+          ),
+          UTF8_ENCODER.encode(CREDENTIAL_WRAP_KEY_INFO),
+          32,
+        ),
+      );
+      const wrapAad = buildCredentialWrapAad(
+        input.profileId,
+        input.senderMemberId,
+        recipient.memberId,
+        input.key,
+        ephemeral.pubRaw,
+      );
+      const wrapCipher = NodeCrypto.createCipheriv("aes-256-gcm", wrapKey, wrapIv);
+      wrapCipher.setAAD(wrapAad);
+      const wrapCt = Buffer.concat([wrapCipher.update(cek), wrapCipher.final()]);
+      const wrapTag = wrapCipher.getAuthTag();
+      wraps.push({
+        memberId: recipient.memberId,
+        ephPubB64: bytesToBase64(ephemeral.pubRaw),
+        ivB64: bytesToBase64(wrapIv),
+        ctB64: bytesToBase64(Uint8Array.from(wrapCt)),
+        tagB64: bytesToBase64(Uint8Array.from(wrapTag)),
+      });
+    }
+
+    return Result.succeed({
+      v: 1,
+      senderMemberId: input.senderMemberId,
+      rosterHash: input.rosterHash,
+      ivB64: bytesToBase64(iv),
+      ctB64: bytesToBase64(Uint8Array.from(ct)),
+      tagB64: bytesToBase64(Uint8Array.from(tag)),
+      wraps,
+    });
+  } catch (cause) {
+    return Result.fail(
+      new ProfileCryptoError({
+        operation: "encryptCredentialEnvelope",
+        detail: "Failed to encrypt credential envelope.",
+        cause,
+      }),
+    );
+  }
+}
+
+export function decryptCredentialEnvelope(input: {
+  readonly profileId: string;
+  readonly key: string;
+  readonly envelope: EncryptedCredentialEnvelope;
+  readonly recipientMemberId: string;
+  readonly recipientEncPrivDer: Uint8Array;
+}): Result.Result<Uint8Array, ProfileCryptoError> {
+  if (input.envelope.v !== 1) {
+    return Result.fail(
+      new ProfileCryptoError({
+        operation: "decryptCredentialEnvelope",
+        detail: `Unsupported credential envelope version: ${String(input.envelope.v)}`,
+      }),
+    );
+  }
+  const wrap = input.envelope.wraps.find((entry) => entry.memberId === input.recipientMemberId);
+  if (wrap === undefined) {
+    return Result.fail(
+      new ProfileCryptoError({
+        operation: "decryptCredentialEnvelope",
+        detail: `Credential envelope has no key wrap for member ${input.recipientMemberId}.`,
+      }),
+    );
+  }
+  try {
+    const ephPubRaw = parseRaw32PublicKey(wrap.ephPubB64);
+    const ephPubObj = ephPubRaw !== null ? createX25519PublicKeyObject(ephPubRaw) : null;
+    if (ephPubRaw === null || ephPubObj === null) {
+      return Result.fail(
+        new ProfileCryptoError({
+          operation: "decryptCredentialEnvelope",
+          detail: "Credential wrap ephemeral public key is invalid.",
+        }),
+      );
+    }
+    const wrapIv = base64ToBytes(wrap.ivB64);
+    const wrapCt = base64ToBytes(wrap.ctB64);
+    const wrapTag = base64ToBytes(wrap.tagB64);
+    if (wrapIv.byteLength !== GCM_IV_BYTES || wrapTag.byteLength !== GCM_TAG_BYTES) {
+      return Result.fail(
+        new ProfileCryptoError({
+          operation: "decryptCredentialEnvelope",
+          detail: "Credential wrap IV or tag length is invalid.",
+        }),
+      );
+    }
+    const shared = NodeCrypto.diffieHellman({
+      privateKey: createPrivateKeyObject(input.recipientEncPrivDer),
+      publicKey: ephPubObj,
+    });
+    const wrapKey = new Uint8Array(
+      NodeCrypto.hkdfSync(
+        "sha256",
+        shared,
+        buildCredentialWrapSalt(
+          input.profileId,
+          input.envelope.senderMemberId,
+          input.recipientMemberId,
+          input.key,
+        ),
+        UTF8_ENCODER.encode(CREDENTIAL_WRAP_KEY_INFO),
+        32,
+      ),
+    );
+    const wrapAad = buildCredentialWrapAad(
+      input.profileId,
+      input.envelope.senderMemberId,
+      input.recipientMemberId,
+      input.key,
+      ephPubRaw,
+    );
+    const wrapDecipher = NodeCrypto.createDecipheriv("aes-256-gcm", wrapKey, wrapIv);
+    wrapDecipher.setAAD(wrapAad);
+    wrapDecipher.setAuthTag(wrapTag);
+    const cek = Uint8Array.from(Buffer.concat([wrapDecipher.update(wrapCt), wrapDecipher.final()]));
+    if (cek.byteLength !== 32) {
+      return Result.fail(
+        new ProfileCryptoError({
+          operation: "decryptCredentialEnvelope",
+          detail: "Unwrapped credential CEK length is invalid.",
+        }),
+      );
+    }
+
+    const iv = base64ToBytes(input.envelope.ivB64);
+    const ct = base64ToBytes(input.envelope.ctB64);
+    const tag = base64ToBytes(input.envelope.tagB64);
+    if (iv.byteLength !== GCM_IV_BYTES || tag.byteLength !== GCM_TAG_BYTES) {
+      return Result.fail(
+        new ProfileCryptoError({
+          operation: "decryptCredentialEnvelope",
+          detail: "Credential envelope IV or tag length is invalid.",
+        }),
+      );
+    }
+    const aad = buildCredentialEnvelopeAad(
+      input.profileId,
+      input.key,
+      input.envelope.senderMemberId,
+    );
+    const decipher = NodeCrypto.createDecipheriv("aes-256-gcm", cek, iv);
+    decipher.setAAD(aad);
+    decipher.setAuthTag(tag);
+    const plaintext = Uint8Array.from(Buffer.concat([decipher.update(ct), decipher.final()]));
+    return Result.succeed(plaintext);
+  } catch (cause) {
+    return Result.fail(
+      new ProfileCryptoError({
+        operation: "decryptCredentialEnvelope",
+        detail: "Failed to decrypt credential envelope.",
         cause,
       }),
     );

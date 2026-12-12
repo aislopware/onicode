@@ -112,7 +112,8 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
     reportFailure: false,
   });
 
-  const [selectedPeerIds, setSelectedPeerIds] = useState<ReadonlySet<EnvironmentId>>(
+  // Default all eligible peers to enabled; track only explicitly unchecked peers.
+  const [deselectedPeerIds, setDeselectedPeerIds] = useState<ReadonlySet<EnvironmentId>>(
     () => new Set(),
   );
   const [autoAcceptUpdates, setAutoAcceptUpdates] = useState(false);
@@ -152,11 +153,17 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
   const showSkillAutoAccept = approval !== null && canOfferSkillAutoAccept(approval);
   const showSkillRollback = approval !== null && approval.ns === "skill" && approval.isUpdate;
 
+  const selectedPeerIds = new Set(
+    eligiblePeers
+      .map((peer) => peer.environmentId)
+      .filter((peerId) => !deselectedPeerIds.has(peerId)),
+  );
+
   const togglePeer = (peerId: EnvironmentId, enabled: boolean) => {
-    setSelectedPeerIds((current) => {
+    setDeselectedPeerIds((current) => {
       const next = new Set(current);
-      if (enabled) next.add(peerId);
-      else next.delete(peerId);
+      if (enabled) next.delete(peerId);
+      else next.add(peerId);
       return next;
     });
   };

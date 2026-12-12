@@ -58,6 +58,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SyncedProfileStatusBar } from "./SyncedProfileStatusBar";
 import { settingsScopeCheckoutLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -90,8 +91,13 @@ const SUBGRID_ROW =
  */
 export function ToolsSettingsPanel() {
   const gt = useGT();
-  const { environment } = useSettingsScope();
-  if (environment === null) {
+  const { environment, connectedEnvironments } = useSettingsScope();
+  const [runtimeEnvId, setRuntimeEnvId] = useState<EnvironmentId | null>(null);
+  const activeEnvironment =
+    (runtimeEnvId !== null
+      ? connectedEnvironments.find((candidate) => candidate.environmentId === runtimeEnvId)
+      : undefined) ?? environment;
+  if (activeEnvironment === null) {
     return (
       <SettingsPageContainer>
         <SettingsSection id="mcp-servers" title={gt`MCP servers`}>
@@ -101,11 +107,21 @@ export function ToolsSettingsPanel() {
     );
   }
   return (
-    <ToolsSections key={environment.environmentId} environmentId={environment.environmentId} />
+    <ToolsSections
+      key={activeEnvironment.environmentId}
+      environmentId={activeEnvironment.environmentId}
+      onSelectRuntimeEnvironment={setRuntimeEnvId}
+    />
   );
 }
 
-function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function ToolsSections({
+  environmentId,
+  onSelectRuntimeEnvironment,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly onSelectRuntimeEnvironment: (environmentId: EnvironmentId) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const { scope } = useSettingsScope();
@@ -207,6 +223,13 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 
   return (
     <SettingsPageContainer>
+      <SyncedProfileStatusBar
+        selectedEnvironmentId={environmentId}
+        onSelectEnvironmentId={onSelectRuntimeEnvironment}
+        approvalNamespaces={["mcp", "repo-exec"]}
+        showCredentialsSynced
+        runtimeSelectorLabel={gt`Server status:`}
+      />
       <SettingsSection
         id="mcp-servers"
         title={gt`MCP servers`}

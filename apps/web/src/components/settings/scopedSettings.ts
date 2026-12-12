@@ -380,6 +380,7 @@ export function planScopedSettingsPatch(
     readonly deviceOnly?: boolean;
     readonly profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>;
     readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
+    readonly machineOverridesByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
   },
 ) {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -470,20 +471,22 @@ export function planScopedSettingsPatch(
                     SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared",
                 );
               // Write once per Sync Profile so server-to-server sync propagates instead of legacy client fan-out.
+              // Prefer a writable member that does NOT have a machine_override_key for any edited key so the
+              // shared edit is always published to the profile ledger.
               const targetEnvironments = allSharedKeys
                 ? (() => {
                     const writableIds = options?.writableEnvironmentIds;
-                    const ordered =
-                      writableIds === undefined
-                        ? connectedEnvironments
-                        : [
-                            ...connectedEnvironments.filter((env) =>
-                              writableIds.has(env.environmentId),
-                            ),
-                            ...connectedEnvironments.filter(
-                              (env) => !writableIds.has(env.environmentId),
-                            ),
-                          ];
+                    const overridesByEnv = options?.machineOverridesByEnvironment;
+                    const hasOverrideForPatch = (envId: EnvironmentId) => {
+                      const set = overridesByEnv?.get(envId);
+                      return (
+                        set !== undefined && serverKeys.some((key) => set.has(`settings/${key}`))
+                      );
+                    };
+                    const score = (env: ScopedSettingsEnvironment) =>
+                      (writableIds === undefined || writableIds.has(env.environmentId) ? 0 : 2) +
+                      (hasOverrideForPatch(env.environmentId) ? 1 : 0);
+                    const ordered = [...connectedEnvironments].sort((a, b) => score(a) - score(b));
                     const chosen: ScopedSettingsEnvironment[] = [];
                     let remaining = ordered;
                     while (remaining.length > 0) {

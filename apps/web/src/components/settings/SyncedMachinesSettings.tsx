@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
 import {
   managedCapabilityDenial,
@@ -11,19 +12,24 @@ import {
   type ProjectId,
   type RepoBindingRecord,
 } from "@onicode/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
+  ChevronDownIcon,
+  ChevronRightIcon,
   CloudIcon,
   DownloadIcon,
   FolderGit2Icon,
   FolderOpenIcon,
   HardDriveIcon,
+  KeyRoundIcon,
   Link2Icon,
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   ServerIcon,
   ShieldCheckIcon,
+  Trash2Icon,
   TriangleAlertIcon,
   Unlink2Icon,
   UploadIcon,
@@ -42,6 +48,7 @@ import {
 import {
   offersProfileSync,
   profileSyncEnvironment,
+  profileSyncMachineOverridesListAtom,
   useProfileSyncAttentionSummary,
 } from "../../state/profileSync";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -80,7 +87,9 @@ import { toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import {
   admittedChildrenOf,
+  deriveProfileSyncHealth,
   downloadEncryptedProfileBackup,
+  humanizeMachineOverrideKey,
   inferMemberTransport,
   parseRepoPromptAttention,
   readFileAsBase64,
@@ -104,9 +113,29 @@ export function SyncedMachinesSettings({
   const syncEnvironments = environments.filter(
     (env) => env.connection.phase === "connected" && offersProfileSync(env.serverConfig),
   );
+  const profileIds = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(
+      syncEnvironments.map((env) => env.environmentId),
+    ),
+  );
+  const profileIdOf = (env: EnvironmentPresentation) =>
+    profileIds.has(env.environmentId)
+      ? (profileIds.get(env.environmentId) ?? null)
+      : (env.serverConfig?.profileId ?? null);
+  const distinctProfileIds = new Set(
+    syncEnvironments.map(profileIdOf).filter((id): id is NonNullable<typeof id> => id !== null),
+  );
+  // Show a selector only if there are multiple distinct profiles or no active profile yet.
+  const showEnvironmentPicker =
+    syncEnvironments.length > 1 && (distinctProfileIds.size > 1 || distinctProfileIds.size === 0);
   const [selectedEnvId, setSelectedEnvId] = useState<EnvironmentId | null>(null);
+  const primaryJoinedEnv =
+    syncEnvironments.find(
+      (env) => env.environmentId === primaryEnvironmentId && profileIdOf(env) !== null,
+    ) ?? syncEnvironments.find((env) => profileIdOf(env) !== null);
   const activeEnvironment =
     syncEnvironments.find((env) => env.environmentId === selectedEnvId) ??
+    primaryJoinedEnv ??
     syncEnvironments.find((env) => env.environmentId === primaryEnvironmentId) ??
     syncEnvironments[0] ??
     null;
@@ -149,6 +178,7 @@ export function SyncedMachinesSettings({
           key={activeEnvironment.environmentId}
           environment={activeEnvironment}
           allSyncEnvironments={syncEnvironments}
+          showEnvironmentPicker={showEnvironmentPicker}
           onSelectEnvironment={setSelectedEnvId}
           tab={tab}
           onTabChange={handleTabChange}
@@ -162,6 +192,7 @@ export function SyncedMachinesSettings({
 function SyncedMachinesBody({
   environment,
   allSyncEnvironments,
+  showEnvironmentPicker,
   onSelectEnvironment,
   tab,
   onTabChange,
@@ -169,6 +200,7 @@ function SyncedMachinesBody({
 }: {
   readonly environment: EnvironmentPresentation;
   readonly allSyncEnvironments: ReadonlyArray<EnvironmentPresentation>;
+  readonly showEnvironmentPicker: boolean;
   readonly onSelectEnvironment: (environmentId: EnvironmentId) => void;
   readonly tab: SyncSettingsTab;
   readonly onTabChange: (tab: SyncSettingsTab) => void;
@@ -214,20 +246,57 @@ function SyncedMachinesBody({
   const canImportBackup = useAtomValue(
     profileSyncEnvironment.importBackup.permissionAtom(environmentId),
   );
+  const canSetCredentialSync = useAtomValue(
+    profileSyncEnvironment.setCredentialSync.permissionAtom(environmentId),
+  );
+  const canResetAllToShared = useAtomValue(
+    profileSyncEnvironment.resetAllToShared.permissionAtom(environmentId),
+  );
 
   const reconcileCommand = useAtomCommand(profileSyncEnvironment.reconcile, {
     reportFailure: false,
   });
   const createCommand = useAtomCommand(profileSyncEnvironment.create, { reportFailure: false });
+  const prepareJoinCommand = useAtomCommand(profileSyncEnvironment.prepareJoin, {
+    reportFailure: false,
+  });
+  const admitCommand = useAtomCommand(profileSyncEnvironment.admit, { reportFailure: false });
+  const completeJoinCommand = useAtomCommand(profileSyncEnvironment.completeJoin, {
+    reportFailure: false,
+  });
   const leaveCommand = useAtomCommand(profileSyncEnvironment.leave, { reportFailure: false });
   const startCleanEpochCommand = useAtomCommand(profileSyncEnvironment.startCleanEpoch, {
+    reportFailure: false,
+  });
+  const setCredentialSyncCommand = useAtomCommand(profileSyncEnvironment.setCredentialSync, {
+    reportFailure: false,
+  });
+  const resetAllToSharedCommand = useAtomCommand(profileSyncEnvironment.resetAllToShared, {
+    reportFailure: false,
+  });
+  const resetToSharedCommand = useAtomCommand(profileSyncEnvironment.resetToShared, {
     reportFailure: false,
   });
 
   const [reconciling, setReconciling] = useState(false);
   const [createProfileName, setCreateProfileName] = useState("Personal");
   const [createAlwaysOn, setCreateAlwaysOn] = useState(false);
+  const [createSyncCredentials, setCreateSyncCredentials] = useState(true);
+  const [createExtraMachines, setCreateExtraMachines] = useState<ReadonlySet<EnvironmentId>>(
+    () =>
+      new Set(
+        allSyncEnvironments
+          .filter((env) => env.environmentId !== environmentId)
+          .map((env) => env.environmentId),
+      ),
+  );
   const [creating, setCreating] = useState(false);
+  const [togglingCredentials, setTogglingCredentials] = useState(false);
+  const [resettingEnvIds, setResettingEnvIds] = useState<ReadonlySet<EnvironmentId>>(
+    () => new Set(),
+  );
+  const [showRemovedMembers, setShowRemovedMembers] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [joinWizardOpen, setJoinWizardOpen] = useState(false);
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -238,6 +307,38 @@ function SyncedMachinesBody({
   const status = statusQuery.data;
   const members = membersQuery.data?.members ?? [];
   const inProfile = status !== null && status.profileId !== null;
+  const connectedEnvIds = new Set(allSyncEnvironments.map((env) => env.environmentId));
+  const activeMembers = members.filter((member) => member.status !== "removed");
+  const removedMembers = members.filter((member) => member.status === "removed");
+  const connectedMemberEnvIds = activeMembers
+    .filter((member) => connectedEnvIds.has(member.environmentId))
+    .map((member) => member.environmentId);
+  const machineOverridesResults = useAtomValue(
+    profileSyncMachineOverridesListAtom(environmentIdsKey(connectedMemberEnvIds)),
+  );
+  const overridesByEnvironment = new Map<
+    EnvironmentId,
+    ReadonlyArray<{ readonly ns: string; readonly key: string; readonly setAt: string }>
+  >();
+  for (let index = 0; index < connectedMemberEnvIds.length; index += 1) {
+    const envId = connectedMemberEnvIds[index]!;
+    const result = machineOverridesResults[index];
+    const list = result ? AsyncResult.getOrElse(result, () => null)?.overrides : undefined;
+    if (list !== undefined) {
+      overridesByEnvironment.set(envId, list);
+    }
+  }
+  const machinesWithOverrides = activeMembers.filter(
+    (member) => (overridesByEnvironment.get(member.environmentId)?.length ?? 0) > 0,
+  );
+  const syncHealth =
+    status !== null ? deriveProfileSyncHealth(status, members, connectedEnvIds) : null;
+  const otherConnectedEnvs = allSyncEnvironments.filter(
+    (env) => env.environmentId !== environmentId,
+  );
+  const unjoinedOtherEnvs = otherConnectedEnvs.filter(
+    (env) => !activeMembers.some((member) => member.environmentId === env.environmentId),
+  );
   const managedPolicy = environment.serverConfig?.managedPolicy;
   const syncPolicyDenial =
     status?.policyDeniedReason ?? managedCapabilityDenial(managedPolicy, "profileSync");
@@ -268,18 +369,149 @@ function SyncedMachinesBody({
     setCreating(true);
     const result = await createCommand({
       environmentId,
-      input: { profileName: trimmed, alwaysOn: createAlwaysOn },
+      input: {
+        profileName: trimmed,
+        alwaysOn: createAlwaysOn,
+        syncCredentials: createSyncCredentials,
+      },
     });
+    if (result._tag !== "Success") {
+      setCreating(false);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not create sync profile`,
+        description: formatEnvironmentQueryError(result.cause, messages),
+      });
+      return;
+    }
+
+    // Seamlessly add any selected connected machines right away, cleanly adopting the new profile.
+    const extraIds = otherConnectedEnvs
+      .filter((env) => createExtraMachines.has(env.environmentId))
+      .map((env) => env.environmentId);
+    let joinedCount = 0;
+    const failedJoinLabels: string[] = [];
+    for (const joinerId of extraIds) {
+      const prepared = await prepareJoinCommand({ environmentId: joinerId, input: {} });
+      if (prepared._tag !== "Success") {
+        failedJoinLabels.push(
+          otherConnectedEnvs.find((env) => env.environmentId === joinerId)?.label ?? joinerId,
+        );
+        continue;
+      }
+      const admitted = await admitCommand({
+        environmentId,
+        input: { candidate: prepared.value, alwaysOn: false },
+      });
+      if (admitted._tag !== "Success") {
+        failedJoinLabels.push(
+          otherConnectedEnvs.find((env) => env.environmentId === joinerId)?.label ?? joinerId,
+        );
+        continue;
+      }
+      const completed = await completeJoinCommand({
+        environmentId: joinerId,
+        input: { bundle: admitted.value, alwaysOn: false, keepLocalOverrides: false },
+      });
+      if (completed._tag === "Success") {
+        joinedCount += 1;
+      } else {
+        failedJoinLabels.push(
+          otherConnectedEnvs.find((env) => env.environmentId === joinerId)?.label ?? joinerId,
+        );
+      }
+    }
+
     setCreating(false);
-    if (result._tag === "Success") {
+    statusQuery.refresh();
+    membersQuery.refresh();
+    if (failedJoinLabels.length > 0) {
+      toastManager.add({
+        type: "warning",
+        title: gt`Sync profile created`,
+        description: gt`Could not add ${{ machines: failedJoinLabels.join(", ") }} automatically. Use Add machines to retry.`,
+      });
+    } else if (joinedCount > 0) {
+      toastManager.add({
+        type: "success",
+        title: gt`Sync profile created`,
+        description: gt`Added ${{ count: joinedCount + 1 }} machines to ${{ profile: trimmed }}.`,
+      });
+    } else {
       toastManager.add({
         type: "success",
         title: gt`Sync profile created`,
       });
+    }
+  };
+
+  const handleToggleCredentialSync = async (enabled: boolean) => {
+    setTogglingCredentials(true);
+    const result = await setCredentialSyncCommand({
+      environmentId,
+      input: { enabled },
+    });
+    setTogglingCredentials(false);
+    if (result._tag === "Success") {
+      statusQuery.refresh();
+      toastManager.add({
+        type: "success",
+        title: enabled ? gt`Credential sync enabled` : gt`Credential sync paused`,
+      });
     } else {
       toastManager.add({
         type: "error",
-        title: gt`Could not create sync profile`,
+        title: gt`Could not update credential sync`,
+        description: formatEnvironmentQueryError(result.cause, messages),
+      });
+    }
+  };
+
+  const handleResetAllOverridesForMachine = async (
+    targetEnvId: EnvironmentId,
+    machineLabel: string,
+  ) => {
+    setResettingEnvIds((prev) => new Set([...prev, targetEnvId]));
+    const result = await resetAllToSharedCommand({
+      environmentId: targetEnvId,
+      input: {},
+    });
+    setResettingEnvIds((prev) => {
+      const next = new Set(prev);
+      next.delete(targetEnvId);
+      return next;
+    });
+    if (result._tag === "Success") {
+      statusQuery.refresh();
+      toastManager.add({
+        type: "success",
+        title: gt`Removed local profile overrides on ${{ machine: machineLabel }}`,
+        description: gt`${{ machine: machineLabel }} now follows the shared profile cleanly.`,
+      });
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not remove local overrides`,
+        description: formatEnvironmentQueryError(result.cause, messages),
+      });
+    }
+  };
+
+  const handleResetAllOverridesFleet = async () => {
+    for (const member of machinesWithOverrides) {
+      await handleResetAllOverridesForMachine(member.environmentId, member.label);
+    }
+  };
+
+  const handleResetSingleOverride = async (targetEnvId: EnvironmentId, ns: string, key: string) => {
+    const result = await resetToSharedCommand({
+      environmentId: targetEnvId,
+      input: { ns, key },
+    });
+    if (result._tag !== "Success") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not reset setting`,
         description: formatEnvironmentQueryError(result.cause, messages),
       });
     }
@@ -340,13 +572,13 @@ function SyncedMachinesBody({
           </h2>
           <p className="text-xs text-muted-foreground">
             <T>
-              End-to-end signed settings, providers, memory, instructions, and approval-gated
-              capabilities.
+              Keep settings, providers, MCP servers, credentials, memory, and instructions in sync
+              across your machines.
             </T>
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {allSyncEnvironments.length > 1 ? (
+          {showEnvironmentPicker ? (
             <Select
               value={environmentId}
               onValueChange={(next) => {
@@ -422,11 +654,11 @@ function SyncedMachinesBody({
             <SettingsSection
               id="sync-create-profile"
               title={gt`Create a sync profile`}
-              description={gt`Start a new profile on ${{ machine: environment.label }}. Other machines can then join with client-brokered admission.`}
+              description={gt`Start from ${{ machine: environment.label }}'s settings. Other machines you include will adopt this shared profile cleanly.`}
             >
               <SettingsRow
                 title={gt`Profile name`}
-                description={gt`Shown on every machine that joins this profile.`}
+                description={gt`Shown on every machine that uses this profile.`}
                 control={
                   <Input
                     size="sm"
@@ -439,8 +671,20 @@ function SyncedMachinesBody({
                 }
               />
               <SettingsRow
+                title={gt`Sync credentials`}
+                description={gt`End-to-end encrypted sync for provider API keys and OAuth tokens, MCP headers/env and OAuth sign-ins, source control tokens, and voice keys.`}
+                control={
+                  <Switch
+                    checked={createSyncCredentials}
+                    disabled={!canCreate || syncPolicyDenial !== undefined}
+                    onCheckedChange={setCreateSyncCredentials}
+                    aria-label={gt`Sync credentials`}
+                  />
+                }
+              />
+              <SettingsRow
                 title={gt`Always-on hub`}
-                description={gt`Enable on desktops or servers that stay online so laptops behind NAT can dial in.`}
+                description={gt`Enable on desktops or servers that stay online so laptops can sync whenever they reconnect.`}
                 control={
                   <Switch
                     checked={createAlwaysOn}
@@ -450,6 +694,47 @@ function SyncedMachinesBody({
                   />
                 }
               />
+              {otherConnectedEnvs.length > 0 ? (
+                <div className="flex flex-col gap-2 px-4 py-3">
+                  <p className="text-xs font-medium text-foreground">
+                    <T>Also include these connected machines</T>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Selected machines drop their separate local settings and adopt this shared
+                      profile right away.
+                    </T>
+                  </p>
+                  <div className="flex flex-wrap gap-3 pt-1">
+                    {otherConnectedEnvs.map((other) => {
+                      const checked = createExtraMachines.has(other.environmentId);
+                      const checkboxId = `create-include-${other.environmentId}`;
+                      return (
+                        <label
+                          key={other.environmentId}
+                          htmlFor={checkboxId}
+                          className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
+                        >
+                          <Checkbox
+                            id={checkboxId}
+                            checked={checked}
+                            disabled={creating || syncPolicyDenial !== undefined}
+                            onCheckedChange={(next) => {
+                              setCreateExtraMachines((prev) => {
+                                const copy = new Set(prev);
+                                if (next === true) copy.add(other.environmentId);
+                                else copy.delete(other.environmentId);
+                                return copy;
+                              });
+                            }}
+                          />
+                          <span>{other.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
               <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
                 {allSyncEnvironments.length > 1 ? (
                   <Button
@@ -480,13 +765,45 @@ function SyncedMachinesBody({
           </div>
         ) : (
           <div className="flex flex-col gap-6">
+            {machinesWithOverrides.length > 0 ? (
+              <Alert variant="warning" size="compact">
+                <AlertTitle>
+                  <T>Separate per-machine overrides detected</T>
+                </AlertTitle>
+                <AlertDescription>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span>
+                      {gt`${{ machines: machinesWithOverrides.map((m) => m.label).join(", ") }} still have separate local setting overrides. Remove them so every synced machine uses one clean shared profile.`}
+                    </span>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canResetAllToShared || resettingEnvIds.size > 0}
+                      onClick={() => void handleResetAllOverridesFleet()}
+                    >
+                      {resettingEnvIds.size > 0 ? (
+                        <Spinner size="sm" />
+                      ) : (
+                        <Trash2Icon className="size-3" />
+                      )}
+                      <T>Remove all local overrides</T>
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
             <SettingsSection
               id="sync-profile-status"
               title={status.profileName ?? gt`Sync profile`}
-              description={gt`Profile ID: ${{ id: status.profileId ?? "" }}`}
+              description={
+                status.lastReconciledAt
+                  ? gt`Last synced ${{ time: formatRelativeTimeLabel(status.lastReconciledAt) }}.`
+                  : gt`Ready to sync across your machines.`
+              }
               headerAction={
                 <div className="flex items-center gap-1.5">
-                  {allSyncEnvironments.length > 1 ? (
+                  {unjoinedOtherEnvs.length > 0 ? (
                     <Button
                       size="xs"
                       variant="outline"
@@ -509,30 +826,60 @@ function SyncedMachinesBody({
               }
             >
               <SettingsRow
-                title={gt`Status`}
+                title={gt`Sync status`}
                 description={
-                  status.lastReconciledAt
-                    ? gt`Last reconciled ${{ time: formatRelativeTimeLabel(status.lastReconciledAt) }}.`
-                    : gt`Waiting for first reconciliation.`
+                  syncHealth && syncHealth.totalPeerCount === 0
+                    ? gt`Only this machine is in the profile so far.`
+                    : syncHealth?.allPeersReachable
+                      ? gt`All machines in this profile are reachable and sharing one unified configuration.`
+                      : gt`Offline machines will catch up automatically when they reconnect or via your relay.`
                 }
                 control={
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge size="sm" variant="secondary">
+                    <Badge
+                      size="sm"
+                      variant={syncHealth?.allPeersReachable ? "success" : "secondary"}
+                    >
                       <span className="tabular-nums">
-                        {gt`${{ connected: status.connectedPeerCount }}/${{ total: Math.max(0, status.memberCount - 1) }} peers connected`}
+                        {syncHealth && syncHealth.totalPeerCount > 0
+                          ? syncHealth.allPeersReachable
+                            ? gt`Synced · ${{ count: syncHealth.activeMemberCount }} machines`
+                            : gt`${{ reachable: syncHealth.reachablePeerCount + 1 }}/${{ total: syncHealth.activeMemberCount }} machines reachable`
+                          : gt`1 machine`}
                       </span>
                     </Badge>
-                    <ClockBadge clockState={status.clockState} />
+                    {status.clockState !== "ok" ? (
+                      <ClockBadge clockState={status.clockState} />
+                    ) : null}
                   </div>
                 }
               />
               <SettingsRow
-                title={gt`Ledger footprint`}
-                description={gt`Tombstones keep deletions consistent; blobs hold synced skills, plugins, workflows, and theme backgrounds.`}
-                control={
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {gt`${{ tombstones: status.tombstoneCount }} tombstones · ${{ bytes: formatBytes(status.blobBytes, locale, messages) }}`}
+                title={
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <KeyRoundIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                    <span>
+                      <T>Sync credentials</T>
+                    </span>
+                    {status.syncCredentials !== false && (status.syncedCredentialCount ?? 0) > 0 ? (
+                      <Badge size="sm" variant="secondary">
+                        <span className="tabular-nums">
+                          {gt`${{ count: status.syncedCredentialCount ?? 0 }} encrypted`}
+                        </span>
+                      </Badge>
+                    ) : null}
                   </span>
+                }
+                description={gt`End-to-end encrypted with each machine's key. Syncs provider API keys and OAuth tokens, MCP headers/env and OAuth sign-ins, source control tokens, and voice keys. Claude CLI logins stay in each machine's OS keychain.`}
+                control={
+                  <Switch
+                    checked={status.syncCredentials !== false}
+                    disabled={
+                      togglingCredentials || !canSetCredentialSync || syncPolicyDenial !== undefined
+                    }
+                    onCheckedChange={(checked) => void handleToggleCredentialSync(checked)}
+                    aria-label={gt`Sync credentials`}
+                  />
                 }
               />
             </SettingsSection>
@@ -540,47 +887,130 @@ function SyncedMachinesBody({
             <SettingsSection
               id="sync-member-roster"
               title={gt`Machines in this profile`}
-              description={gt`Active, disputed, and removed members verified by signed admission edges.`}
+              description={gt`Joined machines share one profile by default. Remove any leftover local overrides to keep every machine identical.`}
             >
-              {members.length === 0 ? (
+              {activeMembers.length === 0 ? (
                 <SettingsRow
-                  title={<T>Loading roster…</T>}
-                  description={<T>Reading signed member entries from this machine.</T>}
+                  title={<T>Loading machines…</T>}
+                  description={<T>Reading synced machines from this profile.</T>}
                 />
               ) : (
-                members.map((member) => (
+                activeMembers.map((member) => (
                   <MemberRosterRow
                     key={member.memberId}
                     member={member}
                     relayEnabled={status.relay?.enabled === true}
+                    connectedToApp={connectedEnvIds.has(member.environmentId)}
+                    overrides={overridesByEnvironment.get(member.environmentId) ?? []}
+                    resettingOverrides={resettingEnvIds.has(member.environmentId)}
+                    canResetOverrides={
+                      canResetAllToShared && connectedEnvIds.has(member.environmentId)
+                    }
+                    onResetAllOverrides={() =>
+                      void handleResetAllOverridesForMachine(member.environmentId, member.label)
+                    }
+                    onResetSingleOverride={(ns, key) =>
+                      void handleResetSingleOverride(member.environmentId, ns, key)
+                    }
                     canRemove={canRemoveMember && !member.isSelf && member.status !== "removed"}
                     onRemove={() => setRemovingMember(member)}
                   />
                 ))
               )}
+              {removedMembers.length > 0 ? (
+                <div className="border-t border-border px-4 py-2.5">
+                  <button
+                    type="button"
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => setShowRemovedMembers((current) => !current)}
+                  >
+                    {showRemovedMembers ? (
+                      <ChevronDownIcon className="size-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" />
+                    )}
+                    <span className="tabular-nums">
+                      {gt`Removed machines (${{ count: removedMembers.length }})`}
+                    </span>
+                  </button>
+                  {showRemovedMembers ? (
+                    <div className="mt-2 divide-y divide-border rounded-md border border-border">
+                      {removedMembers.map((member) => (
+                        <MemberRosterRow
+                          key={member.memberId}
+                          member={member}
+                          relayEnabled={status.relay?.enabled === true}
+                          connectedToApp={false}
+                          overrides={[]}
+                          resettingOverrides={false}
+                          canResetOverrides={false}
+                          onResetAllOverrides={() => undefined}
+                          onResetSingleOverride={() => undefined}
+                          canRemove={false}
+                          onRemove={() => undefined}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </SettingsSection>
 
-            <SettingsSection
-              id="sync-clean-epoch"
-              title={gt`Maintenance`}
-              description={gt`Reset tombstone history by creating a fresh profile epoch from live winning entries.`}
-            >
-              <SettingsRow
-                title={gt`Start clean profile epoch`}
-                description={gt`Creates a new profile ID from current live settings and re-authors winners without old tombstones.`}
-                control={
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!canStartCleanEpoch}
-                    onClick={() => setCleanEpochOpen(true)}
-                  >
-                    <RotateCcwIcon className="size-3.5" />
-                    <T>Start clean epoch…</T>
-                  </Button>
-                }
-              />
-            </SettingsSection>
+            <div className="flex flex-col gap-3">
+              <button
+                type="button"
+                className="flex w-fit items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                onClick={() => setShowAdvanced((current) => !current)}
+              >
+                {showAdvanced ? (
+                  <ChevronDownIcon className="size-3.5" />
+                ) : (
+                  <ChevronRightIcon className="size-3.5" />
+                )}
+                <T>Advanced</T>
+              </button>
+              {showAdvanced ? (
+                <SettingsSection
+                  id="sync-clean-epoch"
+                  title={gt`Advanced & maintenance`}
+                  description={gt`Internal ledger metadata and clean epoch reset.`}
+                >
+                  <SettingsRow
+                    title={gt`Profile ID`}
+                    description={gt`Cryptographic identifier for this sync profile.`}
+                    control={
+                      <code className="font-mono text-xs text-muted-foreground">
+                        {status.profileId ?? ""}
+                      </code>
+                    }
+                  />
+                  <SettingsRow
+                    title={gt`Ledger footprint`}
+                    description={gt`Tombstones keep deletions consistent; blobs hold synced skills, plugins, workflows, and theme backgrounds.`}
+                    control={
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {gt`${{ tombstones: status.tombstoneCount }} tombstones · ${{ bytes: formatBytes(status.blobBytes, locale, messages) }}`}
+                      </span>
+                    }
+                  />
+                  <SettingsRow
+                    title={gt`Start clean profile epoch`}
+                    description={gt`Creates a new profile ID from current live settings and clears old tombstone history.`}
+                    control={
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!canStartCleanEpoch}
+                        onClick={() => setCleanEpochOpen(true)}
+                      >
+                        <RotateCcwIcon className="size-3.5" />
+                        <T>Start clean epoch…</T>
+                      </Button>
+                    }
+                  />
+                </SettingsSection>
+              ) : null}
+            </div>
           </div>
         )
       ) : null}
@@ -598,6 +1028,7 @@ function SyncedMachinesBody({
           profileName={status?.profileName ?? "onicode-profile"}
           inProfile={inProfile}
           relayStatus={status?.relay ?? null}
+          hasRelayS3Credentials={status?.hasRelayS3Credentials === true}
           syncPolicyDenial={syncPolicyDenial}
           relayPolicyDenial={relayPolicyDenial}
           canConfigureRelay={canConfigureRelay}
@@ -721,11 +1152,11 @@ function transportBadgeLabel(kind: MemberTransportKind, gt: ReturnType<typeof us
     case "direct":
       return gt`Direct`;
     case "ssh":
-      return gt`SSH tunnel`;
+      return gt`SSH`;
     case "pipe":
-      return gt`Blind pipe`;
+      return gt`Via desktop app`;
     case "relay":
-      return gt`Relay`;
+      return gt`Via relay`;
     case "offline":
       return gt`Offline`;
   }
@@ -734,16 +1165,37 @@ function transportBadgeLabel(kind: MemberTransportKind, gt: ReturnType<typeof us
 function MemberRosterRow({
   member,
   relayEnabled,
+  connectedToApp,
+  overrides,
+  resettingOverrides,
+  canResetOverrides,
+  onResetAllOverrides,
+  onResetSingleOverride,
   canRemove,
   onRemove,
 }: {
   readonly member: ProfileSyncMemberSummary;
   readonly relayEnabled: boolean;
+  readonly connectedToApp: boolean;
+  readonly overrides: ReadonlyArray<{
+    readonly ns: string;
+    readonly key: string;
+    readonly setAt: string;
+  }>;
+  readonly resettingOverrides: boolean;
+  readonly canResetOverrides: boolean;
+  readonly onResetAllOverrides: () => void;
+  readonly onResetSingleOverride: (ns: string, key: string) => void;
   readonly canRemove: boolean;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
-  const transport = inferMemberTransport(member, relayEnabled);
+  const [expandedOverrides, setExpandedOverrides] = useState(false);
+  const rawTransport = inferMemberTransport(member, relayEnabled);
+  const transport: MemberTransportKind =
+    !member.isSelf && member.status === "active" && rawTransport === "offline" && connectedToApp
+      ? "pipe"
+      : rawTransport;
   const statusVariant =
     member.status === "active"
       ? "success"
@@ -779,28 +1231,104 @@ function MemberRosterRow({
               <T>Unendorsed</T>
             )}
           </Badge>
+          {overrides.length > 0 ? (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 rounded-md border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-2xs font-medium text-warning-foreground hover:bg-warning/15"
+              onClick={() => setExpandedOverrides((current) => !current)}
+            >
+              <span className="tabular-nums">
+                {gt`${{ count: overrides.length }} local overrides`}
+              </span>
+              {expandedOverrides ? (
+                <ChevronDownIcon className="size-3" />
+              ) : (
+                <ChevronRightIcon className="size-3" />
+              )}
+            </button>
+          ) : null}
         </span>
       }
       description={
-        <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span>{transportBadgeLabel(transport, gt)}</span>
-          <span>·</span>
-          <span>
-            {member.lastSyncedAt
-              ? gt`Last synced ${{ time: formatRelativeTimeLabel(member.lastSyncedAt) }}`
-              : gt`Never synced`}
-          </span>
+        <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          {member.status === "active" ? (
+            <>
+              {overrides.length === 0 ? (
+                <>
+                  <span>
+                    <T>Using shared profile</T>
+                  </span>
+                  <span aria-hidden>·</span>
+                </>
+              ) : null}
+              <span>{transportBadgeLabel(transport, gt)}</span>
+              <span aria-hidden>·</span>
+              <span>
+                {member.isSelf
+                  ? gt`Current host`
+                  : member.lastSyncedAt
+                    ? gt`Last synced ${{ time: formatRelativeTimeLabel(member.lastSyncedAt) }}`
+                    : connectedToApp
+                      ? gt`Connected`
+                      : gt`Waiting to sync`}
+              </span>
+            </>
+          ) : (
+            <span>{transportBadgeLabel(transport, gt)}</span>
+          )}
         </span>
       }
       control={
-        canRemove ? (
-          <Button size="xs" variant="ghost" onClick={onRemove}>
-            <UserRoundXIcon className="size-3.5" />
-            <T>Remove & revoke…</T>
-          </Button>
-        ) : null
+        <div className="flex flex-wrap items-center gap-1.5">
+          {overrides.length > 0 && canResetOverrides ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={resettingOverrides}
+              onClick={onResetAllOverrides}
+            >
+              {resettingOverrides ? <Spinner size="sm" /> : <Trash2Icon className="size-3" />}
+              <T>Remove local overrides</T>
+            </Button>
+          ) : null}
+          {canRemove ? (
+            <Button size="xs" variant="ghost" onClick={onRemove}>
+              <UserRoundXIcon className="size-3.5" />
+              <T>Remove & revoke…</T>
+            </Button>
+          ) : null}
+        </div>
       }
-    />
+    >
+      {expandedOverrides && overrides.length > 0 ? (
+        <div className="mt-2 mb-3 flex flex-col gap-1.5 rounded-md border border-border bg-muted/20 p-2.5">
+          <p className="text-2xs font-medium text-muted-foreground">
+            <T>Machine-specific setting overrides</T>
+          </p>
+          <ul className="divide-y divide-border/60">
+            {overrides.map((item) => (
+              <li
+                key={`${item.ns}/${item.key}`}
+                className="flex items-center justify-between gap-2 py-1.5 text-xs"
+              >
+                <span className="min-w-0 truncate text-foreground">
+                  {humanizeMachineOverrideKey(item.ns, item.key)}
+                </span>
+                {canResetOverrides ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => onResetSingleOverride(item.ns, item.key)}
+                  >
+                    <T>Reset to shared</T>
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </SettingsRow>
   );
 }
 
@@ -826,18 +1354,23 @@ function JoinProfileWizardDialog({
   const unjoinedEnvs = environments.filter((env) => profileIdOf(env) === null);
 
   const [selectedAdmitterId, setSelectedAdmitterId] = useState<EnvironmentId | null>(null);
-  const [selectedJoinerId, setSelectedJoinerId] = useState<EnvironmentId | null>(null);
+  const [selectedJoinerIds, setSelectedJoinerIds] = useState<ReadonlySet<EnvironmentId>>(
+    () => new Set(unjoinedEnvs.map((env) => env.environmentId)),
+  );
   const admitterId =
     selectedAdmitterId !== null &&
     joinedEnvs.some((env) => env.environmentId === selectedAdmitterId)
       ? selectedAdmitterId
       : (joinedEnvs[0]?.environmentId ?? null);
-  const joinerId =
-    selectedJoinerId !== null && unjoinedEnvs.some((env) => env.environmentId === selectedJoinerId)
-      ? selectedJoinerId
-      : (unjoinedEnvs[0]?.environmentId ?? null);
+  const activeJoinerIds = unjoinedEnvs
+    .filter((env) => selectedJoinerIds.has(env.environmentId))
+    .map((env) => env.environmentId);
+  const firstJoinerId = activeJoinerIds[0] ?? null;
   const [alwaysOn, setAlwaysOn] = useState(false);
+  // Default false: drop standalone per-machine profile and cleanly adopt the shared profile.
+  const [keepLocalOverrides, setKeepLocalOverrides] = useState(false);
   const [step, setStep] = useState<"idle" | "prepare" | "admit" | "complete">("idle");
+  const [activeJoinLabel, setActiveJoinLabel] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
 
   const prepareJoin = useAtomCommand(profileSyncEnvironment.prepareJoin, { reportFailure: false });
@@ -846,55 +1379,71 @@ function JoinProfileWizardDialog({
     reportFailure: false,
   });
 
-  const canPrepare = useAtomValue(profileSyncEnvironment.prepareJoin.permissionAtom(joinerId));
+  const canPrepare = useAtomValue(profileSyncEnvironment.prepareJoin.permissionAtom(firstJoinerId));
   const canAdmit = useAtomValue(profileSyncEnvironment.admit.permissionAtom(admitterId));
-  const canComplete = useAtomValue(profileSyncEnvironment.completeJoin.permissionAtom(joinerId));
+  const canComplete = useAtomValue(
+    profileSyncEnvironment.completeJoin.permissionAtom(firstJoinerId),
+  );
 
   const runJoin = async () => {
-    if (admitterId === null || joinerId === null) return;
+    if (admitterId === null || activeJoinerIds.length === 0) return;
     setError(null);
-    setStep("prepare");
-    const prepared = await prepareJoin({ environmentId: joinerId, input: {} });
-    if (prepared._tag !== "Success") {
-      setStep("idle");
-      setError(formatEnvironmentQueryError(prepared.cause, messages));
-      return;
+    let succeeded = 0;
+
+    for (const joinerId of activeJoinerIds) {
+      const label =
+        unjoinedEnvs.find((env) => env.environmentId === joinerId)?.label ?? String(joinerId);
+      setActiveJoinLabel(label);
+      setStep("prepare");
+      const prepared = await prepareJoin({ environmentId: joinerId, input: {} });
+      if (prepared._tag !== "Success") {
+        setStep("idle");
+        setError(formatEnvironmentQueryError(prepared.cause, messages));
+        return;
+      }
+
+      setStep("admit");
+      const admitted = await admit({
+        environmentId: admitterId,
+        input: { candidate: prepared.value, alwaysOn },
+      });
+      if (admitted._tag !== "Success") {
+        setStep("idle");
+        setError(formatEnvironmentQueryError(admitted.cause, messages));
+        return;
+      }
+
+      setStep("complete");
+      const completed = await completeJoin({
+        environmentId: joinerId,
+        input: { bundle: admitted.value, alwaysOn, keepLocalOverrides },
+      });
+      if (completed._tag !== "Success") {
+        setStep("idle");
+        setError(formatEnvironmentQueryError(completed.cause, messages));
+        return;
+      }
+      succeeded += 1;
     }
 
-    setStep("admit");
-    const admitted = await admit({
-      environmentId: admitterId,
-      input: { candidate: prepared.value, alwaysOn },
-    });
-    if (admitted._tag !== "Success") {
-      setStep("idle");
-      setError(formatEnvironmentQueryError(admitted.cause, messages));
-      return;
-    }
-
-    setStep("complete");
-    const completed = await completeJoin({
-      environmentId: joinerId,
-      input: { bundle: admitted.value, alwaysOn },
-    });
     setStep("idle");
-    if (completed._tag !== "Success") {
-      setError(formatEnvironmentQueryError(completed.cause, messages));
-      return;
-    }
-
     toastManager.add({
       type: "success",
-      title: gt`Machine joined sync profile`,
+      title:
+        succeeded > 1
+          ? gt`${{ count: succeeded }} machines joined sync profile`
+          : gt`Machine joined sync profile`,
     });
     onClose();
   };
 
   const busy = step !== "idle";
+  const lacksPermissions =
+    admitterId !== null && firstJoinerId !== null && (!canPrepare || !canAdmit || !canComplete);
   const ready =
     admitterId !== null &&
-    joinerId !== null &&
-    admitterId !== joinerId &&
+    activeJoinerIds.length > 0 &&
+    !activeJoinerIds.includes(admitterId) &&
     canPrepare &&
     canAdmit &&
     canComplete;
@@ -909,12 +1458,12 @@ function JoinProfileWizardDialog({
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>
-            <T>Add machine to sync profile</T>
+            <T>Add machines to sync profile</T>
           </DialogTitle>
           <DialogDescription>
             <T>
-              This desktop client brokers a signed admission directly between an existing profile
-              member and a new connected machine.
+              Selected machines adopt the shared profile and receive your synced settings and
+              encrypted credentials automatically.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -926,62 +1475,71 @@ function JoinProfileWizardDialog({
                   {joinedEnvs.length === 0 ? (
                     <T>Create a sync profile on one connected machine first.</T>
                   ) : (
-                    <T>Connect an unjoined machine before starting the join wizard.</T>
+                    <T>All connected machines are already in this sync profile.</T>
                   )}
                 </AlertDescription>
               </Alert>
             ) : (
               <>
-                <div className="grid gap-1.5">
-                  <Label>
-                    <T>Admitting member (already in profile)</T>
-                  </Label>
-                  <Select
-                    value={admitterId ?? ""}
-                    onValueChange={(next) => {
-                      if (typeof next === "string") setSelectedAdmitterId(next as EnvironmentId);
-                    }}
-                    disabled={busy}
-                  >
-                    <SelectTrigger size="sm" aria-label={gt`Admitting member`}>
-                      <SelectValue>
-                        {joinedEnvs.find((env) => env.environmentId === admitterId)?.label ?? ""}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="start">
-                      {joinedEnvs.map((env) => (
-                        <SelectItem key={env.environmentId} value={env.environmentId}>
-                          {env.label}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
+                {joinedEnvs.length > 1 ? (
+                  <div className="grid gap-1.5">
+                    <Label>
+                      <T>Source machine</T>
+                    </Label>
+                    <Select
+                      value={admitterId ?? ""}
+                      onValueChange={(next) => {
+                        if (typeof next === "string") setSelectedAdmitterId(next as EnvironmentId);
+                      }}
+                      disabled={busy}
+                    >
+                      <SelectTrigger size="sm" aria-label={gt`Source machine`}>
+                        <SelectValue>
+                          {joinedEnvs.find((env) => env.environmentId === admitterId)?.label ?? ""}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup align="start">
+                        {joinedEnvs.map((env) => (
+                          <SelectItem key={env.environmentId} value={env.environmentId}>
+                            {env.label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                ) : null}
 
                 <div className="grid gap-1.5">
                   <Label>
-                    <T>Machine to join</T>
+                    <T>Machines to add</T>
                   </Label>
-                  <Select
-                    value={joinerId ?? ""}
-                    onValueChange={(next) => {
-                      if (typeof next === "string") setSelectedJoinerId(next as EnvironmentId);
-                    }}
-                    disabled={busy}
-                  >
-                    <SelectTrigger size="sm" aria-label={gt`Machine to join`}>
-                      <SelectValue>
-                        {unjoinedEnvs.find((env) => env.environmentId === joinerId)?.label ?? ""}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="start">
-                      {unjoinedEnvs.map((env) => (
-                        <SelectItem key={env.environmentId} value={env.environmentId}>
-                          {env.label}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
+                  <div className="flex flex-col gap-2 rounded-md border border-border p-2.5">
+                    {unjoinedEnvs.map((env) => {
+                      const checkboxId = `join-machine-${env.environmentId}`;
+                      return (
+                        <label
+                          key={env.environmentId}
+                          htmlFor={checkboxId}
+                          className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
+                        >
+                          <Checkbox
+                            id={checkboxId}
+                            checked={selectedJoinerIds.has(env.environmentId)}
+                            disabled={busy}
+                            onCheckedChange={(next) => {
+                              setSelectedJoinerIds((prev) => {
+                                const copy = new Set(prev);
+                                if (next === true) copy.add(env.environmentId);
+                                else copy.delete(env.environmentId);
+                                return copy;
+                              });
+                            }}
+                          />
+                          <span>{env.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <label
@@ -995,21 +1553,56 @@ function JoinProfileWizardDialog({
                     onCheckedChange={(next) => setAlwaysOn(next === true)}
                   />
                   <span>
-                    <T>Mark joining machine as an always-on hub</T>
+                    <T>Mark as always-on hub</T>
+                  </span>
+                </label>
+
+                <label
+                  htmlFor="join-keep-local-overrides"
+                  className="flex cursor-pointer items-start gap-2 text-xs text-muted-foreground"
+                >
+                  <Checkbox
+                    id="join-keep-local-overrides"
+                    checked={keepLocalOverrides}
+                    disabled={busy}
+                    onCheckedChange={(next) => setKeepLocalOverrides(next === true)}
+                  />
+                  <span>
+                    <T>
+                      Keep differing local settings as per-machine overrides (leave unchecked to
+                      replace each machine's separate profile cleanly)
+                    </T>
                   </span>
                 </label>
               </>
             )}
 
+            {lacksPermissions ? (
+              <Alert variant="warning" size="compact">
+                <AlertDescription>
+                  <T>
+                    Your connection needs full access permissions on both machines to add them to
+                    this sync profile.
+                  </T>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
             {busy ? (
               <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Spinner size="sm" />
                 {step === "prepare" ? (
-                  <T>Generating member keys on joining machine…</T>
+                  <T>
+                    Preparing <Var>{activeJoinLabel}</Var>…
+                  </T>
                 ) : step === "admit" ? (
-                  <T>Signing admission edge on admitting machine…</T>
+                  <T>
+                    Authorizing <Var>{activeJoinLabel}</Var> and encrypting credentials…
+                  </T>
                 ) : (
-                  <T>Installing signed join bundle…</T>
+                  <T>
+                    Applying shared profile on <Var>{activeJoinLabel}</Var>…
+                  </T>
                 )}
               </p>
             ) : null}
@@ -1027,7 +1620,13 @@ function JoinProfileWizardDialog({
           </Button>
           <Button disabled={busy || !ready} onClick={() => void runJoin()}>
             {busy ? <Spinner size="sm" /> : null}
-            <T>Admit & join</T>
+            {activeJoinerIds.length > 1 ? (
+              <T>
+                Add <Var>{activeJoinerIds.length}</Var> machines
+              </T>
+            ) : (
+              <T>Add machine</T>
+            )}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -1255,6 +1854,7 @@ function RelayAndBackupTab({
   profileName,
   inProfile,
   relayStatus,
+  hasRelayS3Credentials,
   syncPolicyDenial,
   relayPolicyDenial,
   canConfigureRelay,
@@ -1265,6 +1865,7 @@ function RelayAndBackupTab({
   readonly profileName: string;
   readonly inProfile: boolean;
   readonly relayStatus: ProfileSyncStatus["relay"];
+  readonly hasRelayS3Credentials: boolean;
   readonly syncPolicyDenial: string | undefined;
   readonly relayPolicyDenial: string | undefined;
   readonly canConfigureRelay: boolean;
@@ -1604,21 +2205,29 @@ function RelayAndBackupTab({
               />
             </div>
             <div className="grid gap-1">
-              <Label htmlFor="relay-s3-access-key">
-                <T>Access key ID (stored locally)</T>
-              </Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="relay-s3-access-key">
+                  <T>Access key ID</T>
+                </Label>
+                {hasRelayS3Credentials ? (
+                  <Badge size="sm" variant="success">
+                    <T>Saved</T>
+                  </Badge>
+                ) : null}
+              </div>
               <Input
                 id="relay-s3-access-key"
                 size="sm"
                 value={s3AccessKeyId}
                 onChange={(event) => setS3AccessKeyId(event.target.value)}
+                placeholder={hasRelayS3Credentials ? gt`Saved. Enter a new key to replace` : ""}
                 autoComplete="off"
                 disabled={relayReadOnly}
               />
             </div>
             <div className="grid gap-1">
               <Label htmlFor="relay-s3-secret-key">
-                <T>Secret access key (stored locally)</T>
+                <T>Secret access key</T>
               </Label>
               <Input
                 id="relay-s3-secret-key"
@@ -1626,6 +2235,7 @@ function RelayAndBackupTab({
                 type="password"
                 value={s3SecretAccessKey}
                 onChange={(event) => setS3SecretAccessKey(event.target.value)}
+                placeholder={hasRelayS3Credentials ? gt`Saved. Enter a new key to replace` : ""}
                 autoComplete="new-password"
                 disabled={relayReadOnly}
               />

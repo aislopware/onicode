@@ -9,6 +9,14 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
 
+export interface EnvironmentProfileInfo {
+  readonly profileId: ProfileId | null;
+  readonly profileName: string | null;
+  readonly memberCount: number;
+  readonly machineOverrideCount: number;
+  readonly syncCredentials: boolean;
+}
+
 /** Whether an environment supports cross-environment Profile Sync. */
 export const offersProfileSync = (
   config:
@@ -100,6 +108,32 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
   const environmentProfileIdMapAtom = (environmentIds: ReadonlyArray<EnvironmentId>) =>
     environmentProfileIdMapFamily(JSON.stringify(Array.from(new Set(environmentIds)).sort()));
 
+  const environmentProfileInfoMapFamily = Atom.family((key: string) => {
+    const environmentIds = JSON.parse(key) as ReadonlyArray<EnvironmentId>;
+    return Atom.make((get): ReadonlyMap<EnvironmentId, EnvironmentProfileInfo> => {
+      const map = new Map<EnvironmentId, EnvironmentProfileInfo>();
+      for (const environmentId of environmentIds) {
+        const result = get(status({ environmentId, input: {} }));
+        if (AsyncResult.isSuccess(result)) {
+          map.set(environmentId, {
+            profileId: result.value.profileId,
+            profileName: result.value.profileName,
+            memberCount: result.value.memberCount,
+            machineOverrideCount: result.value.machineOverrideCount ?? 0,
+            syncCredentials: result.value.syncCredentials !== false,
+          });
+        }
+      }
+      return map;
+    }).pipe(
+      Atom.setIdleTTL(60_000),
+      Atom.withLabel(`environment-data:profile-sync:profile-info-map:${key}`),
+    );
+  });
+
+  const environmentProfileInfoMapAtom = (environmentIds: ReadonlyArray<EnvironmentId>) =>
+    environmentProfileInfoMapFamily(JSON.stringify(Array.from(new Set(environmentIds)).sort()));
+
   const refreshCore = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => {
       registry.refresh(status({ environmentId, input: {} }));
@@ -142,6 +176,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     profileSyncPendingApprovalsAtom: pendingApprovals,
     profileSyncAttentionAtom: attention,
     environmentProfileIdMapAtom,
+    environmentProfileInfoMapAtom,
 
     reconcile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:reconcile",
@@ -238,6 +273,16 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
       label: "environment-data:profile-sync:reset-to-shared",
       tag: WS_METHODS.profileSyncResetToShared,
       onSuccess: ({ environmentId }, registry) => refreshOverrides(registry, environmentId),
+    }),
+    resetAllToShared: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:reset-all-to-shared",
+      tag: WS_METHODS.profileSyncResetAllToShared,
+      onSuccess: ({ environmentId }, registry) => refreshCore(registry, environmentId),
+    }),
+    setCredentialSync: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:set-credential-sync",
+      tag: WS_METHODS.profileSyncSetCredentialSync,
+      onSuccess: ({ environmentId }, registry) => refreshCore(registry, environmentId),
     }),
     readClientPrefs: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:read-client-prefs",

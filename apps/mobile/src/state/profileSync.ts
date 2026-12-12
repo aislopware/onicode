@@ -78,6 +78,9 @@ export function useProfileSyncFleetSummary(): ProfileSyncFleetSummary {
   );
   const capableIds = capableEnvironments.map((environment) => environment.environmentId);
   const statusResults = useAtomValue(profileSyncStatusesAtom(environmentIdsKey(capableIds)));
+  const attentionResults = useAtomValue(
+    profileSyncAttentionListAtom(environmentIdsKey(capableIds)),
+  );
 
   const statusByEnvironment = new Map<EnvironmentId, ProfileSyncStatus>();
   const joinedEnvironments: EnvironmentPresentation[] = [];
@@ -102,7 +105,19 @@ export function useProfileSyncFleetSummary(): ProfileSyncFleetSummary {
       hasClockWarning = true;
     }
     totalPendingApprovals += status.pendingApprovalCount;
-    totalAttention += Math.max(status.attentionCount, status.pendingApprovalCount);
+    const attentionResult = attentionResults[index];
+    const attentionItems =
+      attentionResult !== undefined && AsyncResult.isSuccess(attentionResult)
+        ? attentionResult.value.items
+        : [];
+    // Exclude approval-kind and provider_sign_in attention items so counts never double-count.
+    const nonDuplicateAttentionCount =
+      attentionItems.length > 0
+        ? attentionItems.filter(
+            (item) => item.kind !== "approval" && item.kind !== "provider_sign_in",
+          ).length
+        : Math.max(0, status.attentionCount - status.pendingApprovalCount);
+    totalAttention += status.pendingApprovalCount + nonDuplicateAttentionCount;
 
     const providers = providersByEnvironment.get(environment.environmentId) ?? [];
     for (const provider of providers) {

@@ -274,6 +274,8 @@ export interface EvaluateProjectionInput {
   readonly roster: ResolvedRoster;
   readonly duplicateReplicaIds?: ReadonlySet<string>;
   readonly duplicateMemberIds?: ReadonlySet<string>;
+  /** When true (clean join / resetAllToShared), reset unlisted Class A shared settings to defaults. */
+  readonly resetUnlistedSharedToDefaults?: boolean;
   readonly availableBlobs?: ReadonlySet<string> | ((hash: string) => boolean);
   readonly blobSizes?: ReadonlyMap<string, number> | ((hash: string) => number | undefined);
   readonly entryTotalBytes?: number;
@@ -1788,6 +1790,8 @@ export interface ProjectEntriesInput {
   readonly belowMinProtocol?: boolean;
   readonly duplicateReplicaIds?: ReadonlySet<string>;
   readonly duplicateMemberIds?: ReadonlySet<string>;
+  /** When true (clean join / resetAllToShared), reset unlisted Class A shared settings to defaults. */
+  readonly resetUnlistedSharedToDefaults?: boolean;
   readonly readBlob: (hash: string) => Effect.Effect<Uint8Array | null>;
   readonly availableBlobs: ReadonlySet<string>;
   readonly blobSizes?: ReadonlyMap<string, number>;
@@ -1925,12 +1929,64 @@ function mergeProviderInstanceSharedAndExec(
     delete baseRecord.environment;
   }
 
+  // Preserve receiver's local sensitive provider env values when the synced slot is empty ("")
+  // and destination env vars / URLs haven't changed (so inbound sync never wipes local API keys).
+  let mergedEnvironment = sanitizedExec?.environment;
+  if (mergedEnvironment !== undefined && existing?.environment !== undefined) {
+    const destValueOf = (
+      cfg: Record<string, unknown>,
+      envList: ReadonlyArray<{ readonly name: string; readonly value: unknown }>,
+    ) => {
+      const parts: Array<string> = [];
+      for (const k of NON_LOOPBACK_URL_PROVIDER_KEYS) {
+        if (typeof cfg[k] === "string" && cfg[k].trim().length > 0) {
+          parts.push(`${k}=${cfg[k].trim()}`);
+        }
+      }
+      for (const item of envList) {
+        if (
+          isProviderEnvDestinationVariable(item.name) &&
+          typeof item.value === "string" &&
+          item.value.trim().length > 0
+        ) {
+          parts.push(`${item.name.toUpperCase()}=${item.value.trim()}`);
+        }
+      }
+      return parts.sort().join("|");
+    };
+    const sameDestination =
+      destValueOf(existingConfig, existing.environment) ===
+      destValueOf(mergedConfig, mergedEnvironment);
+    if (sameDestination) {
+      const existingByName = new Map(existing.environment.map((item) => [item.name, item]));
+      mergedEnvironment = mergedEnvironment.map((item) => {
+        if (!item.sensitive || isSecretReference(item.value) || item.value !== "") {
+          return item;
+        }
+        const prev = existingByName.get(item.name);
+        if (
+          prev !== undefined &&
+          prev.sensitive &&
+          !isSecretReference(prev.value) &&
+          (prev.valueRedacted === true || (typeof prev.value === "string" && prev.value.length > 0))
+        ) {
+          return {
+            ...item,
+            value: typeof prev.value === "string" && prev.value.length > 0 ? prev.value : "",
+            valueRedacted: prev.valueRedacted === true || prev.value === "",
+          };
+        }
+        return item;
+      });
+    }
+  }
+
   return {
     ...(baseRecord as Partial<ProviderInstanceConfig>),
     driver,
     ...(typeof shared?.displayName === "string" ? { displayName: shared.displayName } : {}),
     ...(typeof shared?.accentColor === "string" ? { accentColor: shared.accentColor } : {}),
-    ...(sanitizedExec?.environment !== undefined ? { environment: sanitizedExec.environment } : {}),
+    ...(mergedEnvironment !== undefined ? { environment: mergedEnvironment } : {}),
     config: mergedConfig,
   };
 }
@@ -2547,7 +2603,17 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             yield* holdMalformedEntry(entry, "Invalid text-generator payload.");
             continue;
           }
-          nextMap[entry.key] = decodedGen.value;
+          const prevGen = currentMap[entry.key as ProviderInstanceId];
+          const incomingGen = decodedGen.value;
+          nextMap[entry.key] =
+            prevGen !== undefined &&
+            incomingGen.apiKey === "" &&
+            !isSecretReference(prevGen.apiKey) &&
+            prevGen.apiKey.length > 0 &&
+            prevGen.kind === incomingGen.kind &&
+            (prevGen.baseUrl ?? "") === (incomingGen.baseUrl ?? "")
+              ? { ...incomingGen, apiKey: prevGen.apiKey }
+              : incomingGen;
         }
         const typedMap = nextMap as ServerSettings["textGenerators"];
         settingsPatch.textGenerators = typedMap;
@@ -2576,7 +2642,21 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             yield* holdMalformedEntry(entry, "Invalid usage-source payload.");
             continue;
           }
-          nextMap[entry.key] = decodedSource.value;
+          const prevSource = currentMap[entry.key as keyof ServerSettings["usageLimitSources"]];
+          const incomingSource = decodedSource.value;
+          const prevRec = prevSource as Record<string, unknown> | undefined;
+          const incRec = incomingSource as Record<string, unknown>;
+          nextMap[entry.key] =
+            prevRec !== undefined &&
+            incRec.managementKey === "" &&
+            typeof prevRec.managementKey === "string" &&
+            prevRec.managementKey.length > 0 &&
+            (prevRec.baseUrl ?? prevRec.url ?? "") === (incRec.baseUrl ?? incRec.url ?? "")
+              ? ({
+                  ...incomingSource,
+                  managementKey: prevRec.managementKey,
+                } as typeof incomingSource)
+              : incomingSource;
         }
         const typedMap = nextMap as ServerSettings["usageLimitSources"];
         settingsPatch.usageLimitSources = typedMap;
@@ -2633,7 +2713,12 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         const splitExec = splitSourceControlHostForSync(entry.key, payload).exec;
         if (splitExec !== null) {
           const { kind: _omitKind, ...rest } = splitExec;
-          hosts[entry.key] = { ...existingHost, ...rest };
+          const mergedHost: Record<string, unknown> = { ...existingHost, ...rest };
+          // Merge per-host tokens map instead of replacing it wholesale so local literal tokens survive.
+          if (isRecord(existingHost.tokens) && isRecord(rest.tokens)) {
+            mergedHost.tokens = { ...existingHost.tokens, ...rest.tokens };
+          }
+          hosts[entry.key] = mergedHost;
           settingsPatch.sourceControlHosts = hosts;
           settingsMutated = true;
           pendingSettingsAppliedHashes.push(hashRecord);
@@ -2677,7 +2762,16 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               yield* holdMalformedEntry(entry, "Invalid EAS device-host payload.");
               continue;
             }
-            const nextList = [...filtered, decodedHost.value];
+            const prevEas = currentList.find((h) => h.id === id);
+            const incomingEas = decodedHost.value;
+            const mergedEas =
+              prevEas !== undefined &&
+              incomingEas.accessToken === "" &&
+              typeof prevEas.accessToken === "string" &&
+              prevEas.accessToken.length > 0
+                ? { ...incomingEas, accessToken: prevEas.accessToken }
+                : incomingEas;
+            const nextList = [...filtered, mergedEas];
             settingsPatch.easDeviceHosts = nextList;
             workingSettings.easDeviceHosts = nextList;
           }
@@ -2696,7 +2790,17 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               yield* holdMalformedEntry(entry, "Invalid farm device-host payload.");
               continue;
             }
-            const nextList = [...filtered, decodedHost.value];
+            const prevFarm = currentList.find((h) => h.id === id);
+            const incomingFarm = decodedHost.value;
+            const mergedFarm =
+              prevFarm !== undefined &&
+              incomingFarm.token === "" &&
+              typeof prevFarm.token === "string" &&
+              prevFarm.token.length > 0 &&
+              prevFarm.hubUrl === incomingFarm.hubUrl
+                ? { ...incomingFarm, token: prevFarm.token }
+                : incomingFarm;
+            const nextList = [...filtered, mergedFarm];
             settingsPatch.farmDeviceHosts = nextList;
             workingSettings.farmDeviceHosts = nextList;
           }
@@ -3334,6 +3438,42 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         nextSettings = { ...nextSettings, providerModelPreferences: typedPrefs };
         settingsMutated = true;
         pendingSettingsAppliedHashes.push(...pendingModelPrefHashes);
+      }
+
+      if (input.resetUnlistedSharedToDefaults === true) {
+        const presentSettingKeys = new Set<string>(
+          readyEntries
+            .filter((item) => item.entry.ns === "settings" && item.entry.deleted === 0)
+            .map((item) => item.entry.key),
+        );
+        for (const [key, rule] of Object.entries(SERVER_SETTINGS_SYNC)) {
+          if (rule !== "shared") continue;
+          if (
+            key === "favorites" ||
+            key === "providerModelPreferences" ||
+            key === "defaultTheme" ||
+            key === "defaultThemeSetAt" ||
+            key === "defaultAppearance" ||
+            key === "defaultAppearanceSetAt"
+          ) {
+            continue;
+          }
+          if (presentSettingKeys.has(key)) continue;
+          if (overrides.has(`settings/${key}`)) continue;
+          if (
+            input.managedPolicySummary !== undefined &&
+            isManagedSettingPath(input.managedPolicySummary, key)
+          ) {
+            continue;
+          }
+          const typedKey = key as keyof ServerSettings;
+          const defaultVal = DEFAULT_SERVER_SETTINGS[typedKey];
+          if (!Equal.equals(nextSettings[typedKey], defaultVal)) {
+            settingsPatch[typedKey] = defaultVal;
+            (nextSettings as Record<string, unknown>)[typedKey] = defaultVal;
+            settingsMutated = true;
+          }
+        }
       }
 
       if (settingsMutated && hooks.applyServerSettings !== undefined) {

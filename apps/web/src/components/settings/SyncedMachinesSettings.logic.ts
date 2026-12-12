@@ -1,6 +1,143 @@
-import type { ProfileMemberId, ProfileSyncMemberSummary } from "@onicode/contracts";
+import type {
+  EnvironmentId,
+  ProfileMemberId,
+  ProfileSyncMemberSummary,
+  ProfileSyncPendingApproval,
+  ProfileSyncStatus,
+} from "@onicode/contracts";
 
 export type MemberTransportKind = "direct" | "ssh" | "pipe" | "relay" | "offline";
+
+const RECENT_SYNC_WINDOW_MS = 15 * 60 * 1000;
+
+export interface ProfileSyncHealthSummary {
+  readonly activeMemberCount: number;
+  readonly reachablePeerCount: number;
+  readonly totalPeerCount: number;
+  readonly allPeersReachable: boolean;
+}
+
+/**
+ * Derives human-accurate sync health. Desktop-piped or recently-reconciled peers do not keep
+ * persistent idle direct sockets open, so counting only `connectedPeerCount` falsely reports `0/1`.
+ */
+export function deriveProfileSyncHealth(
+  status: Pick<
+    ProfileSyncStatus,
+    "memberCount" | "connectedPeerCount" | "relay" | "lastReconciledAt"
+  >,
+  members: ReadonlyArray<ProfileSyncMemberSummary>,
+  connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
+  nowMs: number = Date.now(),
+): ProfileSyncHealthSummary {
+  const activeMembers = members.filter((member) => member.status === "active");
+  const activeMemberCount = Math.max(status.memberCount, activeMembers.length);
+  const peers = activeMembers.filter((member) => !member.isSelf);
+  const totalPeerCount = Math.max(0, activeMemberCount - 1);
+  if (totalPeerCount === 0) {
+    return {
+      activeMemberCount,
+      reachablePeerCount: 0,
+      totalPeerCount: 0,
+      allPeersReachable: true,
+    };
+  }
+  const relayEnabled = status.relay?.enabled === true;
+  let reachablePeerCount = 0;
+  for (const peer of peers) {
+    const recentlySynced =
+      peer.lastSyncedAt !== null &&
+      !Number.isNaN(Date.parse(peer.lastSyncedAt)) &&
+      nowMs - Date.parse(peer.lastSyncedAt) <= RECENT_SYNC_WINDOW_MS;
+    if (
+      peer.connected ||
+      connectedEnvironmentIds.has(peer.environmentId) ||
+      recentlySynced ||
+      relayEnabled
+    ) {
+      reachablePeerCount += 1;
+    }
+  }
+  reachablePeerCount = Math.max(
+    reachablePeerCount,
+    Math.min(totalPeerCount, status.connectedPeerCount),
+  );
+  return {
+    activeMemberCount,
+    reachablePeerCount,
+    totalPeerCount,
+    allPeersReachable: reachablePeerCount >= totalPeerCount,
+  };
+}
+
+/** Formats an internal `(ns, key)` machine override pair into a clean human-readable label. */
+export function humanizeMachineOverrideKey(ns: string, key: string): string {
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim();
+  const titled = words.length > 0 ? words[0]!.toUpperCase() + words.slice(1).toLowerCase() : key;
+  switch (ns) {
+    case "settings":
+      return titled;
+    case "mcp-switch":
+      return `MCP server: ${key}`;
+    case "provider":
+    case "provider-exec":
+      return `Provider: ${key}`;
+    case "repo-settings":
+      return `Repo setting: ${key}`;
+    default:
+      return `${ns}: ${titled}`;
+  }
+}
+
+export interface GroupedPendingApproval {
+  readonly groupKey: string;
+  readonly approval: ProfileSyncPendingApproval;
+  readonly machines: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+}
+
+/** Deduplicates identical Class B approvals across machines into one card with per-machine targets. */
+export function groupPendingApprovalsAcrossMachines(
+  buckets: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly approvals: ReadonlyArray<ProfileSyncPendingApproval>;
+  }>,
+): ReadonlyArray<GroupedPendingApproval> {
+  const groups = new Map<
+    string,
+    {
+      readonly approval: ProfileSyncPendingApproval;
+      readonly machines: Array<{ readonly environmentId: EnvironmentId; readonly label: string }>;
+    }
+  >();
+  for (const bucket of buckets) {
+    for (const approval of bucket.approvals) {
+      const groupKey = `${approval.ns}:${approval.key}:${approval.execHash}`;
+      const existing = groups.get(groupKey);
+      if (existing) {
+        if (!existing.machines.some((m) => m.environmentId === bucket.environmentId)) {
+          existing.machines.push({ environmentId: bucket.environmentId, label: bucket.label });
+        }
+      } else {
+        groups.set(groupKey, {
+          approval,
+          machines: [{ environmentId: bucket.environmentId, label: bucket.label }],
+        });
+      }
+    }
+  }
+  return Array.from(groups.entries()).map(([groupKey, entry]) => ({
+    groupKey,
+    approval: entry.approval,
+    machines: entry.machines,
+  }));
+}
 
 export function inferMemberTransport(
   member: Pick<ProfileSyncMemberSummary, "connected" | "origins" | "transport">,

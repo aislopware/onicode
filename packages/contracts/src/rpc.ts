@@ -147,6 +147,10 @@ import {
   ProfileSyncRemoveMemberInput,
   ProfileSyncRemoveMemberResult,
   ProfileSyncResetToSharedInput,
+  ProfileSyncResetAllToSharedInput,
+  ProfileSyncResetAllToSharedResult,
+  ProfileSyncSetCredentialSyncInput,
+  ProfileSyncSetCredentialSyncResult,
   ProfileSyncResolveDisputeInput,
   ProfileSyncResolveDisputeResult,
   ProfileSyncRollbackSkillInput,
@@ -928,6 +932,8 @@ export const WS_METHODS = {
   profileSyncDiscardFutureEntry: "profileSync.discardFutureEntry",
   profileSyncSetMachineOverride: "profileSync.setMachineOverride",
   profileSyncResetToShared: "profileSync.resetToShared",
+  profileSyncResetAllToShared: "profileSync.resetAllToShared",
+  profileSyncSetCredentialSync: "profileSync.setCredentialSync",
   profileSyncListMachineOverrides: "profileSync.listMachineOverrides",
   profileSyncReadClientPrefs: "profileSync.readClientPrefs",
   profileSyncWriteClientPrefs: "profileSync.writeClientPrefs",
@@ -3306,6 +3312,18 @@ const WsProfileSyncResetToSharedRpc = Rpc.make(WS_METHODS.profileSyncResetToShar
   error: ProfileSyncRpcError,
 });
 
+const WsProfileSyncResetAllToSharedRpc = Rpc.make(WS_METHODS.profileSyncResetAllToShared, {
+  payload: ProfileSyncResetAllToSharedInput,
+  success: ProfileSyncResetAllToSharedResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncSetCredentialSyncRpc = Rpc.make(WS_METHODS.profileSyncSetCredentialSync, {
+  payload: ProfileSyncSetCredentialSyncInput,
+  success: ProfileSyncSetCredentialSyncResult,
+  error: ProfileSyncRpcError,
+});
+
 const WsProfileSyncListMachineOverridesRpc = Rpc.make(WS_METHODS.profileSyncListMachineOverrides, {
   payload: Schema.Struct({}),
   success: ProfileSyncListMachineOverridesResult,
@@ -3693,6 +3711,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProfileSyncDiscardFutureEntryRpc,
   WsProfileSyncSetMachineOverrideRpc,
   WsProfileSyncResetToSharedRpc,
+  WsProfileSyncResetAllToSharedRpc,
+  WsProfileSyncSetCredentialSyncRpc,
   WsProfileSyncListMachineOverridesRpc,
   WsProfileSyncReadClientPrefsRpc,
   WsProfileSyncWriteClientPrefsRpc,

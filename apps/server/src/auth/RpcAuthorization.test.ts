@@ -1089,6 +1089,7 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncWriteClientPrefs,
       WS_METHODS.profileSyncSetMachineOverride,
       WS_METHODS.profileSyncResetToShared,
+      WS_METHODS.profileSyncResetAllToShared,
       WS_METHODS.repoBindingsBind,
       WS_METHODS.repoBindingsUnlink,
     ]) {
@@ -1106,6 +1107,7 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncResolveDispute,
       WS_METHODS.profileSyncStartCleanEpoch,
       WS_METHODS.profileSyncConfigureRelay,
+      WS_METHODS.profileSyncSetCredentialSync,
       WS_METHODS.profileSyncExportBackup,
       WS_METHODS.profileSyncImportBackup,
     ]) {

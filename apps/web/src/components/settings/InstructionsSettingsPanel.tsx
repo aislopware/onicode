@@ -77,7 +77,18 @@ function InstructionsScopes({ environmentId }: { readonly environmentId: Environ
         <p className="me-auto text-ui text-muted-foreground">
           <T>Instructions for all projects apply before repository and checkout instructions.</T>
         </p>
-        <Button size="sm" variant="outline" onClick={() => selectScope({ machine: environmentId })}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            selectScope(
+              scope.kind === "checkout" ||
+                (scope.kind === "project" && scope.environmentId !== null)
+                ? { machine: environmentId }
+                : {},
+            )
+          }
+        >
           <T>Edit instructions for all projects</T>
         </Button>
       </div>
