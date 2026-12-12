@@ -219,9 +219,15 @@ function updateSetupStore(
   notifySetupStore(store);
 }
 
-function publishSetupStatus(store: SpeechSetupStore, next: EnvironmentSpeechStatus) {
-  store.latestStatus = { seq: nextStatusSequence(), value: next };
+function publishSetupStatus(
+  store: SpeechSetupStore,
+  next: EnvironmentSpeechStatus,
+  seq: number,
+): boolean {
+  if (store.latestStatus !== null && seq < store.latestStatus.seq) return false;
+  store.latestStatus = { seq, value: next };
   notifySetupStore(store);
+  return true;
 }
 
 function nextSetupRequest(store: SpeechSetupStore): number {
@@ -280,16 +286,22 @@ function subscribeSetupStore(store: SpeechSetupStore | null, listener: () => voi
 }
 
 // Every mounted editor shares one status probe per destination; starting a recording refreshes it.
-const statusProbes = new WeakMap<PreparedConnection, Promise<EnvironmentSpeechStatus>>();
-function probeSpeechStatus(prepared: PreparedConnection, refresh = false) {
+type SpeechStatusProbe = {
+  readonly seq: number;
+  readonly promise: Promise<EnvironmentSpeechStatus>;
+};
+const statusProbes = new WeakMap<PreparedConnection, SpeechStatusProbe>();
+function probeSpeechStatus(prepared: PreparedConnection, refresh = false): SpeechStatusProbe {
   const cached = refresh ? undefined : statusProbes.get(prepared);
   if (cached) return cached;
-  const probe = runEnvironmentSpeech(getEnvironmentSpeechStatus(prepared));
-  statusProbes.set(prepared, probe);
-  probe.catch(() => {
-    if (statusProbes.get(prepared) === probe) statusProbes.delete(prepared);
+  const seq = nextStatusSequence();
+  const promise = runEnvironmentSpeech(getEnvironmentSpeechStatus(prepared));
+  const entry: SpeechStatusProbe = { seq, promise };
+  statusProbes.set(prepared, entry);
+  promise.catch(() => {
+    if (statusProbes.get(prepared) === entry) statusProbes.delete(prepared);
   });
-  return probe;
+  return entry;
 }
 
 // A mic press that granted the local destination is dropped if recording cannot start this soon.
@@ -516,12 +528,25 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   useEffect(() => {
     if (!prepared || cloudProvider) return;
     let disposed = false;
-    void probeSpeechStatus(prepared)
+    const probe = probeSpeechStatus(prepared);
+    void probe.promise
       .then((value) => {
-        if (!disposed) setStatus({ prepared, seq: nextStatusSequence(), value });
+        if (!disposed) {
+          setStatus((current) =>
+            current?.prepared === prepared && current.seq > probe.seq
+              ? current
+              : { prepared, seq: probe.seq, value },
+          );
+        }
       })
       .catch(() => {
-        if (!disposed) setStatus({ prepared, seq: nextStatusSequence(), value: null });
+        if (!disposed) {
+          setStatus((current) =>
+            current?.prepared === prepared && current.seq > probe.seq
+              ? current
+              : { prepared, seq: probe.seq, value: null },
+          );
+        }
       });
     return () => {
       disposed = true;
@@ -654,11 +679,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           }
         }
         if (!stillActive()) return;
-        const next = await probeSpeechStatus(targetPrepared, true);
+        const statusProbe = probeSpeechStatus(targetPrepared, true);
+        const next = await statusProbe.promise;
         if (!stillActive()) return;
-        publishSetupStatus(store, next);
+        publishSetupStatus(store, next, statusProbe.seq);
         if (mountedRef.current)
-          setStatus({ prepared: targetPrepared, seq: nextStatusSequence(), value: next });
+          setStatus((current) =>
+            current?.prepared === targetPrepared && current.seq > statusProbe.seq
+              ? current
+              : { prepared: targetPrepared, seq: statusProbe.seq, value: next },
+          );
         const ready =
           outcome !== "incomplete" &&
           next.supported &&
@@ -702,7 +732,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const cancelSetupDownload = useStableCallback(async () => {
     if (!prepared || !setupStore || !setupModelId) return;
     const store = setupStore;
-    nextSetupRequest(store);
+    const cancelRequest = nextSetupRequest(store);
     setSetupPollingTarget(store, null, null);
     updateSetupStore(store, (current) => ({
       ...current,
@@ -714,6 +744,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     try {
       await runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, setupModelId));
     } catch (error) {
+      if (!isCurrentSetupRequest(store, cancelRequest)) return;
       updateSetupStore(store, (current) => ({
         ...current,
         error: error instanceof Error ? error.message : String(error),
@@ -729,6 +760,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     ) => {
       if (!setupStore || !grantId) return;
       const store = setupStore;
+      if (store.state.downloading || store.state.inline) return;
       const grantActive = bindAudioGrant(grantId);
       const owner = latestRef.current.input.ownerKey;
       // On this machine the recommended model downloads straight away, beside the mic.
@@ -848,10 +880,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       latestRef.current.session === session &&
       latestRef.current.input.ownerKey === owner &&
       !latestRef.current.input.disabled;
-    const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
+    const handleStatus = async (latestStatus: EnvironmentSpeechStatus, seq: number) => {
       if (!stillCurrent()) return;
-      if (setupStore) publishSetupStatus(setupStore, latestStatus);
-      setStatus({ prepared, seq: nextStatusSequence(), value: latestStatus });
+      if (setupStore && !publishSetupStatus(setupStore, latestStatus, seq)) return;
+      setStatus((current) =>
+        current?.prepared === prepared && current.seq > seq
+          ? current
+          : { prepared, seq, value: latestStatus },
+      );
       if (!latestStatus.supported) {
         session.cancel();
         toastManager.add({
@@ -867,7 +903,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
     if (currentStatus?.supported && currentStatus.state === "missing-model") {
       // Setup must remain usable without opening the microphone.
-      const latestStatus = await probeSpeechStatus(prepared, true).catch((error: unknown) => {
+      const statusProbe = probeSpeechStatus(prepared, true);
+      const latestStatus = await statusProbe.promise.catch((error: unknown) => {
         if (stillCurrent()) {
           toastManager.add({
             type: "error",
@@ -878,12 +915,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         return null;
       });
       if (!stillCurrent() || !latestStatus) return;
-      await handleStatus(latestStatus);
+      await handleStatus(latestStatus, statusProbe.seq);
       if (!latestStatus.supported || latestStatus.state === "missing-model" || !stillCurrent())
         return;
     }
 
-    await session.start(createTarget(), (latestStatus) => void handleStatus(latestStatus));
+    const sessionStartSeq = nextStatusSequence();
+    await session.start(
+      createTarget(),
+      (latestStatus) => void handleStatus(latestStatus, sessionStartSeq),
+    );
   });
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- continues the mic press that granted this machine as the destination once that grant's session and connection exist
