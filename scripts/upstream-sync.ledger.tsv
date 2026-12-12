@@ -8829,3 +8829,4 @@ a307085db2	take	Port worktree cleanup git output overflow fixes and archived-del
 c22e61f7a7	take	Port mic & send button separation (omitted absent StageBackdropButtonArt; restored Onicode sendButton focus-ring styling and ~/icons)
 665d77d6ac	take	Port oni_thread_wait timeout validation & oni_thread_read boilerplate trim (brand-adapted threadAccess.ts & WorkflowAgentLinks.ts; preserved afterPosition:-1 firstPage semantics and shorter-requested wait budget test)
 2ba6274be6	take	Port linked-environment task options reporting (preserved withheldTokens on summary and adapted taskStatus({ taskId }) call signature in test)
+a91ed384af	take	Port high-contrast stroke swatch styling in ImageAnnotationOverlay.tsx
