@@ -8834,3 +8834,4 @@ a91ed384af	take	Port high-contrast stroke swatch styling in ImageAnnotationOverl
 90e275a07a	take	Port paste PR URL into search to open PR on web & mobile (preserved openEnvironmentSettings and isImeKeyDown)
 31a79a56dc	take	Port RTL textDirection on PullRequestStackLayerContent + browser test
 aeb638c8cc	take	Port high-contrast forced-color-adjust classes in color-picker.tsx (preserved outline-ring-inset and rounded-sm)
+47ea20114e	take	fix(web): Find in rendered Markdown starts on the first visible match instead of jumping past a Mermaid diagram (#54004)
