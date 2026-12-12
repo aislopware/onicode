@@ -1149,15 +1149,24 @@ describe("HostResources pressure on Windows", () => {
   );
 });
 
+const layerBackgroundForeground = (readForeground: () => boolean) =>
+  Layer.succeed(
+    BackgroundPolicy.BackgroundPolicy,
+    BackgroundPolicy.BackgroundPolicy.of({
+      reportClientActivity: () => Effect.void,
+      removeRpcClient: () => Effect.void,
+      snapshot: Effect.die("unused in HostResources.test"),
+      shouldRunScopeWork: () => Effect.sync(readForeground),
+      shouldRunOpportunisticWork: Effect.sync(readForeground),
+      shouldRunHostWork: Effect.sync(readForeground),
+    }),
+  );
+
 describe("HostResources adaptive pressure interval", () => {
   it.effect("slows pressure sampling from 5s to 30s while backgrounded", () => {
     let foreground = false;
     const layer = layerDarwin(Effect.succeed(1)).pipe(
-      Layer.provide(
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunOpportunisticWork: Effect.sync(() => foreground),
-        }),
-      ),
+      Layer.provide(layerBackgroundForeground(() => foreground)),
     );
     return Effect.gen(function* () {
       setup();
@@ -1191,11 +1200,7 @@ describe("HostResources adaptive pressure interval", () => {
 
   it.effect("keeps CPU pressure deltas valid across 30s backgrounded intervals", () => {
     const layer = layerDarwin(Effect.succeed(1)).pipe(
-      Layer.provide(
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunOpportunisticWork: Effect.succeed(false),
-        }),
-      ),
+      Layer.provide(layerBackgroundForeground(() => false)),
     );
     return Effect.gen(function* () {
       setup(0.98);

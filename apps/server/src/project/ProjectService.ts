@@ -53,6 +53,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as WorktreeSetupTracker from "./WorktreeSetupTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
@@ -238,6 +239,9 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const hostPlatform = yield* HostProcess.Platform;
+  const worktreeSetupTracker = yield* Effect.serviceOption(
+    WorktreeSetupTracker.WorktreeSetupTracker,
+  );
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
@@ -1031,6 +1035,9 @@ export const make = Effect.gen(function* () {
       return yield* Effect.fail(
         committed.receipt.error ?? "Thread deletion was previously rejected.",
       );
+    }
+    if (Option.isSome(worktreeSetupTracker)) {
+      yield* worktreeSetupTracker.value.clearWorkspaceFailure(threadId);
     }
   });
 

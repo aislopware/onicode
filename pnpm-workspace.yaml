@@ -200,6 +200,8 @@ overrides:
   vite-plus: "catalog:"
   # Keep all workspace typescript peers on 7.0.2 so pnpm does not fork vite-plus / vitest / @effect/vitest.
   typescript: 7.0.2
+  # @effect/tsgo 0.76.2 supports tsrs 7.1.0-rc.2 while vite-plus 1.10.0 pins 7.1.0-rc.1.
+  tsrs: 7.1.0-rc.2
   yaml: "catalog:"
 
 packageExtensions:

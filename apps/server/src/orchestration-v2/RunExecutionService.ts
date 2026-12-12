@@ -718,6 +718,22 @@ export interface RunExecutionServiceV2Shape {
   readonly forkBaseline: (input: RunBaselineInput) => Effect.Effect<Effect.Effect<void>>;
 }
 
+export interface ProviderEventObserverShape {
+  readonly onStart: (providerSessionId: ProviderSessionId) => () => void;
+  readonly onHandled: (event: ProviderAdapter.ProviderAdapterV2Event) => void;
+  readonly onBaselineCapture?: (threadId: ThreadId) => Effect.Effect<void>;
+}
+
+/**
+ * Optional runtime hook for deterministic provider-event acknowledgement in Story tests.
+ * Defaults to `undefined` (zero overhead) in production.
+ */
+export class ProviderEventObserver extends Context.Reference<
+  ProviderEventObserverShape | undefined
+>("onicode/orchestration-v2/RunExecutionService/ProviderEventObserver", {
+  defaultValue: () => undefined,
+}) {}
+
 export class RunExecutionServiceV2 extends Context.Service<
   RunExecutionServiceV2,
   RunExecutionServiceV2Shape
@@ -1107,6 +1123,7 @@ export const layer: Layer.Layer<
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
       if (input.appThread.lineage.sideChat === true) return;
+      const eventObserver = yield* ProviderEventObserver;
       yield* checkpointService
         .captureBaseline({
           scope: input.checkpointScope,
@@ -1115,6 +1132,7 @@ export const layer: Layer.Layer<
           thread: input.appThread,
         })
         .pipe(
+          Effect.tap(() => eventObserver?.onBaselineCapture?.(input.appThread.id) ?? Effect.void),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
@@ -2014,6 +2032,8 @@ export const layer: Layer.Layer<
           yield* trackChildLifecycle(event, deliveredEvent !== null);
           yield* scheduleIdleFlush;
         });
+        const eventObserver = yield* ProviderEventObserver;
+        const stopObservingEvents = eventObserver?.onStart(input.providerSessionId);
         const providerEventFiber = yield* eventSink
           .consumeProviderEvents(
             eventSubscription.events.pipe(
@@ -2024,7 +2044,11 @@ export const layer: Layer.Layer<
                 ? flushIdleAssistantText(event.at)
                 : Effect.gen(function* () {
                     yield* ingestEvent(yield* routeEvent(event));
-                  }),
+                  }).pipe(
+                    eventObserver === undefined
+                      ? (effect) => effect
+                      : Effect.ensuring(Effect.sync(() => eventObserver.onHandled(event))),
+                  ),
             Effect.gen(function* () {
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
@@ -2047,7 +2071,11 @@ export const layer: Layer.Layer<
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
           )
           .pipe(
-            Effect.ensuring(closeIdleFlush),
+            Effect.ensuring(
+              stopObservingEvents === undefined
+                ? closeIdleFlush
+                : closeIdleFlush.pipe(Effect.andThen(Effect.sync(stopObservingEvents))),
+            ),
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
               Effect.gen(function* () {

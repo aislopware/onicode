@@ -32,7 +32,16 @@ import {
 import { activeCodeExecOfTurnItem } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { claudeSkillInvocation } from "@onicode/shared/toolActivity";
 import { T, useGT, useMessages, Var, plural, part as gtPart } from "gt-react";
-import { memo, use, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -50,7 +59,22 @@ import { resolveWorkEntryToolPresentation } from "@onicode/client-runtime/work-l
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
 import * as DateTime from "effect/DateTime";
-import { ChevronRightIcon, CircleAlertIcon, ExternalLinkIcon, XIcon, RotateCcwIcon } from "~/icons";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  XIcon,
+  RotateCcwIcon,
+} from "~/icons";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { showAnchoredCopyErrorToast } from "../ui/anchoredCopyToast";
+import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import {
+  computeReasoningDurationMs,
+  formatThoughtDurationLabel,
+} from "./TimelineWorkGroupRows.logic";
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -231,12 +255,45 @@ const toolCallExpandedBodyClassName =
 
 const stopRowToggle = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
+interface ResolvedTextStore {
+  readonly get: (id: string) => string | undefined;
+  readonly set: (id: string, text: string | undefined) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+function createResolvedTextStore(): ResolvedTextStore {
+  const map = new Map<string, string>();
+  const listeners = new Set<() => void>();
+  return {
+    get: (id) => map.get(id),
+    set: (id, text) => {
+      const prev = map.get(id);
+      if (text === undefined) {
+        if (!map.has(id)) return;
+        map.delete(id);
+      } else {
+        if (prev === text) return;
+        map.set(id, text);
+      }
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
 function ReasoningTraceEntry({
   entry,
   isStreaming,
+  resolvedStore,
 }: {
   readonly entry: TimelineWorkEntry;
   readonly isStreaming: boolean;
+  readonly resolvedStore: ResolvedTextStore;
 }) {
   const ctx = use(TimelineRowCtx);
   const projected = entry.projectedItem;
@@ -261,11 +318,24 @@ function ReasoningTraceEntry({
   const pending = fetches && fetchedReasoning === null && detail.isPending;
   const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
   const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
+  // Store empty string when fetched reasoning resolves empty so sibling entries can still copy;
+  // store undefined while pending, errored, or unavailable so copy stays hidden until ready.
+  const resolvedText =
+    fetchedReasoning !== null ? fetchedReasoning.text : fetches ? undefined : (entry.detail ?? "");
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers resolved reasoning text (including fetched textOmitted items) for parent copy button
+  useEffect(() => {
+    resolvedStore.set(entry.id, resolvedText);
+    return () => {
+      resolvedStore.set(entry.id, undefined);
+    };
+  }, [entry.id, resolvedStore, resolvedText]);
+
   return (
     <>
       {text ? (
         <ChatMarkdown
-          className="text-foreground"
+          className="text-ui leading-relaxed text-secondary-label [&_p]:my-1.5 [&_strong]:font-medium [&_strong]:text-foreground/85"
           text={text}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
@@ -285,16 +355,155 @@ function ReasoningTraceEntry({
   );
 }
 
+const THOUGHT_CLIPBOARD_TARGET = namedClipboardTarget("thought");
+const MAX_REVEALED_TRACE_CACHE = 64;
+const revealedReasoningTraces = new Set<string>();
+
+function markReasoningTraceRevealed(key: string): boolean {
+  if (!key) return false;
+  if (revealedReasoningTraces.has(key)) return true;
+  if (revealedReasoningTraces.size >= MAX_REVEALED_TRACE_CACHE) {
+    const oldest = revealedReasoningTraces.values().next().value;
+    if (oldest !== undefined) revealedReasoningTraces.delete(oldest);
+  }
+  revealedReasoningTraces.add(key);
+  return false;
+}
+
+function computeCopyableReasoningText(
+  entries: ReadonlyArray<TimelineWorkEntry>,
+  resolvedStore: ResolvedTextStore,
+): string | null {
+  const resolvedParts: string[] = [];
+  for (const entry of entries) {
+    const needsFetch =
+      entry.projectedItem !== undefined &&
+      entry.projectedItem.item.type === "reasoning" &&
+      turnItemNeedsDetailFetch(entry.projectedItem.item);
+    const resolved = resolvedStore.get(entry.id);
+    if (needsFetch && resolved === undefined) {
+      return null;
+    }
+    const rawText = resolved ?? (needsFetch ? "" : (entry.detail ?? ""));
+    if (rawText.trim().length > 0) resolvedParts.push(rawText);
+  }
+  const joined = resolvedParts.join("\n\n");
+  return joined.length > 0 ? joined : null;
+}
+
+function ReasoningTraceCopyButton({
+  entries,
+  resolvedStore,
+}: {
+  readonly entries: ReadonlyArray<TimelineWorkEntry>;
+  readonly resolvedStore: ResolvedTextStore;
+}) {
+  const gt = useGT();
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const copyableText = useSyncExternalStore(resolvedStore.subscribe, () =>
+    computeCopyableReasoningText(entries, resolvedStore),
+  );
+  const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
+    target: THOUGHT_CLIPBOARD_TARGET,
+    onError: (error: Error) => showAnchoredCopyErrorToast(buttonRef, error),
+  });
+
+  if (!copyableText) return null;
+
+  return (
+    <div className="pointer-events-none absolute top-0.5 end-1 z-10 rounded-md bg-background/85 opacity-0 backdrop-blur-xs transition-opacity duration-150 group-hover/reasoning-trace:pointer-events-auto group-hover/reasoning-trace:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+      <SharedTooltipTrigger
+        render={
+          <Button
+            ref={buttonRef}
+            type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={isCopied ? gt`Copied thought` : gt`Copy thought`}
+            onClick={(event) => {
+              event.stopPropagation();
+              copyToClipboard(copyableText, undefined);
+            }}
+          />
+        }
+        label={isCopied ? gt`Copied` : gt`Copy thought`}
+      >
+        {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
+
 export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+  const traceRef = useRef<HTMLDivElement>(null);
+  const [resolvedStore] = useState(createResolvedTextStore);
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
+  const anyStreaming = entries.some(isStreaming);
+  const traceKey = entries[0]?.id ?? "";
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smoothly unfolds expanded trace height on first reveal without replaying on virtualized remounts or clipping live streams
+  useLayoutEffect(() => {
+    const alreadyRevealed = markReasoningTraceRevealed(traceKey);
+    if (alreadyRevealed) return;
+    const el = traceRef.current;
+    if (!el || typeof HTMLElement === "undefined" || typeof el.animate !== "function") return;
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+    if (anyStreaming) {
+      const anim = el.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 180,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      });
+      return () => {
+        anim.cancel();
+      };
+    }
+    const targetHeight = el.offsetHeight;
+    if (targetHeight <= 0) return;
+    el.style.overflow = "hidden";
+    const anim = el.animate(
+      [
+        { height: "0px", opacity: 0 },
+        { height: `${targetHeight}px`, opacity: 1 },
+      ],
+      { duration: 240, easing: "cubic-bezier(0.19, 1, 0.22, 1)" },
+    );
+    const cleanup = () => {
+      el.style.overflow = "";
+    };
+    anim.onfinish = cleanup;
+    anim.oncancel = cleanup;
+    return () => {
+      anim.cancel();
+      cleanup();
+    };
+  }, [anyStreaming, traceKey]);
+
   return (
-    <WorkLogDetails followLive={entries.some(isStreaming)}>
-      {entries.map((entry) => (
-        <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
-      ))}
-    </WorkLogDetails>
+    <div
+      ref={traceRef}
+      data-reasoning-trace=""
+      className="group/reasoning-trace relative ms-3 mt-1 mb-1.5 border-s border-border/75 ps-3.5"
+    >
+      <ReasoningTraceCopyButton entries={entries} resolvedStore={resolvedStore} />
+      <WorkLogDetails followLive={anyStreaming} kind="reasoning">
+        {entries.map((entry) => (
+          <ReasoningTraceEntry
+            key={entry.id}
+            entry={entry}
+            isStreaming={isStreaming(entry)}
+            resolvedStore={resolvedStore}
+          />
+        ))}
+      </WorkLogDetails>
+    </div>
   );
 }
 
@@ -423,6 +632,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
+  const reasoningDurationMs = isReasoning ? computeReasoningDurationMs([workEntry]) : null;
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
@@ -431,7 +641,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     isReasoning && expanded
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? gt`Thinking`
-        : gt`Thought`
+        : reasoningDurationMs !== null
+          ? formatThoughtDurationLabel(reasoningDurationMs, m)
+          : gt`Thought`
       : questionHeading ||
         ((hasLiveOverlay ? undefined : displayLabel) ??
           workEntryDisplayLabel(workEntry, workspaceRoot, m));

@@ -288,7 +288,7 @@ function makeHarness(options: HarnessOptions = {}) {
         isScratchProject: () => Effect.succeed(false),
         folderForThread: () => Effect.succeedNone,
       }),
-  );
+  ).pipe(Layer.provide(layerDatabase));
   const interceptDispatch = options.dispatch;
   const layerLaunchThreads =
     interceptDispatch === undefined
@@ -306,11 +306,10 @@ function makeHarness(options: HarnessOptions = {}) {
   const layerLaunch = ThreadLaunch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NodeServices.layer,
+        layerOrchestrator,
         layerExternalServices,
         layerLaunchThreads,
         layerReceipts,
-        layerOrchestrator,
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
         NodeServices.layer,
         IdAllocator.layer,
@@ -347,7 +346,7 @@ function makeHarness(options: HarnessOptions = {}) {
           : Option.none(),
       ),
   });
-  const layerTitleRegeneration = ThreadTitleRegeneration.layer.pipe(
+  const layerTitleRegeneration = Layer.fresh(ThreadTitleRegeneration.layer).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerThreadManagement,
@@ -2129,6 +2128,276 @@ it.effect("does not run a message in the project root after an empty worktree la
     );
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect(
+  "still refuses a message in the project root after a server restart when an empty worktree launch failed",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({
+        prefix: "empty-worktree-failure-restart-",
+      });
+      const databaseLayer = SqlitePersistence.layerFromPath(
+        path.join(directory, "statev2.sqlite"),
+      ).pipe(Layer.provide(NodeServices.layer));
+      const beforeRestart = makeHarness({
+        databaseLayer,
+        createWorktree: (input) =>
+          Effect.fail(
+            new GitCommandError({
+              operation: "GitVcsDriver.createWorktree",
+              command: "git worktree add",
+              cwd: input.cwd,
+              detail: "fatal: could not create work tree dir",
+              exitCode: 128,
+            }),
+          ),
+      });
+      const threadId = ThreadId.make("thread:launch:empty-worktree-failure-restart");
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        yield* launches.launch({
+          ...launchInput({
+            command: "command:launch:empty-worktree-failure-restart",
+            thread: threadId,
+            workspace: { type: "worktree", baseRef: "main", branch: "feature/failed-restart" },
+          }),
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* tracker.awaitWorkspaceRelease(threadId);
+      }).pipe(Effect.provide(beforeRestart.layer));
+
+      const afterRestart = makeHarness({ databaseLayer });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const sent = yield* Effect.exit(
+          threads.sendToThread({
+            commandId: CommandId.make("command:send:empty-worktree-failure-restart"),
+            projectId,
+            threadId,
+            messageId: MessageId.make("message:empty-worktree-failure-restart"),
+            text: "Work on the feature after restart",
+            attachments: [],
+            mode: "queue",
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+        );
+        assert.isTrue(Exit.isFailure(sent));
+        const { thread, runs } = yield* threads.getThreadProjection(threadId);
+        assert.isNull(thread.worktreePath);
+        assert.deepEqual(runs, []);
+      }).pipe(Effect.provide(afterRestart.layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "evicts a failed empty worktree launch from memory and persistence on thread deletion and worktree bind",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({
+        prefix: "empty-worktree-failure-eviction-",
+      });
+      const databaseLayer = SqlitePersistence.layerFromPath(
+        path.join(directory, "statev2.sqlite"),
+      ).pipe(Layer.provide(NodeServices.layer));
+      const failCreateWorktree = (input: { readonly cwd: string }) =>
+        Effect.fail(
+          new GitCommandError({
+            operation: "GitVcsDriver.createWorktree",
+            command: "git worktree add",
+            cwd: input.cwd,
+            detail: "fatal: could not create work tree dir",
+            exitCode: 128,
+          }),
+        );
+      const deletedThreadId = ThreadId.make("thread:launch:empty-worktree-failure-delete");
+      const boundThreadId = ThreadId.make("thread:launch:empty-worktree-failure-bind");
+      const beforeRestart = makeHarness({
+        databaseLayer,
+        createWorktree: failCreateWorktree,
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        for (const [suffix, id] of [
+          ["delete", deletedThreadId],
+          ["bind", boundThreadId],
+        ] as const) {
+          yield* launches.launch({
+            ...launchInput({
+              command: `command:launch:empty-worktree-failure-${suffix}`,
+              thread: id,
+              workspace: { type: "worktree", baseRef: "main", branch: `feature/failed-${suffix}` },
+            }),
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* tracker.awaitWorkspaceRelease(id);
+          assert.isNotNull(yield* tracker.workspaceFailure(id));
+        }
+        yield* threads.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("command:delete:empty-worktree-failure"),
+          threadId: deletedThreadId,
+        });
+        assert.isNull(yield* tracker.workspaceFailure(deletedThreadId));
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:bind:empty-worktree-failure"),
+          threadId: boundThreadId,
+          worktreePath: "/repo-worktrees/manually-bound",
+          branch: "feature/bound",
+        });
+        assert.isNull(yield* tracker.workspaceFailure(boundThreadId));
+      }).pipe(Effect.provide(beforeRestart.layer));
+
+      const afterRestart = makeHarness({ databaseLayer });
+      yield* Effect.gen(function* () {
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        assert.isNull(yield* tracker.workspaceFailure(deletedThreadId));
+        assert.isNull(yield* tracker.workspaceFailure(boundThreadId));
+      }).pipe(Effect.provide(afterRestart.layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not record a workspace failure if the thread was deleted before setup failed", () =>
+  Effect.gen(function* () {
+    const createEntered = yield* Deferred.make<void>();
+    const failCreate = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      createWorktree: (input) =>
+        Deferred.succeed(createEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(failCreate)),
+          Effect.andThen(
+            Effect.fail(
+              new GitCommandError({
+                operation: "GitVcsDriver.createWorktree",
+                command: "git worktree add",
+                cwd: input.cwd,
+                detail: "fatal: could not create work tree dir",
+                exitCode: 128,
+              }),
+            ),
+          ),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const threadId = ThreadId.make("thread:launch:empty-worktree-delete-mid-setup");
+      yield* launches.launch({
+        ...launchInput({
+          command: "command:launch:empty-worktree-delete-mid-setup",
+          thread: threadId,
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/delete-mid-setup" },
+        }),
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* Deferred.await(createEntered);
+      yield* threads.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:delete:empty-worktree-delete-mid-setup"),
+        threadId,
+      });
+      yield* Deferred.succeed(failCreate, undefined);
+      yield* tracker.awaitWorkspaceRelease(threadId);
+      assert.isNull(yield* tracker.workspaceFailure(threadId));
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect(
+  "clears a persisted workspace failure when thread.workspace.move moves the thread to a project root",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({
+        prefix: "empty-worktree-failure-move-",
+      });
+      const databaseLayer = SqlitePersistence.layerFromPath(
+        path.join(directory, "statev2.sqlite"),
+      ).pipe(Layer.provide(NodeServices.layer));
+      const threadId = ThreadId.make("thread:launch:empty-worktree-failure-move");
+      const beforeRestart = makeHarness({
+        databaseLayer,
+        createWorktree: (input) =>
+          Effect.fail(
+            new GitCommandError({
+              operation: "GitVcsDriver.createWorktree",
+              command: "git worktree add",
+              cwd: input.cwd,
+              detail: "fatal: could not create work tree dir",
+              exitCode: 128,
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        yield* sql`
+          INSERT INTO projection_projects (
+            project_id, title, workspace_root, scripts_json, created_at, updated_at
+          ) VALUES (
+            ${otherProjectId}, 'Other repo', ${directory}, '[]',
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+          )
+        `;
+        yield* launches.launch({
+          ...launchInput({
+            command: "command:launch:empty-worktree-failure-move",
+            thread: threadId,
+            workspace: { type: "worktree", baseRef: "main", branch: "feature/failed-move" },
+          }),
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.isNotNull(yield* tracker.workspaceFailure(threadId));
+        yield* threads.dispatch({
+          type: "thread.workspace.move",
+          commandId: CommandId.make("command:move:empty-worktree-failure-move"),
+          threadId,
+          projectId: otherProjectId,
+          worktreePath: null,
+          expectedProjectId: projectId,
+          expectedWorktreePath: null,
+        });
+        assert.isNull(yield* tracker.workspaceFailure(threadId));
+      }).pipe(Effect.provide(beforeRestart.layer));
+
+      const afterRestart = makeHarness({ databaseLayer });
+      yield* Effect.gen(function* () {
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        assert.isNull(yield* tracker.workspaceFailure(threadId));
+        yield* threads.sendToThread({
+          commandId: CommandId.make("command:send:empty-worktree-failure-move"),
+          projectId: otherProjectId,
+          threadId,
+          messageId: MessageId.make("message:empty-worktree-failure-move"),
+          text: "Run in the moved project root",
+          attachments: [],
+          mode: "queue",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const { runs } = yield* threads.getThreadProjection(threadId);
+        assert.equal(runs[0]?.status, "starting");
+      }).pipe(Effect.provide(afterRestart.layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect("replays a server-allocated launch", () =>
   Effect.gen(function* () {
