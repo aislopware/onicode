@@ -8710,3 +8710,4 @@ e2ecc68504	take	clean
 107a69e1c2	take	clean
 adaa9aa871	take	omitted absent hasClaudeSyntheticReply block
 54dce92b45	take	preserved EMOJI_SHORTCODE_PROVIDERS & openSibling
+97878097f8	take	exported hasRightToLeftLetter from textDirection.ts
