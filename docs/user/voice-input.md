@@ -85,7 +85,9 @@ browse without a language preference. Filtering does not switch your model.
 
 **Advanced → Recognition** controls GPU or CPU use and when an idle model is unloaded. Use
 **Unload now** in **Advanced → Recognition** to free a loaded model from memory while the engine
-is idle; the model stays downloaded and selected and loads again when you next transcribe. With
+is idle; the model stays downloaded and selected. Hovering over or focusing the microphone, or
+returning to a mobile composer, can load it again before you record; choose **Immediately** to skip
+automatic preloading. With
 hardware set to **Auto**, a recording that fails on the GPU is retried once on that same
 environment's CPU; a GPU you picked yourself reports the error instead. Nothing
 is ever retried on another environment. **Streaming transcription** in **Advanced → Recognition**
