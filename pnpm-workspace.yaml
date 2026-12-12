@@ -26,6 +26,8 @@ allowBuilds:
   node-pty: true
   # Ships N-API prebuilds; its install script only rebuilds from source.
   objc-js: false
+  # Ships CPU prebuilds; its postinstall downloads CUDA providers on linux x64.
+  onnxruntime-node: false
   # Its postinstall only prints a banner.
   react-native-pdf-jsi: false
   "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.38-1d603c82.tgz": true
