@@ -246,22 +246,23 @@ const make = Effect.gen(function* () {
         const entry = cache.databases.get(key);
         if (entry !== undefined) updates.set(key, entry);
       }
-      const result = yield* Effect.try({
+      const committed = yield* Effect.try({
         try: () => {
           db.upsertAntigravityDatabases(updates);
-          return db.getCacheByteStats().agyBlobBytes;
         },
         catch: (cause) => new AntigravityUsageSqliteError({ cause }),
       }).pipe(
-        Effect.map((agyBytes) => ({ ok: true as const, agyBytes })),
-        Effect.catch(({ cause }) =>
-          handleSqliteError(db, cause).pipe(Effect.as({ ok: false as const })),
-        ),
+        Effect.as(true),
+        Effect.catch(({ cause }) => handleSqliteError(db, cause).pipe(Effect.as(false))),
       );
-      if (result.ok) {
+      if (committed) {
         persistedGeneration = snapshotGeneration;
-        if (result.agyBytes > 0) {
-          yield* FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, result.agyBytes, {
+        const agyBytes = yield* Effect.try({
+          try: () => db.getCacheByteStats().agyBlobBytes,
+          catch: () => 0,
+        }).pipe(Effect.orElseSucceed(() => 0));
+        if (agyBytes > 0) {
+          yield* FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, agyBytes, {
             kind: "agy_blobs",
           });
         }

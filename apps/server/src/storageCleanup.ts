@@ -2794,6 +2794,11 @@ const make = Effect.gen(function* () {
       candidates,
       cleanupThread: cleanupCodeModeThread,
       isThreadActive: isCodeModeThreadActive,
+      isAgeEvictionEnabled: () =>
+        settingsService.getSettings.pipe(
+          Effect.map((current) => current.storageCleanup.codeModeArtifactsAfterDays !== null),
+          Effect.orElseSucceed(() => false),
+        ),
       ...(codeModeCleanupCaps.spillsCapBytes === undefined
         ? {}
         : { spillsCapBytes: codeModeCleanupCaps.spillsCapBytes }),
@@ -3111,7 +3116,13 @@ const make = Effect.gen(function* () {
     let familiesSkipped = 0;
     let keptUserBytes = 0;
     let ranAny = false;
+    const isStillEnabled = () =>
+      settingsService.getSettings.pipe(
+        Effect.map((current) => current.storageCleanup.providerSessionsAfterDays !== null),
+        Effect.orElseSucceed(() => false),
+      );
     for (const { profile, realProfile } of validProfiles) {
+      if (!(yield* isStillEnabled())) break;
       const result = yield* antigravityGcRunner({
         profileDirectory: realProfile,
         managedProfilesRoot: realManagedRoot,
@@ -3125,6 +3136,7 @@ const make = Effect.gen(function* () {
         recheckThread,
         isSessionLive,
         markProviderThreadError,
+        isStillEnabled,
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Antigravity session GC failed for profile", {

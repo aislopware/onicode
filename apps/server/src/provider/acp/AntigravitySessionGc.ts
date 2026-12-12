@@ -134,6 +134,8 @@ export interface AntigravitySessionGcInput {
         info: AntigravityKnownThreadInfo,
       ) => Effect.Effect<void, AntigravitySessionGcCallbackError>)
     | undefined;
+  /** Optional live check before each eviction; returning `false` halts further evictions (e.g. user turned retention off). */
+  readonly isStillEnabled?: (() => Effect.Effect<boolean>) | undefined;
 }
 
 export interface AntigravitySessionGcFamilyResult {
@@ -447,20 +449,60 @@ async function ensureTrashDirectory(
   return verified?.path;
 }
 
+type ReadTrashJournalResult =
+  | { readonly status: "ok"; readonly journal: TrashJournal }
+  | { readonly status: "missing" }
+  | { readonly status: "unreadable"; readonly detail: string };
+
 async function readTrashJournal(
   profileRoot: string,
   pathOptions: AntigravityManagedPathOptions,
-): Promise<TrashJournal | undefined> {
+): Promise<ReadTrashJournalResult> {
   const journalFile = await antigravityManagedPath(
     profileRoot,
     [ANTIGRAVITY_GC_TRASH_DIR_NAME, ANTIGRAVITY_GC_JOURNAL_FILE_NAME],
     "file",
     pathOptions,
   );
-  if (journalFile === undefined) return undefined;
-  const raw = await NodeFSP.readFile(journalFile.path, "utf8").catch(() => undefined);
-  if (raw === undefined) return undefined;
-  return Option.getOrUndefined(decodeTrashJournalOption(raw));
+  if (journalFile === undefined) {
+    const rawPath = NodePath.join(
+      profileRoot,
+      ANTIGRAVITY_GC_TRASH_DIR_NAME,
+      ANTIGRAVITY_GC_JOURNAL_FILE_NAME,
+    );
+    try {
+      await NodeFSP.lstat(rawPath);
+      return {
+        status: "unreadable",
+        detail: "Trash journal exists but failed managed file validation.",
+      };
+    } catch (cause) {
+      if (isMissingPathError(cause)) {
+        return { status: "missing" };
+      }
+      return {
+        status: "unreadable",
+        detail: cause instanceof Error ? cause.message : String(cause),
+      };
+    }
+  }
+  let raw: string;
+  try {
+    raw = await NodeFSP.readFile(journalFile.path, "utf8");
+  } catch (cause) {
+    if (isMissingPathError(cause)) {
+      return { status: "missing" };
+    }
+    return {
+      status: "unreadable",
+      detail: cause instanceof Error ? cause.message : String(cause),
+    };
+  }
+  const decoded = decodeTrashJournalOption(raw);
+  if (Option.isNone(decoded)) {
+    return { status: "unreadable", detail: "Trash journal JSON failed schema decoding." };
+  }
+  return { status: "ok", journal: decoded.value };
 }
 
 async function writeTrashJournal(
@@ -479,24 +521,39 @@ async function writeTrashJournal(
       pathOptions,
     );
     if (existingJournal !== undefined) {
-      await NodeFSP.rm(existingJournal.path, { force: true }).catch(() => undefined);
+      try {
+        await NodeFSP.rm(existingJournal.path, { force: true });
+      } catch (cause) {
+        if (!isMissingPathError(cause)) return false;
+      }
     }
     await NodeFSP.rmdir(trashDir).catch(() => undefined);
     return true;
   }
-  const tmpName = `${ANTIGRAVITY_GC_JOURNAL_FILE_NAME}.tmp`;
+  const tmpName = `${ANTIGRAVITY_GC_JOURNAL_FILE_NAME}.${NodeCrypto.randomUUID()}.tmp`;
   const tmpPath = NodePath.join(trashDir, tmpName);
-  const existingTmp = await NodeFSP.lstat(tmpPath).catch(() => undefined);
-  if (existingTmp !== undefined && existingTmp.isSymbolicLink()) return false;
   const encoded = encodeTrashJournal(journal);
-  await NodeFSP.writeFile(tmpPath, encoded, { encoding: "utf8", mode: 0o600 });
+  const openFlags =
+    NodeFS.constants.O_WRONLY |
+    NodeFS.constants.O_CREAT |
+    NodeFS.constants.O_EXCL |
+    (NodeFS.constants.O_NOFOLLOW ?? 0);
+  const handle = await NodeFSP.open(tmpPath, openFlags, 0o600);
+  try {
+    await handle.writeFile(encoded, "utf8");
+  } finally {
+    await handle.close();
+  }
   const verifiedTmp = await antigravityManagedPath(
     profileRoot,
     [ANTIGRAVITY_GC_TRASH_DIR_NAME, tmpName],
     "file",
     pathOptions,
   );
-  if (verifiedTmp === undefined) return false;
+  if (verifiedTmp === undefined) {
+    await NodeFSP.rm(tmpPath, { force: true }).catch(() => undefined);
+    return false;
+  }
   await NodeFSP.rename(verifiedTmp.path, journalPath);
   return true;
 }
@@ -598,7 +655,15 @@ async function finishSingleJournalEntry(
     try {
       await NodeFSP.rename(managed.path, stagedDest);
     } catch (renameCause) {
-      if (!isEnoentError(renameCause)) {
+      let sourceMissing = false;
+      if (isEnoentError(renameCause)) {
+        try {
+          await NodeFSP.lstat(managed.path);
+        } catch (statCause) {
+          sourceMissing = isMissingPathError(statCause);
+        }
+      }
+      if (!sourceMissing) {
         try {
           await NodeFSP.rm(managed.path, { force: true });
         } catch (rmCause) {
@@ -661,28 +726,44 @@ async function recoverPendingTrashJournal(
   profileRoot: string,
   acpSegments: ReadonlyArray<string>,
   pathOptions: AntigravityManagedPathOptions,
-): Promise<{ readonly recoveredEntries: number }> {
+): Promise<{
+  readonly recoveredEntries: number;
+  readonly blocked: boolean;
+  readonly blockedDetail?: string;
+}> {
   const trashDir = await antigravityManagedPath(
     profileRoot,
     [ANTIGRAVITY_GC_TRASH_DIR_NAME],
     "directory",
     pathOptions,
   );
-  if (trashDir === undefined) return { recoveredEntries: 0 };
+  if (trashDir === undefined) return { recoveredEntries: 0, blocked: false };
 
   let recoveredEntries = 0;
   let remaining: ReadonlyArray<TrashJournalEntry> = [];
-  const journal = await readTrashJournal(profileRoot, pathOptions);
-  if (journal !== undefined && journal.entries.length > 0) {
-    remaining = journal.entries;
-    for (const entry of journal.entries) {
+  const journalRead = await readTrashJournal(profileRoot, pathOptions);
+  if (journalRead.status === "unreadable") {
+    // Preserve journal.json and all stage directories until the entry list can be read safely.
+    return { recoveredEntries: 0, blocked: true, blockedDetail: journalRead.detail };
+  }
+  if (journalRead.status === "ok" && journalRead.journal.entries.length > 0) {
+    remaining = journalRead.journal.entries;
+    for (const entry of journalRead.journal.entries) {
       const finished = await finishSingleJournalEntry(profileRoot, acpSegments, entry, pathOptions);
       if (!finished.completed) {
         continue;
       }
+      const nextRemaining = remaining.filter((candidate) => candidate.entryId !== entry.entryId);
+      const persisted = await writeTrashJournal(
+        profileRoot,
+        { version: 1, entries: nextRemaining },
+        pathOptions,
+      ).catch(() => false);
+      if (!persisted) {
+        continue;
+      }
+      remaining = nextRemaining;
       recoveredEntries += 1;
-      remaining = remaining.filter((candidate) => candidate.entryId !== entry.entryId);
-      await writeTrashJournal(profileRoot, { version: 1, entries: remaining }, pathOptions);
     }
   }
 
@@ -692,7 +773,7 @@ async function recoverPendingTrashJournal(
   for (const name of leftoverNames) {
     if (
       name === ANTIGRAVITY_GC_JOURNAL_FILE_NAME ||
-      name === `${ANTIGRAVITY_GC_JOURNAL_FILE_NAME}.tmp` ||
+      name.startsWith(`${ANTIGRAVITY_GC_JOURNAL_FILE_NAME}.`) ||
       activeEntryIds.has(name) ||
       !isSafeSegment(name)
     ) {
@@ -709,7 +790,7 @@ async function recoverPendingTrashJournal(
     }
   }
   await NodeFSP.rmdir(trashDir.path).catch(() => undefined);
-  return { recoveredEntries };
+  return { recoveredEntries, blocked: false };
 }
 
 async function cleanStaleJetboxTmpFiles(
@@ -1189,10 +1270,14 @@ async function evictFamilyWithJournal(input: {
   | { readonly ok: false; readonly cause: unknown }
 > {
   try {
-    const existing = (await readTrashJournal(input.profileRoot, input.pathOptions)) ?? {
-      version: 1 as const,
-      entries: [],
-    };
+    const existingRead = await readTrashJournal(input.profileRoot, input.pathOptions);
+    if (existingRead.status === "unreadable") {
+      return {
+        ok: false,
+        cause: `Antigravity GC trash journal is unreadable: ${existingRead.detail}`,
+      };
+    }
+    const existingEntries = existingRead.status === "ok" ? existingRead.journal.entries : [];
     const entry: TrashJournalEntry = {
       entryId: input.entryId,
       rootId: input.family.rootId,
@@ -1202,9 +1287,14 @@ async function evictFamilyWithJournal(input: {
       brainSystemTargets: input.family.brainSystemDirs.map((dir) => [...dir.segments]),
     };
 
+    // Deduplicate any prior unfinished entry for the same rootId so retries never grow the journal unboundedly.
+    const nextEntries = [
+      ...existingEntries.filter((candidate) => candidate.rootId !== entry.rootId),
+      entry,
+    ];
     const wroteJournal = await writeTrashJournal(
       input.profileRoot,
-      { version: 1, entries: [...existing.entries, entry] },
+      { version: 1, entries: nextEntries },
       input.pathOptions,
     );
     if (!wroteJournal) {
@@ -1221,18 +1311,19 @@ async function evictFamilyWithJournal(input: {
       return { ok: false, cause: finished.error };
     }
 
-    const after = (await readTrashJournal(input.profileRoot, input.pathOptions)) ?? {
-      version: 1 as const,
-      entries: [],
-    };
-    await writeTrashJournal(
-      input.profileRoot,
-      {
-        version: 1,
-        entries: after.entries.filter((candidate) => candidate.entryId !== entry.entryId),
-      },
-      input.pathOptions,
-    );
+    const afterRead = await readTrashJournal(input.profileRoot, input.pathOptions);
+    if (afterRead.status === "ok") {
+      await writeTrashJournal(
+        input.profileRoot,
+        {
+          version: 1,
+          entries: afterRead.journal.entries.filter(
+            (candidate) => candidate.entryId !== entry.entryId,
+          ),
+        },
+        input.pathOptions,
+      );
+    }
 
     let keptUserBytes = 0;
     for (const memberId of input.family.memberIds) {
@@ -1305,10 +1396,16 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
 
   // Step 1: Finish any leftover crash-recovery journal entries from a previous interrupted sweep.
   const recovery = dryRun
-    ? { recoveredEntries: 0 }
+    ? { recoveredEntries: 0, blocked: false as const }
     : yield* Effect.promise(() =>
         recoverPendingTrashJournal(profileRoot, acpSegments, pathOptions),
       );
+  if (recovery.blocked) {
+    yield* Effect.logWarning(
+      "Skipping Antigravity session GC evictions because the existing trash journal could not be read safely.",
+      { detail: recovery.blockedDetail },
+    );
+  }
 
   // Step 2: Sweep stale jetbox_summaries_proto.pb.*.tmp files older than 1 hour.
   const tmpSweep = yield* Effect.promise(() =>
@@ -1564,6 +1661,36 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
         };
       }
 
+      if (recovery.blocked) {
+        const known = family.livenessMemberIds.some((id) => input.knownThreads?.has(id) === true);
+        return {
+          rootId: family.rootId,
+          memberIds: family.memberIds,
+          known,
+          outcome: "skipped",
+          reason: "none",
+          newestMtimeMs: family.newestMtimeMs,
+          dbBytes: family.dbBytes,
+          brainSystemBytes: family.brainSystemBytes,
+          keptUserBytes: family.keptUserBytes,
+        };
+      }
+
+      if (input.isStillEnabled !== undefined && !(yield* input.isStillEnabled())) {
+        const known = family.livenessMemberIds.some((id) => input.knownThreads?.has(id) === true);
+        return {
+          rootId: family.rootId,
+          memberIds: family.memberIds,
+          known,
+          outcome: "skipped",
+          reason: "none",
+          newestMtimeMs: family.newestMtimeMs,
+          dbBytes: family.dbBytes,
+          brainSystemBytes: family.brainSystemBytes,
+          keptUserBytes: family.keptUserBytes,
+        };
+      }
+
       // Step 4.1: Re-stat and re-verify eligibility (liveness, thread state, mtime, usage fingerprint).
       const refreshed = yield* Effect.promise(() =>
         inspectFamilyArtifacts(
@@ -1577,6 +1704,10 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
         ),
       );
       if (refreshed.removableFiles.length === 0 && refreshed.brainSystemDirs.length === 0) {
+        remainingManagedBytes = Math.max(
+          0,
+          remainingManagedBytes - (family.dbBytes + family.brainSystemBytes),
+        );
         const known = refreshed.livenessMemberIds.some(
           (id) => input.knownThreads?.has(id) === true,
         );

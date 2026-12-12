@@ -41,6 +41,8 @@ interface SweepCodeModeArtifactsInput {
   readonly cleanupThread: (threadId: ThreadId) => Effect.Effect<void, PlatformError>;
   /** Live recheck immediately before evicting a thread's directories, subdir files, or state blobs. */
   readonly isThreadActive?: (threadId: ThreadId) => Effect.Effect<boolean>;
+  /** Optional live check before each age-based eviction; returning `false` halts further age evictions (cap passes remain independent). */
+  readonly isAgeEvictionEnabled?: () => Effect.Effect<boolean>;
   /** When `false`, skips global spills, media, and state-blob cap passes (e.g. during grace delay). */
   readonly enforceCaps?: boolean;
   readonly spillsCapBytes?: number;
@@ -110,8 +112,10 @@ const emptyDirectoryContents = Effect.fn("CodeModeCleanup.emptyDirectoryContents
 ): Effect.fn.Return<void, PlatformError, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const stat = yield* fs.lstat(targetDir).pipe(Effect.option);
-  if (stat._tag === "None" || stat.value.type !== "Directory") return;
+  const stat = yield* fs
+    .lstat(targetDir)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+  if (stat === undefined || stat.type !== "Directory") return;
   const entries = yield* fs
     .readDirectory(targetDir)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([] as string[])));
@@ -187,8 +191,17 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
   const evictDirsForAge = Effect.fnUntraced(function* (entry: MeasuredCandidate) {
     const threadId = entry.candidate.threadId;
     if (evictedDirThreads.has(threadId)) return;
+    if (input.isAgeEvictionEnabled !== undefined && !(yield* input.isAgeEvictionEnabled())) return;
     if (yield* checkThreadActive(threadId)) return;
-    yield* input.cleanupThread(threadId);
+    const removed = yield* input.cleanupThread(threadId).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        Effect.logWarning("code mode thread directory cleanup failed", { threadId, error }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+    if (!removed) return;
     evictedDirThreads.add(threadId);
     evictedSpillsThreads.add(threadId);
     evictedMediaThreads.add(threadId);
@@ -213,8 +226,16 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
     if (yield* checkThreadActive(threadId)) return;
     const dirs = codeModeThreadDirs(input.stateDir, threadId);
     const legacy = legacyCodeModeThreadDirs(input.stateDir, threadId);
-    yield* emptyDirectoryContents(dirs[kind]);
-    yield* emptyDirectoryContents(legacy[kind]);
+    const emptied = yield* emptyDirectoryContents(dirs[kind]).pipe(
+      Effect.andThen(emptyDirectoryContents(legacy[kind])),
+      Effect.as(true),
+      Effect.catch((error) =>
+        Effect.logWarning("code mode cap eviction failed", { threadId, kind, error }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+    if (!emptied) return;
     evictedKindThreads.add(threadId);
     evictedAnyThreads.add(threadId);
     filesRemoved += usage.files;
@@ -229,9 +250,18 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
 
   const evictStateForAge = Effect.fnUntraced(function* (threadId: ThreadId) {
     if (!threadsWithState.has(threadId)) return;
+    if (input.isAgeEvictionEnabled !== undefined && !(yield* input.isAgeEvictionEnabled())) return;
     if (yield* checkThreadActive(threadId)) return;
     const before = yield* codeModeStateUsage();
-    yield* cleanupThreadState(threadId);
+    const cleaned = yield* cleanupThreadState(threadId).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        Effect.logWarning("code mode state cleanup failed", { threadId, error }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+    if (!cleaned) return;
     const after = yield* codeModeStateUsage();
     threadsWithState.delete(threadId);
     evictedAnyThreads.add(threadId);

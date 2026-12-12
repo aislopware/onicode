@@ -1500,6 +1500,24 @@ export const make = Effect.gen(function* () {
           if (seq !== undefined) dirtySeqsList.push({ path: filePath, provider, seq });
         }
         const nowMs = yield* Clock.currentTimeMillis;
+        // Capture in-memory live dedupe keys alongside the persistence batch snapshot BEFORE
+        // waiting on the settings lock so a concurrent scan updating `fileCache` cannot drift
+        // live key membership away from `dirtyFilesList` / `deletedPathsSnapshot`.
+        let liveDedupeKeysSnapshot: Map<string, readonly string[]> | undefined;
+        if (walkObservationsSnapshot.size > 0) {
+          liveDedupeKeysSnapshot = new Map();
+          for (const [filePath, entry] of fileCache) {
+            liveDedupeKeysSnapshot.set(filePath, getFileMeta(entry).uniqueDedupeKeys);
+          }
+          for (const deletedPath of deletedPathsSnapshot) {
+            if (!fileCache.has(deletedPath)) liveDedupeKeysSnapshot.delete(deletedPath);
+          }
+          for (const item of dirtyFilesList) {
+            if (!liveDedupeKeysSnapshot.has(item.path)) {
+              liveDedupeKeysSnapshot.set(item.path, getFileMeta(item.entry).uniqueDedupeKeys);
+            }
+          }
+        }
         const runCommit = (effectiveCutoffMs: number) =>
           Effect.try({
             try: () => {
@@ -1513,23 +1531,10 @@ export const make = Effect.gen(function* () {
               }
               const willRunMaintenance =
                 currentWalkObservations.length > 0 || dbHasPendingMaintenance;
-              // Pass already-loaded in-memory active dedupeKeys so retirement never decompresses
-              // thousands of active file_blobs synchronously inside the SQLite write transaction.
-              let liveDedupeKeysByPath: Map<string, readonly string[]> | undefined;
-              if (willRunMaintenance && currentWalkObservations.length > 0) {
-                liveDedupeKeysByPath = new Map();
-                for (const [filePath, entry] of fileCache) {
-                  liveDedupeKeysByPath.set(filePath, getFileMeta(entry).uniqueDedupeKeys);
-                }
-                for (const deletedPath of deletedPathsSnapshot) {
-                  if (!fileCache.has(deletedPath)) liveDedupeKeysByPath.delete(deletedPath);
-                }
-                for (const item of dirtyFilesList) {
-                  if (!liveDedupeKeysByPath.has(item.path)) {
-                    liveDedupeKeysByPath.set(item.path, getFileMeta(item.entry).uniqueDedupeKeys);
-                  }
-                }
-              }
+              const liveDedupeKeysByPath =
+                willRunMaintenance && currentWalkObservations.length > 0
+                  ? liveDedupeKeysSnapshot
+                  : undefined;
               return commitUsageCacheBatch(db, {
                 formats: transcriptFormats,
                 nowMs,

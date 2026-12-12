@@ -1254,4 +1254,57 @@ it.layer(NodeServices.layer)("AntigravitySessionGc", (it) => {
         expect(NodeFS.existsSync(path.join(profileDir, ANTIGRAVITY_GC_TRASH_DIR_NAME))).toBe(false);
       }),
   );
+
+  it.effect(
+    "CR M7DViRY + M7DViSG: unreadable journal preserves stage dirs and blocks evictions, and isStillEnabled=false halts evictions",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-gc-journal-guard-" });
+        const profileDir = path.join(root, "profile");
+        const acpDir = path.join(profileDir, "antigravity-acp");
+        const conversationsDir = path.join(acpDir, "conversations");
+        const oldMs = NOW_MS - 35 * DAY_MS;
+
+        const fam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir, id: "fam-guard-1", mtimeMs: oldMs }),
+        );
+        const trashDir = path.join(profileDir, ANTIGRAVITY_GC_TRASH_DIR_NAME);
+        const stageDir = path.join(trashDir, "stage-preserved");
+        const journalPath = path.join(trashDir, ANTIGRAVITY_GC_JOURNAL_FILE_NAME);
+        yield* Effect.promise(async () => {
+          await writeSummaryDb(NodePath.join(conversationsDir, "conversation_summaries.db"), [
+            { conversationId: "fam-guard-1", parentConversationId: null },
+          ]);
+          await NodeFSP.mkdir(stageDir, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(stageDir, "staged.pb"), "keep-me");
+          await NodeFSP.writeFile(journalPath, "{corrupt-json");
+        });
+
+        // Corrupt journal must NOT delete stage dirs as orphans and must NOT evict new families.
+        const blocked = yield* runAntigravitySessionGc({
+          profileDirectory: profileDir,
+          nowMs: NOW_MS,
+          isSessionLive: () => Effect.succeed(false),
+          isUsageSaved: () => Effect.succeed(true),
+        });
+        expect(blocked.evictedFamilyCount).toBe(0);
+        expect(NodeFS.existsSync(stageDir)).toBe(true);
+        expect(NodeFS.existsSync(journalPath)).toBe(true);
+        expect(NodeFS.existsSync(fam.dbPath)).toBe(true);
+
+        // Once journal is repaired/removed, isStillEnabled() === false still halts eviction.
+        yield* fs.remove(trashDir, { recursive: true, force: true });
+        const halted = yield* runAntigravitySessionGc({
+          profileDirectory: profileDir,
+          nowMs: NOW_MS,
+          isSessionLive: () => Effect.succeed(false),
+          isUsageSaved: () => Effect.succeed(true),
+          isStillEnabled: () => Effect.succeed(false),
+        });
+        expect(halted.evictedFamilyCount).toBe(0);
+        expect(NodeFS.existsSync(fam.dbPath)).toBe(true);
+      }),
+  );
 });
