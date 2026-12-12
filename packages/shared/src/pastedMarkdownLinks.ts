@@ -18,7 +18,7 @@ const INLINE_MARKDOWN =
 
 // A drive path shows backslash escapes as written, and `\[` there still reads as math.
 const DRIVE_PATH_MARKUP = /(?<!\\)\\*(?:[[\]`]|$)/g;
-const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
+export const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
 const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
 const CHARACTER_REFERENCE: Record<string, string> = {
