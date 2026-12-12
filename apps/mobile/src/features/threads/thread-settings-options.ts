@@ -119,11 +119,15 @@ export function resolveNewThreadRuntimeMode(
 
 export function compatibleRuntimeModeForChoices(
   runtimeMode: RuntimeMode,
-  choices: ReadonlyArray<{ readonly mode: RuntimeMode }>,
+  choices: ReadonlyArray<{ readonly mode: RuntimeMode; readonly disabledReason?: string }>,
 ): RuntimeMode {
+  if (choices.some((choice) => choice.mode === runtimeMode)) return runtimeMode;
+  const enabledModes = choices
+    .filter((choice) => choice.disabledReason === undefined)
+    .map((choice) => choice.mode);
   return stepDownRuntimeMode(
     runtimeMode,
-    choices.map((choice) => choice.mode),
+    enabledModes.length > 0 ? enabledModes : choices.map((choice) => choice.mode),
   );
 }
 

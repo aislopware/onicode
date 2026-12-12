@@ -17,6 +17,7 @@ import {
 } from "../../lib/providerOptions";
 import {
   RUNTIME_MODE_CHOICES,
+  compatibleRuntimeModeForChoices,
   resolveNewThreadRuntimeMode,
   runtimeModeChoicesForBoth,
   withManagedRuntimeModeLimits,
@@ -83,6 +84,23 @@ describe("runtime choices while a model is staged", () => {
       choice("approval-required"),
       choice("full-access", "Capped by policy"),
     ]);
+  });
+
+  it("steps down unavailable modes to the highest enabled choice while preserving selected modes", () => {
+    const capped = [
+      { mode: "approval-required" as const },
+      { mode: "auto-accept-edits" as const, disabledReason: "Capped by policy" },
+      { mode: "full-access" as const, disabledReason: "Capped by policy" },
+    ];
+    expect(compatibleRuntimeModeForChoices("auto", capped)).toBe("approval-required");
+    expect(compatibleRuntimeModeForChoices("auto-accept-edits", capped)).toBe("auto-accept-edits");
+
+    const uncapped = [
+      { mode: "approval-required" as const },
+      { mode: "auto-accept-edits" as const },
+      { mode: "full-access" as const },
+    ];
+    expect(compatibleRuntimeModeForChoices("auto", uncapped)).toBe("auto-accept-edits");
   });
 });
 
