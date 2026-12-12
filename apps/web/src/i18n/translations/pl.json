@@ -27513,5 +27513,14 @@
       }
     ],
     ")"
-  ]
+  ],
+  "7f077a6f7a5a8548": [
+    "Przygotowuj kontekst, gdy agent pracuje z ",
+    ["providers"],
+    ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
+  ],
+  "bfe8496c33b2169d": "Kompaktowanie w tle",
+  "ab8f35e31aabf233": "beta kompaktuj kompaktowanie kontekst okno kontekstu podsumowanie przerwa codex claude pi opencode",
+  "0a669d9783403000": "Otwórz diff",
+  "75564189a4660dd1": "Znajdź w terminalu"
 }

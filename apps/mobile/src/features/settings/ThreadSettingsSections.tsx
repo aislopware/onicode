@@ -1,4 +1,5 @@
-import { T, useGT } from "gt-react-native";
+import { backgroundCompactionDescription } from "@onicode/client-runtime/contract-labels";
+import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import {
   AuthSettingsWriteScope,
@@ -41,6 +42,7 @@ import {
 } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
+  const m = useMessages();
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -85,6 +87,12 @@ export function SettingsLabsRouteScreen() {
           capability="fastWorktreeCheckout"
           setting="fastWorktreeCheckout"
           description={gt`On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
+        />
+        <MachineBetaSection
+          title={gt`Background compaction`}
+          icon="arrow.down.right.and.arrow.up.left"
+          setting="backgroundCompactionEnabled"
+          description={m(backgroundCompactionDescription)}
         />
       </ScrollView>
     </SettingsScreen>
@@ -322,7 +330,10 @@ export function ConfirmationSettingsSection() {
   );
 }
 
-type MachineBetaSetting = "fastWorktreeCheckout" | "threadGroupsEnabled";
+type MachineBetaSetting =
+  | "fastWorktreeCheckout"
+  | "threadGroupsEnabled"
+  | "backgroundCompactionEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({
@@ -334,7 +345,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability: "fastWorktreeCheckout" | "threadGroups";
+  readonly capability?: "fastWorktreeCheckout" | "threadGroups";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {
@@ -343,7 +354,9 @@ function MachineBetaSection({
   const supported = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" &&
-      environment.serverConfig?.environment.capabilities[capability] === true,
+      environment.serverConfig != null &&
+      (capability === undefined ||
+        environment.serverConfig.environment.capabilities[capability] === true),
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
