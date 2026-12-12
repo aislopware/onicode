@@ -32,6 +32,8 @@ import {
   buildBoundedThreadProjection,
   decodeThreadHistoryCursor,
   InvalidThreadHistoryCursorError,
+  THREAD_HISTORY_OUTLINE_PAGE_POLICY,
+  THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   OLDER_THREAD_USER_TURN_LIMIT,
@@ -183,12 +185,17 @@ export const layer = HttpApiBuilder.group(
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
-            rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+            rowLimit:
+              deferWork === "groups"
+                ? THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT
+                : THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
             deferWork,
             pruneOffWindowMessages,
             userTurnLimit:
               anchorItemId === undefined
-                ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
+                ? deferWork === "groups"
+                  ? THREAD_HISTORY_OUTLINE_PAGE_POLICY.maxUserTurns
+                  : THREAD_HISTORY_PAGE_POLICY.maxUserTurns
                 : OLDER_THREAD_USER_TURN_LIMIT,
             ...(anchorItemId === undefined ? {} : { anchorItemId }),
             ...(anchorThreadId === undefined ? {} : { anchorThreadId }),
@@ -277,6 +284,14 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const deferWork = args.query.deferWork === "1";
+          const deferWorkGroups = deferWork && args.query.deferWorkGroups === "1";
+          const deferWorkMode: boolean | DeferredWorkMode = deferWorkGroups
+            ? "groups"
+            : deferWork
+              ? args.query.deferTurns === "1"
+                ? "turn"
+                : true
+              : false;
           const compactTurnItems = args.query.compactTurnItems === "1";
           const dedupeBodies = args.query.dedupeBodies === "1";
           const compactIds = args.query.compactIds === "1";
@@ -286,13 +301,15 @@ export const layer = HttpApiBuilder.group(
             args.params.threadId,
             undefined,
             undefined,
-            deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
+            deferWorkMode,
             pruneOffWindowMessages,
           );
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
+            ...(deferWorkGroups ? { policy: THREAD_HISTORY_OUTLINE_PAGE_POLICY } : {}),
             pruneOffWindowMessages,
+            compactTurnItems,
           });
           const payload = {
             snapshotSequence: snapshot.snapshotSequence,
@@ -341,6 +358,7 @@ export const layer = HttpApiBuilder.group(
             return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
           }
           const conversationOnly = args.query.view === "conversation";
+          const deferWorkGroups = !conversationOnly && args.query.deferWorkGroups === "1";
           const deferTurns =
             !conversationOnly && args.query.deferWork === "1" && args.query.deferTurns === "1";
           return yield* threadManagement
@@ -350,16 +368,22 @@ export const layer = HttpApiBuilder.group(
               args.query.throughEntryId,
               conversationOnly,
               args.query.view === "work"
-                ? "work"
+                ? args.query.deferWorkGroups === "1"
+                  ? "work-group"
+                  : "work"
                 : args.query.detach === "1"
-                  ? deferTurns
-                    ? "detached-turns"
-                    : "detached"
-                  : deferTurns
-                    ? "deferred-turns"
-                    : args.query.deferWork === "1"
-                      ? "deferred"
-                      : undefined,
+                  ? args.query.deferWork === "1" && deferWorkGroups
+                    ? "detached-groups"
+                    : deferTurns
+                      ? "detached-turns"
+                      : "detached"
+                  : args.query.deferWork === "1" && deferWorkGroups
+                    ? "deferred-groups"
+                    : deferTurns
+                      ? "deferred-turns"
+                      : args.query.deferWork === "1"
+                        ? "deferred"
+                        : undefined,
             )
             .pipe(
               Effect.map((page) => {

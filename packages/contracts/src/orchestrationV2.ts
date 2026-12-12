@@ -2050,21 +2050,49 @@ export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
 
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
-const OrchestrationV2TurnItemBaseFields = {
-  /** Wire-only cursor for collapsed work; persisted items keep their complete history. */
-  deferredWork: Schema.optionalKey(
+const OrchestrationV2DeferredWorkGroupCounts = Schema.Struct({
+  command_execution: Schema.optionalKey(NonNegativeInt),
+  reasoning: Schema.optionalKey(NonNegativeInt),
+  file_change: Schema.optionalKey(NonNegativeInt),
+  file_search: Schema.optionalKey(NonNegativeInt),
+  web_search: Schema.optionalKey(NonNegativeInt),
+  dynamic_tool: Schema.optionalKey(NonNegativeInt),
+});
+
+export const OrchestrationV2DeferredWork = Schema.Struct({
+  cursor: TrimmedNonEmptyString,
+  itemCount: PositiveInt,
+  lastOrdinal: NonNegativeInt,
+  /**
+   * Present when the deferred range omits assistant messages or subagents (checkpoint-only
+   * folds may omit a non-work row without setting it). The cursor independently encodes the
+   * expansion mode (`dt`) used when loading the deferred range.
+   */
+  deferredTurn: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Present on completed/superseded folds in `groups` mode when the deferred range omits at
+   * least one `reasoning` item, so `hideAll`/`hideSuccessful` keeps the fold reachable.
+   */
+  deferredReasoning: Schema.optionalKey(Schema.Literal(true)),
+  /** End timestamp of the last omitted item so collapsed fold durations remain exact. */
+  endedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  /**
+   * Present on per-work-group anchors (active, stopped, failed, or unfolded stretches).
+   * Distinguishes group-scoped deferral from run-wide turn folds and carries counts for summaries.
+   */
+  group: Schema.optionalKey(
     Schema.Struct({
-      cursor: TrimmedNonEmptyString,
-      itemCount: PositiveInt,
-      lastOrdinal: NonNegativeInt,
-      /**
-       * Present when the deferred range omits assistant messages or subagents (checkpoint-only
-       * folds may omit a non-work row without setting it). The cursor independently encodes the
-       * expansion mode (`dt`) used when loading the deferred range.
-       */
-      deferredTurn: Schema.optionalKey(Schema.Literal(true)),
+      counts: OrchestrationV2DeferredWorkGroupCounts,
     }),
   ),
+  /** Client-maintained remaining hidden items as pages load (defaults to `itemCount`). */
+  remainingCount: Schema.optionalKey(PositiveInt),
+});
+export type OrchestrationV2DeferredWork = typeof OrchestrationV2DeferredWork.Type;
+
+const OrchestrationV2TurnItemBaseFields = {
+  /** Wire-only cursor for collapsed work; persisted items keep their complete history. */
+  deferredWork: Schema.optionalKey(OrchestrationV2DeferredWork),
   toolNonExecutionKind: Schema.optional(Schema.String),
   toolSurface: Schema.optional(ToolActivitySurface),
   toolIcon: Schema.optional(ToolActivityIcon),
@@ -5143,6 +5171,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptBoundedSnapshot: Schema.optionalKey(Schema.Boolean),
   acceptDeferredWork: Schema.optionalKey(Schema.Boolean),
   acceptDeferredTurns: Schema.optionalKey(Schema.Boolean),
+  /** The client handles per-work-group deferral on active/unfolded runs and paginated work loading. */
+  acceptDeferredWorkGroups: Schema.optionalKey(Schema.Boolean),
   acceptCompactTurnItems: Schema.optionalKey(Schema.Boolean),
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),

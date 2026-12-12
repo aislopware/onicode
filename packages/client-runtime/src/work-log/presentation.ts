@@ -2,6 +2,7 @@ import {
   isOrchestrationV2WorkActive,
   isToolLifecycleItemType,
   type AssetResource,
+  type OrchestrationV2DeferredWork,
   type RuntimeItemStatus,
   type ToolActivitySource,
   type ToolActivitySurface,
@@ -906,6 +907,106 @@ function summarizedSteps(
   return steps.length > 0 ? steps : entries;
 }
 
+export function deferredWorkHiddenCount(deferred: OrchestrationV2DeferredWork): number {
+  return deferred.remainingCount ?? deferred.itemCount;
+}
+
+export function workGroupTotalItemCount(entries: ReadonlyArray<WorkLogPresentationEntry>): number {
+  let total = 0;
+  for (const entry of entries) {
+    const deferred = entry.structuredPayload?.deferredWork;
+    total += deferred !== undefined ? deferredWorkHiddenCount(deferred) : 1;
+  }
+  return total;
+}
+
+// German capitalizes nouns mid-sentence, so only the non-noun starts in the German
+// catalog's summary labels are lowercased; keep this list in step with that catalog.
+const LOWERCASE_GERMAN_LEAD =
+  /^(?:An|Auf|Ausstehende|Beobachtet|Deine|Eingereihte|Geplante|Hat|Keine|Nach|Offene|Synchronisierte|Verknüpfte?|Versuchte?|Set up)\b/u;
+
+function lowerFollowOnClause(label: string, locale?: string): string {
+  const isGerman = /^de(?:-|$)/i.test(locale ?? "");
+  if (isGerman && !LOWERCASE_GERMAN_LEAD.test(label)) return label;
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+function summarizeDeferredToolGroup(
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+  resolve: M,
+  locale?: string,
+): {
+  summary: string;
+  hasFailure: boolean;
+} {
+  const actionCounts = new Map<ToolGroupAction, number>();
+  let reasoningCount = 0;
+  let hasFailure = false;
+  const addAction = (action: ToolGroupAction, delta: number) => {
+    if (delta <= 0) return;
+    actionCounts.set(action, (actionCounts.get(action) ?? 0) + delta);
+  };
+  for (const entry of entries) {
+    const deferred = entry.structuredPayload?.deferredWork;
+    if (deferred !== undefined) {
+      const hidden = deferredWorkHiddenCount(deferred);
+      const counts = deferred.group?.counts;
+      if (counts !== undefined) {
+        addAction("command", counts.command_execution ?? 0);
+        addAction("edit", counts.file_change ?? 0);
+        addAction("code-search", counts.file_search ?? 0);
+        addAction("search", counts.web_search ?? 0);
+        addAction("other", counts.dynamic_tool ?? 0);
+        reasoningCount += counts.reasoning ?? 0;
+        if (actionCounts.size === 0 && reasoningCount === 0 && hidden > 0) {
+          if (entry.itemType === "reasoning") reasoningCount += hidden;
+          else addAction("other", hidden);
+        }
+      } else if (entry.itemType === "reasoning" && deferred.deferredTurn !== true) {
+        reasoningCount += hidden;
+      } else {
+        addAction("other", hidden);
+      }
+      continue;
+    }
+    if (entry.itemType === "approval_request") {
+      if (workEntryDisplayIndicatesToolFailure(entry)) hasFailure = true;
+      continue;
+    }
+    if (entry.itemType === "reasoning") {
+      reasoningCount += 1;
+      continue;
+    }
+    if (workEntryDisplayIndicatesToolFailure(entry)) hasFailure = true;
+    addAction(toolGroupAction(entry), 1);
+  }
+  if (actionCounts.size === 0 && reasoningCount > 0) {
+    return {
+      summary:
+        reasoningCount === 1
+          ? resolve(msg({ context: "noun, a reasoning step" })`Thought`)
+          : resolve(msg`Thought (×${{ count: reasoningCount }})`),
+      hasFailure,
+    };
+  }
+  const selected = [...actionCounts.entries()]
+    .map(([action, count], index) => ({
+      index,
+      action,
+      count,
+      priority: summaryActionPriority(action),
+    }))
+    .sort((a, b) => a.priority - b.priority || b.count - a.count || a.index - b.index)
+    .slice(0, 2)
+    .sort((a, b) => a.index - b.index);
+  const labels = selected.map(({ action, count }) => toolGroupActionLabel(action, count, resolve));
+  const summary = joinClauses(
+    labels.map((label, index) => (index === 0 ? label : lowerFollowOnClause(label, locale))),
+    resolve,
+  );
+  return { summary, hasFailure };
+}
+
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
   resolve: M = mFallback,
@@ -914,6 +1015,9 @@ export function summarizeToolGroup(
   summary: string;
   hasFailure: boolean;
 } {
+  if (entries.some((entry) => entry.structuredPayload?.deferredWork !== undefined)) {
+    return summarizeDeferredToolGroup(entries, resolve, locale);
+  }
   const toolEntries = entries.filter((entry) => entry.itemType !== "reasoning");
   if (entries.length > 0 && toolEntries.length === 0) {
     return {
@@ -1030,15 +1134,8 @@ export function summarizeToolGroup(
       ),
     );
   }
-  // German capitalizes nouns mid-sentence, so only the non-noun starts in the German
-  // catalog's summary labels are lowercased; keep this list in step with that catalog.
-  const isGerman = /^de(?:-|$)/i.test(locale ?? "");
-  const lowercaseGermanLead =
-    /^(?:An|Auf|Ausstehende|Beobachtet|Deine|Eingereihte|Geplante|Hat|Keine|Nach|Offene|Synchronisierte|Verknüpfte?|Versuchte?|Set up)\b/u;
   const sentenceLabels = labels.map((label, index) =>
-    index === 0 || (isGerman && !lowercaseGermanLead.test(label))
-      ? label
-      : label.charAt(0).toLowerCase() + label.slice(1),
+    index === 0 ? label : lowerFollowOnClause(label, locale),
   );
   const summary = joinClauses(sentenceLabels, resolve);
   // Approvals and integration calls stay out of the labels but still fail the group.
@@ -1051,6 +1148,32 @@ export function summarizeToolGroup(
 export function toolGroupSummaryKind(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ToolGroupSummaryKind {
+  if (entries.some((entry) => entry.structuredPayload?.deferredWork?.group !== undefined)) {
+    const actions = new Set<ToolGroupAction>();
+    let hasReasoning = false;
+    for (const entry of entries) {
+      const counts = entry.structuredPayload?.deferredWork?.group?.counts;
+      if (counts !== undefined) {
+        if ((counts.command_execution ?? 0) > 0) actions.add("command");
+        if ((counts.file_change ?? 0) > 0) actions.add("edit");
+        if ((counts.file_search ?? 0) > 0) actions.add("code-search");
+        if ((counts.web_search ?? 0) > 0) actions.add("search");
+        if ((counts.dynamic_tool ?? 0) > 0) actions.add("other");
+        if ((counts.reasoning ?? 0) > 0) hasReasoning = true;
+        continue;
+      }
+      if (entry.itemType === "approval_request") continue;
+      if (entry.itemType === "reasoning") {
+        hasReasoning = true;
+        continue;
+      }
+      actions.add(toolGroupAction(entry));
+    }
+    if (actions.size === 0 && hasReasoning) return "reasoning";
+    if (actions.size !== 1) return "mixed";
+    const action = actions.values().next().value!;
+    return action === "other" ? "tone-tool" : action;
+  }
   const toolEntries = entries.filter((entry) => entry.itemType !== "reasoning");
   if (entries.length > 0 && toolEntries.length === 0) return "reasoning";
   entries = summarizedSteps(toolEntries);

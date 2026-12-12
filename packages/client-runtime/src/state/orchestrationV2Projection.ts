@@ -17,6 +17,8 @@ import type {
   TurnItemId,
 } from "@onicode/contracts";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
+import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
+import { commandIndicatesFailure } from "@onicode/shared/toolOutput";
 import type * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
@@ -163,6 +165,64 @@ const UNFINISHED_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new S
   "running",
   "waiting",
 ]);
+
+const DEFERRABLE_WORK_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+  "command_execution",
+  "reasoning",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+]);
+
+const INLINE_DYNAMIC_TOOL_NAMES = new Set(["delegate_task", "send_to_user"]);
+
+function isPersistentDynamicToolOutput(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+): boolean {
+  if (item.viewedImagePath !== undefined) return true;
+  const toolId = resolveOniMcpToolId(item.toolName);
+  if (toolId !== null && INLINE_DYNAMIC_TOOL_NAMES.has(toolId)) return true;
+  if (item.output !== null && typeof item.output === "object") {
+    const out = item.output as Record<string, unknown>;
+    if ("htmlRender" in out || MCP_APP_OUTPUT_KEY in out || "sentMessage" in out) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Drops late updates for already-completed deferrable work items that belong inside an
+ * unloaded `deferredWork` range so they cannot leak as orphan rows into the gap.
+ */
+function isInsideDeferredWorkGap(
+  projection: OrchestrationV2ThreadProjection,
+  item: OrchestrationV2TurnItem,
+): boolean {
+  if (item.status !== "completed" || !DEFERRABLE_WORK_ITEM_TYPES.has(item.type)) {
+    return false;
+  }
+  if (item.type === "command_execution" && commandIndicatesFailure(item)) {
+    return false;
+  }
+  if (item.type === "dynamic_tool" && isPersistentDynamicToolOutput(item)) {
+    return false;
+  }
+  for (const row of projection.visibleTurnItems) {
+    const deferred = row.item.deferredWork;
+    if (deferred === undefined) continue;
+    if (
+      row.sourceThreadId === item.threadId &&
+      row.item.runId === item.runId &&
+      item.ordinal > row.item.ordinal &&
+      item.ordinal <= deferred.lastOrdinal
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function shouldDropMissingPartialTurnItem(
   projection: OrchestrationV2ThreadProjection,
@@ -545,6 +605,9 @@ export function applyOrchestrationV2ProjectionEvent(
       ) {
         // Keep already-streamed text on screen while `textOmitted` triggers the final detail fetch.
         payload = { ...payload, text: previous.text };
+      }
+      if (itemIndex === -1 && isInsideDeferredWorkGap(projection, payload)) {
+        return projection;
       }
       if (
         partialTimeline &&

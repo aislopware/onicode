@@ -42,6 +42,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ActivityIndicator,
   Animated as NativeAnimated,
   type ColorValue,
   Easing as NativeEasing,
@@ -55,6 +56,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type OrchestrationV2DeferredWork,
   type RunId,
   type ScopedThreadRef,
   type ServerSettings,
@@ -67,7 +69,7 @@ import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import { workspacePreparationRetryRunIds } from "@onicode/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -110,6 +112,7 @@ import {
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
 import {
+  deferredWorkHiddenCount,
   resolveWorkEntryToolPresentation,
   threadReadSentence,
   threadReadStatus,
@@ -560,6 +563,7 @@ interface ThreadWorkLogProps {
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly anchorKey: string;
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly workspaceRoot?: string | null | undefined;
   readonly copiedRowId: string | null;
   readonly expandedRows: Readonly<Record<string, boolean>>;
@@ -574,6 +578,58 @@ interface ThreadWorkLogProps {
   readonly renderImage: MarkdownImageRenderer;
   readonly renderReasoning: (text: string, sourceId?: MessageId) => ReactNode;
   readonly onPressPreview: (source: FilePreviewSource) => void;
+}
+
+function DeferredWorkLoadMoreRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly anchorId: string;
+  readonly deferredWork: OrchestrationV2DeferredWork;
+  readonly iconSubtleColor: ColorValue;
+  readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+}) {
+  const gt = useGT();
+  const history = useAtomValue(
+    environmentThreadDetails.historyAtom({
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+    }),
+  );
+  const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
+  const workState = history.work?.[props.anchorId];
+  const loading = workState?.loading === true;
+  const error = workState?.error ?? null;
+  const remaining = deferredWorkHiddenCount(props.deferredWork);
+  const label = loading
+    ? gt`Loading earlier steps…`
+    : error
+      ? gt`Couldn't load earlier steps. Tap to retry.`
+      : gt`Load earlier steps (${{ count: remaining }})`;
+  return (
+    <WorkLogPressable
+      rowSizing={props.rowSizing}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ busy: loading, disabled: loading }}
+      disabled={loading}
+      onPress={() => {
+        if (loading) return;
+        void loadWork({
+          environmentId: props.environmentId,
+          input: { threadId: props.threadId, workAnchorId: props.anchorId },
+        });
+      }}
+    >
+      <WorkLogIconSlot>
+        {loading ? (
+          <ActivityIndicator size="small" color={props.iconSubtleColor} />
+        ) : (
+          <SymbolView name="chevron.up" size={12} tintColor={props.iconSubtleColor} />
+        )}
+      </WorkLogIconSlot>
+      <WorkLogLabel tone={error ? "danger" : "default"}>{label}</WorkLogLabel>
+    </WorkLogPressable>
+  );
 }
 
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
@@ -592,24 +648,41 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       },
     });
   };
-  const renderRow = (row: ThreadFeedActivity) => (
-    <ThreadWorkLogRow
-      key={row.id}
-      row={row}
-      anchorKey={props.anchorKey}
-      copied={props.copiedRowId === row.id}
-      expanded={props.expandedRows[row.id] ?? false}
-      environmentId={props.environmentId}
-      workspaceRoot={props.workspaceRoot}
-      iconSubtleColor={props.iconSubtleColor}
-      onCopyRow={handleCopyRow}
-      onToggleRow={props.onToggleRow}
-      renderImage={props.renderImage}
-      renderReasoning={props.renderReasoning}
-      onPressPreview={props.onPressPreview}
-      themeAppearance={props.themeAppearance}
-    />
-  );
+  const renderRow = (row: ThreadFeedActivity) => {
+    const deferredWork = row.projectedItem.item.deferredWork;
+    if (deferredWork !== undefined) {
+      return (
+        <DeferredWorkLoadMoreRow
+          key={row.id}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          anchorId={String(row.projectedItem.sourceItemId)}
+          deferredWork={deferredWork}
+          iconSubtleColor={props.iconSubtleColor}
+          rowSizing={props.rowSizing}
+        />
+      );
+    }
+    return (
+      <ThreadWorkLogRow
+        key={row.id}
+        row={row}
+        anchorKey={props.anchorKey}
+        copied={props.copiedRowId === row.id}
+        expanded={props.expandedRows[row.id] ?? false}
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        workspaceRoot={props.workspaceRoot}
+        iconSubtleColor={props.iconSubtleColor}
+        onCopyRow={handleCopyRow}
+        onToggleRow={props.onToggleRow}
+        renderImage={props.renderImage}
+        renderReasoning={props.renderReasoning}
+        onPressPreview={props.onPressPreview}
+        themeAppearance={props.themeAppearance}
+      />
+    );
+  };
 
   if (props.activities.length === 0) {
     return null;
@@ -631,7 +704,11 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     return <ThreadSubagentGroup {...props} />;
   }
 
+  const hasDeferredWork = props.activities.some(
+    (row) => row.projectedItem.item.deferredWork !== undefined,
+  );
   if (
+    !hasDeferredWork &&
     props.activities[0]?.groupedToolDetail &&
     props.activities.every((row) => row.projectedItem.item.type === "reasoning")
   ) {

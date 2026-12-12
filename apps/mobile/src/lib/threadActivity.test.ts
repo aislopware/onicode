@@ -3555,7 +3555,10 @@ describe("createWorkRowCopyCoordinator", () => {
 it.each(["hideAll", "hideSuccessful"] as const)(
   "keeps a deferredTurn run-fold reachable under %s without leaking the hidden tool row",
   (toolCallVisibility) => {
-    const makeFeed = (deferredTurn: boolean) => {
+    const makeFeed = (options: {
+      readonly deferredTurn?: boolean;
+      readonly deferredReasoning?: boolean;
+    }) => {
       const cmd: OrchestrationV2TurnItem = {
         ...command(),
         id: TurnItemId.make("cmd-anchor"),
@@ -3564,7 +3567,8 @@ it.each(["hideAll", "hideSuccessful"] as const)(
           cursor: "cursor-v2",
           itemCount: 160,
           lastOrdinal: 161,
-          ...(deferredTurn ? { deferredTurn: true as const } : {}),
+          ...(options.deferredTurn ? { deferredTurn: true as const } : {}),
+          ...(options.deferredReasoning ? { deferredReasoning: true as const } : {}),
         },
       };
       const answer: OrchestrationV2TurnItem = {
@@ -3586,7 +3590,7 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     };
 
     const collapsed = deriveThreadFeedPresentation(
-      makeFeed(true),
+      makeFeed({ deferredTurn: true }),
       latestRun,
       new Set(),
       new Set(),
@@ -3606,7 +3610,7 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     ).toBe(false);
 
     const expanded = deriveThreadFeedPresentation(
-      makeFeed(true),
+      makeFeed({ deferredTurn: true }),
       latestRun,
       new Set([runId]),
       new Set(),
@@ -3625,8 +3629,26 @@ it.each(["hideAll", "hideSuccessful"] as const)(
       expanded.some((row) => row.type === "activity-group" || row.type === "work-toggle"),
     ).toBe(false);
 
+    // Completed tool-anchored folds that omit later reasoning stay reachable via `deferredReasoning`.
+    const reasoningCollapsed = deriveThreadFeedPresentation(
+      makeFeed({ deferredReasoning: true }),
+      latestRun,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    expect(reasoningCollapsed.find((row) => row.type === "run-fold")).toMatchObject({
+      type: "run-fold",
+      runId,
+      expanded: false,
+      deferredWorkItemIds: ["cmd-anchor"],
+    });
+
     const legacyCollapsed = deriveThreadFeedPresentation(
-      makeFeed(false),
+      makeFeed({}),
       latestRun,
       new Set(),
       new Set(),
@@ -3733,4 +3755,135 @@ it("extracts rolling live thoughtSteps with stable monotonic keys and Thought fo
     type: "work-toggle",
     summary: "Thought for 14s",
   });
+});
+
+it("keeps active deferredWork.group live tail visible without an Earlier work fold and forces work-toggle for lone settled group anchors", () => {
+  const activeRunId = RunId.make("run-mobile-active-group");
+  const stoppedRunId = RunId.make("run-mobile-stopped-group");
+  const t0 = "2026-12-12T04:00:00.000Z";
+  const t60 = "2026-12-12T04:01:00.000Z";
+
+  const activeAnchor: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("mobile-active-anchor"),
+    threadId: ThreadId.make("thread-1"),
+    runId: activeRunId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: "Run check",
+    startedAt: DateTime.makeUnsafe(t0),
+    completedAt: DateTime.makeUnsafe(t0),
+    updatedAt: DateTime.makeUnsafe(t0),
+    type: "command_execution",
+    input: "vp test",
+    output: "",
+    exitCode: 0,
+    deferredWork: {
+      cursor: "cursor-mobile-active",
+      itemCount: 55,
+      lastOrdinal: 55,
+      endedAt: DateTime.makeUnsafe(t60),
+      group: { counts: { command_execution: 55 } },
+    },
+  };
+  const { deferredWork: _activeDeferred, ...baseActiveAnchor } = activeAnchor;
+  const activeLive: OrchestrationV2TurnItem = {
+    ...baseActiveAnchor,
+    id: TurnItemId.make("mobile-active-live"),
+    ordinal: 56,
+    status: "running",
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe(t60),
+    title: "Running rg",
+  };
+
+  const activeFeed = buildThreadFeed([projected(activeAnchor, 0), projected(activeLive, 1)]);
+  const activePresentation = deriveThreadFeedPresentation(
+    activeFeed,
+    { runId: activeRunId, status: "running", startedAt: t0, completedAt: null },
+    new Set(),
+    new Set(),
+    t0,
+    true,
+  );
+  // Must NOT wrap the active group in a collapsed "Earlier work" run-fold that hides the live tail!
+  expect(
+    activePresentation.some((row) => row.type === "run-fold" && row.workingSince === undefined),
+  ).toBe(false);
+  const liveToggle = activePresentation.find((row) => row.type === "work-toggle");
+  expect(liveToggle).toMatchObject({
+    type: "work-toggle",
+    live: true,
+    hiddenCount: 56,
+    hiddenThoughtSteps: 55,
+  });
+  if (liveToggle?.type === "work-toggle") {
+    expect(liveToggle.deferredWorkItemIds).toBeUndefined();
+  }
+
+  // Lone settled per-group anchor on a stopped run forces work-toggle with deferredWorkItemIds.
+  const stoppedAnchor: OrchestrationV2TurnItem = {
+    ...activeAnchor,
+    id: TurnItemId.make("mobile-stopped-anchor"),
+    runId: stoppedRunId,
+    deferredWork: {
+      cursor: "cursor-mobile-stopped",
+      itemCount: 25,
+      lastOrdinal: 25,
+      endedAt: DateTime.makeUnsafe(t60),
+      group: { counts: { command_execution: 25 } },
+    },
+  };
+  const stoppedPresentation = deriveThreadFeedPresentation(
+    buildThreadFeed([projected(stoppedAnchor, 0)]),
+    { runId: stoppedRunId, status: "interrupted", startedAt: t0, completedAt: t60 },
+    new Set([stoppedRunId]),
+    new Set(),
+    null,
+  );
+  const stoppedToggle = stoppedPresentation.find((row) => row.type === "work-toggle");
+  expect(stoppedToggle).toMatchObject({
+    type: "work-toggle",
+    live: false,
+    hiddenCount: 25,
+    deferredWorkItemIds: ["mobile-stopped-anchor"],
+  });
+
+  // Multi-page deferredTurn anchor after Page 1 (`remainingCount !== undefined`) stays reachable
+  // as a standalone activity-group row under hideAll and hideSuccessful.
+  const multiPageAnchor: OrchestrationV2TurnItem = {
+    ...activeAnchor,
+    id: TurnItemId.make("mobile-multipage-anchor"),
+    runId: stoppedRunId,
+    deferredWork: {
+      cursor: "cursor-page-2",
+      itemCount: 120,
+      remainingCount: 60,
+      lastOrdinal: 120,
+      deferredTurn: true,
+    },
+  };
+  for (const toolCallVisibility of ["showAll", "hideSuccessful", "hideAll"] as const) {
+    const rows = deriveThreadFeedPresentation(
+      buildThreadFeed([projected(multiPageAnchor, 0)]),
+      { runId: stoppedRunId, status: "completed", startedAt: t0, completedAt: t60 },
+      new Set([stoppedRunId]),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    expect(
+      rows.some(
+        (row) =>
+          row.type === "activity-group" &&
+          row.activities.some((a) => a.projectedItem.sourceItemId === multiPageAnchor.id),
+      ),
+    ).toBe(true);
+  }
 });

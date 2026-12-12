@@ -12684,6 +12684,9 @@
   "b11d48e47593e6a3": ["Entrada de la herramienta\n", ["input"]],
   "6b9fcbb764cf7f64": "Razonamiento copiado",
   "9fe5d463353fda2c": "Copiar razonamiento",
+  "5ffc4fbf82221159": "Cargando pasos anteriores…",
+  "516ca315601478d2": "No se pudieron cargar los pasos anteriores. Haz clic para reintentar.",
+  "ce0626a44bb97dfd": ["Cargar pasos anteriores (", ["count"], ")"],
   "6c7a46304d5a10a9": [
     "Se alcanzó el límite de uso. Vuelve a intentarlo después de ",
     ["resetTime"],

@@ -32,6 +32,7 @@ import {
 import {
   commandlessCommandLabel,
   contextCompactionLabel,
+  deferredWorkHiddenCount,
   liveThoughtLine,
   liveThoughtSteps,
   toolItemForDisplay,
@@ -43,6 +44,7 @@ import {
   summarizeToolGroup,
   toolGroupSummaryKind,
   workEntriesViewedImages,
+  workGroupTotalItemCount,
   type ToolGroupSummaryKind,
   type ViewedImage,
   type WorkLogPresentationEntry,
@@ -260,6 +262,7 @@ type ThreadFeedEntryContent =
     }
   | {
       readonly type: "work-toggle";
+      readonly deferredWorkItemIds?: ReadonlyArray<string>;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId | null;
@@ -1346,12 +1349,19 @@ function feedEntryEnd(entry: ThreadFeedEntry): string {
   if (entry.type === "message") return entry.message.updatedAt;
   if (entry.type !== "activity-group") return entry.createdAt;
   return entry.activities.reduce((end, { createdAt, projectedItem: { item } }) => {
-    const activityEnd =
+    let activityEnd = createdAt;
+    if (item.deferredWork?.endedAt !== undefined) {
+      activityEnd =
+        maxIsoTimestamp(activityEnd, DateTime.formatIso(item.deferredWork.endedAt)) ?? activityEnd;
+    }
+    if (
       item.type !== "subagent" &&
       item.completedAt &&
       (item.status === "interrupted" || item.status === "cancelled")
-        ? DateTime.formatIso(item.completedAt)
-        : createdAt;
+    ) {
+      activityEnd =
+        maxIsoTimestamp(activityEnd, DateTime.formatIso(item.completedAt)) ?? activityEnd;
+    }
     return maxIsoTimestamp(end, activityEnd) ?? end;
   }, entry.createdAt);
 }
@@ -1756,11 +1766,13 @@ function deriveThreadFeedRunFolds(
       const lastHiddenEntry = segment.entries.findLast((entry) => hiddenEntryIds.has(entry.id));
       const deferredWorkItemIds = segment.entries.flatMap((entry) =>
         entry.type === "activity-group"
-          ? entry.activities.flatMap((activity) =>
-              activity.projectedItem.item.deferredWork
+          ? entry.activities.flatMap((activity) => {
+              const deferred = activity.projectedItem.item.deferredWork;
+              // Per-group anchors already have their own inline tail & in-group pagination control.
+              return deferred !== undefined && deferred.group === undefined
                 ? [String(activity.projectedItem.sourceItemId)]
-                : [],
-            )
+                : [];
+            })
           : [],
       );
       foldsByAnchorId.set(firstHiddenEntry.id, {
@@ -1780,9 +1792,14 @@ function deriveThreadFeedRunFolds(
   );
   for (const entry of feed) {
     if (entry.type !== "activity-group" || covered.has(entry.id)) continue;
-    const deferredWorkItemIds = entry.activities.flatMap((activity) =>
-      activity.projectedItem.item.deferredWork ? [String(activity.projectedItem.sourceItemId)] : [],
-    );
+    const deferredWorkItemIds = entry.activities.flatMap((activity) => {
+      const deferred = activity.projectedItem.item.deferredWork;
+      // Per-group anchors render natively inside their own work-toggle/work-log drawer without
+      // wrapping the active tail in a collapsed "Earlier work" fold.
+      return deferred !== undefined && deferred.group === undefined
+        ? [String(activity.projectedItem.sourceItemId)]
+        : [];
+    });
     if (deferredWorkItemIds.length === 0) continue;
     foldsByAnchorId.set(entry.id, {
       runId: RunId.make(`deferred-work:${entry.id}`),
@@ -1957,13 +1974,18 @@ function activityGroupForVisibility(
 ): ThreadFeedActivityGroup | null {
   const cached = visibleActivityGroups.get(entry);
   if (cached?.visibility === visibility) return cached.group;
-  const activities = entry.activities.filter((activity) =>
-    visibility === "zen"
-      ? zenKeepsActivity(activity)
-      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
-        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
-        activity.projectedItem.item.deferredWork?.deferredTurn === true,
-  );
+  const activities = entry.activities.filter((activity) => {
+    if (visibility === "zen") return zenKeepsActivity(activity);
+    if (!workEntryHiddenByToolCallVisibility(activity.workEntry, visibility)) return true;
+    const deferred = activity.projectedItem.item.deferredWork;
+    // Keep deferred-turn / deferred-reasoning anchors so their fold stays reachable, and keep
+    // tool-anchored groups that hide reasoning steps when tool calls are filtered out.
+    return (
+      deferred?.deferredTurn === true ||
+      deferred?.deferredReasoning === true ||
+      (deferred?.group?.counts.reasoning ?? 0) > 0
+    );
+  });
   const group =
     activities.length === 0
       ? null
@@ -2387,10 +2409,17 @@ export function deriveThreadFeedPresentation(
         toolCallVisibility !== "showAll" &&
         toolCallVisibility !== "zen"
       ) {
-        const activities = visibleEntry.activities.filter(
-          (activity) =>
-            !workEntryHiddenByToolCallVisibility(activity.workEntry, toolCallVisibility),
-        );
+        const activities = visibleEntry.activities.filter((activity) => {
+          if (!workEntryHiddenByToolCallVisibility(activity.workEntry, toolCallVisibility)) {
+            return true;
+          }
+          const deferred = activity.projectedItem.item.deferredWork;
+          return (
+            ((deferred?.deferredTurn === true || deferred?.deferredReasoning === true) &&
+              deferred.remainingCount !== undefined) ||
+            (deferred?.group?.counts.reasoning ?? 0) > 0
+          );
+        });
         visibleEntry =
           activities.length === 0
             ? null
@@ -2759,7 +2788,15 @@ function appendActivityGroupRows(
   for (const activity of activities) {
     const item = activity.projectedItem.item;
     const severeProviderError = item.type === "error" && item.status === "failed";
-    if (!activity.prominent && !severeProviderError && item.type !== "notification") {
+    const standaloneDeferredTurnControl =
+      (item.deferredWork?.deferredTurn === true || item.deferredWork?.deferredReasoning === true) &&
+      item.deferredWork.remainingCount !== undefined;
+    if (
+      !activity.prominent &&
+      !severeProviderError &&
+      !standaloneDeferredTurnControl &&
+      item.type !== "notification"
+    ) {
       groupableRun.push(activity);
       continue;
     }
@@ -2789,15 +2826,27 @@ function appendToolGroupRows(
   locale: string | undefined,
 ): void {
   const expanded = expandedWorkGroupIds.has(groupId);
+  const hasDeferredWork = activities.some(
+    (activity) => activity.projectedItem.item.deferredWork !== undefined,
+  );
   const latestActiveActivity = activities.findLast(
     (activity) =>
-      isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId,
+      activity.projectedItem.item.deferredWork === undefined &&
+      isWorking &&
+      activity.lifecycleStatus === "inProgress" &&
+      activity.runId === activeRunId,
   );
   const active = latestActiveActivity !== undefined;
   const live = activeTail || active;
-  const latestActivity = latestActiveActivity ?? activities.at(-1)!;
+  const latestActivity =
+    latestActiveActivity ??
+    activities.findLast((activity) => activity.projectedItem.item.deferredWork === undefined) ??
+    activities.at(-1)!;
   const shimmer = activeTail && (active || latestActivity.status === "success");
-  const singleActivity = activities.length === 1 ? latestActivity : null;
+  const hasDeferredWorkGroup = activities.some(
+    (activity) => activity.projectedItem.item.deferredWork?.group !== undefined,
+  );
+  const singleActivity = !hasDeferredWorkGroup && activities.length === 1 ? latestActivity : null;
   const rowLabelsItself =
     singleActivity !== null &&
     singleActivity.workEntry.itemType === "dynamic_tool" &&
@@ -2808,7 +2857,10 @@ function appendToolGroupRows(
     locale,
   );
   const latestReasoningActivity =
-    live && !expanded && latestActivity.workEntry.itemType === "reasoning"
+    live &&
+    !expanded &&
+    latestActivity.projectedItem.item.deferredWork === undefined &&
+    latestActivity.workEntry.itemType === "reasoning"
       ? latestActivity
       : undefined;
   const latestReasoningDetail = latestReasoningActivity?.workEntry.detail?.trim() ?? "";
@@ -2824,11 +2876,16 @@ function appendToolGroupRows(
           active: active && idx === extractedThought.steps.length - 1,
         }))
       : undefined;
-  const hiddenThoughtSteps = extractedThought?.hiddenCount ?? 0;
+  const deferredStepsCount = activities.reduce((total, activity) => {
+    const deferred = activity.projectedItem.item.deferredWork;
+    return total + (deferred !== undefined ? deferredWorkHiddenCount(deferred) : 0);
+  }, 0);
+  const hiddenThoughtSteps = (extractedThought?.hiddenCount ?? 0) + deferredStepsCount;
   const latestThought =
     live && !expanded
       ? activities.findLast(
           (activity) =>
+            activity.projectedItem.item.deferredWork === undefined &&
             activity.workEntry.itemType === "reasoning" &&
             (activity.workEntry.detail?.trim() ?? "") !== "",
         )?.workEntry.detail
@@ -2837,7 +2894,9 @@ function appendToolGroupRows(
     thoughtSteps?.at(-1)?.text ??
     (latestThought ? compactWorkEntryText(liveThoughtLine(latestThought)) : "");
   const pureReasoningDurationMs =
-    !live && activities.every((activity) => activity.workEntry.itemType === "reasoning")
+    !live &&
+    !hasDeferredWork &&
+    activities.every((activity) => activity.workEntry.itemType === "reasoning")
       ? computeReasoningActivitiesDurationMs(activities)
       : null;
   const summary = live
@@ -2852,7 +2911,7 @@ function appendToolGroupRows(
           singleActivity.toolLike &&
           toolGroupAction(singleActivity.workEntry) !== "edit"
         ? singleToolCallLabel(singleActivity, expanded, resolve)
-        : singleActivity !== null && !singleActivity.toolLike
+        : singleActivity !== null && !singleActivity.toolLike && !hasDeferredWork
           ? singleActivity.workEntry.label
           : groupSummary.summary;
   const id = shimmer ? LIVE_ACTIVITY_ROW_ID : `${live ? "work-live" : "work-toggle"}:${groupId}`;
@@ -2901,14 +2960,22 @@ function appendToolGroupRows(
     : null;
   const summaryToolIcon = liveToolPresentation?.icon;
   const resolvedSourceKey = primarySourceKey ?? liveToolPresentation?.mcpServerKey;
+  const deferredWorkItemIds = !live
+    ? activities.flatMap((activity) =>
+        activity.projectedItem.item.deferredWork !== undefined
+          ? [String(activity.projectedItem.sourceItemId)]
+          : [],
+      )
+    : [];
   result.push({
     type: "work-toggle",
+    ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
     id,
     historyEndOrdinal: activities.at(-1)?.projectedItem.item.ordinal,
     createdAt: sourceGroup.createdAt,
     runId: sourceGroup.runId,
     groupId,
-    hiddenCount: activities.length,
+    hiddenCount: workGroupTotalItemCount(activities.map((activity) => activity.workEntry)),
     expanded,
     summary,
     summaryKind: toolGroupSummaryKind(
@@ -2922,7 +2989,10 @@ function appendToolGroupRows(
     ...(thoughtSteps ? { thoughtSteps } : {}),
     ...(hiddenThoughtSteps > 0 ? { hiddenThoughtSteps } : {}),
     hasFailure: (() => {
-      const lastToolLike = activities.findLast((activity) => activity.toolLike);
+      const lastToolLike =
+        activities.findLast(
+          (activity) => activity.projectedItem.item.deferredWork === undefined && activity.toolLike,
+        ) ?? activities.findLast((activity) => activity.toolLike);
       return (
         lastToolLike !== undefined && workEntryDisplayIndicatesToolFailure(lastToolLike.workEntry)
       );

@@ -15272,6 +15272,9 @@
   "ae34c537dfc5679e": "Agente gestionado por el proveedor",
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
+  "5ffc4fbf82221159": "Cargando pasos anteriores…",
+  "2c71b5a36e42e0d5": "No se pudieron cargar los pasos anteriores. Toca para reintentar.",
+  "ce0626a44bb97dfd": ["Cargar pasos anteriores (", ["count"], ")"],
   "dcdf040dcbb09692": "Reintentar la preparación del espacio de trabajo",
   "6c7a46304d5a10a9": [
     "Se alcanzó el límite de uso. Vuelve a intentarlo después de ",

@@ -28,7 +28,11 @@ import {
   selectRecentTimelineWindow,
   selectTurnFoldCandidateRuns,
   type SelectTimelinePageResult,
+  THREAD_HISTORY_ACTIVE_TAIL_WORK_ITEMS,
+  THREAD_HISTORY_GROUP_INLINE_WORK_ITEM_LIMIT,
+  THREAD_HISTORY_OUTLINE_PAGE_POLICY,
   THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_WORK_GROUP_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
 
@@ -2005,5 +2009,241 @@ describe("threadHistoryPaging", () => {
         snapshotSequence: 9,
       }),
     ).toThrow("Invalid thread history cursor.");
+  });
+
+  it("defers active, stopped, failed, and runless tool groups under mode=groups while preserving prompts and live tail", () => {
+    const runningRun = RunId.make("run-active-long");
+    const stoppedRun = RunId.make("run-stopped");
+    const makeWork = (
+      ordinal: number,
+      runId: RunId | null,
+      runStatus: "running" | "interrupted" | "failed" | null,
+      type: "command_execution" | "reasoning" | "file_change" | "file_search" = "command_execution",
+      extra?: Partial<{ persistentOutput: boolean; status: "completed" | "running" }>,
+    ) => {
+      const base = makeRow(ordinal - 1);
+      return {
+        ...base,
+        item: {
+          ...base.item,
+          runId,
+          type,
+          status: extra?.status ?? ("completed" as const),
+          ...(runStatus === null ? {} : { runStatus }),
+          ...(extra?.persistentOutput ? { persistentOutput: true } : {}),
+        },
+      };
+    };
+    const makeBoundary = (
+      ordinal: number,
+      runId: RunId,
+      type: "user_message" | "assistant_message",
+      runStatus: "running" | "interrupted",
+    ) => {
+      const base = makeRow(ordinal - 1);
+      return {
+        ...base,
+        item: {
+          ...base.item,
+          type,
+          runId,
+          runStatus,
+          ...(type === "user_message"
+            ? {
+                createdBy: "user" as const,
+                inputIntent: "turn_start" as const,
+                messageId: MessageId.make(`msg-u-${ordinal}`),
+              }
+            : { messageId: MessageId.make(`msg-a-${ordinal}`) }),
+        },
+      };
+    };
+
+    const rows = [
+      // Stopped run with 12 commands -> defers first 11, keeps last 1 inline.
+      makeBoundary(1, stoppedRun, "user_message", "interrupted"),
+      ...Array.from({ length: 12 }, (_, i) => makeWork(2 + i, stoppedRun, "interrupted")),
+      // Runless stretch with 8 file changes -> defers first 7, keeps last 1 inline.
+      ...Array.from({ length: 8 }, (_, i) => makeWork(20 + i, null, null, "file_change")),
+      // Active run: user prompt -> 10 commands -> failed inline command -> mid-turn assistant reply -> 40 mixed tools (last is running).
+      makeBoundary(30, runningRun, "user_message", "running"),
+      ...Array.from({ length: 10 }, (_, i) => makeWork(31 + i, runningRun, "running")),
+      makeWork(41, runningRun, "running", "command_execution", { persistentOutput: true }),
+      makeBoundary(42, runningRun, "assistant_message", "running"),
+      ...Array.from({ length: 39 }, (_, i) =>
+        makeWork(43 + i, runningRun, "running", i % 5 === 0 ? "reasoning" : "command_execution"),
+      ),
+      makeWork(82, runningRun, "running", "file_search", { status: "running" }),
+    ];
+
+    const deferred = deferWorkHistoryRows(rows, undefined, undefined, "groups");
+    // Stopped run prompt + anchor + last item.
+    const stoppedAnchor = deferred.find((row) => row.item.ordinal === 2);
+    expect(stoppedAnchor?.item.deferredWork).toMatchObject({
+      itemCount: 11,
+      lastOrdinal: 12,
+      group: { counts: { command_execution: 11 } },
+    });
+    expect(deferred.some((row) => row.item.ordinal === 13)).toBe(true);
+    expect(deferred.some((row) => row.item.ordinal === 12)).toBe(false);
+
+    // Runless stretch defers first 7, retains last 1.
+    const runlessAnchor = deferred.find((row) => row.item.ordinal === 20);
+    expect(runlessAnchor?.item.deferredWork).toMatchObject({
+      itemCount: 7,
+      lastOrdinal: 26,
+      group: { counts: { file_change: 7 } },
+    });
+    expect(deferred.some((row) => row.item.ordinal === 27)).toBe(true);
+
+    // Active run earlier stretch before persistentOutput command & mid-turn reply: keeps 1 tail item, not 16.
+    const earlierActiveAnchor = deferred.find((row) => row.item.ordinal === 31);
+    expect(earlierActiveAnchor?.item.deferredWork).toMatchObject({
+      itemCount: 9,
+      lastOrdinal: 39,
+      group: { counts: { command_execution: 9 } },
+    });
+    expect(deferred.some((row) => row.item.ordinal === 40)).toBe(true);
+    // Persistent-output command (e.g. non-zero exitCode) and mid-turn assistant reply stay inline.
+    expect(deferred.some((row) => row.item.ordinal === 41)).toBe(true);
+    expect(deferred.some((row) => row.item.ordinal === 42)).toBe(true);
+
+    // Active run trailing live stretch: 39 completed items -> retains 16 tail items + 1 running item, defers first 23.
+    const liveAnchor = deferred.find((row) => row.item.ordinal === 43);
+    expect(liveAnchor?.item.deferredWork).toMatchObject({
+      itemCount: 39 - THREAD_HISTORY_ACTIVE_TAIL_WORK_ITEMS,
+      lastOrdinal: 43 + (39 - THREAD_HISTORY_ACTIVE_TAIL_WORK_ITEMS) - 1,
+    });
+    expect(liveAnchor?.item.deferredWork?.endedAt).toBeDefined();
+    expect(
+      (liveAnchor?.item.deferredWork?.group?.counts.command_execution ?? 0) +
+        (liveAnchor?.item.deferredWork?.group?.counts.reasoning ?? 0),
+    ).toBe(39 - THREAD_HISTORY_ACTIVE_TAIL_WORK_ITEMS);
+    expect(deferred.some((row) => row.item.ordinal === 82)).toBe(true);
+
+    // Outline policy keeps all prompts and boundaries when tools are deferred.
+    expect(THREAD_HISTORY_GROUP_INLINE_WORK_ITEM_LIMIT).toBe(4);
+    const window = selectRecentTimelineWindow({
+      items: deferred as unknown as ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+      snapshotSequence: 10,
+      policy: THREAD_HISTORY_OUTLINE_PAGE_POLICY,
+    });
+    expect(window.items.some((row) => row.item.ordinal === 1)).toBe(true);
+    expect(window.items.some((row) => row.item.ordinal === 30)).toBe(true);
+    expect(window.items.some((row) => row.item.ordinal === 42)).toBe(true);
+  });
+
+  it("paginates expanded work groups at 60 items per page under THREAD_HISTORY_WORK_GROUP_PAGE_POLICY", () => {
+    const runId = RunId.make("run-paged-group");
+    const rows = Array.from({ length: 150 }, (_, index) => {
+      const base = makeRow(index + 1);
+      return {
+        ...base,
+        item: { ...base.item, runId, runStatus: "running" as const },
+      };
+    });
+    const deferred = deferWorkHistoryRows(rows, undefined, undefined, "groups");
+    const anchor = deferred[0]!;
+    expect(anchor.item.deferredWork?.itemCount).toBe(150 - THREAD_HISTORY_ACTIVE_TAIL_WORK_ITEMS);
+
+    const page1 = selectDeferredWorkPage({
+      items: rows,
+      cursor: anchor.item.deferredWork!.cursor,
+      throughEntryId: anchor.sourceItemId,
+      snapshotSequence: 1,
+      policy: THREAD_HISTORY_WORK_GROUP_PAGE_POLICY,
+    });
+    expect(page1.items).toHaveLength(THREAD_HISTORY_WORK_GROUP_PAGE_POLICY.maxItems);
+    expect(page1.nextCursor).not.toBeNull();
+
+    const page2 = selectDeferredWorkPage({
+      items: rows,
+      cursor: page1.nextCursor!,
+      throughEntryId: anchor.sourceItemId,
+      snapshotSequence: 1,
+      policy: THREAD_HISTORY_WORK_GROUP_PAGE_POLICY,
+    });
+    expect(page2.items).toHaveLength(THREAD_HISTORY_WORK_GROUP_PAGE_POLICY.maxItems);
+    expect(page2.nextCursor).not.toBeNull();
+
+    const page3 = selectDeferredWorkPage({
+      items: rows,
+      cursor: page2.nextCursor!,
+      throughEntryId: anchor.sourceItemId,
+      snapshotSequence: 1,
+      policy: THREAD_HISTORY_WORK_GROUP_PAGE_POLICY,
+    });
+    expect(page3.items).toHaveLength(
+      150 -
+        THREAD_HISTORY_ACTIVE_TAIL_WORK_ITEMS -
+        THREAD_HISTORY_WORK_GROUP_PAGE_POLICY.maxItems * 2,
+    );
+    expect(page3.nextCursor).toBeNull();
+  });
+
+  it("derives endedAt from startedAt (not updatedAt) and sets deferredReasoning on completed folds", () => {
+    const runWithReasoning = RunId.make("run-with-reasoning");
+    const runToolOnly = RunId.make("run-tool-only");
+    const startedAt = DateTime.makeUnsafe("2026-06-20T00:01:00.000Z");
+    const updatedAt = DateTime.makeUnsafe("2026-06-20T00:05:00.000Z");
+
+    const rows: OrchestrationV2ProjectedTurnItem[] = [
+      ...Array.from({ length: 6 }, (_, index) => {
+        const base = makeRow(index + 1);
+        return {
+          ...base,
+          item:
+            index === 3
+              ? ({
+                  id: base.item.id,
+                  threadId: THREAD,
+                  runId: runWithReasoning,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: base.item.ordinal,
+                  status: "completed" as const,
+                  title: null,
+                  startedAt,
+                  completedAt: updatedAt,
+                  updatedAt,
+                  type: "reasoning" as const,
+                  text: "Inspecting failure",
+                  runStatus: "completed" as const,
+                } as unknown as OrchestrationV2ProjectedTurnItem["item"])
+              : {
+                  ...base.item,
+                  runId: runWithReasoning,
+                  runStatus: "completed" as const,
+                  startedAt,
+                  updatedAt,
+                },
+        };
+      }),
+      ...Array.from({ length: 6 }, (_, index) => {
+        const base = makeRow(index + 7);
+        return {
+          ...base,
+          item: {
+            ...base.item,
+            runId: runToolOnly,
+            runStatus: "completed" as const,
+            startedAt,
+            updatedAt,
+          },
+        };
+      }),
+    ];
+
+    const deferred = deferWorkHistoryRows(rows, undefined, undefined, "groups");
+    const withReasoningAnchor = deferred.find((row) => row.item.runId === runWithReasoning);
+    const toolOnlyAnchor = deferred.find((row) => row.item.runId === runToolOnly);
+
+    expect(withReasoningAnchor?.item.deferredWork?.endedAt).toEqual(startedAt);
+    expect(withReasoningAnchor?.item.deferredWork?.deferredReasoning).toBe(true);
+    expect(toolOnlyAnchor?.item.deferredWork?.endedAt).toEqual(startedAt);
+    expect(toolOnlyAnchor?.item.deferredWork?.deferredReasoning).toBeUndefined();
   });
 });

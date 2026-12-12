@@ -1111,14 +1111,35 @@ describe("EnvironmentThreads", () => {
           }),
         });
         expect(requests).toEqual([]);
+        // First call loads one page at a time (does not auto-loop every page).
+        expect(yield* harness.loadWork(anchor.id)).toEqual({ _tag: "loaded" });
+        const afterFirst = yield* SubscriptionRef.get(harness.threadState);
+        expect(Option.getOrThrow(afterFirst.data).visibleTurnItems[0]?.item.deferredWork).toEqual({
+          cursor: "second",
+          itemCount: 3,
+          remainingCount: 2,
+          lastOrdinal: 3,
+        });
+        expect(afterFirst.history.work?.[anchor.id]).toEqual({
+          loading: false,
+          error: null,
+          pagesLoaded: 1,
+        });
+        // Second call hits 503 on page 2 and records per-anchor error without clearing page 1.
         expect((yield* harness.loadWork(anchor.id))._tag).toBe("error");
-        const partial = Option.getOrThrow((yield* SubscriptionRef.get(harness.threadState)).data);
-        expect(partial.visibleTurnItems[0]?.item.deferredWork?.cursor).toBe("second");
+        const afterError = yield* SubscriptionRef.get(harness.threadState);
+        expect(
+          Option.getOrThrow(afterError.data).visibleTurnItems[0]?.item.deferredWork?.cursor,
+        ).toBe("second");
+        expect(afterError.history.work?.[anchor.id]?.loading).toBe(false);
+        expect(afterError.history.work?.[anchor.id]?.error).toBeTruthy();
+        // Third call retries page 2 and completes the deferred group.
         expect(yield* harness.loadWork(anchor.id)).toEqual({ _tag: "loaded" });
         const state = yield* SubscriptionRef.get(harness.threadState);
         expect(
           Option.getOrThrow(state.data).visibleTurnItems.map((row) => row.item.ordinal),
         ).toEqual([1, 2, 3]);
+        expect(state.history.work).toBeUndefined();
         expect(state.history.historyCursor).toBe("older");
         expect(requests).toEqual(["first", "second", "second"]);
       }),

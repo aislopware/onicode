@@ -18500,6 +18500,201 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isTrue(selExpandedIds.has(String(selIntermediate.itemId)));
         assert.isFalse(selExpandedIds.has(String(selSubstantive.itemId)));
         assert.isFalse(selExpandedIds.has(String(selSignoff.itemId)));
+
+        // 7. Conversation-first (`groups`) deferral on an active running turn with 250+ tools:
+        // keeps prior turns, active user prompt, failed completed command (exitCode=1), mid-turn
+        // reply, and live tail inline while deferring each contiguous tool stretch independently.
+        const groupsThread = ThreadId.make("thread:defer-inv:active-groups");
+        yield* createThread(groupsThread, "Active groups thread");
+        let gOrd = 1;
+        const gRun1 = RunId.make("run:defer-inv:grp:1");
+        const gNode1 = NodeId.make("node:defer-inv:grp:1");
+        const gPrompt1 = MessageId.make("msg:defer-inv:grp:1:u");
+        yield* createCompletedRun(groupsThread, gRun1, gNode1, gPrompt1, 1);
+        yield* addUserPrompt(groupsThread, gRun1, gNode1, gPrompt1, gOrd++, "First prompt");
+        for (let i = 0; i < 8; i += 1) {
+          yield* addWork(groupsThread, gRun1, gNode1, gOrd++);
+        }
+        yield* addAssistant(groupsThread, gRun1, gNode1, gOrd++, "First answer");
+
+        const gRun2 = RunId.make("run:defer-inv:grp:2");
+        const gNode2 = NodeId.make("node:defer-inv:grp:2");
+        const gPrompt2 = MessageId.make("msg:defer-inv:grp:2:u");
+        yield* store.apply({
+          id: EventId.make(`evt:run-active:${gRun2}`),
+          threadId: groupsThread,
+          runId: gRun2,
+          nodeId: gNode2,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          occurredAt: DateTime.makeUnsafe("2026-06-20T00:05:00.000Z"),
+          type: "run.created",
+          payload: {
+            id: gRun2,
+            threadId: groupsThread,
+            ordinal: 2,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5.4",
+            },
+            providerThreadId: null,
+            userMessageId: gPrompt2,
+            rootNodeId: gNode2,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: DateTime.makeUnsafe("2026-06-20T00:05:00.000Z"),
+            startedAt: DateTime.makeUnsafe("2026-06-20T00:05:00.000Z"),
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* addUserPrompt(groupsThread, gRun2, gNode2, gPrompt2, gOrd++, "Long running prompt");
+        const activeGroup1AnchorOrd = gOrd;
+        for (let i = 0; i < 120; i += 1) {
+          yield* addWork(groupsThread, gRun2, gNode2, gOrd++);
+        }
+        // Failed command that reports status="completed" with exitCode=1 must stay inline (inline_work_output=2).
+        const failedCmdOrd = gOrd++;
+        const failedCmdId = TurnItemId.make(`item:${groupsThread}:failed-cmd:${failedCmdOrd}`);
+        yield* store.apply({
+          id: EventId.make(`evt:failed-cmd:${failedCmdOrd}`),
+          threadId: groupsThread,
+          runId: gRun2,
+          nodeId: gNode2,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          occurredAt: DateTime.makeUnsafe("2026-06-20T00:06:00.000Z"),
+          type: "turn-item.updated",
+          payload: {
+            id: failedCmdId,
+            threadId: groupsThread,
+            runId: gRun2,
+            nodeId: gNode2,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: failedCmdOrd,
+            status: "completed",
+            title: "Failing test",
+            startedAt: DateTime.makeUnsafe("2026-06-20T00:06:00.000Z"),
+            completedAt: DateTime.makeUnsafe("2026-06-20T00:06:00.000Z"),
+            updatedAt: DateTime.makeUnsafe("2026-06-20T00:06:00.000Z"),
+            type: "command_execution",
+            input: "vp test",
+            output: "FAIL",
+            exitCode: 1,
+          },
+        });
+        const midReply = yield* addAssistant(
+          groupsThread,
+          gRun2,
+          gNode2,
+          gOrd++,
+          "Found the failure, fixing now.",
+        );
+        const activeGroup2AnchorOrd = gOrd;
+        for (let i = 0; i < 100; i += 1) {
+          yield* addWork(groupsThread, gRun2, gNode2, gOrd++);
+        }
+        const runningSearchOrd = gOrd++;
+        const runningSearchId = TurnItemId.make(`item:${groupsThread}:search:${runningSearchOrd}`);
+        yield* store.apply({
+          id: EventId.make(`evt:running-search:${runningSearchOrd}`),
+          threadId: groupsThread,
+          runId: gRun2,
+          nodeId: gNode2,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          occurredAt: DateTime.makeUnsafe("2026-06-20T00:07:00.000Z"),
+          type: "turn-item.updated",
+          payload: {
+            id: runningSearchId,
+            threadId: groupsThread,
+            runId: gRun2,
+            nodeId: gNode2,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: runningSearchOrd,
+            status: "running",
+            title: "Search codebase",
+            startedAt: DateTime.makeUnsafe("2026-06-20T00:07:00.000Z"),
+            completedAt: null,
+            updatedAt: DateTime.makeUnsafe("2026-06-20T00:07:00.000Z"),
+            type: "file_search",
+            pattern: "deferredWork",
+            results: [],
+          },
+        });
+
+        const groupsSnap = yield* store.getThreadSnapshotWindow(groupsThread, {
+          rowLimit: 1_502,
+          userTurnLimit: 30,
+          deferWork: "groups",
+        });
+        const groupsVisibleIds = new Set(
+          groupsSnap.projection.visibleTurnItems.map((row) => String(row.sourceItemId)),
+        );
+        // Prior turn + active prompt + failed command + mid-turn reply + running search are all visible.
+        assert.isTrue(groupsVisibleIds.has(`item:${groupsThread}:u:1`));
+        assert.isTrue(groupsVisibleIds.has(`item:${groupsThread}:u:11`));
+        assert.isTrue(groupsVisibleIds.has(String(failedCmdId)));
+        assert.isTrue(groupsVisibleIds.has(String(midReply.itemId)));
+        assert.isTrue(groupsVisibleIds.has(String(runningSearchId)));
+
+        const group1Anchor = groupsSnap.projection.visibleTurnItems.find(
+          (row) => row.sourceItemId === `item:${groupsThread}:cmd:${activeGroup1AnchorOrd}`,
+        );
+        assert.equal(group1Anchor?.item.deferredWork?.itemCount, 119);
+        assert.deepEqual(group1Anchor?.item.deferredWork?.group?.counts, {
+          command_execution: 119,
+        });
+        assert.isUndefined(group1Anchor?.item.deferredWork?.deferredTurn);
+
+        const group2Anchor = groupsSnap.projection.visibleTurnItems.find(
+          (row) => row.sourceItemId === `item:${groupsThread}:cmd:${activeGroup2AnchorOrd}`,
+        );
+        // Trailing live stretch retains 16 completed tail items + running file_search -> defers 84.
+        assert.equal(group2Anchor?.item.deferredWork?.itemCount, 84);
+        assert.deepEqual(group2Anchor?.item.deferredWork?.group?.counts, {
+          command_execution: 84,
+        });
+
+        // Work-group page loads 60 items on page 1, then remaining 24 on page 2.
+        const gPage1 = yield* store.getThreadHistoryPage(
+          groupsThread,
+          group2Anchor!.item.deferredWork!.cursor,
+          String(group2Anchor!.sourceItemId),
+          false,
+          "work-group",
+        );
+        assert.equal(gPage1.items.length, 60);
+        assert.isNotNull(gPage1.nextCursor);
+        const gPage2 = yield* store.getThreadHistoryPage(
+          groupsThread,
+          gPage1.nextCursor!,
+          String(group2Anchor!.sourceItemId),
+          false,
+          "work-group",
+        );
+        assert.equal(gPage2.items.length, 24);
+        assert.isNull(gPage2.nextCursor);
+
+        // Legacy clients (deferWork="turn") still receive zero active-run deferredWork anchors.
+        const legacyActiveSnap = yield* store.getThreadSnapshotWindow(groupsThread, {
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+          deferWork: "turn",
+        });
+        assert.isFalse(
+          legacyActiveSnap.projection.visibleTurnItems.some(
+            (row) => row.item.runId === gRun2 && row.item.deferredWork !== undefined,
+          ),
+        );
       }),
   );
 });

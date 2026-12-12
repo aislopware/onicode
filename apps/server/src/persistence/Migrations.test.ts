@@ -199,6 +199,85 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect("migration 161 backfills inline_work_output = 2 for failed completed commands", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 160 });
+
+      const failedExitCode = {
+        id: "cmd-fail-exit",
+        type: "command_execution",
+        status: "completed",
+        exitCode: 1,
+        output: "FAIL",
+      };
+      const failedOutput = {
+        id: "cmd-fail-output",
+        type: "command_execution",
+        status: "completed",
+        output: "Command failed\n<exited with exit code 2>",
+      };
+      const failedNoSuchFile = {
+        id: "cmd-fail-nosuch",
+        type: "command_execution",
+        status: "completed",
+        output: "cat: missing.txt: No such file or directory",
+      };
+      const failedCommandNotFoundException = {
+        id: "cmd-fail-ps",
+        type: "command_execution",
+        status: "completed",
+        output: "System.Management.Automation.CommandNotFoundException: missing-tool",
+      };
+      const okCmd = {
+        id: "cmd-ok",
+        type: "command_execution",
+        status: "completed",
+        exitCode: 0,
+        output: "ok",
+      };
+      for (const [id, ord, payload] of [
+        ["cmd-fail-exit", 1, failedExitCode],
+        ["cmd-fail-output", 2, failedOutput],
+        ["cmd-fail-nosuch", 3, failedNoSuchFile],
+        ["cmd-fail-ps", 4, failedCommandNotFoundException],
+        ["cmd-ok", 5, okCmd],
+      ] as const) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json, inline_work_output
+          )
+          VALUES (
+            ${id}, 'thread-mig-160', ${ord}, 'command_execution', 'completed',
+            '2026-12-01T00:00:00.000Z', ${JSON.stringify(payload)}, 0
+          )
+        `;
+      }
+
+      yield* runMigrations();
+
+      const rows = yield* sql<{
+        readonly turn_item_id: string;
+        readonly inline_work_output: number;
+      }>`
+        SELECT turn_item_id, inline_work_output
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = 'thread-mig-160'
+        ORDER BY ordinal ASC
+      `;
+      assert.deepStrictEqual(
+        rows.map((r) => [r.turn_item_id, r.inline_work_output]),
+        [
+          ["cmd-fail-exit", 2],
+          ["cmd-fail-output", 2],
+          ["cmd-fail-nosuch", 2],
+          ["cmd-fail-ps", 2],
+          ["cmd-ok", 0],
+        ],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });
 
 // The npm launcher reads the highest migration id from these file names.
