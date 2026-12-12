@@ -8974,3 +8974,4 @@ a7d41cbd91	take	fix(web): screen readers name the provider display name field (#
 e9eb84cf3f	take	Ported bounded Scope.close release timeout in ProcessRunner + PortScanner SIGKILL survival test
 bb758e0171	take	fix(web): a right-to-left project name reads in order on the new-thread page (#54387)
 e74fe0786b	take	fix(web): respect RTL in webhook delivery titles (#54389)
+fefb89d409	take	Ported prose-based RTL direction on linked PR comments; preserved GitLab emoji shortcodes
