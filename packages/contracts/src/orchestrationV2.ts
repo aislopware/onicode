@@ -2109,7 +2109,7 @@ export type OrchestrationV2SecretRequestStatus = typeof OrchestrationV2SecretReq
  * `file`: the value goes to an owner-only file the agent's shell commands can read. `secretRef`:
  * it stays in the secret store for an Onicode tool. Cards from before this field say neither.
  */
-export const OrchestrationV2SecretRequestDelivery = Schema.Literals(["file", "secretRef"]);
+export const OrchestrationV2SecretRequestDelivery = Schema.Literals(["file", "secretRef", "lease"]);
 export type OrchestrationV2SecretRequestDelivery = typeof OrchestrationV2SecretRequestDelivery.Type;
 
 /** One input of a multi-value card. `secret: false` shows what the user types, such as an email. */
@@ -2130,6 +2130,13 @@ const OrchestrationV2SecretRequestFields = {
   delivery: ForwardCompatibleOptional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
   secretStatus: OrchestrationV2SecretRequestStatus,
+  /** Broker request id + signed CBOR descriptor (opaque to server; verified by approver). */
+  brokerRequestId: Schema.optional(Schema.String),
+  signedDescriptorB64: Schema.optional(Schema.String),
+  targetHosts: Schema.optional(Schema.Array(Schema.String)),
+  /** Present when an unattended/overnight request was deferred cleanly for Morning Digest. */
+  deferredUntil: Schema.optional(IsoDateTime),
+  grantId: Schema.optional(Schema.String),
 } as const;
 
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
@@ -4677,6 +4684,11 @@ const OrchestrationV2InternalCommand = Schema.Union([
     delivery: ForwardCompatibleOptional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
+    brokerRequestId: Schema.optional(Schema.String),
+    signedDescriptorB64: Schema.optional(Schema.String),
+    targetHosts: Schema.optional(Schema.Array(Schema.String)),
+    deferredUntil: Schema.optional(IsoDateTime),
+    grantId: Schema.optional(Schema.String),
   }),
   /** Internal so no client can mark a move accepted without the move starting. */
   Schema.Struct({

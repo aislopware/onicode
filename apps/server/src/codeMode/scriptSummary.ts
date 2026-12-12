@@ -34,6 +34,9 @@ export const OP_PRESENTATION_TOOL_OVERRIDES: Readonly<Record<string, string>> = 
   "oni.threads.transfer.mergeBack": "oni_thread_merge_back",
   "oni.threads.transfer.status": "oni_thread_transfers",
   "oni.attachments.stage": "oni_attachment_prepare_upload",
+  "oni.secrets.list": "request_secret",
+  "oni.secrets.grants": "request_secret",
+  "oni.secrets.fetch": "request_secret",
 };
 
 /**
@@ -84,6 +87,9 @@ export const ONI_OP_PRESENTATION_TOOLS: Readonly<Record<string, string>> = {
   "oni.schedules.delete": "delete_scheduled_task",
   "oni.schedules.runNow": "run_scheduled_task_now",
   "oni.secrets.request": "request_secret",
+  "oni.secrets.list": "request_secret",
+  "oni.secrets.grants": "request_secret",
+  "oni.secrets.fetch": "request_secret",
   // Threads
   "oni.threads.createMany": "create_threads",
   "oni.threads.launch": "oni_thread_launch",

@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -34,7 +35,12 @@ import {
 const BITWARDEN_BINARY = "bw";
 const COMMAND_TIMEOUT = Duration.seconds(30);
 const SYNC_INTERVAL_MS = 60_000;
+const DEFAULT_SESSION_IDLE_TTL_MS = 15 * 60_000;
 const MAX_SEARCH_RESULTS = 200;
+
+export interface BitwardenDriverOptions {
+  readonly sessionIdleTtlMs?: number;
+}
 
 const BitwardenStatusPayload = Schema.fromJsonString(
   Schema.Struct({
@@ -171,12 +177,41 @@ function summarizeItem(item: BitwardenItem): SecretProviderItemSummary {
   };
 }
 
-export function makeBitwardenDriver(): SecretProviderDriver {
+interface ActiveSession {
+  readonly token: string;
+  lastUsedAt: number;
+}
+
+export function makeBitwardenDriver(options?: BitwardenDriverOptions): SecretProviderDriver {
+  const sessionIdleTtlMs = options?.sessionIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS;
   // RAM-only session tokens per providerId; never written to disk or process.env.
-  const sessions = new Map<string, string>();
+  const sessions = new Map<string, ActiveSession>();
   const lastSyncAt = new Map<string, number>();
   // One lock per providerId prevents bw proper-lockfile races and concurrent unlock invalidation.
   const locks = new Map<string, Semaphore.Semaphore>();
+
+  const activeSession = Effect.fnUntraced(function* (
+    providerId: string,
+    dir: string | undefined,
+    touch: boolean,
+  ) {
+    const entry = sessions.get(providerId);
+    if (entry === undefined) return undefined;
+    const now = yield* Clock.currentTimeMillis;
+    if (now - entry.lastUsedAt >= sessionIdleTtlMs) {
+      sessions.delete(providerId);
+      lastSyncAt.delete(providerId);
+      if (dir !== undefined) {
+        yield* runBitwarden(dir, ["lock"]).pipe(
+          Effect.timeoutOption(COMMAND_TIMEOUT),
+          Effect.ignore,
+        );
+      }
+      return undefined;
+    }
+    if (touch) entry.lastUsedAt = now;
+    return entry.token;
+  });
 
   const lockFor = (providerId: string): Semaphore.Semaphore => {
     const existing = locks.get(providerId);
@@ -212,6 +247,21 @@ export function makeBitwardenDriver(): SecretProviderDriver {
             cause,
           }),
       ),
+    );
+    // Sweep stale `.unlock-*.pw` temp files left behind by an earlier crash (serialized per providerId).
+    const pathService = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+    yield* fs.readDirectory(dir).pipe(
+      Effect.andThen((entries) =>
+        Effect.forEach(
+          entries.filter((name) => name.startsWith(".unlock-") && name.endsWith(".pw")),
+          (name) =>
+            fs.remove(pathService !== undefined ? pathService.join(dir, name) : `${dir}/${name}`, {
+              force: true,
+            }),
+          { discard: true },
+        ),
+      ),
+      Effect.ignore,
     );
     return dir;
   });
@@ -281,10 +331,10 @@ export function makeBitwardenDriver(): SecretProviderDriver {
       }
       return yield* lockFor(ctx.providerId).withPermit(
         Effect.gen(function* () {
-          const session = sessions.get(ctx.providerId);
-          if (session === undefined) return references.map(() => undefined);
           const dir = yield* ensureAppDataDir(ctx, "status").pipe(Effect.option);
           if (Option.isNone(dir)) return references.map(() => undefined);
+          const session = yield* activeSession(ctx.providerId, dir.value, true);
+          if (session === undefined) return references.map(() => undefined);
 
           const parsed = references.map(parseBitwardenReference);
           const distinctIds = Array.from(
@@ -343,7 +393,7 @@ export function makeBitwardenDriver(): SecretProviderDriver {
       return yield* lockFor(ctx.providerId).withPermit(
         Effect.gen(function* () {
           const dir = yield* ensureAppDataDir(ctx, "status");
-          const session = sessions.get(ctx.providerId);
+          const session = yield* activeSession(ctx.providerId, dir, false);
           const outcome = yield* runBitwarden(
             dir,
             ["status"],
@@ -523,11 +573,41 @@ export function makeBitwardenDriver(): SecretProviderDriver {
       return yield* lockFor(ctx.providerId).withPermit(
         Effect.gen(function* () {
           const dir = yield* ensureAppDataDir(ctx, "unlock");
-          const unlocked = yield* runBitwarden(
-            dir,
-            ["unlock", "--passwordenv", "ONICODE_BW_PASSWORD", "--raw"],
-            { ONICODE_BW_PASSWORD: Redacted.make(masterPassword) },
-          ).pipe(
+          const fs = yield* FileSystem.FileSystem;
+          const pathService = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+          const rand = yield* Random.nextInt;
+          const nonce = `${yield* Clock.currentTimeMillis}-${Math.abs(rand).toString(36)}`;
+          const pwFile =
+            pathService !== undefined
+              ? pathService.join(dir, `.unlock-${nonce}.pw`)
+              : `${dir}/.unlock-${nonce}.pw`;
+          const pwBytes = new TextEncoder().encode(masterPassword);
+          yield* fs.writeFile(pwFile, pwBytes, { flag: "wx", mode: 0o600 }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new SecretProviderOperationError({
+                  providerId: ctx.providerId,
+                  operation: "unlock",
+                  reason: "failed",
+                  detail: "Could not prepare Bitwarden unlock credential file.",
+                  cause,
+                }),
+            ),
+          );
+          const cleanupPwFile = Effect.gen(function* () {
+            pwBytes.fill(0);
+            yield* fs
+              .writeFile(pwFile, new Uint8Array(pwBytes.byteLength), { mode: 0o600 })
+              .pipe(Effect.ignore);
+            yield* fs.remove(pwFile, { force: true }).pipe(Effect.ignore);
+          });
+          const unlocked = yield* runBitwarden(dir, [
+            "unlock",
+            "--passwordfile",
+            pwFile,
+            "--raw",
+          ]).pipe(
+            Effect.ensuring(cleanupPwFile),
             Effect.mapError(
               mapSpawnError(ctx.providerId, "unlock", "Could not run Bitwarden unlock."),
             ),
@@ -561,7 +641,8 @@ export function makeBitwardenDriver(): SecretProviderDriver {
               detail: "Bitwarden unlock returned an empty session key.",
             });
           }
-          sessions.set(ctx.providerId, session);
+          const now = yield* Clock.currentTimeMillis;
+          sessions.set(ctx.providerId, { token: session, lastUsedAt: now });
           yield* syncIfStale(ctx.providerId, dir, session);
         }),
       );
@@ -587,7 +668,8 @@ export function makeBitwardenDriver(): SecretProviderDriver {
     searchItems: Effect.fn("BitwardenDriver.searchItems")(function* (_config, query, ctx) {
       return yield* lockFor(ctx.providerId).withPermit(
         Effect.gen(function* () {
-          const session = sessions.get(ctx.providerId);
+          const dir = yield* ensureAppDataDir(ctx, "searchItems");
+          const session = yield* activeSession(ctx.providerId, dir, true);
           if (session === undefined) {
             return yield* new SecretProviderOperationError({
               providerId: ctx.providerId,
@@ -596,7 +678,6 @@ export function makeBitwardenDriver(): SecretProviderDriver {
               detail: "Unlock Bitwarden before searching items.",
             });
           }
-          const dir = yield* ensureAppDataDir(ctx, "searchItems");
           // Filter in TypeScript rather than forwarding `query` to CLI flags or shell interpolation.
           const listed = yield* runBitwarden(dir, ["list", "items"], {
             BW_SESSION: Redacted.make(session),

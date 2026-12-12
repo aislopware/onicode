@@ -1,0 +1,4 @@
+module COniVaultCore {
+    header "include/oni_vault_core.h"
+    export *
+}

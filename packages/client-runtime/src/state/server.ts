@@ -2927,6 +2927,38 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
+    secretBrokerStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:status",
+      tag: WS_METHODS.secretBrokerStatus,
+    }),
+    secretBrokerListGrants: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:list-grants",
+      tag: WS_METHODS.secretBrokerListGrants,
+    }),
+    secretBrokerRevokeGrant: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:revoke-grant",
+      tag: WS_METHODS.secretBrokerRevokeGrant,
+    }),
+    secretBrokerRevokeAll: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:revoke-all",
+      tag: WS_METHODS.secretBrokerRevokeAll,
+    }),
+    secretBrokerCreateOvernightPass: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:create-overnight-pass",
+      tag: WS_METHODS.secretBrokerCreateOvernightPass,
+    }),
+    secretBrokerShredOvernightPass: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:shred-overnight-pass",
+      tag: WS_METHODS.secretBrokerShredOvernightPass,
+    }),
+    secretBrokerListDeferred: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:list-deferred",
+      tag: WS_METHODS.secretBrokerListDeferred,
+    }),
+    secretBrokerListCatalog: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:list-catalog",
+      tag: WS_METHODS.secretBrokerListCatalog,
+    }),
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,

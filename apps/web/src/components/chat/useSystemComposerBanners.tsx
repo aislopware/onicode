@@ -28,6 +28,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
 import { useAutoBalanceUpdateBanner } from "./useAutoBalanceUpdateBanner";
+import { useActiveSecretGrantsBanner } from "./useActiveSecretGrantsBanner";
 import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
 import {
   dismissServerUpdateFailure,
@@ -166,6 +167,10 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const serverUpdateFailureDismissed =
     serverUpdateState === dismissedServerUpdateState ||
     isServerUpdateFailureDismissed(serverUpdateState);
+  const activeSecretGrantsBanner = useActiveSecretGrantsBanner({
+    environmentId: activeThreadEnvironmentId,
+    secretBrokerEnabled: serverConfig?.environment.capabilities.secretBroker === true,
+  });
   return (() => {
     const items: ComposerBannerStackItem[] = [];
     const updateRunning = serverUpdateState.status === "running";
@@ -283,6 +288,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       });
     }
     if (autoBalanceUpdateBanner) items.push(autoBalanceUpdateBanner);
+    if (activeSecretGrantsBanner) items.push(activeSecretGrantsBanner);
     return items;
   })() as ComposerBannerStackItem[];
 }

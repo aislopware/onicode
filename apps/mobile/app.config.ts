@@ -303,6 +303,8 @@ const config: ExpoConfig = {
       },
       NSLocalNetworkUsageDescription:
         "Allow Onicode to connect to Onicode servers on your local network or tailnet.",
+      NSFaceIDUsageDescription:
+        "Allow Onicode to verify your identity with Face ID before granting zero-exposure Bitwarden secret leases.",
       // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
       UIViewControllerBasedStatusBarAppearance: true,
       NSPhotoLibraryAddUsageDescription:

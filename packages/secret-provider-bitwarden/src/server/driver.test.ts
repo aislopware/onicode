@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous mock spawner reads the temp password file inline before cleanup.
+import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -103,9 +105,10 @@ function fakeBw(answer: (invocation: RecordedInvocation) => BwResult) {
 
 describe("Bitwarden driver", () => {
   it.effect(
-    "authenticates via --apikey in isolated appdata, unlocks via --passwordenv, reads individual items, and locks",
+    "authenticates via --apikey in isolated appdata, unlocks via 0600 --passwordfile (no password in env), reads individual items, and locks",
     () => {
       let synced = 0;
+      let observedPasswordFile: string | undefined;
       const bw = fakeBw(({ args, env }) => {
         if (args[0] === "config" && args[1] === "server") return { stdout: "Saved setting." };
         if (args[0] === "login" && args[1] === "--apikey") {
@@ -113,8 +116,10 @@ describe("Bitwarden driver", () => {
             ? { stdout: "Logged in." }
             : { code: 1, stderr: "Invalid API key." };
         }
-        if (args[0] === "unlock") {
-          return env.ONICODE_BW_PASSWORD === "correct-horse-battery-staple"
+        if (args[0] === "unlock" && args[1] === "--passwordfile" && typeof args[2] === "string") {
+          observedPasswordFile = args[2];
+          const passwordFromFile = NodeFS.readFileSync(args[2], "utf8");
+          return passwordFromFile === "correct-horse-battery-staple"
             ? { stdout: "session-token-xyz\n" }
             : { code: 1, stderr: "Invalid master password." };
         }
@@ -188,13 +193,15 @@ describe("Bitwarden driver", () => {
 
         yield* driver.unlock!(config, "correct-horse-battery-staple", ctx);
         const unlockCall = bw.invocations[2]!;
-        assert.deepStrictEqual(unlockCall.args, [
-          "unlock",
-          "--passwordenv",
-          "ONICODE_BW_PASSWORD",
-          "--raw",
-        ]);
+        assert.strictEqual(unlockCall.args[0], "unlock");
+        assert.strictEqual(unlockCall.args[1], "--passwordfile");
+        assert.strictEqual(unlockCall.args[3], "--raw");
+        assert.isUndefined(unlockCall.env.ONICODE_BW_PASSWORD);
+        assert.isUndefined(unlockCall.env.BW_PASSWORD);
         assert.isFalse(JSON.stringify(unlockCall.args).includes("correct-horse-battery-staple"));
+        assert.isDefined(observedPasswordFile);
+        // Temp password file is zeroed and removed immediately after unlock.
+        assert.isFalse(yield* fs.exists(observedPasswordFile!));
         assert.strictEqual(synced, 1);
 
         assert.deepStrictEqual(yield* driver.status!(config, ctx), {
@@ -412,6 +419,46 @@ describe("Bitwarden driver", () => {
         });
       }),
   );
+
+  it.effect("auto-locks and clears session after idle TTL expires", () => {
+    let lockCalls = 0;
+    const bw = fakeBw(({ args, env }) => {
+      if (args[0] === "unlock") return { stdout: "sess-ttl" };
+      if (args[0] === "sync") return { stdout: "synced" };
+      if (args[0] === "lock") {
+        lockCalls += 1;
+        return { stdout: "locked" };
+      }
+      if (args[0] === "status") {
+        return {
+          stdout: JSON.stringify({
+            status: env.BW_SESSION === "sess-ttl" ? "unlocked" : "locked",
+          }),
+        };
+      }
+      if (args[0] === "get" && args[2] === ITEM_A) {
+        return env.BW_SESSION === "sess-ttl"
+          ? { stdout: JSON.stringify({ id: ITEM_A, login: { password: "pw-ttl" } }) }
+          : { code: 1, stderr: "Vault is locked." };
+      }
+      return { code: 1, stderr: "unexpected" };
+    });
+
+    const driver = makeBitwardenDriver({ sessionIdleTtlMs: 60_000 });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const appDataDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-bw-ttl-" });
+      const ctx = { providerId: "ttl-test", appDataDir };
+
+      yield* driver.unlock!({}, "pw", ctx);
+      assert.deepStrictEqual(yield* driver.read({}, [`bw://${ITEM_A}/password`], ctx), ["pw-ttl"]);
+
+      yield* TestClock.adjust("61 seconds");
+      assert.deepStrictEqual(yield* driver.read({}, [`bw://${ITEM_A}/password`], ctx), [undefined]);
+      assert.strictEqual(lockCalls, 1);
+      assert.strictEqual((yield* driver.status!({}, ctx)).state, "locked");
+    }).pipe(Effect.provide(bw.layer));
+  });
 
   it.effect("reports cli_missing when bw binary is absent", () => {
     const bw = fakeBw(() => ({ missingBinary: true }));

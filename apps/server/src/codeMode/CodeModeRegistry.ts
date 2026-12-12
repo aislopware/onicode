@@ -12,6 +12,7 @@ import type { ExecContext } from "./CodeModeContext.ts";
 import { CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
 import * as MediaOps from "./mediaOps.ts";
 import * as OniAttachmentOps from "./oniAttachmentOps.ts";
+import * as SecretOps from "./secretOps.ts";
 import * as ExecOpRuns from "./ops/execOpRuns.ts";
 import * as StateOpRuns from "./ops/stateOpRuns.ts";
 import * as BrowserRuns from "./ui/browserRuns.ts";
@@ -33,6 +34,8 @@ export interface OpSpec {
   readonly server: OpServer;
   readonly access: OpAccess;
   readonly directOnly: boolean;
+  /** When true, responses are never spilled to disk or persisted in CodeModeStateStore. */
+  readonly sensitive?: boolean | undefined;
   /** The direct tool a user rule names; default `mcp__<server>__<tool>`. Bare for a provider tool. */
   readonly directEquivalent?: string | undefined;
   /** What the script passes, JSON-native; the interpreter decodes it before `run`. */
@@ -140,6 +143,7 @@ export const layer = Layer.effect(
       ...Object.values(builtInRuns),
       OniAttachmentOps.makeRuns,
       MediaOps.makeRuns,
+      SecretOps.makeRuns,
       BrowserRuns.makeRuns,
       DeviceRuns.makeRuns,
       DesktopRuns.makeRuns,

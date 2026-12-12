@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import {
+  formatWysiwysGrantView,
   secretRequestAnswerInput,
   secretRequestDestination,
   secretRequestDisplay,
@@ -26,6 +27,7 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
+  type SecretBrokerCatalogItem,
   type SecretProviderId,
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -39,7 +41,7 @@ import {
   ShieldCheckIcon,
   SmartphoneIcon,
 } from "~/icons";
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { T, useGT, useMessages, Var } from "gt-react";
 
@@ -48,6 +50,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -81,7 +84,199 @@ export function SecretRequestCard(props: {
       />
     );
   }
+  if (item.delivery === "lease") {
+    return <ZeroExposureLeaseCard environmentId={props.environmentId} item={item} />;
+  }
   return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
+}
+
+function ZeroExposureLeaseCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+}) {
+  const { item } = props;
+  const gt = useGT();
+  const messages = useMessages();
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const thread = useQuietThreadShell(scopeThreadRef(props.environmentId, item.threadId));
+  const project = useProject(
+    thread === null ? null : scopeProjectRef(props.environmentId, thread.projectId),
+  );
+  const destination = secretRequestDestination({
+    environmentLabel: config?.environment.label,
+    project,
+  });
+  const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
+    label: "answer zero-exposure secret lease",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const listCatalog = useAtomCommand(serverEnvironment.secretBrokerListCatalog, {
+    label: "list secret broker catalog",
+    reportFailure: false,
+    reportDefect: false,
+  });
+
+  const [catalog, setCatalog] = useState<ReadonlyArray<SecretBrokerCatalogItem>>([]);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- fetches broker Bitwarden catalog candidates for the lease picker when card mounts
+  useEffect(() => {
+    let active = true;
+    void listCatalog({ environmentId: props.environmentId, input: { query: item.label } }).then(
+      (res) => {
+        if (!active || res._tag !== "Success") return;
+        setCatalog(res.value.items);
+        if (res.value.items.length > 0) {
+          setSelectedItemId(res.value.items[0]!.itemId);
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [item.label, listCatalog, props.environmentId]);
+
+  const selectedCatalogItem = catalog.find((c) => c.itemId === selectedItemId) ?? null;
+  const wysiwys = formatWysiwysGrantView({
+    exposure: "sealed",
+    lifetime: "thread",
+    targetHosts: item.targetHosts ?? selectedCatalogItem?.hosts ?? [],
+    agentReason: item.reason,
+  });
+
+  const handleDecline = async () => {
+    if (inFlight.current) return;
+    const input = secretRequestAnswerInput(item, { type: "decline" });
+    if (input === null) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    const res = await answer({ environmentId: props.environmentId, input }).finally(() => {
+      inFlight.current = false;
+      setSubmitting(false);
+    });
+    if (res._tag !== "Success" && !isAtomCommandInterrupted(res)) {
+      setError(secretRequestFailureMessage(squashAtomCommandFailure(res), messages));
+    }
+  };
+
+  return (
+    <div
+      data-v2-item-type={item.type}
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4"
+    >
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium text-foreground">{item.label}</p>
+            <Badge variant="success">{gt`Zero-Exposure`}</Badge>
+            {item.deferredUntil !== undefined ? (
+              <Badge variant="warning">{gt`Queued for Morning Digest`}</Badge>
+            ) : null}
+          </div>
+          {wysiwys.unverifiedAgentNote ? (
+            <p className="text-xs wrap-anywhere text-muted-foreground">
+              <span className="font-medium text-foreground/80">{gt`Agent note (unverified):`}</span>{" "}
+              {wysiwys.unverifiedAgentNote}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-muted/30 p-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">{gt`Exposure`}</span>
+          <span className="font-medium text-foreground">{wysiwys.exposureLabel}</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">{gt`Pinned hosts`}</span>
+          <span className="font-mono text-foreground">{wysiwys.hostsLine}</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">{gt`Lifetime`}</span>
+          <span className="text-foreground">{wysiwys.lifetimeLabel}</span>
+        </div>
+        {catalog.length > 0 ? (
+          <div className="mt-1 flex flex-wrap gap-1.5 border-t border-border/60 pt-2">
+            {catalog.map((candidate) => (
+              <Button
+                key={candidate.itemId}
+                type="button"
+                size="xs"
+                variant={candidate.itemId === selectedItemId ? "secondary" : "outline"}
+                onClick={() => setSelectedItemId(candidate.itemId)}
+              >
+                {candidate.name}
+              </Button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {error !== null ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
+        <div className="flex min-w-0 grow basis-52 flex-col gap-1.5">
+          {destination !== null ? (
+            <CardNote
+              icon={
+                <EnvironmentMachineIcon
+                  kind={resolveEnvironmentMachineKind(config)}
+                  className={NOTE_ICON_CLASS}
+                  aria-hidden
+                />
+              }
+            >
+              {destination.project !== null && destination.environment !== null ? (
+                <T>
+                  Goes to{" "}
+                  <Var>
+                    <DestinationName name={destination.project} />
+                  </Var>{" "}
+                  on{" "}
+                  <Var>
+                    <DestinationName name={destination.environment} />
+                  </Var>
+                </T>
+              ) : (
+                <T>
+                  Goes to{" "}
+                  <Var>
+                    <DestinationName name={destination.project ?? destination.environment ?? ""} />
+                  </Var>
+                </T>
+              )}
+            </CardNote>
+          ) : null}
+          <CardNote icon={<ShieldCheckIcon className={NOTE_ICON_CLASS} aria-hidden />}>
+            {secretRequestPrivacyNote(item, messages)}
+          </CardNote>
+          <CardNote icon={<SmartphoneIcon className={NOTE_ICON_CLASS} aria-hidden />}>
+            {gt`Approve with Touch ID via Onicode Approver or Face ID on your paired phone.`}
+          </CardNote>
+        </div>
+        <div className="ms-auto flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost-muted"
+            disabled={submitting}
+            onClick={() => void handleDecline()}
+          >
+            <T>Decline</T>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];

@@ -51,14 +51,17 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ["Could not update scheduled task: ${error.message}", "orchestration_error"],
     ["Could not update scheduled task: ${error.message}", "conflict"],
     ["Could not delete scheduled task: ${error.message}", "orchestration_error"],
-    ["`fields` values are saved as files. Leave out `val", "invalid_request"],
+    ["`fields` values are saved as files or leases. Leav", "invalid_request"],
     ["A pasted `value` is saved as a file. Leave out `de", "invalid_request"],
     [
       '.pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));',
       "orchestration_error",
     ],
+    ["Zero-exposure secret broker is not configured on t", "orchestration_error"],
+    ["Secret broker rejected request: ${error.detail}", "orchestration_error"],
     ["Could not record the secret request: ${errorMessag", "orchestration_error"],
     ["Unable to read the secret request: ${errorMessage(", "orchestration_error"],
+    ["The lease was approved, but its summary could not ", "orchestration_error"],
     [
       '.pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));',
       "orchestration_error",

@@ -107,6 +107,8 @@ export const PushNotification = Schema.Struct({
   /** Empty for a test alert, which belongs to no thread. */
   threadId: Schema.String.check(Schema.isMaxLength(384)),
   deepLink: PushDeepLink,
+  /** Optional iOS interruption level (e.g. time-sensitive for broker approval / tripwire alerts). */
+  interruptionLevel: Schema.optionalKey(Schema.Literals(["passive", "active", "time-sensitive"])),
 });
 export type PushNotification = typeof PushNotification.Type;
 

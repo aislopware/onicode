@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["OniBiometricVaultModule"],
+    "podspecPath": "ios/OniBiometricVault.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.onibiometricvault.OniBiometricVaultModule"]
+  }
+}

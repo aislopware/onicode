@@ -643,6 +643,21 @@ import {
   MemoryUndoInput,
   MemoryWriteInput,
 } from "./memory.ts";
+import {
+  DeferredSecretRequestListResult,
+  SecretBrokerCatalogListResult,
+  SecretBrokerCatalogSearchInput,
+  SecretBrokerCreateOvernightPassInput,
+  SecretBrokerGrantsListResult,
+  SecretBrokerOvernightPassResult,
+  SecretBrokerRevokeAllResult,
+  SecretBrokerRevokeGrantInput,
+  SecretBrokerRevokeGrantResult,
+  SecretBrokerRpcError,
+  SecretBrokerShredOvernightPassInput,
+  SecretBrokerShredOvernightPassResult,
+  SecretBrokerStatusResult,
+} from "./secretBroker.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   AgentSignInAnswerInput,
@@ -950,6 +965,14 @@ export const WS_METHODS = {
   secretProvidersUnlock: "secretProviders.unlock",
   secretProvidersLock: "secretProviders.lock",
   secretProvidersSearchItems: "secretProviders.searchItems",
+  secretBrokerStatus: "secretBroker.status",
+  secretBrokerListGrants: "secretBroker.listGrants",
+  secretBrokerRevokeGrant: "secretBroker.revokeGrant",
+  secretBrokerRevokeAll: "secretBroker.revokeAll",
+  secretBrokerCreateOvernightPass: "secretBroker.createOvernightPass",
+  secretBrokerShredOvernightPass: "secretBroker.shredOvernightPass",
+  secretBrokerListDeferred: "secretBroker.listDeferred",
+  secretBrokerListCatalog: "secretBroker.listCatalog",
   secretsAnswerRequest: "secrets.answerRequest",
   publicAccessSubscribeStatus: "publicAccess.subscribeStatus",
   agentSignInsSubscribe: "agentSignIns.subscribe",
@@ -3414,6 +3437,54 @@ const WsSecretProvidersSearchItemsRpc = Rpc.make(WS_METHODS.secretProvidersSearc
   error: SecretProviderRpcError,
 });
 
+const WsSecretBrokerStatusRpc = Rpc.make(WS_METHODS.secretBrokerStatus, {
+  payload: Schema.Struct({}),
+  success: SecretBrokerStatusResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerListGrantsRpc = Rpc.make(WS_METHODS.secretBrokerListGrants, {
+  payload: Schema.Struct({}),
+  success: SecretBrokerGrantsListResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerRevokeGrantRpc = Rpc.make(WS_METHODS.secretBrokerRevokeGrant, {
+  payload: SecretBrokerRevokeGrantInput,
+  success: SecretBrokerRevokeGrantResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerRevokeAllRpc = Rpc.make(WS_METHODS.secretBrokerRevokeAll, {
+  payload: Schema.Struct({}),
+  success: SecretBrokerRevokeAllResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerCreateOvernightPassRpc = Rpc.make(WS_METHODS.secretBrokerCreateOvernightPass, {
+  payload: SecretBrokerCreateOvernightPassInput,
+  success: SecretBrokerOvernightPassResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerShredOvernightPassRpc = Rpc.make(WS_METHODS.secretBrokerShredOvernightPass, {
+  payload: SecretBrokerShredOvernightPassInput,
+  success: SecretBrokerShredOvernightPassResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerListDeferredRpc = Rpc.make(WS_METHODS.secretBrokerListDeferred, {
+  payload: Schema.Struct({}),
+  success: DeferredSecretRequestListResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerListCatalogRpc = Rpc.make(WS_METHODS.secretBrokerListCatalog, {
+  payload: SecretBrokerCatalogSearchInput,
+  success: SecretBrokerCatalogListResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3733,6 +3804,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsSecretProvidersUnlockRpc,
   WsSecretProvidersLockRpc,
   WsSecretProvidersSearchItemsRpc,
+  WsSecretBrokerStatusRpc,
+  WsSecretBrokerListGrantsRpc,
+  WsSecretBrokerRevokeGrantRpc,
+  WsSecretBrokerRevokeAllRpc,
+  WsSecretBrokerCreateOvernightPassRpc,
+  WsSecretBrokerShredOvernightPassRpc,
+  WsSecretBrokerListDeferredRpc,
+  WsSecretBrokerListCatalogRpc,
   WsSecretsAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,

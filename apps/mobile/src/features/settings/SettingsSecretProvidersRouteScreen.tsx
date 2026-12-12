@@ -38,6 +38,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { ZeroExposureBrokerMobileSection } from "./ZeroExposureBrokerMobileSection";
 import {
   checkBitwardenUnlockTransport,
   type BitwardenUnlockTransportResult,
@@ -89,11 +90,15 @@ export function SettingsSecretProvidersRouteScreen({
           </Text>
         ) : (
           targets.map((environment) => (
-            <EnvironmentSecretProviders
-              key={environment.environmentId}
-              environment={environment}
-              showTitle={targets.length > 1 || pinnedId !== undefined}
-            />
+            <View key={environment.environmentId} className="gap-4">
+              <EnvironmentSecretProviders
+                environment={environment}
+                showTitle={targets.length > 1 || pinnedId !== undefined}
+              />
+              {environment.serverConfig?.environment.capabilities.secretBroker === true ? (
+                <ZeroExposureBrokerMobileSection environmentId={environment.environmentId} />
+              ) : null}
+            </View>
           ))
         )}
       </ScrollView>
