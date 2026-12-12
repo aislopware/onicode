@@ -1,4 +1,5 @@
 import { sha1 } from "@noble/hashes/legacy.js";
+import { GENERIC_MIME_TYPES } from "@onicode/shared/image";
 import { graphemeFloor } from "@onicode/shared/String";
 import { parseUrl } from "@onicode/shared/url";
 import {
@@ -643,7 +644,9 @@ export async function openEpub(archive: OfficeArchive) {
           source,
         );
       if (!header) return "";
-      const declared = header[1]?.toLowerCase();
+      // Browsers sniff a generic data URL's bytes; Fontello's embedded font CSS relies on it.
+      const type = header[1]?.toLowerCase();
+      const declared = type && !GENERIC_MIME_TYPES.has(type) ? type : undefined;
       const legacy = embeddedLegacy[kind];
       const expectedMime =
         declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
