@@ -17,7 +17,7 @@ test(
     await stop.tap();
 
     const chat = screen.getByRole("region", "Conversation");
-    await expect(chat.getByText("Run interrupted")).toBeVisible();
+    await expect(chat.getByText("Run interrupted", { exact: false })).toBeVisible();
     await expect(stop).toBeHidden();
     await expect(screen.getByText("This turn is a replay.", { exact: false })).toBeHidden();
     await app.screenshot("stopped");

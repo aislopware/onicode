@@ -1,6 +1,7 @@
 import { decodeString } from "micromark-util-decode-string";
 import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "./htmlSyntax.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import { markdownMathRanges } from "./markdownMath.ts";
 import { parseUrl } from "./url.ts";
 
 export interface PastedTextRun {
@@ -15,10 +16,11 @@ export interface PastedTextRun {
 // bracket stays bare and a label's brackets go out as character references.
 const INLINE_MARKDOWN =
   /\\(?=[!-/:-@[-`{-~\n]|$)|[`[\]]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
+const PROSE_MARKERS = new RegExp(`${INLINE_MARKDOWN.source}|\\$`, "g");
 
 // A drive path shows backslash escapes as written, and `\[` there still reads as math.
 const DRIVE_PATH_MARKUP = /(?<!\\)\\*(?:[[\]`]|$)/g;
-const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
+export const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
 const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
 const CHARACTER_REFERENCE: Record<string, string> = {
@@ -73,6 +75,9 @@ export function escapeMarkdownProse(
     paragraph,
   }: { readonly label?: boolean; readonly paragraph?: () => ProseParagraph } = {},
 ): string {
+  const formulas = text.includes("$") ? markdownMathRanges(text) : [];
+  const inFormula = (index: number) =>
+    formulas.some(({ start, end }) => index >= start && index < end);
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     // Check each word once; testing every escape's growing prefix would be quadratic.
     const drive = UNFINISHED_DRIVE_PATH.exec(word);
@@ -80,8 +85,10 @@ export function escapeMarkdownProse(
     let bypassDrive = false;
     let prefix = "";
     let prefixCursor = 0;
-    const escaped = word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
+    const escaped = word.replace(PROSE_MARKERS, (match: string, offset: number) => {
       if (match === "]" && !label) return match;
+      // Only dollars that pair into a formula need escaping; a lone `$` stays bare.
+      if (match === "$" && !inFormula(wordOffset + offset)) return match;
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
       if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;

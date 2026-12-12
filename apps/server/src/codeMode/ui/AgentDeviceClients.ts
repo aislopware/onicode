@@ -5,6 +5,7 @@ import {
   type OniError,
   type ThreadId,
 } from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import type { AgentDeviceClient } from "agent-device";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -140,26 +141,42 @@ const make = Effect.gen(function* () {
             : oniError("unavailable", error.message, { reason: "device_unreachable" }),
         ),
       );
+    const cwd = binding.installDirectory ?? target.cwd;
+    const allowInsecureFarmHttp =
+      binding.hostKind === "farm" && URL.parse(binding.baseUrl)?.protocol === "http:";
+    const hostEnv = allowInsecureFarmHttp ? yield* HostProcess.Environment : undefined;
     const client = sdk.createAgentDeviceClient(
       {
         daemonBaseUrl: binding.baseUrl,
         daemonAuthToken: binding.token,
         daemonLifecycle: "attach",
         session: binding.session,
-        cwd: binding.installDirectory ?? target.cwd,
+        cwd,
         ...(binding.stateDir === undefined ? {} : { stateDir: binding.stateDir }),
       },
-      binding.agentDeviceId === null
-        ? {}
-        : {
-            devicePin: {
-              selector:
-                binding.platform === "ios"
-                  ? { platform: "ios", udid: binding.agentDeviceId }
-                  : { platform: "android", serial: binding.agentDeviceId },
-              source: { kind: "explicit", path: "onicode:device-session" },
-            },
-          },
+      {
+        ...(hostEnv === undefined
+          ? {}
+          : {
+              // User-configured plain-HTTP Device Farm hubs (for example over Tailscale) are
+              // explicitly allowed; agent-device 0.22 refuses non-loopback http:// otherwise.
+              host: {
+                cwd,
+                env: { ...hostEnv, AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT: "1" },
+              },
+            }),
+        ...(binding.agentDeviceId === null
+          ? {}
+          : {
+              devicePin: {
+                selector:
+                  binding.platform === "ios"
+                    ? { platform: "ios", udid: binding.agentDeviceId }
+                    : { platform: "android", serial: binding.agentDeviceId },
+                source: { kind: "explicit", path: "onicode:device-session" },
+              },
+            }),
+      },
     );
     return { sdk, binding, client } satisfies Bound;
   });

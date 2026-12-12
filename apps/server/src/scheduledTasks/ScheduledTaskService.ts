@@ -40,6 +40,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -54,6 +55,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   OrchestratorDispatchError,
@@ -102,6 +104,7 @@ const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
+const GATE_TIMEOUT = "60 seconds";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -250,6 +253,7 @@ interface ScheduledTaskRow {
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly run_count: number;
+  readonly gate_script: string | null;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
 }
@@ -294,6 +298,7 @@ export interface ScheduleReplica {
   readonly timeZone: string;
   readonly threadMode: ScheduledTaskThreadMode;
   readonly hasBoundThread: boolean;
+  readonly hasGateScript?: boolean;
   readonly nextRunAt: string | null;
   readonly lastRunAt: string | null;
   readonly lastRunStatus: ScheduledTask["lastRunStatus"];
@@ -347,6 +352,7 @@ function exportOwnedScheduleReplica(input: {
     timeZone,
     threadMode: scheduledTaskThreadMode(task),
     hasBoundThread: task.threadId !== null,
+    ...(task.gateScript !== undefined ? { hasGateScript: true } : {}),
     nextRunAt: task.nextRunAt,
     lastRunAt: task.lastRunAt,
     lastRunStatus: task.lastRunStatus,
@@ -651,6 +657,7 @@ const decodeRow = Effect.fnUntraced(
       lastRunStatus: row.last_run_status,
       lastRunError: row.last_run_error,
       runCount: row.run_count,
+      ...(row.gate_script === null ? {} : { gateScript: row.gate_script }),
       ...(webhook === undefined ? {} : { webhook }),
     });
   },
@@ -717,6 +724,7 @@ export const layer = Layer.effect(
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const hubExecControl = yield* Effect.serviceOption(HubExecControl.HubExecControl);
     const reconcileGate = yield* Effect.serviceOption(ScheduledTaskReconcileGate);
+    const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
     const gateOpenedAtRef = yield* Ref.make<number | null>(null);
     const remoteSchedulesRef = yield* Ref.make<ReadonlyMap<string, ScheduleReplica>>(new Map());
     const initialMovedRows = yield* sql<{
@@ -814,6 +822,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         run_count,
+        gate_script,
         webhook_token,
         webhook_secret
       FROM scheduled_tasks
@@ -856,6 +865,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         run_count,
+        gate_script,
         webhook_token,
         webhook_secret
       FROM scheduled_tasks
@@ -962,6 +972,7 @@ export const layer = Layer.effect(
           last_run_status,
           last_run_error,
           run_count,
+          gate_script,
           webhook_token,
           webhook_secret
         )
@@ -987,6 +998,7 @@ export const layer = Layer.effect(
           ${task.lastRunStatus},
           ${task.lastRunError},
           ${task.runCount},
+          ${task.gateScript ?? null},
           ${webhook.token},
           ${webhook.secret}
         WHERE ${requireExisting ? 0 : 1} = 1
@@ -1029,6 +1041,7 @@ export const layer = Layer.effect(
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           created_by = excluded.created_by,
+          gate_script = excluded.gate_script,
           updated_at = excluded.updated_at,
           -- Keep a next_run_at that a finishing run moved during this save, unless
           -- another edit changed the schedule or enabled state meanwhile.
@@ -1425,6 +1438,41 @@ export const layer = Layer.effect(
         Effect.asVoid,
       );
 
+    // Passed: exit 0. Skipped: any other exit. A string: the command could not finish.
+    const checkGate = Effect.fn("ScheduledTaskService.checkGate")(function* (
+      task: ScheduledTask,
+      script: string,
+    ) {
+      if (Option.isNone(processRunner)) return "Gate scripts cannot run on this server.";
+      const [project] = yield* sql<{ readonly workspace_root: string }>`
+        SELECT workspace_root FROM projection_projects
+        WHERE project_id = ${task.projectId} AND deleted_at IS NULL
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.orElseSucceed(() => []),
+      );
+      const cwd =
+        task.workspaceStrategy.type === "existing_worktree"
+          ? task.workspaceStrategy.worktreePath
+          : project?.workspace_root;
+      if (cwd === undefined) return "Could not find the project folder for the gate script.";
+      const result = yield* processRunner.value
+        .run({
+          ...((yield* HostProcess.isWindows)
+            ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
+            : { command: "/bin/sh", args: ["-c", script] }),
+          cwd,
+          timeout: GATE_TIMEOUT,
+          timeoutBehavior: "timedOutResult",
+          maxOutputBytes: 4096,
+          outputMode: "truncate",
+        })
+        .pipe(Effect.result);
+      if (Result.isFailure(result)) return `Gate script could not run: ${result.failure.message}`;
+      if (result.success.timedOut) return `Gate script timed out after ${GATE_TIMEOUT}.`;
+      return result.success.code === 0 ? "passed" : "skipped";
+    });
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1502,6 +1550,23 @@ export const layer = Layer.effect(
                   : "previous occurrence still queued",
                 occurrence === "held" ? HELD_OCCURRENCE_ERROR : undefined,
               );
+              return { task: active, threadId: null, dispatchFailed: false };
+            }
+          }
+          // Run now and webhook deliveries are explicit requests, so only timed runs check first.
+          if (trigger === "scheduled" && active.gateScript !== undefined) {
+            const gate = yield* interruptible(checkGate(active, active.gateScript));
+            if (gate !== "passed") {
+              yield* rescheduleMissedRun(
+                active,
+                yield* localNow,
+                "gate script did not pass",
+                gate === "skipped" ? undefined : gate,
+              );
+              return { task: active, threadId: null, dispatchFailed: false };
+            }
+            // An edit while the script ran wins; the next poll checks the saved task.
+            if ((yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
               return { task: active, threadId: null, dispatchFailed: false };
             }
           }
@@ -2224,6 +2289,8 @@ export const layer = Layer.effect(
         isSameSchedule(existingTask.schedule, schedule);
       if (!scheduleUnchanged)
         yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
+      const gateScript =
+        input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
       const task: ScheduledTask = {
         id,
         title: input.title,
@@ -2248,6 +2315,7 @@ export const layer = Layer.effect(
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
+        ...(gateScript == null ? {} : { gateScript }),
       };
       const keepsThread =
         existingTask !== null &&

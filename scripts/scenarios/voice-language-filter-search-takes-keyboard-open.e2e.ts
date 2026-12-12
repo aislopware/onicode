@@ -45,6 +45,7 @@ test(
     await screen.getByRole("combobox", "Transcribe with").tap();
     // Pick the environment explicitly: macOS 26 lists Apple Speech before "On an environment".
     await screen.getByRole("group", "On an environment").getByRole("option").first().tap();
+    await screen.getByRole("button", "Advanced", { exact: true }).tap();
     await screen.getByRole("button", /^Filter by language/).focus();
     await browser.keyboard.press("Enter");
     const search = browser.locator('[placeholder="Search languages"]');

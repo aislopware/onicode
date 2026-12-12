@@ -1613,6 +1613,7 @@ it.effect(
             modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
             runtimeMode: "full-access",
             interactionMode: "default",
+            gateScript: 'test -n "$(git status --porcelain)"',
           },
           { movedFrom: { memberId: "member-other", taskId: "scheduled-task:old-1" } },
         );
@@ -1632,7 +1633,10 @@ it.effect(
         assert.isFalse("webhook" in (exportedHook as object));
         assert.isFalse("webhookToken" in (exportedHook as object));
         assert.isFalse("webhookSecret" in (exportedHook as object));
+        assert.isUndefined(exportedHook?.hasGateScript);
         const exportedDaily = exported.find((r) => r.taskId === dailyTask.id);
+        assert.strictEqual(exportedDaily?.hasGateScript, true);
+        assert.isFalse("gateScript" in (exportedDaily as object));
         assert.deepStrictEqual(exportedDaily?.movedFrom, {
           memberId: "member-other",
           taskId: "scheduled-task:old-1",

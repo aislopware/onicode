@@ -262,10 +262,15 @@ async function uploadFileBytes(
         },
       });
     } catch (cause) {
-      if (!signal.aborted && file.exists) {
+      if (signal.aborted) throw cause;
+      if (file.exists) {
         onTransportFailure?.();
       }
-      throw cause;
+      // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
+      throw new Error(
+        m(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
+        { cause },
+      );
     } finally {
       clearTimeout(stallTimer);
     }

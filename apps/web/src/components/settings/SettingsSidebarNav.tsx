@@ -36,6 +36,7 @@ import { resolveEventKeys } from "@onicode/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { noteHoveredRow, revealHighlightedRow } from "~/lib/highlightedRow";
 import { Button } from "../ui/button";
@@ -138,6 +139,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [query, setQuery] = useState("");
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
+  const isNarrow = useMediaQuery("(width < 48rem)");
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
@@ -209,8 +211,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setQuery("");
     setActiveResultIndex(0);
   };
+  // The narrow nav collapses to an icon strip with no room for results.
+  if (isNarrow && isSearching && !compactSearchOpen) clearSearch();
   const handleSearchResultClick = (item: SettingsSearchItem) => {
-    clearSearch();
     setCompactSearchOpen(false);
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);

@@ -46,6 +46,7 @@ interface Harness {
   bindCalls: number;
   open: boolean;
   readonly requests: Array<Parameters<AgentDeviceDaemonTransport>>;
+  readonly clientDeps: Array<Parameters<typeof AgentDevice.createAgentDeviceClient>[1]>;
   respond: AgentDeviceDaemonTransport;
 }
 
@@ -54,6 +55,7 @@ const harness = (bindings: Array<Binding>): Harness => ({
   bindCalls: 0,
   open: true,
   requests: [],
+  clientDeps: [],
   respond: async () => ({ ok: true, data: {} }),
 });
 
@@ -81,14 +83,16 @@ const layer = (h: Harness) =>
       Layer.succeed(AgentDeviceSdk, {
         load: Effect.succeed<AgentDeviceModule>({
           ...AgentDevice,
-          createAgentDeviceClient: (config, deps) =>
-            AgentDevice.createAgentDeviceClient(config, {
+          createAgentDeviceClient: (config, deps) => {
+            h.clientDeps.push(deps);
+            return AgentDevice.createAgentDeviceClient(config, {
               ...deps,
               transport: (request, context) => {
                 h.requests.push([request, context]);
                 return h.respond(request, context);
               },
-            }),
+            });
+          },
         }),
       }),
     ),
@@ -135,6 +139,38 @@ describe("AgentDeviceClients", () => {
       expect(farm.flags).not.toHaveProperty("udid");
     }).pipe(Effect.provide(layer(h)));
   });
+
+  it.effect(
+    "allows insecure transport only for plain-HTTP Device Farm bindings so tailnet HTTP hubs keep working on agent-device 0.22",
+    () => {
+      const h = harness([
+        binding({
+          hostKind: "farm",
+          agentDeviceId: null,
+          session: "lease-http",
+          baseUrl: "http://100.64.0.1:8787/agent-device",
+        }),
+        binding({
+          hostKind: "farm",
+          agentDeviceId: null,
+          session: "lease-https",
+          baseUrl: "https://farm.example.com/agent-device",
+        }),
+        binding({
+          hostKind: "local",
+          baseUrl: "http://100.64.0.1:4310",
+        }),
+      ]);
+      return Effect.gen(function* () {
+        yield* home("t-farm-http");
+        yield* home("t-farm-https");
+        yield* home("t-local-http");
+        expect(h.clientDeps[0]?.host?.env?.AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT).toBe("1");
+        expect(h.clientDeps[1]?.host).toBeUndefined();
+        expect(h.clientDeps[2]?.host).toBeUndefined();
+      }).pipe(Effect.provide(layer(h)));
+    },
+  );
 
   it.effect.each([
     ["a refused token", rejectToken("token-1")],

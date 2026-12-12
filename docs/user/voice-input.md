@@ -13,8 +13,10 @@ to a named environment on that phone, open **Settings → Voice → Transcribe o
 ## Choose where audio goes
 
 On desktop, you choose where transcription runs.
-Nothing is sent until you choose one: open **Settings → Voice** and set
-**Transcribe with** to the environment that should transcribe for you.
+On first microphone press, the desktop app picks your local computer, downloads its speech model
+once, and keeps your audio here. To transcribe on a different environment instead (or if local
+transcription is unavailable), open **Settings → Voice** and set **Transcribe with** to the
+environment that should transcribe for you.
 On a new device, the microphone or dictation shortcut opens that setting from the composer.
 Microphone audio recorded on this device is sent to that environment over your
 authenticated connection, transcribed there, and discarded. The choice is saved
@@ -57,9 +59,11 @@ until you choose another.
 
 ## Set up a model
 
-In **Settings → Voice → Transcription**, download a model and choose **Use model** if it
+The **Model** line in **Settings → Voice** downloads the selected model. To pick another,
+open **Settings → Voice → Advanced → Models**, download a model, and choose **Use model** if it
 isn’t already selected. **Test model** lets you try it without sending a message.
-If you use the composer microphone before a model is installed, it offers to download one.
+If you press the composer microphone on desktop before a model is installed, Onicode starts
+downloading the recommended model for you automatically.
 The recommendation uses your Voice language, or your system’s preferred languages with **Auto-detect**.
 
 If another app already downloaded one of these models, you don’t need a second copy.
@@ -79,22 +83,22 @@ matching the selected environment's transcription backend. Recommendations use
 the same reference tier for every selected language. Choose **All languages** to
 browse without a language preference. Filtering does not switch your model.
 
-**Advanced** controls GPU or CPU use and when an idle model is unloaded. Use **Unload now** in
-**Advanced** to free a loaded model from memory while the engine is idle; the model stays downloaded
-and selected and loads again when you next transcribe. With hardware set to
-**Auto**, a recording that fails on the GPU is retried once on that same
+**Advanced → Recognition** controls GPU or CPU use and when an idle model is unloaded. Use
+**Unload now** in **Advanced → Recognition** to free a loaded model from memory while the engine
+is idle; the model stays downloaded and selected and loads again when you next transcribe. With
+hardware set to **Auto**, a recording that fails on the GPU is retried once on that same
 environment's CPU; a GPU you picked yourself reports the error instead. Nothing
-is ever retried on another environment. Models marked **Live preview** show
-text while you speak. On desktop, turn off **Advanced → Streaming transcription**
-to transcribe with the same model after stopping instead. This may help when live
-transcription falls behind. The preference is saved on this device and only applies
+is ever retried on another environment. **Streaming transcription** in **Advanced → Recognition**
+transcribes while you record so the text is ready sooner; turn it off if your
+machine falls behind. The preference is saved on this device and only applies
 to models that support native streaming. Other models can process long recordings in chunks at pauses
 while you record; models with built-in long-form support transcribe when you stop.
 
 ## Dictate
 
 Press the microphone in the composer, or `mod+shift+d` (`mod` is Command on
-macOS and Ctrl elsewhere). Press again, or the check mark, to finish; `Esc`
+macOS and Ctrl elsewhere). While you record, the microphone becomes **Stop**: press it
+or the shortcut again to put the transcript in your draft without sending; `Esc`
 discards the recording and leaves your draft unchanged. Recordings last up to
 five minutes. Text is inserted at the cursor or replaces the selection you had
 when recording started, and the editor is read-only while dictation runs.
@@ -105,11 +109,11 @@ chip and pressing Backspace or Delete.
 
 On desktop, a recording in a thread's composer keeps going when you switch to
 another thread or open Settings. A pill at the top of the window shows it while
-its thread is off screen: finish or cancel it there, or click the thread's name
-to go back. The words land in that thread's draft. Other editors stop their
+its thread is off screen: stop it there, or click the pill to go back to its
+thread. The words land in that thread's draft. Other editors stop their
 recording when you leave them.
 
-Pressing Send while dictating finishes the recording and sends the draft once
+Pressing **Send** while dictating finishes the recording and sends the draft once
 the transcript has been inserted. Cancelling also cancels that queued send. In
 the other editors, Save, Comment, Reply, Submit review, or Attach works the
 same way, and the shortcut targets the editor that has focus, or the composer
@@ -117,29 +121,35 @@ when none does. In the desktop browser's annotation editor, the microphone and
 the shortcut work while the page has focus; the page you are annotating never
 sees the recording, which runs in Onicode itself.
 
-**Dictation shortcut** in Voice settings picks how the keybinding behaves:
+**Dictation shortcut** in **Settings → Voice → Advanced** picks how the keybinding behaves:
 **Auto** tap-toggles or records while held, **Hold** records only while the keys
 are down, and **Toggle** always needs a second press. Change the chord itself in
 [Keybindings settings](./keybindings.md).
 
 ## Improve recognition
 
+**Settings → Voice** shows what most people change: **Transcribe with**, the model in use
+(with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and
+**Clean up transcripts**. Everything else is under **Advanced**: Microphone, Recognition,
+Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
+
 - **Language** picks what you speak. **Auto** lets a multilingual model detect
-  it. Models that translate offer **Translate to English**.
-- **Dictionary** holds names and terms the model should get right. Add an alias
+  it. Models that translate offer **Translate to English** under **Advanced → Recognition**.
+- **Your dictionary** holds names and terms the model should get right. Add an alias
   under a term when transcription keeps producing a particular misspelling.
   Your dictionary is saved on this device. The name of the project you dictate
   in is sent along as a hint.
-- **Project dictionary** is vocabulary saved with a project on its environment,
-  so everyone who dictates in that project gets the same spellings. Pick the
+- **Project dictionary** (**Advanced → Dictionary**) is vocabulary saved with a project on its
+  environment, so everyone who dictates in that project gets the same spellings. Pick the
   project at the top of Settings to edit it; with an environment selected, the
   entries apply to every project there. Project spellings win when they overlap
   your personal dictionary. Each recording carries up to 100 entries from the
   two combined.
-- **Silence filtering** is on by default. Your chosen environment skips non-speech
-  audio before transcription. Turn it off to keep those sections. Filtering happens
-  after upload: it does not grant permission to send audio or reduce how much is sent.
-- **Remove filler words** drops hesitation sounds from finished transcripts.
+- **Silence filtering** (**Advanced → Recognition**) is on by default. Your chosen environment
+  skips non-speech audio before transcription. Turn it off to keep those sections. Filtering
+  happens after upload: it does not grant permission to send audio or reduce how much is sent.
+- **Remove filler words** (**Advanced → Recognition**) drops hesitation sounds from finished
+  transcripts.
 
 Language and these preferences travel with each recording to the chosen
 environment; nothing else about the project is sent.
@@ -156,8 +166,8 @@ while cleanup runs to insert the raw transcript, and if cleanup fails the raw
 transcript is inserted.
 
 Cleanup uses the environment's text generation model unless you pick a
-**Cleanup model** for that environment, for example a cheaper or faster one.
-It can be a text generator instead of a coding agent; see
+**Cleanup model** for that environment under **Advanced → Cleanup**, for example
+a cheaper or faster one. It can be a text generator instead of a coding agent; see
 [text generation models](./text-generation.md).
 
 If cleanup misses the way you correct yourself, set a **Correction cue**: the
@@ -167,10 +177,11 @@ the model hears the cue as a dictionary hint.
 
 ## Test and troubleshoot
 
-In **Settings → Voice**, voice input uses the first connected microphone in the
-**Microphone** list. A microphone joins the list below System default the first
-time it is seen, so nothing changes until you move it up. If a preferred
-microphone is unplugged, the next connected one is used.
+In **Settings → Voice → Advanced → Microphone** on desktop (or **Settings → Voice → Advanced →
+Microphones** on mobile), voice input uses the first connected microphone in the **Microphone**
+list. A microphone joins the list below System default the first time it is seen, so nothing
+changes until you move it up. If a preferred microphone is unplugged, the next connected one is
+used.
 
 **Test microphone** records from that microphone for up to ten seconds and
 plays it back; the audio stays on this device and is never transcribed, so silent playback

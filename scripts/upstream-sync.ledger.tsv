@@ -8457,3 +8457,79 @@ f659314285	take	clean port (Resource Telemetry is kept in Onicode)
 12a68cfbfd	take	clean port using existing Kbd/KbdGroup and preserving Search… ellipsis in browser test
 923d288cba	take	omitted removed mobile-nitro file; kept classic RN composerChipPresentation.ts; preserved Onicode formatAttachmentSize(sizeBytes, locale, messages) arg order and @onicode/shared/composerContextLegacy import
 eee0bb25aa	take	clean port
+b68218e5e9	take	omitted removed apps/mobile-nitro/* and start-screen StageBackdropButtonArt; preserved Onicode Capy styling, recallPrompt/heldSend mobile composer hooks, startRequestRef cancel guard, Apple Speech test row, and desktop-only voice-input docs
+c8bc9a7641	take	clean port
+bd4d79aa19	take	clean port
+bdc769fa49	take	clean port
+285ca4f7d7	take	preserved (isNotice || wrapLabel) mt-[3px]
+06b8d5a04f	take	clean port
+d3f6c9d48c	take	kept Onicode IMPLIED_END table alongside ruby closing check
+4636f3e471	take	preserved Onicode Capy sidebar styling and appended forced-colors classes
+b6ee13864f	take	clean port
+3c490b591e	skip	removed apps/docs surface; docs/user/images/how-it-works.svg absent in Onicode
+49a5684aa8	take	adapted to classic RN apps/mobile/src/lib/attachmentUpload.ts + 11 mobile i18n locales (omitted removed apps/mobile-nitro)
+c12b72a74f	skip	removed apps/mobile-nitro surface
+379fa81b0e	take	kept Onicode IMPLIED_END alongside heading start-tag check
+46244f6686	take	clean port
+af5c9b09c4	skip	removed apps/mobile-nitro surface; classic RN mobile uses its own sheet layout
+25c460d633	take	adapted AdvancedSettings/VoiceSettingsPanel to Onicode Capy tokens & ~/icons, adapted docs/user/voice-input.md and scenario
+d98975fba0	skip	removed apps/mobile-nitro surface; classic RN apps/mobile thread-outbox already persists to disk and defers subscription
+594284c9a6	take	clean port
+105fd9ad42	take	clean port
+9b4f3fb3c6	take	preserved REJECTED_TOOL_DECLARATION check alongside mid-turn network transport recovery
+8afa46bc3a	take	preserved Onicode Capy appearance tile classes and added forced-colors:bg-[Highlight]
+9c6d6f124d	take	fix(shared): Read Aloud reads Codex citations and follow-ups as the chip and label they show (#53171)
+d93ad2704d	take	fix(shared): extract JSON after a quoted brace in prose (#53152)
+1efd5421a8	take	omitted 4 mobile-nitro files, kept SettingsNotificationsRouteScreen in Stack.tsx, wired formatBytes(size, formattingLocale, resolve), updated 11 mobile i18n catalogs
+6c2f35c2d9	take	fix(web): ignore whitespace keeps Unicode space changes (#53183)
+e2c8e390f8	take	preserved Onicode NFD \p{M}* lookbehind in QUOTED_CHAR alongside QUOTED_SUFFIX
+bbb6955c16	skip	removed apps/mobile-nitro surface; classic RN apps/mobile/src/lib/markdownDocument.ts markdownWithHtml already converts HTML img tags in tables, lists, and paragraphs
+a1189116e6	take	preserved Onicode Capy CommandItem wash classes and added forced-colors highlight classes
+9b01848064	take	kept Onicode's @onicode/shared/String graphemeFloor over local Intl.Segmenter.containing: O(1) boundary scan without scanning full cell text
+740b60a9d7	take	fix(web): long project action names truncate inside the thread details run button (#53199)
+9eb0625328	take	fix(acp): typed answers fill the folded Other field when allowOther is set (#53188)
+1636314d79	take	fix(web): read aloud no longer highlights a footnote mark for the number being spoken (#53182)
+1e37ea4d89	take	ported scheduled-task gate scripts as migration 156; skipped deferMcpTools proxy (retired by #968 Unified Code Mode), mobile-nitro, docs/internals/04_environment-auth.md, and unrelated pnpm-lock.yaml
+af94bda8a8	skip	removed Relay surface (infra/relay & docs/operations/05_relay-observability.md)
+5202305c48	skip	kept Onicode markdownHeadingPiece + revealLinkedHeading over upstream HAST pieceFragments: O(text) line scan without per-chunk wordsHast parsing
+5429f36c6a	take	fix(web): start video previews at frame 0 instead of 0.1s (#53191)
+6c277d076a	skip	removed Relay Postgres migration (infra/relay/migrations/postgres)
+0ed0eca0d7	take	fix(web): the timeline minimap tooltip leaves out a GitHub alert marker (#53204)
+9468890d55	take	kept Onicode's @onicode/shared/String graphemeFloor over local snapToGraphemeStart/Intl.Segmenter in measureSlack
+704ca544b8	take	fix(web): wide notebook HTML outputs no longer show a stray vertical scrollbar (#53178)
+0a682725da	take	preserved useIssueSummary, size=icon-sm, and <Plus /> in RightPanelTabs.tsx
+1736be94ab	skip	removed apps/mobile-nitro surface; classic RN apps/mobile already shimmers working rows and sets tintColorClassName
+5099905753	take	fix(shared): count Thai and Lao sara am in custom project monogram letters (#53214)
+25474047c0	take	omitted removed ManagedEndpointRuntime.test.ts; appended directory-slot rotation test
+a7c1766c68	take	preserved clientSessionLabel, locale, bot tooltip, and omitted removed browser field
+174479c1b4	take	exported DRIVE_COLON from @onicode/shared/pastedMarkdownLinks instead of markdown-clipboard.ts
+76e67a7145	take	clean port
+0a0c875355	skip	removed apps/mobile-nitro surface; classic RN ThreadUndoNotice + Toast already constrain undo toast to sidebar column
+2e689f0604	take	omitted 3 removed apps/mobile-nitro files; ported 7 classic RN mobile + 6 web files cleanly
+572ecac841	take	fix(web): a section you collapse during Find in Thread stays collapsed (#53233)
+1c3b856183	take	fix(shared): words with a colon like std::vector in the Browser address bar search instead of failing (#53223)
+a716b513a4	take	fix(shared): preview CoffeeScript attachments as text (#53195)
+f47f8051d2	take	kept both pathspec-magic and PDF binary diff tests in GitVcsDriverCore.test.ts
+06450276c3	take	kept matchShortcutBinding and omitted web-only isDesktop:false test
+622eb3d2e6	skip	removed apps/mobile-nitro surface; classic RN already renders GlassSurface and ComposerSurface
+26169b7d13	take	fix(web): search highlight reads Unicode patterns like ripgrep (#53242)
+7de84b18a3	take	clean port; kept oni_thread_send tool name
+7a9e8a290c	take	fix(web): screen readers name the model, branch and font search fields again (#53237)
+83dec14a7c	take	fix(web): pending review comment follows right-to-left text (#53241)
+95685cb268	take	fix(web): drops on a collapsed group heading join the group whichever member is open (#51998)
+c1bb10873c	take	fix(contracts): allow sending file comments on deeply nested paths (#53243)
+13ab2d37cc	take	preserved Onicode NFD \p{M}* lookbehind in QUOTED_CHAR
+d0ca53eec5	take	fix(web): the browser shortcut no longer opens an agent's background tab (#53257)
+cab0882d79	take	fix(web): copied images with an empty source and a title paste back as images (#53258)
+60e2657487	take	bumped agent-device 0.21.48->0.22.0 keeping expo-device-hub 0.27.0 and e2e 0.26.1; bumped apps/server/package.json and updated Code Mode AgentDeviceClients types/test for 0.22.0; skipped removed mobile-showcase workflow and Simlock docs
+b60efc8df5	take	fix(server): Expo cloud simulators run the agent-device version Onicode bundles (#46144)
+f084a7f95a	take	fix(web): screen readers name the new-thread project picker (#53271)
+e233b81d42	take	fix(opencode): OpenCode 2 text generation names why it failed (#53277)
+ff24085257	skip	removed apps/mobile-nitro surface; classic RN worktree-setup-card.tsx already has scaled 12pt spinner and Background setup pill
+da3ba98389	take	preserved Onicode NFD \p{M}* lookbehind alongside JOINER in terminal-links.ts
+4100463aa7	take	clean port; also preserved first-line body indentation in formatCommitMessage
+0a592cf163	take	kept Onicode stricter regex repeat() in documentPreviewXml.ts, adapted FilePreviewPanel.test.ts to TestArchive + odt/odp, took empty-space span guard in extendedDocumentPreview.ts
+f0d2300131	take	fix(web): copying a file chip right after an exclamation mark no longer pastes back as an image (#53285)
+219d1aa88f	take	fix(ssh): a failed lock write no longer blocks later SSH launches (#53292)
+61f0c1898d	take	adapted dollar-sign math escaping into shared escapeMarkdownProse in packages/shared/src/pastedMarkdownLinks.ts using markdownMathRanges
+989c1ff08a	skip	kept Onicode PR #1079 (5c06c88d21b) SettingsSidebarNav Escape fix: uses isImeKeyDown and tests both compact and desktop layouts

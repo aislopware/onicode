@@ -1114,6 +1114,7 @@ export const RemoteScheduleReplica = Schema.Struct({
   timeZone: TrimmedNonEmptyString,
   threadMode: ScheduledTaskThreadMode,
   hasBoundThread: Schema.Boolean,
+  hasGateScript: Schema.optionalKey(Schema.Boolean),
   nextRunAt: Schema.NullOr(Schema.String),
   lastRunAt: Schema.NullOr(Schema.String),
   lastRunStatus: ScheduledTaskRunStatus,

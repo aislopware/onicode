@@ -234,6 +234,7 @@ const EMPTY_DRAFT: DraftState = {
   modelSelection: null,
   runtimeMode: "full-access",
   interactionMode: "default",
+  gateScript: "",
   signatureEnabled: false,
   ...WEBHOOK_SIGNATURE_DEFAULTS,
   signatureSecret: "",
@@ -1543,6 +1544,8 @@ function ScheduledTaskEditorForm({
     task?.schedule.type === "webhook";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersGateScripts =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksAtom = connected
@@ -1768,6 +1771,7 @@ function ScheduledTaskEditorForm({
         clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
+      ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: "web",
       ...(draft.saved === null ? {} : { expected: scheduledTaskExpected(draft.saved) }),
     };
@@ -2397,6 +2401,25 @@ function ScheduledTaskEditorForm({
             )}
           </div>
 
+          {offersGateScripts && draft.scheduleMode !== "webhook" ? (
+            <div className="space-y-2">
+              <Field label={gt`Gate script`} hint={gt`optional`} htmlFor="scheduled-task-gate">
+                <Input
+                  id="scheduled-task-gate"
+                  // oxlint-disable-next-line onicode/no-untranslated-copy -- example shell command
+                  placeholder='test -n "$(git status --porcelain)"'
+                  value={draft.gateScript}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, gateScript: event.target.value }))
+                  }
+                />
+              </Field>
+              <p className="text-xs text-muted-foreground">
+                <T>Runs before each scheduled run. The agent starts only if it exits 0.</T>
+              </p>
+            </div>
+          ) : null}
+
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
               <Label htmlFor="scheduled-task-enabled">
@@ -2538,7 +2561,10 @@ function RemoteScheduledTasksSection({
         {replicas.map((replica) => {
           const ownerEnv = memberToEnvironment.get(replica.ownerMemberId) ?? null;
           const ownerLabel = replica.ownerLabel ?? ownerEnv?.label ?? replica.ownerMemberId;
-          const cannotMove = replica.hasBoundThread || replica.schedule.type === "webhook";
+          const cannotMove =
+            replica.hasBoundThread ||
+            replica.schedule.type === "webhook" ||
+            replica.hasGateScript === true;
           const moveButton = (
             <Button
               size="sm"
@@ -2600,7 +2626,13 @@ function RemoteScheduledTasksSection({
                 cannotMove ? (
                   <SharedTooltipTrigger
                     render={<span className="inline-flex" />}
-                    label={gt`Thread-bound and webhook tasks cannot be moved; create a new task here instead.`}
+                    label={
+                      replica.hasGateScript === true &&
+                      !replica.hasBoundThread &&
+                      replica.schedule.type !== "webhook"
+                        ? gt`Tasks with a gate script cannot be moved; create a new task here instead.`
+                        : gt`Thread-bound and webhook tasks cannot be moved; create a new task here instead.`
+                    }
                   >
                     {moveButton}
                   </SharedTooltipTrigger>

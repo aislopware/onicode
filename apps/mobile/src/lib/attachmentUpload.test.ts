@@ -535,4 +535,21 @@ describe("prepareTurnAttachments", () => {
       );
     }),
   );
+
+  it.effect(
+    "replaces raw native upload rejections with a concise retry message while keeping cause",
+    () =>
+      Effect.gen(function* () {
+        const nativeError = new Error(
+          'Error Domain=NSURLErrorDomain Code=-1005 "The network connection was lost." UserInfo={_kCFStreamErrorCodeKey=-4}',
+        );
+        mocks.upload.mockRejectedValue(nativeError);
+
+        const err = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+        expect(err.message).toBe("Could not upload 'report.pdf'. Check the connection and retry.");
+        expect(err.message).not.toContain("NSURLErrorDomain");
+        expect((err.cause as Error).cause).toBe(nativeError);
+        expect(removeCallsFor(MINTED_ID)).toBe(1);
+      }),
+  );
 });

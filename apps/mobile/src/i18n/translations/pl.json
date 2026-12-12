@@ -8521,6 +8521,7 @@
   "ecba5df38e97ffdd": "Projekty",
   "fabf341453338782": "Klawiatura",
   "c9fdb65e43b1029c": "Głos",
+  "caba0d2991f8a230": "Zaawansowane",
   "16da8b4d8924a6a2": "Czat",
   "c1d65ff684515b18": "Zaplanowane zadania",
   "9a7160012020a576": "Pamięć",
@@ -8714,6 +8715,11 @@
   "9767cd85f2cdc1fd": "Nie udało się przygotować załącznika do udostępnienia.",
   "58bba35acd5e6ed1": ["Nieobsługiwany typ obrazu dla '", ["name"], "'."],
   "351268d8c7a203d7": "To połączenie nie może wysyłać załączników.",
+  "875130258f1dc96e": [
+    "Nie udało się przesłać „",
+    ["name"],
+    "”. Sprawdź połączenie i spróbuj ponownie."
+  ],
   "8f4c4946ba647529": ["Wysyłka '", ["name"], "' nie powiodła się (", ["status"], ")."],
   "6d25f6996ff2f18f": ["Wysyłka '", ["name"], "' nie powiodła się."],
   "35325225704f953e": "Ponów albo usuń załącznik, którego wysyłka się nie powiodła",
@@ -12669,6 +12675,11 @@
   "200b118f02777c45": "Dodaj",
   "7fd64dbb5d3ef423": "Dostawca chmury",
   "bd9f90b23eb90dc2": "Użyj własnego klucza API",
+  "f48e45a740513248": [
+    "Audio jest wysyłane przez ",
+    ["environment"],
+    " przy użyciu jego klucza API."
+  ],
   "c64ab020a8d1c210": "Model",
   "9eb02ae37e08e478": [
     ["provider"],
@@ -12695,11 +12706,6 @@
   "6584426816280685": "Środowisko nie jest połączone",
   "70db8b135e278033": "Nie udało się wczytać kluczy · Ponów",
   "6c91097864a2f81e": "Sprawdzanie kluczy API…",
-  "f48e45a740513248": [
-    "Audio jest wysyłane przez ",
-    ["environment"],
-    " przy użyciu jego klucza API."
-  ],
   "e4b437458f47d6e7": "Zaktualizuj środowisko, aby używać tego dostawcy",
   "eda17bb5374ff774": "Dotknij, aby zarządzać kluczem",
   "820c3ac983ea2d1f": "Klucz API zapisany",
@@ -13887,6 +13893,7 @@
   "cc181225a24c3e9a": ["Data, ", ["date"]],
   "65acb2ad23d2a8eb": "Data",
   "c5e83111413c49b7": "Minuty między uruchomieniami",
+  "c582e63ceef6b938": "Skrypt warunku (opcjonalnie)",
   "c1f15438a2629bc7": "Włączone",
   "6fd2a4b4beb6fdc4": "Zadanie włączone",
   "bfea440b9c1f4c9d": "Zapisz zmiany",
@@ -13962,6 +13969,7 @@
   "c191069dded46bcc": "To środowisko jest rozłączone. Połącz ponownie przed zapisaniem.",
   "0e2233fb297f7c07": "Interwały muszą wynosić co najmniej 1 minutę. Zaktualizuj ten interwał przed zapisaniem.",
   "5910fee0e62286fd": "To zadanie wcześniej uruchamiało się częściej niż raz na minutę. Zapisanie wymaga interwału co najmniej 1 minuty.",
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "831c6136a8c83755": "Czas używa strefy czasowej środowiska, która może różnić się od strefy Twojego telefonu.",
   "377aa4ea24aa0c3b": "Zapisz zadanie, aby otrzymać jego adres URL webhooka.",
   "adae883fd7189da7": "Wczytywanie zadań…",
@@ -14379,20 +14387,25 @@
     " do transkrypcji. W każdej chwili możesz wrócić do To urządzenie."
   ],
   "1409add0e5c69e07": "Użyj środowiska",
-  "4c038f36c3acf7ca": ["Metoda na ", ["environment"]],
+  "245c4473a9c5c88f": "Modele",
+  "bc80ec6e30170e5f": "Transkrypcja na urządzeniu",
+  "b4239818d2052662": "Niedostępne na tym urządzeniu",
+  "5d91deb6e6c5cb88": "Gotowe",
   "f524249a7d244eac": "Transkrybuj na",
   "b9ae8ebd3b9b0fa2": "Audio zostaje na tym urządzeniu i jest tu transkrybowane.",
   "c632156df451dfc8": "Wcześniej wybrane środowisko",
   "cf7b299d62d7e728": "Już niesparowane",
   "52b49895273b823e": "Dostęp do mikrofonu",
-  "71ed2e273170fb9a": "Zezwól na dostęp do mikrofonu",
   "73e8f5b4ef64f915": "Zezwól na dostęp do mikrofonu, aby nagrywać i widzieć Twoje mikrofony.",
   "1af77ca9175754fc": [
     "Włącz dostęp do mikrofonu dla ",
     ["product"],
     " w Ustawieniach, aby używać wprowadzania głosowego."
   ],
-  "8826d571202a4a94": "Preferowana kolejność",
+  "71ed2e273170fb9a": "Zezwól na dostęp do mikrofonu",
+  "19263db00cd9f2e1": "Modele, dostawcy chmury, mikrofony i czytanie na głos",
+  "514df1d43762b1f4": "Wybierz środowisko w sekcji Transkrybuj na, aby zarządzać jego modelami i dostawcą chmury.",
+  "5e35e364facce359": "Mikrofony",
   "e24e7413a7f190ff": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć. Android może nadal używać innego mikrofonu, jeśli preferowanego nie da się skierować.",
   "a8d3f1c412a28aa6": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " z ", ["count"]],
@@ -14560,6 +14573,9 @@
     " na ",
     ["environment"]
   ],
+  "9915f362476c5c3d": ["Gotowy w ", ["environment"]],
+  "488fc9e2bd5323f0": ["Pobierz ", ["model"]],
+  "44393bcb4395f090": ["Zalecany dla języka ", ["language"], " · ", ["size"]],
   "9a31254219130c6a": [
     {
       "i": 1,
@@ -15737,6 +15753,7 @@
   "fe3bfcfb45f5b2b3": "Wybierz, jak wysłać tę wiadomość",
   "67fcf7c0cfe9aba4": "Limity użycia niedostępne",
   "0d005f86cce397b6": "Ten dostawca obecnie nie zgłasza limitów.",
+  "771962ef67527f6f": "Spacja, by użyć",
   "a4e5eb542d6e1711": "Załączanie wklejonego tekstu",
   "bb6f80192b9f2ca1": [
     "Wiadomość w kolejce nie może rozpocząć nowej sesji. Usuń ",
@@ -15761,7 +15778,6 @@
   "13f7bdd4cffdd47c": "Model niedostępny. Otwórz ustawienia modelu.",
   "7761fa9716fb211b": "Wklejony tekst jest za duży dla tej wiadomości",
   "9b670a4e1fb62e4a": "Usuń trochę tekstu lub załącznik, a następnie wklej ponownie.",
-  "771962ef67527f6f": "Spacja, by użyć",
   "3731005840e1f431": "Zatrzymaj agenta",
   "80391d61ed9e0839": "Wznów wątek",
   "c19358bac32e58e8": "To połączenie nie może kontrolować tego zadania. Nadal możesz edytować szkic.",
@@ -17076,6 +17092,7 @@
   "e530f384a0d19632": "Anuluj dyktowanie",
   "f03e8cc5b9869a42": "Zakończ dyktowanie",
   "27462e1470f4846e": "Przygotowywanie wejścia głosowego",
+  "af3f008d527296eb": "Zatrzymaj wejście głosowe",
   "90a904efa41ed1d8": "Otwórz ustawienia mikrofonu",
   "7b24d6356be51736": "Rozpocznij dyktowanie",
   "acceb71163899fef": "Szkic",

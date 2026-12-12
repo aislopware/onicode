@@ -274,14 +274,14 @@ On mobile, **Background playback** allows speech to continue while the app is in
 
 ## Voice input on desktop
 
-Use the composer's microphone or `mod+shift+d` to dictate into your draft. Audio
-is transcribed on an environment you choose in **Settings → Voice**, or on the Mac
-with Apple Speech in the macOS desktop app; nothing is sent until you choose one.
+Use the composer's microphone or `mod+shift+d` to dictate into your draft. On first use, the
+desktop app sets up local transcription on this computer automatically, or you can choose an
+environment or Apple Speech (macOS 26+) in **Settings → Voice**.
 See [Voice input](./voice-input.md).
 
 ## Voice input on mobile
 
-Use the composer's microphone to record, then confirm to transcribe. Text is
+Use the composer's microphone to record, then tap stop (or Send) to transcribe. Text is
 inserted where your selection was when recording started, ready for you to review
 and edit before sending.
 
@@ -292,8 +292,9 @@ choose the environment, and confirm. Finished recordings go only to that environ
 even when a draft belongs to another one. This also works on phones without local
 speech recognition. If the chosen environment disconnects, dictation stops; it never
 switches hosts. Choose **This device** to revoke access and discard pending audio.
-For [cloud dictation](./voice-input.md#choose-where-audio-goes), open **Cloud providers**
-under the environment in **Settings → Voice** and confirm which provider may receive recordings.
+For [cloud dictation](./voice-input.md#choose-where-audio-goes), open **Settings → Voice →
+Advanced → Cloud providers** for the selected environment and confirm which provider may receive
+recordings.
 On Android, keep Onicode open while recording and transcribing.
 
 On-device dictation may need a network connection to download a speech model the
@@ -302,12 +303,11 @@ first of your preferred languages (**Settings → General → Language & Region*
 that Apple’s speech model supports. If none is supported, it tries the app’s
 language. Android transcribes on the device while you
 record and finishes after you stop. Recordings can be up to five
-minutes long. Canceling or an audio interruption discards the recording and
-preserves your existing draft. Navigating to another screen keeps dictation active;
-use the floating controls to finish or cancel. While recording, the screen stays
-awake; it can sleep normally once recording stops.
+minutes long. An audio interruption discards the recording and preserves your existing draft.
+Navigating to another screen keeps dictation active; use the floating controls to finish. While
+recording, the screen stays awake; it can sleep normally once recording stops.
 
-Choose a preferred order in **Settings → Voice**. Voice input requests the first
+Reorder microphones in **Settings → Voice → Advanced → Microphones**. Voice input requests the first
 connected microphone in the list. The list mixes kinds (built-in, other wired, other
 Bluetooth, and CarPlay on iOS) with wired and Bluetooth devices you have dictated
 with, listed by name. Drag to rank them together:
