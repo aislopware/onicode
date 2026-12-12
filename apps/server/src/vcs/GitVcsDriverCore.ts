@@ -9395,8 +9395,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let createdBranch = false;
     let claimed = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
+    const commonDirForLock = yield* resolveCommonDir.pipe(Effect.orElseSucceed(() => null));
     const worktreePath = yield* withWorktreeCreationLock(
-      `${yield* resolveCommonDir}\0${targetBranch}`,
+      `${commonDirForLock ?? path.resolve(input.cwd)}\0${targetBranch}`,
       Effect.gen(function* () {
         if (newRefName) {
           // Kept apart from the checkout so the shared-config lock only covers the tracking write.

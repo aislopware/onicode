@@ -1568,13 +1568,14 @@ describe("sidebar thread group collapse", () => {
       )!;
     const snoozedShelfToggle = () => screen.getByTestId("sidebar-snoozed-shelf-toggle");
 
-    // Collapse the Snoozed group, close the Snoozed shelf, and reopen it: stays collapsed.
-    await userEvent.click(heading("snoozed"));
+    // Snoozed groups start collapsed; expanding persists across closing and reopening the shelf.
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(heading("snoozed"));
+    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(snoozedShelfToggle());
     expect(heading("snoozed")).toBeNull();
     await userEvent.click(snoozedShelfToggle());
-    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
 
     // Wake into Active, explicitly collapse in Active, then pin: stays collapsed in Pinned.
     vi.mocked(useQuietThreadShells).mockReturnValue([thread("open-1")]);
