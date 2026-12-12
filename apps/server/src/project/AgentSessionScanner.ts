@@ -42,6 +42,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import {
+  detectManagedClaudeBinary,
   isManagedZoneConfigDir,
   MANAGED_STATUS_CACHE_FILENAME,
   managedPoolSlug,
@@ -2087,17 +2088,27 @@ export const make = Effect.gen(function* () {
               ? hostDir
               : undefined;
           const rawPool = instance.environment?.findLast(
-            (variable) => variable.name === "SCC_POOL",
+            (variable) => variable.name.toUpperCase() === "SCC_POOL",
           )?.value;
           const configuredPool = typeof rawPool === "string" ? rawPool.trim() : undefined;
-          const effectivePool =
-            configuredPool ||
-            (instanceId === source
-              ? persistedManagedStatus?.pools?.find((pool) => pool.isDefault)?.name
-              : undefined);
+          const claudeBinaryPath = expandHomePath(config.value.binaryPath || "claude", homeDir);
+          const { isManaged: isManagedBinary } = yield* detectManagedClaudeBinary(
+            claudeBinaryPath,
+            hostEnvironment,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          const effectiveManagedStatus = isManagedBinary ? persistedManagedStatus : undefined;
+          const effectivePool = isManagedBinary
+            ? configuredPool ||
+              (instanceId === source
+                ? effectiveManagedStatus?.pools?.find((pool) => pool.isDefault)?.name
+                : undefined)
+            : undefined;
           const statusZone =
             effectivePool !== undefined
-              ? persistedManagedStatus?.pools
+              ? effectiveManagedStatus?.pools
                   ?.find((pool) => pool.name.toLowerCase() === effectivePool.toLowerCase())
                   ?.egressZone?.trim()
               : undefined;
@@ -2107,12 +2118,8 @@ export const make = Effect.gen(function* () {
               : statusZone === undefined && effectivePool !== undefined
                 ? managedPoolSlug(effectivePool)
                 : undefined;
-          const isManagedPoolInstance =
-            Boolean(configuredPool) || persistedManagedStatus !== undefined;
           const zoneDir =
-            zoneCandidate !== undefined &&
-            (isManagedPoolInstance ||
-              (explicitEnvDir === undefined && config.value.homePath.trim().length === 0))
+            isManagedBinary && zoneCandidate !== undefined
               ? managedZoneConfigDir(homeDir, zoneCandidate, path)
               : undefined;
           const hasZoneDir =

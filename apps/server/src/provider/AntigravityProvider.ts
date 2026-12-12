@@ -837,7 +837,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const nowMs = DateTime.toEpochMillis(now);
     const checkedAt = DateTime.formatIso(now);
     const normalizedResetAt =
-      input.resetAt != null && Number.isFinite(Date.parse(input.resetAt))
+      input.resetAt != null &&
+      Number.isFinite(Date.parse(input.resetAt)) &&
+      Date.parse(input.resetAt) > nowMs
         ? DateTime.formatIso(DateTime.makeUnsafe(input.resetAt))
         : undefined;
     // Cancel any in-flight `agy usage --json` probe and bump the cooldown so an older probe

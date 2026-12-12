@@ -8603,19 +8603,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const targetInstanceId = (command.modelSelection ?? projection.thread.modelSelection)
       .instanceId;
-    const activeProviderInstanceId = projection.providerThreads.find(
+    const activeProviderThreadAtDispatch = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-    )?.providerInstanceId;
-    const routedProviderInstanceId =
+    );
+    const activeProviderInstanceId = activeProviderThreadAtDispatch?.providerInstanceId;
+    const routedProviderThreadAtDispatch =
       command.freshContext === true
-        ? activeProviderInstanceId
-        : (conversationProviderThread(projection, contextBoundaryOrdinal(projection))
-            ?.providerInstanceId ?? activeProviderInstanceId);
-    // Another provider is handed what ran since it last saw the thread, which can be older than
-    // the recent runs, so a provider switch reads the whole history.
+        ? activeProviderThreadAtDispatch
+        : (conversationProviderThread(projection, contextBoundaryOrdinal(projection)) ??
+          activeProviderThreadAtDispatch);
+    const routedProviderInstanceId = routedProviderThreadAtDispatch?.providerInstanceId;
+    const targetContinuationKeyAtDispatch =
+      providerAdapters.getMetadata !== undefined &&
+      (activeProviderThreadAtDispatch?.continuationKey !== undefined ||
+        routedProviderThreadAtDispatch?.continuationKey !== undefined)
+        ? yield* providerAdapters.getMetadata(targetInstanceId).pipe(
+            Effect.map((meta) => meta.continuationKey),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+    const continuationKeyChangedAtDispatch =
+      !isCompatibleContinuationKey(
+        activeProviderThreadAtDispatch?.continuationKey,
+        targetContinuationKeyAtDispatch,
+      ) ||
+      !isCompatibleContinuationKey(
+        routedProviderThreadAtDispatch?.continuationKey,
+        targetContinuationKeyAtDispatch,
+      );
+    // Another provider (or same instance after a continuation-key change) is handed what ran
+    // since it last saw the thread, which can be older than the recent runs, so read full history.
     if (
       (activeProviderInstanceId !== undefined && activeProviderInstanceId !== targetInstanceId) ||
-      (routedProviderInstanceId !== undefined && routedProviderInstanceId !== targetInstanceId)
+      (routedProviderInstanceId !== undefined && routedProviderInstanceId !== targetInstanceId) ||
+      continuationKeyChangedAtDispatch
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }

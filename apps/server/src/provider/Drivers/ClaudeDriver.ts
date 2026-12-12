@@ -177,7 +177,7 @@ export const ClaudeDriver: ProviderDriver<
           )
         : undefined;
     const configuredPool = environment
-      ?.findLast((variable) => variable.name === "SCC_POOL")
+      ?.findLast((variable) => variable.name.toUpperCase() === "SCC_POOL")
       ?.value.trim();
     const isDefaultClaudeInstance = instanceId === defaultInstanceIdForDriver(DRIVER_KIND);
     const defaultPoolFromStatus = managedStatus?.pools?.find((pool) => pool.isDefault)?.name;

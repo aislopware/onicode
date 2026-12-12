@@ -108,25 +108,39 @@ function managedZonesRoot(homeDirectory: string, path: Pick<Path.Path, "join">):
  * Mirrors `regional_home::is_managed_zone_config_dir` in `shareable-claude-code`:
  * true when `candidate` points at or inside `<home>/.config/claude-managed/zones`.
  */
+function normalizeZonePath(raw: string, win32: boolean): string {
+  const unified = raw.replaceAll("\\", "/");
+  const drivePrefix = win32 ? (unified.match(/^[a-zA-Z]:/u)?.[0]?.toLowerCase() ?? "") : "";
+  const rest = drivePrefix ? unified.slice(drivePrefix.length) : unified;
+  const leadingSlash = rest.startsWith("/");
+  const segments: Array<string> = [];
+  for (const part of rest.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (segments.length > 0 && segments.at(-1) !== "..") {
+        segments.pop();
+      } else if (!leadingSlash) {
+        segments.push("..");
+      }
+      continue;
+    }
+    segments.push(win32 ? part.toLowerCase() : part);
+  }
+  return `${drivePrefix}${leadingSlash ? "/" : ""}${segments.join("/")}`;
+}
+
 export function isManagedZoneConfigDir(
   candidate: string | undefined,
   homeDirectory: string,
   platform: NodeJS.Platform,
-  path: Pick<Path.Path, "join" | "resolve">,
+  _path: Pick<Path.Path, "join" | "resolve">,
 ): boolean {
   const trimmed = candidate?.trim() ?? "";
   if (trimmed.length === 0) return false;
-  const rawRoot = managedZonesRoot(homeDirectory, path);
-  if (platform === "win32") {
-    const normalize = (value: string) =>
-      value.replaceAll("/", "\\").replace(/\\+$/u, "").toLowerCase();
-    const rootNorm = normalize(rawRoot);
-    const candNorm = normalize(trimmed);
-    return candNorm === rootNorm || candNorm.startsWith(`${rootNorm}\\`);
-  }
-  const root = path.resolve(rawRoot);
-  const candResolved = path.resolve(trimmed);
-  return candResolved === root || candResolved.startsWith(`${root}/`);
+  const win32 = platform === "win32";
+  const root = normalizeZonePath(`${homeDirectory}/${MANAGED_ZONES_SEGMENTS.join("/")}`, win32);
+  const resolved = normalizeZonePath(trimmed, win32);
+  return resolved === root || resolved.startsWith(`${root}/`);
 }
 
 export function managedZoneConfigDir(

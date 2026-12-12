@@ -83,20 +83,29 @@ export const layer: Layer.Layer<
           const currentInstance = yield* Effect.option(getMetadata(current.instanceId));
           const targetInstance = yield* Effect.option(getMetadata(targetModelSelection.instanceId));
           const targetAdapter = yield* Effect.option(adapters.get(targetModelSelection.instanceId));
+          const activeProviderThread = projection.providerThreads.find(
+            (thread) =>
+              thread.id === projection.thread.activeProviderThreadId &&
+              thread.providerInstanceId === current.instanceId,
+          );
           const currentSessions = projection.providerSessions
             .filter((session) => session.providerInstanceId === current.instanceId)
             .toSorted(
               (left, right) =>
                 DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
             );
-          const currentSession = currentSessions.find(isLiveProviderSession);
+          const activeThreadLiveSession =
+            activeProviderThread?.providerSessionId != null
+              ? currentSessions.find(
+                  (session) =>
+                    session.id === activeProviderThread.providerSessionId &&
+                    isLiveProviderSession(session),
+                )
+              : undefined;
+          const currentSession =
+            activeThreadLiveSession ?? currentSessions.find(isLiveProviderSession);
           const negotiatedCapabilities =
             currentSession?.capabilities ?? currentSessions[0]?.capabilities;
-          const activeProviderThread = projection.providerThreads.find(
-            (thread) =>
-              thread.id === projection.thread.activeProviderThreadId &&
-              thread.providerInstanceId === current.instanceId,
-          );
           const currentProviderThread =
             activeProviderThread !== undefined && activeProviderThread.nativeThreadRef !== null
               ? activeProviderThread
