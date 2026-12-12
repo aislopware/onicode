@@ -8745,3 +8745,4 @@ a403c3c8ed	take	adapted to Onicode's zoomable bottom toolbar (Draw on image hide
 6f5497449d	take	clean
 cb2627f047	take	adapted docs/user/keybindings.md prose section
 b335e59b20	take	kept isImeKeyDown import and deduplicated 3 new i18n keys across all 11 locales
+b01a2ad401	take	clean
