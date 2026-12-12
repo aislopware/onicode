@@ -8853,3 +8853,4 @@ e4eacd797d	take	Port high-contrast open sheet tab outline in Spreadsheet.tsx (pr
 229314ac0e	take	fix(provider-core): update the Bun install that owns the provider CLI (#54049)
 67ca9ea7d3	take	Port failed-turn checkpoint capture & Edit from here (adapted to isCaptured/awaitsCapture + failed stopSignals guard in CheckpointCaptureService.ts; preserved checkpointCaptureEffectId & PR #1110 crashContinuationEffect in RunExecutionService.ts)
 709781de6a	take	fix(client-runtime): work-log commands show \u and \U escapes as their characters (#54050)
+c7d0a59533	take	fix(web): the selected pull request and issue rows show in high contrast mode (#54051)
