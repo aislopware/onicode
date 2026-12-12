@@ -76,6 +76,7 @@ import {
   oldestHistorySeam,
   withWorkHistoryState,
   type ThreadHistoryMeta,
+  type ThreadWorkHistoryState,
 } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { makeThreadRequestsResolvedAnnouncer } from "./threadRequests.ts";
@@ -238,7 +239,23 @@ function matchesThreadSnapshot(
   );
 }
 
+function resetCachedWorkHistory(work: ThreadHistoryMeta["work"]): ThreadHistoryMeta["work"] {
+  if (work === undefined) return undefined;
+  let changed = false;
+  const next: Record<string, ThreadWorkHistoryState> = {};
+  for (const [anchorId, entry] of Object.entries(work)) {
+    if (entry.loading || entry.error !== null) {
+      changed = true;
+      next[anchorId] = { loading: false, error: null, pagesLoaded: entry.pagesLoaded };
+    } else {
+      next[anchorId] = entry;
+    }
+  }
+  return changed ? next : work;
+}
+
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
+  const work = resetCachedWorkHistory(value.history.work);
   return {
     ...value,
     data: Option.map(value.data, restoreCachedProjectionVisibility),
@@ -247,7 +264,12 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
         ? value.status
         : statusWithoutLiveData(value.data),
     error: Option.none(),
-    history: { ...value.history, loading: false, error: null },
+    history: {
+      ...value.history,
+      loading: false,
+      error: null,
+      ...(work === undefined ? {} : { work }),
+    },
   };
 }
 
@@ -1150,6 +1172,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         });
       });
     }
+    const clearStaleWorkLoading = (latest: EnvironmentThreadState): EnvironmentThreadState =>
+      snapshotGeneration === startGeneration &&
+      workAnchorId !== undefined &&
+      latest.history.work?.[workAnchorId]?.loading === true
+        ? {
+            ...latest,
+            history: withWorkHistoryState(latest.history, workAnchorId, {
+              loading: false,
+              error: latest.history.work[workAnchorId]!.error,
+              pagesLoaded: latest.history.work[workAnchorId]!.pagesLoaded,
+            }),
+          }
+        : latest;
     const failLoad = (message: string) =>
       SubscriptionRef.modify(
         state,
@@ -1174,19 +1209,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                         }),
                 },
               ]
-            : [
-                staleResult(latest),
-                workAnchorId !== undefined && latest.history.work?.[workAnchorId]?.loading === true
-                  ? {
-                      ...latest,
-                      history: withWorkHistoryState(latest.history, workAnchorId, {
-                        loading: false,
-                        error: latest.history.work[workAnchorId]!.error,
-                        pagesLoaded: latest.history.work[workAnchorId]!.pagesLoaded,
-                      }),
-                    }
-                  : latest,
-              ],
+            : [staleResult(latest), clearStaleWorkLoading(latest)],
       );
     const clearLoadingIfCurrent = () =>
       patchHistoryMeta((history) =>
@@ -1280,7 +1303,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const applied = yield* applyLock.withPermits(1)(
               Effect.gen(function* () {
                 const latest = yield* SubscriptionRef.get(state);
-                if (!isCurrent(latest)) return staleResult(latest);
+                if (!isCurrent(latest)) {
+                  const cleared = clearStaleWorkLoading(latest);
+                  if (cleared !== latest) yield* SubscriptionRef.set(state, cleared);
+                  return staleResult(latest);
+                }
                 if (latest.status === "deleted") return { _tag: "noop" } as const;
                 attempt = undefined;
                 catchUp = [];
@@ -1327,7 +1354,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             return yield* applyLock.withPermits(1)(
               Effect.gen(function* () {
                 const latest = yield* SubscriptionRef.get(state);
-                if (!isCurrent(latest)) return staleResult(latest);
+                if (!isCurrent(latest)) {
+                  const cleared = clearStaleWorkLoading(latest);
+                  if (cleared !== latest) yield* SubscriptionRef.set(state, cleared);
+                  return staleResult(latest);
+                }
                 yield* setDeleted();
                 return { _tag: "noop" } as const;
               }),
@@ -1379,7 +1410,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 ThreadHistoryController.ThreadHistoryLoadEarlierResult,
                 EnvironmentThreadState,
               ] => {
-                if (!isCurrent(latest)) return [staleResult(latest), latest];
+                if (!isCurrent(latest)) return [staleResult(latest), clearStaleWorkLoading(latest)];
                 if (Option.isNone(latest.data) || latest.status === "deleted")
                   return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
                 let projection = latest.data.value;
@@ -1428,6 +1459,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                     ),
                     entry.items,
                   );
+                  if (entry.deferredTurn === true && history.work !== undefined) {
+                    const activeAnchors = new Set(
+                      projection.visibleTurnItems.flatMap((row) =>
+                        row.item.deferredWork !== undefined ? [String(row.sourceItemId)] : [],
+                      ),
+                    );
+                    for (const trackedId of Object.keys(history.work)) {
+                      if (!activeAnchors.has(trackedId)) {
+                        history = clearWorkHistoryState(history, trackedId);
+                      }
+                    }
+                  }
                   pageCursor = entry.nextCursor ?? pageCursor;
                 }
                 return [

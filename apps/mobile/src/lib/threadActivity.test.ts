@@ -3830,4 +3830,38 @@ it("keeps active deferredWork.group live tail visible without an Earlier work fo
     hiddenCount: 25,
     deferredWorkItemIds: ["mobile-stopped-anchor"],
   });
+
+  // Multi-page deferredTurn anchor after Page 1 (`remainingCount !== undefined`) stays reachable
+  // as a standalone activity-group row under hideAll and hideSuccessful.
+  const multiPageAnchor: OrchestrationV2TurnItem = {
+    ...activeAnchor,
+    id: TurnItemId.make("mobile-multipage-anchor"),
+    runId: stoppedRunId,
+    deferredWork: {
+      cursor: "cursor-page-2",
+      itemCount: 120,
+      remainingCount: 60,
+      lastOrdinal: 120,
+      deferredTurn: true,
+    },
+  };
+  for (const toolCallVisibility of ["showAll", "hideSuccessful", "hideAll"] as const) {
+    const rows = deriveThreadFeedPresentation(
+      buildThreadFeed([projected(multiPageAnchor, 0)]),
+      { runId: stoppedRunId, status: "completed", startedAt: t0, completedAt: t60 },
+      new Set([stoppedRunId]),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    expect(
+      rows.some(
+        (row) =>
+          row.type === "activity-group" &&
+          row.activities.some((a) => a.projectedItem.sourceItemId === multiPageAnchor.id),
+      ),
+    ).toBe(true);
+  }
 });

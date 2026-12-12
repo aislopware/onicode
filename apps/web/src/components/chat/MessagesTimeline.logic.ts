@@ -933,11 +933,13 @@ function deriveSupersededAttemptFolds(
     const attempt = firstEntry?.attempt;
     if (firstEntry === undefined || attempt === undefined) continue;
     foldsByAnchorEntryId.set(firstEntry.id, {
-      deferredWorkItemIds: entries.flatMap((entry) =>
-        entry.kind === "work" && entry.entry.projectedItem?.item.deferredWork
-          ? [String(entry.entry.projectedItem.sourceItemId)]
-          : [],
-      ),
+      deferredWorkItemIds: entries.flatMap((entry) => {
+        if (entry.kind !== "work") return [];
+        const deferred = entry.entry.projectedItem?.item.deferredWork;
+        return deferred !== undefined && deferred.group === undefined
+          ? [String(entry.entry.projectedItem!.sourceItemId)]
+          : [];
+      }),
       runId: attempt.runId,
       attemptId: attempt.id,
       anchorEntryId: firstEntry.id,
@@ -1758,13 +1760,14 @@ function timelineRowEntries(
       );
     });
   } else if (visibility !== "showAll") {
-    shown = entries.filter(
-      (entry) =>
-        entry.kind !== "work" ||
-        !workEntryHiddenByToolCallVisibility(entry.entry, visibility) ||
-        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
-        entry.entry.projectedItem?.item.deferredWork?.deferredTurn === true,
-    );
+    shown = entries.filter((entry) => {
+      if (entry.kind !== "work") return true;
+      if (!workEntryHiddenByToolCallVisibility(entry.entry, visibility)) return true;
+      const deferred = entry.entry.projectedItem?.item.deferredWork;
+      // Keep deferred-turn anchors so their fold stays reachable, and keep tool-anchored
+      // groups that hide reasoning steps when tool calls are filtered out.
+      return deferred?.deferredTurn === true || (deferred?.group?.counts.reasoning ?? 0) > 0;
+    });
   }
   return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
 }
@@ -1942,11 +1945,23 @@ export function deriveMessagesTimelineRows(
     ? lastResponseBoundaryIndex(timelineEntries) + 1
     : timelineEntries.length;
 
-  const isHiddenDeferredTurnAnchor = (entry: WorkLogEntry) =>
-    input.toolCallVisibility !== undefined &&
-    input.toolCallVisibility !== "showAll" &&
-    input.toolCallVisibility !== "zen" &&
-    workEntryHiddenByToolCallVisibility(entry, input.toolCallVisibility);
+  const isHiddenDeferredTurnAnchor = (entry: WorkLogEntry) => {
+    if (
+      input.toolCallVisibility === undefined ||
+      input.toolCallVisibility === "showAll" ||
+      input.toolCallVisibility === "zen"
+    ) {
+      return false;
+    }
+    if (!workEntryHiddenByToolCallVisibility(entry, input.toolCallVisibility)) return false;
+    const deferred = entry.projectedItem?.item.deferredWork;
+    // Once page 1 of a multi-page deferredTurn fold loads (`remainingCount !== undefined`),
+    // or when a tool-anchored group holds deferred reasoning, keep the anchor visible so
+    // `<DeferredWorkLoadMoreRow>` can load remaining pages without leaking the hidden tool label.
+    if (deferred?.deferredTurn === true && deferred.remainingCount !== undefined) return false;
+    if ((deferred?.group?.counts.reasoning ?? 0) > 0) return false;
+    return true;
+  };
 
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
   if (input.isWorking && (unsettledRunId !== null || runlessWorkActive)) {
@@ -2320,6 +2335,19 @@ export function deriveMessagesTimelineRows(
         });
         continue;
       }
+      const isStandaloneDeferredTurnControl = (entry: WorkLogEntry) =>
+        entry.projectedItem?.item.deferredWork?.deferredTurn === true &&
+        entry.projectedItem.item.deferredWork.remainingCount !== undefined;
+      if (isStandaloneDeferredTurnControl(timelineEntry.entry)) {
+        nextRows.push({
+          kind: "work",
+          id: timelineEntry.id,
+          createdAt: timelineEntry.createdAt,
+          groupedEntries: [timelineEntry.entry],
+          isExpandedToolGroup: false,
+        });
+        continue;
+      }
       const groupedEntries = [timelineEntry.entry];
       let cursor = index + 1;
       if (!standaloneTrailingWorkEntryIds.has(timelineEntry.id)) {
@@ -2330,6 +2358,7 @@ export function deriveMessagesTimelineRows(
             nextEntry.kind !== "work" ||
             standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
             isHiddenDeferredTurnAnchor(nextEntry.entry) ||
+            isStandaloneDeferredTurnControl(nextEntry.entry) ||
             nextEntry.entry.sourceActivityKind === "context-compaction" ||
             (nextEntry.entry.itemType === "error" &&
               nextEntry.entry.toolLifecycleStatus === "failed") ||

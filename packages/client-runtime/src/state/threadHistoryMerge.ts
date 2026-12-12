@@ -226,6 +226,7 @@ export function mergeOlderHistoryIntoProjection(
   const pageKeys = new Set<string>();
   const page: OrchestrationV2ProjectedTurnItem[] = [];
   let newlyAdded = 0;
+  const newlyAddedByType: Partial<Record<OrchestrationV2TurnItem["type"], number>> = {};
   for (const pageRow of olderItems) {
     if (
       work &&
@@ -267,7 +268,10 @@ export function mergeOlderHistoryIntoProjection(
     }
     pageKeys.add(key);
     page.push(row);
-    if (!alreadyHeld) newlyAdded += 1;
+    if (!alreadyHeld) {
+      newlyAdded += 1;
+      newlyAddedByType[row.item.type] = (newlyAddedByType[row.item.type] ?? 0) + 1;
+    }
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
       !turnItemById.has(String(row.sourceItemId))
@@ -294,10 +298,26 @@ export function mergeOlderHistoryIntoProjection(
     } else {
       const previousRemaining = deferred.remainingCount ?? deferred.itemCount;
       const remainingCount = Math.max(1, previousRemaining - newlyAdded);
+      const nextGroup =
+        deferred.group === undefined
+          ? undefined
+          : {
+              counts: Object.fromEntries(
+                Object.entries(deferred.group.counts).flatMap(([type, count]) => {
+                  if (count === undefined) return [];
+                  const decremented = Math.max(
+                    0,
+                    count - (newlyAddedByType[type as OrchestrationV2TurnItem["type"]] ?? 0),
+                  );
+                  return decremented > 0 ? [[type, decremented] as const] : [];
+                }),
+              ),
+            };
       item.deferredWork = {
         ...deferred,
         cursor: work.nextCursor,
         remainingCount,
+        ...(nextGroup === undefined ? {} : { group: nextGroup }),
       };
     }
     const updated = { ...anchor, item };

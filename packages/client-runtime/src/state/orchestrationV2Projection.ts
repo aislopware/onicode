@@ -17,6 +17,8 @@ import type {
   TurnItemId,
 } from "@onicode/contracts";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
+import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
+import { commandIndicatesFailure } from "@onicode/shared/toolOutput";
 import type * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
@@ -173,6 +175,27 @@ const DEFERRABLE_WORK_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "dynamic_tool",
 ]);
 
+const INLINE_DYNAMIC_TOOL_NAMES = new Set(["delegate_task", "send_to_user"]);
+
+function isPersistentDynamicToolOutput(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+): boolean {
+  const toolId = resolveOniMcpToolId(item.toolName);
+  if (toolId !== null && INLINE_DYNAMIC_TOOL_NAMES.has(toolId)) return true;
+  if (item.output !== null && typeof item.output === "object") {
+    const out = item.output as Record<string, unknown>;
+    if (
+      "htmlRender" in out ||
+      MCP_APP_OUTPUT_KEY in out ||
+      "viewedImagePath" in out ||
+      "sentMessage" in out
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Drops late updates for already-completed deferrable work items that belong inside an
  * unloaded `deferredWork` range so they cannot leak as orphan rows into the gap.
@@ -184,10 +207,10 @@ function isInsideDeferredWorkGap(
   if (item.status !== "completed" || !DEFERRABLE_WORK_ITEM_TYPES.has(item.type)) {
     return false;
   }
-  if (
-    item.type === "command_execution" &&
-    (item.outputIndicatesFailure === true || (item.exitCode !== undefined && item.exitCode !== 0))
-  ) {
+  if (item.type === "command_execution" && commandIndicatesFailure(item)) {
+    return false;
+  }
+  if (item.type === "dynamic_tool" && isPersistentDynamicToolOutput(item)) {
     return false;
   }
   for (const row of projection.visibleTurnItems) {

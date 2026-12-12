@@ -1782,5 +1782,35 @@ describe("deferred work gap live-event guard", () => {
       payload: newTail,
     } as OrchestrationV2DomainEvent);
     expect(afterNew?.visibleTurnItems.map((entry) => entry.item.ordinal)).toEqual([10, 50, 51]);
+
+    // Persistent UI dynamic_tool output (e.g. htmlRender) inside the gap must NOT be dropped.
+    const persistentToolInsideGap: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-persistent-html"),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 26,
+      status: "completed",
+      title: "Render chart",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "dynamic_tool",
+      toolName: "mcp__onicode__run_code",
+      input: {},
+      output: { htmlRender: { attachmentId: "att-1", title: "Chart", height: 240 } },
+    };
+    const afterPersistent = applyOrchestrationV2ProjectionEvent(afterNew, {
+      id: "event-persistent-html",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: persistentToolInsideGap,
+    } as OrchestrationV2DomainEvent);
+    expect(afterPersistent?.visibleTurnItems.some((entry) => entry.item.ordinal === 26)).toBe(true);
   });
 });

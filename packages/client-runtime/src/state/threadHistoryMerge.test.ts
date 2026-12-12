@@ -2228,7 +2228,7 @@ describe("threadHistoryAutoLoad", () => {
       itemCount: 100,
       remainingCount: 97,
       lastOrdinal: 100,
-      group: { counts: { command_execution: 100 } },
+      group: { counts: { command_execution: 97 } },
     });
 
     // Final page clears deferredWork completely.

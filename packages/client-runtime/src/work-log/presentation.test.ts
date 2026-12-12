@@ -14,6 +14,7 @@ import {
   liveThoughtSteps,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
+  toolGroupSummaryKind,
   threadReadSentence,
   threadReadStatus,
   toolItemForDisplay,
@@ -722,9 +723,9 @@ describe("deferredWork group summaries and counts", () => {
     expect(deferredWorkHiddenCount(anchorItem.deferredWork!)).toBe(25);
     expect(workGroupTotalItemCount(entries)).toBe(26);
 
-    // Partially loaded (remainingCount=25 of 45): scales hidden counts so already-loaded entries aren't double-counted.
+    // Partially loaded (remaining counts decremented on merge): exact counts + inline tail (40+1 commands, 3 files).
     const partialSummary = summarizeToolGroup(entries, mFallback);
-    expect(partialSummary.summary).toBe("Ran 23 commands and changed 2 files");
+    expect(partialSummary.summary).toBe("Ran 41 commands and changed 3 files");
 
     // Unloaded (no remainingCount): uses full group.counts + inline tail (40+1 commands, 3 files).
     const unloadedAnchor: OrchestrationV2TurnItem = {
@@ -741,5 +742,19 @@ describe("deferredWork group summaries and counts", () => {
       mFallback,
     );
     expect(unloadedSummary.summary).toBe("Ran 41 commands and changed 3 files");
+    expect(
+      toolGroupSummaryKind([
+        {
+          ...entries[0]!,
+          itemType: "reasoning",
+          structuredPayload: {
+            ...unloadedAnchor,
+            type: "reasoning",
+            text: "thinking",
+            streaming: false,
+          } as OrchestrationV2TurnItem,
+        },
+      ]),
+    ).toBe("mixed");
   });
 });

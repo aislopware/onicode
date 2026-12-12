@@ -208,6 +208,7 @@ type HistoryRow = Pick<
     readonly input?: unknown;
     readonly isWorkspacePreparation?: boolean | undefined;
     readonly isWorkflowSubagent?: boolean | undefined;
+    readonly startedAt?: DateTime.Utc | null | undefined;
     readonly completedAt?: DateTime.Utc | null | undefined;
     readonly updatedAt?: DateTime.Utc | undefined;
   };
@@ -219,6 +220,8 @@ export type ThreadHistoryPrefix = {
   readonly hasHumanUserMessage?: boolean | undefined;
   /** Runs that have a user message or notification among the rows left out. */
   readonly startedRuns: ReadonlySet<string>;
+  /** Active runs (`${sourceThreadId}:${runId}`) with a visible non-work boundary above the window. */
+  readonly activeRunsWithLaterBoundary?: ReadonlySet<string> | undefined;
 };
 
 export type SelectTimelinePageResult<Row extends HistoryRow = OrchestrationV2ProjectedTurnItem> = {
@@ -589,13 +592,15 @@ export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
   readonly cursor: string;
   readonly policy: ThreadHistoryPagePolicy;
+  readonly mode?: DeferredWorkMode | undefined;
   readonly inlineLimit?: number | undefined;
   readonly retainEntryId?: string | undefined;
   readonly prefix?: ThreadHistoryPrefix | undefined;
 }): ReadonlyArray<TurnFoldCandidateRun> {
   const cursorEnd = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
   if (cursorEnd <= 0) return [];
-  const inlineLimit = input.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
+  const mode = input.mode ?? "turn";
+  const inlineLimit = input.inlineLimit ?? defaultInlineWorkItemLimit(mode);
   const blocked = blockedTurnFoldRunIds(input.items);
   const segments = new Map<string, number>();
   const groups = new Map<
@@ -653,6 +658,53 @@ export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
     }
   }
   if (foldableTurnRuns.size === 0) return [];
+
+  if (mode === "groups") {
+    // In `groups` mode, large non-completed work stretches also collapse before page selection;
+    // exclude their deferred rows from `definitelyKept` so older completed runs stay reachable.
+    const isRunFoldEligible = (item: HistoryRow["item"]) =>
+      item.runId != null &&
+      !blocked.has(item.runId) &&
+      (item.runStatus === "completed" || item.attemptStatus === "superseded");
+    let stretch: Row[] = [];
+    let stretchKey: string | null = null;
+    const flushStretch = () => {
+      const first = stretch[0];
+      if (first !== undefined) {
+        const tailKeep =
+          first.item.runId != null && isActiveRunStatus(first.item.runStatus)
+            ? THREAD_HISTORY_ACTIVE_TAIL_WORK_ITEMS
+            : 1;
+        const prefixEnd = stretch.length - tailKeep;
+        if (prefixEnd > inlineLimit) {
+          for (let i = 1; i < prefixEnd; i += 1) {
+            const row = stretch[i]!;
+            if (
+              input.retainEntryId === undefined ||
+              (row.sourceItemId !== input.retainEntryId &&
+                row.item.messageId !== input.retainEntryId)
+            ) {
+              potentiallyOmitted.add(row);
+            }
+          }
+        }
+      }
+      stretch = [];
+      stretchKey = null;
+    };
+    for (const row of input.items) {
+      const { item } = row;
+      if (!isDeferrableWorkItem(item) || isRunFoldEligible(item)) {
+        flushStretch();
+        continue;
+      }
+      const key = `${row.sourceThreadId}:${item.runId ?? ""}:${item.attemptId ?? ""}`;
+      if (stretchKey !== null && stretchKey !== key) flushStretch();
+      stretchKey = key;
+      stretch.push(row);
+    }
+    flushStretch();
+  }
 
   const candidates = input.items.slice(0, cursorEnd);
   const turnStarts = threadHistoryTurnStarts(
@@ -712,6 +764,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     readonly subagentMode?: "normal" | "include" | "exclude" | undefined;
     readonly turnFoldRunKeys?: ReadonlySet<string> | undefined;
     readonly activeTailItems?: number | undefined;
+    readonly activeRunsWithLaterBoundary?: ReadonlySet<string> | undefined;
   },
 ): ReadonlyArray<DeferredWorkGroup<Row>> {
   const mode = options?.mode ?? "work";
@@ -819,6 +872,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
           : null;
       const isLiveTail =
         activeRunKey !== null &&
+        !(options?.activeRunsWithLaterBoundary?.has(activeRunKey) ?? false) &&
         stretchEndIndex > (lastNonWorkBoundaryIndexByRunKey.get(activeRunKey) ?? -1);
       const tailKeep = isLiveTail ? activeTailItems : 1;
       const prefixEnd = stretch.length - tailKeep;
@@ -866,24 +920,42 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
   mode: DeferredWorkMode = "work",
   latestStartedRunId?: string | null,
   turnFoldRunKeys?: ReadonlySet<string>,
+  activeRunsWithLaterBoundary?: ReadonlySet<string>,
 ): Row[] {
+  const effectiveInlineLimit = inlineLimit ?? defaultInlineWorkItemLimit(mode);
   const groups = planDeferredWorkGroups(items, {
-    inlineLimit: inlineLimit ?? defaultInlineWorkItemLimit(mode),
+    inlineLimit: effectiveInlineLimit,
     mode,
     latestStartedRunId,
     turnFoldRunKeys,
+    activeRunsWithLaterBoundary,
   });
   if (groups.length === 0) return [...items];
   const omitted = new Set<Row>();
   const anchors = new Map<Row, Row>();
   for (const {
-    anchor: first,
-    rows,
+    anchor: plannedAnchor,
+    rows: plannedRows,
     deferredTurn,
     deferredSubagents,
     hasDeferredTurnContent,
-    groupCounts,
+    groupCounts: plannedGroupCounts,
   } of groups) {
+    // When a detached jump targets a per-group stretch's first row, keep that target as a real
+    // row and defer the remaining rows under a separate anchor.
+    let first = plannedAnchor;
+    let rows = plannedRows;
+    let groupCounts = plannedGroupCounts;
+    if (
+      retainEntryId !== undefined &&
+      groupCounts !== undefined &&
+      (first.sourceItemId === retainEntryId || first.item.messageId === retainEntryId)
+    ) {
+      if (rows.length - 1 <= effectiveInlineLimit) continue;
+      rows = rows.slice(1);
+      first = rows[0]!;
+      groupCounts = countDeferredWorkTypes(rows);
+    }
     const last = rows.at(-1)!;
     for (const row of rows.slice(1)) {
       if (
@@ -902,7 +974,7 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
             omitted.has(row) &&
             (row.item.type === "assistant_message" || row.item.type === "subagent"),
         );
-    const endedAt = mode === "groups" ? (last.item.completedAt ?? last.item.updatedAt) : undefined;
+    const endedAt = mode === "groups" ? (last.item.startedAt ?? last.item.updatedAt) : undefined;
     anchors.set(first, {
       ...first,
       item: {
@@ -1057,9 +1129,9 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
       (selected.length >= maxItems ||
         (policy.maxConversationItems !== undefined &&
           conversationItems >= policy.maxConversationItems) ||
-        (turnLimit !== undefined &&
-          (userTurns >= turnLimit ||
-            rawTurns >= (policy.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS))))
+        (turnLimit !== undefined && userTurns >= turnLimit) ||
+        ((turnLimit !== undefined || policy.maxConversationItems !== undefined) &&
+          rawTurns >= (policy.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS)))
     ) {
       break;
     }

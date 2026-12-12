@@ -14,6 +14,7 @@ import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "@onicode/shared/orchestrationV2ManualContinuation";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { truncatedCommandNotificationPrefix } from "@onicode/shared/toolActivity";
+import { commandIndicatesFailure } from "@onicode/shared/toolOutput";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   ThreadPullRequestLink,
@@ -2766,8 +2767,7 @@ const inlineWorkOutputFlag = (payload: OrchestrationV2TurnItem, payloadJson: str
   if (
     payload.type === "command_execution" &&
     payload.status === "completed" &&
-    (payload.outputIndicatesFailure === true ||
-      (payload.exitCode !== undefined && payload.exitCode !== 0))
+    commandIndicatesFailure(payload)
   ) {
     return 2;
   }
@@ -4573,7 +4573,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 base.updated_at
               FROM (
                 SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
-                  item.ordinal, item.inline_work_output AS persistent_output, item.updated_at,
+                  item.ordinal, item.inline_work_output AS persistent_output,
+                  COALESCE(json_extract(item.payload_json, '$.startedAt'), item.updated_at) AS updated_at,
                   attempt.attempt_id, attempt.status AS attempt_status,
                   CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
                   CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
@@ -4809,6 +4810,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ), deferred_groups AS (
                   SELECT stretch_id, run_id, attempt_id,
                     MIN(CASE WHEN pos_in_stretch = 1 THEN turn_item_id END) AS first_item_id,
+                    MAX(CASE WHEN pos_in_stretch = prefix_len THEN turn_item_id END) AS last_item_id,
                     MIN(ordinal) AS first_ordinal,
                     MAX(ordinal) AS last_ordinal,
                     COUNT(*) AS item_count,
@@ -4872,7 +4874,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   -- Every LIMIT here and in latest_user_turn must stay <= tailRows, or rows below workStart go missing.
                   LIMIT CASE
                     WHEN ${window.rowLimit} = 0 THEN 0
-                    WHEN ${deferGroupsEnabled ? 1 : 0} = 1 THEN ${THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT}
+                    WHEN ${deferGroupsEnabled ? 1 : 0} = 1 THEN ${
+                      window.rowLimit > 0
+                        ? Math.min(window.rowLimit, THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT)
+                        : THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT
+                    }
                     WHEN ${longTurn ? 1 : 0} = 1 THEN ${window.rowLimit}
                     WHEN (SELECT row_count FROM latest_user_turn)
                       BETWEEN 1 AND ${THREAD_HISTORY_PAGE_POLICY.maxTurnItems}
@@ -5313,7 +5319,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   COALESCE(deferred.last_ordinal, dgroup.last_ordinal) AS work_last_ordinal,
                   COALESCE(deferred.item_count, dgroup.item_count) AS work_item_count,
                   CASE WHEN ${normalizeDeferredWorkMode(window.deferWork) === "groups" ? 1 : 0} = 1
-                    THEN tail.updated_at ELSE NULL END AS work_ended_at,
+                    THEN COALESCE(json_extract(tail.payload_json, '$.startedAt'), tail.updated_at)
+                    ELSE NULL END AS work_ended_at,
                   dgroup.group_counts_json AS work_group_counts_json
                 FROM retained
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
@@ -5322,11 +5329,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND deferred.first_ordinal = item.ordinal
                 LEFT JOIN deferred_groups dgroup ON dgroup.first_item_id = item.turn_item_id
                 LEFT JOIN orchestration_v2_projection_turn_items tail
-                  ON tail.turn_item_id = (
-                    SELECT turn_item_id FROM orchestration_v2_projection_turn_items
-                    WHERE thread_id = item.thread_id
-                      AND ordinal = COALESCE(deferred.last_ordinal, dgroup.last_ordinal)
-                    ORDER BY turn_item_id DESC LIMIT 1
+                  ON tail.turn_item_id = COALESCE(
+                    dgroup.last_item_id,
+                    (
+                      SELECT turn_item_id FROM orchestration_v2_projection_turn_items
+                      WHERE thread_id = item.thread_id
+                        AND ordinal = deferred.last_ordinal
+                      ORDER BY turn_item_id DESC LIMIT 1
+                    )
                   )
                 ORDER BY retained.ordinal ASC, retained.turn_item_id ASC
               `;
@@ -10366,6 +10376,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : sql`AND item.ordinal >= ${lower} AND item.ordinal <= ${upper}`,
         );
         const wholeRuns = new Set<string>();
+        let checkedUpper = false;
         while (true) {
           if (input.workMode === "deferred") {
             // Folding needs every row of a run: its stop and error rows, and its group sizes.
@@ -10437,22 +10448,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             if (input.deferWorkMode === "groups") {
               // If the lower or upper window edge lands inside an unfolded deferrable stretch,
-              // widen to the enclosing non-deferrable boundary so group anchors & counts agree
-              // with the full-index result.
-              if (lower !== null) {
-                const firstItem = items[0];
-                if (firstItem !== undefined && isDeferrableWorkItem(firstItem)) {
-                  const [prevBoundary] = yield* sql<{ ordinal: number }>`
-                    SELECT ordinal FROM orchestration_v2_projection_turn_items
-                    WHERE thread_id = ${threadId}
-                      AND ordinal < ${lower}
+              // widen to the enclosing visible non-deferrable boundary so group anchors & counts
+              // agree with the full-index result (skipping hidden rolled-back/cancelled rows).
+              const findVisibleBoundary = Effect.fnUntraced(function* (
+                direction: "below" | "above",
+                fromOrdinal: number,
+              ) {
+                let probe = fromOrdinal;
+                while (true) {
+                  const [candidate] = yield* local.read(
+                    sql`AND item.ordinal ${direction === "below" ? sql`<` : sql`>`} ${probe}
                       AND (
-                        status <> 'completed'
-                        OR inline_work_output <> 0
-                        OR type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
-                      )
-                    ORDER BY ordinal DESC LIMIT 1`;
-                  const nextLower = prevBoundary?.ordinal ?? null;
+                        item.status <> 'completed'
+                        OR item.inline_work_output <> 0
+                        OR item.type NOT IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
+                      )`,
+                    sql`LIMIT 1`,
+                    direction === "below" ? "DESC" : "ASC",
+                  );
+                  if (candidate === undefined) return null;
+                  if (local.isVisible(candidate)) return candidate.ordinal;
+                  probe = candidate.ordinal;
+                }
+              });
+              if (lower !== null) {
+                const firstVisible = items.find(local.isVisible);
+                if (firstVisible !== undefined && isDeferrableWorkItem(firstVisible)) {
+                  const nextLower = yield* findVisibleBoundary("below", lower);
                   if (nextLower === null || nextLower < lower) {
                     const below = yield* local.read(
                       nextLower === null
@@ -10464,28 +10486,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   }
                 }
               }
-              const lastItem = items.at(-1);
-              if (lastItem !== undefined && isDeferrableWorkItem(lastItem)) {
-                const [nextBoundary] = yield* sql<{ ordinal: number }>`
-                  SELECT ordinal FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${threadId}
-                    AND ordinal > ${higher}
-                    AND (
-                      status <> 'completed'
-                      OR inline_work_output <> 0
-                      OR type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
-                    )
-                  ORDER BY ordinal ASC LIMIT 1`;
-                const nextHigher = nextBoundary?.ordinal ?? null;
-                if (nextHigher === null || nextHigher > higher) {
-                  const above = yield* local.read(
-                    nextHigher === null
-                      ? sql`AND item.ordinal > ${higher}`
-                      : sql`AND item.ordinal > ${higher} AND item.ordinal <= ${nextHigher}`,
-                  );
-                  items = items.concat(above);
-                  if (above.length > 0) {
-                    higher = above.at(-1)!.ordinal;
+              if (!checkedUpper) {
+                checkedUpper = true;
+                const lastVisible = items.findLast(local.isVisible);
+                if (lastVisible !== undefined && isDeferrableWorkItem(lastVisible)) {
+                  const nextHigher = yield* findVisibleBoundary("above", higher);
+                  if (nextHigher === null || nextHigher > higher) {
+                    const above = yield* local.read(
+                      nextHigher === null
+                        ? sql`AND item.ordinal > ${higher}`
+                        : sql`AND item.ordinal > ${higher} AND item.ordinal <= ${nextHigher}`,
+                    );
+                    items = items.concat(above);
+                    if (above.length > 0) {
+                      higher = above.at(-1)!.ordinal;
+                    }
                   }
                 }
               }
@@ -10494,6 +10509,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const indexed = yield* indexFrom(items, lower);
           const end = indexed.findIndex(isCursorRow);
           if (end < 0) return null;
+          let activeRunsWithLaterBoundary: ReadonlySet<string> | undefined;
+          if (input.deferWorkMode === "groups") {
+            const activeRunIds = new Set<string>();
+            for (const row of indexed) {
+              if (
+                row.item.runId != null &&
+                (row.item.runStatus === "queued" ||
+                  row.item.runStatus === "preparing" ||
+                  row.item.runStatus === "starting" ||
+                  row.item.runStatus === "running" ||
+                  row.item.runStatus === "waiting")
+              ) {
+                activeRunIds.add(row.item.runId);
+              }
+            }
+            if (activeRunIds.size > 0) {
+              const result = new Set<string>();
+              for (const activeRunId of activeRunIds) {
+                const laterBoundaries = yield* local.read(
+                  sql`AND item.run_id = ${activeRunId}
+                    AND item.ordinal > ${higher}
+                    AND item.type NOT IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}`,
+                );
+                if (laterBoundaries.some(local.isVisible)) {
+                  result.add(`${threadId}:${activeRunId}`);
+                }
+              }
+              if (result.size > 0) activeRunsWithLaterBoundary = result;
+            }
+          }
           const older = lower === null ? Effect.succeed(false) : olderUserTurn(local, lower);
           const beforeEnd = indexed.slice(0, end);
           const hasWindowUserTurn = beforeEnd.some((row) => isThreadHistoryUserTurn(row.item));
@@ -10505,12 +10550,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? false
               : yield* olderUserMessage(local, lower, false);
           const prefix: ThreadHistoryPrefix | undefined =
-            lower === null
+            lower === null && activeRunsWithLaterBoundary === undefined
               ? undefined
               : {
                   hasUserTurn: prefixUserTurn,
                   hasHumanUserMessage: prefixHumanMessage,
-                  startedRuns: yield* runsStartedBefore(local, lower, indexed),
+                  startedRuns:
+                    lower === null
+                      ? new Set<string>()
+                      : yield* runsStartedBefore(local, lower, indexed),
+                  ...(activeRunsWithLaterBoundary === undefined
+                    ? {}
+                    : { activeRunsWithLaterBoundary }),
                 };
           const selection = yield* select(indexed, prefix);
           // Without its row the cursor falls back to a position, which only the full index has.
@@ -10526,7 +10577,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             return { indexed, selection, prefix, olderUserTurn: older, interruptRequests };
           }
           step *= 2;
-          trusted = trusted === null ? null : yield* rowsBelow(trusted, step);
+          const nextAnchor = trusted === null ? null : Math.min(trusted, lower);
+          trusted = nextAnchor === null ? null : yield* rowsBelow(nextAnchor, step);
           if (trusted === null || trusted < lower) {
             const below = yield* local.read(
               trusted === null
@@ -10708,6 +10760,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           items: indexed,
                           cursor,
                           policy,
+                          mode: deferWorkMode,
                           inlineLimit,
                           retainEntryId,
                           prefix,
@@ -10733,6 +10786,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           deferWorkMode,
                           latestStartedRunId,
                           turnFoldRunKeys,
+                          prefix?.activeRunsWithLaterBoundary,
                         )
                       : planningRows;
                   // Folding can hide the cursor's row: a snapshot folds no work in a thread with no

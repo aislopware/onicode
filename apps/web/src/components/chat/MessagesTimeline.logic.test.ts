@@ -4207,5 +4207,63 @@ describe("deferredWork per-group anchors on active and stopped turns", () => {
       expect(liveRow.entry.id).toBe("active-live");
       expect(liveRow.groupedEntries).toHaveLength(2);
     }
+
+    // Multi-page deferredTurn anchor after Page 1 (`remainingCount !== undefined`) stays reachable
+    // as a standalone work row under hideAll and hideSuccessful so Pages 2+ are never stranded.
+    const multiPageAnchorItem: OrchestrationV2TurnItem = {
+      ...stoppedAnchorItem,
+      id: TurnItemId.make("item-multipage-anchor"),
+      runId: runStopped,
+      deferredWork: {
+        cursor: "cursor-page-2",
+        itemCount: 120,
+        remainingCount: 60,
+        lastOrdinal: 120,
+        deferredTurn: true,
+      },
+    };
+    const multiPageEntries: TimelineEntry[] = [
+      {
+        id: "multipage-anchor",
+        kind: "work",
+        createdAt: DateTime.formatIso(startedAt),
+        entry: {
+          id: "multipage-anchor",
+          createdAt: DateTime.formatIso(startedAt),
+          runId: runStopped,
+          label: "Ran vp test",
+          itemType: "command_execution",
+          tone: "tool",
+          structuredPayload: multiPageAnchorItem,
+          projectedItem: {
+            position: 0,
+            visibility: "local",
+            sourceThreadId: ThreadId.make("thread-1"),
+            sourceItemId: multiPageAnchorItem.id,
+            item: multiPageAnchorItem,
+          },
+        },
+      },
+    ];
+    for (const toolCallVisibility of ["showAll", "hideSuccessful", "hideAll"] as const) {
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: multiPageEntries,
+        latestRun: {
+          runId: runStopped,
+          status: "completed",
+          startedAt: DateTime.formatIso(startedAt),
+          completedAt: DateTime.formatIso(anchorEndedAt),
+        },
+        expandedRunIds: new Set([runStopped]),
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      const standalone = rows.find(
+        (row) => row.kind === "work" && row.groupedEntries[0]?.id === "multipage-anchor",
+      );
+      expect(standalone).toBeDefined();
+    }
   });
 });

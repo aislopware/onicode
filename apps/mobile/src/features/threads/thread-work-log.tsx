@@ -704,7 +704,11 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     return <ThreadSubagentGroup {...props} />;
   }
 
+  const hasDeferredWork = props.activities.some(
+    (row) => row.projectedItem.item.deferredWork !== undefined,
+  );
   if (
+    !hasDeferredWork &&
     props.activities[0]?.groupedToolDetail &&
     props.activities.every((row) => row.projectedItem.item.type === "reasoning")
   ) {

@@ -1074,21 +1074,18 @@ function LiveRecentStepsRail({
   );
 }
 
-export function WorkGroupToggleTimelineRow({
-  row,
+function DeferredWorkGroupAutoLoader({
+  environmentId,
+  threadId,
+  anchorsKey,
 }: {
-  row: Extract<TimelineRow, { kind: "work-toggle" }>;
+  environmentId: NonNullable<ReturnType<typeof parseScopedThreadKey>>["environmentId"];
+  threadId: NonNullable<ReturnType<typeof parseScopedThreadKey>>["threadId"];
+  anchorsKey: string;
 }) {
-  const ctx = use(TimelineRowCtx);
-  const serverIcon = useMcpServerIcon(row.toolSourceKey);
-  const ref = parseScopedThreadKey(ctx.routeThreadKey);
-  const history = useThreadHistory(ref);
+  const history = useThreadHistory({ environmentId, threadId });
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
-  const anchorsKey = row.deferredWorkItemIds?.join("\n") ?? "";
-  const environmentId = ref?.environmentId;
-  const threadId = ref?.threadId;
   const loadFirstPage = useEffectEvent(() => {
-    if (!anchorsKey || environmentId === undefined || threadId === undefined) return;
     const toLoad = anchorsKey.split("\n").filter((anchorId) => {
       const workState = history.work?.[anchorId];
       return (
@@ -1104,19 +1101,40 @@ export function WorkGroupToggleTimelineRow({
   });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Expanding a settled deferred work group loads its first page on demand.
   useEffect(() => {
-    if (row.expanded && anchorsKey && environmentId && threadId) loadFirstPage();
-  }, [row.expanded, anchorsKey, environmentId, threadId]);
+    if (anchorsKey) loadFirstPage();
+  }, [anchorsKey]);
+  return null;
+}
+
+export function WorkGroupToggleTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "work-toggle" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.toolSourceKey);
+  const ref = parseScopedThreadKey(ctx.routeThreadKey);
+  const anchorsKey = row.deferredWorkItemIds?.join("\n") ?? "";
   return (
-    <WorkGroupHeader
-      label={row.summary}
-      iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
-      toolIcon={row.toolIcon ?? serverIcon}
-      failed={row.hasFailure}
-      expanded={row.expanded}
-      createdAt={row.createdAt}
-      timestampFormat={ctx.timestampFormat}
-      onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
-    />
+    <>
+      {row.expanded && anchorsKey && ref !== null ? (
+        <DeferredWorkGroupAutoLoader
+          environmentId={ref.environmentId}
+          threadId={ref.threadId}
+          anchorsKey={anchorsKey}
+        />
+      ) : null}
+      <WorkGroupHeader
+        label={row.summary}
+        iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
+        toolIcon={row.toolIcon ?? serverIcon}
+        failed={row.hasFailure}
+        expanded={row.expanded}
+        createdAt={row.createdAt}
+        timestampFormat={ctx.timestampFormat}
+        onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+      />
+    </>
   );
 }
 

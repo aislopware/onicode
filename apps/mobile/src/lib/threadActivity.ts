@@ -1974,13 +1974,14 @@ function activityGroupForVisibility(
 ): ThreadFeedActivityGroup | null {
   const cached = visibleActivityGroups.get(entry);
   if (cached?.visibility === visibility) return cached.group;
-  const activities = entry.activities.filter((activity) =>
-    visibility === "zen"
-      ? zenKeepsActivity(activity)
-      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
-        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
-        activity.projectedItem.item.deferredWork?.deferredTurn === true,
-  );
+  const activities = entry.activities.filter((activity) => {
+    if (visibility === "zen") return zenKeepsActivity(activity);
+    if (!workEntryHiddenByToolCallVisibility(activity.workEntry, visibility)) return true;
+    const deferred = activity.projectedItem.item.deferredWork;
+    // Keep deferred-turn anchors so their fold stays reachable, and keep tool-anchored
+    // groups that hide reasoning steps when tool calls are filtered out.
+    return deferred?.deferredTurn === true || (deferred?.group?.counts.reasoning ?? 0) > 0;
+  });
   const group =
     activities.length === 0
       ? null
@@ -2404,10 +2405,16 @@ export function deriveThreadFeedPresentation(
         toolCallVisibility !== "showAll" &&
         toolCallVisibility !== "zen"
       ) {
-        const activities = visibleEntry.activities.filter(
-          (activity) =>
-            !workEntryHiddenByToolCallVisibility(activity.workEntry, toolCallVisibility),
-        );
+        const activities = visibleEntry.activities.filter((activity) => {
+          if (!workEntryHiddenByToolCallVisibility(activity.workEntry, toolCallVisibility)) {
+            return true;
+          }
+          const deferred = activity.projectedItem.item.deferredWork;
+          return (
+            (deferred?.deferredTurn === true && deferred.remainingCount !== undefined) ||
+            (deferred?.group?.counts.reasoning ?? 0) > 0
+          );
+        });
         visibleEntry =
           activities.length === 0
             ? null
@@ -2776,7 +2783,14 @@ function appendActivityGroupRows(
   for (const activity of activities) {
     const item = activity.projectedItem.item;
     const severeProviderError = item.type === "error" && item.status === "failed";
-    if (!activity.prominent && !severeProviderError && item.type !== "notification") {
+    const standaloneDeferredTurnControl =
+      item.deferredWork?.deferredTurn === true && item.deferredWork.remainingCount !== undefined;
+    if (
+      !activity.prominent &&
+      !severeProviderError &&
+      !standaloneDeferredTurnControl &&
+      item.type !== "notification"
+    ) {
       groupableRun.push(activity);
       continue;
     }

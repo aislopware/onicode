@@ -952,32 +952,17 @@ function summarizeDeferredToolGroup(
       const hidden = deferredWorkHiddenCount(deferred);
       const counts = deferred.group?.counts;
       if (counts !== undefined) {
-        const totalFromCounts =
-          (counts.command_execution ?? 0) +
-          (counts.file_change ?? 0) +
-          (counts.file_search ?? 0) +
-          (counts.web_search ?? 0) +
-          (counts.dynamic_tool ?? 0) +
-          (counts.reasoning ?? 0);
-        const scale =
-          totalFromCounts > 0 && hidden < totalFromCounts ? hidden / totalFromCounts : 1;
-        const scaled = (value: number | undefined) =>
-          value === undefined || value <= 0
-            ? 0
-            : scale === 1
-              ? value
-              : Math.max(0, Math.round(value * scale));
-        addAction("command", scaled(counts.command_execution));
-        addAction("edit", scaled(counts.file_change));
-        addAction("code-search", scaled(counts.file_search));
-        addAction("search", scaled(counts.web_search));
-        addAction("other", scaled(counts.dynamic_tool));
-        reasoningCount += scaled(counts.reasoning);
+        addAction("command", counts.command_execution ?? 0);
+        addAction("edit", counts.file_change ?? 0);
+        addAction("code-search", counts.file_search ?? 0);
+        addAction("search", counts.web_search ?? 0);
+        addAction("other", counts.dynamic_tool ?? 0);
+        reasoningCount += counts.reasoning ?? 0;
         if (actionCounts.size === 0 && reasoningCount === 0 && hidden > 0) {
           if (entry.itemType === "reasoning") reasoningCount += hidden;
           else addAction("other", hidden);
         }
-      } else if (entry.itemType === "reasoning") {
+      } else if (entry.itemType === "reasoning" && deferred.deferredTurn !== true) {
         reasoningCount += hidden;
       } else {
         addAction("other", hidden);
@@ -1163,6 +1148,32 @@ export function summarizeToolGroup(
 export function toolGroupSummaryKind(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ToolGroupSummaryKind {
+  if (entries.some((entry) => entry.structuredPayload?.deferredWork?.group !== undefined)) {
+    const actions = new Set<ToolGroupAction>();
+    let hasReasoning = false;
+    for (const entry of entries) {
+      const counts = entry.structuredPayload?.deferredWork?.group?.counts;
+      if (counts !== undefined) {
+        if ((counts.command_execution ?? 0) > 0) actions.add("command");
+        if ((counts.file_change ?? 0) > 0) actions.add("edit");
+        if ((counts.file_search ?? 0) > 0) actions.add("code-search");
+        if ((counts.web_search ?? 0) > 0) actions.add("search");
+        if ((counts.dynamic_tool ?? 0) > 0) actions.add("other");
+        if ((counts.reasoning ?? 0) > 0) hasReasoning = true;
+        continue;
+      }
+      if (entry.itemType === "approval_request") continue;
+      if (entry.itemType === "reasoning") {
+        hasReasoning = true;
+        continue;
+      }
+      actions.add(toolGroupAction(entry));
+    }
+    if (actions.size === 0 && hasReasoning) return "reasoning";
+    if (actions.size !== 1) return "mixed";
+    const action = actions.values().next().value!;
+    return action === "other" ? "tone-tool" : action;
+  }
   const toolEntries = entries.filter((entry) => entry.itemType !== "reasoning");
   if (entries.length > 0 && toolEntries.length === 0) return "reasoning";
   entries = summarizedSteps(toolEntries);
