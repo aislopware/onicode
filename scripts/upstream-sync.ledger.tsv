@@ -8971,3 +8971,4 @@ c39b396c44	skip	kept Onicode's HostProcess.NetworkInterfaces + isLinkLocalAddres
 38bf07b487	take	Ported leading-space slash command menu support; omitted mobile-nitro, preserved providerSessionViews
 a7d41cbd91	take	fix(web): screen readers name the provider display name field (#54370)
 7f400a70bd	take	Ported managed Codex versionAdvisory & managedUpdate capabilities; preserved HostProcess.Environment
+e9eb84cf3f	take	Ported bounded Scope.close release timeout in ProcessRunner + PortScanner SIGKILL survival test
