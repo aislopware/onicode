@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -31,6 +32,7 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
+  HOMEBREW_UPDATE_LOCK_KEY,
   invalidateLatestProviderVersion,
   makeTargetedProviderUpdateAction,
   resolveLatestProviderUpdateAction,
@@ -110,19 +112,42 @@ const needsOpenCodeServerRestart = (providers: ReadonlyArray<ServerProvider>) =>
 const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceRunner.runCommand")(
   function* (input: {
     readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    readonly fileSystem: FileSystem.FileSystem;
     readonly command: string;
     readonly args: ReadonlyArray<string>;
     readonly env?: NodeJS.ProcessEnv;
+    readonly homebrew: boolean;
     readonly onProgress?: (line: string) => Effect.Effect<void>;
   }) {
     const collectCommandResult = Effect.fn("ProviderMaintenanceRunner.collectCommandResult")(
       function* () {
         // Native updaters pass no env or a single variable, and callers may forward a host PATH,
         // so the server's AppImage runtime is removed from both host and overlay here.
-        const env = {
-          env: mergeAppImageFreeEnv(yield* HostProcess.Environment, input.env),
-          extendEnv: true,
+        const environment: NodeJS.ProcessEnv = {
+          ...mergeAppImageFreeEnv(yield* HostProcess.Environment, input.env),
         };
+        if (input.homebrew && environment.HOMEBREW_CURLRC === undefined) {
+          // Let curl fail a stalled fetch while Homebrew still owns the install and its locks.
+          environment.HOMEBREW_CURLRC = yield* Effect.gen(function* () {
+            const path = yield* input.fileSystem.makeTempFileScoped({
+              prefix: "oni-homebrew-curl-",
+            });
+            yield* input.fileSystem.writeFileString(
+              path,
+              "connect-timeout = 30\nspeed-limit = 1\nspeed-time = 120\n",
+            );
+            return path;
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderMaintenanceCommandError({
+                  message: "Could not configure Homebrew download timeouts.",
+                  cause,
+                }),
+            ),
+          );
+        }
+        const env = { env: environment, extendEnv: true };
         // Windows batch shims require shell dispatch through resolveSpawnCommand.
         const resolved = yield* resolveSpawnCommand(input.command, input.args, env);
         const child = yield* input.spawner
@@ -332,6 +357,7 @@ function makeUpdateState(input: {
 /** @public */
 export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const fileSystem = yield* FileSystem.FileSystem;
   const manifestService = yield* ModelManifest.ModelManifest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
@@ -344,8 +370,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   ) =>
     runProviderMaintenanceCommandWithSpawner({
       spawner,
+      fileSystem,
       command: update.executable,
       args: update.args,
+      homebrew: update.lockKey === HOMEBREW_UPDATE_LOCK_KEY,
       onProgress,
       ...(update.env ? { env: update.env } : {}),
     });
