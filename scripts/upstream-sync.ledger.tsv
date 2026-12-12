@@ -8927,3 +8927,4 @@ c2c097e372	take	clean port
 909192d8be	take	adapted: remapped cloud/serviceLauncherClient.{ts,test.ts} to service/serviceLauncherClient.{ts,test.ts}; used resolveExistingRealPath and onicode.exe/onicode.cmd
 0266920110	take	Ported image attachment resize toggle across web & mobile; omitted mobile-nitro, wired drawing editor & question attachments, updated tests
 b1851fc650	take	Ported composer draft undo history persistence across thread switches; scrubbed onicode/no-unreasoned-state-sync
+440e23b62a	take	Ported terminal IME preedit display at cursor
