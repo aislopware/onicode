@@ -4755,6 +4755,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
 
+            <ComposerDictationStatusRegion state={speechInput.state} />
+
             <div
               ref={(node) => {
                 setComposerMenuAnchor(node);
@@ -4844,7 +4846,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviewFileIdChange={setPreviewFileId}
                   />
                 ) : null}
-                <ComposerDictationStatusRegion state={speechInput.state} />
                 {dictationCoversDraft ? (
                   <div
                     data-chat-composer-dictation-level="true"

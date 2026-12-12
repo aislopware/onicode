@@ -37,7 +37,7 @@ import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import { chooseAudioDestination, useAudioChoice } from "./voiceConsent";
+import { bindAudioGrant, chooseAudioDestination, useAudioChoice } from "./voiceConsent";
 import {
   IDLE_VOICE_STATE,
   presentVoiceOwner,
@@ -60,20 +60,48 @@ const INITIAL_SETUP = {
   inline: false,
   catalogFailed: false,
   error: null as string | null,
+  /** Hook instance currently allowed to render the modal `<VoiceInputSetup>` dialog. */
+  dialogHostId: null as symbol | null,
+  /** Editor `ownerKey` that opened a non-inline setup flow (`null` for destination-wide inline setup). */
+  ownerKey: null as string | null,
 };
 
 type SpeechSetupState = typeof INITIAL_SETUP;
 
+type SpeechSetupHost = {
+  readonly id: symbol;
+  readonly ownerKey: string;
+  readonly inlineSetup: boolean;
+  readonly presented: boolean;
+};
+
+type PublishedStatus = {
+  readonly seq: number;
+  readonly value: EnvironmentSpeechStatus | null;
+};
+
 type SpeechSetupStore = {
   state: SpeechSetupState;
   requestId: number;
-  latestStatus: EnvironmentSpeechStatus | null;
+  latestStatus: PublishedStatus | null;
+  pollTimer: number | null;
+  pollRefreshing: boolean;
+  pollPrepared: PreparedConnection | null;
+  pollGrantActive: (() => boolean) | null;
+  readonly hosts: Map<symbol, SpeechSetupHost>;
   readonly listeners: Set<() => void>;
 };
 
+let statusSequence = 0;
+
+function nextStatusSequence(): number {
+  statusSequence += 1;
+  return statusSequence;
+}
+
 // Model setup downloads belong to the transcription destination, not one mounted composer instance,
 // so switching between drafts and threads (which remounts ChatComposer) preserves progress, toasts,
-// and failure dialogs.
+// and failure dialogs while keeping modal dialog ownership and polling single-instance.
 const setupStores = new WeakMap<PreparedConnection, Map<string, SpeechSetupStore>>();
 
 function getSetupStore(
@@ -88,10 +116,96 @@ function getSetupStore(
   }
   let store = byGrant.get(grantId);
   if (!store) {
-    store = { state: INITIAL_SETUP, requestId: 0, latestStatus: null, listeners: new Set() };
+    store = {
+      state: INITIAL_SETUP,
+      requestId: 0,
+      latestStatus: null,
+      pollTimer: null,
+      pollRefreshing: false,
+      pollPrepared: null,
+      pollGrantActive: null,
+      hosts: new Map(),
+      listeners: new Set(),
+    };
     byGrant.set(grantId, store);
   }
   return store;
+}
+
+function notifySetupStore(store: SpeechSetupStore): void {
+  for (const listener of store.listeners) listener();
+}
+
+function pickDialogHostId(store: SpeechSetupStore, preferredHostId: symbol | null): symbol | null {
+  if (preferredHostId !== null && store.hosts.has(preferredHostId)) return preferredHostId;
+  let presentedFallback: symbol | null = null;
+  let anyFallback: symbol | null = null;
+  for (const host of store.hosts.values()) {
+    if (host.inlineSetup && host.presented) return host.id;
+    if (presentedFallback === null && host.presented) presentedFallback = host.id;
+    if (anyFallback === null) anyFallback = host.id;
+  }
+  return presentedFallback ?? anyFallback;
+}
+
+function stopSetupPolling(store: SpeechSetupStore): void {
+  if (store.pollTimer !== null) {
+    window.clearInterval(store.pollTimer);
+    store.pollTimer = null;
+  }
+}
+
+function syncSetupPolling(store: SpeechSetupStore): void {
+  const shouldPoll =
+    store.listeners.size > 0 &&
+    store.state.downloading &&
+    (store.state.open || store.state.inline) &&
+    store.state.model !== null &&
+    store.pollPrepared !== null &&
+    store.pollGrantActive !== null;
+  if (!shouldPoll) {
+    stopSetupPolling(store);
+    return;
+  }
+  if (store.pollTimer !== null) return;
+  store.pollTimer = window.setInterval(() => {
+    if (store.pollRefreshing) return;
+    const prepared = store.pollPrepared;
+    const grantActive = store.pollGrantActive;
+    const modelId = store.state.model?.id;
+    const request = store.requestId;
+    if (!prepared || !grantActive || !modelId || !store.state.downloading || !grantActive()) {
+      stopSetupPolling(store);
+      return;
+    }
+    store.pollRefreshing = true;
+    void runEnvironmentSpeech(getEnvironmentSpeechModels(prepared))
+      .then((result) => {
+        if (
+          store.requestId !== request ||
+          !grantActive() ||
+          !store.state.downloading ||
+          store.state.model?.id !== modelId
+        ) {
+          return;
+        }
+        const model = result.models.find((candidate) => candidate.id === modelId) ?? null;
+        if (model) {
+          updateSetupStore(store, (current) =>
+            current.downloading && current.model?.id === modelId
+              ? {
+                  ...current,
+                  model: { ...model, recommended: current.model?.recommended ?? false },
+                }
+              : current,
+          );
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        store.pollRefreshing = false;
+      });
+  }, 1_000);
 }
 
 function updateSetupStore(
@@ -101,12 +215,13 @@ function updateSetupStore(
   const next = typeof updater === "function" ? updater(store.state) : updater;
   if (next === store.state) return;
   store.state = next;
-  for (const listener of store.listeners) listener();
+  syncSetupPolling(store);
+  notifySetupStore(store);
 }
 
 function publishSetupStatus(store: SpeechSetupStore, next: EnvironmentSpeechStatus) {
-  store.latestStatus = next;
-  for (const listener of store.listeners) listener();
+  store.latestStatus = { seq: nextStatusSequence(), value: next };
+  notifySetupStore(store);
 }
 
 function nextSetupRequest(store: SpeechSetupStore): number {
@@ -118,17 +233,49 @@ function isCurrentSetupRequest(store: SpeechSetupStore, request: number): boolea
   return store.requestId === request;
 }
 
-function resetIdleSetupStore(store: SpeechSetupStore): void {
+function setSetupPollingTarget(
+  store: SpeechSetupStore,
+  prepared: PreparedConnection | null,
+  grantActive: (() => boolean) | null,
+): void {
+  store.pollPrepared = prepared;
+  store.pollGrantActive = grantActive;
+  syncSetupPolling(store);
+}
+
+function resetIdleSetupStore(store: SpeechSetupStore, ownerKey: string): void {
   if (store.state.downloading || store.state.inline) return;
+  if (store.state.ownerKey !== ownerKey) return;
   store.requestId += 1;
   updateSetupStore(store, INITIAL_SETUP);
+}
+
+function registerSetupHost(store: SpeechSetupStore, host: SpeechSetupHost): () => void {
+  store.hosts.set(host.id, host);
+  // If a destination-wide inline failure arrived while no composer was mounted, hand it to the first mount.
+  if (store.state.open && store.state.dialogHostId === null && store.state.ownerKey === null) {
+    updateSetupStore(store, (current) => ({ ...current, dialogHostId: host.id }));
+  }
+  return () => {
+    store.hosts.delete(host.id);
+    if (store.state.dialogHostId !== host.id) return;
+    if (store.state.open && (store.state.downloading || store.state.ownerKey === null)) {
+      const nextHostId = pickDialogHostId(store, null);
+      updateSetupStore(store, (current) => ({ ...current, dialogHostId: nextHostId }));
+    } else if (!store.state.downloading && !store.state.inline) {
+      store.requestId += 1;
+      updateSetupStore(store, INITIAL_SETUP);
+    }
+  };
 }
 
 function subscribeSetupStore(store: SpeechSetupStore | null, listener: () => void) {
   if (!store) return () => {};
   store.listeners.add(listener);
+  syncSetupPolling(store);
   return () => {
     store.listeners.delete(listener);
+    syncSetupPolling(store);
   };
 }
 
@@ -285,8 +432,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.environmentId,
     (settings) => resolveProjectSettings(settings, projectId).settings.speechProjectCustomWords,
   );
+  const [hostId] = useState(() => Symbol("speech-setup-host"));
   const [status, setStatus] = useState<{
     readonly prepared: PreparedConnection;
+    readonly seq: number;
     readonly value: EnvironmentSpeechStatus | null;
   } | null>(null);
   const setupStore = getSetupStore(prepared, grantId);
@@ -300,6 +449,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     () => setupStore?.latestStatus ?? null,
     () => null,
   );
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers this mounted editor as a candidate host for destination setup dialogs
+  useEffect(() => {
+    if (!setupStore) return;
+    return registerSetupHost(setupStore, {
+      id: hostId,
+      ownerKey: input.ownerKey,
+      inlineSetup: input.inlineSetup === true,
+      presented: input.presented !== false,
+    });
+  }, [setupStore, hostId, input.ownerKey, input.inlineSetup, input.presented]);
 
   const session = useRetainedVoiceInputSession({
     prepared,
@@ -335,13 +495,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     latestRef.current = { input, clientSettings, cleanupPrepared, projectWords, session };
   });
   const mountedRef = useRef(false);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- resolves any pending first-consent press only when the editor unmounts, not when its initial session attaches
+  useEffect(() => () => dropGrantedPress(), []);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- abandons this editor's pending work, and a recording that cannot outlive it, on unmount or a destination change
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       startRequestRef.current += 1;
-      dropGrantedPress();
       session?.ownerChanged(latestRef.current.input.ownerKey);
     };
   }, [session]);
@@ -357,55 +518,23 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     let disposed = false;
     void probeSpeechStatus(prepared)
       .then((value) => {
-        if (!disposed) setStatus({ prepared, value });
+        if (!disposed) setStatus({ prepared, seq: nextStatusSequence(), value });
       })
       .catch(() => {
-        if (!disposed) setStatus({ prepared, value: null });
+        if (!disposed) setStatus({ prepared, seq: nextStatusSequence(), value: null });
       });
     return () => {
       disposed = true;
     };
   }, [prepared, cloudProvider]);
+  const localStatus = status?.prepared === prepared ? status : null;
   const currentStatus = !cloudProvider
-    ? (storeLatestStatus ?? (status?.prepared === prepared ? status.value : null))
+    ? storeLatestStatus !== null &&
+      (localStatus === null || storeLatestStatus.seq > localStatus.seq)
+      ? storeLatestStatus.value
+      : (localStatus?.value ?? null)
     : null;
   const setupModelId = setup.model?.id;
-
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- polls download progress while setup owns an active model download
-  useEffect(() => {
-    if (
-      !(setup.open || setup.inline) ||
-      !setup.downloading ||
-      !prepared ||
-      !setupStore ||
-      !setupModelId
-    )
-      return;
-    let disposed = false;
-    let refreshing = false;
-    const timer = window.setInterval(() => {
-      if (refreshing) return;
-      refreshing = true;
-      void runEnvironmentSpeech(getEnvironmentSpeechModels(prepared))
-        .then((result) => {
-          if (disposed) return;
-          const model = result.models.find((candidate) => candidate.id === setupModelId) ?? null;
-          if (model)
-            updateSetupStore(setupStore, (current) => ({
-              ...current,
-              model: { ...model, recommended: current.model?.recommended ?? false },
-            }));
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          refreshing = false;
-        });
-    }, 1_000);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [prepared, setupStore, setup.downloading, setup.inline, setup.open, setupModelId]);
 
   const previousOwnerRef = useRef(input.ownerKey);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
@@ -414,7 +543,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (previous === input.ownerKey && !input.disabled) return;
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
-    if (setupStore) resetIdleSetupStore(setupStore);
+    if (setupStore) resetIdleSetupStore(setupStore, previous);
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
     else if (session?.ownerKey === input.ownerKey) session.cancel();
   }, [input.ownerKey, input.disabled, session, setupStore]);
@@ -482,86 +611,105 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       session.adopt(createTarget());
   }, [session, input.ownerKey, createTarget]);
   // `modelId` is passed when setup has only just chosen the model and state has not caught up.
-  const downloadSetupModel = useStableCallback(async (chosenModelId?: string) => {
-    const modelId = chosenModelId ?? setupModelId;
-    if (!prepared || !setupStore || !modelId || setupStore.state.downloading) return;
-    const store = setupStore;
-    const request = nextSetupRequest(store);
-    updateSetupStore(store, (current) => ({ ...current, downloading: true, error: null }));
-    try {
-      const downloaded = await runEnvironmentSpeech(
-        downloadEnvironmentSpeechModel(prepared, modelId),
-      );
-      if (!isCurrentSetupRequest(store, request)) return;
-      const outcome = getSpeechModelDownloadOutcome(downloaded, modelId);
-      if (outcome === "needs-selection") {
-        try {
-          await runEnvironmentSpeech(selectEnvironmentSpeechModel(prepared, modelId));
-        } catch {
-          if (!isCurrentSetupRequest(store, request)) return;
-          updateSetupStore(store, (current) => ({
-            ...current,
-            open: true,
-            inline: false,
-            downloading: false,
-            error: m(
-              msg("The model downloaded, but this environment could not select it. Try again."),
-            ),
-          }));
+  const downloadSetupModel = useStableCallback(
+    async (
+      chosenModelId?: string,
+      bound?: {
+        readonly prepared: PreparedConnection;
+        readonly store: SpeechSetupStore;
+        readonly grantActive: () => boolean;
+      },
+    ) => {
+      const targetPrepared = bound?.prepared ?? prepared;
+      const store = bound?.store ?? setupStore;
+      const grantActive = bound?.grantActive ?? (grantId ? bindAudioGrant(grantId) : null);
+      const modelId = chosenModelId ?? store?.state.model?.id;
+      if (!targetPrepared || !store || !grantActive || !modelId || store.state.downloading) return;
+      const request = nextSetupRequest(store);
+      const stillActive = () => isCurrentSetupRequest(store, request) && grantActive();
+      setSetupPollingTarget(store, targetPrepared, grantActive);
+      updateSetupStore(store, (current) => ({ ...current, downloading: true, error: null }));
+      try {
+        const downloaded = await runEnvironmentSpeech(
+          downloadEnvironmentSpeechModel(targetPrepared, modelId),
+        );
+        if (!stillActive()) return;
+        const outcome = getSpeechModelDownloadOutcome(downloaded, modelId);
+        if (outcome === "needs-selection") {
+          try {
+            await runEnvironmentSpeech(selectEnvironmentSpeechModel(targetPrepared, modelId));
+          } catch {
+            if (!stillActive()) return;
+            updateSetupStore(store, (current) => ({
+              ...current,
+              open: true,
+              inline: false,
+              downloading: false,
+              dialogHostId: pickDialogHostId(store, current.dialogHostId ?? hostId),
+              error: m(
+                msg("The model downloaded, but this environment could not select it. Try again."),
+              ),
+            }));
+            return;
+          }
+        }
+        if (!stillActive()) return;
+        const next = await probeSpeechStatus(targetPrepared, true);
+        if (!stillActive()) return;
+        publishSetupStatus(store, next);
+        if (mountedRef.current)
+          setStatus({ prepared: targetPrepared, seq: nextStatusSequence(), value: next });
+        const ready =
+          outcome !== "incomplete" &&
+          next.supported &&
+          next.modelId === modelId &&
+          next.state !== "missing-model";
+        if (ready && store.state.inline) {
+          updateSetupStore(store, INITIAL_SETUP);
+          toastManager.add({
+            type: "success",
+            title: m(msg("Voice input is ready")),
+            description: m(msg("Press the microphone to start dictating.")),
+          });
           return;
         }
+        // A failed inline download opens the dialog, which explains it and offers the retry.
+        updateSetupStore(store, (current) => ({
+          ...current,
+          open: true,
+          inline: false,
+          downloading: false,
+          dialogHostId: pickDialogHostId(store, current.dialogHostId ?? hostId),
+          step: ready ? 1 : current.step,
+          error: ready ? null : m(msg("The model is not ready. Try downloading it again.")),
+        }));
+      } catch {
+        if (!stillActive()) return;
+        updateSetupStore(store, (current) => ({
+          ...current,
+          open: true,
+          inline: false,
+          downloading: false,
+          dialogHostId: pickDialogHostId(store, current.dialogHostId ?? hostId),
+          error: m(
+            msg("Could not download the model. Check this environment's connection and try again."),
+          ),
+        }));
       }
-      if (!isCurrentSetupRequest(store, request)) return;
-      const next = await probeSpeechStatus(prepared, true);
-      if (!isCurrentSetupRequest(store, request)) return;
-      publishSetupStatus(store, next);
-      if (mountedRef.current) setStatus({ prepared, value: next });
-      const ready =
-        outcome !== "incomplete" &&
-        next.supported &&
-        next.modelId === modelId &&
-        next.state !== "missing-model";
-      if (ready && store.state.inline) {
-        updateSetupStore(store, INITIAL_SETUP);
-        toastManager.add({
-          type: "success",
-          title: m(msg("Voice input is ready")),
-          description: m(msg("Press the microphone to start dictating.")),
-        });
-        return;
-      }
-      // A failed inline download opens the dialog, which explains it and offers the retry.
-      updateSetupStore(store, (current) => ({
-        ...current,
-        open: true,
-        inline: false,
-        downloading: false,
-        step: ready ? 1 : current.step,
-        error: ready ? null : m(msg("The model is not ready. Try downloading it again.")),
-      }));
-    } catch {
-      if (!isCurrentSetupRequest(store, request)) return;
-      updateSetupStore(store, (current) => ({
-        ...current,
-        open: true,
-        inline: false,
-        downloading: false,
-        error: m(
-          msg("Could not download the model. Check this environment's connection and try again."),
-        ),
-      }));
-    }
-  });
+    },
+  );
 
   const cancelSetupDownload = useStableCallback(async () => {
     if (!prepared || !setupStore || !setupModelId) return;
     const store = setupStore;
     nextSetupRequest(store);
+    setSetupPollingTarget(store, null, null);
     updateSetupStore(store, (current) => ({
       ...current,
       open: false,
       inline: false,
       downloading: false,
+      dialogHostId: null,
     }));
     try {
       await runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, setupModelId));
@@ -579,28 +727,41 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       selectedModelId: string,
       benchmarkTier: SpeechBenchmarkTier,
     ) => {
-      if (!setupStore) return;
+      if (!setupStore || !grantId) return;
       const store = setupStore;
+      const grantActive = bindAudioGrant(grantId);
+      const owner = latestRef.current.input.ownerKey;
       // On this machine the recommended model downloads straight away, beside the mic.
       const inline =
         destination.clientHost === true && latestRef.current.input.inlineSetup === true;
       const request = nextSetupRequest(store);
-      updateSetupStore(store, { ...INITIAL_SETUP, open: !inline, inline });
+      const stillActive = () => isCurrentSetupRequest(store, request) && grantActive();
+      updateSetupStore(store, {
+        ...INITIAL_SETUP,
+        open: !inline,
+        inline,
+        dialogHostId: inline ? null : hostId,
+        ownerKey: inline ? null : owner,
+      });
       const catalog = await runEnvironmentSpeech(
         getEnvironmentSpeechModels(connection, true),
       ).catch(() => null);
-      if (!isCurrentSetupRequest(store, request)) return;
+      if (!stillActive()) return;
       const choice = chooseSetupSpeechModel(catalog?.models ?? [], {
         selectedModelId,
         intent: latestRef.current.clientSettings.speechLanguage,
         preferred: preferredSpeechLanguages(),
         benchmarkTier,
       });
+      const hasChoice = choice != null;
       updateSetupStore(store, (current) => ({
         ...current,
         // Without a model to download there is a choice to make, which needs the dialog.
-        open: current.open || !choice,
-        inline: current.inline && choice !== null,
+        open: current.open || !hasChoice,
+        inline: current.inline && hasChoice,
+        dialogHostId: !hasChoice
+          ? pickDialogHostId(store, current.dialogHostId ?? hostId)
+          : current.dialogHostId,
         model: choice ? { ...choice.model, recommended: choice.recommended } : null,
         language: choice?.language ?? null,
         catalogFailed: catalog === null,
@@ -614,7 +775,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
               )
             : m(msg("Could not load transcription models. Check the connection and try again.")),
       }));
-      if (inline && choice) await downloadSetupModel(choice.model.id);
+      if (inline && choice) {
+        await downloadSetupModel(choice.model.id, {
+          prepared: connection,
+          store,
+          grantActive,
+        });
+      }
     },
   );
 
@@ -623,7 +790,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (setupStore && (setupStore.state.downloading || setupStore.state.inline)) {
       // An inline download already reports beside the mic.
       if (!setupStore.state.inline)
-        updateSetupStore(setupStore, (current) => ({ ...current, open: true }));
+        updateSetupStore(setupStore, (current) => ({
+          ...current,
+          open: true,
+          dialogHostId: hostId,
+          ownerKey: latestRef.current.input.ownerKey,
+        }));
       return;
     }
     if (!grantId) {
@@ -659,7 +831,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       await session.start(createTarget());
       return;
     }
-    if (setupStore) updateSetupStore(setupStore, INITIAL_SETUP);
+    if (setupStore) {
+      // Invalidate any abandoned non-downloading catalog/setup state for this editor before starting.
+      resetIdleSetupStore(setupStore, owner);
+      if (
+        !setupStore.state.downloading &&
+        !setupStore.state.inline &&
+        setupStore.state.ownerKey === null
+      ) {
+        nextSetupRequest(setupStore);
+        updateSetupStore(setupStore, INITIAL_SETUP);
+      }
+    }
     const stillCurrent = () =>
       request === startRequestRef.current &&
       latestRef.current.session === session &&
@@ -668,7 +851,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
       if (!stillCurrent()) return;
       if (setupStore) publishSetupStatus(setupStore, latestStatus);
-      setStatus({ prepared, value: latestStatus });
+      setStatus({ prepared, seq: nextStatusSequence(), value: latestStatus });
       if (!latestStatus.supported) {
         session.cancel();
         toastManager.add({
@@ -720,9 +903,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       : onDevice ||
         (prepared !== null &&
           (cloudProvider !== undefined ||
-            ((status?.prepared === prepared || storeLatestStatus !== null) &&
+            ((localStatus !== null || storeLatestStatus !== null) &&
               currentStatus?.supported !== false)));
-  const { inline: inlineSetup, ...setupState } = setup;
+  const {
+    inline: inlineSetup,
+    dialogHostId,
+    ownerKey: _setupOwnerKey,
+    open: rawSetupOpen,
+    ...setupState
+  } = setup;
+  const setupOpen = rawSetupOpen && dialogHostId === hostId;
   return {
     available:
       destinationReady &&
@@ -735,17 +925,28 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     transcriptionEnvironmentLabel: destination.label,
     setup: {
       ...setupState,
+      open: setupOpen,
       setOpen: (open: boolean) => {
-        if (setupStore) updateSetupStore(setupStore, (current) => ({ ...current, open }));
+        if (!setupStore) return;
+        updateSetupStore(setupStore, (current) => ({
+          ...current,
+          open,
+          dialogHostId: open ? hostId : null,
+        }));
       },
       retryCatalog:
-        setup.open && setup.catalogFailed && prepared && currentStatus?.supported
+        setupOpen && setup.catalogFailed && prepared && currentStatus?.supported
           ? () => loadSetupCatalog(prepared, currentStatus.modelId, currentStatus.benchmarkTier)
           : null,
-      download: downloadSetupModel,
+      download: () => downloadSetupModel(),
       cancelDownload: cancelSetupDownload,
       startRecording: async () => {
-        if (setupStore) updateSetupStore(setupStore, (current) => ({ ...current, open: false }));
+        if (setupStore)
+          updateSetupStore(setupStore, (current) => ({
+            ...current,
+            open: false,
+            dialogHostId: null,
+          }));
         await start();
       },
     },
@@ -791,7 +992,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     cancel: useStableCallback(() => {
       dropGrantedPress();
       startRequestRef.current += 1;
-      if (setupStore) resetIdleSetupStore(setupStore);
+      if (setupStore) resetIdleSetupStore(setupStore, latestRef.current.input.ownerKey);
       if (owns) session?.cancel();
     }),
     skipPostProcessing: useStableCallback(() => {

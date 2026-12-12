@@ -1000,3 +1000,98 @@ it("announces preparing, recording, and transcribing in the dictation live regio
   );
   await expect.element(status).toHaveTextContent("");
 });
+
+it("keeps setup modal ownership single-instance and isolated from other mounted disabled editors", async () => {
+  setup({ destination: "env-a" });
+  mocks.modelState = "missing-model";
+  mocks.statusModelId = "english";
+  mocks.models = [catalogModel("english", ["en"], true)];
+
+  let secondaryVoice!: ReturnType<typeof useEnvironmentSpeechInput>;
+  function SecondaryProbe(props: { readonly ownerKey: string; readonly disabled?: boolean }) {
+    const value = useEnvironmentSpeechInput({
+      environmentId: THREAD_ENV as EnvironmentId,
+      ownerKey: props.ownerKey,
+      disabled: props.disabled,
+      readDraft: () => ({ text: "", selection: { start: 0, end: 0 } }),
+      commitDraft: () => {},
+    });
+    useLayoutEffect(() => {
+      secondaryVoice = value;
+    });
+    return null;
+  }
+
+  await using screen = await render(
+    <>
+      <Probe ownerKey="chat-composer" showWizard />
+      <SecondaryProbe ownerKey="pr-comment" />
+    </>,
+  );
+
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.setup.open).toBe(true);
+  expect(secondaryVoice.setup.open).toBe(false);
+
+  // Mounting or toggling a disabled secondary editor must not dismiss the active setup dialog.
+  await screen.rerender(
+    <>
+      <Probe ownerKey="chat-composer" showWizard />
+      <SecondaryProbe ownerKey="pr-comment-2" disabled />
+    </>,
+  );
+  expect(mocks.voice.setup.open).toBe(true);
+  expect(secondaryVoice.setup.open).toBe(false);
+});
+
+it("allows retrying after a failed inline catalog load and stops setup if consent is revoked", async () => {
+  setup({ destination: "env-a" });
+  mocks.clientHost = true;
+  mocks.modelState = "missing-model";
+  mocks.statusModelId = "english";
+  mocks.catalogOffline = true;
+
+  await using _screen = await render(<Probe ownerKey="draft-a" inlineSetup />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.setup.open).toBe(true);
+  expect(mocks.voice.setup.catalogFailed).toBe(true);
+  expect(mocks.voice.download).toBeUndefined();
+
+  // Dismissing the error dialog leaves inline cleared so a later press retries cleanly.
+  await act(() => mocks.voice.setup.setOpen(false));
+  mocks.catalogOffline = false;
+  mocks.models = [catalogModel("english", ["en"], true)];
+  let finishDownload!: () => void;
+  mocks.download.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finishDownload = () => {
+          mocks.models = [{ ...mocks.models[0]!, state: "installed", active: true }];
+          mocks.modelState = "ready";
+          resolve();
+        };
+      }),
+  );
+  const retry = mocks.voice.start();
+  await vi.waitFor(() => expect(mocks.voice.download).toBeDefined());
+
+  // Revoking consent mid-download prevents post-download selection and ready toasts.
+  chooseAudioDestination(null);
+  await act(async () => {
+    finishDownload();
+    await retry;
+  });
+  expect(mocks.toastAdd).not.toHaveBeenCalled();
+});
+
+it("resumes recording on first local mic press once the newly granted session attaches", async () => {
+  setup();
+  mocks.clientHost = true;
+  mocks.modelState = "ready";
+  await using _screen = await render(<Probe ownerKey="draft-a" inlineSetup />);
+
+  expect(mocks.voice.available).toBe(true);
+  const starting = mocks.voice.start();
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("recording"));
+  await act(() => starting);
+});
