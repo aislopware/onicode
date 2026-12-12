@@ -2621,6 +2621,51 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reports lost background terminals when an idle ACP v2 agent exits", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "term-idle-1",
+            command: "sleep 60",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "idle",
+            stopReason: "end_turn",
+            background: [{ type: "terminal", terminalId: "term-idle-1" }],
+          }),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/local-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const terminal = events.at(-1);
+      if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
+      assert.equal(terminal.status, "completed");
+      assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+      yield* session.terminate();
+      const afterExit = yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      const lostEvents = afterExit.filter((event) => event.type === "background_work.lost");
+      assert.lengthOf(lostEvents, 1);
+      assert.deepEqual(lostEvents[0]?.tasks, [
+        { taskId: "term-idle-1", kind: "command", description: "sleep 60" },
+      ]);
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not take a nested child's reply on its parent as new work for the parent", () =>
     Effect.gen(function* () {
       const { update, childState } = claudeFrames;

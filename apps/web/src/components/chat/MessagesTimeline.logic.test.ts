@@ -32,6 +32,7 @@ import {
   deriveMessagesTimelineRows,
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
+  sameRowsInput,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
@@ -2258,6 +2259,37 @@ describe("streaming v2 row projection", () => {
         expect(next.rows[index]).toBe(row);
       }
     }
+  });
+
+  it("keeps the streaming row fast-path when subagentRequests is rebuilt with equal entries", () => {
+    const initial = fixture("first chunk");
+    const baseInput = {
+      ...initial.input,
+      subagentRequests: new Map([[ThreadId.make("child-1"), "user_input" as const]]),
+    };
+    const equalInput = {
+      ...baseInput,
+      subagentRequests: new Map([[ThreadId.make("child-1"), "user_input" as const]]),
+    };
+    expect(sameRowsInput(baseInput, equalInput)).toBe(true);
+
+    const previous = deriveMessagesTimelineRowsWithState(baseInput);
+    const timelineInput = {
+      ...initial.timelineInput,
+      visibleTurnItems: updateText(initial.visibleTurnItems, "first chunk + second"),
+    };
+    const timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      timelineInput,
+      initial.timeline,
+    );
+    const next = deriveMessagesTimelineRowsWithState(
+      {
+        ...equalInput,
+        timelineEntries: timeline.entries,
+      },
+      previous,
+    );
+    expect(next.rows[0]).toBe(previous.rows[0]);
   });
 
   it.each(["file", "image", "handoff", "streaming-image"] as const)(

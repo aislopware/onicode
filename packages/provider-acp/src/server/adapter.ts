@@ -4821,8 +4821,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 child.result = null;
                 yield* publishNativeChildStatus(child, "failed");
               }
-              yield* clearTerminatedBackgroundWork();
               const context = yield* Ref.get(activeTurn);
+              yield* clearTerminatedBackgroundWork(context === null || context.finalized);
               if (context !== null) {
                 if (!context.finalized && !context.interrupted) {
                   yield* terminalizeOpenForegroundTools(context, "failed");
