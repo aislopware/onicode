@@ -11697,7 +11697,8 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         );
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
 
-        // A late in_progress update must not resurrect the expired tool row back to running.
+        // A late in_progress update must not resurrect the expired tool row back to running,
+        // while a late authoritative failure still corrects the original row.
         yield* send({
           sessionUpdate: "tool_call_update",
           ...command,
@@ -11705,6 +11706,27 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           rawOutput: { output: "stale trailing chunk" },
         });
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "failed",
+          rawOutput: { output: "Command exited with code 1.", exit_code: 1 },
+        });
+        const lateFailedEvents = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+            event.turnItem.status === "failed",
+        );
+        assert.isFalse(
+          lateFailedEvents.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+              event.turnItem.status === "running",
+          ),
+          "late in_progress update after expiry must never emit a running turn_item update",
+        );
       }).pipe(Effect.provide(layerSession)),
   );
 
@@ -11898,6 +11920,15 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           ],
         );
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Releasing the already-released exact toolCallId again must be a no-op (not release secondCommand).
+        const duplicateRelease = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: [command.toolCallId],
+          awaited: false,
+        });
+        assert.deepEqual(duplicateRelease.matched, []);
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
   );
 
@@ -12020,6 +12051,14 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           awaited: false,
         });
         assert.deepEqual(liveRelease.matched, ["mock-session-1/task-turn2"]);
+
+        // Repeating the opaque live release while Turn 2 is active must NOT fall through to Turn 1's detached wait.
+        const repeatLiveRelease = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["mock-session-1/task-turn2"],
+          awaited: false,
+        });
+        assert.deepEqual(repeatLiveRelease.matched, []);
 
         yield* Deferred.succeed(releaseTurn2, undefined);
         yield* TestClock.adjust("10 seconds");
