@@ -1978,9 +1978,13 @@ function activityGroupForVisibility(
     if (visibility === "zen") return zenKeepsActivity(activity);
     if (!workEntryHiddenByToolCallVisibility(activity.workEntry, visibility)) return true;
     const deferred = activity.projectedItem.item.deferredWork;
-    // Keep deferred-turn anchors so their fold stays reachable, and keep tool-anchored
-    // groups that hide reasoning steps when tool calls are filtered out.
-    return deferred?.deferredTurn === true || (deferred?.group?.counts.reasoning ?? 0) > 0;
+    // Keep deferred-turn / deferred-reasoning anchors so their fold stays reachable, and keep
+    // tool-anchored groups that hide reasoning steps when tool calls are filtered out.
+    return (
+      deferred?.deferredTurn === true ||
+      deferred?.deferredReasoning === true ||
+      (deferred?.group?.counts.reasoning ?? 0) > 0
+    );
   });
   const group =
     activities.length === 0
@@ -2411,7 +2415,8 @@ export function deriveThreadFeedPresentation(
           }
           const deferred = activity.projectedItem.item.deferredWork;
           return (
-            (deferred?.deferredTurn === true && deferred.remainingCount !== undefined) ||
+            ((deferred?.deferredTurn === true || deferred?.deferredReasoning === true) &&
+              deferred.remainingCount !== undefined) ||
             (deferred?.group?.counts.reasoning ?? 0) > 0
           );
         });
@@ -2784,7 +2789,8 @@ function appendActivityGroupRows(
     const item = activity.projectedItem.item;
     const severeProviderError = item.type === "error" && item.status === "failed";
     const standaloneDeferredTurnControl =
-      item.deferredWork?.deferredTurn === true && item.deferredWork.remainingCount !== undefined;
+      (item.deferredWork?.deferredTurn === true || item.deferredWork?.deferredReasoning === true) &&
+      item.deferredWork.remainingCount !== undefined;
     if (
       !activity.prominent &&
       !severeProviderError &&
@@ -2905,7 +2911,7 @@ function appendToolGroupRows(
           singleActivity.toolLike &&
           toolGroupAction(singleActivity.workEntry) !== "edit"
         ? singleToolCallLabel(singleActivity, expanded, resolve)
-        : singleActivity !== null && !singleActivity.toolLike
+        : singleActivity !== null && !singleActivity.toolLike && !hasDeferredWork
           ? singleActivity.workEntry.label
           : groupSummary.summary;
   const id = shimmer ? LIVE_ACTIVITY_ROW_ID : `${live ? "work-live" : "work-toggle"}:${groupId}`;

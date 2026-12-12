@@ -3555,7 +3555,10 @@ describe("createWorkRowCopyCoordinator", () => {
 it.each(["hideAll", "hideSuccessful"] as const)(
   "keeps a deferredTurn run-fold reachable under %s without leaking the hidden tool row",
   (toolCallVisibility) => {
-    const makeFeed = (deferredTurn: boolean) => {
+    const makeFeed = (options: {
+      readonly deferredTurn?: boolean;
+      readonly deferredReasoning?: boolean;
+    }) => {
       const cmd: OrchestrationV2TurnItem = {
         ...command(),
         id: TurnItemId.make("cmd-anchor"),
@@ -3564,7 +3567,8 @@ it.each(["hideAll", "hideSuccessful"] as const)(
           cursor: "cursor-v2",
           itemCount: 160,
           lastOrdinal: 161,
-          ...(deferredTurn ? { deferredTurn: true as const } : {}),
+          ...(options.deferredTurn ? { deferredTurn: true as const } : {}),
+          ...(options.deferredReasoning ? { deferredReasoning: true as const } : {}),
         },
       };
       const answer: OrchestrationV2TurnItem = {
@@ -3586,7 +3590,7 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     };
 
     const collapsed = deriveThreadFeedPresentation(
-      makeFeed(true),
+      makeFeed({ deferredTurn: true }),
       latestRun,
       new Set(),
       new Set(),
@@ -3606,7 +3610,7 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     ).toBe(false);
 
     const expanded = deriveThreadFeedPresentation(
-      makeFeed(true),
+      makeFeed({ deferredTurn: true }),
       latestRun,
       new Set([runId]),
       new Set(),
@@ -3625,8 +3629,26 @@ it.each(["hideAll", "hideSuccessful"] as const)(
       expanded.some((row) => row.type === "activity-group" || row.type === "work-toggle"),
     ).toBe(false);
 
+    // Completed tool-anchored folds that omit later reasoning stay reachable via `deferredReasoning`.
+    const reasoningCollapsed = deriveThreadFeedPresentation(
+      makeFeed({ deferredReasoning: true }),
+      latestRun,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    expect(reasoningCollapsed.find((row) => row.type === "run-fold")).toMatchObject({
+      type: "run-fold",
+      runId,
+      expanded: false,
+      deferredWorkItemIds: ["cmd-anchor"],
+    });
+
     const legacyCollapsed = deriveThreadFeedPresentation(
-      makeFeed(false),
+      makeFeed({}),
       latestRun,
       new Set(),
       new Set(),

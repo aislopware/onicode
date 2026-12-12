@@ -1764,9 +1764,13 @@ function timelineRowEntries(
       if (entry.kind !== "work") return true;
       if (!workEntryHiddenByToolCallVisibility(entry.entry, visibility)) return true;
       const deferred = entry.entry.projectedItem?.item.deferredWork;
-      // Keep deferred-turn anchors so their fold stays reachable, and keep tool-anchored
-      // groups that hide reasoning steps when tool calls are filtered out.
-      return deferred?.deferredTurn === true || (deferred?.group?.counts.reasoning ?? 0) > 0;
+      // Keep deferred-turn / deferred-reasoning anchors so their fold stays reachable, and keep
+      // tool-anchored groups that hide reasoning steps when tool calls are filtered out.
+      return (
+        deferred?.deferredTurn === true ||
+        deferred?.deferredReasoning === true ||
+        (deferred?.group?.counts.reasoning ?? 0) > 0
+      );
     });
   }
   return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
@@ -1958,7 +1962,11 @@ export function deriveMessagesTimelineRows(
     // Once page 1 of a multi-page deferredTurn fold loads (`remainingCount !== undefined`),
     // or when a tool-anchored group holds deferred reasoning, keep the anchor visible so
     // `<DeferredWorkLoadMoreRow>` can load remaining pages without leaking the hidden tool label.
-    if (deferred?.deferredTurn === true && deferred.remainingCount !== undefined) return false;
+    if (
+      (deferred?.deferredTurn === true || deferred?.deferredReasoning === true) &&
+      deferred.remainingCount !== undefined
+    )
+      return false;
     if ((deferred?.group?.counts.reasoning ?? 0) > 0) return false;
     return true;
   };
@@ -2335,9 +2343,13 @@ export function deriveMessagesTimelineRows(
         });
         continue;
       }
-      const isStandaloneDeferredTurnControl = (entry: WorkLogEntry) =>
-        entry.projectedItem?.item.deferredWork?.deferredTurn === true &&
-        entry.projectedItem.item.deferredWork.remainingCount !== undefined;
+      const isStandaloneDeferredTurnControl = (entry: WorkLogEntry) => {
+        const deferred = entry.projectedItem?.item.deferredWork;
+        return (
+          (deferred?.deferredTurn === true || deferred?.deferredReasoning === true) &&
+          deferred.remainingCount !== undefined
+        );
+      };
       if (isStandaloneDeferredTurnControl(timelineEntry.entry)) {
         nextRows.push({
           kind: "work",

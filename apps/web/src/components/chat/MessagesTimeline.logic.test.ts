@@ -3893,7 +3893,10 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
   const run1 = RunId.make("run-deferred-turn-vis");
   const at = (second: number) =>
     DateTime.makeUnsafe(`2026-10-09T10:00:${String(second).padStart(2, "0")}Z`);
-  const makeEntries = (deferredTurn: boolean) => {
+  const makeEntries = (options: {
+    readonly deferredTurn?: boolean;
+    readonly deferredReasoning?: boolean;
+  }) => {
     const items: OrchestrationV2TurnItem[] = [
       {
         id: TurnItemId.make("prompt-1"),
@@ -3940,7 +3943,8 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
           cursor: "cursor-v2",
           itemCount: 160,
           lastOrdinal: 161,
-          ...(deferredTurn ? { deferredTurn: true as const } : {}),
+          ...(options.deferredTurn ? { deferredTurn: true as const } : {}),
+          ...(options.deferredReasoning ? { deferredReasoning: true as const } : {}),
         },
       },
       {
@@ -3979,7 +3983,7 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
   it.each(["hideAll", "hideSuccessful"] as const)(
     "keeps a deferredTurn fold reachable under %s without leaking the hidden tool row",
     (toolCallVisibility) => {
-      const timelineEntries = makeEntries(true);
+      const timelineEntries = makeEntries({ deferredTurn: true });
       const collapsed = deriveMessagesTimelineRows({
         timelineEntries,
         latestRun: {
@@ -4027,9 +4031,30 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       });
       expect(expanded.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(false);
 
-      // Legacy tool-only deferredWork without deferredTurn remains hidden under hideAll/hideSuccessful.
+      // Completed tool-anchored folds that omit later reasoning stay reachable via `deferredReasoning`.
+      const reasoningCollapsed = deriveMessagesTimelineRows({
+        timelineEntries: makeEntries({ deferredReasoning: true }),
+        latestRun: {
+          runId: run1,
+          status: "completed",
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(10)),
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      expect(reasoningCollapsed.find((row) => row.kind === "turn-fold")).toMatchObject({
+        kind: "turn-fold",
+        runId: run1,
+        expanded: false,
+        deferredWorkItemIds: ["cmd-anchor"],
+      });
+
+      // Legacy tool-only deferredWork without deferredTurn or deferredReasoning remains hidden under hideAll/hideSuccessful.
       const legacyCollapsed = deriveMessagesTimelineRows({
-        timelineEntries: makeEntries(false),
+        timelineEntries: makeEntries({}),
         latestRun: {
           runId: run1,
           status: "completed",

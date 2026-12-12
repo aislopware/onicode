@@ -669,13 +669,10 @@ export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
     let stretch: Row[] = [];
     let stretchKey: string | null = null;
     const flushStretch = () => {
-      const first = stretch[0];
-      if (first !== undefined) {
-        const tailKeep =
-          first.item.runId != null && isActiveRunStatus(first.item.runStatus)
-            ? THREAD_HISTORY_ACTIVE_TAIL_WORK_ITEMS
-            : 1;
-        const prefixEnd = stretch.length - tailKeep;
+      if (stretch.length > 0) {
+        // Use the conservative 1-item tail (matching non-trailing active stretches) so long
+        // earlier stretches cannot over-count `definitelyKept` and starve older completed runs.
+        const prefixEnd = stretch.length - 1;
         if (prefixEnd > inlineLimit) {
           for (let i = 1; i < prefixEnd; i += 1) {
             const row = stretch[i]!;
@@ -974,6 +971,10 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
             omitted.has(row) &&
             (row.item.type === "assistant_message" || row.item.type === "subagent"),
         );
+    const deferredReasoningMarker =
+      mode === "groups" &&
+      groupCounts === undefined &&
+      rows.slice(1).some((row) => omitted.has(row) && row.item.type === "reasoning");
     const endedAt = mode === "groups" ? (last.item.startedAt ?? last.item.updatedAt) : undefined;
     anchors.set(first, {
       ...first,
@@ -991,6 +992,7 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
           itemCount: rows.length,
           lastOrdinal: last.item.ordinal ?? last.position,
           ...(deferredTurnMarker ? { deferredTurn: true as const } : {}),
+          ...(deferredReasoningMarker ? { deferredReasoning: true as const } : {}),
           ...(endedAt !== undefined && endedAt !== null ? { endedAt } : {}),
           ...(groupCounts !== undefined ? { group: { counts: groupCounts } } : {}),
         },

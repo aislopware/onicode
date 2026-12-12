@@ -180,16 +180,12 @@ const INLINE_DYNAMIC_TOOL_NAMES = new Set(["delegate_task", "send_to_user"]);
 function isPersistentDynamicToolOutput(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
 ): boolean {
+  if (item.viewedImagePath !== undefined) return true;
   const toolId = resolveOniMcpToolId(item.toolName);
   if (toolId !== null && INLINE_DYNAMIC_TOOL_NAMES.has(toolId)) return true;
   if (item.output !== null && typeof item.output === "object") {
     const out = item.output as Record<string, unknown>;
-    if (
-      "htmlRender" in out ||
-      MCP_APP_OUTPUT_KEY in out ||
-      "viewedImagePath" in out ||
-      "sentMessage" in out
-    ) {
+    if ("htmlRender" in out || MCP_APP_OUTPUT_KEY in out || "sentMessage" in out) {
       return true;
     }
   }

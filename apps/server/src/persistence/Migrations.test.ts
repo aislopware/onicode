@@ -218,6 +218,12 @@ describe("runMigrations", () => {
         status: "completed",
         output: "Command failed\n<exited with exit code 2>",
       };
+      const failedNoSuchFile = {
+        id: "cmd-fail-nosuch",
+        type: "command_execution",
+        status: "completed",
+        output: "cat: missing.txt: No such file or directory",
+      };
       const okCmd = {
         id: "cmd-ok",
         type: "command_execution",
@@ -228,7 +234,8 @@ describe("runMigrations", () => {
       for (const [id, ord, payload] of [
         ["cmd-fail-exit", 1, failedExitCode],
         ["cmd-fail-output", 2, failedOutput],
-        ["cmd-ok", 3, okCmd],
+        ["cmd-fail-nosuch", 3, failedNoSuchFile],
+        ["cmd-ok", 4, okCmd],
       ] as const) {
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
@@ -257,6 +264,7 @@ describe("runMigrations", () => {
         [
           ["cmd-fail-exit", 2],
           ["cmd-fail-output", 2],
+          ["cmd-fail-nosuch", 2],
           ["cmd-ok", 0],
         ],
       );

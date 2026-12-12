@@ -2069,6 +2069,11 @@ export const OrchestrationV2DeferredWork = Schema.Struct({
    * expansion mode (`dt`) used when loading the deferred range.
    */
   deferredTurn: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Present on completed/superseded folds in `groups` mode when the deferred range omits at
+   * least one `reasoning` item, so `hideAll`/`hideSuccessful` keeps the fold reachable.
+   */
+  deferredReasoning: Schema.optionalKey(Schema.Literal(true)),
   /** End timestamp of the last omitted item so collapsed fold durations remain exact. */
   endedAt: Schema.optionalKey(Schema.DateTimeUtc),
   /**

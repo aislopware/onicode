@@ -3029,6 +3029,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly attemptId?: string | null;
       readonly attemptStatus?: string | null;
       readonly persistentOutput?: boolean;
+      readonly startedAt?: DateTime.Utc | null;
       readonly updatedAt?: DateTime.Utc;
       readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
     };
@@ -4689,6 +4690,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 .some(
                   (row) => row.item.type === "assistant_message" || row.item.type === "subagent",
                 );
+              const groupHasDeferredReasoning =
+                deferGroupsEnabled &&
+                visibleRows.slice(1).some((row) => row.item.type === "reasoning");
               const endedAt = deferGroupsEnabled ? last.item.updatedAt : undefined;
               turnDeferredWorkByAnchorId.set(String(anchor.sourceItemId), {
                 cursor: encodeThreadHistoryCursor({
@@ -4704,6 +4708,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 itemCount: visibleRows.length,
                 lastOrdinal: last.item.ordinal,
                 ...(groupHasDeferredTurnContent ? { deferredTurn: true as const } : {}),
+                ...(groupHasDeferredReasoning ? { deferredReasoning: true as const } : {}),
                 ...(endedAt !== undefined ? { endedAt } : {}),
               });
             }
@@ -4742,7 +4747,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND ordinal >= ${workStart}
                 ), deferred_work AS (
                   SELECT run_id, segment, attempt_id, MIN(ordinal) AS first_ordinal,
-                    MAX(ordinal) AS last_ordinal, COUNT(*) AS item_count
+                    MAX(ordinal) AS last_ordinal, COUNT(*) AS item_count,
+                    CASE WHEN ${deferGroupsEnabled ? 1 : 0} = 1
+                      AND SUM(CASE WHEN type = 'reasoning' THEN 1 ELSE 0 END) >
+                        CASE WHEN MIN(CASE WHEN type = 'reasoning' THEN ordinal END) = MIN(ordinal)
+                          THEN 1 ELSE 0 END
+                      THEN 1 ELSE 0 END AS has_deferred_reasoning
                   FROM work_segments WHERE can_defer = 1
                   GROUP BY run_id, segment, attempt_id HAVING COUNT(*) > ${inlineWorkLimit}
                 ), group_base AS (
@@ -5257,6 +5267,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly work_last_ordinal?: number | null;
           readonly work_item_count?: number | null;
           readonly work_ended_at?: string | null;
+          readonly work_deferred_reasoning?: number | null;
           readonly work_group_counts_json?: string | null;
         };
         const windowPlan =
@@ -5321,6 +5332,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   CASE WHEN ${normalizeDeferredWorkMode(window.deferWork) === "groups" ? 1 : 0} = 1
                     THEN COALESCE(json_extract(tail.payload_json, '$.startedAt'), tail.updated_at)
                     ELSE NULL END AS work_ended_at,
+                  deferred.has_deferred_reasoning AS work_deferred_reasoning,
                   dgroup.group_counts_json AS work_group_counts_json
                 FROM retained
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
@@ -5373,6 +5385,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 }),
                 itemCount: row.work_item_count,
                 lastOrdinal: row.work_last_ordinal,
+                ...(row.work_deferred_reasoning === 1 ? { deferredReasoning: true as const } : {}),
                 ...(endedAt !== undefined ? { endedAt } : {}),
                 ...(groupCounts !== undefined ? { group: { counts: groupCounts } } : {}),
               },
@@ -9644,11 +9657,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           message_id: string | null;
           status: OrchestrationV2TurnItem["status"];
           ordinal: number;
+          started_at: string;
           updated_at: string;
           persistent_output: number;
           attempt_id: string | null;
           attempt_status: string | null;
-        }>`SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal, item.updated_at,
+        }>`SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal,
+          COALESCE(${payloadField("item.payload_json", "$.startedAt")}, item.updated_at) AS started_at,
+          item.updated_at,
           ${includeAttempts ? sql`item.inline_work_output` : sql`0`} AS persistent_output,
           ${includeAttempts ? sql`attempt.attempt_id` : sql`NULL`} AS attempt_id,
           ${includeAttempts ? sql`attempt.status` : sql`NULL`} AS attempt_status,
@@ -9682,6 +9698,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           attemptId: row.attempt_id,
           attemptStatus: row.attempt_status,
           persistentOutput: row.persistent_output !== 0,
+          startedAt: DateTime.makeUnsafe(row.started_at),
           updatedAt: DateTime.makeUnsafe(row.updated_at),
           ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
           ...(row.created_by === null ? {} : { createdBy: row.created_by }),
@@ -9912,12 +9929,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         message_id: string | null;
         status: OrchestrationV2TurnItem["status"];
         ordinal: number;
+        started_at: string;
         updated_at: string;
         persistent_output: number;
         attempt_id: string | null;
         attempt_status: string | null;
         run_status: OrchestrationV2Run["status"] | null;
-      }>`SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal, item.updated_at,
+      }>`SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal,
+          COALESCE(${payloadField("item.payload_json", "$.startedAt")}, item.updated_at) AS started_at,
+          item.updated_at,
           run.status AS run_status,
           ${includePersistentOutput ? sql`attempt.attempt_id` : sql`NULL`} AS attempt_id,
           ${includePersistentOutput ? sql`attempt.status` : sql`NULL`} AS attempt_status,
@@ -9953,6 +9973,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         attemptId: row.attempt_id,
         attemptStatus: row.attempt_status,
         persistentOutput: row.persistent_output !== 0,
+        startedAt: DateTime.makeUnsafe(row.started_at),
         updatedAt: DateTime.makeUnsafe(row.updated_at),
         ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
         ...(row.created_by === null ? {} : { createdBy: row.created_by }),
