@@ -8845,3 +8845,4 @@ f301016c74	take	Port thread pop-outs full workspace (retargeted @pierre/diffs@1.
 7fb43516ad	take	fix(shared): licence and copying file attachments preview as text (#54028)
 b053e81696	take	Port legacy protocol-3 service update start guard (remapped cloud/serviceProtocol.ts -> service/serviceProtocol.ts; scrubbed T3 Code -> Onicode)
 3cc5aa270d	take	fix(web): the open draft stays marked in the sidebar in high contrast mode (#54036)
+e4eacd797d	take	Port high-contrast open sheet tab outline in Spreadsheet.tsx (preserved Capy panelTabVariants)
