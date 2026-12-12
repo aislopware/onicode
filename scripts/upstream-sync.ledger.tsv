@@ -8925,3 +8925,4 @@ eca46b27d3	take	adapted: preserved Wave 90 #2714 workflow.pullCurrentBranchWhenI
 c2c097e372	take	clean port
 208bde02d8	take	clean port
 909192d8be	take	adapted: remapped cloud/serviceLauncherClient.{ts,test.ts} to service/serviceLauncherClient.{ts,test.ts}; used resolveExistingRealPath and onicode.exe/onicode.cmd
+0266920110	take	Ported image attachment resize toggle across web & mobile; omitted mobile-nitro, wired drawing editor & question attachments, updated tests
