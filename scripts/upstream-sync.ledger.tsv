@@ -9018,3 +9018,4 @@ f6eb980099	skip	Onicode uses a single-channel desktop release model (no Beta/Nig
 39f7073d3f	take	fix(web): keep right-to-left source control instructions in reading order (#54527)
 344483e7d1	take	ported forked Claude skill subagent result handling keeping Onicode tools-used test
 d264d9ce06	take	ported persistent pending-worktree-setup marker; kept core.hooksPath & Onicode test layers
+609fcc4b0d	take	RTL dir/bdi on voice dictionary terms and aliases preserving ~/icons and border-border
