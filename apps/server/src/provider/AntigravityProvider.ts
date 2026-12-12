@@ -928,6 +928,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         yield* (yield* Deferred.await(applyUsageLimits))({
           ...result.next,
           complete: true,
+          ...(latest.draft.auth.label ? { authLabel: latest.draft.auth.label } : {}),
         });
       }
     }

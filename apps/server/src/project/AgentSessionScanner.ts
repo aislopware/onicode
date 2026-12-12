@@ -2110,9 +2110,9 @@ export const make = Effect.gen(function* () {
           const isManagedPoolInstance =
             Boolean(configuredPool) || persistedManagedStatus !== undefined;
           const zoneDir =
-            explicitEnvDir === undefined &&
             zoneCandidate !== undefined &&
-            (isManagedPoolInstance || config.value.homePath.trim().length === 0)
+            (isManagedPoolInstance ||
+              (explicitEnvDir === undefined && config.value.homePath.trim().length === 0))
               ? managedZoneConfigDir(homeDir, zoneCandidate, path)
               : undefined;
           const hasZoneDir =

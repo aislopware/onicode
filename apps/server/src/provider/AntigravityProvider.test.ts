@@ -1398,12 +1398,27 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
         yield* harness.provider.onSessionStarted(started);
         expect((yield* initial)?.usageLimits?.windows.map((w) => w.usedPercent)).toEqual([30, 20]);
 
+        const published = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+        yield* harness.provider.snapshot.streamChanges.pipe(
+          Stream.runForEach((snapshot) => Ref.update(published, (all) => [...all, snapshot])),
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+
         yield* harness.provider.onQuotaExhausted({
           model: "gemini-4-neon",
           resetAt: "2026-10-09T17:00:00.000Z",
         });
+        yield* Effect.yieldNow;
 
+        const publishedSnapshot = (yield* Ref.get(published)).findLast(
+          (snapshot) =>
+            snapshot.usageLimits?.windows.find((w) => w.id === "gemini-5h")?.usedPercent === 100,
+        );
+        expect(publishedSnapshot?.auth.label).toBe("Google account");
+        expect(publishedSnapshot?.usageLimits?.unavailable).toBeUndefined();
         const afterExhaust = yield* harness.provider.snapshot.getSnapshot;
+        expect(afterExhaust.auth.label).toBe("Google account");
         expect(afterExhaust.usageLimits?.windows).toEqual([
           {
             id: "gemini-5h",

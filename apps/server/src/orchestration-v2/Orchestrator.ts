@@ -3197,8 +3197,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             )
           : undefined;
       const queuedContinuationKeyChanged =
-        followsCurrent &&
-        activeProviderThread?.continuationKey !== undefined &&
+        !freshContext &&
+        activeProviderThread !== undefined &&
+        activeProviderThread.providerInstanceId === queuedRun.providerInstanceId &&
+        activeProviderThread.continuationKey !== undefined &&
         targetContinuationKey !== undefined &&
         activeProviderThread.continuationKey !== targetContinuationKey;
       const sessionStart = wokenSessionStart(projection, queuedMessage, activeProviderThread);
@@ -3246,10 +3248,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       // The picker may already have moved ahead of the native conversation.
       const switchFromActiveProvider =
-        followsCurrent &&
         activeProviderThread !== undefined &&
-        (activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
-          queuedContinuationKeyChanged);
+        (queuedContinuationKeyChanged ||
+          (followsCurrent &&
+            activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId));
       // Another provider is handed what ran since it last saw the thread, so a provider switch
       // reads the whole history before planning the handoff.
       if (
