@@ -8933,3 +8933,4 @@ d51a0e8ac4	take	Ported inline question answer previews; omitted mobile-nitro, re
 b73ca3c108	take	Ported RTL direction on PR/issue label chips
 e05d775a4f	take	Ported collapsed question chip & compact stop action; omitted mobile-nitro, added a42873ec14e92426 and removed 2 obsolete keys across 11 mobile locales
 044d7f8c47	take	fix(mobile): pull request link and usage limit error get their colors back (#52460)
+526f54d374	take	fix(server): match both cases of German sharp S in workspace search (#54232)
