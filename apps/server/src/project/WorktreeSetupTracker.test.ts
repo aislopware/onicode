@@ -184,4 +184,51 @@ describe("WorktreeSetupTracker", () => {
         expect(rows.map((row) => row.thread_id)).toEqual([activeId, malformedId]);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect(
+    "fails closed when startup hydration failed until storage recovers and retries failed writes/deletes",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const missingTableId = ThreadId.make("thread-unhydrated");
+        const retryInsertId = ThreadId.make("thread-retry-insert");
+        const retryDeleteId = ThreadId.make("thread-retry-delete");
+
+        // Build tracker before migrations so startup SELECT fails (table missing).
+        const tracker = yield* WorktreeSetupTracker.make;
+        // While storage is unreadable, workspaceFailure fails closed instead of returning null.
+        expect(yield* tracker.workspaceFailure(missingTableId)).toContain(
+          "could not be verified from storage",
+        );
+
+        // Recording a failure while storage is unavailable keeps it in memory and queues an upsert.
+        yield* tracker.failWorkspace(retryInsertId, "git failed while disk busy");
+        expect(yield* tracker.workspaceFailure(retryInsertId)).toBe("git failed while disk busy");
+
+        // Storage recovers (migrations run and projection rows exist).
+        yield* runMigrations();
+        const now = "2026-12-12T00:00:00.000Z";
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads
+            (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, deleted_at, payload_json)
+          VALUES
+            (${missingTableId}, 'proj-1', 'Unhydrated', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":null}'),
+            (${retryInsertId}, 'proj-1', 'RetryInsert', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":null}'),
+            (${retryDeleteId}, 'proj-1', 'RetryDelete', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":null}')
+        `;
+        yield* sql`
+          INSERT INTO worktree_setup_failures (thread_id, detail)
+          VALUES (${missingTableId}, 'persisted before outage'), (${retryDeleteId}, 'stale failure')
+        `;
+
+        // On-demand read now succeeds and returns the persisted row instead of the fail-closed fallback.
+        expect(yield* tracker.workspaceFailure(missingTableId)).toBe("persisted before outage");
+
+        // Triggering another write flushes the queued upsert for retryInsertId to SQLite.
+        yield* tracker.clearWorkspaceFailure(retryDeleteId);
+        const restarted = yield* WorktreeSetupTracker.make;
+        expect(yield* restarted.workspaceFailure(retryInsertId)).toBe("git failed while disk busy");
+        expect(yield* restarted.workspaceFailure(retryDeleteId)).toBeNull();
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });
