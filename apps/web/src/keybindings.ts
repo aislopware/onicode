@@ -21,6 +21,7 @@ import {
   type ShortcutEventLike as SharedShortcutEventLike,
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,
+  shiftedBracketKey,
   shortcutKeyFromEvent as sharedShortcutKeyFromEvent,
 } from "@onicode/shared/keybindings";
 import { isEditableFocused } from "./lib/editableFocus";
@@ -274,11 +275,15 @@ function matchShortcutBinding(
     if (indexes) candidates.push(...indexes);
   }
   if (candidates.length === 0) return null;
-  // A key that types a shortcut symbol is that symbol first; its US position is only a fallback
-  // (a JIS "[" key sits at BracketRight and must not resolve to the "]" binding).
+  // A typed symbol ranks first, then the bracket a Shift-typed brace stands for; the US position
+  // is only a fallback (a JIS "[" key sits at BracketRight and must not resolve to "]").
   const typedKey = normalizeEventKey(event.key);
-  const typedSymbol = SHORTCUT_SYMBOL_KEYS.has(typedKey) ? typedKey : undefined;
-  const typedRank = (index: number) => (keybindings[index]?.shortcut.key === typedSymbol ? 1 : 0);
+  const bracketKey = shiftedBracketKey(event);
+  const typedSymbol = SHORTCUT_SYMBOL_KEYS.has(typedKey) || bracketKey ? typedKey : undefined;
+  const typedRank = (index: number) => {
+    const key = keybindings[index]?.shortcut.key;
+    return key === typedSymbol ? 2 : key === bracketKey ? 1 : 0;
+  };
   candidates.sort((left, right) => typedRank(right) - typedRank(left) || right - left);
   const matchesKey = (binding: ResolvedKeybindingRule) => {
     const modifierShortcut = resolveShortcutForComposerModifier(binding, true);
