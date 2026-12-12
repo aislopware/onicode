@@ -46,7 +46,10 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@onicode/client-runtime/scheduled-task-webhook";
-import { scheduleTimeZoneLabel } from "@onicode/client-runtime/scheduled-task-time-zone";
+import {
+  nextLocalHour,
+  scheduleTimeZoneLabel,
+} from "@onicode/client-runtime/scheduled-task-time-zone";
 import {
   refusedScheduledTask,
   scheduledTaskExpected,
@@ -2226,9 +2229,7 @@ function ScheduledTaskEditorForm({
                   )
                     setDraft((current) => {
                       const suggested =
-                        mode === "once" && !current.runAt
-                          ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000)
-                          : null;
+                        mode === "once" && !current.runAt ? nextLocalHour(Date.now()) : null;
                       return {
                         ...current,
                         scheduleMode: mode,
