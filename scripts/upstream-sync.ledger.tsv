@@ -8575,3 +8575,4 @@ e0f5734121	take	fix(web): the keyboard-highlighted menu item shows in Windows co
 a7e6e4cc77	take	fix(web): offline banner buttons no longer shift under the cursor (#53365)
 0c82e3777d	take	preserved environmentId and toServerClock(environmentId, nowMs) while dropping decimal formatting
 5413302cfd	take	combined Onicode combining-mark lookbehind with upstream ,&! quoted path characters in terminal-links.ts
+6dbfe45717	take	fix(web): sidebar thread titles and rename fields use the full row width (#53388)
