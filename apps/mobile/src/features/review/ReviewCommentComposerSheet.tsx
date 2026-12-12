@@ -13,7 +13,8 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { cn } from "../../lib/cn";
-import type { DraftComposerImageAttachment } from "../../lib/composerImages";
+import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
+import type { ComposerMediaSource, DraftComposerImageAttachment } from "../../lib/composerImages";
 import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
 import { useNativePaste } from "../../lib/useNativePaste";
 import { scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
@@ -50,6 +51,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const { codeSurface } = useAppearanceCodeSurface();
   const { environmentId, threadId } = props.route.params;
   const [commentText, setCommentText] = useState("");
+  const [pickingImages, setPickingImages] = useState(false);
   const [attachments, setAttachments] = useState<ReadonlyArray<DraftComposerImageAttachment>>([]);
   // Submit reads the ref: a paste's read start may not have rendered before the tap.
   const loadingImages = useRef(0);
@@ -101,7 +103,8 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const lastLine = selectedLines[selectedLines.length - 1] ?? null;
   const firstNumber = firstLine ? getReviewUnifiedLineNumber(firstLine) : null;
   const lastNumber = lastLine ? getReviewUnifiedLineNumber(lastLine) : null;
-  const canQuote = target !== null && !!environmentId && !!threadId && !imagesLoading;
+  const canQuote =
+    !pickingImages && !imagesLoading && target !== null && !!environmentId && !!threadId;
   const canSubmit = commentText.trim().length > 0 && canQuote;
   const selectionLabel =
     selectedLines.length === 1
@@ -143,19 +146,27 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     };
   });
 
-  async function handlePickImages(): Promise<void> {
+  function handlePickImages(source: ComposerMediaSource): Promise<void> {
+    setPickingImages(true);
     changeLoadingImages(1);
-    const result = await pickComposerImages({
+    return pickComposerImages({
+      source,
       existingCount: attachmentsRef.current.length,
-    }).finally(() => changeLoadingImages(-1));
-    appendImages(result.images);
-    if (result.error && isMountedRef.current) {
-      setPendingConnectionError(result.error);
-    }
+    })
+      .then((result) => {
+        appendImages(result.images);
+        if (result.error && isMountedRef.current) {
+          setPendingConnectionError(result.error);
+        }
+      })
+      .finally(() => {
+        changeLoadingImages(-1);
+        setPickingImages(false);
+      });
   }
 
   const commitReviewComment = (text: string) => {
-    if (!target || !environmentId || !threadId || loadingImages.current > 0) {
+    if (!canQuote || loadingImages.current > 0) {
       return;
     }
 
@@ -192,11 +203,13 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         toolbar={
           target ? (
             <>
-              <ControlPill
-                accessibilityLabel={gt`Add image`}
-                icon="plus"
-                onPress={() => void handlePickImages()}
-              />
+              <ComposerAttachmentButton disabled={pickingImages} onPickMedia={handlePickImages}>
+                <ControlPill
+                  disabled={pickingImages}
+                  accessibilityLabel={gt`Add image`}
+                  icon="plus"
+                />
+              </ComposerAttachmentButton>
               <View className="flex-1" />
               <ControlPill
                 accessibilityLabel={gt({

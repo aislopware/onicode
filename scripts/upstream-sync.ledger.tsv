@@ -8883,3 +8883,4 @@ c85d66e709	take	regenerated AnnotationStyles.generated.ts with --oni-* tokens, k
 af0972a873	take	clean port
 a63dc9ee90	take	preserved PR #1105 kind === reasoning branch in WorkLog.tsx
 132ca30c45	take	adapted useCutOffText callback ref without useLayoutEffect, preserved isNotice, PR #1105 reasoningDurationMs, hasLiveOverlay, activeExec, and pop-out ownerDocument.defaultView selection check
+ed478ae0ae	take	kept !imagesLoading/loadingImages guard + discardRenderedImage, updated Onicode-only use-composer-attachment-actions.test.tsx for narrowed ComposerMediaSource
