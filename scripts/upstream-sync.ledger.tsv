@@ -8908,3 +8908,4 @@ d5d812c3c0	take	adapted: omitted mobile-nitro ComposerCommandMenu.tsx
 dbbff87695	skip	kept Onicode's resolveExistingRealPath in service/pinnedRuntime.ts: already resolves Windows junction shims (including missing leaf executables and UNC guard) with existing test
 9cbc983008	take	adapted: used Onicode resolveExistingRealPath and symlinksSupported guard
 2147d99568	take	clean port
+dbc9b1ab4c	take	clean port
