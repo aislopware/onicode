@@ -727,6 +727,22 @@ export const browserUsePanelCaptures = counter(
   { outcome: ["ok", "refused", "failed"] },
 );
 
+export const providerCrashContinue = counter(
+  "provider.crash_continue",
+  "Mid-turn provider process crashes evaluated for automatic continuation.",
+  {
+    provider: PROVIDER_KINDS,
+    outcome: ["continued", "blocked", "capped", "stopped", "superseded"],
+  },
+);
+
+export const providerCrashContinueUptime = distribution(
+  "provider.crash_continue.uptime",
+  "millisecond",
+  "Run duration before a mid-turn provider crash triggered automatic continuation.",
+  { provider: PROVIDER_KINDS },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -774,6 +790,8 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   antigravitySteerNow,
   mediaImageRejections,
   providerCorruptedMedia,
+  providerCrashContinue,
+  providerCrashContinueUptime,
   browserUseWorkerSpawnMs,
   browserUseWorkerExit,
   browserUsePanelCaptures,

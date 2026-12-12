@@ -22,8 +22,14 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ServerSettings from "../serverSettings.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { restartContinuationRun, continueRestartedRun } from "./RestartContinuation.ts";
-import { continuationStartRetryDelayMs } from "./RestartBackgroundNote.ts";
+import {
+  continuationStartRetryDelayMs,
+  isProviderExitContinuationSource,
+} from "./RestartBackgroundNote.ts";
+import { acpProcessExitFailureCode } from "@onicode/provider-acp/server/adapter";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -1132,4 +1138,181 @@ it.effect("prepares independent continuations together and waits for durable wri
     yield* Deferred.succeed(committed, undefined);
     yield* Fiber.join(fiber);
   }),
+);
+
+it.effect(
+  "continues a mid-turn provider process crash once even when continueThreadsAfterServerUpdate is false, and deduplicates concurrent restart+crash effects",
+  () =>
+    Effect.gen(function* () {
+      const dispatched: Array<OrchestrationV2Command> = [];
+      const metrics: Array<{ readonly name: string; readonly attributes: Record<string, string> }> =
+        [];
+      const errorItem = {
+        id: "item:error:1",
+        runId,
+        nodeId: NodeId.make("node:root"),
+        ordinal: 10,
+        type: "error" as const,
+        status: "failed" as const,
+        failure: {
+          class: "transport_error" as const,
+          code: "process_exited_nonzero",
+          message: "Process exited with code 1.",
+          retryable: true,
+        },
+      };
+      const makeCrashProjection = (overrides?: {
+        readonly promptDropped?: boolean;
+        readonly restartContinuationOfRunId?: RunId;
+        readonly code?: string | null;
+        readonly failureClass?: "transport_error" | "provider_error";
+      }) => {
+        const base = makeProjection();
+        return {
+          ...base,
+          runs: [
+            {
+              ...base.runs[0]!,
+              status: "failed" as const,
+              rootNodeId: NodeId.make("node:root"),
+              startedAt: now,
+              completedAt: DateTime.add(now, { seconds: 5 }),
+              ...(overrides?.restartContinuationOfRunId === undefined
+                ? {}
+                : { restartContinuationOfRunId: overrides.restartContinuationOfRunId }),
+            },
+          ],
+          providerTurns: [
+            {
+              ...base.providerTurns[0]!,
+              status: "failed" as const,
+              ...(overrides?.promptDropped ? { promptDropped: true as const } : {}),
+            },
+          ],
+          turnItems: [
+            {
+              ...errorItem,
+              failure: {
+                ...errorItem.failure,
+                class: overrides?.failureClass ?? "transport_error",
+                code: overrides?.code === undefined ? "process_exited_nonzero" : overrides.code,
+              },
+            },
+          ],
+        } as unknown as OrchestrationV2ThreadProjection;
+      };
+
+      // Unit checks on predicate and ACP exit-code extraction
+      const crashProj = makeCrashProjection();
+      assert.isTrue(
+        isProviderExitContinuationSource(
+          crashProj.runs[0]!,
+          crashProj.providerTurns,
+          errorItem.failure,
+        ),
+      );
+      assert.equal(
+        acpProcessExitFailureCode(new EffectAcpErrors.AcpProcessExitedError({ signal: "SIGKILL" })),
+        "process_killed_by_signal",
+      );
+      assert.equal(
+        acpProcessExitFailureCode(new EffectAcpErrors.AcpProcessExitedError({ code: 137 })),
+        "process_exited_nonzero",
+      );
+      assert.isUndefined(
+        acpProcessExitFailureCode(new EffectAcpErrors.AcpProcessExitedError({ code: 0 })),
+      );
+      assert.equal(
+        acpProcessExitFailureCode({
+          cause: new EffectAcpErrors.AcpProcessExitedError({ code: 1 }),
+        }),
+        "process_exited_nonzero",
+      );
+
+      const sink: FeatureMetrics.SentryMetricsApi = {
+        count: (name, _value, options) => {
+          metrics.push({ name, attributes: options.attributes });
+        },
+        distribution: (name, _value, options) => {
+          metrics.push({ name, attributes: options.attributes });
+        },
+      };
+
+      const runWith = (projection: OrchestrationV2ThreadProjection) => {
+        const storedMessages: Array<{ readonly id: MessageId }> = [];
+        const localDispatched: Array<OrchestrationV2Command> = [];
+        const layer = Layer.mergeAll(
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: false }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () =>
+              Effect.succeed({ ...projection, messages: storedMessages } as never),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                if (command.type === "message.dispatch") {
+                  if (!storedMessages.some((m) => m.id === command.messageId)) {
+                    storedMessages.push({ id: command.messageId });
+                    localDispatched.push(command);
+                    dispatched.push(command);
+                  }
+                }
+                return { sequence: 1, storedEvents: [] } as never;
+              }),
+            recoverDelegatedTask: () => Effect.void,
+          }),
+        );
+        return {
+          run: () =>
+            continueRestartedRun({
+              threadId,
+              sourceRunId: runId,
+              cause: "provider_exit",
+            }).pipe(
+              Effect.provide(layer),
+              Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+            ),
+          localDispatched,
+        };
+      };
+
+      // Concurrent execution of both restart-continuation and crash-continuation dispatches once.
+      const concurrent = runWith(crashProj);
+      yield* Effect.all([concurrent.run(), concurrent.run()], { concurrency: "unbounded" });
+      assert.lengthOf(concurrent.localDispatched, 1);
+      const msg = concurrent.localDispatched[0]!;
+      assert.equal(msg.type, "message.dispatch");
+      if (msg.type === "message.dispatch") {
+        assert.equal(
+          msg.notification?.summary,
+          "The agent process exited unexpectedly and resumed this turn",
+        );
+        assert.equal(msg.restartContinuationOfRunId, runId);
+      }
+      assert.isTrue(
+        metrics.some(
+          (m) => m.name === "provider.crash_continue" && m.attributes.outcome === "continued",
+        ),
+      );
+      assert.isTrue(metrics.some((m) => m.name === "provider.crash_continue.uptime"));
+
+      // Hard cap of 1 per chain: a crashed continuation does NOT continue again.
+      const capped = runWith(
+        makeCrashProjection({ restartContinuationOfRunId: RunId.make("run:0") }),
+      );
+      yield* capped.run();
+      assert.lengthOf(capped.localDispatched, 0);
+      assert.isTrue(
+        metrics.some(
+          (m) => m.name === "provider.crash_continue" && m.attributes.outcome === "capped",
+        ),
+      );
+
+      // promptDropped or non-crash transport error does NOT continue.
+      const dropped = runWith(makeCrashProjection({ promptDropped: true }));
+      yield* dropped.run();
+      assert.lengthOf(dropped.localDispatched, 0);
+
+      const nonCrash = runWith(makeCrashProjection({ code: "NETWORK_ERROR" }));
+      yield* nonCrash.run();
+      assert.lengthOf(nonCrash.localDispatched, 0);
+    }),
 );

@@ -5,6 +5,7 @@ import {
   type NodeId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RestartCancelledBackgroundWork,
@@ -447,14 +448,44 @@ export function cancelledBeforeStart(
   return run.status === "cancelled" && neverStarted(run);
 }
 
-/** Runs Stop checks for a pending restart continuation, at any ordinal; the outbox decides. */
+/** Runs Stop checks for a pending restart or crash continuation, at any ordinal; the outbox decides. */
 export function stopChecksRestartContinuation(
   run: Pick<OrchestrationV2Run, "status" | "restartContinuationOfRunId">,
 ): boolean {
+  return run.status === "cancelled" || run.status === "failed";
+}
+
+const CRASH_CONTINUATION_FAILURE_CODES: ReadonlySet<string> = new Set([
+  "process_exited_nonzero",
+  "process_killed_by_signal",
+]);
+
+export function isCrashContinuationEligibleFailure(
+  failure: Pick<OrchestrationV2ProviderFailure, "class" | "code"> | null | undefined,
+): boolean {
   return (
-    run.status === "cancelled" ||
-    (run.status === "failed" && run.restartContinuationOfRunId !== undefined)
+    failure != null &&
+    failure.class === "transport_error" &&
+    failure.code != null &&
+    CRASH_CONTINUATION_FAILURE_CODES.has(failure.code)
   );
+}
+
+/**
+ * A mid-turn unexpected provider process exit qualifies for at most one automatic continuation
+ * (`restartContinuationOfRunId === undefined`) when the prompt was already delivered (`!promptDropped`).
+ */
+export function isProviderExitContinuationSource(
+  source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartContinuationOfRunId">,
+  providerTurns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status" | "promptDropped">
+  >,
+  failure: Pick<OrchestrationV2ProviderFailure, "class" | "code"> | null | undefined,
+): boolean {
+  if (source.status !== "failed" || source.restartContinuationOfRunId !== undefined) return false;
+  if (!isCrashContinuationEligibleFailure(failure)) return false;
+  const turn = latestProviderTurnForAttempt(providerTurns, source.activeAttemptId);
+  return turn !== undefined && isDeliveredProviderTurn(turn);
 }
 
 /** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */

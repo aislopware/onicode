@@ -196,6 +196,7 @@ import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
+  isProviderExitContinuationSource,
   isRestartContinuationSource,
   latestContinuation,
   runOutcome,
@@ -4023,6 +4024,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreeSetupPending(projection)
     )
       return;
+    const completedRun = projection.runs.find((run) => run.id === completedRunId);
+    const sourceRun =
+      completedRun?.restartContinuationOfRunId === undefined
+        ? undefined
+        : projection.runs.find((run) => run.id === completedRun.restartContinuationOfRunId);
+    // A crash auto-continuation recovering a failed mid-turn exit releases all queued runs
+    // (including unread user steers and follow-ups) once it completes cleanly.
+    const releasesAllHoldsAfterCrashContinuation = sourceRun?.status === "failed";
     const { messages } = projection;
     const unattended = new Set(
       messages
@@ -4030,7 +4039,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const released = releasesAllHoldsAfterCrashContinuation
+      ? held
+      : held.filter((run) => unattended.has(run.userMessageId));
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -8634,10 +8645,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (command.restartContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
+      const sourceFailure =
+        source === undefined ? null : latestRootProviderFailure(source, projection.turnItems);
       if (
         !source ||
         !(
           isRestartContinuationSource(source, projection.providerTurns) ||
+          isProviderExitContinuationSource(source, projection.providerTurns, sourceFailure) ||
           continuationFailedBeforePrompt(source, projection.providerTurns)
         ) ||
         projection.thread.archivedAt !== null ||
@@ -9706,6 +9720,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
           ) + 1;
       }
+      const steerFollowUpHeldByCrashContinuation =
+        steerFollowUpSource?.status === "failed" &&
+        (yield* awaitsCrashContinuation(steerFollowUpSource).pipe(mapDispatchError(command)));
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,
@@ -9720,10 +9737,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
+        // A pending crash continuation also holds unread steers until recovery completes.
         ...(worktreeMissingRun !== undefined ||
         failedHostRun !== undefined ||
         steerMissedHeld ||
         steerFollowUpSource?.status === "cancelled" ||
+        steerFollowUpHeldByCrashContinuation ||
         noticeFollowsStop ||
         (steerWhenReadyRunId === undefined &&
           heldRunsToRelease.length === 0 &&
@@ -18069,11 +18088,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const getRestartContinuation = (run: OrchestrationV2Run) =>
     effectOutbox.get(`effect:restart-continuation:${run.id}`);
 
+  const getCrashContinuation = (run: OrchestrationV2Run) =>
+    effectOutbox.get(`effect:crash-continuation:${run.id}`);
+
   const isPendingRestartContinuation = (effect: EffectOutbox.OrchestrationEffectV2) =>
     effect.status === "pending" || effect.status === "running";
 
+  const awaitsCrashContinuation = (run: OrchestrationV2Run) =>
+    getCrashContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
+
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
-    getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
+    Effect.all([getRestartContinuation(run), getCrashContinuation(run)]).pipe(
+      Effect.map(
+        ([restartEffect, crashEffect]) =>
+          Option.exists(restartEffect, isPendingRestartContinuation) ||
+          Option.exists(crashEffect, isPendingRestartContinuation),
+      ),
+    );
 
   const childAwaitsRestartContinuation = (
     runs: ReadonlyArray<OrchestrationV2Run>,
@@ -20603,15 +20634,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const dispatch = yield* dispatchWithReceiptEffect(target);
             return { run, dispatch };
           }
-          const continuation = yield* getRestartContinuation(run).pipe(mapDispatchError(command));
-          // The failure reactor may not have acquired this lock to queue its retry yet.
-          const owesContinuation = Option.isSome(continuation)
-            ? isPendingRestartContinuation(continuation.value)
-            : run.status === "failed" &&
+          const owesContinuation =
+            (yield* awaitsRestartContinuation(run).pipe(mapDispatchError(command))) ||
+            (run.status === "failed" &&
               run.restartContinuationOfRunId !== undefined &&
               (yield* readContinuationStartRetry(command.threadId, run.id).pipe(
                 mapDispatchError(command),
-              )) !== undefined;
+              )) !== undefined);
           if (!owesContinuation) return { run };
           if (run.rootNodeId === null || run.providerThreadId === null) {
             return yield* new OrchestratorDispatchError({
@@ -21578,7 +21607,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
     ),
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
-      return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
+      return Effect.all(
+        [
+          effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore),
+          effectOutbox.awaitSettled(`effect:crash-continuation:${run.id}`).pipe(Effect.ignore),
+        ],
+        { discard: true },
+      );
     }),
     steerDeliveryPending: Effect.fn("OrchestratorV2.steerDeliveryPending")(
       function (threadId, messageId) {
