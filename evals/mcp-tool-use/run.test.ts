@@ -1190,6 +1190,18 @@ it.effect(
         output: '{"identifier":"ACME-1"}',
         failed: false,
       });
+      // `.$raw.<tool>` resolves the underlying tool and wraps into the raw shape.
+      assert.deepEqual(
+        JSON.parse(
+          (yield* answerUserMcp(seeded, scriptConfig, "mcp.linear.$raw.create_issue", {})).output,
+        ),
+        {
+          value: { identifier: "ACME-1" },
+          content: [{ type: "text", text: '{"identifier":"ACME-1"}' }],
+          links: [],
+          images: [],
+        },
+      );
       // A `$byArgs` result pages by input; an unmatched page gets its `$default`.
       const page = (after?: string) =>
         answerUserMcp(seeded, scriptConfig, "mcp.linear.list_issues", { after });
@@ -1205,6 +1217,135 @@ it.effect(
       );
       assert.isUndefined(userMcpOp(seeded.testCase, "mcp__browser__vision"));
       assert.equal(normalizeToolName("mcp.linear.list_teams"), "mcp.linear.list_teams");
+      assert.equal(normalizeToolName("mcp.linear.$raw.list_teams"), "mcp.linear.list_teams");
+      // Truncated JSON preview + resource_link auto-follows on normal calls and stays raw on .$raw.
+      const truncatedCase = makeSample(
+        {
+          ...childCase,
+          setup: {
+            ...childCase.setup,
+            role: "top",
+            codeMode: true,
+            mcpServers: {
+              telemetry: {
+                resources: {
+                  "telemetry://runs/latest": {
+                    total: 2,
+                    items: [{ id: "run-1" }, { id: "run-2", error: "OOM" }],
+                  },
+                },
+                tools: [
+                  {
+                    name: "list_runs",
+                    inputSchema: { type: "object", properties: {} },
+                    content: [
+                      {
+                        type: "text",
+                        text: '{"total": 2, "items": [{"id": "run-1"... [truncated]',
+                      },
+                      {
+                        type: "resource_link",
+                        uri: "telemetry://runs/latest",
+                        name: "latest",
+                        mimeType: "application/json",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+        base,
+      );
+      assert.deepEqual(
+        JSON.parse(
+          (yield* answerUserMcp(truncatedCase, scriptConfig, "mcp.telemetry.list_runs", {})).output,
+        ),
+        { total: 2, items: [{ id: "run-1" }, { id: "run-2", error: "OOM" }] },
+      );
+      const rawTruncated = JSON.parse(
+        (yield* answerUserMcp(truncatedCase, scriptConfig, "mcp.telemetry.$raw.list_runs", {}))
+          .output,
+      );
+      assert.equal(rawTruncated.links[0]?.uri, "telemetry://runs/latest");
+      assert.equal(rawTruncated.value, '{"total": 2, "items": [{"id": "run-1"... [truncated]');
+
+      // Sync with UpstreamMcpAdapter rules: valid >= 4 KB JSON, short prose + json mimeType,
+      // and previews diverging past 2,000 chars are NOT auto-followed.
+      const valid6Kb = JSON.stringify({ data: "v".repeat(6_000) });
+      const divergentPreview = `${"X".repeat(2_500)}PREVIEW_TAIL${"C".repeat(1_600)}`;
+      const divergentResource = `${"X".repeat(2_500)}OTHER_TAIL${"C".repeat(2_000)}`;
+      const guardCase = makeSample(
+        {
+          ...childCase,
+          setup: {
+            ...childCase.setup,
+            role: "top",
+            codeMode: true,
+            mcpServers: {
+              telemetry: {
+                resources: {
+                  "telemetry://complete": { replaced: true },
+                  "telemetry://report": { replaced: true },
+                  "telemetry://divergent": divergentResource,
+                },
+                tools: [
+                  {
+                    name: "complete_json",
+                    inputSchema: { type: "object", properties: {} },
+                    content: [
+                      { type: "text", text: valid6Kb },
+                      {
+                        type: "resource_link",
+                        uri: "telemetry://complete",
+                        mimeType: "application/json",
+                      },
+                    ],
+                  },
+                  {
+                    name: "short_prose",
+                    inputSchema: { type: "object", properties: {} },
+                    content: [
+                      { type: "text", text: "Created report." },
+                      {
+                        type: "resource_link",
+                        uri: "telemetry://report",
+                        mimeType: "application/json",
+                      },
+                    ],
+                  },
+                  {
+                    name: "divergent",
+                    inputSchema: { type: "object", properties: {} },
+                    content: [
+                      { type: "text", text: divergentPreview },
+                      {
+                        type: "resource_link",
+                        uri: "telemetry://divergent",
+                        mimeType: "text/plain",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+        base,
+      );
+      assert.equal(
+        (yield* answerUserMcp(guardCase, scriptConfig, "mcp.telemetry.complete_json", {})).output,
+        valid6Kb,
+      );
+      assert.equal(
+        (yield* answerUserMcp(guardCase, scriptConfig, "mcp.telemetry.short_prose", {})).output,
+        "Created report.",
+      );
+      assert.equal(
+        (yield* answerUserMcp(guardCase, scriptConfig, "mcp.telemetry.divergent", {})).output,
+        divergentPreview,
+      );
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 

@@ -38,6 +38,15 @@ export class ScriptCallAbort extends Context.Reference<{ aborted: boolean } | un
   { defaultValue: () => undefined },
 ) {}
 
+/**
+ * Set on one script call's fiber by `CodeModeRunner`; ops can attach a one-line stderr note
+ * without wrapping or mutating the op's pure return value.
+ */
+export class ScriptCallNote extends Context.Reference<{ note?: string | undefined } | undefined>(
+  "onicode/codeMode/ScriptCallNote",
+  { defaultValue: () => undefined },
+) {}
+
 /** The `ExecContext` readers over one exec's cells. */
 export const cellReaders = (cells: ExecCells) => ({
   isBackground: () => cells.background.value,

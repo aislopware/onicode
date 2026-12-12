@@ -64,6 +64,12 @@ import {
 } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import { MEMORY_INDEX_HEADER } from "../../apps/server/src/memory/memoryPrompts.ts";
 import {
+  isFollowableResourceUri,
+  matchesResourcePrefix,
+  parseTextValue,
+  shouldTriggerResourceLinkFollow,
+} from "../../apps/server/src/codeMode/upstream/UpstreamMcpAdapter.ts";
+import {
   indexTypings,
   mcpDocsNote,
   serverSignatures,
@@ -646,12 +652,15 @@ export const McpToolUseCase = Schema.Struct({
         Schema.String,
         Schema.Struct({
           catalog: Schema.optional(Schema.String),
+          resources: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
           tools: Schema.Array(
             Schema.Struct({
               name: Schema.String,
               description: Schema.optional(Schema.String),
               inputSchema: Schema.Record(Schema.String, Schema.Unknown),
               result: Schema.optional(Schema.Unknown),
+              rawResult: Schema.optional(Schema.Unknown),
+              content: Schema.optional(Schema.Array(Schema.Record(Schema.String, Schema.Unknown))),
             }),
           ),
         }),
@@ -788,8 +797,14 @@ const CODEX_NAMES: Readonly<Record<string, string>> = {
   web__run: "WebFetch",
 };
 export const normalizeToolName = (name: string) => {
-  // A user MCP server's tool, as a runner records it: `mcp.<server>.<tool>`.
-  if (/^mcp\.[^.]+\.[^.]+$/.test(name)) return name;
+  // A user MCP server's tool, as a runner records it: `mcp.<server>.<tool>` (or `.$raw.<tool>`).
+  if (name.startsWith("mcp.")) {
+    const [, server, rest] = /^mcp\.([^.]+)\.(.+)$/.exec(name) ?? [];
+    if (server !== undefined && rest !== undefined) {
+      const tool = rest.startsWith("$raw.") && rest.length > 5 ? rest.slice(5) : rest;
+      return `mcp.${server}.${tool}`;
+    }
+  }
   const bare = name.slice(name.lastIndexOf(".") + 1);
   return isOniName(bare)
     ? bare.slice(ONICODE_PREFIX.length)
@@ -1877,11 +1892,11 @@ export const turnContext = (sample: Sample): ReadonlyArray<string> => {
 /** The case's MCP servers as Onicode lists them once each has answered. */
 const listedMcpServers = (testCase: McpToolUseCase) =>
   Object.entries(testCase.setup.mcpServers ?? {}).map(
-    ([server, { tools }]) =>
+    ([server, { tools, resources }]) =>
       [
         server,
         {
-          resources: false,
+          resources: resources !== undefined,
           tools: tools.map(({ name, description, inputSchema }) => ({
             name,
             ...(description === undefined ? {} : { description }),
@@ -1940,7 +1955,13 @@ export const withCatalogs = (testCase: McpToolUseCase, dir: string): McpToolUseC
           inputSchema: empty ? tool.inputSchema : override.inputSchema,
         };
       });
-      return [name, { tools: [...tools, ...own.values()] }];
+      return [
+        name,
+        {
+          ...(server.resources === undefined ? {} : { resources: server.resources }),
+          tools: [...tools, ...own.values()],
+        },
+      ];
     }),
   );
   return { ...testCase, setup: { ...testCase.setup, mcpServers: merged } };
@@ -1953,9 +1974,9 @@ export const userMcpOp = (testCase: McpToolUseCase, name: string) => {
 };
 
 /**
- * One call of a user MCP server's tool, `mcp.<server>.<tool>`: the tool's `result` (a value or a
- * `nextMock` mock), else the simulator's answer. A server the case lacks fails as Onicode's pool
- * does.
+ * One call of a user MCP server's tool, `mcp.<server>.<tool>` (or `mcp.<server>.$raw.<tool>` /
+ * `$resources.*`): the tool's `content` or `result` (a value or a `nextMock` mock), else the
+ * simulator's answer. A server the case lacks fails as Onicode's pool does.
  */
 export const answerUserMcp = Effect.fn("evaluateMcpToolUse.answerUserMcp")(function* (
   sample: Sample,
@@ -1963,17 +1984,117 @@ export const answerUserMcp = Effect.fn("evaluateMcpToolUse.answerUserMcp")(funct
   op: string,
   input: unknown,
 ) {
-  const [, server = "", tool = ""] = /^mcp\.([^.]+)\.(.+)$/.exec(op) ?? [];
+  const [, server = "", rawTool = ""] = /^mcp\.([^.]+)\.(.+)$/.exec(op) ?? [];
   const known = sample.testCase.setup.mcpServers?.[server];
   if (known === undefined) {
     return { output: `${server} is not one of this thread's MCP servers.`, failed: true };
   }
+  if (rawTool === "$resources.list") {
+    if (known.resources === undefined) {
+      return { output: `${server} has no resources.`, failed: true };
+    }
+    const list = Object.keys(known.resources).map((uri) => ({ uri, name: uri }));
+    return { output: valueText(list), failed: false };
+  }
+  if (rawTool === "$resources.read") {
+    if (known.resources === undefined) {
+      return { output: `${server} has no resources.`, failed: true };
+    }
+    const uri = isRecord(input) && typeof input.uri === "string" ? input.uri : "";
+    if (!Object.hasOwn(known.resources, uri)) {
+      return { output: `${server} has no resource ${uri}.`, failed: true };
+    }
+    const entry = known.resources[uri];
+    const text = valueText(entry);
+    return { output: valueText([{ uri, text }]), failed: false };
+  }
+  const isRaw = rawTool.startsWith("$raw.") && rawTool.length > 5;
+  const tool = isRaw ? rawTool.slice(5) : rawTool;
   const fixed = known.tools.find((entry) => entry.name === tool);
   if (fixed === undefined) return { output: `${server} has no tool ${tool}.`, failed: true };
-  const result = nextMock(sample, op, fixed.result, input);
-  if (result !== undefined) return { output: valueText(result), failed: false };
-  const output = yield* simulated(sample, config, { tool: op, input });
-  return { output, failed: /^(Exit code [1-9]|<tool_use_error>)/.test(output) };
+  const rawOp = isRaw ? `mcp.${server}.${tool}` : op;
+  if (fixed.content !== undefined) {
+    const textBlocks = fixed.content.flatMap((block) =>
+      block.type === "text" && typeof block.text === "string" ? [block.text] : [],
+    );
+    const links = fixed.content.flatMap((block) =>
+      block.type === "resource_link" && typeof block.uri === "string"
+        ? [
+            {
+              uri: block.uri,
+              ...(typeof block.name === "string" ? { name: block.name } : {}),
+              ...(typeof block.title === "string" ? { title: block.title } : {}),
+              ...(typeof block.description === "string" ? { description: block.description } : {}),
+              ...(typeof block.mimeType === "string" ? { mimeType: block.mimeType } : {}),
+            },
+          ]
+        : [],
+    );
+    const previewText = textBlocks.join("\n");
+    const previewValue = textBlocks.length > 0 ? parseTextValue(textBlocks).value : null;
+    if (isRaw) {
+      return {
+        output: valueText({
+          value: previewValue,
+          content: fixed.content,
+          links,
+          images: [],
+        }),
+        failed: false,
+      };
+    }
+    if (textBlocks.length > 0 && links.length === 1 && known.resources !== undefined) {
+      const link = links[0]!;
+      if (
+        shouldTriggerResourceLinkFollow(textBlocks) &&
+        isFollowableResourceUri(link.uri) &&
+        Object.hasOwn(known.resources, link.uri)
+      ) {
+        const resourceEntry = known.resources[link.uri];
+        const resourceText = valueText(resourceEntry);
+        if (matchesResourcePrefix(previewText, resourceText)) {
+          return { output: valueText(parseTextValue([resourceText]).value), failed: false };
+        }
+      }
+    }
+    return { output: textBlocks.length > 0 ? valueText(previewValue) : "", failed: false };
+  }
+  const result = nextMock(
+    sample,
+    rawOp,
+    isRaw && fixed.rawResult !== undefined ? fixed.rawResult : fixed.result,
+    input,
+  );
+  if (result !== undefined) {
+    if (isRaw && fixed.rawResult === undefined) {
+      const text = valueText(result);
+      return {
+        output: valueText({
+          value: result,
+          content: [{ type: "text", text }],
+          links: [],
+          images: [],
+        }),
+        failed: false,
+      };
+    }
+    return { output: valueText(result), failed: false };
+  }
+  const output = yield* simulated(sample, config, { tool: rawOp, input });
+  const failed = /^(Exit code [1-9]|<tool_use_error>)/.test(output);
+  if (isRaw && !failed) {
+    const value = Option.getOrElse(decodeJson(output), () => output);
+    return {
+      output: valueText({
+        value,
+        content: [{ type: "text", text: output }],
+        links: [],
+        images: [],
+      }),
+      failed: false,
+    };
+  }
+  return { output, failed };
 });
 
 export const buildMessages = (sample: Sample) => {

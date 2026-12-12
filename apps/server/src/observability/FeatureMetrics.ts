@@ -183,17 +183,57 @@ export const codeModeJsonParseErrors = counter(
 
 const MCP_RESULT_SHAPES = [
   "structured",
-  "single_json",
-  "single_text",
-  "json_array",
-  "joined_text",
-  "content",
+  "json",
+  "text",
+  "resource_text",
+  "images",
+  "empty",
 ] as const;
 
 export const codeModeMcpResultShapes = counter(
   "code_mode.mcp_result_shape",
   "Shapes returned by upstream MCP tool calls after Onicode unwrapping.",
   { shape: MCP_RESULT_SHAPES },
+);
+
+const MCP_LINK_FOLLOW_OUTCOMES = [
+  "adopted",
+  "prefix_mismatch",
+  "read_failed",
+  "timeout",
+  "too_large",
+  "skipped",
+] as const;
+export type McpLinkFollowOutcome = (typeof MCP_LINK_FOLLOW_OUTCOMES)[number];
+
+export const codeModeMcpLinkFollow = counter(
+  "code_mode.mcp_link_follow",
+  "Outcomes of auto-following a truncated MCP tool preview's resource_link.",
+  { outcome: MCP_LINK_FOLLOW_OUTCOMES },
+);
+
+const MCP_DROPPED_BLOCK_KINDS = ["image", "link", "resource", "audio"] as const;
+export type McpDroppedBlockKind = (typeof MCP_DROPPED_BLOCK_KINDS)[number];
+
+export const codeModeMcpDroppedBlocks = counter(
+  "code_mode.mcp_dropped_blocks",
+  "Non-value MCP content blocks omitted from unwrapped tool results (accessible via .$raw).",
+  { kind: MCP_DROPPED_BLOCK_KINDS },
+);
+
+export const codeModeMcpRawCall = counter(
+  "code_mode.mcp_raw_call",
+  "Upstream MCP tool calls invoked through .$raw(args).",
+  {},
+);
+
+export const codeModeItemStatus = counter(
+  "code_mode.item_status",
+  "Terminal status recorded on run_code tool-call items by provider.",
+  {
+    provider: PROVIDER_KINDS,
+    status: ["completed", "failed", "interrupted"],
+  },
 );
 
 export const codeModeRunnerSpawn = distribution(
@@ -782,6 +822,10 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   codeModeRetries,
   codeModeJsonParseErrors,
   codeModeMcpResultShapes,
+  codeModeMcpLinkFollow,
+  codeModeMcpDroppedBlocks,
+  codeModeMcpRawCall,
+  codeModeItemStatus,
   codeModeApprovals,
   codeModeApprovalWait,
   codeModeRunnerSpawn,

@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@onicode/contracts";
+import { ProviderInstanceId, RUN_CODE_TOOL_NAME } from "@onicode/contracts";
 import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
 import { CodeModeGrants } from "@onicode/provider-core/server/CodeModeGrants";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
@@ -33,6 +33,10 @@ import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import {
+  CLAUDE_CODE_MODE_ALLOWED_TOOLS,
+  CLAUDE_CODE_MODE_READ_ONLY_ALLOWED_TOOLS,
+} from "../orchestration-v2/Adapters/ClaudeCodeMode.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -341,4 +345,32 @@ it.effect("keeps code-mode advertised direct tool list identical across capabili
     );
     expect(full).toBe(minimal);
   }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
+it.effect(
+  "keeps CLAUDE_CODE_MODE_ALLOWED_TOOLS equal to registered, thread-visible, non-withheld Onicode MCP tools minus run_code",
+  () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpServer.McpServer;
+      const codeMode = new Set(["code-mode"]);
+      const directTools = mcp.tools.filter(({ tool, annotations }) => {
+        const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+        if (
+          enabledWhen === McpInvocationContext.hiddenFromThreads ||
+          enabledWhen === McpInvocationContext.linkedCallersOnly
+        ) {
+          return false;
+        }
+        return tool.name !== RUN_CODE_TOOL_NAME && !isWithheld(codeMode, tool.name);
+      });
+      expect([...CLAUDE_CODE_MODE_ALLOWED_TOOLS].toSorted()).toEqual(
+        directTools.map(({ tool }) => `mcp__onicode__${tool.name}`).toSorted(),
+      );
+      expect([...CLAUDE_CODE_MODE_READ_ONLY_ALLOWED_TOOLS].toSorted()).toEqual(
+        directTools
+          .filter(({ tool }) => tool.annotations?.readOnlyHint === true)
+          .map(({ tool }) => `mcp__onicode__${tool.name}`)
+          .toSorted(),
+      );
+    }).pipe(Effect.provide(layerAdvertisedTools)),
 );

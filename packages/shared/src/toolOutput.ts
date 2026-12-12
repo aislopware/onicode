@@ -155,7 +155,42 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
 
 // `[ok · 1.25 s]`: the first line of a script's result text in the first Bun builds, which still
 // wrapped it in a JSON envelope; the header since then also names the exec.
-const RUN_CODE_STATUS_LINE = /^\[[^\]\n]{1,64} · \d+(?:\.\d+)? s\](?:\n|$)/;
+const RUN_CODE_STATUS_LINE = /^\[([^\]\n]{1,64}) · \d+(?:\.\d+)? s\](?:\n|$)/;
+
+const RUN_CODE_OK_HEADER_STATUSES: ReadonlySet<string> = new Set([
+  "ok",
+  "detached",
+  "running",
+  "queued",
+]);
+
+export type RunCodeItemStatus = "completed" | "failed" | "interrupted";
+
+function runCodeHeaderStatus(text: string): string | undefined {
+  const header = parseRunCodeHeader(text);
+  if (header !== undefined) return header.status;
+  return RUN_CODE_STATUS_LINE.exec(text)?.[1];
+}
+
+function statusFromRunCodeHeader(headerStatus: string): RunCodeItemStatus {
+  if (RUN_CODE_OK_HEADER_STATUSES.has(headerStatus)) return "completed";
+  if (headerStatus === "stopped") return "interrupted";
+  return "failed";
+}
+
+function statusFromRunCodeEnvelope(
+  envelope: Record<PropertyKey, unknown>,
+  text?: string,
+): RunCodeItemStatus {
+  if (envelope.ok === true) return "completed";
+  const error = Predicate.isObject(envelope.error) ? envelope.error : undefined;
+  if (error?.reason === "stopped") return "interrupted";
+  const headerText = typeof envelope.text === "string" ? envelope.text : text;
+  if (headerText !== undefined && runCodeHeaderStatus(headerText) === "stopped") {
+    return "interrupted";
+  }
+  return "failed";
+}
 
 /**
  * The JSON a script returned, out of its result text. That text is a header, the script's
@@ -193,10 +228,21 @@ function firstText(value: unknown, depth = 0): string | undefined {
     return undefined;
   }
   if (!Predicate.isObject(value)) return undefined;
-  if (value.type === "text") return typeof value.text === "string" ? value.text : undefined;
-  return value.type === "content" || (value.type === undefined && "content" in value)
-    ? firstText(value.content, depth + 1)
-    : undefined;
+  if (value.type === "text" || value.type === "Text") {
+    return typeof value.text === "string" ? value.text : undefined;
+  }
+  if (value.type === "content") {
+    return firstText(value.content, depth + 1);
+  }
+  if (value.type === undefined) {
+    for (const key of ["content", "text", "result", "structuredContent"] as const) {
+      if (key in value) {
+        const text = firstText(value[key], depth + 1);
+        if (text !== undefined) return text;
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -240,6 +286,49 @@ export function readRunCodeEnvelope(value: unknown): Record<PropertyKey, unknown
 }
 
 /**
+ * Turn item status for a `run_code` envelope or raw tool output.
+ * Returns `undefined` when `value` carries neither a `run_code` envelope nor a result header.
+ */
+export function runCodeItemStatus(value: unknown): RunCodeItemStatus | undefined {
+  return runCodeItemStatusAtDepth(value, 0);
+}
+
+function runCodeItemStatusAtDepth(value: unknown, depth: number): RunCodeItemStatus | undefined {
+  if (depth > 2) return undefined;
+  if (isRunCodeEnvelope(value)) {
+    return statusFromRunCodeEnvelope(value);
+  }
+  const meta =
+    Predicate.isObject(value) && Predicate.isObject(value._meta)
+      ? value._meta[RUN_CODE_META_KEY]
+      : undefined;
+  if (isRunCodeEnvelope(meta)) {
+    return statusFromRunCodeEnvelope(
+      meta,
+      typeof meta.text === "string" ? meta.text : firstText(value),
+    );
+  }
+  const text = firstText(value);
+  if (text === undefined) return undefined;
+  const headerStatus = runCodeHeaderStatus(text);
+  if (headerStatus !== undefined) {
+    return statusFromRunCodeHeader(headerStatus);
+  }
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith("{") && text.length <= RUN_CODE_PARSED_BYTES) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Predicate.isObject(parsed)) {
+        return runCodeItemStatusAtDepth(parsed, depth + 1);
+      }
+    } catch {
+      // Plain text that happens to start with `{`.
+    }
+  }
+  return undefined;
+}
+
+/**
  * A `run_code` result's envelope carries the script's return value in its text, so the readers
  * find a returned tool result's fields there; `ok: false` is the script's failure.
  */
@@ -255,7 +344,9 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
   // An oversized text still leaves the `_meta` envelope, which says what the script saved.
   const found = runCodeResultOf(value, budget.exceeded ? undefined : result.data);
   if (found === undefined) return { result, budget };
-  const failed = result.failed || found.envelope.ok === false;
+  const runCodeStatus = statusFromRunCodeEnvelope(found.envelope, found.text);
+  const failed =
+    runCodeStatus === "interrupted" ? false : result.failed || found.envelope.ok === false;
   const { text } = found;
   // The value is a slice of the text the read above already counted.
   const valueBudget: ResultReadBudget = {
@@ -265,7 +356,11 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
   };
   // `_meta` says whether the script returned; a text-only result's last JSON block is a guess.
   const valueText =
-    text !== undefined && !failed && !valueBudget.exceeded && found.returned !== false
+    text !== undefined &&
+    !failed &&
+    found.envelope.ok !== false &&
+    !valueBudget.exceeded &&
+    found.returned !== false
       ? runCodeValueText(text)
       : "";
   const returned = valueText === "" ? undefined : readResult(valueText, valueBudget, 1).data;
@@ -300,9 +395,15 @@ export function runCodeItemOutput(
       : typeof output === "string"
         ? [{ type: "text", text: output }]
         : [];
+  const itemStatus = statusFromRunCodeEnvelope(envelope, firstText(output));
+  const baseOutput = Predicate.isObject(output) ? output : undefined;
+  const restOutput =
+    baseOutput !== undefined && itemStatus === "interrupted" && baseOutput.isError === true
+      ? Object.fromEntries(Object.entries(baseOutput).filter(([key]) => key !== "isError"))
+      : (baseOutput ?? {});
   return {
-    ...(Predicate.isObject(output) ? output : {}),
-    ...(envelope.ok ? {} : { isError: true }),
+    ...restOutput,
+    ...(itemStatus === "failed" ? { isError: true } : {}),
     content: [
       ...reported.filter((block) => readToolOutputImage(block) === null),
       ...images.map((image) => ({

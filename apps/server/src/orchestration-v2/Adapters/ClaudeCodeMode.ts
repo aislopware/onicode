@@ -1,13 +1,16 @@
 import type { HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
 import { oniError, OniError, RUN_CODE_TOOL_NAME, decodeRunCodeInput } from "@onicode/contracts";
 import type { OnicodeApprovalCard } from "@onicode/provider-acp/server/adapter";
-import { ONICODE_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { scriptCard } from "../../codeMode/CodeModeBoundary.ts";
 import type { CodeModeDirs, CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
 import type { HubExecControl } from "../../codeMode/HubExecControl.ts";
+import {
+  CODE_MODE_DIRECT_TOOL_NAMES,
+  CODE_MODE_READ_ONLY_DIRECT_TOOL_NAMES,
+} from "../../mcp/McpToolExposure.ts";
 
 /**
  * The first Claude Code that honours an MCP tool's `_meta` `anthropic/alwaysLoad` and
@@ -39,10 +42,23 @@ export const claudeCliTooOld = (version: string | null | undefined) => {
   return false;
 };
 
-/** Never `run_code`: the CLI's mode, the user's rules and `auto` judge it as they judge Bash. */
-export const CLAUDE_CODE_MODE_ALLOWED_TOOLS: ReadonlyArray<string> = [...ONICODE_MCP_TOOL_NAMES]
-  .filter((name) => name !== RUN_CODE_TOOL_NAME)
-  .map((name) => `mcp__onicode__${name}`);
+/**
+ * Direct Onicode MCP tools pre-approved for Claude code-mode sessions.
+ * Never `run_code` or a `mcp__onicode__*` wildcard: the CLI's mode, the user's rules and `auto`
+ * judge `run_code` as they judge Bash. Covered tools are unlisted and refused at call time.
+ */
+export const CLAUDE_CODE_MODE_ALLOWED_TOOLS: ReadonlyArray<string> =
+  CODE_MODE_DIRECT_TOOL_NAMES.filter((name) => name !== RUN_CODE_TOOL_NAME).map(
+    (name) => `mcp__onicode__${name}`,
+  );
+
+/**
+ * Read-only subset of {@link CLAUDE_CODE_MODE_ALLOWED_TOOLS} for read-only sandboxes (e.g. Plan mode).
+ */
+export const CLAUDE_CODE_MODE_READ_ONLY_ALLOWED_TOOLS: ReadonlyArray<string> =
+  CODE_MODE_READ_ONLY_DIRECT_TOOL_NAMES.filter((name) => name !== RUN_CODE_TOOL_NAME).map(
+    (name) => `mcp__onicode__${name}`,
+  );
 
 export const CLAUDE_RUN_CODE_READ_ONLY_REASON =
   "Scripts can't run in a read-only sandbox. The script did not run.";

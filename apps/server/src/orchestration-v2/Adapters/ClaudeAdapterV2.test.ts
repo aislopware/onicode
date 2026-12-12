@@ -835,8 +835,8 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     );
   });
 
-  it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
-    const readOnlyToolNames = [
+  it("matches the read-only allowlist to the code-mode direct read-only tools", () => {
+    const readOnlyDirectToolNames = [
       ...Object.values(OrchestratorToolkit.tools),
       ...Object.values(ThreadToolkit.tools),
       ...Object.values(WorktreeToolkit.tools),
@@ -852,13 +852,17 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__onicode__${tool.name}`)
+      .filter((name) => ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS.includes(name))
       .sort();
 
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
-    assert.include(readOnlyToolNames, "mcp__onicode__oni_background_wait");
+    assert.deepEqual(readOnlyDirectToolNames, [
+      "mcp__onicode__oni_background_wait",
+      "mcp__onicode__send_to_user",
+    ]);
     assert.deepEqual(
       [...ClaudeAdapterV2.CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS].sort(),
-      readOnlyToolNames,
+      readOnlyDirectToolNames,
     );
   });
 });
@@ -6804,7 +6808,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.isUndefined(opened.hooks?.ConfigChange);
           assert.isDefined(opened.hooks?.PreCompact);
           const allowedTools = opened.allowedTools ?? [];
-          assert.include(allowedTools, "mcp__onicode__oni_thread_read");
+          assert.include(allowedTools, "mcp__onicode__send_to_user");
+          assert.notInclude(allowedTools, "mcp__onicode__oni_thread_read");
           assert.notInclude(allowedTools, ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL);
           assert.notInclude(allowedTools, "mcp__onicode__*");
           assert.includeMembers(opened.additionalDirectories ?? [], [
@@ -7122,6 +7127,120 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           });
           assert.isUndefined(yield* mcpSessions.takeRunCodeResult(harness.threadId, { toolUseId }));
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
+    );
+
+    it.effect.each([
+      {
+        name: "failed script settles item and node as failed even when wire is_error is false",
+        envelope: {
+          ok: false,
+          execId: "exec-claude-failed",
+          error: { code: "internal" as const, message: "boom", reason: "script_threw" },
+        },
+        text: "[exit 1 · 0.20 s · exec-claude-failed]\nError: boom",
+        expected: "failed" as const,
+      },
+      {
+        name: "stopped script settles item and node as interrupted even when wire is_error is false",
+        envelope: {
+          ok: false,
+          execId: "exec-claude-stopped",
+          error: { code: "unavailable" as const, message: "Stopped.", reason: "stopped" },
+        },
+        text: "[stopped · 0.10 s · exec-claude-stopped]\nOniError unavailable (stopped): Stopped.",
+        expected: "interrupted" as const,
+      },
+      {
+        name: "detached script stays completed",
+        envelope: {
+          ok: true,
+          execId: "exec-claude-detached",
+          detached: true as const,
+        },
+        text: "[running · exec-claude-detached · detached]\nThe script runs on in the background.",
+        expected: "completed" as const,
+      },
+      {
+        name: "background queued script stays completed",
+        envelope: {
+          ok: true,
+          execId: "exec-claude-queued",
+          status: "queued" as const,
+        },
+        text: "[queued · exec-claude-queued · background]",
+        expected: "completed" as const,
+      },
+    ])("run_code item status: $name", ({ envelope, text, expected }) =>
+      Effect.gen(function* () {
+        const { codeMode } = yield* makeCodeMode;
+        const { harness, mcpSessions } = yield* openCodeModeTurn({ codeMode });
+        const toolUseId = `toolu_${envelope.execId}`;
+        yield* mcpSessions.recordRunCodeResult(harness.threadId, { toolUseId }, envelope);
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "assistant",
+            uuid: `assistant-${envelope.execId}`,
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              id: `msg-${envelope.execId}`,
+              type: "message",
+              role: "assistant",
+              model: "claude-sonnet-4-6",
+              content: [
+                {
+                  type: "tool_use",
+                  id: toolUseId,
+                  name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+                  input: { code: READ },
+                },
+              ],
+            },
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "user",
+            uuid: `result-${envelope.execId}`,
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: toolUseId,
+                  content: [{ type: "text", text }],
+                  is_error: false,
+                },
+              ],
+            },
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: `terminal-${envelope.execId}`, result: "Done" }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+        const item = harness.events
+          .flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.nativeItemRef?.nativeId === toolUseId
+              ? [event.turnItem]
+              : [],
+          )
+          .at(-1);
+        const node = harness.events
+          .flatMap((event) =>
+            event.type === "node.updated" && event.node.nativeItemRef?.nativeId === toolUseId
+              ? [event.node]
+              : [],
+          )
+          .at(-1);
+        assert.strictEqual(item?.status, expected);
+        assert.strictEqual(node?.status, expected);
+      }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
   });
 
@@ -22410,6 +22529,95 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       );
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "projects failed, stopped, and detached run_code calls from a subagent transcript without a live envelope",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWorkflowHarness;
+        const transcriptPath = NodePath.join(harness.transcriptDir, "agent-a1.jsonl");
+        const transcript = [
+          transcriptLine({
+            type: "user",
+            uuid: "line-rc-prompt",
+            message: { role: "user", content: "Run code checks." },
+          }),
+          memberAssistantLine("line-rc-calls", "msg_a1_rc", [
+            {
+              type: "tool_use",
+              id: "toolu_sub_rc_failed",
+              name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+              input: { code: "throw new Error('boom');" },
+            },
+            {
+              type: "tool_use",
+              id: "toolu_sub_rc_stopped",
+              name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+              input: { code: "await new Promise(() => {});" },
+            },
+            {
+              type: "tool_use",
+              id: "toolu_sub_rc_detached",
+              name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+              input: { code: "await oni.issues.list({});" },
+            },
+            {
+              type: "tool_use",
+              id: "toolu_sub_rc_ok",
+              name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+              input: { code: "return 1;" },
+            },
+          ]),
+          memberToolResultLine(
+            "line-rc-failed",
+            "toolu_sub_rc_failed",
+            "[exit 1 · 0.20 s · exec-sub-1]\nError: boom",
+          ),
+          memberToolResultLine(
+            "line-rc-stopped",
+            "toolu_sub_rc_stopped",
+            "[stopped · 0.10 s · exec-sub-2]\nOniError unavailable (stopped): Stopped.",
+          ),
+          memberToolResultLine(
+            "line-rc-detached",
+            "toolu_sub_rc_detached",
+            "[running · exec-sub-3 · detached]\nThe script runs on in the background.",
+          ),
+          memberToolResultLine("line-rc-ok", "toolu_sub_rc_ok", "[ok · 0.05 s · exec-sub-4]\n1"),
+        ].join("");
+        NodeFS.writeFileSync(transcriptPath, transcript);
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-subagent-run-code-status"),
+            text: "Run the alpha workflow.",
+            attachments: [],
+          }),
+        );
+        yield* launchWorkflow({ harness, snapshotUuid: "00000000-0000-4000-8000-000000001369" });
+        const threadId = workflowMemberEvents(harness.events, 1)[0]?.subagent.childThreadId;
+        const statusByToolUseId = new Map(
+          latestMemberThreadItems(harness.events, threadId).flatMap((item) =>
+            item.type === "dynamic_tool" && typeof item.nativeItemRef?.nativeId === "string"
+              ? [[item.nativeItemRef.nativeId, item.status] as const]
+              : [],
+          ),
+        );
+        assert.deepEqual(Object.fromEntries(statusByToolUseId), {
+          toolu_sub_rc_failed: "failed",
+          toolu_sub_rc_stopped: "interrupted",
+          toolu_sub_rc_detached: "completed",
+          toolu_sub_rc_ok: "completed",
+        });
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-00000000136a", result: "Done." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // Claude throttles full workflow snapshots; between them it sends only tool-count deltas.

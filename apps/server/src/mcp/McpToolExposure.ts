@@ -1,4 +1,8 @@
+import * as Context from "effect/Context";
+import { Tool } from "effect/ai";
+
 import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "../codeMode/codeModeCatalogue.ts";
+import { CODE_MODE_BUILT_IN_TOOLS } from "../codeMode/codeModeOps.ts";
 
 /** What a session's browser driver does itself, when it works the Browser panel's pages. */
 const DRIVEN_PAGE_TOOLS: ReadonlySet<string> = new Set([
@@ -16,6 +20,31 @@ const isWithheldForThread = (capabilities: ReadonlySet<string>, tool: string) =>
 const CODE_MODE_DIRECT_ONLY_TOOLS: ReadonlySet<string> = new Set(
   CODE_MODE_OP_CATALOGUE.filter((op) => op.directOnly).map((op) => op.tool),
 );
+
+/**
+ * Thread-visible direct Onicode MCP tools outside `CODE_MODE_OP_CATALOGUE` (e.g. feature-gated
+ * tools not covered by code mode that remain directly callable when enabled).
+ */
+const CODE_MODE_UNCOVERED_THREAD_DIRECT_TOOLS: ReadonlyArray<string> = ["oni_thread_group"];
+
+/**
+ * Single source of truth for registered, thread-visible Onicode MCP tools that remain directly
+ * callable alongside `run_code` (never `run_code` itself). Drift-guarded against the live MCP
+ * server tool list in `AgentContextBudget.test.ts`.
+ */
+export const CODE_MODE_DIRECT_TOOL_NAMES: ReadonlyArray<string> = [
+  ...new Set([...CODE_MODE_DIRECT_ONLY_TOOLS, ...CODE_MODE_UNCOVERED_THREAD_DIRECT_TOOLS]),
+];
+
+/**
+ * Subset of {@link CODE_MODE_DIRECT_TOOL_NAMES} annotated `Tool.Readonly === true`, safe to
+ * pre-approve in read-only sandboxes (e.g. Claude Plan mode).
+ */
+export const CODE_MODE_READ_ONLY_DIRECT_TOOL_NAMES: ReadonlyArray<string> =
+  CODE_MODE_DIRECT_TOOL_NAMES.filter((name) => {
+    const tool = CODE_MODE_BUILT_IN_TOOLS[name];
+    return tool !== undefined && Context.get(tool.annotations, Tool.Readonly);
+  });
 
 /**
  * Direct tools a code-mode thread reaches through `run_code` instead. Static per provider session

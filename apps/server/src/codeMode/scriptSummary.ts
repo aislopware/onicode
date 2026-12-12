@@ -5,7 +5,7 @@ import type { CodeModeScriptAction, CodeModeScriptSummary } from "@onicode/contr
 import { graphemeFloor } from "@onicode/shared/String";
 
 import { parseScriptSource } from "./scriptEntry.ts";
-import { parseUpstreamOp } from "./upstream/upstreamOps.ts";
+import { parseUpstreamOp, unwrapRawTool } from "./upstream/upstreamOps.ts";
 
 const MAX_SUMMARY_ACTIONS = 6;
 const MAX_TITLE_CHARS = 72;
@@ -500,16 +500,18 @@ export function classifyRuntimeCodeModeOp(
   }
   const upstream = parseUpstreamOp(op);
   if (upstream !== undefined) {
+    const { tool: actualTool } = unwrapRawTool(upstream.tool);
     const record = asRecord(args);
     const delegatedName =
-      upstream.tool === "call" && typeof record?.name === "string"
+      actualTool === "call" && typeof record?.name === "string"
         ? nonEmptyTrimmed(record.name, MAX_TARGET_CHARS)
         : undefined;
+    const normalizedOp = `mcp.${upstream.server}.${actualTool}`;
     return {
       kind: "mcp",
-      op,
+      op: normalizedOp,
       server: upstream.server,
-      target: delegatedName ?? nonEmptyTrimmed(upstream.tool, MAX_TARGET_CHARS),
+      target: delegatedName ?? nonEmptyTrimmed(actualTool, MAX_TARGET_CHARS),
     };
   }
   const record = asRecord(args);
@@ -896,8 +898,10 @@ function bindingFromInit(
   if (head === "browser" && second === "obu") return { kind: "path", segments: chain.segments };
   if (head === "device" && second === "command") return { kind: "path", segments: chain.segments };
   if (head === "computer" && second === "tools") return { kind: "path", segments: chain.segments };
-  if (head === "mcp" && second !== undefined && chain.segments.length === 2) {
-    return { kind: "mcp", server: second };
+  if (head === "mcp" && second !== undefined) {
+    return chain.segments.length === 2
+      ? { kind: "mcp", server: second }
+      : { kind: "path", segments: chain.segments };
   }
   if (head === "Bun" && second === "$") return { kind: "shell_tag" };
   return undefined;
@@ -1105,10 +1109,12 @@ function classifyCallExpression(
     };
   }
 
-  // 2. mcp.<server>.<tool>(...)
+  // 2. mcp.<server>.<tool>(...) and mcp.<server>.<tool>.$raw(...)
   if (head === "mcp" && rest.length >= 2) {
     const server = rest[0]!;
-    const mcpTool = rest.slice(1).join(".");
+    const toolSegments =
+      rest.length >= 3 && rest.at(-1) === "$raw" ? rest.slice(1, -1) : rest.slice(1);
+    const { tool: mcpTool } = unwrapRawTool(toolSegments.join("."));
     const delegatedName =
       mcpTool === "call"
         ? nonEmptyTrimmed(

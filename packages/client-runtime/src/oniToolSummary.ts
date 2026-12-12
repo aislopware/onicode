@@ -1,6 +1,7 @@
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { OniMcpToolSummaryAction } from "@onicode/shared/oniMcpToolPresentation";
+import { readRunCodeEnvelope, runCodeItemStatus } from "@onicode/shared/toolOutput";
 
 export interface OniToolSummaryCall {
   readonly input: unknown;
@@ -23,37 +24,57 @@ interface ToolResult {
   readonly failed: boolean;
 }
 
-function readResult(value: unknown, depth = 0): ToolResult {
+function isRunCodeEnvelopeRecord(value: unknown): boolean {
+  const record = asRecord(value);
+  return (
+    record !== undefined && typeof record.ok === "boolean" && typeof record.execId === "string"
+  );
+}
+
+function isUnambiguousRunCodeValue(value: unknown): boolean {
+  return isRunCodeEnvelopeRecord(value) || readRunCodeEnvelope(value) !== undefined;
+}
+
+function readResult(value: unknown, depth = 0, runCode = false): ToolResult {
   if (depth > 4) return { failed: false };
+  const rcStatus =
+    (depth === 0 && (runCode || isUnambiguousRunCodeValue(value))) || isRunCodeEnvelopeRecord(value)
+      ? runCodeItemStatus(value)
+      : undefined;
+  if (rcStatus === "interrupted") return { failed: false };
+  const runCodeFailed = rcStatus === "failed";
   if (typeof value === "string") {
     try {
-      return readResult(JSON.parse(value), depth + 1);
+      const parsed = readResult(JSON.parse(value), depth + 1, runCode);
+      return runCodeFailed ? { ...parsed, failed: true } : parsed;
     } catch {
-      return { failed: false };
+      return { failed: runCodeFailed || (runCode && runCodeItemStatus(value) === "failed") };
     }
   }
   if (Array.isArray(value)) {
     let data: ToolResult["data"];
-    let failed = false;
+    let failed = runCodeFailed;
     for (const block of value) {
       const record = asRecord(block);
       const text = record?.text ?? asRecord(record?.content)?.text;
-      const result = readResult(asRecord(text)?.text ?? text, depth + 1);
+      const result = readResult(asRecord(text)?.text ?? text, depth + 1, runCode);
       data ??= result.data;
       failed ||= result.failed;
     }
     return { ...(data ? { data } : {}), failed };
   }
   const record = asRecord(value);
-  if (!record) return { failed: false };
+  if (!record) return { failed: runCodeFailed };
   const failed =
+    runCodeFailed ||
     record.isError === true ||
     record.is_error === true ||
+    (record.ok === false && (runCode || typeof record.execId === "string")) ||
     (typeof record._tag === "string" && /(?:Error|Failure)$/.test(record._tag)) ||
     record.error != null;
   const content = record.structuredContent ?? record.content;
   if (content !== undefined) {
-    const result = readResult(content, depth + 1);
+    const result = readResult(content, depth + 1, runCode);
     return { ...(result.data ? { data: result.data } : {}), failed: failed || result.failed };
   }
   return { data: record, failed };
@@ -66,8 +87,11 @@ function readInput(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** MCP errors can be returned as data even when the provider completed the tool call. */
-export function oniToolResultIndicatesFailure(output: unknown): boolean {
-  return readResult(output).failed;
+export function oniToolResultIndicatesFailure(
+  output: unknown,
+  action?: OniMcpToolSummaryAction,
+): boolean {
+  return readResult(output, 0, action === "run-code").failed;
 }
 
 // A row's static past-tense verb ("Opened a pull request") is wrong when the call reports another outcome.
@@ -132,8 +156,9 @@ export function summarizeOniToolCalls(
   calls: ReadonlyArray<OniToolSummaryCall>,
   resolve: M = mFallback,
 ): { label: string; failedCount: number } {
+  const isRunCode = action === "run-code";
   const results = calls.map((call) => {
-    const result = readResult(call.output);
+    const result = readResult(call.output, 0, isRunCode);
     return {
       input: readInput(call.input),
       output: result.data,

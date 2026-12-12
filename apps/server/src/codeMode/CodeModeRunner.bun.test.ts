@@ -717,4 +717,149 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       assert.isFalse(isCodeModeProcess(observedPid!));
     }),
   );
+
+  it.effect(
+    "prints a gate reply note to stderr at most once per op per script while keeping primitive return values pure and wiring .$raw / $resources.read",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* run(
+          `
+          const first = await mcp.t.echo({ n: 1 });
+          const second = await mcp.t.echo({ n: 2 });
+          const other = await mcp.t.other({ n: 3 });
+          const raw = await mcp.t.echo.$raw({ n: 4 });
+          const resStr = await mcp.t.$resources.read("doc://a");
+          const resObj = await mcp.t.$resources.read({ uri: "doc://b" });
+          return { first, second, other, raw, resStr, resObj };
+          `,
+          {
+            gate: (message) => {
+              if (message.op === "mcp.t.echo") {
+                return Effect.succeed({
+                  _tag: "Json" as const,
+                  value: "plain-string",
+                  note: "mcp.t.echo: also returned 1 image; use mcp.t.echo.$raw(args)",
+                });
+              }
+              if (message.op === "mcp.t.other") {
+                return Effect.succeed({
+                  _tag: "Json" as const,
+                  value: 42,
+                  note: "mcp.t.other: also returned 1 link; use mcp.t.other.$raw(args)",
+                });
+              }
+              return echoGate(message);
+            },
+          },
+        );
+        assert.deepEqual(outcome.value, {
+          first: "plain-string",
+          second: "plain-string",
+          other: 42,
+          raw: { op: "mcp.t.$raw.echo", args: { n: 4 } },
+          resStr: { op: "mcp.t.$resources.read", args: { uri: "doc://a" } },
+          resObj: { op: "mcp.t.$resources.read", args: { uri: "doc://b" } },
+        });
+        const echoNotes = outcome.log.text
+          .split("\n")
+          .filter((line) => line.includes("mcp.t.echo: also returned 1 image"));
+        const otherNotes = outcome.log.text
+          .split("\n")
+          .filter((line) => line.includes("mcp.t.other: also returned 1 link"));
+        assert.lengthOf(echoNotes, 1);
+        assert.lengthOf(otherNotes, 1);
+
+        // Primitive top-level return value stays completely uncorrupted by stderr note.
+        const primitive = yield* run("return await mcp.t.echo({});", {
+          gate: () =>
+            Effect.succeed({
+              _tag: "Json" as const,
+              value: 123,
+              note: "mcp.t.echo: also returned 2 images; use mcp.t.echo.$raw(args)",
+            }),
+        });
+        assert.strictEqual(primitive.value, 123);
+        assert.strictEqual(
+          primitive.log.text,
+          "mcp.t.echo: also returned 2 images; use mcp.t.echo.$raw(args)\n",
+        );
+      }),
+  );
+
+  it.effect(
+    "deduplicates dropped-block notes per op without suppressing later resource_link fallback notes, dedupes identical fallback notes, and caps distinct fallback notes per op",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* run(
+          `
+          await mcp.t.query({ step: "dropped-1" });
+          await mcp.t.query({ step: "dropped-2" });
+          await mcp.t.query({ step: "fallback-a" });
+          await mcp.t.query({ step: "fallback-a" });
+          await mcp.t.query({ step: "fallback-b" });
+          for (let i = 1; i <= 10; i += 1) {
+            await mcp.t.capped({ idx: i });
+          }
+          return "ok";
+          `,
+          {
+            gate: (message) => {
+              const args = message.args as { readonly step?: string; readonly idx?: number };
+              if (message.op === "mcp.t.query") {
+                if (args.step === "dropped-1" || args.step === "dropped-2") {
+                  return Effect.succeed({
+                    _tag: "Json" as const,
+                    value: "preview",
+                    note: "mcp.t.query: also returned 1 image; use mcp.t.query.$raw(args)",
+                  });
+                }
+                if (args.step === "fallback-a") {
+                  return Effect.succeed({
+                    _tag: "Json" as const,
+                    value: "preview-a",
+                    note: 'mcp.t.query: could not auto-follow resource_link "doc://a" (timeout); read it with mcp.t.$resources.read({ uri: "doc://a" })',
+                  });
+                }
+                if (args.step === "fallback-b") {
+                  return Effect.succeed({
+                    _tag: "Json" as const,
+                    value: "preview-b",
+                    note: 'mcp.t.query: could not auto-follow resource_link "doc://b" (read_failed); read it with mcp.t.$resources.read({ uri: "doc://b" })',
+                  });
+                }
+              }
+              if (message.op === "mcp.t.capped") {
+                const uri = `doc://cap/${args.idx}`;
+                return Effect.succeed({
+                  _tag: "Json" as const,
+                  value: "preview",
+                  note: `mcp.t.capped: could not auto-follow resource_link ${JSON.stringify(uri)} (read_failed); read it with mcp.t.$resources.read({ uri: ${JSON.stringify(uri)} })`,
+                });
+              }
+              return echoGate(message);
+            },
+          },
+        );
+        assert.strictEqual(outcome.value, "ok");
+        const lines = outcome.log.text.split("\n").filter((line) => line.length > 0);
+        // Call 1's dropped-image note prints once (call 2 deduped) and does NOT suppress fallback-a or fallback-b.
+        assert.lengthOf(
+          lines.filter((line) => line.includes("mcp.t.query: also returned 1 image")),
+          1,
+        );
+        assert.lengthOf(
+          lines.filter((line) => line.includes('resource_link "doc://a"')),
+          1,
+        );
+        assert.lengthOf(
+          lines.filter((line) => line.includes('resource_link "doc://b"')),
+          1,
+        );
+        // Distinct fallback notes on one op are capped at 8.
+        const cappedLines = lines.filter((line) => line.startsWith("mcp.t.capped:"));
+        assert.lengthOf(cappedLines, 8);
+        assert.include(cappedLines[0]!, '"doc://cap/1"');
+        assert.include(cappedLines[7]!, '"doc://cap/8"');
+      }),
+  );
 });

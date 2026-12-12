@@ -331,6 +331,49 @@ const SURFACE_CAPABILITY: Readonly<Record<(typeof UI_SURFACES)[number]["root"], 
   computer: "computer",
 };
 
+/**
+ * Highest-frequency ops whose one-line signature keeps `→ result` inline.
+ * All other ops emit inputs only (`fn(input)`), staying directly callable while keeping the
+ * static signature block compact; their return types live in the typings folder.
+ */
+export const FULL_SIGNATURE_OPS: ReadonlySet<string> = new Set([
+  // pullRequests (9)
+  "oni.pullRequests.read",
+  "oni.pullRequests.watch",
+  "oni.pullRequests.respond",
+  "oni.pullRequests.unwatch",
+  "oni.pullRequests.link",
+  "oni.pullRequests.merge",
+  "oni.pullRequests.listLinked",
+  "oni.pullRequests.update",
+  "oni.pullRequests.create",
+  // threads (7)
+  "oni.threads.read",
+  "oni.threads.list",
+  "oni.threads.send",
+  "oni.threads.launch",
+  "oni.threads.configuration",
+  "oni.threads.search",
+  "oni.threads.organize.settle",
+  // memory (3)
+  "oni.memory.read",
+  "oni.memory.search",
+  "oni.memory.update",
+  // tasks (3)
+  "oni.tasks.delegate",
+  "oni.tasks.acknowledge",
+  "oni.tasks.status",
+  // others (8)
+  "oni.ci.logs",
+  "oni.ci.rerun",
+  "oni.orchestrator.capabilities",
+  "oni.projects.list",
+  "oni.schedules.list",
+  "oni.images.bytes",
+  "oni.mcpServers.list",
+  "oni.html.preview",
+]);
+
 const buildOpLines = (capabilities?: ReadonlySet<string>): Array<string> => {
   const lines: Array<string> = [];
   for (const allOps of typingOps().values()) {
@@ -347,9 +390,22 @@ const buildOpLines = (capabilities?: ReadonlySet<string>): Array<string> => {
     lines.push(allTakeEnv ? `${namespace} (environmentId?):` : `${namespace}:`);
     for (const op of ops) {
       const name = op.op.slice(namespace.length + 1);
+      const includeResult = FULL_SIGNATURE_OPS.has(op.op);
       if (op.declaration !== undefined) {
         const fn = /function \w+(\([^)]*\)): Promise<(.*)>;/.exec(op.declaration);
-        lines.push(fn === null ? `  ${name}(…)` : `  ${name}${fn[1]} → ${fn[2]}`);
+        lines.push(
+          fn === null
+            ? `  ${name}(…)`
+            : includeResult
+              ? `  ${name}${fn[1]} → ${fn[2]}`
+              : `  ${name}${fn[1]}`,
+        );
+        continue;
+      }
+      const omit = allTakeEnv || !LINKED_ENV_OPS.has(op.op) ? CONTEXT_KEYS : RETRY_ONLY_KEYS;
+      const input = compactInput(op.input, omit);
+      if (!includeResult) {
+        lines.push(`  ${name}(${input})`);
         continue;
       }
       const output =
@@ -358,8 +414,7 @@ const buildOpLines = (capabilities?: ReadonlySet<string>): Array<string> => {
           : typeof op.output.ts === "string"
             ? op.output.ts
             : compactResult(op.output as JsonObject);
-      const omit = allTakeEnv || !LINKED_ENV_OPS.has(op.op) ? CONTEXT_KEYS : RETRY_ONLY_KEYS;
-      lines.push(`  ${name}(${compactInput(op.input, omit)}) → ${output}`);
+      lines.push(`  ${name}(${input}) → ${output}`);
     }
   }
   return lines;
@@ -400,8 +455,9 @@ const buildSurfaceLines = (
 };
 
 /**
- * Every script op, one line each under its namespace: `fn(input) → result`, by top-level keys.
- * Enough to write most calls without opening the typings, which hold docs, limits and nested types.
+ * Every script op, one line each under its namespace: `fn(input) → result` for high-frequency ops
+ * and `fn(input)` for the rest. Enough to write most calls without opening the typings, which hold
+ * full return types, docs, limits and nested shapes.
  */
 export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
   const surfaces =
@@ -502,7 +558,7 @@ const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
 const formatSignatureSection = (dir: string, body: string) =>
   [
     "# Onicode script functions",
-    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
+    `For \`run_code\` scripts. One line per function, \`fn(input) → result\` or \`fn(input)\`. A line without \`→\` has its return type in the typings folder. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
     "",
     body,
   ].join("\n");
@@ -635,24 +691,18 @@ const surfaceLines = () =>
  */
 export const buildIndex = (dir: string, files: Readonly<Record<string, string>>) => {
   const index = [
-    `Runs a TypeScript script with Bun ${BUN_VERSION} in a new process in the thread's checkout: Bun/Node APIs, files, \`fetch\`, \`Bun.$\`, subprocesses, and npm imports (missing packages install on first use; \`pkg@1.2.3\` pins a version). The process, and every process it started, ends when top level settles. Nothing in memory carries over to the next call; files do.`,
-    "",
-    `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (\`mcp.<server>.<tool>(args)\`, typed in turn context), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings: \`${dir}\` (per namespace, \`core.d.ts\`, \`index.d.ts\`).`,
-    "",
-    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then top-level `return` or trailing expression (a string as is, else JSON), or error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail with a path to the full text (plus `; value:` raw JSON/text when cut).",
-    "",
-    "`image(pathOrBytesOrImageRef)` shows PNG/JPEG/WebP; screenshots arrive as `ImageRef`.",
-    "",
-    "`background: true` answers `[running · <execId> · background]` at once; results arrive as a new message when finished, within 6 hours. Foreground scripts still running at 59.5 minutes (45 seconds on providers other than Claude and Antigravity), or waiting on an MCP question, detach as `[running · <execId> · detached]`, with its calls so far.",
-    "",
-    "The user approves a script as a whole, like a shell command; inside it, only card-prompting ops and MCP input prompts ask the user.",
-    "",
-    "A tool name in a note or result means its op (`task_status` for a result: `oni.tasks.acknowledge`); a direct tool such as `request_secret` has no op.",
+    `Runs TS on Bun ${BUN_VERSION} in a new process in the thread's checkout (Bun/Node, files, \`fetch\`, \`Bun.$\`, subprocesses, npm auto-install; \`pkg@1.2.3\` pins a version). It, and every process it started, ends on settle. Nothing in memory carries over to the next call; files do.`,
+    `Globals: \`oni\`, \`browser\`, \`device\`, \`computer\`, \`mcp.<server>.<tool>(args)\` (turn-context typed), \`image\`, \`OniError\`, or \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists ops. Typings: \`${dir}\` (\`core.d.ts\`, \`index.d.ts\`).`,
+    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout/stderr, `return`/trailing expression (a string as is, else JSON), or error (Bun's stack trace at script line numbers; `OniError {code, reason?, tool?, hint?, data?}`), then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail with full-text path (`; value:` if cut).",
+    "`image(pathOrBytesOrImageRef)` shows PNG/JPEG/WebP; screenshots use `ImageRef`.",
+    "`background: true` answers `[running · <execId> · background]` at once (arrives within 6 hours). Foreground past 59.5 minutes (45 seconds on providers other than Claude and Antigravity) or on MCP input: `[running · <execId> · detached]`, with its calls so far.",
+    "User approves a script as a whole, like a shell command; only card/MCP prompts ask inside.",
+    "Tool names mean ops (`task_status` for a result: `oni.tasks.acknowledge`); a direct tool such as `request_secret` has no op.",
     "",
     ...namespaceLines(files),
     ...surfaceLines(),
     ...(UI_SURFACES.length > 0
-      ? ["UI surfaces also expose locators and `expect` (`<surface>.d.ts`, `ui.d.ts`)."]
+      ? ["UI surfaces expose locators & `expect` (`<surface>.d.ts`, `ui.d.ts`)."]
       : []),
   ].join("\n");
   return index.length <= CODE_MODE_INDEX_MAX_CHARS
