@@ -80,6 +80,12 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     "categorical_bar",
   ),
   widget("Time to answer an approval", FeatureMetrics.codeModeApprovalWait, ["kind", "outcome"]),
+  widget(
+    "run_code status summary source",
+    FeatureMetrics.codeModeSummarySource,
+    ["provider", "source"],
+    "categorical_bar",
+  ),
   widget("MCP calls from scripts", FeatureMetrics.mcpUpstreamCalls, ["transport", "outcome"]),
   widget("MCP call latency", FeatureMetrics.mcpUpstreamCallDuration, ["transport"]),
   widget(

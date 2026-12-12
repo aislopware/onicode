@@ -2380,7 +2380,13 @@ export function deriveMessagesTimelineRows(
           const primarySourceEntry = visibleGroupedEntries.find(
             (entry) => entry.toolSource !== undefined,
           );
-          const primarySourceKey = primarySourceEntry?.toolSource?.key;
+          const singleEntry =
+            visibleGroupedEntries.length === 1 ? (visibleGroupedEntries[0] ?? null) : null;
+          const primarySourceKey =
+            primarySourceEntry?.toolSource?.key ??
+            (singleEntry !== null
+              ? resolveWorkEntryToolPresentation(singleEntry, undefined, resolve)?.mcpServerKey
+              : undefined);
           const primarySourceIcon = primarySourceKey
             ? (visibleGroupedEntries.find(
                 (entry) =>
@@ -2394,8 +2400,6 @@ export function deriveMessagesTimelineRows(
             primarySourceIcon ??
             visibleGroupedEntries.findLast((entry) => entry.toolIcon !== undefined)?.toolIcon;
           const latestToolEntry = visibleGroupedEntries.findLast(workLogEntryIsToolLike);
-          const singleEntry =
-            visibleGroupedEntries.length === 1 ? (visibleGroupedEntries[0] ?? null) : null;
           nextRows.push({
             kind: "work-toggle",
             id: `work-toggle:${timelineEntry.id}`,

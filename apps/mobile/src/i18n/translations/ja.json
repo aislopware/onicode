@@ -4095,6 +4095,500 @@
   "08a665e9d68c0120": "ライブ文字起こしに接続できませんでした。",
   "e5dd1bc7e06d05c5": "マイクの音声を送信できませんでした。",
   "2aa7bc5b038bc9b2": "ライブ文字起こしを完了できませんでした。",
+  "ed67efb7cc0af069": ["失敗: ", ["title"]],
+  "8226e8394f398d85": ["拒否: ", ["title"]],
+  "9f4f42fc1d557b51": ["停止: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " を読み込み中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " を読み込みました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " の読み込みに失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " の読み込みを拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " の読み込みを停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " を読み込み中"]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " を更新中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " を更新しました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " の更新に失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " の更新を拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " の更新を停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " を更新中"]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " をレビュー中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " をレビューしました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " のレビューに失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " のレビューを拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " のレビューを停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " をレビュー中"]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " をマージ中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " をマージしました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " のマージに失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " のマージを拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " のマージを停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " をマージ中"]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " に返信中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " に返信しました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " への返信に失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " への返信を拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " への返信を停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " に返信中"]
+      }
+    ]
+  ],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "スクリプトを待機中",
+        "completed": "スクリプトを待機しました",
+        "failed": "スクリプト待機に失敗しました",
+        "declined": "スクリプト待機を拒否しました",
+        "stopped": "スクリプト待機を停止しました",
+        "other": "スクリプトを待機中"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "スクリプトを停止中",
+        "completed": "スクリプトを停止しました",
+        "failed": "スクリプト停止に失敗しました",
+        "declined": "スクリプト停止を拒否しました",
+        "stopped": "スクリプトを停止しました",
+        "other": "スクリプトを停止中"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "スクリプト状態を確認中",
+        "completed": "スクリプト状態を確認しました",
+        "failed": "スクリプト状態の確認に失敗しました",
+        "declined": "スクリプト状態の確認を拒否しました",
+        "stopped": "スクリプト状態の確認を停止しました",
+        "other": "スクリプト状態を確認中"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "画像を読み込み中",
+        "completed": "画像を読み込みました",
+        "failed": "画像の読み込みに失敗しました",
+        "declined": "画像の読み込みを拒否しました",
+        "stopped": "画像の読み込みを停止しました",
+        "other": "画像を読み込み中"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " を開いています"],
+        "completed": ["", ["target"], " を開きました"],
+        "failed": ["", ["target"], " を開けませんでした"],
+        "declined": ["", ["target"], " を開く操作を拒否しました"],
+        "stopped": ["", ["target"], " を開く操作を停止しました"],
+        "other": ["", ["target"], " を開いています"]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["「", ["target"], "」をクリック中"],
+        "completed": ["「", ["target"], "」をクリックしました"],
+        "failed": ["「", ["target"], "」のクリックに失敗しました"],
+        "declined": ["「", ["target"], "」のクリックを拒否しました"],
+        "stopped": ["「", ["target"], "」のクリックを停止しました"],
+        "other": ["「", ["target"], "」をクリック中"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "ブラウザのスクリーンショットを取得中",
+        "completed": "ブラウザのスクリーンショットを取得しました",
+        "failed": "ブラウザのスクリーンショット取得に失敗しました",
+        "declined": "ブラウザのスクリーンショット取得を拒否しました",
+        "stopped": "ブラウザのスクリーンショット取得を停止しました",
+        "other": "ブラウザのスクリーンショットを取得中"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "ブラウザで入力中",
+        "completed": "ブラウザで入力しました",
+        "failed": "ブラウザでの入力に失敗しました",
+        "declined": "ブラウザでの入力を拒否しました",
+        "stopped": "ブラウザでの入力を停止しました",
+        "other": "ブラウザで入力中"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "ページを待機中",
+        "completed": "ページを待機しました",
+        "failed": "ページ待機に失敗しました",
+        "declined": "ページ待機を拒否しました",
+        "stopped": "ページ待機を停止しました",
+        "other": "ページを待機中"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "ページを調査中",
+        "completed": "ページを調査しました",
+        "failed": "ページ調査に失敗しました",
+        "declined": "ページ調査を拒否しました",
+        "stopped": "ページ調査を停止しました",
+        "other": "ページを調査中"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["ブラウザを使用中 · ", ["target"]],
+        "completed": ["ブラウザを使用しました · ", ["target"]],
+        "failed": ["ブラウザで失敗 · ", ["target"]],
+        "declined": ["ブラウザを拒否 · ", ["target"]],
+        "stopped": ["ブラウザを停止 · ", ["target"]],
+        "other": ["ブラウザを使用中 · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "ブラウザを使用中",
+        "completed": "ブラウザを使用しました",
+        "failed": "ブラウザで失敗しました",
+        "declined": "ブラウザを拒否しました",
+        "stopped": "ブラウザを停止しました",
+        "other": "ブラウザを使用中"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " を起動中"],
+        "completed": ["", ["target"], " を起動しました"],
+        "failed": ["", ["target"], " の起動に失敗しました"],
+        "declined": ["", ["target"], " の起動を拒否しました"],
+        "stopped": ["", ["target"], " の起動を停止しました"],
+        "other": ["", ["target"], " を起動中"]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "デバイスにアプリをインストール中",
+        "completed": "デバイスにアプリをインストールしました",
+        "failed": "アプリのインストールに失敗しました",
+        "declined": "アプリのインストールを拒否しました",
+        "stopped": "アプリのインストールを停止しました",
+        "other": "デバイスにアプリをインストール中"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "デバイス画面を取得中",
+        "completed": "デバイス画面を取得しました",
+        "failed": "デバイス画面の取得に失敗しました",
+        "declined": "デバイス画面の取得を拒否しました",
+        "stopped": "デバイス画面の取得を停止しました",
+        "other": "デバイス画面を取得中"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "デバイスログを読み込み中",
+        "completed": "デバイスログを読み込みました",
+        "failed": "デバイスログの読み込みに失敗しました",
+        "declined": "デバイスログの読み込みを拒否しました",
+        "stopped": "デバイスログの読み込みを停止しました",
+        "other": "デバイスログを読み込み中"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "デバイスを使用中",
+        "completed": "デバイスを使用しました",
+        "failed": "デバイスで失敗しました",
+        "declined": "デバイスを拒否しました",
+        "stopped": "デバイスを停止しました",
+        "other": "デバイスを使用中"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " を操作中"],
+        "completed": ["", ["target"], " を操作しました"],
+        "failed": ["", ["target"], " の操作に失敗しました"],
+        "declined": ["", ["target"], " の操作を拒否しました"],
+        "stopped": ["", ["target"], " の操作を停止しました"],
+        "other": ["", ["target"], " を操作中"]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "画面を取得中",
+        "completed": "画面を取得しました",
+        "failed": "画面の取得に失敗しました",
+        "declined": "画面の取得を拒否しました",
+        "stopped": "画面の取得を停止しました",
+        "other": "画面を取得中"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "コンピューターを使用中",
+        "completed": "コンピューターを使用しました",
+        "failed": "コンピューターで失敗しました",
+        "declined": "コンピューターを拒否しました",
+        "stopped": "コンピューターを停止しました",
+        "other": "コンピューターを使用中"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " を呼び出し中"],
+        "completed": ["", ["target"], " を呼び出しました"],
+        "failed": ["", ["target"], " の呼び出しに失敗しました"],
+        "declined": ["", ["target"], " の呼び出しを拒否しました"],
+        "stopped": ["", ["target"], " の呼び出しを停止しました"],
+        "other": ["", ["target"], " を呼び出し中"]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["program"], " を実行中"],
+        "completed": ["", ["program"], " を実行しました"],
+        "failed": ["", ["program"], " の実行に失敗しました"],
+        "declined": ["", ["program"], " の実行を拒否しました"],
+        "stopped": ["", ["program"], " の実行を停止しました"],
+        "other": ["", ["program"], " を実行中"]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "コマンドを実行中",
+        "completed": "コマンドを実行しました",
+        "failed": "コマンドの実行に失敗しました",
+        "declined": "コマンドを拒否しました",
+        "stopped": "コマンドを停止しました",
+        "other": "コマンドを実行中"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["host"], " を取得中"],
+        "completed": ["", ["host"], " を取得しました"],
+        "failed": ["", ["host"], " の取得に失敗しました"],
+        "declined": ["", ["host"], " の取得を拒否しました"],
+        "stopped": ["", ["host"], " の取得を停止しました"],
+        "other": ["", ["host"], " を取得中"]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "URL を取得中",
+        "completed": "URL を取得しました",
+        "failed": "URL の取得に失敗しました",
+        "declined": "URL の取得を拒否しました",
+        "stopped": "URL の取得を停止しました",
+        "other": "URL を取得中"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["file"], " に書き込み中"],
+        "completed": ["", ["file"], " に書き込みました"],
+        "failed": ["", ["file"], " への書き込みに失敗しました"],
+        "declined": ["", ["file"], " への書き込みを拒否しました"],
+        "stopped": ["", ["file"], " への書き込みを停止しました"],
+        "other": ["", ["file"], " に書き込み中"]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["file"], " を読み込み中"],
+        "completed": ["", ["file"], " を読み込みました"],
+        "failed": ["", ["file"], " の読み込みに失敗しました"],
+        "declined": ["", ["file"], " の読み込みを拒否しました"],
+        "stopped": ["", ["file"], " の読み込みを停止しました"],
+        "other": ["", ["file"], " を読み込み中"]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "ファイルに書き込み中",
+        "completed": "ファイルに書き込みました",
+        "failed": "ファイルへの書き込みに失敗しました",
+        "declined": "ファイルへの書き込みを拒否しました",
+        "stopped": "ファイルへの書き込みを停止しました",
+        "other": "ファイルに書き込み中"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "ファイルを読み込み中",
+        "completed": "ファイルを読み込みました",
+        "failed": "ファイルの読み込みに失敗しました",
+        "declined": "ファイルの読み込みを拒否しました",
+        "stopped": "ファイルの読み込みを停止しました",
+        "other": "ファイルを読み込み中"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "画像を添付中",
+        "completed": "画像を添付しました",
+        "failed": "画像の添付に失敗しました",
+        "declined": "画像の添付を拒否しました",
+        "stopped": "画像の添付を停止しました",
+        "other": "画像を添付中"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["待機中 · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -6579,6 +7073,7 @@
   "69643c4709fff61e": [["hours"], "時間", ["minutes"], "分", ["seconds"], "秒"],
   "49be54dbb30869ff": [["hours"], "時間", ["seconds"], "秒"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Issue",
   "419f0d628cf40808": "ブランチ",
   "bbb46141e6b2842e": "ID またはリンク",
   "b6696b946a92478c": [["name"], " (セットアップ、対応済み時)"],
@@ -15025,6 +15520,5 @@
   "729aee320c60dae6": "すべて非表示",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "チャット内のツール呼び出し",
-  "8d545d54c0a9e950": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。Zen では最終的な回答だけを表示します。承認、質問、エラーは常に表示されます。",
-  "c58b93a7d1fc5b54": "Issue"
+  "8d545d54c0a9e950": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。Zen では最終的な回答だけを表示します。承認、質問、エラーは常に表示されます。"
 }

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -13,6 +14,7 @@ import * as Scope from "effect/Scope";
 import * as CodeExecRecorder from "./CodeExecRecorder.ts";
 import type { ExecCells, ExecContext } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
+import * as CodeModeLiveProgress from "./CodeModeLiveProgress.ts";
 import * as CodeModeRunner from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import * as HubExecControl from "./HubExecControl.ts";
@@ -27,6 +29,7 @@ export interface LaunchExecInput<A, R> {
   /** The same cells `ctx`'s readers close over. */
   readonly cells: ExecCells;
   readonly code: string;
+  readonly title?: string | undefined;
   /** When the `run_code` request arrived; a background exec ends 6 h after it. */
   readonly arrivedAt: number;
   /** A foreground exec's wall deadline: the watchdog detaches it 30 s before. */
@@ -97,6 +100,7 @@ const make = Effect.gen(function* () {
   const runner = yield* CodeModeRunner.CodeModeRunner;
   const interpreter = yield* CodeModeInterpreter.CodeModeInterpreter;
   const spills = yield* CodeModeSpills.CodeModeSpills;
+  const liveProgress = yield* Effect.serviceOption(CodeModeLiveProgress.CodeModeLiveProgress);
   const watchers = yield* FiberSet.make<void>();
 
   /** Follows a background exec to its end, refreshing its item, then records the end and wake. */
@@ -153,10 +157,18 @@ const make = Effect.gen(function* () {
     onAdmitted: admittedProgress(input.ctx),
     onWaiting: (waiting) =>
       Effect.suspend(() =>
-        recorder.progress(input.ctx.execId, {
-          status: waiting ? "waiting" : "running",
-          callCount: interpreter.callCount(input.ctx),
-        }),
+        Effect.all(
+          [
+            recorder.progress(input.ctx.execId, {
+              status: waiting ? "waiting" : "running",
+              callCount: interpreter.callCount(input.ctx),
+            }),
+            Option.isSome(liveProgress)
+              ? liveProgress.value.setWaiting(input.ctx.threadId, input.ctx.execId, waiting)
+              : Effect.void,
+          ],
+          { discard: true },
+        ),
       ),
   });
 
@@ -181,6 +193,7 @@ const make = Effect.gen(function* () {
         runId: ctx.runId,
         execId: ctx.execId,
         code: input.code,
+        ...(input.title === undefined ? {} : { title: input.title }),
         queued,
       })
       .pipe(
@@ -242,6 +255,11 @@ const make = Effect.gen(function* () {
           .extendDeadline(ctx.execId, input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS)
           .pipe(
             Effect.andThen(adopt(input, join, false)),
+            Effect.andThen(
+              Option.isSome(liveProgress)
+                ? liveProgress.value.retarget(ctx.threadId, ctx.execId, `exec:${ctx.execId}`)
+                : Effect.void,
+            ),
             Effect.ensuring(hub.completeDetach(ctx.execId)),
           );
         const raced = yield* restore(Effect.raceAll([joined, detachRequested, watchdog])).pipe(

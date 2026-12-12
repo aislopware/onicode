@@ -16,6 +16,7 @@ import { hiddenOpHint, isOpWithheld } from "../mcp/McpToolExposure.ts";
 import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
 import { type ExecContext, innerCallScope } from "./CodeModeContext.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
+import { CodeModeLiveProgress } from "./CodeModeLiveProgress.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import { CODE_MODE_BUILT_IN_TOOLS } from "./codeModeOps.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
@@ -28,6 +29,7 @@ import {
   type RecordedCall,
   STATE_CALL_RESULT_BYTES,
 } from "./CodeModeStateStore.ts";
+import { classifyRuntimeCodeModeOp } from "./scriptSummary.ts";
 import { UpstreamMcpAdapter } from "./upstream/UpstreamMcpAdapter.ts";
 import { parseUpstreamOp } from "./upstream/upstreamOps.ts";
 
@@ -52,6 +54,7 @@ const enabledWhenClient = {
 
 interface ExecState {
   count: number;
+  inFlight: number;
   readonly rows: Array<ExecJournalRow>;
   dropped: number;
   readonly calls: Array<RecordedCall>;
@@ -148,6 +151,7 @@ const make = Effect.gen(function* () {
   const upstream = yield* Effect.serviceOption(UpstreamMcpAdapter);
   const spills = yield* CodeModeSpills.CodeModeSpills;
   const media = yield* CodeModeMedia.CodeModeMedia;
+  const liveProgress = yield* Effect.serviceOption(CodeModeLiveProgress);
   const states = new WeakMap<ExecContext, ExecState>();
   const decoders = new WeakMap<
     Schema.Top,
@@ -165,7 +169,7 @@ const make = Effect.gen(function* () {
   const stateOf = (ctx: ExecContext) => {
     let state = states.get(ctx);
     if (state === undefined) {
-      state = { count: 0, rows: [], dropped: 0, calls: [], recordedBytes: 0 };
+      state = { count: 0, inFlight: 0, rows: [], dropped: 0, calls: [], recordedBytes: 0 };
       states.set(ctx, state);
     }
     return state;
@@ -268,6 +272,27 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const reportLiveOp = (
+    ctx: ExecContext,
+    call: GateMessage,
+    resolvedTool: string | undefined,
+    waiting: boolean,
+  ) => {
+    if (Option.isNone(liveProgress)) return Effect.void;
+    const action = classifyRuntimeCodeModeOp(call.op, call.args, resolvedTool);
+    const toolUseId = ctx.isBackground() ? `exec:${ctx.execId}` : ctx.toolUseId;
+    return liveProgress.value.report(ctx.threadId, {
+      execId: ctx.execId,
+      runId: ctx.runId,
+      ...(toolUseId === undefined ? {} : { toolUseId }),
+      ...(ctx.codeHash === undefined ? {} : { codeHash: ctx.codeHash }),
+      seq: call.seq,
+      action,
+      ...(waiting ? { waiting: true } : {}),
+      phase: "running",
+    });
+  };
+
   const dispatch = Effect.fnUntraced(function* (
     ctx: ExecContext,
     call: GateMessage,
@@ -275,6 +300,7 @@ const make = Effect.gen(function* () {
   ) {
     state.count += 1;
     if (call.op === IMAGE_GATE_OP) {
+      yield* reportLiveOp(ctx, call, undefined, false);
       const source = yield* decodeImageSource(call.args).pipe(
         Effect.mapError(() =>
           decodeFailed("image", "image() takes a path, bytes or an image reference."),
@@ -316,6 +342,7 @@ const make = Effect.gen(function* () {
       errors: "all",
     }).pipe(Effect.mapError((error) => decodeFailed(call.op, error.message, takesHint(op))));
     const lane = laneOf(op, decoded);
+    yield* reportLiveOp(ctx, call, op.server === "onicode" ? op.tool : undefined, lane === "waits");
     const running = asInnerCall(ctx, op.run(ctx, decoded));
     const value = yield* lane === undefined ? running : lanes.withLane(ctx, lane, running);
     // Bytes go back as bytes; anything too large for the IPC is spilled.
@@ -325,7 +352,18 @@ const make = Effect.gen(function* () {
   const gate = Effect.fn("CodeMode.gate")(function* (ctx: ExecContext, call: GateMessage) {
     const state = stateOf(ctx);
     const started = yield* Clock.currentTimeMillis;
-    const exit = yield* dispatch(ctx, call, state).pipe(Effect.exit);
+    state.inFlight += 1;
+    const exit = yield* dispatch(ctx, call, state).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          state.inFlight = Math.max(0, state.inFlight - 1);
+          return state.inFlight === 0 && Option.isSome(liveProgress)
+            ? liveProgress.value.scheduleIdle(ctx.threadId, ctx.execId)
+            : Effect.void;
+        }),
+      ),
+      Effect.exit,
+    );
     const ended = yield* Clock.currentTimeMillis;
     let result: Uint8Array | undefined;
     // Skip raw binary replies (e.g. oni.images.bytes already backed by code-mode-media on disk).

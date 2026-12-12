@@ -4009,6 +4009,500 @@
   "08a665e9d68c0120": "실시간 받아쓰기에 연결할 수 없습니다.",
   "e5dd1bc7e06d05c5": "마이크 오디오를 보낼 수 없습니다.",
   "2aa7bc5b038bc9b2": "실시간 받아쓰기를 마칠 수 없습니다.",
+  "ed67efb7cc0af069": ["실패: ", ["title"]],
+  "8226e8394f398d85": ["거부됨: ", ["title"]],
+  "9f4f42fc1d557b51": ["중지됨: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " 읽는 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " 읽음"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 읽기 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 읽기 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 읽기 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], " 읽는 중"]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " 업데이트 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " 업데이트함"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 업데이트 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 업데이트 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 업데이트 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], " 업데이트 중"]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " 리뷰 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " 리뷰함"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 리뷰 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 리뷰 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 리뷰 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], " 리뷰 중"]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " 병합 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " 병합함"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 병합 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 병합 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 병합 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], " 병합 중"]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], "에 답변 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], "에 답변함"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 답변 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 답변 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 답변 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], "에 답변 중"]
+      }
+    ]
+  ],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "스크립트 대기 중",
+        "completed": "스크립트 대기 완료",
+        "failed": "스크립트 대기 실패",
+        "declined": "스크립트 대기 거부됨",
+        "stopped": "스크립트 대기 중지됨",
+        "other": "스크립트 대기 중"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "스크립트 중지 중",
+        "completed": "스크립트 중지됨",
+        "failed": "스크립트 중지 실패",
+        "declined": "스크립트 중지 거부됨",
+        "stopped": "스크립트 중지됨",
+        "other": "스크립트 중지 중"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "스크립트 상태 확인 중",
+        "completed": "스크립트 상태 확인됨",
+        "failed": "스크립트 상태 확인 실패",
+        "declined": "스크립트 상태 확인 거부됨",
+        "stopped": "스크립트 상태 확인 중지됨",
+        "other": "스크립트 상태 확인 중"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "이미지 읽는 중",
+        "completed": "이미지 읽음",
+        "failed": "이미지 읽기 실패",
+        "declined": "이미지 읽기 거부됨",
+        "stopped": "이미지 읽기 중지됨",
+        "other": "이미지 읽는 중"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " 여는 중"],
+        "completed": ["", ["target"], " 열음"],
+        "failed": ["", ["target"], " 열기 실패"],
+        "declined": ["", ["target"], " 열기 거부됨"],
+        "stopped": ["", ["target"], " 열기 중지됨"],
+        "other": ["", ["target"], " 여는 중"]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["“", ["target"], "” 클릭 중"],
+        "completed": ["“", ["target"], "” 클릭함"],
+        "failed": ["“", ["target"], "” 클릭 실패"],
+        "declined": ["“", ["target"], "” 클릭 거부됨"],
+        "stopped": ["“", ["target"], "” 클릭 중지됨"],
+        "other": ["“", ["target"], "” 클릭 중"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "브라우저 스크린샷 촬영 중",
+        "completed": "브라우저 스크린샷 촬영함",
+        "failed": "브라우저 스크린샷 실패",
+        "declined": "브라우저 스크린샷 거부됨",
+        "stopped": "브라우저 스크린샷 중지됨",
+        "other": "브라우저 스크린샷 촬영 중"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "브라우저에 입력 중",
+        "completed": "브라우저에 입력함",
+        "failed": "브라우저 입력 실패",
+        "declined": "브라우저 입력 거부됨",
+        "stopped": "브라우저 입력 중지됨",
+        "other": "브라우저에 입력 중"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "페이지 대기 중",
+        "completed": "페이지 대기 완료",
+        "failed": "페이지 대기 실패",
+        "declined": "페이지 대기 거부됨",
+        "stopped": "페이지 대기 중지됨",
+        "other": "페이지 대기 중"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "페이지 검사 중",
+        "completed": "페이지 검사함",
+        "failed": "페이지 검사 실패",
+        "declined": "페이지 검사 거부됨",
+        "stopped": "페이지 검사 중지됨",
+        "other": "페이지 검사 중"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["브라우저 사용 중 · ", ["target"]],
+        "completed": ["브라우저 사용함 · ", ["target"]],
+        "failed": ["브라우저 실패 · ", ["target"]],
+        "declined": ["브라우저 거부됨 · ", ["target"]],
+        "stopped": ["브라우저 중지됨 · ", ["target"]],
+        "other": ["브라우저 사용 중 · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "브라우저 사용 중",
+        "completed": "브라우저 사용함",
+        "failed": "브라우저 실패",
+        "declined": "브라우저 거부됨",
+        "stopped": "브라우저 중지됨",
+        "other": "브라우저 사용 중"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " 실행 중"],
+        "completed": ["", ["target"], " 실행함"],
+        "failed": ["", ["target"], " 실행 실패"],
+        "declined": ["", ["target"], " 실행 거부됨"],
+        "stopped": ["", ["target"], " 실행 중지됨"],
+        "other": ["", ["target"], " 실행 중"]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "기기에 앱 설치 중",
+        "completed": "기기에 앱 설치함",
+        "failed": "앱 설치 실패",
+        "declined": "앱 설치 거부됨",
+        "stopped": "앱 설치 중지됨",
+        "other": "기기에 앱 설치 중"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "기기 화면 캡처 중",
+        "completed": "기기 화면 캡처함",
+        "failed": "기기 화면 캡처 실패",
+        "declined": "기기 화면 캡처 거부됨",
+        "stopped": "기기 화면 캡처 중지됨",
+        "other": "기기 화면 캡처 중"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "기기 로그 읽는 중",
+        "completed": "기기 로그 읽음",
+        "failed": "기기 로그 읽기 실패",
+        "declined": "기기 로그 읽기 거부됨",
+        "stopped": "기기 로그 읽기 중지됨",
+        "other": "기기 로그 읽는 중"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "기기 사용 중",
+        "completed": "기기 사용함",
+        "failed": "기기 오류",
+        "declined": "기기 거부됨",
+        "stopped": "기기 중지됨",
+        "other": "기기 사용 중"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " 제어 중"],
+        "completed": ["", ["target"], " 제어함"],
+        "failed": ["", ["target"], " 제어 실패"],
+        "declined": ["", ["target"], " 제어 거부됨"],
+        "stopped": ["", ["target"], " 제어 중지됨"],
+        "other": ["", ["target"], " 제어 중"]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "화면 캡처 중",
+        "completed": "화면 캡처함",
+        "failed": "화면 캡처 실패",
+        "declined": "화면 캡처 거부됨",
+        "stopped": "화면 캡처 중지됨",
+        "other": "화면 캡처 중"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "컴퓨터 사용 중",
+        "completed": "컴퓨터 사용함",
+        "failed": "컴퓨터 오류",
+        "declined": "컴퓨터 거부됨",
+        "stopped": "컴퓨터 중지됨",
+        "other": "컴퓨터 사용 중"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " 호출 중"],
+        "completed": ["", ["target"], " 호출함"],
+        "failed": ["", ["target"], " 호출 실패"],
+        "declined": ["", ["target"], " 호출 거부됨"],
+        "stopped": ["", ["target"], " 호출 중지됨"],
+        "other": ["", ["target"], " 호출 중"]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["program"], " 실행 중"],
+        "completed": ["", ["program"], " 실행함"],
+        "failed": ["", ["program"], " 실행 실패"],
+        "declined": ["", ["program"], " 실행 거부됨"],
+        "stopped": ["", ["program"], " 실행 중지됨"],
+        "other": ["", ["program"], " 실행 중"]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "명령 실행 중",
+        "completed": "명령 실행함",
+        "failed": "명령 실패",
+        "declined": "명령 거부됨",
+        "stopped": "명령 중지됨",
+        "other": "명령 실행 중"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["host"], " 가져오는 중"],
+        "completed": ["", ["host"], " 가져옴"],
+        "failed": ["", ["host"], " 가져오기 실패"],
+        "declined": ["", ["host"], " 가져오기 거부됨"],
+        "stopped": ["", ["host"], " 가져오기 중지됨"],
+        "other": ["", ["host"], " 가져오는 중"]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "URL 가져오는 중",
+        "completed": "URL 가져옴",
+        "failed": "URL 가져오기 실패",
+        "declined": "URL 가져오기 거부됨",
+        "stopped": "URL 가져오기 중지됨",
+        "other": "URL 가져오는 중"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["file"], " 쓰는 중"],
+        "completed": ["", ["file"], " 씀"],
+        "failed": ["", ["file"], " 쓰기 실패"],
+        "declined": ["", ["file"], " 쓰기 거부됨"],
+        "stopped": ["", ["file"], " 쓰기 중지됨"],
+        "other": ["", ["file"], " 쓰는 중"]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["file"], " 읽는 중"],
+        "completed": ["", ["file"], " 읽음"],
+        "failed": ["", ["file"], " 읽기 실패"],
+        "declined": ["", ["file"], " 읽기 거부됨"],
+        "stopped": ["", ["file"], " 읽기 중지됨"],
+        "other": ["", ["file"], " 읽는 중"]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "파일 쓰는 중",
+        "completed": "파일 씀",
+        "failed": "파일 쓰기 실패",
+        "declined": "파일 쓰기 거부됨",
+        "stopped": "파일 쓰기 중지됨",
+        "other": "파일 쓰는 중"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "파일 읽는 중",
+        "completed": "파일 읽음",
+        "failed": "파일 읽기 실패",
+        "declined": "파일 읽기 거부됨",
+        "stopped": "파일 읽기 중지됨",
+        "other": "파일 읽는 중"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "이미지 첨부 중",
+        "completed": "이미지 첨부함",
+        "failed": "이미지 첨부 실패",
+        "declined": "이미지 첨부 거부됨",
+        "stopped": "이미지 첨부 중지됨",
+        "other": "이미지 첨부 중"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["대기 중 · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -6493,6 +6987,7 @@
   "69643c4709fff61e": [["hours"], "시간 ", ["minutes"], "분 ", ["seconds"], "초"],
   "49be54dbb30869ff": [["hours"], "시간 ", ["seconds"], "초"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "이슈",
   "419f0d628cf40808": "브랜치",
   "bbb46141e6b2842e": "ID 또는 링크",
   "b6696b946a92478c": [["name"], "(설정, 정리 시)"],
@@ -14948,6 +15443,5 @@
   "729aee320c60dae6": "모두 숨기기",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "채팅의 도구 호출",
-  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다.",
-  "c58b93a7d1fc5b54": "이슈"
+  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다."
 }

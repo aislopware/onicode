@@ -265,7 +265,7 @@ type ThreadFeedEntryContent =
       readonly toolIcon?: WorkLogPresentationEntry["toolIcon"];
       /** The group's tool source, so a client can show an icon the provider didn't send. */
       readonly toolSourceKey?: string;
-      readonly summaryToolIcon?: "browser" | "device" | "onicode" | "pull-request";
+      readonly summaryToolIcon?: "browser" | "computer" | "device" | "onicode" | "pull-request";
       readonly hasFailure: boolean;
       readonly live: boolean;
       readonly shimmer: boolean;
@@ -2822,9 +2822,11 @@ function appendToolGroupRows(
     latestActivity.workEntry.toolIcon ??
     activities.findLast((activity) => activity.workEntry.toolIcon !== undefined)?.workEntry
       .toolIcon;
-  const summaryToolIcon = live
-    ? resolveWorkEntryToolPresentation(latestActivity.workEntry, undefined, resolve)?.icon
-    : undefined;
+  const liveToolPresentation = live
+    ? resolveWorkEntryToolPresentation(latestActivity.workEntry, "inProgress", resolve)
+    : null;
+  const summaryToolIcon = liveToolPresentation?.icon;
+  const resolvedSourceKey = primarySourceKey ?? liveToolPresentation?.mcpServerKey;
   result.push({
     type: "work-toggle",
     id,
@@ -2840,7 +2842,7 @@ function appendToolGroupRows(
     ),
     ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
     ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
-    ...(primarySourceKey ? { toolSourceKey: primarySourceKey } : {}),
+    ...(resolvedSourceKey ? { toolSourceKey: resolvedSourceKey } : {}),
     ...(summaryToolIcon ? { summaryToolIcon } : {}),
     ...(thought ? { thought } : {}),
     hasFailure: (() => {

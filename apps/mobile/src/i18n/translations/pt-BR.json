@@ -4491,6 +4491,500 @@
   "08a665e9d68c0120": "Não foi possível conectar à transcrição ao vivo.",
   "e5dd1bc7e06d05c5": "Não foi possível enviar o áudio do microfone.",
   "2aa7bc5b038bc9b2": "Não foi possível concluir a transcrição ao vivo.",
+  "ed67efb7cc0af069": ["Falhou: ", ["title"]],
+  "8226e8394f398d85": ["Recusado: ", ["title"]],
+  "9f4f42fc1d557b51": ["Interrompido: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Lendo ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Leu ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Falha ao ler ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Recusou ler ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Parou de ler ", ["changeRequest"], " #", ["number"]],
+        "other": ["Lendo ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Atualizando ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Atualizou ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Falha ao atualizar ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Recusou atualizar ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Parou de atualizar ", ["changeRequest"], " #", ["number"]],
+        "other": ["Atualizando ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Revisando ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Revisou ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Falha ao revisar ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Recusou revisar ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Parou de revisar ", ["changeRequest"], " #", ["number"]],
+        "other": ["Revisando ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Mesclando ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Mesclou ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Falha ao mesclar ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Recusou mesclar ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Parou de mesclar ", ["changeRequest"], " #", ["number"]],
+        "other": ["Mesclando ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Respondendo em ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Respondeu em ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Falha ao responder em ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Recusou responder em ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Parou de responder em ", ["changeRequest"], " #", ["number"]],
+        "other": ["Respondendo em ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Aguardando um script",
+        "completed": "Aguardou um script",
+        "failed": "Falha ao aguardar script",
+        "declined": "Recusou aguardar script",
+        "stopped": "Parou de aguardar script",
+        "other": "Aguardando um script"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Parando um script",
+        "completed": "Script parado",
+        "failed": "Falha ao parar script",
+        "declined": "Recusou parar script",
+        "stopped": "Script parado",
+        "other": "Parando um script"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Verificando status do script",
+        "completed": "Status do script verificado",
+        "failed": "Falha ao verificar status do script",
+        "declined": "Recusou verificar status do script",
+        "stopped": "Parou de verificar status do script",
+        "other": "Verificando status do script"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Lendo imagem",
+        "completed": "Imagem lida",
+        "failed": "Falha ao ler imagem",
+        "declined": "Recusou ler imagem",
+        "stopped": "Parou de ler imagem",
+        "other": "Lendo imagem"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Abrindo ", ["target"]],
+        "completed": ["Abriu ", ["target"]],
+        "failed": ["Falha ao abrir ", ["target"]],
+        "declined": ["Recusou abrir ", ["target"]],
+        "stopped": ["Parou de abrir ", ["target"]],
+        "other": ["Abrindo ", ["target"]]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Clicando em “", ["target"], "”"],
+        "completed": ["Clicou em “", ["target"], "”"],
+        "failed": ["Falha ao clicar em “", ["target"], "”"],
+        "declined": ["Recusou clicar em “", ["target"], "”"],
+        "stopped": ["Parou de clicar em “", ["target"], "”"],
+        "other": ["Clicando em “", ["target"], "”"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Capturando tela do navegador",
+        "completed": "Captura do navegador feita",
+        "failed": "Falha ao capturar o navegador",
+        "declined": "Recusou capturar o navegador",
+        "stopped": "Parou de capturar o navegador",
+        "other": "Capturando tela do navegador"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Digitando no navegador",
+        "completed": "Digitou no navegador",
+        "failed": "Falha ao digitar no navegador",
+        "declined": "Recusou digitar no navegador",
+        "stopped": "Parou de digitar no navegador",
+        "other": "Digitando no navegador"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Aguardando página",
+        "completed": "Aguardou página",
+        "failed": "Falha ao aguardar página",
+        "declined": "Recusou aguardar página",
+        "stopped": "Parou de aguardar página",
+        "other": "Aguardando página"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Inspecionando página",
+        "completed": "Página inspecionada",
+        "failed": "Falha ao inspecionar página",
+        "declined": "Recusou inspecionar página",
+        "stopped": "Parou de inspecionar página",
+        "other": "Inspecionando página"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Usando navegador · ", ["target"]],
+        "completed": ["Usou navegador · ", ["target"]],
+        "failed": ["Falha no navegador · ", ["target"]],
+        "declined": ["Navegador recusado · ", ["target"]],
+        "stopped": ["Navegador parado · ", ["target"]],
+        "other": ["Usando navegador · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Usando navegador",
+        "completed": "Usou navegador",
+        "failed": "Falha no navegador",
+        "declined": "Navegador recusado",
+        "stopped": "Navegador parado",
+        "other": "Usando navegador"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Abrindo ", ["target"]],
+        "completed": ["Abriu ", ["target"]],
+        "failed": ["Falha ao abrir ", ["target"]],
+        "declined": ["Recusou abrir ", ["target"]],
+        "stopped": ["Parou de abrir ", ["target"]],
+        "other": ["Abrindo ", ["target"]]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Instalando app no dispositivo",
+        "completed": "App instalado no dispositivo",
+        "failed": "Falha ao instalar app no dispositivo",
+        "declined": "Recusou instalar app no dispositivo",
+        "stopped": "Parou de instalar app no dispositivo",
+        "other": "Instalando app no dispositivo"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Capturando tela do dispositivo",
+        "completed": "Tela do dispositivo capturada",
+        "failed": "Falha ao capturar tela do dispositivo",
+        "declined": "Recusou capturar tela do dispositivo",
+        "stopped": "Parou de capturar tela do dispositivo",
+        "other": "Capturando tela do dispositivo"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Lendo logs do dispositivo",
+        "completed": "Logs do dispositivo lidos",
+        "failed": "Falha ao ler logs do dispositivo",
+        "declined": "Recusou ler logs do dispositivo",
+        "stopped": "Parou de ler logs do dispositivo",
+        "other": "Lendo logs do dispositivo"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Usando dispositivo",
+        "completed": "Usou dispositivo",
+        "failed": "Falha no dispositivo",
+        "declined": "Dispositivo recusado",
+        "stopped": "Dispositivo parado",
+        "other": "Usando dispositivo"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Controlando ", ["target"]],
+        "completed": ["Controlou ", ["target"]],
+        "failed": ["Falha ao controlar ", ["target"]],
+        "declined": ["Recusou controlar ", ["target"]],
+        "stopped": ["Parou de controlar ", ["target"]],
+        "other": ["Controlando ", ["target"]]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Capturando tela",
+        "completed": "Tela capturada",
+        "failed": "Falha ao capturar tela",
+        "declined": "Recusou capturar tela",
+        "stopped": "Parou de capturar tela",
+        "other": "Capturando tela"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Usando computador",
+        "completed": "Usou computador",
+        "failed": "Falha no computador",
+        "declined": "Computador recusado",
+        "stopped": "Computador parado",
+        "other": "Usando computador"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Chamando ", ["target"]],
+        "completed": ["Chamou ", ["target"]],
+        "failed": ["Falhou: ", ["target"]],
+        "declined": ["Recusado: ", ["target"]],
+        "stopped": ["Interrompido: ", ["target"]],
+        "other": ["Chamando ", ["target"]]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Executando ", ["program"]],
+        "completed": ["Executou ", ["program"]],
+        "failed": ["Falhou: ", ["program"]],
+        "declined": ["Recusado: ", ["program"]],
+        "stopped": ["Interrompido: ", ["program"]],
+        "other": ["Executando ", ["program"]]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Executando comando",
+        "completed": "Comando executado",
+        "failed": "Comando falhou",
+        "declined": "Comando recusado",
+        "stopped": "Comando interrompido",
+        "other": "Executando comando"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Buscando ", ["host"]],
+        "completed": ["Buscou ", ["host"]],
+        "failed": ["Falha ao buscar ", ["host"]],
+        "declined": ["Recusou buscar ", ["host"]],
+        "stopped": ["Parou de buscar ", ["host"]],
+        "other": ["Buscando ", ["host"]]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Buscando URL",
+        "completed": "URL buscada",
+        "failed": "Falha ao buscar URL",
+        "declined": "Recusou buscar URL",
+        "stopped": "Parou de buscar URL",
+        "other": "Buscando URL"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Gravando ", ["file"]],
+        "completed": ["Gravou ", ["file"]],
+        "failed": ["Falha ao gravar ", ["file"]],
+        "declined": ["Recusou gravar ", ["file"]],
+        "stopped": ["Parou de gravar ", ["file"]],
+        "other": ["Gravando ", ["file"]]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Lendo ", ["file"]],
+        "completed": ["Leu ", ["file"]],
+        "failed": ["Falha ao ler ", ["file"]],
+        "declined": ["Recusou ler ", ["file"]],
+        "stopped": ["Parou de ler ", ["file"]],
+        "other": ["Lendo ", ["file"]]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Gravando arquivo",
+        "completed": "Arquivo gravado",
+        "failed": "Falha ao gravar arquivo",
+        "declined": "Recusou gravar arquivo",
+        "stopped": "Parou de gravar arquivo",
+        "other": "Gravando arquivo"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Lendo arquivo",
+        "completed": "Arquivo lido",
+        "failed": "Falha ao ler arquivo",
+        "declined": "Recusou ler arquivo",
+        "stopped": "Parou de ler arquivo",
+        "other": "Lendo arquivo"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Anexando imagem",
+        "completed": "Imagem anexada",
+        "failed": "Falha ao anexar imagem",
+        "declined": "Recusou anexar imagem",
+        "stopped": "Parou de anexar imagem",
+        "other": "Anexando imagem"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["Aguardando · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -6983,6 +7477,7 @@
   "69643c4709fff61e": [["hours"], "h ", ["minutes"], "min ", ["seconds"], "s"],
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Issue",
   "419f0d628cf40808": "Branch",
   "bbb46141e6b2842e": "ID ou link",
   "b6696b946a92478c": [["name"], " (setup, ao concluir)"],
@@ -15882,6 +16377,5 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "c58b93a7d1fc5b54": "Issue"
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }

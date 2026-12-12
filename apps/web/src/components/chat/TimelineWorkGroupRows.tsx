@@ -3,8 +3,10 @@ import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@onicode/contracts";
 import { type ToolActivityIcon } from "@onicode/contracts";
 import {
+  liveActivityToolStatus,
   liveThoughtLine,
   resolveViewedImageAsset,
+  resolveWorkEntryToolPresentation,
   workEntriesViewedImagePaths,
 } from "@onicode/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@onicode/client-runtime/work-log/scroll-anchor";
@@ -610,9 +612,15 @@ export function LiveWorkEntryTimelineRow({
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
-  const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
+  const liveStatus = liveActivityToolStatus(row.entry.toolLifecycleStatus, row.active);
+  const livePresentation = resolveWorkEntryToolPresentation(
+    { ...row.entry, toolLifecycleStatus: liveStatus },
+    undefined,
+    m,
+  );
+  const serverIcon = useMcpServerIcon(row.entry.toolSource?.key ?? livePresentation?.mcpServerKey);
   const threadTarget = useThreadReadTarget(
     row.entry,
     ctx.activeThreadEnvironmentId,
@@ -700,7 +708,7 @@ export function LiveWorkEntryTimelineRow({
             label
           )
         }
-        iconName={workEntryIconName(row.entry)}
+        iconName={livePresentation?.icon ?? workEntryIconName(row.entry)}
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}

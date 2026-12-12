@@ -14,11 +14,12 @@ const TOP_LEVEL_RETURN = "A 'return' statement can only be used within a functio
 // oxc is a native CLI runtime external; a single executable loads it from disk only with require.
 const requireOxc = NodeModule.createRequire(import.meta.url);
 let parseSync: typeof OxcParser.parseSync | undefined;
-const parse = (code: string) =>
+export const parseScriptSource = (code: string) =>
   (parseSync ??= (requireOxc("oxc-parser") as typeof OxcParser).parseSync)(SCRIPT_FILE, code, {
     lang: "ts",
     sourceType: "module",
   });
+const parse = parseScriptSource;
 
 /**
  * The stdin entry Bun runs: every line keeps its number, and line 1 starts with the hoisted

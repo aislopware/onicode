@@ -49,6 +49,10 @@ export interface ExecContext {
   readonly execId: ExecId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  /** Provider native tool-use id when known (e.g. Claude `_meta["claudecode/toolUseId"]`). */
+  readonly toolUseId?: string | undefined;
+  /** Short hash of the script source for disambiguating parallel calls when `toolUseId` is absent. */
+  readonly codeHash?: string | undefined;
   readonly provider: CodeModeProvider;
   readonly cwd: string;
   readonly extraRoots: ReadonlyArray<string>;

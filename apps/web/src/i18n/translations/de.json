@@ -4505,6 +4505,500 @@
   "08a665e9d68c0120": "Verbindung zur Live-Transkription fehlgeschlagen.",
   "e5dd1bc7e06d05c5": "Mikrofonaudio konnte nicht gesendet werden.",
   "2aa7bc5b038bc9b2": "Die Live-Transkription konnte nicht abgeschlossen werden.",
+  "ed67efb7cc0af069": ["Fehlgeschlagen: ", ["title"]],
+  "8226e8394f398d85": ["Abgelehnt: ", ["title"]],
+  "9f4f42fc1d557b51": ["Gestoppt: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Liest ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Gelesen: ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Lesen fehlgeschlagen: ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Lesen abgelehnt: ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Lesen gestoppt: ", ["changeRequest"], " #", ["number"]],
+        "other": ["Liest ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Aktualisiert ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Aktualisiert: ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Aktualisieren fehlgeschlagen: ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Aktualisieren abgelehnt: ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Aktualisieren gestoppt: ", ["changeRequest"], " #", ["number"]],
+        "other": ["Aktualisiert ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Prüft ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Geprüft: ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Prüfung fehlgeschlagen: ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Prüfung abgelehnt: ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Prüfung gestoppt: ", ["changeRequest"], " #", ["number"]],
+        "other": ["Prüft ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Führt zusammen: ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Zusammengeführt: ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Zusammenführen fehlgeschlagen: ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Zusammenführen abgelehnt: ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Zusammenführen gestoppt: ", ["changeRequest"], " #", ["number"]],
+        "other": ["Führt zusammen: ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Antwortet auf ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Geantwortet auf ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Antwort fehlgeschlagen auf ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Antwort abgelehnt auf ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Antwort gestoppt auf ", ["changeRequest"], " #", ["number"]],
+        "other": ["Antwortet auf ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Wartet auf ein Skript",
+        "completed": "Auf Skript gewartet",
+        "failed": "Warten auf Skript fehlgeschlagen",
+        "declined": "Warten auf Skript abgelehnt",
+        "stopped": "Warten auf Skript gestoppt",
+        "other": "Wartet auf ein Skript"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Stoppt Skript",
+        "completed": "Skript gestoppt",
+        "failed": "Stoppen des Skripts fehlgeschlagen",
+        "declined": "Stoppen des Skripts abgelehnt",
+        "stopped": "Skript gestoppt",
+        "other": "Stoppt Skript"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Prüft Skriptstatus",
+        "completed": "Skriptstatus geprüft",
+        "failed": "Prüfen des Skriptstatus fehlgeschlagen",
+        "declined": "Prüfen des Skriptstatus abgelehnt",
+        "stopped": "Prüfen des Skriptstatus gestoppt",
+        "other": "Prüft Skriptstatus"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Liest Bild",
+        "completed": "Bild gelesen",
+        "failed": "Lesen des Bilds fehlgeschlagen",
+        "declined": "Lesen des Bilds abgelehnt",
+        "stopped": "Lesen des Bilds gestoppt",
+        "other": "Liest Bild"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Öffnet ", ["target"]],
+        "completed": ["Geöffnet: ", ["target"]],
+        "failed": ["Öffnen fehlgeschlagen: ", ["target"]],
+        "declined": ["Öffnen abgelehnt: ", ["target"]],
+        "stopped": ["Öffnen gestoppt: ", ["target"]],
+        "other": ["Öffnet ", ["target"]]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Klickt auf „", ["target"], "“"],
+        "completed": ["Geklickt auf „", ["target"], "“"],
+        "failed": ["Klick fehlgeschlagen: „", ["target"], "“"],
+        "declined": ["Klick abgelehnt: „", ["target"], "“"],
+        "stopped": ["Klick gestoppt: „", ["target"], "“"],
+        "other": ["Klickt auf „", ["target"], "“"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Erstellt Browser-Screenshot",
+        "completed": "Browser-Screenshot erstellt",
+        "failed": "Browser-Screenshot fehlgeschlagen",
+        "declined": "Browser-Screenshot abgelehnt",
+        "stopped": "Browser-Screenshot gestoppt",
+        "other": "Erstellt Browser-Screenshot"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Tippt im Browser",
+        "completed": "Im Browser getippt",
+        "failed": "Tippen im Browser fehlgeschlagen",
+        "declined": "Tippen im Browser abgelehnt",
+        "stopped": "Tippen im Browser gestoppt",
+        "other": "Tippt im Browser"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Wartet auf Seite",
+        "completed": "Auf Seite gewartet",
+        "failed": "Warten auf Seite fehlgeschlagen",
+        "declined": "Warten auf Seite abgelehnt",
+        "stopped": "Warten auf Seite gestoppt",
+        "other": "Wartet auf Seite"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Untersucht Seite",
+        "completed": "Seite untersucht",
+        "failed": "Untersuchen der Seite fehlgeschlagen",
+        "declined": "Untersuchen der Seite abgelehnt",
+        "stopped": "Untersuchen der Seite gestoppt",
+        "other": "Untersucht Seite"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Nutzt Browser · ", ["target"]],
+        "completed": ["Browser genutzt · ", ["target"]],
+        "failed": ["Browser fehlgeschlagen · ", ["target"]],
+        "declined": ["Browser abgelehnt · ", ["target"]],
+        "stopped": ["Browser gestoppt · ", ["target"]],
+        "other": ["Nutzt Browser · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Nutzt Browser",
+        "completed": "Browser genutzt",
+        "failed": "Browser fehlgeschlagen",
+        "declined": "Browser abgelehnt",
+        "stopped": "Browser gestoppt",
+        "other": "Nutzt Browser"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Startet ", ["target"]],
+        "completed": ["Gestartet: ", ["target"]],
+        "failed": ["Start fehlgeschlagen: ", ["target"]],
+        "declined": ["Start abgelehnt: ", ["target"]],
+        "stopped": ["Start gestoppt: ", ["target"]],
+        "other": ["Startet ", ["target"]]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Installiert App auf Gerät",
+        "completed": "App auf Gerät installiert",
+        "failed": "App-Installation fehlgeschlagen",
+        "declined": "App-Installation abgelehnt",
+        "stopped": "App-Installation gestoppt",
+        "other": "Installiert App auf Gerät"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Erfasst Gerätebildschirm",
+        "completed": "Gerätebildschirm erfasst",
+        "failed": "Geräte-Screenshot fehlgeschlagen",
+        "declined": "Geräte-Screenshot abgelehnt",
+        "stopped": "Geräte-Screenshot gestoppt",
+        "other": "Erfasst Gerätebildschirm"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Liest Geräteprotokolle",
+        "completed": "Geräteprotokolle gelesen",
+        "failed": "Lesen der Geräteprotokolle fehlgeschlagen",
+        "declined": "Lesen der Geräteprotokolle abgelehnt",
+        "stopped": "Lesen der Geräteprotokolle gestoppt",
+        "other": "Liest Geräteprotokolle"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Nutzt Gerät",
+        "completed": "Gerät genutzt",
+        "failed": "Gerät fehlgeschlagen",
+        "declined": "Gerät abgelehnt",
+        "stopped": "Gerät gestoppt",
+        "other": "Nutzt Gerät"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Steuert ", ["target"]],
+        "completed": ["Gesteuert: ", ["target"]],
+        "failed": ["Steuerung fehlgeschlagen: ", ["target"]],
+        "declined": ["Steuerung abgelehnt: ", ["target"]],
+        "stopped": ["Steuerung gestoppt: ", ["target"]],
+        "other": ["Steuert ", ["target"]]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Erfasst Bildschirm",
+        "completed": "Bildschirm erfasst",
+        "failed": "Bildschirmaufnahme fehlgeschlagen",
+        "declined": "Bildschirmaufnahme abgelehnt",
+        "stopped": "Bildschirmaufnahme gestoppt",
+        "other": "Erfasst Bildschirm"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Nutzt Computer",
+        "completed": "Computer genutzt",
+        "failed": "Computer fehlgeschlagen",
+        "declined": "Computer abgelehnt",
+        "stopped": "Computer gestoppt",
+        "other": "Nutzt Computer"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Ruft auf: ", ["target"]],
+        "completed": ["Aufgerufen: ", ["target"]],
+        "failed": ["Fehlgeschlagen: ", ["target"]],
+        "declined": ["Abgelehnt: ", ["target"]],
+        "stopped": ["Gestoppt: ", ["target"]],
+        "other": ["Ruft auf: ", ["target"]]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Führt aus: ", ["program"]],
+        "completed": ["Ausgeführt: ", ["program"]],
+        "failed": ["Fehlgeschlagen: ", ["program"]],
+        "declined": ["Abgelehnt: ", ["program"]],
+        "stopped": ["Gestoppt: ", ["program"]],
+        "other": ["Führt aus: ", ["program"]]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Führt Befehl aus",
+        "completed": "Befehl ausgeführt",
+        "failed": "Befehl fehlgeschlagen",
+        "declined": "Befehl abgelehnt",
+        "stopped": "Befehl gestoppt",
+        "other": "Führt Befehl aus"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Lädt ", ["host"]],
+        "completed": ["Geladen: ", ["host"]],
+        "failed": ["Laden fehlgeschlagen: ", ["host"]],
+        "declined": ["Laden abgelehnt: ", ["host"]],
+        "stopped": ["Laden gestoppt: ", ["host"]],
+        "other": ["Lädt ", ["host"]]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Lädt URL",
+        "completed": "URL geladen",
+        "failed": "URL-Abruf fehlgeschlagen",
+        "declined": "URL-Abruf abgelehnt",
+        "stopped": "URL-Abruf gestoppt",
+        "other": "Lädt URL"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Schreibt ", ["file"]],
+        "completed": ["Geschrieben: ", ["file"]],
+        "failed": ["Schreiben fehlgeschlagen: ", ["file"]],
+        "declined": ["Schreiben abgelehnt: ", ["file"]],
+        "stopped": ["Schreiben gestoppt: ", ["file"]],
+        "other": ["Schreibt ", ["file"]]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Liest ", ["file"]],
+        "completed": ["Gelesen: ", ["file"]],
+        "failed": ["Lesen fehlgeschlagen: ", ["file"]],
+        "declined": ["Lesen abgelehnt: ", ["file"]],
+        "stopped": ["Lesen gestoppt: ", ["file"]],
+        "other": ["Liest ", ["file"]]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Schreibt Datei",
+        "completed": "Datei geschrieben",
+        "failed": "Schreiben der Datei fehlgeschlagen",
+        "declined": "Schreiben der Datei abgelehnt",
+        "stopped": "Schreiben der Datei gestoppt",
+        "other": "Schreibt Datei"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Liest Datei",
+        "completed": "Datei gelesen",
+        "failed": "Lesen der Datei fehlgeschlagen",
+        "declined": "Lesen der Datei abgelehnt",
+        "stopped": "Lesen der Datei gestoppt",
+        "other": "Liest Datei"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Hängt Bild an",
+        "completed": "Bild angehängt",
+        "failed": "Anhängen des Bilds fehlgeschlagen",
+        "declined": "Anhängen des Bilds abgelehnt",
+        "stopped": "Anhängen des Bilds gestoppt",
+        "other": "Hängt Bild an"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["Warten · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -7021,6 +7515,7 @@
   "69643c4709fff61e": [["hours"], " Std. ", ["minutes"], " Min. ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " Std. ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Issue",
   "419f0d628cf40808": "Branch",
   "bbb46141e6b2842e": "ID oder Link",
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
@@ -9663,6 +10158,7 @@
   "293377eb25ebdf48": "Vorschau-Anmerkung",
   "9ffc2b5860b3aaa4": "Upload fehlgeschlagen",
   "5b472f57107b9a40": "erneut anhängen",
+  "663b7ebb68c09c16": ["Upload von ", ["name"], " wiederholen"],
   "6ab65beb9ec9bbb5": ["Vorschau-Videoanhang, ", ["name"], ", ", ["size"]],
   "6e47058eabb1f3f2": ["Dateianhang, ", ["name"], ", ", ["size"]],
   "9026f76bd6864dd6": [
@@ -10716,7 +11212,6 @@
   "3276283a85b605cb": "Bildanhang",
   "2b42c1091a72572f": "Entwurfsanhang wird möglicherweise nicht gespeichert",
   "92628396c558d315": "Wird vorbereitet",
-  "663b7ebb68c09c16": ["Upload von ", ["name"], " wiederholen"],
   "ca2186d929e928bc": [["name"], " entfernen"],
   "144142ac0ee6dd52": [["name"], " abspielen"],
   "d02690dfa6033e39": "Erneut anhängen",
@@ -18610,8 +19105,6 @@
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
   "bb45f1f3e73b1a88": "Gemischt",
-  "1fdf38562bbcf86e": "Nach einer Claude- oder Codex-Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen. Tab übernimmt sie. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Erfordert Codex 0.165+. Claude-Threads werden nach einem Neustart aktualisiert.",
-  "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "830cf538cac08412": "Auf einem Mac neue Worktrees aus einem im Onicode-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "3836976622328d61": "Was Agenten von hier dort tun dürfen",
@@ -20948,6 +21441,9 @@
   "0f2f621b14cb9594": "Ausgeklappt",
   "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
   "04f0afcb696860e0": "Proaktive Panels auf Standard zurücksetzen",
+  "1fdf38562bbcf86e": "Nach einer Claude- oder Codex-Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen. Tab übernimmt sie. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Erfordert Codex 0.165+. Claude-Threads werden nach einem Neustart aktualisiert.",
+  "c6fcc247fc1ddb08": "„Nächsten Prompt vorschlagen“ auf Standard zurücksetzen",
+  "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "d0f59e3bd18a620a": "Wann ein inaktiver Claude-Thread über 200.000 Tokens komprimiert wird: nach deiner Rückkehr, kurz bevor sein Prompt-Cache abläuft, oder nie. Jeder Claude-Anbieter kann das überschreiben.",
   "c4187917b1a58a7f": "Inaktive Threads komprimieren auf Standard zurücksetzen",
   "e4ca6af30278cfd4": "Neue Projekte",
@@ -23157,6 +23653,7 @@
   "897996e9c77ad677": "vorher fragen thread chatverlauf",
   "d5a157cc8a5c372f": "bestätigung desktop app beenden direkt halten doppelklick zweimal drücken",
   "2446344cc0192553": "generierte thread-titel versionskontrolle inhalt standard anbieter",
+  "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text",
   "d503b7b5c884e329": "generierte thread-titel prompt benutzerdefiniert stil benennung umbenennen neu generieren",
   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",
   "141ef3dc34748801": "onicode-Befehl",
@@ -24824,8 +25321,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text",
-  "c6fcc247fc1ddb08": "„Nächsten Prompt vorschlagen“ auf Standard zurücksetzen",
-  "c58b93a7d1fc5b54": "Issue"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

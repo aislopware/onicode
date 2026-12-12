@@ -33,6 +33,8 @@ export interface CodeExecStart {
   readonly runId: RunId;
   readonly execId: ExecId;
   readonly code: string;
+  /** Explicit author title from `run_code`'s `title` input when provided. */
+  readonly title?: string | undefined;
   /** Waiting for a background slot. */
   readonly queued: boolean;
 }
@@ -76,8 +78,16 @@ export class CodeExecRecorder extends Context.Service<
   }
 >()("onicode/codeMode/CodeExecRecorder") {}
 
-/** `Script: <first comment line or first 60 chars>`. */
-export const codeExecTitle = (code: string): string => {
+/** `Script: <explicit title, first comment line, or first 60 chars>`. */
+export const codeExecTitle = (code: string, explicitTitle?: string): string => {
+  const trimmedTitle = explicitTitle?.replace(/\s+/g, " ").trim();
+  if (trimmedTitle) {
+    const short =
+      trimmedTitle.length > TITLE_MAX_CHARS
+        ? `${trimmedTitle.slice(0, graphemeFloor(trimmedTitle, TITLE_MAX_CHARS - 1))}…`
+        : trimmedTitle;
+    return `Script: ${short}`;
+  }
   const firstLine = code
     .split("\n")
     .map((line) => line.trim())
@@ -174,7 +184,7 @@ const make = Effect.gen(function* () {
     },
   ) => {
     recorded.writes += 1;
-    const { execId, threadId, runId, code } = recorded.start;
+    const { execId, threadId, runId, code, title } = recorded.start;
     return threads
       .dispatch({
         type: "code_exec.record",
@@ -186,7 +196,7 @@ const make = Effect.gen(function* () {
         execId,
         status: fields.status,
         title: recorded.title,
-        input: { code, background: true },
+        input: { code, ...(title === undefined ? {} : { title }), background: true },
         output: fields.output,
         ...(fields.wake === undefined
           ? {}
@@ -229,7 +239,7 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const recorded: Recorded = {
       start: input,
-      title: codeExecTitle(input.code),
+      title: codeExecTitle(input.code, input.title),
       startedAt: now,
       turnItemId: TurnItemId.make(`exec-item:${input.execId}`),
       nodeId: NodeId.make(`exec-node:${input.execId}`),

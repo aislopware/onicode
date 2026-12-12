@@ -1,6 +1,12 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
-import { applyOrchestrationV2ThreadVisit, providerThreadUpdateActivates } from "@onicode/contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  isOrchestrationV2WorkActive,
+  providerThreadUpdateActivates,
+  RUN_CODE_TOOL_NAME,
+} from "@onicode/contracts";
 import type {
+  CodeModeLiveProgress,
   MessageId,
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
@@ -10,6 +16,7 @@ import type {
   PlanId,
   TurnItemId,
 } from "@onicode/contracts";
+import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import type * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
@@ -509,6 +516,25 @@ export function applyOrchestrationV2ProjectionEvent(
       const deferredWork = previous?.deferredWork;
       if (deferredWork !== undefined) payload = { ...payload, deferredWork };
       payload = keepSubagentModelCopy(payload, previous);
+      if (payload.type === "dynamic_tool" && previous?.type === "dynamic_tool") {
+        const keepSummary =
+          payload.codeModeSummary === undefined && previous.codeModeSummary !== undefined
+            ? previous.codeModeSummary
+            : undefined;
+        const keepProgress =
+          isOrchestrationV2WorkActive(payload.status) &&
+          payload.codeModeProgress === undefined &&
+          previous.codeModeProgress !== undefined
+            ? previous.codeModeProgress
+            : undefined;
+        if (keepSummary !== undefined || keepProgress !== undefined) {
+          payload = {
+            ...payload,
+            ...(keepSummary === undefined ? {} : { codeModeSummary: keepSummary }),
+            ...(keepProgress === undefined ? {} : { codeModeProgress: keepProgress }),
+          };
+        }
+      }
       if (
         payload.type === "reasoning" &&
         payload.textOmitted === true &&
@@ -641,6 +667,205 @@ function applyTurnItemTextDelta(
       ? upsertVisibleTurnItem(next, nextItem, partialTimeline, latestLocalTurnOrdinal)
       : removeVisibleItem(next.visibleTurnItems, nextItem.id),
   };
+}
+
+function stripDynamicToolCodeModeProgress(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+): Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }> {
+  const { codeModeProgress: _removed, ...rest } = item;
+  return rest;
+}
+
+/** Strips ephemeral `codeModeProgress` before persisting or across reconnect boundaries. */
+export function stripOrchestrationV2CodeModeProgress(
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection {
+  let nextTurnItems = projection.turnItems;
+  let changed = false;
+  for (let index = projection.turnItems.length - 1; index >= 0; index -= 1) {
+    const candidate = projection.turnItems[index]!;
+    if (candidate.type === "dynamic_tool" && candidate.codeModeProgress !== undefined) {
+      nextTurnItems = replaceProjectionArrayItem(
+        nextTurnItems,
+        index,
+        stripDynamicToolCodeModeProgress(candidate),
+      );
+      changed = true;
+    }
+  }
+  let nextVisible = projection.visibleTurnItems;
+  for (let index = projection.visibleTurnItems.length - 1; index >= 0; index -= 1) {
+    const row = projection.visibleTurnItems[index]!;
+    if (row.item.type === "dynamic_tool" && row.item.codeModeProgress !== undefined) {
+      nextVisible = replaceProjectionArrayItem(nextVisible, index, {
+        ...row,
+        item: stripDynamicToolCodeModeProgress(row.item),
+      });
+      changed = true;
+    }
+  }
+  return changed
+    ? { ...projection, turnItems: nextTurnItems, visibleTurnItems: nextVisible }
+    : projection;
+}
+
+export function applyOrchestrationV2CodeModeProgress(
+  projection: OrchestrationV2ThreadProjection | null,
+  progress: CodeModeLiveProgress,
+): OrchestrationV2ThreadProjection | null {
+  if (projection === null) return null;
+
+  if (progress.phase === "cleared") {
+    let nextTurnItems = projection.turnItems;
+    let changed = false;
+    for (let index = projection.turnItems.length - 1; index >= 0; index -= 1) {
+      const candidate = projection.turnItems[index]!;
+      if (
+        candidate.type === "dynamic_tool" &&
+        candidate.codeModeProgress?.execId === progress.execId
+      ) {
+        nextTurnItems = replaceProjectionArrayItem(
+          nextTurnItems,
+          index,
+          stripDynamicToolCodeModeProgress(candidate),
+        );
+        changed = true;
+      }
+    }
+    let nextVisible = projection.visibleTurnItems;
+    for (let index = projection.visibleTurnItems.length - 1; index >= 0; index -= 1) {
+      const row = projection.visibleTurnItems[index]!;
+      if (
+        row.item.type === "dynamic_tool" &&
+        row.item.codeModeProgress?.execId === progress.execId
+      ) {
+        nextVisible = replaceProjectionArrayItem(nextVisible, index, {
+          ...row,
+          item: stripDynamicToolCodeModeProgress(row.item),
+        });
+        changed = true;
+      }
+    }
+    return changed
+      ? { ...projection, turnItems: nextTurnItems, visibleTurnItems: nextVisible }
+      : projection;
+  }
+
+  const isMatchingRunCode = (
+    item: OrchestrationV2TurnItem,
+  ): item is Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }> =>
+    item.type === "dynamic_tool" &&
+    isOrchestrationV2WorkActive(item.status) &&
+    resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME;
+
+  const findTargetIndex = (items: ReadonlyArray<OrchestrationV2TurnItem>): number => {
+    const bgItemId = `exec-item:${progress.execId}`;
+    const bgRef = `exec:${progress.execId}`;
+    // 1. Exact native toolUseId or background exec item id match.
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index]!;
+      if (!isMatchingRunCode(item)) continue;
+      if (
+        item.id === bgItemId ||
+        item.nativeItemRef?.nativeId === bgRef ||
+        (progress.toolUseId !== undefined && item.nativeItemRef?.nativeId === progress.toolUseId)
+      ) {
+        return index;
+      }
+    }
+    // 2. Existing item already tracking this execId (never mis-route a detach retarget back to
+    // the foreground item before `exec-item:<execId>` lands, and never contradict an explicit toolUseId).
+    if (progress.toolUseId !== bgRef) {
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const item = items[index]!;
+        if (
+          isMatchingRunCode(item) &&
+          item.codeModeProgress?.execId === progress.execId &&
+          (progress.toolUseId === undefined ||
+            item.nativeItemRef?.nativeId === undefined ||
+            item.nativeItemRef.nativeId === progress.toolUseId)
+        ) {
+          return index;
+        }
+      }
+    }
+    // 3. Disambiguate parallel scripts on providers without toolUseId by script codeHash.
+    if (progress.toolUseId === undefined && progress.codeHash !== undefined) {
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const item = items[index]!;
+        if (
+          isMatchingRunCode(item) &&
+          item.runId === progress.runId &&
+          item.codeModeProgress === undefined &&
+          item.codeModeSummary?.codeHash === progress.codeHash
+        ) {
+          return index;
+        }
+      }
+    }
+    // 4. Last-resort fallback for providers without toolUseId or codeHash.
+    // Never hijack an item whose known codeHash disagrees with this progress's codeHash.
+    if (progress.toolUseId === undefined) {
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const item = items[index]!;
+        if (
+          isMatchingRunCode(item) &&
+          item.runId === progress.runId &&
+          item.codeModeProgress === undefined &&
+          (progress.codeHash === undefined || item.codeModeSummary?.codeHash === undefined)
+        ) {
+          return index;
+        }
+      }
+    }
+    return -1;
+  };
+
+  let nextTurnItems = projection.turnItems;
+  let nextVisible = projection.visibleTurnItems;
+  let changed = false;
+
+  const turnIdx = findTargetIndex(projection.turnItems);
+  const targetId = turnIdx !== -1 ? projection.turnItems[turnIdx]!.id : undefined;
+  if (turnIdx !== -1) {
+    const current = projection.turnItems[turnIdx] as Extract<
+      OrchestrationV2TurnItem,
+      { readonly type: "dynamic_tool" }
+    >;
+    if (!Equal.equals(current.codeModeProgress, progress)) {
+      nextTurnItems = replaceProjectionArrayItem(nextTurnItems, turnIdx, {
+        ...current,
+        codeModeProgress: progress,
+      });
+      changed = true;
+    }
+  }
+
+  let visibleIdx = -1;
+  if (targetId !== undefined) {
+    for (let index = projection.visibleTurnItems.length - 1; index >= 0; index -= 1) {
+      if (projection.visibleTurnItems[index]!.sourceItemId === targetId) {
+        visibleIdx = index;
+        break;
+      }
+    }
+  } else {
+    visibleIdx = findTargetIndex(projection.visibleTurnItems.map((row) => row.item));
+  }
+  if (visibleIdx !== -1) {
+    const row = projection.visibleTurnItems[visibleIdx]!;
+    if (row.item.type === "dynamic_tool" && !Equal.equals(row.item.codeModeProgress, progress)) {
+      nextVisible = replaceProjectionArrayItem(nextVisible, visibleIdx, {
+        ...row,
+        item: { ...row.item, codeModeProgress: progress },
+      });
+      changed = true;
+    }
+  }
+
+  return changed
+    ? { ...projection, turnItems: nextTurnItems, visibleTurnItems: nextVisible }
+    : projection;
 }
 
 /** Returns null when the delta's base record or offset does not match so callers can resync. */

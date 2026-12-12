@@ -147,6 +147,7 @@ import * as CodeModeWarmup from "./codeMode/CodeModeWarmup.ts";
 import * as UpstreamMcpPolicyWatch from "./codeMode/upstream/UpstreamMcpPolicyWatch.ts";
 import * as UpstreamMcpPool from "./codeMode/upstream/UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./codeMode/upstream/UpstreamMcpTypings.ts";
+import * as CodeModeLiveProgress from "./codeMode/CodeModeLiveProgress.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
 import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
@@ -1761,6 +1762,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(
         Layer.mergeAll(
           CodeModeDirs.layer.pipe(Layer.provideMerge(CodeModeDocs.layer)),
+          CodeModeLiveProgress.layer,
           HubExecControl.layer,
           // Provider session start warms the script runtime the MCP side registers here.
           CodeModeWarmup.layer,

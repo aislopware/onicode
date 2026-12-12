@@ -48,10 +48,12 @@ import {
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
+  applyOrchestrationV2CodeModeProgress,
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
   keepSubagentModelCopy,
   restoreCachedProjectionVisibility,
+  stripOrchestrationV2CodeModeProgress,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -142,10 +144,11 @@ function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot):
 
 function snapshotToPersist(
   snapshotSequence: number,
-  projection: OrchestrationV2ThreadProjection,
+  rawProjection: OrchestrationV2ThreadProjection,
   history: ThreadHistoryMeta,
   acceptsBoundedSnapshots: boolean,
 ): OrchestrationV2ThreadDetailSnapshot {
+  const projection = stripOrchestrationV2CodeModeProgress(rawProjection);
   // A complete bounded snapshot still proves paging support. Retain that evidence
   // so a thread that grows while closed can resume with a bounded fallback.
   if (acceptsBoundedSnapshots || history.hasMoreHistory || history.historyCursor !== null) {
@@ -596,6 +599,28 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     OrchestrationV2ThreadStreamItem,
     { kind: "event" | "text-delta" | "unknown-event" }
   >;
+  // Hold live progress that arrives before its background `exec-item:` or parallel row lands.
+  const pendingCodeModeProgress = new Map<
+    string,
+    Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "code-mode-progress" }>["progress"]
+  >();
+  const MAX_PENDING_CODE_MODE_PROGRESS = 16;
+
+  const flushPendingCodeModeProgress = (
+    projection: OrchestrationV2ThreadProjection,
+  ): OrchestrationV2ThreadProjection => {
+    if (pendingCodeModeProgress.size === 0) return projection;
+    let next = projection;
+    for (const [execId, progress] of pendingCodeModeProgress) {
+      const updated = applyOrchestrationV2CodeModeProgress(next, progress);
+      if (updated !== null && updated !== next) {
+        next = updated;
+        pendingCodeModeProgress.delete(execId);
+      }
+    }
+    return next;
+  };
+
   // Per-batch streaming spans add trace volume without a useful timing boundary.
   const applyEventsLocked = Effect.fnUntraced(function* (
     items: ReadonlyArray<SequencedItem>,
@@ -773,15 +798,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
         // A batch that changed nothing keeps its state object, so readers do not re-render.
         if (applied && Option.isSome(current.data)) {
+          const flushedProjection = flushPendingCodeModeProgress(current.data.value);
           return [
             {
               _tag: "applied",
               sequence: committedSequence,
-              projection: current.data.value,
+              projection: flushedProjection,
               history: current.history,
             },
             {
               ...current,
+              data:
+                flushedProjection === current.data.value
+                  ? current.data
+                  : Option.some(flushedProjection),
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
               sequence: committedSequence,
             },
@@ -866,19 +896,25 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     item: OrchestrationV2ThreadStreamItem,
   ) {
     if (item.kind === "synchronized") {
+      pendingCodeModeProgress.clear();
       yield* Ref.set(awaitingCompletion, false);
-      yield* SubscriptionRef.updateSome(state, (current) =>
-        Option.isSome(current.data) &&
-        current.status !== "deleted" &&
-        current.status !== "live" &&
-        Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
-          : Option.none(),
-      );
+      yield* SubscriptionRef.updateSome(state, (current) => {
+        if (Option.isNone(current.data)) return Option.none();
+        const cleaned = stripOrchestrationV2CodeModeProgress(current.data.value);
+        const becomesLive =
+          current.status !== "deleted" && current.status !== "live" && Option.isNone(current.error);
+        if (!becomesLive && cleaned === current.data.value) return Option.none();
+        return Option.some({
+          ...current,
+          data: cleaned === current.data.value ? current.data : Option.some(cleaned),
+          ...(becomesLive ? { status: "live" as const } : {}),
+        });
+      });
       return;
     }
 
     if (item.kind === "snapshot") {
+      pendingCodeModeProgress.clear();
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
@@ -892,6 +928,38 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ? { history: historyMetaFromSnapshot({ ...item, projection }) }
           : { resetHistory: true },
       );
+      return;
+    }
+
+    if (item.kind === "code-mode-progress") {
+      if (item.progress.phase === "cleared") {
+        pendingCodeModeProgress.delete(item.progress.execId);
+      }
+      let matched = false;
+      yield* SubscriptionRef.updateSome(state, (current) => {
+        if (Option.isNone(current.data)) return Option.none();
+        const nextProjection = applyOrchestrationV2CodeModeProgress(
+          current.data.value,
+          item.progress,
+        );
+        if (nextProjection === null || nextProjection === current.data.value) {
+          return Option.none();
+        }
+        matched = true;
+        return Option.some({ ...current, data: Option.some(nextProjection) });
+      });
+      if (matched) {
+        pendingCodeModeProgress.delete(item.progress.execId);
+      } else if (item.progress.phase !== "cleared") {
+        if (
+          !pendingCodeModeProgress.has(item.progress.execId) &&
+          pendingCodeModeProgress.size >= MAX_PENDING_CODE_MODE_PROGRESS
+        ) {
+          const oldest = pendingCodeModeProgress.keys().next().value;
+          if (oldest !== undefined) pendingCodeModeProgress.delete(oldest);
+        }
+        pendingCodeModeProgress.set(item.progress.execId, item.progress);
+      }
       return;
     }
 
@@ -912,6 +980,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       attempt = undefined;
       catchUp = [];
       attemptSynchronized = false;
+      pendingCodeModeProgress.clear();
     }),
   );
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
@@ -1638,6 +1707,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               acceptDedupedBodies: true as const,
               ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
               acceptCompactItemBodies: true as const,
+              acceptCodeModeProgress: true as const,
             };
             attempt = input;
             return input;

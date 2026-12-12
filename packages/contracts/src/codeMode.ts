@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, RunId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { MemorySavedRef } from "./memory.ts";
 
 export const ExecId = TrimmedNonEmptyString.pipe(Schema.brand("ExecId"));
@@ -267,12 +267,75 @@ export const RUN_CODE_TOOL_NAME = "run_code";
 /** Flat, so Gemini accepts the schema. */
 export const RunCodeInput = Schema.Struct({
   code: Schema.String.annotate({ description: "The TypeScript to run." }),
+  title: Schema.optional(Schema.String).annotate({
+    description:
+      "Optional short 2-6 word label for what this script does (shown in live status while running).",
+  }),
   background: Schema.optional(Schema.Boolean).annotate({
     description:
       "Answer `[running · <execId> · background]` at once and run on; the result arrives as a new message when the script ends.",
   }),
 });
 export type RunCodeInput = typeof RunCodeInput.Type;
+
+/**
+ * One structured action a `run_code` script performs, extracted either statically from AST
+ * (before/after running) or observed live as `CodeModeInterpreter.gate()` executes an op.
+ * `kind` and `verb` are plain strings on the wire so newer servers never break older clients.
+ */
+export const CodeModeScriptAction = Schema.Struct({
+  /** Category: oni_op | browser | device | computer | mcp | shell | fetch | fs | image */
+  kind: Schema.String,
+  /** Op or callee identifier, e.g. "oni.pullRequests.read", "browser.goto", "mcp.linear.list_issues", "Bun.$" */
+  op: Schema.String,
+  /** Mapped Onicode MCP tool id when kind === "oni_op", e.g. "pull_request_read" */
+  tool: Schema.optional(Schema.String),
+  /** MCP server name when kind === "mcp" */
+  server: Schema.optional(Schema.String),
+  /** Short human-safe target detail: host, app name, shell program, file basename, mcp tool name, locator text */
+  target: Schema.optional(Schema.String),
+  /** Pull request / MR number when kind === "oni_op" targets a specific PR/MR */
+  pullRequestNumber: Schema.optional(PositiveInt),
+  /** Change request short label when known from URL (e.g. "MR" for GitLab merge requests). */
+  changeRequestKind: Schema.optional(Schema.Literals(["PR", "MR"])),
+  /** Sub-action verb for UI surfaces, fs, or media: e.g. "navigate", "click", "fill", "screenshot", "read", "write" */
+  verb: Schema.optional(Schema.String),
+});
+export type CodeModeScriptAction = typeof CodeModeScriptAction.Type;
+
+/** Server-derived static summary of a `run_code` script (explicit title + AST actions + comment fallback). */
+export const CodeModeScriptSummary = Schema.Struct({
+  /** Explicit author-provided title (input.title / input.toolSummary), or leading comment fallback. */
+  title: Schema.optional(Schema.String),
+  /** True when `title` came from explicit input (`title` / `toolSummary`), false when from a comment. */
+  explicitTitle: Schema.optional(Schema.Boolean),
+  /** Short hash of `code` used to correlate parallel `run_code` calls on providers without `toolUseId`. */
+  codeHash: Schema.optional(Schema.String),
+  /** Ordered deduplicated notable actions extracted from AST (capped). */
+  actions: Schema.Array(CodeModeScriptAction),
+  /** Total matched call sites before deduplication/capping. */
+  totalActions: NonNegativeInt,
+});
+export type CodeModeScriptSummary = typeof CodeModeScriptSummary.Type;
+
+/** Ephemeral live progress emitted as a running `run_code` script executes ops through the gate. */
+export const CodeModeLiveProgress = Schema.Struct({
+  execId: ExecId,
+  runId: RunId,
+  /** Provider native toolUseId when known (e.g. Claude `_meta["claudecode/toolUseId"]`), or `exec:<execId>`. */
+  toolUseId: Schema.optional(Schema.String),
+  /** Short hash of the script source for disambiguating parallel calls when `toolUseId` is absent. */
+  codeHash: Schema.optional(Schema.String),
+  /** 1-based gate call sequence inside this script. */
+  seq: NonNegativeInt,
+  /** Currently executing (or last executed) structured action. */
+  action: CodeModeScriptAction,
+  /** True while waiting on an async wait op (`oni.threads.wait`, `oni.exec.wait`, etc.) or user input. */
+  waiting: Schema.optional(Schema.Boolean),
+  /** "running" while executing an op, "idle" between gate calls, "cleared" once the exec ends. */
+  phase: Schema.Literals(["running", "idle", "cleared"]),
+});
+export type CodeModeLiveProgress = typeof CodeModeLiveProgress.Type;
 
 const decodeRunCodeFields = Schema.decodeUnknownEffect(RunCodeInput);
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   type ThreadPullRequestLink,
+  type CodeModeLiveProgress,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2PlanArtifact,
@@ -9,6 +10,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   EventId,
+  ExecId,
   MessageId,
   PlanId,
   ProjectId,
@@ -23,10 +25,12 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import {
+  applyOrchestrationV2CodeModeProgress,
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
   getProjectionArrayReplacementIndex,
   restoreCachedProjectionVisibility,
+  stripOrchestrationV2CodeModeProgress,
 } from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
@@ -1465,5 +1469,226 @@ describe("compacted reasoning live settle", () => {
       textOmitted: true,
       streaming: false,
     });
+  });
+});
+
+describe("code-mode live progress reducer", () => {
+  const getProgressAt = (
+    projection: OrchestrationV2ThreadProjection,
+    index: number,
+  ): CodeModeLiveProgress | undefined => {
+    const item = projection.visibleTurnItems[index]?.item;
+    return item?.type === "dynamic_tool" ? item.codeModeProgress : undefined;
+  };
+
+  const makeRunCodeItem = (
+    id: string,
+    overrides?: Partial<Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>>,
+  ): Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }> => ({
+    id: TurnItemId.make(id),
+    threadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "running",
+    title: null,
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+    type: "dynamic_tool",
+    toolName: "mcp__onicode__run_code",
+    input: { code: "return await oni.pullRequests.read({ number: 42 });" },
+    output: null,
+    ...overrides,
+  });
+
+  it("keeps and updates live progress on background exec items in waiting status", () => {
+    const execId = ExecId.make("exec-bg-1");
+    const bgItem = makeRunCodeItem("exec-item:exec-bg-1", {
+      status: "running",
+      nativeItemRef: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        nativeId: `exec:${execId}`,
+        strength: "strong",
+      },
+      input: { code: "await oni.threads.wait({ threadId: 't1' });", background: true },
+    });
+    const base: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      runs: [run],
+      turnItems: [bgItem],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: bgItem.id,
+          item: bgItem,
+        },
+      ],
+    };
+
+    const progress1: CodeModeLiveProgress = {
+      execId,
+      runId,
+      toolUseId: `exec:${execId}`,
+      seq: 1,
+      action: { kind: "oni_op", op: "oni.threads.wait", tool: "wait_for_thread" },
+      phase: "running",
+    };
+    const withProgress = applyOrchestrationV2CodeModeProgress(base, progress1)!;
+    const afterWaitingStatus = applyOrchestrationV2ProjectionEvent(withProgress, {
+      id: EventId.make("ev-bg-waiting"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...bgItem, status: "waiting" },
+    })!;
+    expect(getProgressAt(afterWaitingStatus, 0)).toEqual(progress1);
+
+    const waitingProgress: CodeModeLiveProgress = { ...progress1, seq: 2, waiting: true };
+    const afterWaitingProgress = applyOrchestrationV2CodeModeProgress(
+      afterWaitingStatus,
+      waitingProgress,
+    )!;
+    expect(getProgressAt(afterWaitingProgress, 0)).toEqual(waitingProgress);
+
+    // Completing the item drops ephemeral progress.
+    const afterComplete = applyOrchestrationV2ProjectionEvent(afterWaitingProgress, {
+      id: EventId.make("ev-bg-complete"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...bgItem, status: "completed", completedAt: now },
+    })!;
+    expect(getProgressAt(afterComplete, 0)).toBeUndefined();
+  });
+
+  it("disambiguates parallel scripts without toolUseId using codeHash and strips progress cleanly", () => {
+    const first = makeRunCodeItem("item-rc-1", {
+      ordinal: 1,
+      codeModeSummary: {
+        actions: [],
+        totalActions: 0,
+        codeHash: "aaaa1111bbbb2222",
+      },
+    });
+    const second = makeRunCodeItem("item-rc-2", {
+      ordinal: 2,
+      codeModeSummary: {
+        actions: [],
+        totalActions: 0,
+        codeHash: "cccc3333dddd4444",
+      },
+    });
+    const base: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      runs: [run],
+      turnItems: [first, second],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: first.id,
+          item: first,
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: second.id,
+          item: second,
+        },
+      ],
+    };
+
+    const progressForFirst: CodeModeLiveProgress = {
+      execId: ExecId.make("exec-1"),
+      runId,
+      codeHash: "aaaa1111bbbb2222",
+      seq: 1,
+      action: { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
+      phase: "running",
+    };
+    const next = applyOrchestrationV2CodeModeProgress(base, progressForFirst)!;
+    expect(getProgressAt(next, 0)).toEqual(progressForFirst);
+    expect(getProgressAt(next, 1)).toBeUndefined();
+
+    // Idle preserves execId binding with phase: "idle" so presentation falls back to title/AST;
+    // cleared removes codeModeProgress completely.
+    const idled = applyOrchestrationV2CodeModeProgress(next, {
+      ...progressForFirst,
+      phase: "idle",
+    })!;
+    expect(getProgressAt(idled, 0)?.phase).toBe("idle");
+
+    const cleared = applyOrchestrationV2CodeModeProgress(idled, {
+      ...progressForFirst,
+      phase: "cleared",
+    })!;
+    expect(getProgressAt(cleared, 0)).toBeUndefined();
+
+    // stripOrchestrationV2CodeModeProgress removes progress before caching/reconnect.
+    const stripped = stripOrchestrationV2CodeModeProgress(next);
+    expect(getProgressAt(stripped, 0)).toBeUndefined();
+    expect(stripOrchestrationV2CodeModeProgress(stripped)).toBe(stripped);
+
+    // Unmatched codeHash for a not-yet-landed parallel script must not hijack another script's item.
+    const earlyUnmatched = applyOrchestrationV2CodeModeProgress(base, {
+      execId: ExecId.make("exec-early-other"),
+      runId,
+      codeHash: "eeee5555ffff6666",
+      seq: 1,
+      action: { kind: "oni_op", op: "oni.ci.logs", tool: "ci_logs" },
+      phase: "running",
+    });
+    expect(earlyUnmatched).toBe(base);
+
+    // Detach retarget (`exec:<execId>`) arriving before `exec-item:` must not overwrite the
+    // foreground item, so the stream consumer can buffer it until `exec-item:` lands.
+    const fgItem = makeRunCodeItem("item-fg-1", {
+      nativeItemRef: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        nativeId: "toolu_fg_1",
+        strength: "strong",
+      },
+    });
+    const fgBase: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      runs: [run],
+      turnItems: [fgItem],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: fgItem.id,
+          item: fgItem,
+        },
+      ],
+    };
+    const detachExecId = ExecId.make("exec-detach-1");
+    const withFgProgress = applyOrchestrationV2CodeModeProgress(fgBase, {
+      execId: detachExecId,
+      runId,
+      toolUseId: "toolu_fg_1",
+      seq: 1,
+      action: { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
+      phase: "running",
+    })!;
+    const retargetBeforeBg = applyOrchestrationV2CodeModeProgress(withFgProgress, {
+      execId: detachExecId,
+      runId,
+      toolUseId: `exec:${detachExecId}`,
+      seq: 1,
+      action: { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
+      phase: "running",
+    });
+    expect(retargetBeforeBg).toBe(withFgProgress);
   });
 });

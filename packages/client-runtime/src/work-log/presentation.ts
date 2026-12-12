@@ -35,6 +35,11 @@ import {
   type OniToolSummaryCall,
 } from "@onicode/client-runtime/oniToolSummary";
 import { mFallback, msg, plural, part, select } from "gt-i18n";
+import {
+  resolveCodeModeDelegateSummaryAction,
+  resolveCodeModeWorkPresentation,
+  type CodeModePresentation,
+} from "./codeModePresentation.ts";
 import { oniToolSentence } from "./oniToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -306,14 +311,21 @@ export function resolveWorkEntryToolPresentation(
   >,
   fallbackStatus?: "inProgress" | "completed",
   resolve: M = mFallback,
-) {
-  const definition = resolveOniMcpToolDefinition(
-    workEntryToolName(entry),
-    workEntryToolInput(entry),
-  );
+): CodeModePresentation | null {
+  const input = workEntryToolInput(entry);
+  const definition = resolveOniMcpToolDefinition(workEntryToolName(entry), input);
   const output = workEntryToolOutput(entry);
   const failed = definition !== null && oniToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
+  if (definition?.summaryAction === "run-code") {
+    const codeModePresentation = resolveCodeModeWorkPresentation(
+      entry.structuredPayload,
+      input,
+      failed ? "failed" : status,
+      resolve,
+    );
+    if (codeModePresentation !== null) return codeModePresentation;
+  }
   const presentation = resolveOniMcpToolPresentation(
     definition,
     failed ? "failed" : status,
@@ -325,7 +337,7 @@ export function resolveWorkEntryToolPresentation(
   }
   const outcomeLabel = oniToolOutcomeLabel(
     definition.summaryAction,
-    { input: workEntryToolInput(entry), output, outcome: "completed" },
+    { input, output, outcome: "completed" },
     resolve,
   );
   return outcomeLabel === undefined ? presentation : { ...presentation, displayName: outcomeLabel };
@@ -923,10 +935,14 @@ export function summarizeToolGroup(
   >();
   const sources = new Map<string, ToolActivitySource>();
   for (const entry of entries) {
-    const oniAction = resolveOniMcpSummaryAction(
+    const rawOniAction = resolveOniMcpSummaryAction(
       workEntryToolName(entry),
       oniToolSummaryCall(entry).input,
     );
+    const oniAction =
+      rawOniAction === "run-code"
+        ? (resolveCodeModeDelegateSummaryAction(entry.structuredPayload) ?? rawOniAction)
+        : rawOniAction;
     if (entry.toolSource && oniAction === null) {
       sources.set(entry.toolSource.key, entry.toolSource);
       continue;
@@ -937,21 +953,39 @@ export function summarizeToolGroup(
     if (group) group.entries.push(entry);
     else groups.set(key, { action, oniAction, entries: [entry] });
   }
-  const summaries = [...groups].map(([action, group], index) => ({
-    index,
-    count: group.entries.length,
-    priority: summaryActionPriority(action),
-    ...(group.oniAction
-      ? summarizeOniToolCalls(group.oniAction, group.entries.map(oniToolSummaryCall), resolve)
-      : {
-          label: toolGroupActionLabel(
-            group.action,
-            toolGroupActionCount(group.action, group.entries),
+  const summaries = [...groups].map(([action, group], index) => {
+    const singleRunCodePresentation =
+      group.oniAction === "run-code" && group.entries.length === 1
+        ? resolveCodeModeWorkPresentation(
+            group.entries[0]!.structuredPayload,
+            workEntryToolInput(group.entries[0]!),
+            workEntryDisplayIndicatesToolFailure(group.entries[0]!)
+              ? "failed"
+              : (group.entries[0]!.toolLifecycleStatus ?? "completed"),
             resolve,
-          ),
-          failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
-        }),
-  }));
+          )
+        : null;
+    return {
+      index,
+      count: group.entries.length,
+      priority: summaryActionPriority(action),
+      ...(singleRunCodePresentation !== null
+        ? {
+            label: singleRunCodePresentation.displayName,
+            failedCount: workEntryDisplayIndicatesToolFailure(group.entries[0]!) ? 1 : 0,
+          }
+        : group.oniAction
+          ? summarizeOniToolCalls(group.oniAction, group.entries.map(oniToolSummaryCall), resolve)
+          : {
+              label: toolGroupActionLabel(
+                group.action,
+                toolGroupActionCount(group.action, group.entries),
+                resolve,
+              ),
+              failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
+            }),
+    };
+  });
   const selected = [...summaries]
     .sort((a, b) => a.priority - b.priority || a.index - b.index)
     .slice(0, 2)

@@ -45,6 +45,7 @@ import {
 } from "./CodeModeContext.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
+import { CodeModeLiveProgress } from "./CodeModeLiveProgress.ts";
 import { CodeModeMcpApps } from "./CodeModeMcpApps.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import {
@@ -65,6 +66,11 @@ import { isUpstreamName } from "./upstream/upstreamOps.ts";
 import { HubApprovalRegistry, type ScriptCardAnswer } from "./HubApprovalRegistry.ts";
 import { scriptCardAnswered, scriptCardAsked } from "./scriptCardMetrics.ts";
 import { HubExecControl, threadClosedFrom } from "./HubExecControl.ts";
+import {
+  codeModeSummarySourceKind,
+  shortCodeHash,
+  summarizeRunCodeInput,
+} from "./scriptSummary.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
 /**
@@ -182,6 +188,7 @@ const make = Effect.gen(function* () {
   const journal = yield* CodeModeStateStore;
   const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
   const hub = yield* Effect.serviceOption(HubExecControl);
+  const liveProgress = yield* Effect.serviceOption(CodeModeLiveProgress);
 
   const memorySaved = (execId: ExecId) =>
     memory.takeExecWrites(execId).pipe(
@@ -465,6 +472,7 @@ const make = Effect.gen(function* () {
   const execute = Effect.fnUntraced(function* (
     input: RunCodeInput,
     scope: McpThreadInvocationScope,
+    meta: CallMeta,
     execId: ExecId,
     arrivedAt: number,
     onResolved: (entry: Entry) => void,
@@ -483,12 +491,18 @@ const make = Effect.gen(function* () {
     const ask = entry.provider === "generic" ? yield* decideGeneric(entry, input) : undefined;
     // The exec entry holds these same cells: HubExecControl flips `background` on a detach.
     const cells = makeCells({ background, capabilities: scope.capabilities });
-    const ctx: ExecContext = { ...entry.ctx, ...cellReaders(cells) };
+    const ctx: ExecContext = {
+      ...entry.ctx,
+      ...(meta.toolUseId === undefined ? {} : { toolUseId: meta.toolUseId }),
+      codeHash: shortCodeHash(input.code),
+      ...cellReaders(cells),
+    };
     let startedAt: number | undefined;
     const outcome = yield* launcher.run({
       ctx,
       cells,
       code: input.code,
+      ...(input.title === undefined ? {} : { title: input.title }),
       arrivedAt,
       // The runner's own wall deadline is at least this, so the detach comes first.
       foregroundDeadline: arrivedAt + FOREGROUND_WALL_MS,
@@ -501,7 +515,14 @@ const make = Effect.gen(function* () {
         // The runner caps a foreground script at an hour from its start; this ends a detached one.
         return yield* runner
           .exec({ ctx, source: input.code, hardEndAt: arrivedAt + BACKGROUND_WALL_MS })
-          .pipe(Effect.ensuring(recordJournal(ctx)));
+          .pipe(
+            Effect.ensuring(recordJournal(ctx)),
+            Effect.ensuring(
+              Option.isSome(liveProgress)
+                ? liveProgress.value.clear(ctx.threadId, ctx.execId)
+                : Effect.void,
+            ),
+          );
       }),
       reply: (exit) =>
         replyFor(ctx, entry.provider, exit, startedAt, {
@@ -622,7 +643,7 @@ const make = Effect.gen(function* () {
     const arrivedAt = yield* Clock.currentTimeMillis;
     const execId = ExecId.make(`exec-${NodeCrypto.randomUUID()}`);
     let entry: Entry | undefined;
-    const executed = yield* execute(input, scope, execId, arrivedAt, (resolved) => {
+    const executed = yield* execute(input, scope, meta, execId, arrivedAt, (resolved) => {
       entry = resolved;
     }).pipe(
       Effect.result,
@@ -642,7 +663,15 @@ const make = Effect.gen(function* () {
           ? "generic"
           : codeModeProviderOf(instance.driverKind);
     const driverKind = entry?.driverKind ?? FeatureMetrics.providerKind(instance?.driverKind);
-    yield* Effect.annotateCurrentSpan({ "code_mode.background": input.background === true });
+    const summarySource = codeModeSummarySourceKind(summarizeRunCodeInput(input));
+    yield* FeatureMetrics.count(FeatureMetrics.codeModeSummarySource, {
+      provider: driverKind,
+      source: summarySource,
+    });
+    yield* Effect.annotateCurrentSpan({
+      "code_mode.background": input.background === true,
+      "code_mode.summary_source": summarySource,
+    });
 
     let built: BuiltResult;
     if (executed._tag === "Failure") {

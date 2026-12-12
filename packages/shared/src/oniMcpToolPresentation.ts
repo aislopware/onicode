@@ -598,8 +598,27 @@ export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "oni_submit_output",
 ];
 
+const ONICODE_NAMESPACE_PREFIXES = [
+  "onicode-direct",
+  "onicode_direct",
+  "oni_code_direct",
+  "onicode_onicode",
+  "onicode",
+  "oni_code",
+] as const;
+
 function normalizeOniMcpToolLabel(value: string): string {
-  return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
+  const trimmed = value.trim();
+  const lower = trimmed.toLowerCase();
+  for (const suffix of ["completed", "complete"] as const) {
+    if (lower.endsWith(suffix) && trimmed.length > suffix.length) {
+      const before = trimmed.charAt(trimmed.length - suffix.length - 1);
+      if (/\s/.test(before)) {
+        return trimmed.slice(0, trimmed.length - suffix.length).trimEnd();
+      }
+    }
+  }
+  return trimmed;
 }
 
 // Timelines resolve every work row's tool name on each update; names repeat across updates.
@@ -618,25 +637,42 @@ function resolveOniMcpToolName(value: string): string | null {
   return name;
 }
 
+function parseNamespaceToolName(label: string): string | null {
+  const lower = label.toLowerCase();
+  for (const prefix of ONICODE_NAMESPACE_PREFIXES) {
+    if (!lower.startsWith(prefix) || label.length <= prefix.length) continue;
+    const afterPrefix = label.slice(prefix.length);
+    const firstChar = afterPrefix.charAt(0);
+    if (firstChar === "." || firstChar === ":" || firstChar === "/") {
+      const tool = afterPrefix.slice(1);
+      if (tool.length > 0) return tool;
+      continue;
+    }
+    const trimmedAfter = afterPrefix.trimStart();
+    if (trimmedAfter.startsWith("·")) {
+      const tool = trimmedAfter.slice(1).trimStart();
+      if (tool.length > 0) return tool;
+    }
+  }
+  return null;
+}
+
 // ACP tool prefixes vary; match loosely but require a known display-name entry.
 function parseOniMcpToolName(value: string): string | null {
   const label = normalizeOniMcpToolLabel(value);
-  const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(label);
-  if (mcpMatch?.groups) {
-    const { server, tool } = mcpMatch.groups;
-    return server !== undefined &&
-      tool !== undefined &&
-      ONICODE_MCP_SERVER_ALIASES.has(server.toLowerCase())
-      ? tool
-      : null;
+  if (label.length > 5 && label.slice(0, 5).toLowerCase() === "mcp__") {
+    const rest = label.slice(5);
+    const sepIndex = rest.indexOf("__");
+    if (sepIndex > 0 && sepIndex + 2 < rest.length) {
+      const server = rest.slice(0, sepIndex);
+      const tool = rest.slice(sepIndex + 2);
+      return ONICODE_MCP_SERVER_ALIASES.has(server.toLowerCase()) ? tool : null;
+    }
   }
 
-  const namespaceMatch =
-    /^(?<server>onicode[-_]direct|oni_code_direct|onicode_onicode|onicode|oni_code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
-      label,
-    );
-  if (namespaceMatch?.groups) {
-    return namespaceMatch.groups.tool ?? null;
+  const namespacedTool = parseNamespaceToolName(label);
+  if (namespacedTool !== null) {
+    return namespacedTool;
   }
 
   const prefixed =
