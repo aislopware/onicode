@@ -322,7 +322,7 @@ import { Button } from "../ui/button";
 import { closeOpenPopups } from "../ui/open-popups";
 import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
-import { reportDraftActivity } from "../../state/providerSession";
+import { reportDraftActivity, reportPrewarmThread } from "../../state/providerSession";
 import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import type { UnifiedSettings } from "@onicode/contracts/settings";
@@ -2046,10 +2046,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routeKind === "server" &&
       activeThreadId !== null &&
       phase !== "running" &&
-      nextPrompt.length > 0 &&
-      selectedProviderStatus?.acceptsDraftActivity === true
+      phase !== "connecting" &&
+      nextPrompt.length > 0
     ) {
-      reportDraftActivity(scopeThreadRef(environmentId, activeThreadId));
+      const threadRef = scopeThreadRef(environmentId, activeThreadId);
+      if (selectedProviderStatus?.driver === "claudeAgent") {
+        reportPrewarmThread(threadRef);
+      }
+      if (selectedProviderStatus?.acceptsDraftActivity === true) {
+        reportDraftActivity(threadRef);
+      }
     }
     if (textChanged) pendingPromptHistoryRef.current = null;
     promptRef.current = nextPrompt;
@@ -4571,6 +4577,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ) {
           event.preventDefault();
           cancelHeldSend();
+        }
+      }}
+      onPointerDown={(event) => {
+        const target = event.target;
+        if (
+          target instanceof Element &&
+          target.closest('[data-testid="composer-editor"]') &&
+          routeKind === "server" &&
+          activeThreadId !== null &&
+          phase !== "running" &&
+          phase !== "connecting" &&
+          selectedProviderStatus?.driver === "claudeAgent"
+        ) {
+          reportPrewarmThread(scopeThreadRef(environmentId, activeThreadId));
         }
       }}
       onFocusCapture={(event) => {

@@ -133,6 +133,7 @@ function layerExecutorFor(input: {
         forgetLoadedProviderThread: () => Effect.void,
         refreshThreadMcpServers: () => Effect.succeed(false),
         subscribePromptSuggestion: () => Stream.empty,
+        prewarmThread: () => Effect.void,
       }),
     ),
     Layer.succeed(

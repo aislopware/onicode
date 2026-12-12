@@ -239,6 +239,7 @@ function layerSessions(
       forgetLoadedProviderThread: () => Effect.void,
       refreshThreadMcpServers: () => Effect.succeed(false),
       subscribePromptSuggestion: () => Stream.empty,
+      prewarmThread: () => Effect.void,
     }),
   );
 }
