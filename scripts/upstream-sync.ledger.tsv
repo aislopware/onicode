@@ -8718,3 +8718,4 @@ d8b915cfd6	take	preserved git.checkWorktreeSource guard in resolvesIn
 ee58ea0aa1	take	clean
 556789f1ad	take	kept Onicode's unbash@6 forEachChild+ArithmeticCommandExpansion over upstream's toJSON workaround; ported tests only
 33ee8713bd	take	clean
+afbe1322db	take	preserved renderedUri cleanup in composerImages.ts and updated mobile png/gif/webp header fixtures
