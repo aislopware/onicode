@@ -694,8 +694,6 @@ describe("OpenCode 2 through the orchestrator", () => {
         steps: input.steps(thread, run),
       },
       OpenCode2OrchestratorReplayHarness,
-
-      { runContinuationWorker: true },
     ).pipe(provideDeterministicTestRuntime);
     const projection = result.projections.get(thread.threadId);
     assert.isDefined(projection);
@@ -869,7 +867,6 @@ describe("OpenCode 2 through the orchestrator", () => {
             ],
           },
           OpenCode2OrchestratorReplayHarness,
-          { runContinuationWorker: true },
         ).pipe(provideDeterministicTestRuntime);
         const projection = result.projections.get(thread.threadId);
         assert.isDefined(projection);

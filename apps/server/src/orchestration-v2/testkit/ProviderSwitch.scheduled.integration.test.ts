@@ -634,7 +634,6 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
               },
             },
             layerRegistry,
-            { runContinuationWorker: true },
           ),
         ),
       );
