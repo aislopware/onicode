@@ -16610,5 +16610,6 @@
     ["providers"],
     ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
-  "356b52cd742988fa": "compactage en arrière-plan"
+  "356b52cd742988fa": "compactage en arrière-plan",
+  "675ace56292fd9f2": "Filtrer par projet"
 }

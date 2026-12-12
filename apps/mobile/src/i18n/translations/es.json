@@ -16577,5 +16577,6 @@
     ["providers"],
     ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
   ],
-  "356b52cd742988fa": "compactación en segundo plano"
+  "356b52cd742988fa": "compactación en segundo plano",
+  "675ace56292fd9f2": "Filtrar por proyecto"
 }

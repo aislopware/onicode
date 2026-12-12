@@ -8819,3 +8819,4 @@ ee6286e18d	take	forced-colors outline on highlighted empty right panel action pr
 36697b5046	take	terminal Cmd+F FindBar (preserved ~/icons, onicode/no-unreasoned-state-sync, isImeKeyDown, and searchbox IME Escape fix; +1 web i18n key x11)
 9780455a83	take	add onicode thread configure CLI command (omitted removed FeedbackReport.ts; kept Onicode CLI/MCP names, docs anchors, and server ownership lock test setup)
 80f2236365	skip	mobile-nitro only (removed surface); classic RN useReviewSections already saves preferences directly
+e941ec9f41	take	Port mobile Issues project filter (omitted mobile-nitro; moved shared filter helpers + issueListFilters.test.ts to client-runtime)

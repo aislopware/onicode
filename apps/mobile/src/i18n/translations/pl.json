@@ -17915,5 +17915,6 @@
     ["providers"],
     ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
   ],
-  "356b52cd742988fa": "kompaktowanie w tle"
+  "356b52cd742988fa": "kompaktowanie w tle",
+  "675ace56292fd9f2": "Filtruj według projektu"
 }

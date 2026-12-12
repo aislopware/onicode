@@ -16578,5 +16578,6 @@
     ["providers"],
     " arbeitet. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
   ],
-  "356b52cd742988fa": "komprimierung im hintergrund"
+  "356b52cd742988fa": "komprimierung im hintergrund",
+  "675ace56292fd9f2": "Nach Projekt filtern"
 }
