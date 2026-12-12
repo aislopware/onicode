@@ -92,12 +92,15 @@ export const layer: Layer.Layer<
           const currentSession = currentSessions.find(isLiveProviderSession);
           const negotiatedCapabilities =
             currentSession?.capabilities ?? currentSessions[0]?.capabilities;
-          const currentProviderThread = projection.providerThreads.find(
+          const activeProviderThread = projection.providerThreads.find(
             (thread) =>
               thread.id === projection.thread.activeProviderThreadId &&
-              thread.providerInstanceId === current.instanceId &&
-              thread.nativeThreadRef !== null,
+              thread.providerInstanceId === current.instanceId,
           );
+          const currentProviderThread =
+            activeProviderThread !== undefined && activeProviderThread.nativeThreadRef !== null
+              ? activeProviderThread
+              : undefined;
           const selectionTransition =
             current.instanceId === targetModelSelection.instanceId &&
             !modelSelectionsEqual(current, targetModelSelection) &&
@@ -132,7 +135,9 @@ export const layer: Layer.Layer<
                           driver: currentInstance.value.driver,
                           continuationIdentity: {
                             driverKind: currentInstance.value.driver,
-                            continuationKey: currentInstance.value.continuationKey,
+                            continuationKey:
+                              activeProviderThread?.continuationKey ??
+                              currentInstance.value.continuationKey,
                           },
                           modelSelection: current,
                           runtimeMode: projection.thread.runtimeMode,
@@ -168,7 +173,10 @@ export const layer: Layer.Layer<
                 return session.id === currentSession?.id;
               }
               if (transition.type === "create_with_handoff") {
-                return session.providerInstanceId !== targetModelSelection.instanceId;
+                return (
+                  session.id === currentSession?.id ||
+                  session.providerInstanceId !== targetModelSelection.instanceId
+                );
               }
               return false;
             })

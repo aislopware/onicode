@@ -179,6 +179,10 @@ export interface AntigravityAdapterV2Options {
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
   readonly onSessionEvent?: AcpAdapterV2Flavor["onSessionEvent"];
+  readonly onQuotaExhausted?: (input: {
+    readonly model?: string | undefined;
+    readonly resetAt?: string | null | undefined;
+  }) => Effect.Effect<void>;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
@@ -1173,8 +1177,28 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          watchPromptOutcome: (sessionId, turnStart, model) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart).pipe(
+              Effect.map(
+                (check) => (result, checkOptions) =>
+                  check(result, checkOptions).pipe(
+                    Effect.tap((outcome) =>
+                      outcome !== undefined &&
+                      outcome !== "completed" &&
+                      outcome.failure.class === "usage_limit" &&
+                      outcome.failure.limitKind === "quota" &&
+                      options.onQuotaExhausted !== undefined
+                        ? options
+                            .onQuotaExhausted({
+                              model,
+                              resetAt: outcome.failure.resetAt ?? undefined,
+                            })
+                            .pipe(Effect.ignore)
+                        : Effect.void,
+                    ),
+                  ),
+              ),
+            ),
           watchPromptSteerDelivery: ({ sessionId, isContinuationTurn }) =>
             watchAntigravitySteerDelivery({
               profileDirectory,

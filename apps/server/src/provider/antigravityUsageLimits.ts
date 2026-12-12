@@ -126,6 +126,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
   readonly authStatus?: Effect.Effect<ServerProvider["auth"]["status"]>;
+  /** False for non-default instances so they never read or fall back to the shared OS keyring. */
+  readonly allowKeyringFallback?: boolean;
   /** The executable sessions use, held for the duration of the read. */
   readonly executable: Effect.Effect<
     { readonly executablePath: string; readonly version: string | null },
@@ -171,8 +173,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       yield* fs.remove(usageTokenPath, { force: true });
     }
     // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
+    // Non-default instances (`allowKeyringFallback === false`) NEVER read the shared OS keyring.
     const keyringAllowed =
-      input.authMethod === "oauth-personal" && (platform !== "linux" || status === "authenticated");
+      input.allowKeyringFallback !== false &&
+      input.authMethod === "oauth-personal" &&
+      (platform !== "linux" || status === "authenticated");
     const keychainStatus =
       platform === "darwin"
         ? readKeychainStatus
@@ -252,7 +257,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     });
     let result = yield* runUsage(hasProfileToken ? usageHome : undefined);
     let fellBackToKeyring = false;
-    // A leftover profile token can be stale after signing in via the OS keyring.
+    // Only the default instance (`allowKeyringFallback !== false`) may fall back to the OS keyring
+    // when a leftover profile token is stale. Non-default instances stay strictly isolated so an
+    // expired account never displays another account's quota.
     if (
       hasProfileToken &&
       result.exitCode !== 0 &&
@@ -274,6 +281,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return antigravityUsageOutputToLimits(result.stdout, checkedAt);
     }
     if (/please sign in/i.test(result.stderr)) {
+      if (hasProfileToken) {
+        staleProfileToken = yield* fs
+          .readFileString(usageTokenPath)
+          .pipe(Effect.orElseSucceed(() => undefined));
+      }
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",

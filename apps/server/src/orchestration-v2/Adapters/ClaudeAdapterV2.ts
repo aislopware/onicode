@@ -7005,9 +7005,10 @@ const claudeTaskListDirectory = Effect.fnUntraced(function* (
   environment: NodeJS.ProcessEnv,
   cwd: string | null | undefined,
   listId: string,
+  transcriptHome?: string | undefined,
 ) {
   const path = yield* Path.Path;
-  const configDirOverride = environment.CLAUDE_CONFIG_DIR?.trim();
+  const configDirOverride = transcriptHome?.trim() || environment.CLAUDE_CONFIG_DIR?.trim();
   const configDir = configDirOverride
     ? path.resolve(cwd ?? ".", configDirOverride)
     : yield* resolveClaudeHomePath({ homePath: "" });
@@ -7021,15 +7022,22 @@ const adoptClaudeSessionTaskList = Effect.fnUntraced(
     readonly cwd: string | null | undefined;
     readonly threadId: ThreadId;
     readonly resumedSessionId: string;
+    readonly transcriptHome?: string | undefined;
   }) {
     if (input.environment.CLAUDE_CODE_TASK_LIST_ID?.trim()) return;
     const fileSystem = yield* FileSystem.FileSystem;
-    const target = yield* claudeTaskListDirectory(input.environment, input.cwd, input.threadId);
+    const target = yield* claudeTaskListDirectory(
+      input.environment,
+      input.cwd,
+      input.threadId,
+      input.transcriptHome,
+    );
     if (yield* fileSystem.exists(target)) return;
     const source = yield* claudeTaskListDirectory(
       input.environment,
       input.cwd,
       input.resumedSessionId,
+      input.transcriptHome,
     );
     if (!(yield* fileSystem.exists(source))) return;
     yield* fileSystem.copy(source, target);
@@ -7121,6 +7129,11 @@ export interface ClaudeAdapterV2Options {
   readonly codeMode: ClaudeCodeMode;
   /** Hands Onicode's own skills to Claude; absent, sessions get only Claude's. */
   readonly skillDelivery?: SkillDelivery.SkillDelivery["Service"];
+  /**
+   * Directory holding Claude's local transcripts/tasks when it differs from `environment.CLAUDE_CONFIG_DIR`
+   * (e.g. a managed regional zone `~/.config/claude-managed/zones/<zone>` where spawn leaves `CLAUDE_CONFIG_DIR` unset).
+   */
+  readonly transcriptHome?: string | undefined;
 }
 
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
@@ -7204,10 +7217,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
   };
-  const homePath = yield* resolveClaudeHomePath(
-    adapterOptions.settings,
-    adapterOptions.environment,
-  ).pipe(Effect.provideService(Path.Path, path));
+  const homePath =
+    adapterOptions.transcriptHome !== undefined
+      ? path.resolve(adapterOptions.transcriptHome)
+      : yield* resolveClaudeHomePath(adapterOptions.settings, adapterOptions.environment).pipe(
+          Effect.provideService(Path.Path, path),
+        );
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
   const customHome =
@@ -9870,11 +9885,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               agentId !== undefined
             ) {
               const live = yield* Ref.get(queryContext);
-              const configDir = claudeConfiguredDirIn(
-                path,
-                adapterOptions.environment,
-                live === null ? session.cwd : live.settingsCwd,
-              );
+              const configDir =
+                adapterOptions.transcriptHome ??
+                claudeConfiguredDirIn(
+                  path,
+                  adapterOptions.environment,
+                  live === null ? session.cwd : live.settingsCwd,
+                );
               const readNext = (cursor: WorkflowAgentTranscriptCursor) =>
                 readWorkflowAgentTranscript({
                   transcriptDir,
@@ -14996,9 +15013,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               resetTimes.length > 0 && resetTimes.every((time) => time !== null)
                 ? resetTimes.reduce((latest, time) => (time! > latest ? time! : latest), "")
                 : null;
+            const isQuotaLimit =
+              message.terminal_reason === "five_hour_line_reached" ||
+              context.rejectedRateLimitTypes.has("five_hour") ||
+              context.rejectedRateLimitTypes.has("seven_day") ||
+              Array.from(context.rejectedRateLimitTypes).some((type) =>
+                type.startsWith("seven_day_"),
+              ) ||
+              (assistantLimit?.type != null &&
+                (assistantLimit.type === "five_hour" ||
+                  assistantLimit.type === "seven_day" ||
+                  assistantLimit.type.startsWith("seven_day_")));
+            const isNotYourUsageLimit =
+              resultFailure !== null && /\bnot your usage limit\b/iu.test(resultFailure.message);
+            const limitKind = isNotYourUsageLimit
+              ? ("throttle" as const)
+              : isQuotaLimit
+                ? ("quota" as const)
+                : ("unknown" as const);
             const terminalFailure =
               resultFailure?.class === "usage_limit"
-                ? { ...resultFailure, resetAt }
+                ? { ...resultFailure, resetAt, limitKind }
                 : resultFailure;
             const status = interrupted
               ? "interrupted"
@@ -15969,7 +16004,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const claudeProjectsDir = Effect.fnUntraced(function* (cwd: string | null) {
           return path.join(
-            claudeConfiguredDirIn(path, adapterOptions.environment, cwd) ??
+            adapterOptions.transcriptHome ??
+              claudeConfiguredDirIn(path, adapterOptions.environment, cwd) ??
               path.join(yield* HostProcess.HomeDirectory, ".claude"),
             "projects",
           );
@@ -16770,6 +16806,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               cwd: turnInput.runtimePolicy.cwd,
               threadId: turnInput.threadId,
               resumedSessionId: nativeThreadId,
+              ...(adapterOptions.transcriptHome === undefined
+                ? {}
+                : { transcriptHome: adapterOptions.transcriptHome }),
             }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
@@ -19109,14 +19148,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // Let the SDK find the session by ID within this Claude home.
               const forkOptions: ForkSessionOptions =
                 upToMessageId === undefined ? {} : { upToMessageId };
+              const forkEnv =
+                adapterOptions.transcriptHome !== undefined
+                  ? {
+                      ...adapterOptions.environment,
+                      CLAUDE_CONFIG_DIR: adapterOptions.transcriptHome,
+                    }
+                  : claudeEnvironmentIn(
+                      path,
+                      adapterOptions.environment,
+                      forkInput.runtimePolicy?.cwd,
+                    );
               const forked = yield* queryRunner.forkSession({
                 sessionId: sourceNativeThreadId,
                 options: forkOptions,
-                environment: claudeEnvironmentIn(
-                  path,
-                  adapterOptions.environment,
-                  forkInput.runtimePolicy?.cwd,
-                ),
+                environment: forkEnv,
                 threadId: forkInput.targetThreadId,
                 providerSessionId: input.providerSessionId,
               });
@@ -19211,9 +19257,14 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       | "modelCatalog"
       | "routeModelCatalog"
       | "usesApiCredentials"
+      | "transcriptHome"
     > & {
       /** The installed CLI's version; unset means unknown. */
       readonly cliVersion?: Effect.Effect<string | null | undefined>;
+      /** True when driven through a managed launcher whose `SCC_PINNED_ENV` owns `CLAUDE_CONFIG_DIR`. */
+      readonly isManaged?: boolean;
+      /** Explicit `SCC_POOL` to pin in the spawn environment when managed. */
+      readonly managedPool?: string | undefined;
     } = {},
   ) {
     const { instanceId, environment, enabled, config } = input;
@@ -19229,11 +19280,18 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       environment,
       hostEnvironment,
     );
-    const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
+    const { cliVersion, isManaged, managedPool, ...adapterHooks } = hooks;
+    const claudeEnvironment = yield* makeClaudeEnvironment(
+      config,
+      baseEnvironment,
+      isManaged === undefined ? undefined : { isManaged },
+    );
+    if (isManaged && managedPool && !claudeEnvironment.SCC_POOL?.trim()) {
+      claudeEnvironment.SCC_POOL = managedPool;
+    }
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory);
-    const { cliVersion, ...adapterHooks } = hooks;
     const codeMode: ClaudeCodeMode = {
       cliVersion: cliVersion ?? Effect.undefined,
       hub: yield* HubExecControl.HubExecControl,

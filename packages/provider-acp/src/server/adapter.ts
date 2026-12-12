@@ -613,6 +613,7 @@ export interface AcpAdapterV2Flavor {
   readonly watchPromptOutcome?: (
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
+    model?: string,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
@@ -14952,7 +14953,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const checkPromptOutcome =
               watchPromptOutcome === undefined
                 ? undefined
-                : yield* watchPromptOutcome(requestedSessionId);
+                : yield* watchPromptOutcome(
+                    requestedSessionId,
+                    undefined,
+                    context.input.modelSelection.model,
+                  );
             context.turnOutcomeCheck = checkPromptOutcome;
             context.inactivityOutcomeCheck = checkPromptOutcome;
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -15124,7 +15129,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 const checkPromptOutcome =
                   watchPromptOutcome === undefined
                     ? undefined
-                    : yield* watchPromptOutcome(context.nativeThreadId, context.turnOutcomeCheck);
+                    : yield* watchPromptOutcome(
+                        context.nativeThreadId,
+                        context.turnOutcomeCheck,
+                        turnInput.modelSelection?.model ?? context.input.modelSelection.model,
+                      );
                 const dispatched = yield* Deferred.make<void, never>();
                 const steerSettled = yield* Deferred.make<void, never>();
                 let pendingSteer: PendingPromptSteer | undefined;
@@ -16057,6 +16066,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   : yield* watchPromptOutcome(
                                       current.nativeThreadId,
                                       current.turnOutcomeCheck,
+                                      current.input.modelSelection.model,
                                     );
                               const resendDispatched = yield* Deferred.make<void, never>();
                               const resendFinished = yield* Deferred.make<void, never>();

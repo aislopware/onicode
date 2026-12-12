@@ -735,5 +735,75 @@ describe("Antigravity usage limits", () => {
           expect(yield* usage.accountEmail).toBe("new@example.com");
         }).pipe(Effect.scoped),
     );
+
+    it.effect(
+      "never falls back to OS keyring when allowKeyringFallback is false (non-default accounts)",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-no-keyring-" });
+          const profileDirectory = path.join(root, "profile");
+          const tokenPath = path.join(
+            profileDirectory,
+            "antigravity-acp",
+            "antigravity-oauth-token",
+          );
+          const executablePath = path.join(root, "agy");
+          yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
+          yield* fs.writeFileString(
+            executablePath,
+            [
+              "#!/bin/sh",
+              `if [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ]; then`,
+              `  echo "Please sign in" >&2`,
+              `  exit 1`,
+              `fi`,
+              `echo '${JSON.stringify({
+                status: "SUCCESS",
+                command: {
+                  name: "usage",
+                  data: {
+                    groups: [
+                      {
+                        name: "Gemini Models",
+                        buckets: [{ id: "gemini-5h", window: "5h", remaining_fraction: 0.9 }],
+                      },
+                    ],
+                  },
+                },
+              })}'`,
+            ].join("\n"),
+          );
+          yield* fs.chmod(executablePath, 0o755);
+
+          // Case 1: no profile token file yet -> must NOT read shared OS keyring
+          const usageWithoutToken = yield* makeAntigravityUsageProbe({
+            profileDirectory,
+            authMethod: "oauth-personal",
+            allowKeyringFallback: false,
+            environment: { PATH: "/usr/bin:/bin", HOME: path.join(root, "real-home") },
+            executable: Effect.succeed({ executablePath, version: "1.5.27" }),
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provide(MacOsKeychain.layerConstant("unlocked")),
+          );
+          const noTokenLimits = yield* usageWithoutToken.probe;
+          expect(noTokenLimits.windows).toEqual([]);
+          expect(noTokenLimits.unavailable?.reason).toBe("unsupported");
+
+          // Case 2: stale profile token -> must NOT fall back to shared OS keyring
+          yield* fs.writeFileString(
+            tokenPath,
+            JSON.stringify({
+              token: { access_token: "stale" },
+              id_token_email: "acct2@example.com",
+            }),
+          );
+          const staleLimits = yield* usageWithoutToken.probe;
+          expect(staleLimits.windows).toEqual([]);
+          expect(staleLimits.unavailable?.reason).toBe("unsupported");
+        }).pipe(Effect.scoped),
+    );
   });
 });

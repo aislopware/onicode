@@ -320,3 +320,57 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "creates a clean handoff and releases the active session when an instance's continuationKey changed since thread creation",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+      const base = projection();
+      const threadId = ProviderThreadId.make("provider-thread-1");
+      const result = yield* service.plan({
+        projection: {
+          ...base,
+          thread: {
+            ...base.thread,
+            activeProviderThreadId: threadId,
+          },
+          providerThreads: [
+            {
+              id: threadId,
+              driver,
+              providerInstanceId: currentInstanceId,
+              providerSessionId: currentSessionId,
+              appThreadId: base.thread.id,
+              ownerNodeId: null,
+              nativeThreadRef: { provider: driver, value: "native-1", strength: "strong" },
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              continuationKey: "claude:managed:https://cc.jmango360.dev:zone:default:/home/.claude",
+              createdAt: now,
+              updatedAt: now,
+            } as unknown as OrchestrationV2ThreadProjection["providerThreads"][number],
+          ],
+        },
+        targetModelSelection: {
+          instanceId: currentInstanceId,
+          model: "gpt-5.1-codex",
+        },
+      });
+      assert.equal(result.transition.type, "create_with_handoff");
+      assert.deepEqual(result.releaseProviderSessionIds, [base.providerSessions[0]!.id]);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          [currentInstanceId]: {
+            continuationKey:
+              "claude:managed:https://cc.jmango360.dev:zone:au:/home/.config/claude-managed/zones/au",
+          },
+        }),
+      ),
+    ),
+);

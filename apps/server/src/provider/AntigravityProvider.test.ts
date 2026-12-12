@@ -1366,4 +1366,70 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
       expect(auth.at(-1)).toBe("unauthenticated");
     }),
   );
+
+  it.effect(
+    "marks only the affected model family exhausted on QUOTA_EXHAUSTED and survives a health check",
+    () =>
+      Effect.gen(function* () {
+        const limits: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Gemini Models · 5-hour",
+              usedPercent: 30,
+              windowDurationMins: 300,
+            },
+            {
+              id: "3p-5h",
+              kind: "session",
+              label: "Claude and GPT models · 5-hour",
+              usedPercent: 20,
+              windowDurationMins: 300,
+            },
+          ],
+        };
+        const harness = yield* makeHarness({
+          probeUsage: Effect.succeed(limits),
+        });
+        const initial = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+        yield* harness.initialize;
+        expect((yield* initial)?.usageLimits?.windows.map((w) => w.usedPercent)).toEqual([30, 20]);
+
+        yield* harness.provider.onQuotaExhausted({
+          model: "gemini-4-neon",
+          resetAt: "2026-10-09T17:00:00.000Z",
+        });
+
+        const afterExhaust = yield* harness.provider.snapshot.getSnapshot;
+        expect(afterExhaust.usageLimits?.windows).toEqual([
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini Models · 5-hour",
+            usedPercent: 100,
+            windowDurationMins: 300,
+            resetsAt: "2026-10-09T17:00:00.000Z",
+          },
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT models · 5-hour",
+            usedPercent: 20,
+            windowDurationMins: 300,
+          },
+        ]);
+
+        // A subsequent health check within the 5-minute usage refresh interval keeps the exhausted draft.
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        const afterHealthCheck = yield* harness.provider.snapshot.refresh;
+        expect(
+          afterHealthCheck.usageLimits?.windows.find((w) => w.id === "gemini-5h")?.usedPercent,
+        ).toBe(100);
+        expect(
+          afterHealthCheck.usageLimits?.windows.find((w) => w.id === "3p-5h")?.usedPercent,
+        ).toBe(20);
+      }),
+  );
 });

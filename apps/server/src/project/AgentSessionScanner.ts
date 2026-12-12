@@ -41,6 +41,11 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
+import {
+  isManagedZoneConfigDir,
+  managedPoolSlug,
+  managedZoneConfigDir,
+} from "../provider/Drivers/ClaudeManaged.ts";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import { piHome, resolvePiSessionsDir } from "@onicode/provider-pi/server/usage";
@@ -2062,10 +2067,33 @@ export const make = Effect.gen(function* () {
         } else if (source === "claudeAgent") {
           const config = decodeClaudeSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
-          homePath = resolveClaudeConfigDir(
-            config.value.homePath,
-            environmentHome("CLAUDE_CONFIG_DIR"),
-          );
+          const configuredEnvDir = instance.environment?.findLast(
+            (variable) => variable.name === "CLAUDE_CONFIG_DIR",
+          )?.value;
+          const explicitEnvDir =
+            typeof configuredEnvDir === "string" ? configuredEnvDir : undefined;
+          const safeHostDir =
+            hostEnvironment.CLAUDE_CONFIG_DIR &&
+            !isManagedZoneConfigDir(hostEnvironment.CLAUDE_CONFIG_DIR, homeDir, platform, path)
+              ? hostEnvironment.CLAUDE_CONFIG_DIR
+              : undefined;
+          const configuredPool = instance.environment?.findLast(
+            (variable) => variable.name === "SCC_POOL",
+          )?.value;
+          const poolSlug =
+            typeof configuredPool === "string" ? managedPoolSlug(configuredPool) : undefined;
+          const zoneDir =
+            config.value.homePath.trim().length === 0 &&
+            explicitEnvDir === undefined &&
+            poolSlug !== undefined
+              ? managedZoneConfigDir(homeDir, poolSlug, path)
+              : undefined;
+          const hasZoneDir =
+            zoneDir !== undefined &&
+            (yield* fileSystem.exists(zoneDir).pipe(Effect.orElseSucceed(() => false)));
+          homePath = hasZoneDir
+            ? zoneDir
+            : resolveClaudeConfigDir(config.value.homePath, explicitEnvDir ?? safeHostDir);
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;

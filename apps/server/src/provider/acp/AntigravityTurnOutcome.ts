@@ -358,6 +358,7 @@ function turnFailure(
         code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
         retryable: true,
         resetAt: resetAtFrom(text, now) ?? null,
+        limitKind: "quota",
       }),
     );
   }
@@ -451,12 +452,14 @@ function turnFailure(
     !capacityOverloaded && (httpStatus === "429" || status === "RESOURCE_EXHAUSTED");
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
+  const hasQuotaResetHint = RESET_TIMESTAMP.test(text) || RESET_DELAY.test(text);
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),
     code: capacityReason ?? status ?? null,
     retryable: rateLimited || capacityOverloaded || transientNotFound || Number(httpStatus) >= 500,
     resetAt: resetAtFrom(text, now) ?? null,
+    ...(rateLimited ? { limitKind: hasQuotaResetHint ? "quota" : "throttle" } : {}),
   });
   if (capacityOverloaded) {
     return {
