@@ -9047,3 +9047,4 @@ abedeac924	take	Ported cleanly
 467de16fb7	take	adopted upstream's turnItemSchema(timestamp) over Onicode's manual OrchestrationV2TurnItemJson mirroring: single source of truth eliminates cache/wire drift while keeping Onicode-only fields and omitting removed feedback_request
 e14f1c2dbd	take	adapted for Onicode payloadField, t.updated_at, windowsNonAsciiWorktreePrefix, decodeShells null guard, awareness snapshot without guestShare, and updated Onicode-retained shell plan/batching tests
 1668edd358	take	adapted payloadField in openLocalTimeline hidden-runs query and aligned paged-scrollback test hunk
+fe8c68b7e4	take	clean port
