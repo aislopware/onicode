@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use data_encoding::BASE32_NOPAD;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};
 use url::Url;
@@ -115,19 +115,19 @@ pub fn generate_totp(spec: &TotpSpec, unix_time_secs: u64) -> VaultResult<String
     let counter = (unix_time_secs / spec.period).to_be_bytes();
     let hash: Vec<u8> = match spec.algorithm {
         TotpAlgorithm::Sha1 => {
-            let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(&spec.secret)
+            let mut mac = <Hmac<Sha1> as KeyInit>::new_from_slice(&spec.secret)
                 .map_err(|_| VaultError::InvalidTotp("hmac-sha1 init".into()))?;
             mac.update(&counter);
             mac.finalize().into_bytes().to_vec()
         }
         TotpAlgorithm::Sha256 => {
-            let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&spec.secret)
+            let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&spec.secret)
                 .map_err(|_| VaultError::InvalidTotp("hmac-sha256 init".into()))?;
             mac.update(&counter);
             mac.finalize().into_bytes().to_vec()
         }
         TotpAlgorithm::Sha512 => {
-            let mut mac = <Hmac<Sha512> as Mac>::new_from_slice(&spec.secret)
+            let mut mac = <Hmac<Sha512> as KeyInit>::new_from_slice(&spec.secret)
                 .map_err(|_| VaultError::InvalidTotp("hmac-sha512 init".into()))?;
             mac.update(&counter);
             mac.finalize().into_bytes().to_vec()
@@ -157,5 +157,30 @@ mod tests {
         assert_eq!(generate_totp(&spec, 59).unwrap(), "94287082");
         assert_eq!(generate_totp(&spec, 1111111109).unwrap(), "07081804");
         assert_eq!(generate_totp(&spec, 1234567890).unwrap(), "89005924");
+    }
+
+    #[test]
+    fn rfc6238_sha256_and_sha512_test_vectors() {
+        // RFC 6238 Appendix B: 32-byte ASCII "12345678901234567890123456789012"
+        let secret_sha256 = BASE32_NOPAD.encode(b"12345678901234567890123456789012");
+        let spec256 = parse_totp(&format!(
+            "otpauth://totp/Test?secret={secret_sha256}&digits=8&period=30&algorithm=SHA256"
+        ))
+        .unwrap();
+        assert_eq!(generate_totp(&spec256, 59).unwrap(), "46119246");
+        assert_eq!(generate_totp(&spec256, 1111111109).unwrap(), "68084774");
+        assert_eq!(generate_totp(&spec256, 1234567890).unwrap(), "91819424");
+
+        // RFC 6238 Appendix B: 64-byte ASCII "1234567890123456789012345678901234567890123456789012345678901234"
+        let secret_sha512 = BASE32_NOPAD.encode(
+            b"1234567890123456789012345678901234567890123456789012345678901234",
+        );
+        let spec512 = parse_totp(&format!(
+            "otpauth://totp/Test?secret={secret_sha512}&digits=8&period=30&algorithm=SHA512"
+        ))
+        .unwrap();
+        assert_eq!(generate_totp(&spec512, 59).unwrap(), "90693936");
+        assert_eq!(generate_totp(&spec512, 1111111109).unwrap(), "25091201");
+        assert_eq!(generate_totp(&spec512, 1234567890).unwrap(), "93441116");
     }
 }

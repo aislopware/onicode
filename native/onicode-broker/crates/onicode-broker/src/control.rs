@@ -22,7 +22,7 @@ use oni_proto::{
     },
 };
 use p256::ecdsa::VerifyingKey as P256VerifyingKey;
-use rand::RngCore;
+use rand::{TryRng as _, rngs::SysRng};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -357,8 +357,12 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
 
             let mut request_id = vec![0u8; 16];
             let mut nonce = vec![0u8; 16];
-            rand::rngs::OsRng.fill_bytes(&mut request_id);
-            rand::rngs::OsRng.fill_bytes(&mut nonce);
+            SysRng
+                .try_fill_bytes(&mut request_id)
+                .map_err(|e| BrokerError::Crypto(format!("os rng failed: {e}")))?;
+            SysRng
+                .try_fill_bytes(&mut nonce)
+                .map_err(|e| BrokerError::Crypto(format!("os rng failed: {e}")))?;
 
             let (seal_to, ephemeral_sk, seal_kind) = if lifetime_mode == 2 {
                 let store = rt.store.lock().await;
@@ -875,6 +879,7 @@ mod tests {
         types::{Decision, NarrowedPolicy, SealedPlaintext, SealedRef, SignedDescriptor},
     };
     use p256::ecdsa::SigningKey as P256SigningKey;
+    use p256::elliptic_curve::Generate as _;
 
     #[tokio::test]
     async fn full_e2e_hpke_wysiwys_replay_protection_and_honey_secret_tripwire() {
@@ -893,10 +898,10 @@ mod tests {
         });
 
         // 1. Pair a hardware-style P-256 approver
-        let appr_sk = P256SigningKey::random(&mut rand::rngs::OsRng);
-        let appr_pk_sec1 = appr_sk.verifying_key().to_encoded_point(false).as_bytes().to_vec();
-        let revoke_sk = P256SigningKey::random(&mut rand::rngs::OsRng);
-        let revoke_pk_sec1 = revoke_sk.verifying_key().to_encoded_point(false).as_bytes().to_vec();
+        let appr_sk = P256SigningKey::generate();
+        let appr_pk_sec1 = appr_sk.verifying_key().to_sec1_point(false).as_bytes().to_vec();
+        let revoke_sk = P256SigningKey::generate();
+        let revoke_pk_sec1 = revoke_sk.verifying_key().to_sec1_point(false).as_bytes().to_vec();
         let appr_key_id = compute_approver_key_id(&appr_pk_sec1).to_vec();
 
         dispatch(

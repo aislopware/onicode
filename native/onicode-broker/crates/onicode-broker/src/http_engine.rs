@@ -29,7 +29,8 @@ use crate::{
     BrokerError,
     leases::{LeaseManager, PLACEHOLDER_PREFIX, now_unix_secs},
     policy::{
-        PolicyVerdict, evaluate_http_request_with_body, validate_git_receive_pack,
+        HttpPolicyRequest, PolicyVerdict, evaluate_http_request_with_body,
+        validate_git_receive_pack,
     },
     scrubber::{SecretScrubber, decode_content_encoding},
 };
@@ -308,7 +309,7 @@ pub async fn execute_sealed_fetch(
 
         // Check lease, policy, git receive-pack guard, extract secret bytes in RAM, then charge usage
         // (charging last ensures single-use `mode == 0` leases deliver their 1 request then vanish immediately).
-        let (secret_map, raw_secrets): (Vec<(String, Vec<u8>)>, Vec<Vec<u8>>) = {
+        let (secret_map, raw_secrets) = {
             let mut mgr = leases.lock().await;
             let now = now_unix_secs();
             mgr.sweep_expired(now);
@@ -319,13 +320,15 @@ pub async fn execute_sealed_fetch(
 
             if let PolicyVerdict::Deny(reason) = evaluate_http_request_with_body(
                 &lease.routes,
-                &host,
-                port,
-                &current_method,
-                current_url.path(),
-                current_url.query(),
-                Some(&body_bytes),
-                lease.unattended,
+                &HttpPolicyRequest {
+                    host: &host,
+                    port,
+                    method: &current_method,
+                    path: current_url.path(),
+                    query: current_url.query(),
+                    body: Some(&body_bytes),
+                    unattended: lease.unattended,
+                },
             ) {
                 return Err(BrokerError::PolicyDenied(reason));
             }

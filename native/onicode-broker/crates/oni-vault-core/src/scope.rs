@@ -9,10 +9,10 @@
 
 use std::collections::BTreeMap;
 
-use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
-use hmac::{Hmac, Mac};
+use aes_gcm::{Aes256Gcm, KeyInit as AeadKeyInit, Nonce, aead::Aead};
+use hmac::{Hmac, KeyInit as MacKeyInit, Mac};
 use oni_proto::types::{ExposureClass, SecretTier};
-use rand::RngCore;
+use rand::{TryRng as _, rngs::SysRng};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
@@ -174,7 +174,7 @@ pub fn extract_clean_hostname(raw_uri: &str, allow_ip_literal: bool) -> Option<S
 /// Compute `HMAC-SHA256(pin_key, material)` to commit to an OrgKey or `cipher.key`
 /// without storing plaintext keys in the ledger.
 pub fn key_commitment(pin_key: &[u8; 32], key_bytes: &[u8]) -> [u8; 32] {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(pin_key).expect("32B HMAC key");
+    let mut mac = <HmacSha256 as MacKeyInit>::new_from_slice(pin_key).expect("32B HMAC key");
     mac.update(key_bytes);
     mac.finalize().into_bytes().into()
 }
@@ -364,11 +364,9 @@ pub fn compute_effective_policy(input: &EffectivePolicyInput<'_>) -> EffectivePo
         warnings.push("ciphertext hash changed since pin: re-verification required".into());
     }
 
-    let max_exposure = if flags.hide_passwords || tier == SecretTier::TierB {
-        ExposureClass::PlaceholderMitm
-    } else {
-        ExposureClass::PlaceholderMitm
-    };
+    // Zero-exposure only: Bitwarden items never permit PlaintextBreakglass (both `hide_passwords`
+    // and `TierB` require zero-exposure, and Bitwarden defaults to PlaceholderMitm even for Tier A).
+    let max_exposure = ExposureClass::PlaceholderMitm;
 
     let overnight_eligible =
         tier == SecretTier::TierB && !input.changed_since_pin && !flags.deleted && !flags.frozen;
@@ -421,12 +419,14 @@ impl ScopeKeyring {
         let json = Zeroizing::new(
             serde_json::to_vec(self).map_err(|e| VaultError::DecryptFailed(e.to_string()))?,
         );
-        let cipher = Aes256Gcm::new_from_slice(k_scope)
+        let cipher = <Aes256Gcm as AeadKeyInit>::new_from_slice(k_scope)
             .map_err(|_| VaultError::DecryptFailed("aes-gcm init".into()))?;
         let mut nonce_bytes = [0u8; 12];
-        rand::rngs::OsRng.fill_bytes(&mut nonce_bytes);
+        SysRng
+            .try_fill_bytes(&mut nonce_bytes)
+            .map_err(|e| VaultError::DecryptFailed(format!("os rng failed: {e}")))?;
         let ct = cipher
-            .encrypt(Nonce::from_slice(&nonce_bytes), json.as_slice())
+            .encrypt(&Nonce::from(nonce_bytes), json.as_slice())
             .map_err(|_| VaultError::DecryptFailed("scope keyring seal failed".into()))?;
         let mut out = Vec::with_capacity(12 + ct.len());
         out.extend_from_slice(&nonce_bytes);
@@ -438,11 +438,12 @@ impl ScopeKeyring {
         if sealed.len() < 12 + 16 {
             return Err(VaultError::MalformedCipher("truncated scope keyring".into()));
         }
-        let cipher = Aes256Gcm::new_from_slice(k_scope)
+        let cipher = <Aes256Gcm as AeadKeyInit>::new_from_slice(k_scope)
             .map_err(|_| VaultError::DecryptFailed("aes-gcm init".into()))?;
+        let nonce: [u8; 12] = sealed[..12].try_into().expect("checked >= 28 bytes");
         let pt = Zeroizing::new(
             cipher
-                .decrypt(Nonce::from_slice(&sealed[..12]), &sealed[12..])
+                .decrypt(&Nonce::from(nonce), &sealed[12..])
                 .map_err(|_| VaultError::DecryptFailed("scope keyring open failed".into()))?,
         );
         serde_json::from_slice(&pt).map_err(|e| VaultError::DecryptFailed(e.to_string()))
@@ -596,6 +597,22 @@ mod tests {
         });
         assert!(!p_changed.overnight_eligible);
         assert!(!p_changed.warnings.is_empty());
+
+        // `hide_passwords` flag enforces zero-exposure (never PlaintextBreakglass).
+        let p_hide = compute_effective_policy(&EffectivePolicyInput {
+            decrypted_name: "env: New Relic (staging)",
+            folder_name: Some("Dev env"),
+            current_collection_ids: &["col-dev".into()],
+            collection_pins: &col_pins,
+            item_pin: Some(&dev_pin),
+            current_flags: StickyFlags {
+                hide_passwords: true,
+                ..StickyFlags::default()
+            },
+            org_env_tag: Some("staging"),
+            changed_since_pin: false,
+        });
+        assert_eq!(p_hide.max_exposure, ExposureClass::PlaceholderMitm);
     }
 
     #[test]
@@ -615,6 +632,23 @@ mod tests {
         let opened = ScopeKeyring::open(&sealed, &k_scope).unwrap();
         assert!(opened.extract_item_key("cipher-1").unwrap().is_some());
         assert!(ScopeKeyring::open(&sealed, &[0x11u8; 32]).is_err());
+
+        // Flip 1 bit in ciphertext -> AEAD authentication failure.
+        let mut tampered_ct = sealed.clone();
+        let last = tampered_ct.len() - 1;
+        tampered_ct[last] ^= 0x01;
+        assert!(ScopeKeyring::open(&tampered_ct, &k_scope).is_err());
+
+        // Flip 1 bit in nonce -> AEAD authentication failure.
+        let mut tampered_nonce = sealed.clone();
+        tampered_nonce[0] ^= 0x01;
+        assert!(ScopeKeyring::open(&tampered_nonce, &k_scope).is_err());
+
+        // Truncated buffer -> MalformedCipher.
+        assert!(matches!(
+            ScopeKeyring::open(&sealed[..16], &k_scope),
+            Err(VaultError::MalformedCipher(_))
+        ));
     }
 
     #[test]

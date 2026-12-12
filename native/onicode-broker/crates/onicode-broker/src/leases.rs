@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, aead::Aead};
 use oni_proto::types::{BudgetSpec, LifetimeSpec, RouteRule};
-use rand::RngCore;
+use rand::{TryRng as _, rngs::SysRng};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -38,13 +38,13 @@ pub fn now_unix_secs() -> u64 {
 
 pub fn generate_placeholder() -> String {
     let mut bytes = [0u8; 24]; // 192 bits
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    SysRng.try_fill_bytes(&mut bytes).expect("OS RNG failed");
     format!("{PLACEHOLDER_PREFIX}{}", B64URL.encode(bytes))
 }
 
 pub fn generate_id(prefix: &str) -> String {
     let mut bytes = [0u8; 12];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    SysRng.try_fill_bytes(&mut bytes).expect("OS RNG failed");
     format!("{prefix}_{}", B64URL.encode(bytes))
 }
 
@@ -130,7 +130,7 @@ impl LeaseManager {
         let clamped = max_secs.min(12 * 3600);
         let pass_id = generate_id("pass");
         let mut key = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut key);
+        SysRng.try_fill_bytes(&mut key).expect("OS RNG failed");
         let expires_at = now_unix_secs() + clamped;
         self.overnight_passes.insert(
             pass_id.clone(),
@@ -151,9 +151,11 @@ impl LeaseManager {
         let cipher = ChaCha20Poly1305::new_from_slice(&pass.key)
             .map_err(|_| BrokerError::Crypto("pass cipher init".into()))?;
         let mut nonce = [0u8; 12];
-        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        SysRng
+            .try_fill_bytes(&mut nonce)
+            .map_err(|e| BrokerError::Crypto(format!("os rng failed: {e}")))?;
         let ct = cipher
-            .encrypt(Nonce::from_slice(&nonce), plaintext)
+            .encrypt(&Nonce::from(nonce), plaintext)
             .map_err(|_| BrokerError::Crypto("pass seal failed".into()))?;
         let mut out = Vec::with_capacity(12 + ct.len());
         out.extend_from_slice(&nonce);
@@ -177,8 +179,9 @@ impl LeaseManager {
         }
         let cipher = ChaCha20Poly1305::new_from_slice(&pass.key)
             .map_err(|_| BrokerError::Crypto("pass cipher init".into()))?;
+        let nonce: [u8; 12] = sealed[..12].try_into().expect("checked >= 28 bytes");
         let pt = cipher
-            .decrypt(Nonce::from_slice(&sealed[..12]), &sealed[12..])
+            .decrypt(&Nonce::from(nonce), &sealed[12..])
             .map_err(|_| BrokerError::Crypto("pass open failed".into()))?;
         Ok(Zeroizing::new(pt))
     }
@@ -503,6 +506,6 @@ mod tests {
         assert!(json_val.get("grant_id").is_none());
 
         mgr.charge_lease_usage("g_once", "/v1", 10, now).unwrap();
-        assert!(mgr.leases.get("g_once").is_none(), "mode 0 lease must be revoked after 1 use");
+        assert!(!mgr.leases.contains_key("g_once"), "mode 0 lease must be revoked after 1 use");
     }
 }
