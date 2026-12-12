@@ -1978,6 +1978,26 @@ export const layer: Layer.Layer<
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
+      // Continuations that resend a promptDropped source run verbatim already carry its
+      // text and attachments, so omit those ancestor runs from retry/recovery handoffs.
+      const resentDroppedContinuationRunIds = (() => {
+        const ids = new Set<RunId>();
+        if (run.restartContinuationOfRunId === undefined) return ids;
+        const runsById = new Map(projection.runs.map((candidate) => [candidate.id, candidate]));
+        let cursor: RunId | undefined = run.restartContinuationOfRunId;
+        while (cursor !== undefined && !ids.has(cursor)) {
+          const source = runsById.get(cursor);
+          if (source === undefined || source.providerThreadId !== providerThread.id) break;
+          const sourceTurn = latestProviderTurnForAttempt(
+            projection.providerTurns,
+            source.activeAttemptId,
+          );
+          if (sourceTurn?.promptDropped !== true) break;
+          ids.add(source.id);
+          cursor = source.restartContinuationOfRunId;
+        }
+        return ids;
+      })();
       const handoffContextForThread = (loadedProviderThread: OrchestrationV2ProviderThread) => {
         const measuredContext = latestNativeContextUsage(projection, providerThread);
         const nativeId = providerThread.nativeThreadRef?.nativeId;
@@ -2174,6 +2194,7 @@ export const layer: Layer.Layer<
           (source) =>
             source.ordinal < run.ordinal &&
             source.providerThreadId === providerThread.id &&
+            !resentDroppedContinuationRunIds.has(source.id) &&
             (source.status === "failed" ||
               source.status === "interrupted" ||
               (source.status === "cancelled" && droppedAttemptIds.has(source.activeAttemptId))) &&
@@ -2293,7 +2314,8 @@ export const layer: Layer.Layer<
           const isIncludedRun = (source: OrchestrationV2Run) =>
             conversation.runIds.has(source.id) &&
             source.ordinal < run.ordinal &&
-            source.status !== "rolled_back";
+            source.status !== "rolled_back" &&
+            !resentDroppedContinuationRunIds.has(source.id);
           const coveredRuns = projection.runs.filter(isIncludedRun);
           const coveredRunIds = new Set(coveredRuns.map((source) => source.id));
           // A steering restart's earlier attempt received the run's own prompt; only the steer is new.

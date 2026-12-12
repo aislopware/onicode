@@ -32,19 +32,28 @@ import {
 } from "@onicode/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import type * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
+import {
+  AcpProcessGroupTerminationError,
+  type AcpSessionRuntime,
+  type AcpSessionRuntimeStartResult,
+} from "./AcpSessionRuntime.ts";
 import {
   AcpProviderCapabilitiesV2,
   acpMcpContext,
+  acpMidTurnTerminationFailureCode,
   acpToolCallDiffPatch,
   acpUnnamedTextEndsInsideCode,
   makeAcpAdapterV2,
@@ -221,6 +230,7 @@ describe("makeAcpAdapterV2 run_code item status", () => {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly now: DateTime.Utc;
     readonly ordinal?: number;
+    readonly text?: string;
   }): ProviderAdapter.ProviderAdapterV2TurnInput => {
     const ordinal = input.ordinal ?? 1;
     const suffix = `${input.threadId}:${ordinal}`;
@@ -263,7 +273,7 @@ describe("makeAcpAdapterV2 run_code item status", () => {
         createdBy: "user",
         creationSource: "web",
         messageId: MessageId.make(`message:${suffix}`),
-        text: "Run scripts",
+        text: input.text ?? "Run scripts",
         attachments: [],
       },
       modelSelection,
@@ -274,11 +284,13 @@ describe("makeAcpAdapterV2 run_code item status", () => {
   const makeStubRuntime = (input: {
     readonly prompt: (
       handler: UpdateHandler,
+      payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly onCancel?: Effect.Effect<void>;
-  }): AcpSessionRuntime.AcpSessionRuntime["Service"] => {
+    readonly terminateProcessGroup?: Effect.Effect<void, AcpProcessGroupTerminationError>;
+  }): AcpSessionRuntime["Service"] => {
     let handler: UpdateHandler | undefined;
-    const startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult = {
+    const startResult: AcpSessionRuntimeStartResult = {
       sessionId: "mock-session-1",
       initializeResult: { protocolVersion: 1 },
       sessionSetupResult: { sessionId: "mock-session-1" },
@@ -325,12 +337,15 @@ describe("makeAcpAdapterV2 run_code item status", () => {
       setProvider: () => Effect.succeed({}),
       disableProvider: () => Effect.succeed({}),
       logout: Effect.succeed({}),
-      prompt: (_payload, options) =>
+      prompt: (payload, options) =>
         (options?.dispatched === undefined
           ? Effect.void
           : Deferred.succeed(options.dispatched, undefined)
-        ).pipe(Effect.andThen(Effect.suspend(() => input.prompt(handler!)))),
+        ).pipe(Effect.andThen(Effect.suspend(() => input.prompt(handler!, payload)))),
       cancel: input.onCancel ?? Effect.void,
+      ...(input.terminateProcessGroup === undefined
+        ? {}
+        : { terminateProcessGroup: input.terminateProcessGroup }),
       setMode: () => Effect.succeed({}),
       setSessionModel: () => Effect.succeed({}),
       setConfigOption: () => Effect.succeed({ configOptions: [] }),
@@ -344,24 +359,37 @@ describe("makeAcpAdapterV2 run_code item status", () => {
     readonly threadId: ThreadId;
     readonly prompt: (
       handler: UpdateHandler,
+      payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly onCancel?: Effect.Effect<void>;
+    readonly terminateProcessGroup?: Effect.Effect<void, AcpProcessGroupTerminationError>;
+    readonly onRuntimeInit?: (
+      runtimeInput: Parameters<AcpAdapterV2Flavor["makeRuntime"]>[0],
+    ) => Effect.Effect<void, never, Scope.Scope>;
     readonly flavor?: Partial<AcpAdapterV2Flavor>;
+    readonly testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"];
   }) {
     const adapter = yield* makeAcpAdapterV2({
       instanceId,
       selfInvocation: { command: process.execPath, entrypoint: undefined },
+      ...(input.testHooks === undefined ? {} : { testHooks: input.testHooks }),
       flavor: {
         driver: ACP_DRIVER,
         capabilities: AcpProviderCapabilitiesV2,
         ...input.flavor,
-        makeRuntime: () =>
-          Effect.succeed(
-            makeStubRuntime({
+        makeRuntime: (runtimeInput) =>
+          Effect.gen(function* () {
+            if (input.onRuntimeInit !== undefined) {
+              yield* input.onRuntimeInit(runtimeInput);
+            }
+            return makeStubRuntime({
               prompt: input.prompt,
               ...(input.onCancel === undefined ? {} : { onCancel: input.onCancel }),
-            }),
-          ),
+              ...(input.terminateProcessGroup === undefined
+                ? {}
+                : { terminateProcessGroup: input.terminateProcessGroup }),
+            });
+          }),
       },
     });
     const runtime = yield* adapter.openSession({
@@ -1109,4 +1137,602 @@ describe("makeAcpAdapterV2 run_code item status", () => {
         assert.deepEqual(settledStatuses, ["failed", "interrupted"]);
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
+
+  describe("unattended recovery", () => {
+    const networkError = {
+      class: "transport_error" as const,
+      message: "There was a network issue connecting to Antigravity. Retry this turn.",
+      code: "NETWORK_ERROR",
+      retryable: true,
+    };
+    const streamIdleError = {
+      class: "transport_error" as const,
+      message: "Antigravity timed out waiting for a response from the server. Retry this turn.",
+      code: "STREAM_IDLE_TIMEOUT",
+      retryable: true,
+    };
+    const capacityError = {
+      class: "provider_error" as const,
+      message: "No capacity available.",
+      code: "MODEL_CAPACITY_EXHAUSTED",
+      retryable: true,
+    };
+
+    it("classifies mid-turn exit codes and EOF stream endings", () => {
+      assert.strictEqual(
+        acpMidTurnTerminationFailureCode(
+          new EffectAcpErrors.AcpProcessExitedError({ signal: "SIGKILL" }),
+        ),
+        "process_killed_by_signal",
+      );
+      assert.strictEqual(
+        acpMidTurnTerminationFailureCode(new EffectAcpErrors.AcpProcessExitedError({ code: 137 })),
+        "process_exited_nonzero",
+      );
+      assert.strictEqual(
+        acpMidTurnTerminationFailureCode(new EffectAcpErrors.AcpProcessExitedError({ code: 0 })),
+        "process_stream_ended",
+      );
+      assert.strictEqual(
+        acpMidTurnTerminationFailureCode(new EffectAcpErrors.AcpInputStreamEndedError({})),
+        "process_stream_ended",
+      );
+      assert.strictEqual(
+        acpMidTurnTerminationFailureCode(
+          new EffectAcpErrors.AcpTransportError({ detail: "transport closed", cause: "eof" }),
+        ),
+        "process_stream_ended",
+      );
+      assert.isUndefined(
+        acpMidTurnTerminationFailureCode(
+          new EffectAcpErrors.AcpRequestError({ code: -32603, errorMessage: "boom" }),
+        ),
+      );
+    });
+
+    it.effect(
+      "tracks networkResumes independently of outcomeResumes and resets on assistant text or completed tool progress",
+      () =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-acp-network-resumes");
+          const promptCallbacks = yield* Queue.unbounded<void>();
+          let promptCall = 0;
+          const outcomes = [
+            {
+              failure: capacityError,
+              threadDisposition: "reusable" as const,
+              resumeWith: "continue",
+              maxResumes: 2,
+            },
+            {
+              failure: networkError,
+              threadDisposition: "reusable" as const,
+              resumeWith: "continue",
+              maxResumes: 2,
+            },
+            {
+              failure: networkError,
+              threadDisposition: "reusable" as const,
+              resumeWith: "continue",
+              maxResumes: 2,
+            },
+            {
+              failure: networkError,
+              threadDisposition: "reusable" as const,
+              resumeWith: "continue",
+              maxResumes: 2,
+            },
+            {
+              failure: streamIdleError,
+              threadDisposition: "reusable" as const,
+              resumeWith: "continue",
+              maxResumes: 2,
+            },
+            {
+              failure: capacityError,
+              threadDisposition: "reusable" as const,
+              resumeWith: "continue",
+              maxResumes: 2,
+            },
+            undefined,
+          ];
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            testHooks: {
+              afterPromptCallback: () =>
+                Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
+            },
+            flavor: {
+              steersWithPrompt: () => true,
+              watchPromptOutcome: () => {
+                const index = promptCall;
+                return Effect.succeed(() => Effect.succeed(outcomes[index]));
+              },
+            },
+            prompt: (handler) =>
+              Effect.gen(function* () {
+                const step = ++promptCall;
+                if (step === 2 || step === 3) {
+                  // Reasoning-only chunks must NOT reset networkResumes.
+                  yield* handler({
+                    sessionId: "mock-session-1",
+                    update: {
+                      sessionUpdate: "agent_thought_chunk",
+                      content: { type: "text", text: "still thinking" },
+                    },
+                  });
+                } else if (step === 4) {
+                  // Real assistant text resets networkResumes (not outcomeResumes).
+                  yield* handler({
+                    sessionId: "mock-session-1",
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "Partial reply" },
+                    },
+                  });
+                } else if (step === 5) {
+                  // A tool call completing also resets networkResumes (not outcomeResumes).
+                  yield* handler({
+                    sessionId: "mock-session-1",
+                    update: {
+                      sessionUpdate: "tool_call",
+                      toolCallId: "tool-net-progress",
+                      title: "read_file",
+                      status: "in_progress",
+                    },
+                  });
+                  yield* handler({
+                    sessionId: "mock-session-1",
+                    update: {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: "tool-net-progress",
+                      status: "completed",
+                    },
+                  });
+                }
+                return { stopReason: "end_turn" as const };
+              }),
+          });
+          const collector = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          );
+          for (const delayMs of [2_000, 2_000, 4_000, 2_000, 2_000, 4_000]) {
+            yield* Queue.take(promptCallbacks);
+            yield* TestClock.adjust(Duration.millis(delayMs));
+          }
+          yield* Queue.take(promptCallbacks);
+          const events = Array.from(yield* Fiber.join(collector));
+          const terminal = events.at(-1);
+          assert.strictEqual(
+            terminal?.type === "turn.terminal" ? terminal.status : null,
+            "completed",
+          );
+          const runningRetries = events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.status === "running" &&
+            event.turnItem.retry !== undefined
+              ? [
+                  {
+                    code: event.turnItem.failure.code,
+                    attempt: event.turnItem.retry.attempt,
+                    retryDelayMs: event.turnItem.retry.retryDelayMs,
+                  },
+                ]
+              : [],
+          );
+          assert.deepEqual(runningRetries, [
+            { code: "MODEL_CAPACITY_EXHAUSTED", attempt: 1, retryDelayMs: 2_000 },
+            { code: "NETWORK_ERROR", attempt: 1, retryDelayMs: 2_000 },
+            { code: "NETWORK_ERROR", attempt: 2, retryDelayMs: 4_000 },
+            { code: "NETWORK_ERROR", attempt: 1, retryDelayMs: 2_000 },
+            { code: "STREAM_IDLE_TIMEOUT", attempt: 1, retryDelayMs: 2_000 },
+            { code: "MODEL_CAPACITY_EXHAUSTED", attempt: 2, retryDelayMs: 4_000 },
+          ]);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "cancels outcomeResumeFiber cleanly when Stop arrives during retry backoff sleep",
+      () =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-acp-stop-backoff");
+          const promptCallbacks = yield* Queue.unbounded<void>();
+          let promptCount = 0;
+          let cancelCount = 0;
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            onCancel: Effect.sync(() => {
+              cancelCount += 1;
+            }),
+            testHooks: {
+              afterPromptCallback: () =>
+                Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
+            },
+            flavor: {
+              steersWithPrompt: () => true,
+              watchPromptOutcome: () =>
+                Effect.succeed(() =>
+                  Effect.succeed({
+                    failure: networkError,
+                    threadDisposition: "reusable" as const,
+                    resumeWith: "continue",
+                    maxResumes: 5,
+                  }),
+                ),
+            },
+            prompt: () =>
+              Effect.sync(() => {
+                promptCount += 1;
+                return { stopReason: "end_turn" as const };
+              }),
+          });
+          const turnStarted = yield* Deferred.make<ProviderTurnId>();
+          const collector = yield* runtime.events.pipe(
+            Stream.tap((event) =>
+              event.type === "provider_turn.updated"
+                ? Deferred.succeed(turnStarted, event.providerTurn.id).pipe(Effect.asVoid)
+                : Effect.void,
+            ),
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          );
+          const providerTurnId = yield* Deferred.await(turnStarted);
+          yield* Queue.take(promptCallbacks);
+
+          // Stop arrives while outcomeResumeFiber is parked in Effect.sleep(2_000).
+          yield* runtime.interruptTurn({ providerThread, providerTurnId });
+          const events = Array.from(yield* Fiber.join(collector));
+          const terminal = events.at(-1);
+          assert.strictEqual(
+            terminal?.type === "turn.terminal" ? terminal.status : null,
+            "interrupted",
+          );
+          yield* TestClock.adjust(Duration.seconds(60));
+          assert.strictEqual(promptCount, 1);
+          assert.strictEqual(cancelCount, 0);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "resends original prompt parts when resumeWith is resend instead of sending literal continue",
+      () =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-acp-resend-original");
+          const promptCallbacks = yield* Queue.unbounded<void>();
+          const sentPrompts: Array<ReadonlyArray<EffectAcpSchema.ContentBlock>> = [];
+          let outcomeCall = 0;
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            testHooks: {
+              afterPromptCallback: () =>
+                Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
+            },
+            flavor: {
+              steersWithPrompt: () => true,
+              watchPromptOutcome: () =>
+                Effect.succeed(() => {
+                  const call = ++outcomeCall;
+                  if (call <= 2) {
+                    return Effect.succeed({
+                      failure: networkError,
+                      threadDisposition: "reusable" as const,
+                      resumeWith: "resend",
+                      maxResumes: 5,
+                    });
+                  }
+                  if (call === 3) {
+                    return Effect.succeed({
+                      failure: networkError,
+                      threadDisposition: "reusable" as const,
+                      resumeWith: "continue",
+                      maxResumes: 5,
+                    });
+                  }
+                  return Effect.undefined;
+                }),
+            },
+            prompt: (_handler, payload) =>
+              Effect.sync(() => {
+                sentPrompts.push(payload.prompt);
+                return { stopReason: "end_turn" as const };
+              }),
+          });
+          const collector = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              now: yield* DateTime.now,
+              text: "Deploy build #42",
+            }),
+          );
+          for (const delayMs of [2_000, 4_000, 8_000]) {
+            yield* Queue.take(promptCallbacks);
+            yield* TestClock.adjust(Duration.millis(delayMs));
+          }
+          yield* Queue.take(promptCallbacks);
+          const events = Array.from(yield* Fiber.join(collector));
+          const terminal = events.at(-1);
+          assert.strictEqual(
+            terminal?.type === "turn.terminal" ? terminal.status : null,
+            "completed",
+          );
+          assert.lengthOf(sentPrompts, 4);
+          // Resends replay the exact original prompt blocks verbatim; then "continue" sends continue.
+          assert.deepEqual(sentPrompts[1], sentPrompts[0]);
+          assert.deepEqual(sentPrompts[2], sentPrompts[0]);
+          assert.deepEqual(sentPrompts[3], [{ type: "text", text: "continue" }]);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "populates priorNetworkRetries on turn.terminal when in-turn network resumes exhaust",
+      () =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-acp-prior-network-retries");
+          const promptCallbacks = yield* Queue.unbounded<void>();
+          let promptCount = 0;
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            testHooks: {
+              afterPromptCallback: () =>
+                Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
+            },
+            flavor: {
+              steersWithPrompt: () => true,
+              watchPromptOutcome: () =>
+                Effect.succeed(() =>
+                  Effect.succeed({
+                    failure: networkError,
+                    threadDisposition: "reusable" as const,
+                    resumeWith: "continue",
+                    maxResumes: 5,
+                  }),
+                ),
+            },
+            prompt: () =>
+              Effect.sync(() => {
+                promptCount += 1;
+                return { stopReason: "end_turn" as const };
+              }),
+          });
+          const collector = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          );
+          for (const delayMs of [2_000, 4_000, 8_000, 16_000, 30_000]) {
+            yield* Queue.take(promptCallbacks);
+            yield* TestClock.adjust(Duration.millis(delayMs));
+          }
+          yield* Queue.take(promptCallbacks);
+          const events = Array.from(yield* Fiber.join(collector));
+          const terminal = events.at(-1);
+          if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+            return assert.fail("expected failed terminal after exhausting network resumes");
+          }
+          assert.strictEqual(promptCount, 6);
+          assert.strictEqual(terminal.failure.code, "NETWORK_ERROR");
+          assert.strictEqual(terminal.priorNetworkRetries, 5);
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "classifies mid-turn exit 0 and stream EOF as process_stream_ended and prefers late SIGKILL exit status",
+      () =>
+        Effect.gen(function* () {
+          // Exit 0 mid-turn -> process_stream_ended (retryable: true).
+          {
+            const threadId = ThreadId.make("thread-acp-exit-zero");
+            const { runtime, providerThread } = yield* openSession({
+              threadId,
+              prompt: () => Effect.fail(new EffectAcpErrors.AcpProcessExitedError({ code: 0 })),
+            });
+            yield* runtime.startTurn(
+              makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+            );
+            const events = Array.from(
+              yield* runtime.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+            const terminal = events.at(-1);
+            if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+              return assert.fail("expected failed terminal on mid-turn exit 0");
+            }
+            assert.strictEqual(terminal.failure.class, "transport_error");
+            assert.strictEqual(terminal.failure.code, "process_stream_ended");
+            assert.strictEqual(terminal.failure.retryable, true);
+          }
+
+          // Stream EOF with no exit status -> process_stream_ended (retryable: true).
+          {
+            const threadId = ThreadId.make("thread-acp-eof-only");
+            const { runtime, providerThread } = yield* openSession({
+              threadId,
+              prompt: () => Effect.fail(new EffectAcpErrors.AcpInputStreamEndedError({})),
+            });
+            yield* runtime.startTurn(
+              makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+            );
+            const events = Array.from(
+              yield* runtime.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+            const terminal = events.at(-1);
+            if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+              return assert.fail("expected failed terminal on mid-turn stream EOF");
+            }
+            assert.strictEqual(terminal.failure.class, "transport_error");
+            assert.strictEqual(terminal.failure.code, "process_stream_ended");
+            assert.strictEqual(terminal.failure.retryable, true);
+          }
+
+          // Stream EOF followed shortly by onTermination(SIGKILL) -> process_killed_by_signal.
+          {
+            const threadId = ThreadId.make("thread-acp-eof-then-sigkill");
+            let onTermination:
+              | ((error: EffectAcpErrors.AcpError) => Effect.Effect<void>)
+              | undefined;
+            const { runtime, providerThread } = yield* openSession({
+              threadId,
+              onRuntimeInit: (runtimeInput) =>
+                Effect.sync(() => {
+                  onTermination = runtimeInput.onTermination;
+                }),
+              prompt: () =>
+                Effect.gen(function* () {
+                  yield* Effect.yieldNow.pipe(
+                    Effect.andThen(Effect.yieldNow),
+                    Effect.andThen(
+                      onTermination!(
+                        new EffectAcpErrors.AcpProcessExitedError({ signal: "SIGKILL" }),
+                      ),
+                    ),
+                    Effect.forkDetach,
+                  );
+                  return yield* new EffectAcpErrors.AcpInputStreamEndedError({});
+                }),
+            });
+            yield* runtime.startTurn(
+              makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+            );
+            const events = Array.from(
+              yield* runtime.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+            const terminal = events.at(-1);
+            if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+              return assert.fail("expected failed terminal on EOF + SIGKILL");
+            }
+            assert.strictEqual(terminal.failure.class, "transport_error");
+            assert.strictEqual(terminal.failure.code, "process_killed_by_signal");
+            assert.strictEqual(terminal.failure.retryable, true);
+          }
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect("emits provider_unresponsive only after confirming the hung process exited", () =>
+      Effect.gen(function* () {
+        // Confirmed process teardown completes BEFORE turn.terminal(provider_unresponsive) is emitted.
+        {
+          const threadId = ThreadId.make("thread-acp-hang-confirmed");
+          const promptStarted = yield* Deferred.make<void>();
+          const teardownStarted = yield* Deferred.make<void>();
+          const allowTeardown = yield* Deferred.make<void>();
+          const terminalSeen = yield* Deferred.make<void>();
+          const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            testHooks: {
+              onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
+            },
+            flavor: {
+              promptInactivityTimeout: "5 minutes",
+            },
+            onRuntimeInit: () =>
+              Effect.addFinalizer(() =>
+                Deferred.succeed(teardownStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(allowTeardown)),
+                ),
+              ),
+            prompt: () =>
+              Deferred.succeed(promptStarted, undefined).pipe(Effect.andThen(Effect.never)),
+          });
+          const collector = yield* runtime.events.pipe(
+            Stream.tap((event) =>
+              event.type === "turn.terminal"
+                ? Deferred.succeed(terminalSeen, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+            ),
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          );
+          yield* Deferred.await(promptStarted);
+          for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+          const adjusted = yield* TestClock.adjust("5 minutes").pipe(Effect.forkScoped);
+          yield* Deferred.await(teardownStarted);
+          for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+          assert.isFalse(yield* Deferred.isDone(terminalSeen));
+          yield* Deferred.succeed(allowTeardown, undefined);
+          yield* Fiber.join(adjusted);
+          assert.strictEqual(yield* Queue.take(inactivityChecks), "retired");
+          const events = Array.from(yield* Fiber.join(collector));
+          const terminal = events.at(-1);
+          if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+            return assert.fail("expected failed terminal on inactivity hang");
+          }
+          assert.strictEqual(terminal.failure.class, "transport_error");
+          assert.strictEqual(terminal.failure.code, "provider_unresponsive");
+          assert.strictEqual(terminal.failure.retryable, true);
+        }
+
+        // When process teardown fails, do NOT emit provider_unresponsive.
+        {
+          const threadId = ThreadId.make("thread-acp-hang-unconfirmed");
+          const promptStarted = yield* Deferred.make<void>();
+          const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            testHooks: {
+              onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
+            },
+            flavor: {
+              promptInactivityTimeout: "5 minutes",
+            },
+            terminateProcessGroup: Effect.fail(
+              new AcpProcessGroupTerminationError({ detail: "process could not be killed" }),
+            ),
+            prompt: () =>
+              Deferred.succeed(promptStarted, undefined).pipe(Effect.andThen(Effect.never)),
+          });
+          const collector = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          );
+          yield* Deferred.await(promptStarted);
+          for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+          yield* TestClock.adjust("5 minutes");
+          assert.strictEqual(yield* Queue.take(inactivityChecks), "retired");
+          const events = Array.from(yield* Fiber.join(collector));
+          const terminal = events.at(-1);
+          if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+            return assert.fail("expected failed terminal when teardown fails");
+          }
+          assert.strictEqual(terminal.failure.class, "provider_error");
+          assert.notStrictEqual(terminal.failure.code, "provider_unresponsive");
+        }
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+  });
 });

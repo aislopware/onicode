@@ -24,6 +24,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -197,6 +198,7 @@ function runDstSimulationEffect(steps: ReadonlyArray<DstStep>) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const eventStore = yield* EventStore.EventStoreV2;
+    const sql = yield* SqlClient.SqlClient;
 
     let cmdSeq = 0;
     const nextCmdId = (label: string) => CommandId.make(`dst-cmd:${++cmdSeq}:${label}`);
@@ -460,13 +462,20 @@ function runDstSimulationEffect(steps: ReadonlyArray<DstStep>) {
       }
     }
 
-    const liveThreads = [
-      yield* readThreadSnapshot(projections, THREAD_IDS[0]),
-      yield* readThreadSnapshot(projections, THREAD_IDS[1]),
-    ] as const;
+    // Capture live projections and persisted events inside one SQLite transaction so
+    // Orchestrator's background run-ended subscriber cannot commit between the two reads.
+    const { liveThreads, persistedEvents } = yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const liveThreads = [
+          yield* readThreadSnapshot(projections, THREAD_IDS[0]),
+          yield* readThreadSnapshot(projections, THREAD_IDS[1]),
+        ] as const;
 
-    // Invariant 2: Replay every persisted event into an independent `:memory:` ProjectionStoreV2.
-    const persistedEvents = yield* Stream.runCollect(eventStore.read());
+        // Invariant 2: Replay every persisted event into an independent `:memory:` ProjectionStoreV2.
+        const persistedEvents = yield* Stream.runCollect(eventStore.read());
+        return { liveThreads, persistedEvents };
+      }),
+    );
     const replayDb = SqlitePersistence.layerMemory;
     const replayLayer = ProjectionStore.layer.pipe(
       Layer.provide(NodeCrypto.layerDigest),

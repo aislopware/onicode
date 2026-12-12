@@ -291,4 +291,89 @@ describe("FeatureMetrics", () => {
         );
       }),
   );
+
+  it.effect(
+    "records provider recovery counters and duration with low-cardinality enum attributes",
+    () =>
+      Effect.gen(function* () {
+        const { api, sent } = fakeSentry();
+        yield* Effect.all([
+          FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
+            provider: "claudeAgent",
+            outcome: "scheduled",
+            kind: "network",
+            attempt: "2",
+            progress: "false",
+          }),
+          FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
+            provider: "codex",
+            outcome: "recovered",
+            kind: "crash",
+            attempt: "5+",
+            progress: "true",
+          }),
+          FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
+            provider: "codex",
+            outcome: "exhausted",
+            kind: "hang",
+            attempt: "99" as "1",
+            progress: "false",
+          }),
+          FeatureMetrics.sample(FeatureMetrics.providerRecoveryDuration, 12_500, {
+            provider: "antigravity",
+            kind: "network",
+            outcome: "recovered",
+          }),
+        ]).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, api));
+
+        assert.deepStrictEqual(sent, [
+          {
+            type: "count",
+            name: "provider.crash_continue",
+            value: 1,
+            attributes: {
+              provider: "claudeAgent",
+              outcome: "scheduled",
+              kind: "network",
+              attempt: "2",
+              progress: "false",
+            },
+          },
+          {
+            type: "count",
+            name: "provider.crash_continue",
+            value: 1,
+            attributes: {
+              provider: "codex",
+              outcome: "recovered",
+              kind: "crash",
+              attempt: "5+",
+              progress: "true",
+            },
+          },
+          {
+            type: "count",
+            name: "provider.crash_continue",
+            value: 1,
+            attributes: {
+              provider: "codex",
+              outcome: "exhausted",
+              kind: "hang",
+              progress: "false",
+            },
+          },
+          {
+            type: "distribution",
+            name: "provider.recovery.duration",
+            value: 12_500,
+            unit: "millisecond",
+            attributes: {
+              provider: "antigravity",
+              kind: "network",
+              outcome: "recovered",
+            },
+          },
+        ]);
+      }),
+  );
 });

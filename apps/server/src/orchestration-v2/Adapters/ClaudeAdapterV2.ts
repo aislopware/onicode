@@ -989,6 +989,8 @@ export interface ClaudeAgentSdkQuerySession {
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  /** Forcefully terminates the underlying CLI process when graceful close does not finish. */
+  readonly forceKill?: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
 }
@@ -1452,6 +1454,13 @@ export type ClaudeAgentSdkProtocolLogEvent =
       readonly stage: "decoded";
       readonly payload: {
         readonly type: "query.close";
+      };
+    }
+  | {
+      readonly direction: "outgoing";
+      readonly stage: "decoded";
+      readonly payload: {
+        readonly type: "query.force_kill";
       };
     }
   | {
@@ -2565,6 +2574,24 @@ export const layerQueryRunner: Layer.Layer<
               stage: "decoded",
               payload: {
                 type: "query.close",
+              },
+            }),
+          ),
+        ),
+        forceKill: Effect.try({
+          try: () => {
+            if (spawnedProcess !== undefined && !processExited) {
+              spawnedProcess.kill("SIGKILL");
+            }
+          },
+          catch: (cause) => queryRunnerError(cause, "forceKill"),
+        }).pipe(
+          Effect.tap(() =>
+            logProtocolEvent({
+              direction: "outgoing",
+              stage: "decoded",
+              payload: {
+                type: "query.force_kill",
               },
             }),
           ),
@@ -6215,11 +6242,79 @@ const isGatewayCooldown = (message: SDKResultMessage) =>
   (CLIPROXY_COOLDOWN.test(message.result) ||
     /^API Error: 503 \[[^\]\r\n]+\] \[429\]: /.test(message.result));
 
+interface ClaudeNetworkRetryEvidence {
+  lastRetryError: string | null;
+  lastRetryErrorStatus: number | null;
+  modelOutputAfterLastRetry: boolean;
+  recordedNonNetworkFailure: boolean;
+}
+
+const CLAUDE_NON_NETWORK_ASSISTANT_ERRORS: ReadonlySet<string> = new Set([
+  "authentication_failed",
+  "oauth_org_not_allowed",
+  "account_on_hold",
+  "verification_required",
+  "billing_error",
+  "rate_limit",
+  "invalid_request",
+  "model_not_found",
+  "max_output_tokens",
+  "cloud_credential_error",
+]);
+
+function isClaudeNonNetworkAssistantError(error: string | undefined): boolean {
+  return error !== undefined && CLAUDE_NON_NETWORK_ASSISTANT_ERRORS.has(error);
+}
+
+function hasClaudeModelOutput(message: SDKAssistantMessage): boolean {
+  if (
+    message.message.model === "<synthetic>" ||
+    message.error !== undefined ||
+    "local_command_source" in message
+  ) {
+    return false;
+  }
+  return message.message.content.some(
+    (block) =>
+      (block.type === "text" && block.text.length > 0) ||
+      block.type === "tool_use" ||
+      block.type === "thinking",
+  );
+}
+
+function hasClaudeCorruptedMediaAssistantText(message: SDKAssistantMessage): boolean {
+  return message.message.content.some(
+    (block) => block.type === "text" && isCorruptedMediaErrorText(block.text),
+  );
+}
+
+function isNonNetworkClaudeResultText(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return false;
+  return (
+    isCorruptedMediaErrorText(trimmed) ||
+    /^API Error:\s*(?:401|402|403|413|429|529)\b/iu.test(trimmed) ||
+    /\b(?:authentication_error|authentication_failed|invalid api key|invalid x-api-key|unauthorized|permission_error|oauth_org_not_allowed|account_on_hold|verification_required|cloud_credential_error|not logged in|please run \/login|login required)\b/iu.test(
+      trimmed,
+    ) ||
+    /\b(?:billing_error|billing|credit balance is too low|insufficient[_\s](?:credits?|quota|balance)|payment required|spending limit)\b/iu.test(
+      trimmed,
+    ) ||
+    /\b(?:rate_limit_error|rate limit|usage limit|too many requests|overloaded_error)\b/iu.test(
+      trimmed,
+    ) ||
+    /\b(?:prompt is too long|context window|context length|maximum context|too many tokens|request_too_large|payload too large|request entity too large)\b/iu.test(
+      trimmed,
+    )
+  );
+}
+
 function providerFailureFromResult(
   message: SDKResultMessage,
   receivedAt: DateTime.Utc,
   failureHint?: string,
   usageLimited = false,
+  networkRetryEvidence?: Readonly<ClaudeNetworkRetryEvidence>,
 ): OrchestrationV2ProviderFailure | null {
   const gatewayResetAt =
     failureHint === undefined &&
@@ -6290,6 +6385,30 @@ function providerFailureFromResult(
     return null;
   }
   const apiErrorStatus = message.api_error_status ?? null;
+  const isNetworkFailure =
+    message.is_error &&
+    message.terminal_reason === "api_error" &&
+    apiErrorStatus === null &&
+    !usageLimited &&
+    failureHint === undefined &&
+    !isGatewayCooldown(message) &&
+    networkRetryEvidence?.recordedNonNetworkFailure !== true &&
+    !isNonNetworkClaudeResultText(message.result) &&
+    (listedError === undefined || !isNonNetworkClaudeResultText(listedError)) &&
+    (networkRetryEvidence !== undefined && networkRetryEvidence.lastRetryError !== null
+      ? networkRetryEvidence.lastRetryErrorStatus === null &&
+        !networkRetryEvidence.modelOutputAfterLastRetry &&
+        (networkRetryEvidence.lastRetryError === "unknown" ||
+          networkRetryEvidence.lastRetryError === "server_error")
+      : message.result.trim() === "API Error: Connection error.");
+  if (isNetworkFailure) {
+    return makeProviderFailure({
+      class: "transport_error",
+      code: "NETWORK_ERROR",
+      message: listedError ?? structuredError ?? message.result,
+      retryable: true,
+    });
+  }
   // API-key sessions get no rate_limit_info, so a gateway's 429 carries its reset only as text.
   const resetAt =
     apiErrorStatus === 429 && message.result.startsWith("API Error:")
@@ -6567,6 +6686,7 @@ interface ActiveClaudeTurnContext {
     readonly type: string | null;
     readonly resetAt: string | null;
   } | null;
+  readonly networkRetryEvidence: ClaudeNetworkRetryEvidence;
   // Set while this turn's latest compaction status reports a failure, with
   // Claude's error text when it sent one.
   compactionFailure: { readonly message: string | undefined } | null;
@@ -6582,6 +6702,7 @@ interface ActiveClaudeTurnContext {
   readonly rootModels: Set<string>;
   readonly subagentsByTaskId: Map<string, ActiveClaudeSubagent>;
   readonly subagentsByToolUseId: Map<string, ActiveClaudeSubagent>;
+  readonly startedForegroundTaskIds: Set<string>;
   readonly promptUuid: string | null;
   promptEcho: "pending" | "confirmed";
   // MCP app notes this turn's prompt carries, recorded as delivered only if the turn completes.
@@ -6663,6 +6784,22 @@ interface ActiveClaudeSubagent {
 const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
   query.createdSession && !query.receivedInit;
 
+function claudeTurnReceivedPrompt(context: ActiveClaudeTurnContext): boolean {
+  return (
+    context.promptStarted ||
+    context.promptEcho === "confirmed" ||
+    context.nativeMessageCursor !== null ||
+    context.streamUsage !== null ||
+    context.assistant.emittedNativeItemIds.size > 0 ||
+    context.assistant.streamItems.size > 0 ||
+    context.reasoning.blocks.size > 0 ||
+    context.toolCalls.size > 0 ||
+    context.subagentsByTaskId.size > 0 ||
+    context.networkRetryEvidence.lastRetryError !== null ||
+    context.unansweredRequestSince !== undefined
+  );
+}
+
 interface ClaudeLiveQueryContext {
   // What the process was opened with; a background compaction runs its copy the same way.
   readonly options: ClaudeAgentSdkQueryOptions;
@@ -6700,6 +6837,8 @@ interface ClaudeLiveQueryContext {
   installedAtInit: ClaudeInstalledBuild | undefined;
   permissionMode: PermissionMode;
   stopping: boolean;
+  // Set by failStalledTurn so the stream fiber yields settlement until process exit is confirmed.
+  stalledShutdown: boolean;
   // A turn that had not attached when the CLI exited fails its start with this cause.
   exitCause: Cause.Cause<ClaudeAgentSdkQueryRunnerError> | undefined;
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
@@ -8720,6 +8859,69 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }).pipe(Effect.withSpan("ClaudeAdapterV2.completeProviderRetry"));
         });
 
+        const isTurnLegitimatelyBusy = Effect.fn("ClaudeAdapterV2.isTurnLegitimatelyBusy")(
+          function* (context: ActiveClaudeTurnContext) {
+            if (context.toolCalls.size > 0) return true;
+            if (context.compaction?.status === "running") return true;
+            if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return true;
+            if ((yield* Ref.get(providerRetries)).has(context.providerTurnId)) return true;
+            const nestedTaskIds = yield* Ref.get(nestedSubagentTaskIds);
+            const backgroundedTaskIds = yield* Ref.get(backgroundedSubagentTaskIds);
+            for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
+              if (
+                context.startedForegroundTaskIds.has(taskId) &&
+                !nestedTaskIds.has(taskId) &&
+                !backgroundedTaskIds.has(taskId) &&
+                subagent.task.status === "running" &&
+                subagent.task.runId === context.input.runId &&
+                subagent.task.parentNodeId === subagent.rootNodeId &&
+                subagent.background !== true
+              ) {
+                return true;
+              }
+            }
+            return false;
+          },
+        );
+
+        const armUnansweredRequestWatch = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+        ) {
+          const since = yield* DateTime.now;
+          context.unansweredRequestSince = since;
+          if (context.unansweredRequestWatch !== undefined) {
+            return;
+          }
+          // Only the wait is interruptible: a fired failure runs on its own fiber.
+          const watch = Effect.gen(function* () {
+            while (true) {
+              const currentSince = context.unansweredRequestSince;
+              if (currentSince === undefined || (yield* Ref.get(activeTurn)) !== context) {
+                return;
+              }
+              const nowMs = yield* Clock.currentTimeMillis;
+              const remainingMs =
+                PROVIDER_RETRY_BUDGET_MS - (nowMs - DateTime.toEpochMillis(currentSince));
+              if (remainingMs > 0) {
+                yield* Effect.sleep(remainingMs);
+                continue;
+              }
+              context.unansweredRequestWatch = undefined;
+              if (yield* isTurnLegitimatelyBusy(context)) {
+                context.unansweredRequestSince = undefined;
+                return;
+              }
+              yield* failUnansweredRequest(context, currentSince).pipe(Effect.forkIn(sessionScope));
+              return;
+            }
+          });
+          context.unansweredRequestWatch = yield* watch.pipe(Effect.forkIn(sessionScope));
+          // A turn that settled meanwhile already cleared its watch, so drop the new one too.
+          if ((yield* Ref.get(activeTurn)) !== context) {
+            yield* clearTurnWatch(context, "unansweredRequestWatch");
+          }
+        });
+
         // A hung request can take many minutes per attempt, so the budget is silence since
         // the latest attempt. The CLI's own max_retries bounds a run of quick failed attempts.
         const failExpiredProviderRetry = Effect.fn("ClaudeAdapterV2.failExpiredProviderRetry")(
@@ -8730,11 +8932,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
             const retry = yield* currentRetry;
             if (retry?.lastAttemptAt !== attemptAt) return;
+            const unresponsiveFailure =
+              retry.failure.class === "usage_limit" ||
+              context.networkRetryEvidence.recordedNonNetworkFailure
+                ? undefined
+                : makeProviderFailure({
+                    class: "transport_error",
+                    code: "provider_unresponsive",
+                    message: `Claude stopped responding for ${PROVIDER_RETRY_BUDGET_MS / 60_000} minutes during API retries.`,
+                    retryable: true,
+                  });
             // Once the stop is sent, a later attempt in the same window must not skip forced settlement.
             yield* failStalledTurn(
               context,
               { ...retry.failure, retryable: false },
               Effect.map(currentRetry, (current) => current?.startedAt === retry.startedAt),
+              unresponsiveFailure,
             );
           },
         );
@@ -8750,16 +8963,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (active) => active === context && context.unansweredRequestSince === since,
           );
           if (!(yield* isUnanswered)) return;
+          if (yield* isTurnLegitimatelyBusy(context)) return;
+          const message = `Claude sent nothing for ${PROVIDER_RETRY_BUDGET_MS / 60_000} minutes. The API or a gateway in front of it is not responding.`;
           yield* failStalledTurn(
             context,
             makeProviderFailure({
               class: "transport_error",
               code: "claude_request_unanswered",
-              message: `Claude sent nothing for ${PROVIDER_RETRY_BUDGET_MS / 60_000} minutes. The API or a gateway in front of it is not responding.`,
+              message,
               retryable: false,
             }),
             // Once the stop is sent, a frame clearing the silence must not skip forced settlement.
             Effect.map(Ref.get(activeTurn), (active) => active === context),
+            makeProviderFailure({
+              class: "transport_error",
+              code: "provider_unresponsive",
+              message,
+              retryable: true,
+            }),
           );
         });
 
@@ -8767,31 +8988,68 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           context: ActiveClaudeTurnContext,
           failure: OrchestrationV2ProviderFailure,
           stillStalled: Effect.Effect<boolean>,
+          unresponsiveFailure?: OrchestrationV2ProviderFailure,
         ) {
-          // A user Stop already in flight keeps its interrupted outcome.
-          if ((yield* Ref.get(interruptedTurns)).has(context.providerTurnId)) return;
-          context.retryBudgetFailure = failure;
           const liveQuery = yield* Ref.get(queryContext);
-          yield* interruptTurn({
-            providerThread: context.input.providerThread,
-            providerTurnId: context.providerTurnId,
-          }).pipe(
-            Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
-            Effect.catch((cause) =>
-              Effect.logWarning("orchestration-v2.claude-retry-budget-stop-failed", { cause }),
-            ),
+          if (liveQuery === null) return;
+          // A user Stop already in flight keeps its interrupted outcome.
+          const claimed = yield* Ref.modify(interruptedTurns, (current) =>
+            current.has(context.providerTurnId)
+              ? ([false, current] as const)
+              : ([true, new Set(current).add(context.providerTurnId)] as const),
           );
-          if (liveQuery === null || !(yield* stillStalled)) return;
-          // The CLI did not confirm the stop; settle the turn without it.
+          if (!claimed) return;
+          context.retryBudgetFailure = failure;
+          liveQuery.stalledShutdown = true;
+          if (!(yield* Deferred.isDone(liveQuery.closed))) {
+            yield* liveQuery.query.interrupt.pipe(
+              Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
+              Effect.catch((cause) =>
+                Effect.logWarning("orchestration-v2.claude-retry-budget-stop-failed", { cause }),
+              ),
+            );
+          }
+          const confirmedExit = Effect.all(
+            [Deferred.await(liveQuery.closed), liveQuery.query.exited ?? Effect.void],
+            { concurrency: "unbounded" },
+          );
+          let processConfirmedDead = false;
+          const closeResult = yield* liveQuery.query.close.pipe(
+            Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
+            Effect.exit,
+          );
+          if (Exit.isSuccess(closeResult) && Option.isSome(closeResult.value)) {
+            const exited = yield* confirmedExit.pipe(
+              Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
+            );
+            processConfirmedDead = Option.isSome(exited);
+          }
+          if (!processConfirmedDead && liveQuery.query.forceKill !== undefined) {
+            yield* Effect.logWarning("orchestration-v2.claude-stalled-query-force-kill", {
+              providerSessionId: input.providerSessionId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+            });
+            const killResult = yield* liveQuery.query.forceKill.pipe(
+              Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
+              Effect.exit,
+            );
+            if (Exit.isSuccess(killResult) && Option.isSome(killResult.value)) {
+              const exited = yield* confirmedExit.pipe(
+                Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
+              );
+              processConfirmedDead = Option.isSome(exited);
+            }
+          }
+          const stillStalledNow = yield* stillStalled;
           const ownedLiveQuery = yield* Ref.modify(queryContext, (current) =>
             current?.query === liveQuery.query ? [true, null] : [false, current],
           );
           if (!ownedLiveQuery) return;
           liveQuery.stopping = true;
-          yield* liveQuery.query.close.pipe(
-            Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
-            Effect.ignore,
-          );
+          if (stillStalledNow && processConfirmedDead && unresponsiveFailure !== undefined) {
+            context.retryBudgetFailure = unresponsiveFailure;
+          }
           yield* finalizeActiveTurnAfterQueryExit(liveQuery);
           yield* endSubagentCallsOfClosedQuery(liveQuery.nativeThreadId, "interrupted");
           yield* Deferred.succeed(liveQuery.closed, undefined);
@@ -12595,17 +12853,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const subagents = yield* Ref.get(sessionSubagentsByTaskId);
           const buffered = (yield* Ref.get(wakeBuffers)).get(closedQuery.nativeThreadId)?.messages;
           if (current === context) {
+            const exitFailure =
+              cause === undefined
+                ? {
+                    code: "process_stream_ended",
+                    message: "Claude Code process exited unexpectedly before completing the turn.",
+                    retryable: true,
+                  }
+                : claudeProcessExitFailure(cause);
             yield* finalizeActiveTurn({
               context,
               status: interrupted ? "interrupted" : "failed",
               completedAt: yield* DateTime.now,
-              ...(claudeQueryLeftNoSession(closedQuery) ? { promptDropped: true as const } : {}),
+              ...(claudeQueryLeftNoSession(closedQuery) && !claudeTurnReceivedPrompt(context)
+                ? { promptDropped: true as const }
+                : {}),
               ...(interrupted
                 ? {}
                 : {
                     failure: makeProviderFailure({
                       cause: cause === undefined ? undefined : Cause.squash(cause),
-                      ...(cause === undefined ? {} : claudeProcessExitFailure(cause)),
+                      ...(exitFailure === undefined ? {} : exitFailure),
                       class: "transport_error",
                     }),
                   }),
@@ -13468,6 +13736,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (blocked) {
               context.rejectedRateLimitTypes.add(limitType);
               context.rateLimitResetTimes.set(limitType, parsedResetAt);
+              context.networkRetryEvidence.recordedNonNetworkFailure = true;
             } else if (
               rateLimitInfo.status === "allowed" ||
               rateLimitInfo.status === "allowed_warning" ||
@@ -13585,6 +13854,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           }
           if (context === (yield* Ref.get(activeTurn))) {
+            if (message.type === "auth_status" && message.error !== undefined) {
+              context.networkRetryEvidence.recordedNonNetworkFailure = true;
+            }
             // The next tool round's request carries every notice held so far.
             if (
               message.type === "user" &&
@@ -13594,30 +13866,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ) {
               heldTurnNotificationsByNativeThread.delete(liveQuery.nativeThreadId);
             }
+            if (
+              message.type === "system" &&
+              message.subtype === "task_started" &&
+              (message.spawn_depth ?? 1) <= 1
+            ) {
+              context.startedForegroundTaskIds.add(message.task_id);
+            }
             const lifecycle = claudePromptLifecycle(message);
             if (
               (message.type === "system" &&
                 message.subtype === "status" &&
                 message.status === "requesting") ||
-              (lifecycle?.state === "started" && lifecycle.uuid === context.promptUuid)
+              (lifecycle?.state === "started" && lifecycle.uuid === context.promptUuid) ||
+              (message.type === "stream_event" && !message.parent_tool_use_id)
             ) {
               // The first request can take seconds after startup. Show normal turn activity while it runs.
               if (reportedStartupPhase !== undefined) yield* reportStartupPhase(undefined);
-              const since = yield* DateTime.now;
-              context.unansweredRequestSince = since;
-              const previousWatch = context.unansweredRequestWatch;
-              // Only the wait is interruptible: a fired failure runs on its own fiber.
-              context.unansweredRequestWatch = yield* Effect.sleep(PROVIDER_RETRY_BUDGET_MS).pipe(
-                Effect.andThen(
-                  failUnansweredRequest(context, since).pipe(Effect.forkIn(sessionScope)),
-                ),
-                Effect.forkIn(sessionScope),
-              );
-              if (previousWatch !== undefined) yield* Fiber.interrupt(previousWatch);
-              // A turn that settled meanwhile already cleared its watch, so drop the new one too.
-              if ((yield* Ref.get(activeTurn)) !== context) {
-                yield* clearTurnWatch(context, "unansweredRequestWatch");
-              }
+              yield* armUnansweredRequestWatch(context);
             } else if (
               // Background tasks from earlier turns keep streaming while the root request hangs.
               // Only the root starts depth-1 tasks, so such a start (a forked skill) is this turn's.
@@ -13797,6 +14063,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
+            if (
+              (event.type === "content_block_start" &&
+                (event.content_block.type === "tool_use" ||
+                  (event.content_block.type === "text" && event.content_block.text.length > 0) ||
+                  (event.content_block.type === "thinking" &&
+                    event.content_block.thinking.length > 0))) ||
+              (event.type === "content_block_delta" &&
+                ((event.delta.type === "text_delta" && event.delta.text.length > 0) ||
+                  (event.delta.type === "thinking_delta" && event.delta.thinking.length > 0) ||
+                  (event.delta.type === "input_json_delta" && event.delta.partial_json.length > 0)))
+            ) {
+              context.networkRetryEvidence.modelOutputAfterLastRetry = true;
+            }
             const reasoning = context.reasoning;
             if (event.type === "message_start") {
               reasoning.messageId = event.message.id;
@@ -13989,6 +14268,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           if (message.type === "assistant" && input.replayed !== true) {
             if (message.parent_tool_use_id === null) {
+              if (
+                isClaudeNonNetworkAssistantError(message.error) ||
+                hasClaudeCorruptedMediaAssistantText(message)
+              ) {
+                context.networkRetryEvidence.recordedNonNetworkFailure = true;
+              }
+              if (hasClaudeModelOutput(message)) {
+                context.networkRetryEvidence.modelOutputAfterLastRetry = true;
+              }
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
               if (message.message.model && message.message.model !== "<synthetic>") {
                 context.rootModels.add(message.message.model);
@@ -14256,6 +14544,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           if (message.type === "system" && message.subtype === "api_retry") {
             const updatedAt = yield* DateTime.now;
+            context.networkRetryEvidence.lastRetryError = message.error;
+            context.networkRetryEvidence.lastRetryErrorStatus = message.error_status;
+            context.networkRetryEvidence.modelOutputAfterLastRetry = false;
+            if (
+              isClaudeNonNetworkAssistantError(message.error) ||
+              message.error_status === 401 ||
+              message.error_status === 402 ||
+              message.error_status === 403 ||
+              message.error_status === 429
+            ) {
+              context.networkRetryEvidence.recordedNonNetworkFailure = true;
+            }
             const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
             const retry: OrchestrationV2ProviderRetry = {
               attempt: Math.max(1, Math.trunc(message.attempt)),
@@ -14905,6 +15205,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
           }
 
+          if (
+            message.type === "user" &&
+            message.parent_tool_use_id == null &&
+            claudeToolResultBlocksFromUserMessage(message).length > 0 &&
+            context === (yield* Ref.get(activeTurn)) &&
+            !(yield* isTurnLegitimatelyBusy(context))
+          ) {
+            yield* armUnansweredRequestWatch(context);
+          }
+
           const assistantParentToolUseId = parentToolUseIdFromSdkMessage(message);
           if (message.type === "assistant" && assistantParentToolUseId !== null) {
             const thinking = message.message.content.flatMap((block) =>
@@ -15172,6 +15482,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     bufferedResultArrivals.get(message) ?? completedAt,
                     failureHint,
                     usageLimited,
+                    context.networkRetryEvidence,
                   );
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;
@@ -17187,6 +17498,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             installedAtInit: undefined,
             permissionMode: queryOptions.permissionMode,
             stopping: false,
+            stalledShutdown: false,
             exitCause: undefined,
             handedOffSubagents: new Set(),
             subagentsFromEarlierProcesses: new Set(
@@ -17366,6 +17678,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   if (isClaudeConversationNotFound(exit.cause)) {
                     missingNativeThreads.add(context.nativeThreadId);
                   }
+                }
+                if (context.stalledShutdown) {
+                  return;
                 }
                 const heldContext = yield* Ref.get(activeTurn);
                 if (
@@ -17655,6 +17970,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               rateLimitResetTimes: new Map(),
               fiveHourRateLimitResetAt: null,
               latestAssistantRateLimit: null,
+              networkRetryEvidence: {
+                lastRetryError: null,
+                lastRetryErrorStatus: null,
+                modelOutputAfterLastRetry: false,
+                recordedNonNetworkFailure: false,
+              },
               compactionFailure: null,
               nativeSessionTitle: null,
               steeredSegmentUsage: [],
@@ -17663,6 +17984,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               rootModels: new Set(),
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),
+              startedForegroundTaskIds: new Set(),
               promptUuid,
               promptEcho:
                 isClaudeProviderContinuationTurn(turnInput) || turnInput.resume

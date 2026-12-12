@@ -3,8 +3,10 @@ import { acpProcessExitFailureCode } from "@onicode/provider-acp/server/adapter"
 import * as EffectAcpErrors from "effect-acp/errors";
 import { assert, it } from "@effect/vitest";
 import {
+  type ChatAttachment,
   CommandId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -13,19 +15,25 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2Run,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
@@ -37,10 +45,14 @@ import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "test-model" };
+const TEST_START_MS = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-12T12:00:00.000Z"));
 
 interface ScriptedTurn {
-  readonly runId: string;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly rootNodeId: NodeId;
   readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly runOrdinal: number;
@@ -92,7 +104,7 @@ function makeCrashHarness(input: {
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: (sessionInput) =>
         Effect.gen(function* () {
-          const now = yield* DateTime.now;
+          const sessionNow = yield* DateTime.now;
           return {
             instanceId,
             driver,
@@ -105,32 +117,36 @@ function makeCrashHarness(input: {
               cwd,
               model: modelSelection.model,
               capabilities,
-              createdAt: now,
-              updatedAt: now,
+              createdAt: sessionNow,
+              updatedAt: sessionNow,
               lastError: null,
             },
             events: Stream.fromQueue(events),
             ensureThread: ({ threadId }) =>
-              Effect.succeed({
-                id: ProviderThreadId.make(`provider-thread:${threadId}`),
-                driver,
-                providerInstanceId: instanceId,
-                providerSessionId: sessionInput.providerSessionId,
-                appThreadId: threadId,
-                ownerNodeId: null,
-                nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: null,
-                lastRunOrdinal: null,
-                handoffIds: [],
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
+              Effect.gen(function* () {
+                const now = yield* DateTime.now;
+                return {
+                  id: ProviderThreadId.make(`provider-thread:${threadId}`),
+                  driver,
+                  providerInstanceId: instanceId,
+                  providerSessionId: sessionInput.providerSessionId,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: { driver, nativeId: `native:${threadId}`, strength: "strong" },
+                  nativeConversationHeadRef: null,
+                  status: "idle" as const,
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                };
               }),
             resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
             startTurn: (turnInput) =>
               Effect.gen(function* () {
+                const startedAt = yield* DateTime.now;
                 const providerTurnId = ProviderTurnId.make(`provider-turn:${turnInput.attemptId}`);
                 const providerTurn = {
                   id: providerTurnId,
@@ -144,12 +160,15 @@ function makeCrashHarness(input: {
                   },
                   ordinal: turnInput.providerTurnOrdinal,
                   status: "running" as const,
-                  startedAt: now,
+                  startedAt,
                   completedAt: null,
                 };
                 const scripted: ScriptedTurn = {
+                  threadId: turnInput.threadId,
                   runId: turnInput.runId,
+                  rootNodeId: turnInput.rootNodeId,
                   text: turnInput.message.text,
+                  attachments: turnInput.message.attachments,
                   providerThreadId: turnInput.providerThread.id,
                   providerTurnId,
                   runOrdinal: turnInput.runOrdinal,
@@ -182,6 +201,42 @@ function makeCrashHarness(input: {
   });
 }
 
+function makeMetricCollector() {
+  type RecordedMetric = {
+    readonly name: string;
+    readonly value: number;
+    readonly attributes: Record<string, string>;
+  };
+  const metrics: Array<RecordedMetric> = [];
+  const waiters: Array<{
+    readonly predicate: (metric: RecordedMetric) => boolean;
+    readonly deferred: Deferred.Deferred<RecordedMetric>;
+  }> = [];
+  const record = (entry: RecordedMetric) => {
+    metrics.push(entry);
+    for (let i = waiters.length - 1; i >= 0; i -= 1) {
+      const waiter = waiters[i]!;
+      if (waiter.predicate(entry)) {
+        waiters.splice(i, 1);
+        Deferred.doneUnsafe(waiter.deferred, Exit.succeed(entry));
+      }
+    }
+  };
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (name, value, options) => record({ name, value, attributes: options.attributes }),
+    distribution: (name, value, options) => record({ name, value, attributes: options.attributes }),
+  };
+  const awaitMetric = (predicate: (metric: RecordedMetric) => boolean) =>
+    Effect.suspend(() => {
+      const existing = metrics.find(predicate);
+      if (existing !== undefined) return Effect.succeed(existing);
+      const deferred = Deferred.makeUnsafe<RecordedMetric>();
+      waiters.push({ predicate, deferred });
+      return Deferred.await(deferred);
+    });
+  return { metrics, sink, awaitMetric };
+}
+
 function awaitCondition<A>(
   orchestrator: Orchestrator.OrchestratorV2["Service"],
   threadId: ThreadId,
@@ -208,6 +263,94 @@ function awaitCondition<A>(
     );
   });
 }
+
+function withLiveTimeout<A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  label = "timed out waiting for condition",
+) {
+  return Effect.raceFirst(
+    effect,
+    TestClock.withLive(Effect.sleep("10 seconds")).pipe(
+      Effect.andThen(Effect.die(new Error(label))),
+    ),
+  );
+}
+
+const advanceClockAndWake = (
+  worker: EffectWorker.OrchestrationEffectWorkerV2["Service"],
+  ms: number,
+) =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust(Duration.millis(ms));
+    yield* worker.drain();
+  });
+
+const emitFailure = (
+  turn: ScriptedTurn,
+  events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
+  options: {
+    readonly code: string;
+    readonly message: string;
+    readonly promptDropped?: true;
+    readonly priorNetworkRetries?: number;
+  },
+) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    yield* Queue.offer(events, {
+      type: "provider_turn.updated",
+      driver,
+      providerTurn: {
+        ...turn.providerTurn,
+        status: "failed",
+        ...(options.promptDropped === true ? { promptDropped: true as const } : {}),
+        completedAt: now,
+      },
+    });
+    yield* Queue.offer(events, {
+      type: "turn.terminal",
+      driver,
+      providerThreadId: turn.providerThreadId,
+      providerTurnId: turn.providerTurnId,
+      runOrdinal: turn.runOrdinal,
+      failureItemOrdinal: 1,
+      status: "failed",
+      ...(options.promptDropped === true ? { promptDropped: true as const } : {}),
+      ...(options.priorNetworkRetries === undefined
+        ? {}
+        : { priorNetworkRetries: options.priorNetworkRetries }),
+      failure: makeProviderFailure({
+        class: "transport_error",
+        code: options.code,
+        message: options.message,
+        retryable: true,
+      }),
+      threadDisposition: "reusable",
+    });
+  });
+
+const emitCompleted = (
+  turn: ScriptedTurn,
+  events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
+) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    yield* Queue.offer(events, {
+      type: "provider_turn.updated",
+      driver,
+      providerTurn: { ...turn.providerTurn, status: "completed", completedAt: now },
+    });
+    yield* Queue.offer(events, {
+      type: "turn.terminal",
+      driver,
+      providerThreadId: turn.providerThreadId,
+      providerTurnId: turn.providerTurnId,
+      runOrdinal: turn.runOrdinal,
+      status: "completed",
+      failure: null,
+      threadDisposition: "reusable",
+    });
+  });
 
 it.live(
   "continues a mid-turn crash ahead of held unread steers and queued follow-ups, then releases and runs both once on success",
@@ -236,59 +379,17 @@ it.live(
             if (turn.runOrdinal === 1) {
               yield* Deferred.succeed(turn1Started, undefined);
               yield* Deferred.await(releaseTurn1Crash);
-              const now = yield* DateTime.now;
-              yield* Queue.offer(events, {
-                type: "provider_turn.updated",
-                driver,
-                providerTurn: { ...turn.providerTurn, status: "failed", completedAt: now },
-              });
-              yield* Queue.offer(events, {
-                type: "turn.terminal",
-                driver,
-                providerThreadId: turn.providerThreadId,
-                providerTurnId: turn.providerTurnId,
-                runOrdinal: turn.runOrdinal,
-                failureItemOrdinal: 1,
-                status: "failed",
-                failure: makeProviderFailure({
-                  class: "transport_error",
-                  code: "process_exited_nonzero",
-                  message: "Process exited with code 1.",
-                  retryable: true,
-                }),
-                threadDisposition: "reusable",
+              yield* emitFailure(turn, events, {
+                code: "process_exited_nonzero",
+                message: "Process exited with code 1.",
               });
               return;
             }
-            const now = yield* DateTime.now;
-            yield* Queue.offer(events, {
-              type: "provider_turn.updated",
-              driver,
-              providerTurn: { ...turn.providerTurn, status: "completed", completedAt: now },
-            });
-            yield* Queue.offer(events, {
-              type: "turn.terminal",
-              driver,
-              providerThreadId: turn.providerThreadId,
-              providerTurnId: turn.providerTurnId,
-              runOrdinal: turn.runOrdinal,
-              status: "completed",
-              failure: null,
-              threadDisposition: "reusable",
-            });
+            yield* emitCompleted(turn, events);
           }),
       });
 
-      const metrics: Array<{ readonly name: string; readonly attributes: Record<string, string> }> =
-        [];
-      const sink: FeatureMetrics.SentryMetricsApi = {
-        count: (name, _value, options) => {
-          metrics.push({ name, attributes: options.attributes });
-        },
-        distribution: (name, _value, options) => {
-          metrics.push({ name, attributes: options.attributes });
-        },
-      };
+      const { metrics, sink, awaitMetric } = makeMetricCollector();
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const threadId = ThreadId.make("thread:crash-unread-steer");
@@ -386,9 +487,38 @@ it.live(
         assert.include(harness.startedTurns[1]!.text, "Continue where you left off.");
         assert.equal(harness.startedTurns[2]!.text, "Unread steer");
         assert.equal(harness.startedTurns[3]!.text, "Queued follow-up");
+        yield* awaitMetric(
+          (m) => m.name === "provider.recovery.duration" && m.attributes.outcome === "recovered",
+        ).pipe(Effect.timeout("5 seconds"));
         assert.deepEqual(
           metrics.filter((m) => m.name === "provider.crash_continue").map((m) => m.attributes),
-          [{ provider: "codex", outcome: "continued" }],
+          [
+            {
+              provider: "codex",
+              outcome: "scheduled",
+              kind: "crash",
+              attempt: "1",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "continued",
+              kind: "crash",
+              attempt: "1",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "recovered",
+              kind: "crash",
+              attempt: "1",
+              progress: "false",
+            },
+          ],
+        );
+        assert.deepEqual(
+          metrics.filter((m) => m.name === "provider.recovery.duration").map((m) => m.attributes),
+          [{ provider: "codex", kind: "crash", outcome: "recovered" }],
         );
         assert.lengthOf(
           metrics.filter((m) => m.name === "provider.crash_continue.uptime"),
@@ -401,70 +531,38 @@ it.live(
     }),
 );
 
-it.live(
-  "does not redeliver a steer the CLI already ingested before crashing, and caps crash continuation at 1 while holding queued runs on a 2nd crash",
+it.effect(
+  "does not redeliver an ingested steer, retries crashes 3 times with backoff (0s, 5s, 15s), and holds queued runs once exhausted",
   () =>
     Effect.gen(function* () {
+      yield* TestClock.setTime(TEST_START_MS);
       const turn1Started = yield* Deferred.make<void>();
       const steerIngested = yield* Deferred.make<void>();
+      const crashCodes = [
+        "process_exited_nonzero",
+        "process_killed_by_signal",
+        "process_stream_ended",
+        "process_exited_nonzero",
+      ] as const;
+      let startedTurnCount = 0;
       const harness = yield* makeCrashHarness({
-        name: "crash-continue-ingested-steer-and-cap",
+        name: "crash-continue-ingested-steer-and-budget",
         onTurn: (turn, events) =>
           Effect.gen(function* () {
+            startedTurnCount += 1;
+            const turnIndex = startedTurnCount;
             if (turn.runOrdinal === 1) {
               yield* Deferred.succeed(turn1Started, undefined);
               yield* Deferred.await(steerIngested);
-              const now = yield* DateTime.now;
-              yield* Queue.offer(events, {
-                type: "provider_turn.updated",
-                driver,
-                providerTurn: { ...turn.providerTurn, status: "failed", completedAt: now },
-              });
-              yield* Queue.offer(events, {
-                type: "turn.terminal",
-                driver,
-                providerThreadId: turn.providerThreadId,
-                providerTurnId: turn.providerTurnId,
-                runOrdinal: turn.runOrdinal,
-                failureItemOrdinal: 1,
-                status: "failed",
-                failure: makeProviderFailure({
-                  class: "transport_error",
-                  code: "process_exited_nonzero",
-                  message: "Process exited with code 1.",
-                  retryable: true,
-                }),
-                threadDisposition: "reusable",
-              });
-              return;
             }
-            // 2nd crash on the continuation run itself!
-            const now = yield* DateTime.now;
-            yield* Queue.offer(events, {
-              type: "provider_turn.updated",
-              driver,
-              providerTurn: { ...turn.providerTurn, status: "failed", completedAt: now },
-            });
-            yield* Queue.offer(events, {
-              type: "turn.terminal",
-              driver,
-              providerThreadId: turn.providerThreadId,
-              providerTurnId: turn.providerTurnId,
-              runOrdinal: turn.runOrdinal,
-              failureItemOrdinal: 1,
-              status: "failed",
-              failure: makeProviderFailure({
-                class: "transport_error",
-                code: "process_killed_by_signal",
-                message: "Process killed by SIGKILL.",
-                retryable: true,
-              }),
-              threadDisposition: "reusable",
+            const code = crashCodes[Math.min(crashCodes.length - 1, turnIndex - 1)]!;
+            yield* emitFailure(turn, events, {
+              code,
+              message: `Crash (${code})`,
             });
           }),
         onSteer: (steerInput, events) =>
           Effect.gen(function* () {
-            // Report that the provider already ingested the steer before crashing.
             yield* Queue.offer(events, {
               type: "steer.updated",
               driver,
@@ -477,28 +575,18 @@ it.live(
           }),
       });
 
-      const capMetrics: Array<{
-        readonly name: string;
-        readonly attributes: Record<string, string>;
-      }> = [];
-      const capSink: FeatureMetrics.SentryMetricsApi = {
-        count: (name, _value, options) => {
-          capMetrics.push({ name, attributes: options.attributes });
-        },
-        distribution: (name, _value, options) => {
-          capMetrics.push({ name, attributes: options.attributes });
-        },
-      };
+      const { metrics, sink, awaitMetric } = makeMetricCollector();
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const threadId = ThreadId.make("thread:crash-ingested-steer-cap");
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:crash-ingested-steer-budget");
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("cmd:create-2"),
           threadId,
-          projectId: ProjectId.make("project:crash-cap"),
-          title: "Crash cap test",
+          projectId: ProjectId.make("project:crash-budget"),
+          title: "Crash budget test",
           modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -522,15 +610,16 @@ it.live(
         const run1Created = first.storedEvents.find((e) => e.event.type === "run.created");
         if (run1Created?.event.type !== "run.created") assert.fail("expected run.created event");
         const run1Id = run1Created.event.payload.id;
-        yield* Deferred.await(turn1Started);
-        yield* awaitCondition(orchestrator, threadId, (p) =>
-          p.runs.some((r) => r.id === run1Id && r.status === "running") &&
-          p.providerTurns.some((t) => t.status === "running")
-            ? true
-            : undefined,
+        yield* withLiveTimeout(Deferred.await(turn1Started));
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) =>
+            p.runs.some((r) => r.id === run1Id && r.status === "running") &&
+            p.providerTurns.some((t) => t.status === "running")
+              ? true
+              : undefined,
+          ),
         );
 
-        // Queue a follow-up and send a steer that the CLI ingests before crashing.
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("cmd:queued-2"),
@@ -555,40 +644,130 @@ it.live(
           creationSource: "web",
         });
 
-        // Wait until run 1 failed, continuation run 2 failed, and the queued follow-up is held.
-        yield* awaitCondition(orchestrator, threadId, (p) => {
-          const second = p.runs.find((r) => r.restartContinuationOfRunId === run1Id);
-          const queued = p.runs.find((r) => r.status === "queued" && r.queueHeld === true);
-          return second?.status === "failed" && queued !== undefined ? p.runs : undefined;
-        }).pipe(Effect.timeout("10 seconds"));
+        // Attempt 1 (0ms) starts immediately and fails -> schedules attempt 2 at +5_000ms.
+        const run2 = yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) => {
+            const second = p.runs.find((r) => r.restartContinuationOfRunId === run1Id);
+            return second?.status === "failed" ? second : undefined;
+          }),
+        );
+        const attempt2Effect = yield* outbox.get(`effect:crash-continuation:${run2.id}`);
+        assert.isTrue(Option.isSome(attempt2Effect));
+        if (
+          Option.isSome(attempt2Effect) &&
+          attempt2Effect.value.request.type === "provider-runtime.continue"
+        ) {
+          assert.equal(attempt2Effect.value.status, "pending");
+          assert.equal(attempt2Effect.value.request.recovery?.kind, "crash");
+          assert.equal(attempt2Effect.value.request.recovery?.attempt, 2);
+        }
+
+        // Advance 5s -> attempt 2 runs and fails -> schedules attempt 3 at +15_000ms.
+        yield* advanceClockAndWake(worker, 5_000);
+        const run3 = yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) => {
+            const third = p.runs.find((r) => r.restartContinuationOfRunId === run2.id);
+            return third?.status === "failed" ? third : undefined;
+          }),
+        );
+        const attempt3Effect = yield* outbox.get(`effect:crash-continuation:${run3.id}`);
+        assert.isTrue(Option.isSome(attempt3Effect));
+        if (
+          Option.isSome(attempt3Effect) &&
+          attempt3Effect.value.request.type === "provider-runtime.continue"
+        ) {
+          assert.equal(attempt3Effect.value.request.recovery?.attempt, 3);
+        }
+
+        // Advance 15s -> attempt 3 runs and fails -> exhausted (attempt 4 > 3), nothing enqueued.
+        yield* advanceClockAndWake(worker, 15_000);
+        const run4 = yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) => {
+            const fourth = p.runs.find((r) => r.restartContinuationOfRunId === run3.id);
+            const queued = p.runs.find((r) => r.status === "queued" && r.queueHeld === true);
+            return fourth?.status === "failed" && queued !== undefined ? fourth : undefined;
+          }),
+        );
+        yield* withLiveTimeout(
+          awaitMetric(
+            (m) => m.name === "provider.recovery.duration" && m.attributes.outcome === "exhausted",
+          ),
+        );
+
         const projection = yield* orchestrator.getThreadProjection(threadId);
-        // Only 2 executed runs: original failed + 1 crash continuation that also failed.
-        // No 3rd continuation run, no redelivered ingested steer, and the queued follow-up stays held.
-        assert.equal(harness.startedTurns.length, 2);
+        assert.equal(harness.startedTurns.length, 4);
         assert.equal(harness.startedTurns[0]!.text, "Initial task");
         assert.include(harness.startedTurns[1]!.text, "Continue where you left off.");
+        assert.include(harness.startedTurns[2]!.text, "Continue where you left off.");
+        assert.include(harness.startedTurns[3]!.text, "Continue where you left off.");
         assert.isFalse(harness.startedTurns.some((t) => t.text === "Already ingested steer"));
         const queued = projection.runs.find((r) => r.status === "queued");
         assert.isDefined(queued);
         assert.equal(queued!.queueHeld, true);
-        // Verify no crash-continuation effect was enqueued for the 2nd (continuation) run,
-        // and telemetry recorded both "continued" (1st crash) and "capped" (2nd crash).
-        const secondRun = projection.runs.find((r) => r.restartContinuationOfRunId === run1Id);
-        assert.isDefined(secondRun);
-        assert.equal(
-          (yield* outbox.get(`effect:crash-continuation:${secondRun!.id}`))._tag,
-          "None",
+        assert.equal((yield* outbox.get(`effect:crash-continuation:${run4.id}`))._tag, "None");
+        assert.equal((yield* outbox.get(`effect:restart-continuation:${run4.id}`))._tag, "None");
+
+        assert.deepEqual(
+          metrics.filter((m) => m.name === "provider.crash_continue").map((m) => m.attributes),
+          [
+            {
+              provider: "codex",
+              outcome: "scheduled",
+              kind: "crash",
+              attempt: "1",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "continued",
+              kind: "crash",
+              attempt: "1",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "scheduled",
+              kind: "crash",
+              attempt: "2",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "continued",
+              kind: "crash",
+              attempt: "2",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "scheduled",
+              kind: "crash",
+              attempt: "3",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "continued",
+              kind: "crash",
+              attempt: "3",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "exhausted",
+              kind: "crash",
+              attempt: "4",
+              progress: "false",
+            },
+          ],
         );
         assert.deepEqual(
-          capMetrics.filter((m) => m.name === "provider.crash_continue").map((m) => m.attributes),
-          [
-            { provider: "codex", outcome: "continued" },
-            { provider: "codex", outcome: "capped" },
-          ],
+          metrics.filter((m) => m.name === "provider.recovery.duration").map((m) => m.attributes),
+          [{ provider: "codex", kind: "crash", outcome: "exhausted" }],
         );
       }).pipe(
         Effect.provide(harness.layer),
-        Effect.provideService(FeatureMetrics.FeatureMetricSink, capSink),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
       );
     }),
 );
@@ -615,63 +794,20 @@ it.live("releases unread steers when a crash continuation is declined (snoozed t
         }),
       onTurn: (turn, events) =>
         Effect.gen(function* () {
-          const now = yield* DateTime.now;
           if (turn.runOrdinal === 1) {
             yield* Deferred.succeed(turn1Started, undefined);
             yield* Deferred.await(releaseCrash);
-            yield* Queue.offer(events, {
-              type: "provider_turn.updated",
-              driver,
-              providerTurn: { ...turn.providerTurn, status: "failed", completedAt: now },
-            });
-            yield* Queue.offer(events, {
-              type: "turn.terminal",
-              driver,
-              providerThreadId: turn.providerThreadId,
-              providerTurnId: turn.providerTurnId,
-              runOrdinal: turn.runOrdinal,
-              failureItemOrdinal: 1,
-              status: "failed",
-              failure: makeProviderFailure({
-                class: "transport_error",
-                code: "process_exited_nonzero",
-                message: "Process exited with code 1.",
-                retryable: true,
-              }),
-              threadDisposition: "reusable",
+            yield* emitFailure(turn, events, {
+              code: "process_exited_nonzero",
+              message: "Process exited with code 1.",
             });
             return;
           }
-          yield* Queue.offer(events, {
-            type: "provider_turn.updated",
-            driver,
-            providerTurn: { ...turn.providerTurn, status: "completed", completedAt: now },
-          });
-          yield* Queue.offer(events, {
-            type: "turn.terminal",
-            driver,
-            providerThreadId: turn.providerThreadId,
-            providerTurnId: turn.providerTurnId,
-            runOrdinal: turn.runOrdinal,
-            status: "completed",
-            failure: null,
-            threadDisposition: "reusable",
-          });
+          yield* emitCompleted(turn, events);
         }),
     });
 
-    const declineMetrics: Array<{
-      readonly name: string;
-      readonly attributes: Record<string, string>;
-    }> = [];
-    const declineSink: FeatureMetrics.SentryMetricsApi = {
-      count: (name, _value, options) => {
-        declineMetrics.push({ name, attributes: options.attributes });
-      },
-      distribution: (name, _value, options) => {
-        declineMetrics.push({ name, attributes: options.attributes });
-      },
-    };
+    const { metrics, sink } = makeMetricCollector();
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("thread:crash-declined-steer");
@@ -744,8 +880,6 @@ it.live("releases unread steers when a crash continuation is declined (snoozed t
         snoozedUntil,
       });
       yield* Deferred.succeed(releaseCrash, undefined);
-      // Crash continuation declines as blocked, and recoverDelegatedTask requeues the unread steer
-      // (held by providerFailed like any failed-run follow-up) rather than stranding it pending on run 1.
       const finalRuns = yield* awaitCondition(orchestrator, threadId, (p) =>
         p.runs.length === 2 &&
         p.runs[0]?.status === "failed" &&
@@ -767,92 +901,71 @@ it.live("releases unread steers when a crash continuation is declined (snoozed t
         ["Initial task"],
       );
       assert.deepEqual(
-        declineMetrics.filter((m) => m.name === "provider.crash_continue").map((m) => m.attributes),
-        [{ provider: "codex", outcome: "blocked" }],
+        metrics.filter((m) => m.name === "provider.crash_continue").map((m) => m.attributes),
+        [
+          {
+            provider: "codex",
+            outcome: "scheduled",
+            kind: "crash",
+            attempt: "1",
+            progress: "false",
+          },
+          {
+            provider: "codex",
+            outcome: "blocked",
+            kind: "crash",
+            attempt: "1",
+            progress: "false",
+          },
+        ],
+      );
+      assert.deepEqual(
+        metrics.filter((m) => m.name === "provider.recovery.duration").map((m) => m.attributes),
+        [{ provider: "codex", kind: "crash", outcome: "blocked" }],
       );
     }).pipe(
       Effect.provide(harness.layer),
-      Effect.provideService(FeatureMetrics.FeatureMetricSink, declineSink),
+      Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
     );
   }),
 );
 
-it.live(
-  "does not schedule a 60s retryContinuationStart when a crash continuation fails before prompt",
+it.effect(
+  "resends the original user message and attachments when promptDropped is true instead of Continue where you left off",
   () =>
     Effect.gen(function* () {
-      const turn1Started = yield* Deferred.make<void>();
+      yield* TestClock.setTime(TEST_START_MS);
       const harness = yield* makeCrashHarness({
-        name: "crash-continue-dropped-no-retry",
+        name: "recovery-prompt-dropped-resend",
         onTurn: (turn, events) =>
-          Effect.gen(function* () {
-            const now = yield* DateTime.now;
-            if (turn.runOrdinal === 1) {
-              yield* Deferred.succeed(turn1Started, undefined);
-              yield* Queue.offer(events, {
-                type: "provider_turn.updated",
-                driver,
-                providerTurn: { ...turn.providerTurn, status: "failed", completedAt: now },
-              });
-              yield* Queue.offer(events, {
-                type: "turn.terminal",
-                driver,
-                providerThreadId: turn.providerThreadId,
-                providerTurnId: turn.providerTurnId,
-                runOrdinal: turn.runOrdinal,
-                failureItemOrdinal: 1,
-                status: "failed",
-                failure: makeProviderFailure({
-                  class: "transport_error",
-                  code: "process_exited_nonzero",
-                  message: "Process exited with code 1.",
-                  retryable: true,
-                }),
-                threadDisposition: "reusable",
-              });
-              return;
-            }
-            // Crash continuation fails before prompt delivery (`promptDropped: true`).
-            yield* Queue.offer(events, {
-              type: "provider_turn.updated",
-              driver,
-              providerTurn: {
-                ...turn.providerTurn,
-                status: "failed",
+          turn.runOrdinal === 1
+            ? emitFailure(turn, events, {
+                code: "NETWORK_ERROR",
+                message: "Socket reset before request persisted.",
                 promptDropped: true,
-                completedAt: now,
-              },
-            });
-            yield* Queue.offer(events, {
-              type: "turn.terminal",
-              driver,
-              providerThreadId: turn.providerThreadId,
-              providerTurnId: turn.providerTurnId,
-              runOrdinal: turn.runOrdinal,
-              failureItemOrdinal: 1,
-              status: "failed",
-              promptDropped: true,
-              failure: makeProviderFailure({
-                class: "transport_error",
-                code: "process_exited_nonzero",
-                message: "Process exited before prompt.",
-                retryable: true,
-              }),
-              threadDisposition: "reusable",
-            });
-          }),
+              })
+            : emitCompleted(turn, events),
       });
 
+      const { metrics, sink, awaitMetric } = makeMetricCollector();
+      const attachment: ChatAttachment = {
+        type: "file",
+        id: "att-spec-1",
+        name: "spec.txt",
+        mimeType: "text/plain",
+        sizeBytes: 42,
+      };
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const threadId = ThreadId.make("thread:crash-dropped-no-retry");
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:prompt-dropped-resend");
         yield* orchestrator.dispatch({
           type: "thread.create",
-          commandId: CommandId.make("cmd:create-4"),
+          commandId: CommandId.make("cmd:create-pd"),
           threadId,
-          projectId: ProjectId.make("project:crash-dropped-no-retry"),
-          title: "Crash dropped no retry",
+          projectId: ProjectId.make("project:prompt-dropped"),
+          title: "Prompt dropped resend",
           modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -863,11 +976,11 @@ it.live(
         });
         const first = yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("cmd:m1-4"),
+          commandId: CommandId.make("cmd:m1-pd"),
           threadId,
-          messageId: MessageId.make("msg:m1-4"),
-          text: "First task",
-          attachments: [],
+          messageId: MessageId.make("msg:m1-pd"),
+          text: "Ship the schema migration cleanly",
+          attachments: [attachment],
           modelSelection,
           dispatchMode: { type: "start_immediately" },
           createdBy: "user",
@@ -876,19 +989,639 @@ it.live(
         const run1Created = first.storedEvents.find((e) => e.event.type === "run.created");
         if (run1Created?.event.type !== "run.created") assert.fail("expected run.created event");
         const run1Id = run1Created.event.payload.id;
-        yield* Deferred.await(turn1Started);
-        const contRun = yield* awaitCondition(orchestrator, threadId, (p) => {
-          const second = p.runs.find((r) => r.restartContinuationOfRunId === run1Id);
-          return second?.status === "failed" ? second : undefined;
-        }).pipe(Effect.timeout("10 seconds"));
-        // Neither a crash continuation nor a 60s start retry should be enqueued.
-        assert.equal((yield* outbox.get(`effect:crash-continuation:${contRun.id}`))._tag, "None");
-        assert.equal((yield* outbox.get(`effect:restart-continuation:${contRun.id}`))._tag, "None");
+
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) =>
+            p.runs.some((r) => r.id === run1Id && r.status === "failed") ? true : undefined,
+          ),
+        );
+        const scheduled = yield* outbox.get(`effect:crash-continuation:${run1Id}`);
+        assert.isTrue(Option.isSome(scheduled));
+        if (
+          Option.isSome(scheduled) &&
+          scheduled.value.request.type === "provider-runtime.continue"
+        ) {
+          assert.equal(scheduled.value.request.recovery?.kind, "network");
+          assert.equal(scheduled.value.request.recovery?.attempt, 1);
+          assert.equal(scheduled.value.request.recovery?.promptDropped, true);
+        }
+
+        // Advance past max ±15% jittered 5s network delay (5_750ms).
+        yield* advanceClockAndWake(worker, 6_000);
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) => {
+            const cont = p.runs.find((r) => r.restartContinuationOfRunId === run1Id);
+            return cont?.status === "completed" ? cont : undefined;
+          }),
+        );
+        yield* withLiveTimeout(
+          awaitMetric(
+            (m) => m.name === "provider.crash_continue" && m.attributes.outcome === "recovered",
+          ),
+        );
+
+        assert.equal(harness.startedTurns.length, 2);
+        assert.equal(harness.startedTurns[1]!.text, "Ship the schema migration cleanly");
+        assert.notInclude(harness.startedTurns[1]!.text, "Continue where you left off.");
+        assert.deepEqual(harness.startedTurns[1]!.attachments, [attachment]);
+
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const contMessage = projection.messages.find(
+          (m) => m.id === MessageId.make(`message:restart-continuation:${run1Id}`),
+        );
+        assert.include(
+          contMessage?.notification?.summary ?? "",
+          "network connection was interrupted",
+        );
+        assert.deepEqual(
+          metrics.filter((m) => m.name === "provider.crash_continue").map((m) => m.attributes),
+          [
+            {
+              provider: "codex",
+              outcome: "scheduled",
+              kind: "network",
+              attempt: "1",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "continued",
+              kind: "network",
+              attempt: "1",
+              progress: "false",
+            },
+            {
+              provider: "codex",
+              outcome: "recovered",
+              kind: "network",
+              attempt: "1",
+              progress: "false",
+            },
+          ],
+        );
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+      );
+    }),
+);
+
+it.effect(
+  "recovers hang once at 5s with accurate wording and exhausts immediately when priorNetworkRetries >= 5",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(TEST_START_MS);
+      const harness = yield* makeCrashHarness({
+        name: "recovery-hang-and-prior-network",
+        onTurn: (turn, events) =>
+          turn.threadId === ThreadId.make("thread:hang-budget")
+            ? emitFailure(turn, events, {
+                code: "provider_unresponsive",
+                message: "Provider stopped responding.",
+              })
+            : emitFailure(turn, events, {
+                code: "NETWORK_ERROR",
+                message: "Network disconnected after 5 in-turn retries.",
+                priorNetworkRetries: 5,
+              }),
+      });
+
+      const { metrics, sink, awaitMetric } = makeMetricCollector();
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
+        // Hang thread: 1 retry at 5s, 2nd hang exhausted.
+        const hangThreadId = ThreadId.make("thread:hang-budget");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:create-hang"),
+          threadId: hangThreadId,
+          projectId: ProjectId.make("project:hang"),
+          title: "Hang recovery test",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: harness.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const hangFirst = yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m1-hang"),
+          threadId: hangThreadId,
+          messageId: MessageId.make("msg:m1-hang"),
+          text: "Analyze large repo",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const hangRun1 = hangFirst.storedEvents.find((e) => e.event.type === "run.created");
+        if (hangRun1?.event.type !== "run.created") assert.fail("expected run.created");
+        const hangRun1Id = hangRun1.event.payload.id;
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, hangThreadId, (p) =>
+            p.runs.some((r) => r.id === hangRun1Id && r.status === "failed") ? true : undefined,
+          ),
+        );
+        yield* advanceClockAndWake(worker, 5_000);
+        const hangRun2 = yield* withLiveTimeout(
+          awaitCondition(orchestrator, hangThreadId, (p) => {
+            const cont = p.runs.find((r) => r.restartContinuationOfRunId === hangRun1Id);
+            return cont?.status === "failed" ? cont : undefined;
+          }),
+        );
+        assert.equal((yield* outbox.get(`effect:crash-continuation:${hangRun2.id}`))._tag, "None");
+        const hangProj = yield* orchestrator.getThreadProjection(hangThreadId);
+        const hangContMsg = hangProj.messages.find(
+          (m) => m.id === MessageId.make(`message:restart-continuation:${hangRun1Id}`),
+        );
+        assert.include(
+          hangContMsg?.notification?.summary ?? "",
+          "agent runtime stopped responding",
+        );
+
+        // Prior in-turn network retries >= 5 exhaust immediately with no run-level retry.
+        const netThreadId = ThreadId.make("thread:prior-net-exhausted");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:create-prior-net"),
+          threadId: netThreadId,
+          projectId: ProjectId.make("project:prior-net"),
+          title: "Prior network retries test",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: harness.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const netFirst = yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m1-prior-net"),
+          threadId: netThreadId,
+          messageId: MessageId.make("msg:m1-prior-net"),
+          text: "Fetch remote data",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const netRun1 = netFirst.storedEvents.find((e) => e.event.type === "run.created");
+        if (netRun1?.event.type !== "run.created") assert.fail("expected run.created");
+        const netRun1Id = netRun1.event.payload.id;
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, netThreadId, (p) =>
+            p.runs.some((r) => r.id === netRun1Id && r.status === "failed") ? true : undefined,
+          ),
+        );
+        yield* withLiveTimeout(
+          awaitMetric(
+            (m) =>
+              m.name === "provider.crash_continue" &&
+              m.attributes.kind === "network" &&
+              m.attributes.outcome === "exhausted",
+          ),
+        );
+        assert.equal((yield* outbox.get(`effect:crash-continuation:${netRun1Id}`))._tag, "None");
+        assert.isTrue(
+          metrics.some(
+            (m) =>
+              m.name === "provider.crash_continue" &&
+              m.attributes.kind === "network" &&
+              m.attributes.outcome === "exhausted" &&
+              m.attributes.attempt === "5+",
+          ),
+        );
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+      );
+    }),
+);
+
+it.effect(
+  "resets the crash no-progress counter after real progress and releases held queued runs when multi-attempt recovery succeeds",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(TEST_START_MS);
+      const turn1Started = yield* Deferred.make<void>();
+      const releaseTurn1 = yield* Deferred.make<void>();
+      let startedTurnCount = 0;
+      const harness = yield* makeCrashHarness({
+        name: "recovery-progress-reset",
+        onTurn: (turn, events) =>
+          Effect.gen(function* () {
+            startedTurnCount += 1;
+            const turnIndex = startedTurnCount;
+            if (turnIndex === 1) {
+              yield* Deferred.succeed(turn1Started, undefined);
+              yield* Deferred.await(releaseTurn1);
+            }
+            if (turnIndex <= 3) {
+              yield* emitFailure(turn, events, {
+                code: "process_exited_nonzero",
+                message: `No-progress crash #${turnIndex}`,
+              });
+              return;
+            }
+            if (turnIndex === 4) {
+              // Emit non-empty assistant output (real progress) before crashing!
+              const now = yield* DateTime.now;
+              yield* Queue.offer(events, {
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: TurnItemId.make(`item:assistant:${turn.runId}`),
+                  threadId: turn.threadId,
+                  runId: turn.runId,
+                  nodeId: turn.rootNodeId,
+                  providerThreadId: turn.providerThreadId,
+                  providerTurnId: turn.providerTurnId,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "completed",
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "assistant_message",
+                  messageId: MessageId.make(`assistant:${turn.runId}`),
+                  text: "Completed step 1 before crashing.",
+                  streaming: false,
+                },
+              });
+              yield* emitFailure(turn, events, {
+                code: "process_exited_nonzero",
+                message: "Crash after real progress",
+              });
+              return;
+            }
+            yield* emitCompleted(turn, events);
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:progress-reset");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:create-pr"),
+          threadId,
+          projectId: ProjectId.make("project:progress-reset"),
+          title: "Progress reset test",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: harness.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m1-pr"),
+          threadId,
+          messageId: MessageId.make("msg:m1-pr"),
+          text: "Long multi-step task",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* withLiveTimeout(Deferred.await(turn1Started));
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:q-pr"),
+          threadId,
+          messageId: MessageId.make("msg:q-pr"),
+          text: "Queued after multi-attempt recovery",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* Deferred.succeed(releaseTurn1, undefined);
+
+        // Turn 1 crashes (0ms) -> Turn 2 crashes (+5s) -> Turn 3 crashes (+15s) -> Turn 4 makes progress & crashes (0ms reset!).
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) =>
+            p.runs.filter((r) => r.status === "failed").length >= 2 ? true : undefined,
+          ),
+        );
+        yield* advanceClockAndWake(worker, 5_000);
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) =>
+            p.runs.filter((r) => r.status === "failed").length >= 3 ? true : undefined,
+          ),
+        );
+        yield* advanceClockAndWake(worker, 15_000);
+
+        // Turn 4 makes progress and crashes -> resets to attempt 1 (0ms) -> Turn 5 completes -> queued follow-up runs and completes!
+        const finalRuns = yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) => {
+            const nonCancelled = p.runs.filter((r) => r.status !== "cancelled");
+            return nonCancelled.length === 6 &&
+              nonCancelled.every((r) => r.status === "completed" || r.status === "failed")
+              ? nonCancelled
+              : undefined;
+          }),
+        );
+        assert.equal(finalRuns.filter((r) => r.status === "failed").length, 4);
+        assert.equal(finalRuns.filter((r) => r.status === "completed").length, 2);
+        const turn4Run = finalRuns.filter((r) => r.status === "failed").at(-1)!;
+        const turn4Effect = yield* outbox.get(`effect:crash-continuation:${turn4Run.id}`);
+        assert.isTrue(Option.isSome(turn4Effect));
+        if (
+          Option.isSome(turn4Effect) &&
+          turn4Effect.value.request.type === "provider-runtime.continue"
+        ) {
+          assert.equal(turn4Effect.value.request.recovery?.attempt, 1);
+          assert.equal(turn4Effect.value.request.recovery?.progressBeforeFailure, true);
+        }
+        assert.equal(harness.startedTurns.at(-1)?.text, "Queued after multi-attempt recovery");
       }).pipe(Effect.provide(harness.layer));
     }),
 );
 
-it("evaluates crash-continuation eligibility, ACP exit codes, and start-retry suppression", () => {
+it.effect(
+  "enforces the 12/day per-thread hard recovery ceiling even when every run makes progress",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(TEST_START_MS);
+      const started = yield* Queue.unbounded<{
+        readonly turn: ScriptedTurn;
+        readonly release: Deferred.Deferred<void>;
+      }>();
+      const harness = yield* makeCrashHarness({
+        name: "recovery-daily-ceiling",
+        onTurn: (turn, events) =>
+          Effect.gen(function* () {
+            const release = yield* Deferred.make<void>();
+            yield* Queue.offer(started, { turn, release });
+            yield* Deferred.await(release);
+            const now = yield* DateTime.now;
+            yield* Queue.offer(events, {
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                id: TurnItemId.make(`item:assistant:daily:${turn.runId}`),
+                threadId: turn.threadId,
+                runId: turn.runId,
+                nodeId: turn.rootNodeId,
+                providerThreadId: turn.providerThreadId,
+                providerTurnId: turn.providerTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "assistant_message",
+                messageId: MessageId.make(`assistant:daily:${turn.runId}`),
+                text: `Progress on run ${turn.runOrdinal}`,
+                streaming: false,
+              },
+            });
+            yield* emitFailure(turn, events, {
+              code: "process_exited_nonzero",
+              message: "Crash after progress",
+            });
+          }),
+      });
+
+      const { metrics, sink, awaitMetric } = makeMetricCollector();
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("thread:daily-ceiling");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:create-daily"),
+          threadId,
+          projectId: ProjectId.make("project:daily-ceiling"),
+          title: "Daily ceiling test",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: harness.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m1-daily"),
+          threadId,
+          messageId: MessageId.make("msg:m1-daily"),
+          text: "Long unattended job",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        let lastRunId!: RunId;
+        // 1 initial run + 12 automatic continuations = 13 runs; the 13th hits the 12/day ceiling.
+        for (let step = 1; step <= 13; step += 1) {
+          const { turn, release } = yield* withLiveTimeout(
+            Queue.take(started),
+            `timed out waiting for daily-ceiling turn #${step}`,
+          );
+          lastRunId = turn.runId;
+          // Space runs > 5 minutes apart so loop_cap does not trigger before daily_cap.
+          yield* TestClock.adjust("6 minutes");
+          yield* Deferred.succeed(release, undefined);
+        }
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) =>
+            p.runs.some((r) => r.id === lastRunId && r.status === "failed") ? true : undefined,
+          ),
+        );
+        yield* withLiveTimeout(
+          awaitMetric(
+            (m) => m.name === "provider.crash_continue" && m.attributes.outcome === "capped",
+          ),
+        );
+        assert.equal(harness.startedTurns.length, 13);
+        assert.equal((yield* outbox.get(`effect:crash-continuation:${lastRunId}`))._tag, "None");
+        assert.isTrue(
+          metrics.some(
+            (m) =>
+              m.name === "provider.crash_continue" &&
+              m.attributes.kind === "crash" &&
+              m.attributes.outcome === "capped" &&
+              m.attributes.attempt === "1" &&
+              m.attributes.progress === "true",
+          ),
+        );
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+      );
+    }),
+);
+
+it.effect(
+  "cancels pending backoff continuation immediately on Stop and on a new user message without blocking the new turn",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(TEST_START_MS);
+      const harness = yield* makeCrashHarness({
+        name: "recovery-cancel-during-backoff",
+        onTurn: (turn, events) =>
+          turn.runOrdinal === 1
+            ? emitFailure(turn, events, {
+                code: "NETWORK_ERROR",
+                message: "Transient network drop.",
+              })
+            : emitCompleted(turn, events),
+      });
+
+      const { metrics, sink } = makeMetricCollector();
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
+        // 1. Stop during network backoff cancels the pending continuation immediately.
+        const stopThreadId = ThreadId.make("thread:stop-during-backoff");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:create-stop-bo"),
+          threadId: stopThreadId,
+          projectId: ProjectId.make("project:backoff-cancel"),
+          title: "Stop during backoff",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: harness.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const stopFirst = yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m1-stop-bo"),
+          threadId: stopThreadId,
+          messageId: MessageId.make("msg:m1-stop-bo"),
+          text: "First task to stop",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const stopRun1 = stopFirst.storedEvents.find((e) => e.event.type === "run.created");
+        if (stopRun1?.event.type !== "run.created") assert.fail("expected run.created");
+        const stopRun1Id = stopRun1.event.payload.id;
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, stopThreadId, (p) =>
+            p.runs.some((r) => r.id === stopRun1Id && r.status === "failed") ? true : undefined,
+          ),
+        );
+        const beforeStop = yield* outbox.get(`effect:crash-continuation:${stopRun1Id}`);
+        assert.isTrue(Option.isSome(beforeStop) && beforeStop.value.status === "pending");
+
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("cmd:stop-bo"),
+          threadId: stopThreadId,
+        });
+        const afterStop = yield* outbox.get(`effect:crash-continuation:${stopRun1Id}`);
+        assert.isTrue(Option.isSome(afterStop) && afterStop.value.status === "cancelled");
+        yield* advanceClockAndWake(worker, 30_000);
+        assert.equal((yield* orchestrator.getThreadProjection(stopThreadId)).runs.length, 1);
+
+        // 2. Sending a new user message during backoff cancels the pending continuation
+        //    and starts the user's new turn immediately without waiting behind the backoff.
+        const msgThreadId = ThreadId.make("thread:msg-during-backoff");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:create-msg-bo"),
+          threadId: msgThreadId,
+          projectId: ProjectId.make("project:backoff-cancel"),
+          title: "Message during backoff",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: harness.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const msgFirst = yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m1-msg-bo"),
+          threadId: msgThreadId,
+          messageId: MessageId.make("msg:m1-msg-bo"),
+          text: "First task superseded",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const msgRun1 = msgFirst.storedEvents.find((e) => e.event.type === "run.created");
+        if (msgRun1?.event.type !== "run.created") assert.fail("expected run.created");
+        const msgRun1Id = msgRun1.event.payload.id;
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, msgThreadId, (p) =>
+            p.runs.some((r) => r.id === msgRun1Id && r.status === "failed") ? true : undefined,
+          ),
+        );
+        const beforeMsg = yield* outbox.get(`effect:crash-continuation:${msgRun1Id}`);
+        assert.isTrue(Option.isSome(beforeMsg) && beforeMsg.value.status === "pending");
+
+        // Send a new message WITHOUT advancing TestClock: must cancel backoff and complete immediately!
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m2-msg-bo"),
+          threadId: msgThreadId,
+          messageId: MessageId.make("msg:m2-msg-bo"),
+          text: "Do something else instead",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const afterMsg = yield* outbox.get(`effect:crash-continuation:${msgRun1Id}`);
+        assert.isTrue(Option.isSome(afterMsg) && afterMsg.value.status === "cancelled");
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, msgThreadId, (p) =>
+            p.runs.length === 2 && p.runs[1]?.status === "completed" ? true : undefined,
+          ),
+        );
+        assert.equal(harness.startedTurns.at(-1)?.text, "Do something else instead");
+
+        const outcomes = metrics
+          .filter((m) => m.name === "provider.crash_continue")
+          .map((m) => m.attributes.outcome);
+        assert.include(outcomes, "stopped");
+        assert.include(outcomes, "superseded");
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+      );
+    }),
+);
+
+it("evaluates recovery-continuation eligibility, ACP exit codes, and start-retry behavior", () => {
   const attemptId = RunAttemptId.make("attempt:1");
   const now = DateTime.makeUnsafe("2026-12-12T00:00:00.000Z");
   const baseRun = {
@@ -909,25 +1642,59 @@ it("evaluates crash-continuation eligibility, ACP exit codes, and start-retry su
   };
 
   assert.isTrue(isProviderExitContinuationSource(baseRun, [deliveredTurn], crashFailure));
-  assert.isFalse(
+  // Proven non-delivery (`promptDropped: true`) now qualifies so the original prompt can be resent.
+  assert.isTrue(
     isProviderExitContinuationSource(
       baseRun,
       [{ ...deliveredTurn, promptDropped: true }],
       crashFailure,
     ),
   );
-  assert.isFalse(
+  // Allowlisted network, stream-ended, and hang codes now qualify; RecoveryBudget governs limits.
+  assert.isTrue(
     isProviderExitContinuationSource(baseRun, [deliveredTurn], {
       ...crashFailure,
       code: "NETWORK_ERROR",
     }),
   );
-  assert.isFalse(
+  assert.isTrue(
+    isProviderExitContinuationSource(baseRun, [deliveredTurn], {
+      ...crashFailure,
+      code: "STREAM_IDLE_TIMEOUT",
+    }),
+  );
+  assert.isTrue(
+    isProviderExitContinuationSource(baseRun, [deliveredTurn], {
+      ...crashFailure,
+      code: "process_stream_ended",
+    }),
+  );
+  assert.isTrue(
+    isProviderExitContinuationSource(baseRun, [deliveredTurn], {
+      ...crashFailure,
+      code: "provider_unresponsive",
+    }),
+  );
+  // Multi-attempt continuation chains are now allowed by source eligibility (capped by RecoveryBudget).
+  assert.isTrue(
     isProviderExitContinuationSource(
       { ...baseRun, restartContinuationOfRunId: RunId.make("run:0") },
       [deliveredTurn],
       crashFailure,
     ),
+  );
+  // Rate limits, overload, and non-allowlisted codes remain strictly ineligible.
+  assert.isFalse(
+    isProviderExitContinuationSource(baseRun, [deliveredTurn], {
+      class: "usage_limit",
+      code: "rate_limited",
+    }),
+  );
+  assert.isFalse(
+    isProviderExitContinuationSource(baseRun, [deliveredTurn], {
+      class: "transport_error",
+      code: "HTTP_429",
+    }),
   );
 
   assert.equal(
@@ -974,12 +1741,45 @@ it("evaluates crash-continuation eligibility, ACP exit codes, and start-retry su
     restartContinuationOfRunId: crashRoot.id,
     activeAttemptId: RunAttemptId.make("attempt:crash-cont"),
   });
-  assert.isUndefined(
+  // Continuations that fail to start after a crash now also get start retries (60s -> 180s).
+  assert.equal(
     continuationStartRetryDelayMs(failedCrashCont, {
       runs: [crashRoot, failedCrashCont],
       providerTurns: [],
       turnItems: [],
     }),
+    60_000,
+  );
+  // Recovery-eligible transport errors stay governed by RecoveryBudget instead of 60s start retries.
+  const crashContRootNode = NodeId.make("node:crash-cont");
+  assert.isUndefined(
+    continuationStartRetryDelayMs(
+      { ...failedCrashCont, rootNodeId: crashContRootNode },
+      {
+        runs: [crashRoot, { ...failedCrashCont, rootNodeId: crashContRootNode }],
+        providerTurns: [],
+        turnItems: [
+          {
+            id: TurnItemId.make("item:err:crash-cont"),
+            threadId: ThreadId.make("thread:unit"),
+            runId: failedCrashCont.id,
+            nodeId: crashContRootNode,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "failed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "error",
+            failure: crashFailure,
+          },
+        ],
+      },
+    ),
   );
   const restartRoot = { ...crashRoot, status: "cancelled" as const };
   assert.equal(

@@ -1081,6 +1081,7 @@ export const make = Effect.gen(function* () {
             )
           : undefined;
       let processLossCount = 1;
+      let preservedRecovery: EffectOutbox.OrchestrationEffectRecoveryV2 | undefined;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (
         continuationRun?.restartContinuationOfRunId !== undefined &&
@@ -1101,8 +1102,19 @@ export const make = Effect.gen(function* () {
           : yield* outbox
               .get(`effect:crash-continuation:${continuationRun.restartContinuationOfRunId}`)
               .pipe(Effect.mapError(mapReconcileError));
-        if (Option.isSome(previous) && previous.value.request.type === "provider-runtime.continue")
+        if (
+          Option.isSome(previous) &&
+          previous.value.request.type === "provider-runtime.continue"
+        ) {
           processLossCount += previous.value.request.processLossCount ?? 0;
+          // Preserve promptDropped if the restart cut an unaccepted recovery resend before delivery.
+          if (
+            continuationRun.status === "starting" &&
+            previous.value.request.recovery?.promptDropped === true
+          ) {
+            preservedRecovery = previous.value.request.recovery;
+          }
+        }
       }
       const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = continuationRun
         ? [
@@ -1114,6 +1126,7 @@ export const make = Effect.gen(function* () {
                 type: "provider-runtime.continue",
                 sourceRunId: continuationRun.id,
                 processLossCount,
+                ...(preservedRecovery === undefined ? {} : { recovery: preservedRecovery }),
               },
             },
           ]

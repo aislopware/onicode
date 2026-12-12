@@ -4709,9 +4709,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly uuid: string;
     readonly error:
       | "authentication_failed"
+      | "billing_error"
       | "invalid_request"
       | "rate_limit"
       | "server_error"
+      | "unknown"
       | undefined;
     readonly text?: string;
     readonly parentToolUseId?: string | null;
@@ -4849,7 +4851,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
 
   const makeWakeHarnessWithOptions = (options?: {
-    readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
+    readonly close?: (
+      sdkMessages: Queue.Queue<SDKMessage, Cause.Done>,
+    ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+    readonly forceKill?: (
+      sdkMessages: Queue.Queue<SDKMessage, Cause.Done>,
+    ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+    readonly exited?: Effect.Effect<void>;
     readonly interrupt?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly setPermissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["setPermissionMode"];
     readonly setModel?: (
@@ -4902,8 +4910,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "oni-claude-v2-wake-",
       });
-      const sdkMessages = yield* Queue.unbounded<SDKMessage>();
-      const processQueues: Array<Queue.Queue<SDKMessage>> = [];
+      const sdkMessages = yield* Queue.unbounded<SDKMessage, Cause.Done>();
+      const processQueues: Array<Queue.Queue<SDKMessage, Cause.Done>> = [];
       const processedMessages = new WeakMap<SDKMessage, Deferred.Deferred<void>>();
       const offerAndWait = Effect.fnUntraced(function* (
         message: SDKMessage,
@@ -4980,7 +4988,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               openedOptions = input.options;
               const processMessages =
                 options?.freshQueueOnReopen === true && processQueues.length > 0
-                  ? yield* Queue.unbounded<SDKMessage>()
+                  ? yield* Queue.unbounded<SDKMessage, Cause.Done>()
                   : sdkMessages;
               const messages = Stream.fromQueue(processMessages).pipe(
                 Stream.flatMap((message) =>
@@ -5106,6 +5114,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 stopTask: options?.stopTask ?? (() => Effect.void),
                 interrupt: options?.interrupt ?? Effect.void,
                 close: options?.close?.(sdkMessages) ?? Effect.void,
+                ...(options?.forceKill === undefined
+                  ? {}
+                  : { forceKill: options.forceKill(sdkMessages) }),
+                ...(options?.exited === undefined ? {} : { exited: options.exited }),
                 ...(options?.draftActivity === undefined
                   ? {}
                   : { draftActivity: options.draftActivity }),
@@ -14406,7 +14418,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const terminal = yield* Queue.take(harness.terminalReceipts);
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
-      assert.equal(terminal.failure.code, "api_error_503");
+      const confirmedDead =
+        response === "closed" || response === "interrupt-hangs" || response === "synthetic";
+      assert.equal(terminal.failure.class, confirmedDead ? "transport_error" : "provider_error");
+      assert.equal(
+        terminal.failure.code,
+        confirmedDead ? "provider_unresponsive" : "api_error_503",
+      );
+      assert.equal(terminal.failure.retryable, confirmedDead);
       assert.equal(terminal.retry?.attempt, response === "late-retry" ? 2 : 1);
       assert.lengthOf(harness.terminalEvents(), 1);
       assert.isTrue(yield* Deferred.isDone(closeRequested), "the query must be closed");
@@ -14460,8 +14479,738 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const terminal = yield* Queue.take(harness.terminalReceipts);
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "transport_error");
+      assert.equal(terminal.failure.code, "provider_unresponsive");
+      assert.equal(terminal.failure.retryable, true);
       assert.equal(terminal.retry?.attempt, 20);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["unknown", "server_error"] as const)(
+    "classifies unstatused api_error after statusless %s api_retry as NETWORK_ERROR",
+    (retryError) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-claude-network-retry-${retryError}`),
+            text: "Check the build.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offerAll(harness.sdkMessages, [
+          claudeSdkFrame({
+            type: "system",
+            subtype: "api_retry",
+            attempt: 3,
+            max_retries: 3,
+            retry_delay_ms: 1_000,
+            error_status: null,
+            error: retryError,
+            uuid: "00000000-0000-4000-8000-00000000c501",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          // Synthetic CLI error notices must not count as real model output after a retry.
+          claudeSdkFrame({
+            type: "assistant",
+            message: {
+              model: "<synthetic>",
+              id: "msg_synthetic_network",
+              type: "message",
+              role: "assistant",
+              content: [{ type: "text", text: "API Error: Connection error." }],
+              stop_reason: "end_turn",
+              stop_sequence: null,
+              usage: {
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+              },
+            },
+            parent_tool_use_id: null,
+            uuid: "00000000-0000-4000-8000-00000000c502",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-00000000c503",
+            result: "API Error: Request timed out.",
+            isError: true,
+            terminalReason: "api_error",
+          }),
+        ]);
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "transport_error");
+        assert.equal(terminal.failure.code, "NETWORK_ERROR");
+        assert.equal(terminal.failure.retryable, true);
+        assert.equal(terminal.failure.message, "API Error: Request timed out.");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "classifies exact 'API Error: Connection error.' without api_retry as NETWORK_ERROR",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-exact-connection-error"),
+            text: "Check the build.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-00000000c510",
+            result: "API Error: Connection error.",
+            isError: true,
+            terminalReason: "api_error",
+          }),
+        );
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "transport_error");
+        assert.equal(terminal.failure.code, "NETWORK_ERROR");
+        assert.equal(terminal.failure.retryable, true);
+        assert.equal(terminal.failure.message, "API Error: Connection error.");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "assistant text output followed the api_retry",
+      expectedClass: "provider_error",
+      expectedCode: "api_error",
+      frames: () => [
+        claudeSdkFrame({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 1,
+          max_retries: 3,
+          retry_delay_ms: 500,
+          error_status: null,
+          error: "unknown",
+          uuid: "00000000-0000-4000-8000-00000000c520",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        makeAssistantTextFrame({
+          uuid: "00000000-0000-4000-8000-00000000c521",
+          text: "Recovered and resumed work.",
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c522",
+          result: "API Error: Connection error.",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+    {
+      name: "streamed thinking output followed the api_retry",
+      expectedClass: "provider_error",
+      expectedCode: "api_error",
+      frames: () => [
+        claudeSdkFrame({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 1,
+          max_retries: 3,
+          retry_delay_ms: 500,
+          error_status: null,
+          error: "unknown",
+          uuid: "00000000-0000-4000-8000-00000000c523",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        claudeSdkFrame({
+          type: "stream_event",
+          event: { type: "message_start", message: { id: "msg_after_retry_thinking" } },
+          parent_tool_use_id: null,
+          session_id: WAKE_NATIVE_SESSION,
+          uuid: "00000000-0000-4000-8000-00000000c524",
+        }),
+        claudeSdkFrame({
+          type: "stream_event",
+          event: {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+          },
+          parent_tool_use_id: null,
+          session_id: WAKE_NATIVE_SESSION,
+          uuid: "00000000-0000-4000-8000-00000000c525",
+        }),
+        claudeSdkFrame({
+          type: "stream_event",
+          event: {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Checking files..." },
+          },
+          parent_tool_use_id: null,
+          session_id: WAKE_NATIVE_SESSION,
+          uuid: "00000000-0000-4000-8000-00000000c526",
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c527",
+          result: "API Error: Connection error.",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+    {
+      name: "result carries api_error_status 429",
+      expectedClass: "usage_limit",
+      expectedCode: "api_error_429",
+      frames: () => [
+        claudeSdkFrame({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 1,
+          max_retries: 3,
+          retry_delay_ms: 500,
+          error_status: null,
+          error: "unknown",
+          uuid: "00000000-0000-4000-8000-00000000c528",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c529",
+          result: "API Error: Connection error.",
+          isError: true,
+          apiErrorStatus: 429,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+    {
+      name: "result carries api_error_status 529",
+      expectedClass: "provider_error",
+      expectedCode: "api_error_529",
+      frames: () => [
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c52a",
+          result: "API Error: Connection error.",
+          isError: true,
+          apiErrorStatus: 529,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+    {
+      name: "result carries api_error_status 401",
+      expectedClass: "provider_error",
+      expectedCode: "api_error_401",
+      frames: () => [
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c52b",
+          result: "API Error: Connection error.",
+          isError: true,
+          apiErrorStatus: 401,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+    {
+      name: "turn recorded a rejected rate_limit_event",
+      expectedClass: "usage_limit",
+      expectedCode: "api_error",
+      frames: () => [
+        claudeSdkFrame({
+          type: "rate_limit_event",
+          rate_limit_info: { status: "rejected", rateLimitType: "five_hour" },
+          uuid: "00000000-0000-4000-8000-00000000c52c",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        claudeSdkFrame({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 1,
+          max_retries: 3,
+          retry_delay_ms: 500,
+          error_status: null,
+          error: "unknown",
+          uuid: "00000000-0000-4000-8000-00000000c52d",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c52e",
+          result: "API Error: Connection error.",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+    {
+      name: "turn recorded an authentication_failed assistant error",
+      expectedClass: "provider_error",
+      expectedCode: "api_error",
+      frames: () => [
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-00000000c52f",
+          error: "authentication_failed",
+          text: "Invalid API key",
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c530",
+          result: "API Error: Connection error.",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+    {
+      name: "turn recorded a billing_error assistant error",
+      expectedClass: "provider_error",
+      expectedCode: "api_error",
+      frames: () => [
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-00000000c531",
+          error: "billing_error",
+          text: "Credit balance is too low",
+        }),
+        claudeSdkFrame({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 1,
+          max_retries: 3,
+          retry_delay_ms: 500,
+          error_status: null,
+          error: "unknown",
+          uuid: "00000000-0000-4000-8000-00000000c532",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c533",
+          result: "API Error: Connection error.",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+    {
+      name: "result text indicates context exhaustion after api_retry",
+      expectedClass: "provider_error",
+      expectedCode: "api_error",
+      frames: () => [
+        claudeSdkFrame({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 1,
+          max_retries: 3,
+          retry_delay_ms: 500,
+          error_status: null,
+          error: "unknown",
+          uuid: "00000000-0000-4000-8000-00000000c534",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c535",
+          result: "Prompt is too long",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+    {
+      name: "no api_retry occurred and result text is not the exact connection error string",
+      expectedClass: "provider_error",
+      expectedCode: "api_error",
+      frames: () => [
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-00000000c536",
+          result: "API Error: Connection error. Extra details.",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      ],
+    },
+  ] as const)(
+    "does not classify terminal api_error as NETWORK_ERROR when $name",
+    ({ name, expectedClass, expectedCode, frames }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-claude-not-network-${name}`),
+            text: "Check the build.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offerAll(harness.sdkMessages, frames());
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, expectedClass);
+        assert.equal(terminal.failure.code, expectedCode);
+        assert.notEqual(terminal.failure.code, "NETWORK_ERROR");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "classifies unexpected stream EOF mid-turn without a result as process_stream_ended",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-stream-eof-mid-turn"),
+            text: "Refactor the module.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(wakeTurnInit);
+        yield* harness.offerAndWait(
+          makeAssistantTextFrame({
+            uuid: "00000000-0000-4000-8000-00000000c401",
+            text: "Starting refactor...",
+          }),
+        );
+        // Clean stdout EOF / exit status 0 without a terminal result frame.
+        yield* Queue.end(harness.sdkMessages);
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.threadDisposition, "reusable");
+        assert.isUndefined(terminal.promptDropped);
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "transport_error");
+        assert.equal(terminal.failure.code, "process_stream_ended");
+        assert.equal(terminal.failure.retryable, true);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "marks promptDropped on unexpected stream EOF before init on a fresh Claude session",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-stream-eof-pre-init"),
+            text: "Start fresh.",
+            attachments: [],
+            nativeThreadHasTurns: false,
+          }),
+        );
+        yield* Queue.end(harness.sdkMessages);
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.threadDisposition, "reusable");
+        assert.equal(terminal.promptDropped, true);
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "transport_error");
+        assert.equal(terminal.failure.code, "process_stream_ended");
+        assert.equal(terminal.failure.retryable, true);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["close-fails", "process-still-alive", "force-kill-confirms"] as const)(
+    "confirms old process death before emitting provider_unresponsive on retry hang: %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const processExited = yield* Deferred.make<void>();
+        const forceKillCalled = yield* Deferred.make<void>();
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: (sdkMessages) =>
+            scenario === "close-fails"
+              ? Effect.fail(
+                  new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                    method: "close",
+                    cause: new Error("close failed"),
+                  }),
+                )
+              : scenario === "process-still-alive"
+                ? Queue.shutdown(sdkMessages)
+                : Effect.void,
+          ...(scenario === "force-kill-confirms"
+            ? {
+                forceKill: (sdkMessages) =>
+                  Deferred.succeed(forceKillCalled, undefined).pipe(
+                    Effect.andThen(Queue.shutdown(sdkMessages)),
+                    Effect.andThen(Deferred.succeed(processExited, undefined)),
+                    Effect.asVoid,
+                  ),
+              }
+            : {}),
+          ...(scenario === "process-still-alive" || scenario === "force-kill-confirms"
+            ? { exited: Deferred.await(processExited) }
+            : {}),
+        });
+        yield* Effect.addFinalizer(() => Deferred.succeed(processExited, undefined));
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-claude-hang-${scenario}`),
+            text: "Summarize the repo.",
+            attachments: [],
+          }),
+        );
+        yield* offerApiRetry(harness, "00000000-0000-4000-8000-00000000c410");
+        yield* TestClock.adjust("10 minutes");
+        if (scenario !== "close-fails") {
+          yield* TestClock.adjust("20 seconds");
+        }
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        if (scenario === "force-kill-confirms") {
+          assert.isTrue(yield* Deferred.isDone(forceKillCalled));
+          assert.equal(terminal.failure.class, "transport_error");
+          assert.equal(terminal.failure.code, "provider_unresponsive");
+          assert.equal(terminal.failure.retryable, true);
+        } else {
+          assert.equal(terminal.failure.class, "provider_error");
+          assert.equal(terminal.failure.code, "api_error_503");
+          assert.equal(terminal.failure.retryable, false);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "does not emit provider_unresponsive when a rate-limited (429) api_retry outlasts the budget",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-hang-429"),
+            text: "Summarize the repo.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "api_retry",
+            attempt: 1,
+            max_retries: 5,
+            retry_delay_ms: 5_000,
+            error_status: 429,
+            error: "rate_limit",
+            uuid: "00000000-0000-4000-8000-00000000c420",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* TestClock.adjust("10 minutes");
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(terminal.failure.code, "api_error_429");
+        assert.equal(terminal.failure.retryable, false);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { trigger: "requesting", closeCleanly: true },
+    { trigger: "requesting", closeCleanly: false },
+    { trigger: "mid-stream", closeCleanly: true },
+    { trigger: "after-tool-result", closeCleanly: true },
+  ] as const)(
+    "fails stalled silence ($trigger, closeCleanly=$closeCleanly) as provider_unresponsive only when closed",
+    ({ trigger, closeCleanly }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: (sdkMessages) => (closeCleanly ? Queue.shutdown(sdkMessages) : Effect.void),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-claude-silence-${trigger}-${closeCleanly}`),
+            text: "Run tests.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(wakeTurnInit);
+        if (trigger === "requesting") {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "status",
+              status: "requesting",
+              uuid: "00000000-0000-4000-8000-00000000c430",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        } else if (trigger === "mid-stream") {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "stream_event",
+              event: { type: "message_start", message: { id: "msg_stalled_stream" } },
+              parent_tool_use_id: null,
+              session_id: WAKE_NATIVE_SESSION,
+              uuid: "00000000-0000-4000-8000-00000000c431",
+            }),
+          );
+        } else {
+          // A foreground Bash tool may run silently for an hour without tripping the silence watch.
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              message: {
+                model: "claude-sonnet-4-6",
+                id: "msg_long_bash_tool",
+                type: "message",
+                role: "assistant",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: "toolu_long_bash",
+                    name: "Bash",
+                    input: { command: "sleep 3600" },
+                  },
+                ],
+                stop_reason: "tool_use",
+                stop_sequence: null,
+                usage: {
+                  input_tokens: 1,
+                  output_tokens: 1,
+                  cache_creation_input_tokens: 0,
+                  cache_read_input_tokens: 0,
+                },
+              },
+              parent_tool_use_id: null,
+              uuid: "00000000-0000-4000-8000-00000000c432",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+          yield* TestClock.adjust("1 hour");
+          yield* yieldTicks(20);
+          assert.lengthOf(harness.terminalEvents(), 0, "a running foreground tool timed out");
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "user",
+              message: {
+                role: "user",
+                content: [
+                  {
+                    type: "tool_result",
+                    tool_use_id: "toolu_long_bash",
+                    content: "done",
+                  },
+                ],
+              },
+              parent_tool_use_id: null,
+              uuid: "00000000-0000-4000-8000-00000000c433",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        }
+        yield* TestClock.adjust("9 minutes");
+        yield* yieldTicks(20);
+        assert.lengthOf(harness.terminalEvents(), 0);
+        yield* TestClock.adjust("1 minute");
+        if (!closeCleanly) {
+          yield* TestClock.adjust("20 seconds");
+        }
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        assert.isUndefined(terminal.promptDropped);
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "transport_error");
+        assert.equal(
+          terminal.failure.code,
+          closeCleanly ? "provider_unresponsive" : "claude_request_unanswered",
+        );
+        assert.equal(terminal.failure.retryable, closeCleanly);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["approval", "elicitation"] as const)(
+    "does not time out silence while a pending %s request awaits the user",
+    (kind) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        });
+        const approvalPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          ...CLAUDE_TEST_RUNTIME_POLICY,
+          runtimeMode: "approval-required",
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-claude-silence-pending-${kind}`),
+            text: "Run a dangerous command.",
+            attachments: [],
+            runtimePolicy: approvalPolicy,
+          }),
+        );
+        yield* harness.offerAndWait(wakeTurnInit);
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "status",
+            status: "requesting",
+            uuid: "00000000-0000-4000-8000-00000000c440",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        if (kind === "approval") {
+          const canUseTool = harness.getOpenedOptions()?.canUseTool;
+          assert.isDefined(canUseTool);
+          yield* Effect.promise((signal) =>
+            canUseTool!(
+              "Bash",
+              { command: "echo hi" },
+              {
+                signal,
+                toolUseID: "toolu_pending_approval_silence",
+                requestId: "req-pending-approval-silence",
+              },
+            ),
+          ).pipe(Effect.forkScoped);
+        } else {
+          const onElicitation = harness.getOpenedOptions()?.onElicitation;
+          assert.isDefined(onElicitation);
+          yield* Effect.promise((signal) =>
+            onElicitation!(
+              {
+                serverName: "deploys",
+                message: "Deploy web to production?",
+                mode: "form",
+                requestedSchema: { type: "object", properties: {} },
+                title: "Deploy",
+              },
+              { signal, requestId: "req-pending-elicitation-silence" },
+            ),
+          ).pipe(Effect.forkScoped);
+        }
+        yield* Queue.take(harness.runtimeRequestReceipts);
+        yield* TestClock.adjust("1 hour");
+        yield* yieldTicks(20);
+        assert.lengthOf(harness.terminalEvents(), 0, `a pending ${kind} was failed as silence`);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["api_error", "overloaded_status"] as const)(
