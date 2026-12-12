@@ -8529,3 +8529,4 @@ ff24085257	skip	removed apps/mobile-nitro surface; classic RN worktree-setup-car
 da3ba98389	take	preserved Onicode NFD \p{M}* lookbehind alongside JOINER in terminal-links.ts
 4100463aa7	take	clean port; also preserved first-line body indentation in formatCommitMessage
 0a592cf163	take	kept Onicode stricter regex repeat() in documentPreviewXml.ts, adapted FilePreviewPanel.test.ts to TestArchive + odt/odp, took empty-space span guard in extendedDocumentPreview.ts
+f0d2300131	take	fix(web): copying a file chip right after an exclamation mark no longer pastes back as an image (#53285)
