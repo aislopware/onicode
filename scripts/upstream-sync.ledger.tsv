@@ -8618,3 +8618,4 @@ c6fb47dd76	take	Link rejected secret reference error to input via aria-described
 ce9b29ddf8	take	Ctrl+Shift+[ and ] thread switching on JIS and Brazilian keyboards
 5c88445e86	take	RTL direction on SidebarProjectScopeMenu project name
 4d71cffd00	take	Unify runtimeLayer.ts and ProviderReplayHarness.ts via layerCore preserving Onicode Code Mode/UsageLimitRecoveryWorker/PeerLinks/WorkflowRuntime/NativeMcpImport services
+bcafd50746	take	Recognize ACP MCP calls by toolCall.data.name (dropped upstream tool_call deferred-proxy test; Onicode uses Code Mode)

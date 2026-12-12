@@ -1310,6 +1310,7 @@ export function extractMcpToolCallIdentity(
   // pi-acp titles a shell call with its command line.
   const shellCall = toolCall.command !== undefined || toolCall.kind === "execute";
   const candidates = [
+    toolCall.data.name,
     meta?.toolName,
     claudeCode?.toolName,
     gooseToolCall?.toolName,

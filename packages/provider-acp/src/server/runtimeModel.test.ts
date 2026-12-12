@@ -1583,6 +1583,27 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
+  it("recovers Onicode identity from fx calls titled with a display name", () => {
+    // fx 0.0.20 names the call in `name` and `_meta.fx.toolCall.mcp`; `title` is for display.
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp_onicode_html_render-1796988930686612895-11",
+      name: "mcp_onicode_html_render",
+      kind: "other",
+      title: "Render HTML",
+      status: "pending",
+      rawInput: { path: "/tmp/demo.html", height: 720, title: "Demo" },
+      _meta: {
+        fx: { toolCall: { internal: false, mcp: { server: "onicode", tool: "html_render" } } },
+      },
+    } as EffectAcpSchema.SessionNotification["update"]);
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "onicode",
+      tool: "html_render",
+    });
+  });
+
   it("recovers server, tool, and arguments from Antigravity call_mcp_tool calls", () => {
     // agy 1.5.12 reaches MCP tools its context budget left out through call_mcp_tool.
     const toolCall = toolCallFromUpdate({
