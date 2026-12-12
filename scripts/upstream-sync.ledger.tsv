@@ -9028,3 +9028,4 @@ ccfb322ea2	take	Ported cleanly
 eab6ee05c3	take	Preserved workspaceLease symlink canonicalization signatures, SharedCheckoutGuard in GitWorkflowService/GitManager, withWorkspaceLease import in storageCleanup.test.ts, and adapted GitManager.test.ts via progressReporter
 afec4c4176	take	Ported cleanly
 d6f35a9a85	take	Adapted makeClaudeQueryOptions env preserving CLAUDE_NATIVE_MEMORY_OFF_ENV/CRON/CLAUDEAI_MCP_SERVERS, preserved liveProcessHoldsUnaskedWork/RunsBackgroundWork guards, updated Claude in Chrome section in providers-claude.md and browser.md, included #54593 SecureRandom layer fix in test
+dbe4c98ee7	take	Ported cleanly
