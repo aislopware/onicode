@@ -1,31 +1,23 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- the scenario seeds an 8 MB file and rewrites settings.json as the repro wrote it.
+// oxlint-disable effecttsgo/node-builtin-import -- the scenario seeds an 8 MB file to measure worktree cleanup size.
 import * as NodeCrypto from "node:crypto";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Schema from "effect/Schema";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./onicode.ts";
-
-const decodeSettings = Schema.decodeSync(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-);
+import { rpcClient, runPromise, test, WEB } from "./onicode.ts";
 
 test(
   "Cleanup updates the displayed size of a kept worktree",
   WEB,
   async ({ onicode, app, browser, screen }) => {
     const project = await onicode.project("cleanup-size", { "README.md": "Example project" });
-    const settingsPath = `${ONICODE_HOME}/userdata/settings.json`;
-    const original = await runPromise(
-      Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(settingsPath)),
-    );
     const worktree = `${ONICODE_HOME}/worktrees/cleanup-size-orphan`;
     const build = `${worktree}/build`;
     const git = (...args: ReadonlyArray<string>) => runPromise(run("git", args, { cwd: project }));
     await git("worktree", "add", "--detach", worktree, "HEAD");
+    let previousWorktreeOnDelete = false;
     try {
       await runPromise(
         Effect.gen(function* () {
@@ -33,19 +25,13 @@ test(
           yield* fs.makeDirectory(build);
           yield* fs.writeFile(`${build}/bundle.js`, NodeCrypto.randomBytes(8 * 1024 * 1024));
           yield* fs.utimes(worktree, 1, 1);
-          const settings = decodeSettings(original);
-          const storageCleanup =
-            typeof settings.storageCleanup === "object" && settings.storageCleanup !== null
-              ? settings.storageCleanup
-              : {};
-          yield* fs.writeFileString(
-            settingsPath,
-            JSON.stringify({
-              ...settings,
-              storageCleanup: { ...storageCleanup, worktreeOnDelete: true },
-            }),
-          );
-        }),
+          const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
+          const config = yield* client["server.getConfig"]({});
+          previousWorktreeOnDelete = config.settings.storageCleanup.worktreeOnDelete;
+          yield* client["server.updateSettings"]({
+            patch: { storageCleanup: { worktreeOnDelete: true } },
+          });
+        }).pipe(Effect.scoped),
       );
 
       await onicode.open("/settings/maintenance");
@@ -78,7 +64,12 @@ test(
     } finally {
       await git("worktree", "remove", "--force", worktree);
       await runPromise(
-        Effect.flatMap(FileSystem.FileSystem, (fs) => fs.writeFileString(settingsPath, original)),
+        Effect.gen(function* () {
+          const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
+          yield* client["server.updateSettings"]({
+            patch: { storageCleanup: { worktreeOnDelete: previousWorktreeOnDelete } },
+          });
+        }).pipe(Effect.scoped, Effect.ignore),
       );
     }
   },
