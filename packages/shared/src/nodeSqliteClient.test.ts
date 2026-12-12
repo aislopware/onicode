@@ -1484,3 +1484,35 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "steps multi-page PRAGMA incremental_vacuum(N) to completion on both direct and worker connections",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "oni-sqlite-inc-vacuum-" });
+      for (const writerWorker of [false, true]) {
+        const filename = path.join(
+          directory,
+          `vacuum-${writerWorker ? "worker" : "direct"}.sqlite`,
+        );
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql.unsafe("PRAGMA auto_vacuum = INCREMENTAL");
+          yield* sql`CREATE TABLE scratch (data BLOB)`;
+          yield* sql`INSERT INTO scratch VALUES (zeroblob(524288))`;
+          yield* sql`DROP TABLE scratch`;
+          const beforeFree =
+            (yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`)[0]
+              ?.freelist_count ?? 0;
+          assert.isAbove(beforeFree, 64);
+          yield* sql.unsafe("PRAGMA incremental_vacuum(32)");
+          const afterFree =
+            (yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`)[0]
+              ?.freelist_count ?? 0;
+          assert.strictEqual(beforeFree - afterFree, 32);
+        }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker })));
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

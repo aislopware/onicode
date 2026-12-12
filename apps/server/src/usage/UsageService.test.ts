@@ -51,6 +51,11 @@ import * as CursorUsageAccounts from "@onicode/provider-cursor/server/CursorUsag
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
+import {
+  ANTIGRAVITY_CACHE_FILE_NAME,
+  encodeAntigravityUsageCache,
+  makeAntigravityUsageCache,
+} from "../provider/Drivers/antigravityUsageReader.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import {
   totalTokens,
@@ -60,7 +65,15 @@ import {
 import * as UsageService from "./UsageService.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@onicode/provider-muse/server";
-import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import { makeScanCacheWriter, SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import {
+  MISSING_RETIRE_AFTER_MS,
+  openUsageCacheWithMigration,
+  RETIRED_BLOB_GRACE_MS,
+  USAGE_CACHE_DB_FILE_NAME,
+  UsageCacheDb,
+} from "./usageCacheDb.ts";
+import { TEST_FORMAT_MAP } from "./usageTestFormats.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
@@ -171,10 +184,14 @@ const setup = Effect.gen(function* () {
   };
 });
 
-// One Antigravity step with 100 input and 7 output tokens on 2026-08-01T10:00Z.
-const writeAntigravityStep = async (conversations: string) => {
+// One Antigravity step with 100 input and `outputTokens` (<128) output tokens on 2026-08-01T10:00Z.
+const writeAntigravityDb = async (
+  conversations: string,
+  fileName: string,
+  outputTokens: number,
+) => {
   await NodeFSP.mkdir(conversations, { recursive: true });
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, "profile.db"));
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, fileName));
   try {
     db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
     const metadata = new Uint8Array([
@@ -183,7 +200,7 @@ const writeAntigravityStep = async (conversations: string) => {
       0x10,
       100,
       0x18,
-      7,
+      outputTokens,
       ...Buffer.from("420608a087b7d306", "hex"),
     ]);
     db.prepare("INSERT INTO steps VALUES (?, ?)").run(0, metadata);
@@ -191,6 +208,10 @@ const writeAntigravityStep = async (conversations: string) => {
     db.close();
   }
 };
+
+// One Antigravity step with 100 input and 7 output tokens on 2026-08-01T10:00Z.
+const writeAntigravityStep = (conversations: string) =>
+  writeAntigravityDb(conversations, "profile.db", 7);
 
 const layerCursorUsageAccounts = <E, R>(
   reader: Layer.Layer<CursorAccountReader.CursorAccountReader, E, R>,
@@ -611,28 +632,60 @@ describe("UsageService", () => {
         assert.deepStrictEqual((yield* service.readSummary(WINDOW)).buckets, rewritten.buckets);
         yield* service.awaitPersisted;
         const { stateDir } = yield* ServerConfig.ServerConfig;
-        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
-        const originalPath = (yield* Effect.promise(() => NodeFSP.realpath(compressedPath))).slice(
-          0,
-          -4,
-        );
+        const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+        const realCompressedPath = yield* Effect.promise(() => NodeFSP.realpath(compressedPath));
+        const originalPath = realCompressedPath.slice(0, -4);
         yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-            files: Record<
-              string,
-              { cs: Record<string, unknown>; r: unknown[]; t: unknown[]; mr: number }
-            >;
-          };
-          const archived = document.files[await NodeFSP.realpath(compressedPath)];
-          assert.ok(archived);
-          document.files[originalPath] = {
-            ...archived,
-            r: [],
-            t: [],
-            mr: 1,
-            cs: { ...archived.cs, malformedRecords: 1 },
-          };
-          await NodeFSP.writeFile(cachePath, encodeUnknownJsonString(document));
+          const db = new NodeSqlite.DatabaseSync(dbPath);
+          try {
+            const row = db
+              .prepare(
+                `SELECT f.source_id, f.size, f.mtime_ms, f.seq, b.data
+                 FROM file f JOIN file_blob b ON b.file_id = f.file_id
+                 WHERE f.path = ?`,
+              )
+              .get(realCompressedPath) as
+              | {
+                  readonly source_id: number;
+                  readonly size: number;
+                  readonly mtime_ms: number;
+                  readonly seq: number;
+                  readonly data: Uint8Array;
+                }
+              | undefined;
+            assert.ok(row);
+            const payload = decodeUnknownJsonString(
+              NodeZlib.zstdDecompressSync(row.data).toString("utf8"),
+            ) as {
+              file: { cs: Record<string, unknown>; r: unknown[]; t: unknown[]; mr: number };
+            };
+            const modified = NodeZlib.zstdCompressSync(
+              Buffer.from(
+                encodeUnknownJsonString({
+                  ...payload,
+                  file: {
+                    ...payload.file,
+                    r: [],
+                    t: [],
+                    mr: 1,
+                    cs: { ...payload.file.cs, malformedRecords: 1 },
+                  },
+                }),
+                "utf8",
+              ),
+            );
+            const inserted = db
+              .prepare(
+                "INSERT INTO file (source_id, path, size, mtime_ms, seq) VALUES (?, ?, ?, ?, ?)",
+              )
+              .run(row.source_id, originalPath, row.size, row.mtime_ms, row.seq + 1);
+            db.prepare("INSERT INTO file_blob (file_id, data) VALUES (?, ?)").run(
+              Number(inserted.lastInsertRowid),
+              modified,
+            );
+          } finally {
+            db.close();
+          }
         });
         const restarted = yield* UsageService.make;
         const restored = yield* restarted.readSummary(WINDOW);
@@ -644,10 +697,12 @@ describe("UsageService", () => {
         );
         yield* restarted.awaitPersisted;
         yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-            files: Record<string, unknown>;
-          };
-          assert.strictEqual(document.files[originalPath], undefined);
+          const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+          try {
+            assert.isUndefined(db.prepare("SELECT 1 FROM file WHERE path = ?").get(originalPath));
+          } finally {
+            db.close();
+          }
           await NodeFSP.rm(compressedPath);
         });
         const removed = yield* UsageService.make;
@@ -2240,17 +2295,44 @@ describe("UsageService", () => {
 
           // A saved scan with an entry this server cannot read covers nothing.
           const { stateDir } = yield* ServerConfig.ServerConfig;
-          const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
           yield* Effect.promise(async () => {
-            const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-              files: Record<string, Record<string, unknown>>;
-            };
-            const [entry] = Object.values(document.files);
-            document.files[NodePath.join(NodePath.dirname(transcript), "broken.jsonl")] = {
-              ...entry,
-              r: "broken",
-            };
-            await NodeFSP.writeFile(cachePath, JSON.stringify(document));
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              const row = db
+                .prepare("SELECT source_id, size, mtime_ms, seq FROM file LIMIT 1")
+                .get() as {
+                readonly source_id: number;
+                readonly size: number;
+                readonly mtime_ms: number;
+                readonly seq: number;
+              };
+              const inserted = db
+                .prepare(
+                  "INSERT INTO file (source_id, path, size, mtime_ms, seq) VALUES (?, ?, ?, ?, ?)",
+                )
+                .run(
+                  row.source_id,
+                  NodePath.join(NodePath.dirname(transcript), "broken.jsonl"),
+                  row.size,
+                  row.mtime_ms,
+                  row.seq + 1,
+                );
+              db.prepare("INSERT INTO file_blob (file_id, data) VALUES (?, ?)").run(
+                Number(inserted.lastInsertRowid),
+                NodeZlib.zstdCompressSync(
+                  Buffer.from(
+                    '{"version":19,"models":[],"sessions":[],"file":{"r":"broken"}}',
+                    "utf8",
+                  ),
+                ),
+              );
+              db.prepare(
+                "UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'revision'",
+              ).run();
+            } finally {
+              db.close();
+            }
           });
           const reloaded = yield* UsageService.make;
           assert.isUndefined(claude(yield* reloaded.readSummary(provisional))?.refreshing);
@@ -2635,17 +2717,45 @@ describe("UsageService", () => {
         yield* Effect.gen(function* () {
           const { stateDir } = yield* ServerConfig.ServerConfig;
           const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
           const legacyPath = NodePath.join(
             stateDir,
             version === 4 ? "usage-scan-cache.json" : `usage-scan-cache-v${version}.json`,
           );
-          const first = yield* UsageService.make;
-          yield* first.readSummary(WINDOW);
-          yield* first.awaitPersisted;
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const first = yield* UsageService.make;
+              yield* first.readSummary(WINDOW);
+              yield* first.awaitPersisted;
+            }),
+          );
 
           yield* Effect.promise(async () => {
             const livePath = await NodeFSP.realpath(live);
-            const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
+            const db = UsageCacheDb.open(dbPath);
+            let encodedV19: string;
+            try {
+              const active = db.loadActiveFiles(TEST_FORMAT_MAP);
+              const aliases = Object.fromEntries(db.getSourceAliases());
+              const covered = Object.fromEntries(
+                db
+                  .listSources()
+                  .filter((src) => src.coveredSince !== null)
+                  .map((src) => [`${src.provider}\0${src.root}`, src.coveredSince!]),
+              );
+              encodedV19 = [
+                ...makeScanCacheWriter(TEST_FORMAT_MAP)(active.files, {
+                  sources: aliases,
+                  coveredSince: covered,
+                }),
+              ].join("");
+            } finally {
+              db.close();
+            }
+            for (const suffix of ["", "-wal", "-shm"]) {
+              await NodeFSP.rm(`${dbPath}${suffix}`, { force: true });
+            }
+            const document = decodeUnknownJsonString(encodedV19) as {
               files: Record<string, { r: unknown[][]; mr: number; cs: Record<string, unknown> }>;
             };
             for (const [path, file] of Object.entries(document.files)) {
@@ -2667,7 +2777,6 @@ describe("UsageService", () => {
               }
             }
             const text = encodeUnknownJsonString({ ...document, version });
-            await NodeFSP.rm(cachePath);
             await NodeFSP.writeFile(legacyPath, text);
             if (version === 6) {
               for (const [name, olderVersion] of [
@@ -2695,11 +2804,11 @@ describe("UsageService", () => {
           );
           yield* upgraded.awaitPersisted;
           assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v19.json");
+          const entries = yield* Effect.promise(() => NodeFSP.readdir(stateDir));
+          assert.include(entries, USAGE_CACHE_DB_FILE_NAME);
           assert.deepStrictEqual(
-            (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
-              .filter((name) => name.startsWith("usage-scan-cache"))
-              .toSorted(),
-            [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.active`],
+            entries.filter((name) => name.startsWith("usage-scan-cache")).toSorted(),
+            [`${SCAN_CACHE_FILE_NAME}.active`],
           );
         }).pipe(
           Effect.provide(
@@ -3315,6 +3424,12 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, "--no-mcp");
           assert.include(persistedText, piSessionDir);
           assert.include(persistedText, "sha256:");
+          const parsedSummaryCache = decodeUnknownJsonString(persistedText) as {
+            readonly version?: unknown;
+            readonly scanCacheRevision?: unknown;
+          };
+          assert.strictEqual(parsedSummaryCache.version, 2);
+          assert.isString(parsedSummaryCache.scanCacheRevision);
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.
           yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 9)));
@@ -3325,6 +3440,48 @@ describe("UsageService", () => {
             fast.sources.find((source) => source.fingerprint.provider === "claude")?.refreshing,
             true,
           );
+
+          // Bumping meta.revision in usage-cache.sqlite invalidates usage-summary-cache-v1.json even without changing rates.
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              const tampered = decodeUnknownJsonString(persistedText) as {
+                entries: Array<{ key: string; summary: UsageSummary }>;
+              };
+              const firstEntry = tampered.entries[0]!;
+              tampered.entries[0] = {
+                ...firstEntry,
+                summary: {
+                  ...firstEntry.summary,
+                  buckets: firstEntry.summary.buckets.map((bucket) => ({
+                    ...bucket,
+                    totals: { ...bucket.totals, outputTokens: 999 },
+                  })),
+                },
+              };
+              await NodeFSP.writeFile(summaryPath, encodeUnknownJsonString(tampered));
+              db.prepare("UPDATE meta SET value = '9999' WHERE key = 'revision'").run();
+            } finally {
+              db.close();
+            }
+          });
+          const afterRevBump = yield* UsageService.make;
+          const afterRevSummary = yield* afterRevBump.readSummary({ ...WINDOW, provisional: true });
+          // Must NOT serve the stale tampered summary (999); falls through to SQLite cache (5).
+          assert.strictEqual(totalOutputTokens(afterRevSummary), 5);
+          // Restore original summary snapshot and revision so the rates invalidation test below still exercises it.
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(summaryPath, persistedText);
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              db.prepare("UPDATE meta SET value = ? WHERE key = 'revision'").run(
+                String(parsedSummaryCache.scanCacheRevision),
+              );
+            } finally {
+              db.close();
+            }
+          });
 
           // Changing usage-model-rates.json invalidates the persisted summary snapshot.
           const ratesPath = NodePath.join(stateDir, "usage-model-rates.json");
@@ -3489,6 +3646,1305 @@ describe("UsageService", () => {
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "retires deleted Claude transcripts after 7 days into retired_rollup and preserves totals after 30-day blob purge",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            transcript,
+            claudeLine(1, 15, "claude-fable-5", "sess-a") +
+              claudeLine(2, 25, "claude-fable-5", "sess-b"),
+          ),
+        );
+        const layer = layerService({
+          prefix: "usage-service-retirement-e2e",
+          home,
+          settings: { ...settings, usageHistoryRetentionDays: "unlimited" },
+          ratesDocument: {
+            "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+          },
+        });
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+          const service = yield* UsageService.make;
+          const initial = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(initial), 40);
+          yield* service.awaitPersisted;
+
+          // Delete transcript and run a full walk -> marks missing_since.
+          yield* Effect.promise(() => NodeFSP.rm(transcript));
+          const afterDelete = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(afterDelete.buckets, initial.buckets);
+          yield* service.awaitPersisted;
+
+          // Advance 7 days and rescan -> retires into retired_rollup while keeping file_blob.
+          yield* TestClock.adjust(Duration.millis(MISSING_RETIRE_AFTER_MS));
+          const afterRetire = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(afterRetire.buckets, initial.buckets);
+          yield* service.awaitPersisted;
+
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+            try {
+              const retiredFiles = db
+                .prepare("SELECT COUNT(*) AS c FROM file WHERE retired_at IS NOT NULL")
+                .get() as { readonly c: number };
+              const rollupRows = db.prepare("SELECT COUNT(*) AS c FROM retired_rollup").get() as {
+                readonly c: number;
+              };
+              const blobs = db.prepare("SELECT COUNT(*) AS c FROM file_blob").get() as {
+                readonly c: number;
+              };
+              assert.strictEqual(retiredFiles.c, 1);
+              assert.isAbove(rollupRows.c, 0);
+              assert.strictEqual(blobs.c, 1);
+            } finally {
+              db.close();
+            }
+          });
+
+          // Advance 30 days -> purges file_blob while retired_rollup still serves exact totals on restart.
+          yield* TestClock.adjust(Duration.millis(RETIRED_BLOB_GRACE_MS));
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+            try {
+              const blobs = db.prepare("SELECT COUNT(*) AS c FROM file_blob").get() as {
+                readonly c: number;
+              };
+              assert.strictEqual(blobs.c, 0);
+            } finally {
+              db.close();
+            }
+          });
+
+          const restarted = yield* UsageService.make;
+          const afterPurge = yield* restarted.readSummary(WINDOW);
+          assert.deepStrictEqual(afterPurge.buckets, initial.buckets);
+          const claudeSource = afterPurge.sources.find(
+            (source) => source.fingerprint.provider === "claude",
+          );
+          assert.strictEqual(claudeSource?.status, "ok");
+          assert.strictEqual(claudeSource?.distinctSessions, 2);
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "preserves Antigravity usage totals via gone_at after deleting a conversation DB and restarting",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { settings, home } = yield* setup;
+        const prefix = "usage-service-antigravity-gone-at-test";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        yield* Effect.promise(() => writeAntigravityStep(conversations));
+        const agySettings = withDefaultInstances(settings, "antigravity");
+
+        // Initial scan persists the conversation DB into usage-cache.sqlite's agy_database table.
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const initial = yield* service.readSummary(WINDOW);
+          assert.strictEqual(
+            initial.buckets
+              .filter((bucket) => bucket.provider === "antigravity")
+              .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+            7,
+          );
+          yield* service.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+
+        // Delete the conversation DB from disk, restart, and verify usage totals are unchanged.
+        yield* Effect.promise(() => NodeFSP.rm(NodePath.join(conversations, "profile.db")));
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          const afterDelete = yield* restarted.readSummary(WINDOW);
+          assert.strictEqual(
+            afterDelete.buckets
+              .filter((bucket) => bucket.provider === "antigravity")
+              .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+            7,
+          );
+          yield* restarted.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+
+        // Restart a second time with gone_at persisted in usage-cache.sqlite -> still 7 output tokens.
+        yield* Effect.gen(function* () {
+          const third = yield* UsageService.make;
+          const afterSecondRestart = yield* third.readSummary(WINDOW);
+          assert.strictEqual(
+            afterSecondRestart.buckets
+              .filter((bucket) => bucket.provider === "antigravity")
+              .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+            7,
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "quarantines a corrupt usage-cache.sqlite on boot and mid-flight SQLite errors without memoizing a defect",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 12)));
+        const prefix = "usage-service-corrupt-sqlite-quarantine";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(stateDir, { recursive: true });
+          await NodeFSP.writeFile(dbPath, "not a valid sqlite database");
+        });
+
+        // Boot with corrupt usage-cache.sqlite -> quarantines .corrupt-<ts> and recovers cleanly!
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const summary = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(summary), 12);
+          const entries = yield* Effect.promise(() => NodeFSP.readdir(stateDir));
+          assert.isTrue(
+            entries.some((name) => name.startsWith(`${USAGE_CACHE_DB_FILE_NAME}.corrupt-`)),
+            `expected quarantined corrupt DB file in ${JSON.stringify(entries)}`,
+          );
+        }).pipe(Effect.scoped, Effect.provide(layerService({ prefix, home, settings })));
+
+        // Mid-flight SQLite error: drop retired_rollup table under a live service and verify recovery.
+        const midPrefix = "usage-service-midflight-sqlite-error";
+        yield* Effect.gen(function* () {
+          const { stateDir: midStateDir } = yield* ServerConfig.ServerConfig;
+          const midDbPath = NodePath.join(midStateDir, USAGE_CACHE_DB_FILE_NAME);
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(first), 12);
+          yield* service.awaitPersisted;
+
+          yield* Effect.promise(async () => {
+            const raw = new NodeSqlite.DatabaseSync(midDbPath);
+            try {
+              raw.exec("DROP TABLE retired_rollup");
+            } finally {
+              raw.close();
+            }
+          });
+
+          const recovered = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(recovered), 12);
+        }).pipe(Effect.scoped, Effect.provide(layerService({ prefix: midPrefix, home, settings })));
+      }),
+  );
+
+  it.effect(
+    "promotes deferred AntigravityUsage to SQLite and merges dirty keys after combined migration completes",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        const prefix = "usage-service-agy-deferred-promotion";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(stateDir, { recursive: true });
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await writeAntigravityStep(conversations);
+          // Seed BOTH legacy JSON caches so AntigravityUsage initially defers to UsageService.
+          const emptyScan = [...makeScanCacheWriter(TEST_FORMAT_MAP)(new Map(), {})].join("");
+          await NodeFSP.writeFile(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME), emptyScan);
+          await NodeFSP.writeFile(
+            NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME),
+            encodeAntigravityUsageCache(makeAntigravityUsageCache()),
+          );
+        });
+        const agySettings = withDefaultInstances(settings, "antigravity");
+
+        yield* Effect.gen(function* () {
+          // Step 1: AntigravityUsage scans BEFORE UsageService boots -> defers to JSON mode with dirty profile.db.
+          const agy = yield* AntigravityUsage.AntigravityUsage;
+          const preScan = yield* agy.scan({
+            instances: [
+              {
+                instanceId: ProviderInstanceId.make("antigravity"),
+                config: undefined,
+                environment: {},
+                configured: true,
+              },
+            ],
+            unreadInstanceIds: [],
+            windowStartMs: 0,
+          });
+          assert.isTrue(
+            preScan.some((src) =>
+              (src.files ?? []).some((file) =>
+                file.records.some((r) => r.totals.outputTokens === 7),
+              ),
+            ),
+          );
+
+          // Step 2: UsageService boots, atomically migrates both legacy JSON caches into usage-cache.sqlite,
+          // and awaits persistence -> AntigravityUsage MUST promote to SQLite and merge its dirty profile.db!
+          const service = yield* UsageService.make;
+          const summary = yield* service.readSummary(WINDOW);
+          assert.strictEqual(
+            summary.buckets
+              .filter((bucket) => bucket.provider === "antigravity")
+              .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+            7,
+          );
+          yield* service.awaitPersisted;
+
+          // Verify NO split-brain legacy JSON file was rewritten and SQLite holds profile.db!
+          const entries = yield* Effect.promise(() => NodeFSP.readdir(stateDir));
+          assert.notInclude(entries, ANTIGRAVITY_CACHE_FILE_NAME);
+          assert.notInclude(entries, SCAN_CACHE_FILE_NAME);
+          const db = UsageCacheDb.open(NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME));
+          try {
+            const storedAgy = db.loadAntigravityDatabases();
+            assert.isTrue(
+              [...storedAgy.keys()].some((key) => key.endsWith("profile.db")),
+              `expected profile.db merged into SQLite agy_database, got ${JSON.stringify([...storedAgy.keys()])}`,
+            );
+          } finally {
+            db.close();
+          }
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "only persists summary cache entries matching the current SQLite meta.revision (including fromDisk entries)",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const prefix = "usage-service-summary-revision-tracking";
+        const serviceLayer = layerService({
+          prefix,
+          home,
+          settings,
+          ratesDocument: {
+            "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+          },
+        });
+
+        const windowA = WINDOW;
+        const windowB: UsageSummaryInput = {
+          ...WINDOW,
+          untilDay: UsageDay.make("2026-08-03"),
+        };
+        const windowC: UsageSummaryInput = {
+          ...WINDOW,
+          untilDay: UsageDay.make("2026-08-04"),
+        };
+
+        // Initial run writes windowA and windowC to usage-summary-cache-v1.json at revision R1.
+        let rev1 = "";
+        let stateDir = "";
+        yield* Effect.gen(function* () {
+          stateDir = (yield* ServerConfig.ServerConfig).stateDir;
+          const service = yield* UsageService.make;
+          const summaryA = yield* service.readSummary(windowA);
+          const summaryC = yield* service.readSummary(windowC);
+          assert.strictEqual(totalOutputTokens(summaryA), 5);
+          assert.strictEqual(totalOutputTokens(summaryC), 5);
+          yield* service.awaitPersisted;
+          const raw = yield* Effect.promise(() =>
+            NodeFSP.readFile(NodePath.join(stateDir, "usage-summary-cache-v1.json"), "utf8"),
+          );
+          const parsed = decodeUnknownJsonString(raw) as {
+            readonly scanCacheRevision: string;
+            readonly entries: ReadonlyArray<{ readonly key: string }>;
+          };
+          rev1 = parsed.scanCacheRevision;
+          assert.strictEqual(parsed.entries.length, 2);
+        }).pipe(Effect.scoped, Effect.provide(serviceLayer));
+
+        // Restart: load windowA + windowC as fromDisk at R1, recompute windowA in-memory at R1
+        // (leaving windowC as fromDisk), bump meta.revision in SQLite to R2, then compute windowB at R2.
+        // Only windowB (matching R2) may be persisted; BOTH stale in-memory windowA and stale fromDisk
+        // windowC MUST be dropped!
+        const rev2 = String(Number.parseInt(rev1, 10) + 1);
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          // Load fromDisk entries for windowA and windowC at rev1.
+          yield* restarted.readSummary({ ...windowA, provisional: true });
+          // Recompute windowA in-memory at rev1 (windowC remains fromDisk: true at rev1).
+          yield* restarted.readSummary(windowA);
+
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              db.prepare("UPDATE meta SET value = ? WHERE key = 'revision'").run(rev2);
+              db.prepare(
+                "INSERT INTO meta (key, value) VALUES ('retired_revision', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+              ).run();
+            } finally {
+              db.close();
+            }
+          });
+
+          // Compute windowB at rev2/retired_revision=1 and flush -> only windowB should persist!
+          const bSummary = yield* restarted.readSummary(windowB);
+          assert.strictEqual(totalOutputTokens(bSummary), 5);
+          yield* restarted.awaitPersisted;
+
+          const raw = yield* Effect.promise(() =>
+            NodeFSP.readFile(NodePath.join(stateDir, "usage-summary-cache-v1.json"), "utf8"),
+          );
+          const parsed = decodeUnknownJsonString(raw) as {
+            readonly version: number;
+            readonly scanCacheRevision: string;
+            readonly entries: ReadonlyArray<{
+              readonly key: string;
+              readonly summary: UsageSummary;
+            }>;
+          };
+          assert.strictEqual(parsed.version, 2);
+          assert.strictEqual(parsed.scanCacheRevision, rev2);
+          assert.strictEqual(parsed.entries.length, 1);
+          assert.strictEqual(parsed.entries[0]?.summary.untilDay, UsageDay.make("2026-08-03"));
+        }).pipe(Effect.scoped, Effect.provide(serviceLayer));
+      }),
+  );
+
+  it.effect(
+    "persists usage-summary-cache-v1.json with post-Antigravity scanCacheRevision while rejecting entries after retirement",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        const prefix = "usage-service-agy-summary-revision";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await writeAntigravityStep(conversations);
+        });
+        const agySettings = {
+          ...withDefaultInstances(settings, "antigravity"),
+          usageHistoryRetentionDays: "unlimited" as const,
+        };
+        const serviceLayer = layerService({
+          prefix,
+          home,
+          settings: agySettings,
+          ratesDocument: {
+            "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+          },
+        });
+        const summaryPath = NodePath.join(stateDir, "usage-summary-cache-v1.json");
+        const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(first), 12);
+          yield* service.awaitPersisted;
+
+          const revBefore = yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+            try {
+              return (
+                db.prepare("SELECT value FROM meta WHERE key = 'revision'").get() as {
+                  readonly value: string;
+                }
+              ).value;
+            } finally {
+              db.close();
+            }
+          });
+
+          // Add a new Antigravity DB without changing Claude transcripts -> flushScanReaders bumps
+          // meta.revision while retired_revision stays "0", so usage-summary-cache-v1.json MUST persist!
+          yield* Effect.promise(() => writeAntigravityDb(conversations, "profile-2.db", 11));
+          const afterAgy = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(afterAgy), 23);
+          yield* service.awaitPersisted;
+
+          const [revAfterAgy, retiredRevAfterAgy, summaryRaw] = yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+            try {
+              const rev = (
+                db.prepare("SELECT value FROM meta WHERE key = 'revision'").get() as {
+                  readonly value: string;
+                }
+              ).value;
+              const retRev = (
+                db.prepare("SELECT value FROM meta WHERE key = 'retired_revision'").get() as {
+                  readonly value: string;
+                }
+              ).value;
+              const raw = await NodeFSP.readFile(summaryPath, "utf8");
+              return [rev, retRev, raw] as const;
+            } finally {
+              db.close();
+            }
+          });
+          assert.isAbove(Number.parseInt(revAfterAgy, 10), Number.parseInt(revBefore, 10));
+          assert.strictEqual(retiredRevAfterAgy, "0");
+          const parsedAfterAgy = decodeUnknownJsonString(summaryRaw) as {
+            readonly version: number;
+            readonly scanCacheRevision: string;
+            readonly entries: ReadonlyArray<{ readonly summary: UsageSummary }>;
+          };
+          assert.strictEqual(parsedAfterAgy.version, 2);
+          assert.strictEqual(parsedAfterAgy.scanCacheRevision, revAfterAgy);
+          assert.strictEqual(parsedAfterAgy.entries.length, 1);
+          assert.strictEqual(totalOutputTokens(parsedAfterAgy.entries[0]!.summary), 23);
+
+          // Deleting and retiring the Claude transcript bumps meta.retired_revision -> the pre-retirement
+          // entry computed during that readSummary is rejected instead of stamped at post-retirement rev.
+          yield* Effect.promise(() => NodeFSP.rm(transcript));
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+          const revAfterMissing = yield* Effect.promise(async () => {
+            const raw = await NodeFSP.readFile(summaryPath, "utf8");
+            return (decodeUnknownJsonString(raw) as { readonly scanCacheRevision: string })
+              .scanCacheRevision;
+          });
+
+          yield* TestClock.adjust(Duration.millis(MISSING_RETIRE_AFTER_MS));
+          // Refresh rates ahead of the scan so ratesVersion stays fixed during retirement.
+          yield* service.refreshRates;
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+          const [revAfterRetire, retiredRevAfterRetire, summaryAfterRetireRaw] =
+            yield* Effect.promise(async () => {
+              const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+              try {
+                const rev = (
+                  db.prepare("SELECT value FROM meta WHERE key = 'revision'").get() as {
+                    readonly value: string;
+                  }
+                ).value;
+                const retRev = (
+                  db.prepare("SELECT value FROM meta WHERE key = 'retired_revision'").get() as {
+                    readonly value: string;
+                  }
+                ).value;
+                const raw = await NodeFSP.readFile(summaryPath, "utf8");
+                return [rev, retRev, raw] as const;
+              } finally {
+                db.close();
+              }
+            });
+          assert.strictEqual(retiredRevAfterRetire, "1");
+          assert.notStrictEqual(revAfterRetire, revAfterMissing);
+          // Stale pre-retirement summary was rejected, so disk summary stays at pre-retirement rev.
+          assert.strictEqual(
+            (
+              decodeUnknownJsonString(summaryAfterRetireRaw) as {
+                readonly scanCacheRevision: string;
+              }
+            ).scanCacheRevision,
+            revAfterMissing,
+          );
+
+          // Next scan observes retired_revision=1 and persists cleanly at revAfterRetire.
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+          const refreshedRaw = yield* Effect.promise(() => NodeFSP.readFile(summaryPath, "utf8"));
+          assert.strictEqual(
+            (decodeUnknownJsonString(refreshedRaw) as { readonly scanCacheRevision: string })
+              .scanCacheRevision,
+            revAfterRetire,
+          );
+        }).pipe(Effect.scoped, Effect.provide(serviceLayer));
+      }),
+  );
+
+  it.effect(
+    "keeps dirty writes retryable on SQLITE_FULL and falls through to JSON on SQLite corruption during awaitPersisted",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        const prefix = "usage-service-sqlite-full-and-corrupt-fallthrough";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await writeAntigravityStep(conversations);
+        });
+        const agySettings = withDefaultInstances(settings, "antigravity");
+        const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const initial = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(initial), 12);
+          yield* service.awaitPersisted;
+
+          // Part A: Simulate transient SQLITE_FULL on both transcript and Antigravity tables.
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              db.exec(`
+                CREATE TRIGGER test_file_full_ins BEFORE INSERT ON file
+                BEGIN SELECT RAISE(ABORT, 'SQLITE_FULL: database or disk is full'); END;
+                CREATE TRIGGER test_file_full_upd BEFORE UPDATE ON file
+                BEGIN SELECT RAISE(ABORT, 'SQLITE_FULL: database or disk is full'); END;
+                CREATE TRIGGER test_agy_full_ins BEFORE INSERT ON agy_database
+                BEGIN SELECT RAISE(ABORT, 'SQLITE_FULL: database or disk is full'); END;
+                CREATE TRIGGER test_agy_full_upd BEFORE UPDATE ON agy_database
+                BEGIN SELECT RAISE(ABORT, 'SQLITE_FULL: database or disk is full'); END;
+              `);
+            } finally {
+              db.close();
+            }
+            await NodeFSP.appendFile(transcript, claudeLine(2, 9));
+            await writeAntigravityDb(conversations, "profile-full.db", 11);
+          });
+
+          const updated = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(updated), 32);
+          yield* service.awaitPersisted;
+
+          // SQLITE_FULL MUST NOT quarantine SQLite or fall back to legacy JSON files.
+          const entriesDuringFull = yield* Effect.promise(() => NodeFSP.readdir(stateDir));
+          assert.isFalse(
+            entriesDuringFull.some((name) =>
+              name.startsWith(`${USAGE_CACHE_DB_FILE_NAME}.corrupt-`),
+            ),
+          );
+          assert.notInclude(entriesDuringFull, SCAN_CACHE_FILE_NAME);
+          assert.notInclude(entriesDuringFull, ANTIGRAVITY_CACHE_FILE_NAME);
+
+          // Free space (drop triggers) and retry awaitPersisted -> queued writes land in SQLite!
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              db.exec(`
+                DROP TRIGGER test_file_full_ins;
+                DROP TRIGGER test_file_full_upd;
+                DROP TRIGGER test_agy_full_ins;
+                DROP TRIGGER test_agy_full_upd;
+              `);
+            } finally {
+              db.close();
+            }
+          });
+          yield* service.awaitPersisted;
+
+          const persistedAfterRetry = yield* Effect.promise(async () => {
+            const db = UsageCacheDb.open(dbPath);
+            try {
+              const active = db.loadActiveFiles(TEST_FORMAT_MAP).files.get(transcript);
+              const agyDbs = db.loadAntigravityDatabases();
+              return {
+                claudeRecordCount: active?.records.length ?? 0,
+                hasProfileFull: [...agyDbs.keys()].some((k) => k.endsWith("profile-full.db")),
+              };
+            } finally {
+              db.close();
+            }
+          });
+          assert.strictEqual(persistedAfterRetry.claudeRecordCount, 2);
+          assert.isTrue(persistedAfterRetry.hasProfileFull);
+
+          // Part B: Unrecoverable SQLite failure on persist falls through immediately to JSON!
+          yield* Effect.promise(async () => {
+            await NodeFSP.appendFile(transcript, claudeLine(3, 13));
+            await writeAntigravityDb(conversations, "profile-corrupt.db", 15);
+          });
+          const beforeCorrupt = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(beforeCorrupt), 60);
+
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              db.exec("DROP TABLE file_blob; DROP TABLE agy_database;");
+            } finally {
+              db.close();
+            }
+          });
+          yield* service.awaitPersisted;
+
+          const scanJsonPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const agyJsonPath = NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+          const [scanJsonText, agyJsonText] = yield* Effect.promise(() =>
+            Promise.all([
+              NodeFSP.readFile(scanJsonPath, "utf8"),
+              NodeFSP.readFile(agyJsonPath, "utf8"),
+            ]),
+          );
+          assert.include(scanJsonText, "msg_3");
+          assert.include(agyJsonText, "profile-corrupt.db");
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+
+        // Part C: Restart reconciles fallback legacy JSON back into SQLite even though
+        // meta.import_state remained 'complete', removing the fallback JSON files and keeping all 60 tokens!
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(transcript);
+          for (const name of ["profile.db", "profile-full.db", "profile-corrupt.db"]) {
+            await NodeFSP.rm(NodePath.join(conversations, name), { force: true });
+          }
+        });
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          const recovered = yield* restarted.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(recovered), 60);
+          yield* restarted.awaitPersisted;
+
+          const entriesAfterRestart = yield* Effect.promise(() => NodeFSP.readdir(stateDir));
+          assert.notInclude(entriesAfterRestart, SCAN_CACHE_FILE_NAME);
+          assert.notInclude(entriesAfterRestart, ANTIGRAVITY_CACHE_FILE_NAME);
+
+          const persistedAfterRestart = yield* Effect.promise(async () => {
+            const db = UsageCacheDb.open(dbPath);
+            try {
+              const active = db.loadActiveFiles(TEST_FORMAT_MAP).files.get(transcript);
+              const agyDbs = db.loadAntigravityDatabases();
+              return {
+                claudeRecordCount: active?.records.length ?? 0,
+                hasProfileCorrupt: [...agyDbs.keys()].some((k) => k.endsWith("profile-corrupt.db")),
+                agyCount: agyDbs.size,
+              };
+            } finally {
+              db.close();
+            }
+          });
+          assert.strictEqual(persistedAfterRestart.claudeRecordCount, 3);
+          assert.isTrue(persistedAfterRestart.hasProfileCorrupt);
+          assert.strictEqual(persistedAfterRestart.agyCount, 3);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "does not rewrite legacy Antigravity JSON while deferred and clears cache.resolved on SQLite promotion",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { settings, home } = yield* setup;
+        const prefix = "usage-service-agy-deferred-no-rewrite-and-resolved-clear";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        const scanJsonPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const agyJsonPath = NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+        const initialEmptyAgyJson = encodeAntigravityUsageCache(makeAntigravityUsageCache());
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(stateDir, { recursive: true });
+          await writeAntigravityStep(conversations);
+          const emptyScan = [...makeScanCacheWriter(TEST_FORMAT_MAP)(new Map(), {})].join("");
+          await NodeFSP.writeFile(scanJsonPath, emptyScan);
+          await NodeFSP.writeFile(agyJsonPath, initialEmptyAgyJson);
+        });
+        const agySettings = withDefaultInstances(settings, "antigravity");
+        const scanInput = {
+          instances: [
+            {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              config: undefined,
+              environment: {},
+              configured: true,
+            },
+          ],
+          unreadInstanceIds: [],
+          windowStartMs: 0,
+        };
+        const sumAgyOutput = (scans: ReadonlyArray<ProviderUsageScan>) =>
+          scans.reduce(
+            (sum, src) =>
+              sum +
+              (src.files ?? []).reduce(
+                (fileSum, file) =>
+                  fileSum +
+                  file.records.reduce((recSum, rec) => recSum + rec.totals.outputTokens, 0),
+                0,
+              ),
+            0,
+          );
+
+        yield* Effect.gen(function* () {
+          const agy = yield* AntigravityUsage.AntigravityUsage;
+          // Step 1: Scan while deferred -> populates cache.resolved with profile.db (7 tokens).
+          const preScan = yield* agy.scan(scanInput);
+          assert.strictEqual(sumAgyOutput(preScan), 7);
+          // Persisting while still deferred MUST NOT overwrite legacy JSON on disk!
+          yield* agy.awaitPersisted;
+          const agyJsonAfterDeferredPersist = yield* Effect.promise(() =>
+            NodeFSP.readFile(agyJsonPath, "utf8"),
+          );
+          assert.strictEqual(agyJsonAfterDeferredPersist, initialEmptyAgyJson);
+
+          // Step 2: Complete combined migration with a SQLite-only DB (13 tokens) not in agy memory.
+          yield* Effect.promise(async () => {
+            const migratedCache = makeAntigravityUsageCache();
+            migratedCache.databases.set(NodePath.join(conversations, "migrated-only.db"), {
+              fingerprint: "100:200:300/-",
+              data: {
+                models: new Map([[1026, "claude-opus-4-6"]]),
+                candidates: [
+                  {
+                    record: {
+                      provider: "antigravity",
+                      sessionId: "agy-migrated-only",
+                      timestampMs: Date.parse("2026-08-01T10:00:00Z"),
+                      model: "claude-opus-4-6",
+                      totals: {
+                        uncachedInputTokens: 50,
+                        cachedInputTokens: 0,
+                        cacheCreationTokens: 0,
+                        outputTokens: 13,
+                        reasoningTokens: 0,
+                      },
+                      reportedCostUsd: null,
+                      speed: "standard",
+                      dedupeKey: "antigravity:99:migrated-1",
+                    },
+                    modelId: 1026,
+                    modelQuality: 4,
+                    keys: ["antigravity:99:migrated-1"],
+                    timestampQuality: 2,
+                  },
+                ],
+              },
+            });
+            await NodeFSP.writeFile(agyJsonPath, encodeAntigravityUsageCache(migratedCache));
+            const migrated = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+            assert.strictEqual(migrated.mode, "sqlite");
+            migrated.db?.close();
+          });
+
+          // Step 3: Promotion adopts migrated-only.db and clears cache.resolved so BOTH fromMemory
+          // and maxStaleMs immediately observe 7 + 13 = 20 output tokens instead of stale 7!
+          const fromMemoryScan = yield* agy.scan({ ...scanInput, fromMemory: true });
+          assert.strictEqual(sumAgyOutput(fromMemoryScan), 20);
+          const maxStaleScan = yield* agy.scan({ ...scanInput, maxStaleMs: 60_000 });
+          assert.strictEqual(sumAgyOutput(maxStaleScan), 20);
+
+          yield* agy.awaitPersisted;
+          const entries = yield* Effect.promise(() => NodeFSP.readdir(stateDir));
+          assert.notInclude(entries, ANTIGRAVITY_CACHE_FILE_NAME);
+          const storedKeys = yield* Effect.promise(async () => {
+            const db = UsageCacheDb.open(NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME));
+            try {
+              return [...db.loadAntigravityDatabases().keys()];
+            } finally {
+              db.close();
+            }
+          });
+          assert.isTrue(storedKeys.some((k) => k.endsWith("profile.db")));
+          assert.isTrue(storedKeys.some((k) => k.endsWith("migrated-only.db")));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "revalidates queued pendingRetentionCutoffMs against live settings before expiring retired rollups",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 17)));
+        const layer = layerService({
+          prefix: "usage-service-retention-revalidate",
+          home,
+          settings: { ...settings, usageHistoryRetentionDays: "unlimited" },
+        });
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+          const settingsSvc = yield* ServerSettings.ServerSettingsService;
+          const service = yield* UsageService.make;
+
+          // Seed, delete, and retire the transcript into retired_rollup.
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+          yield* Effect.promise(() => NodeFSP.rm(transcript));
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+          yield* TestClock.adjust(Duration.millis(MISSING_RETIRE_AFTER_MS));
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+
+          const countRollups = () =>
+            Effect.promise(async () => {
+              const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+              try {
+                return (
+                  db.prepare("SELECT COUNT(*) AS c FROM retired_rollup").get() as {
+                    readonly c: number;
+                  }
+                ).c;
+              } finally {
+                db.close();
+              }
+            });
+          assert.strictEqual(yield* countRollups(), 1);
+
+          // Advance 30 days (~38 days old), queue a 7-day retention cutoff, then loosen to
+          // "unlimited" BEFORE persistCaches runs -> retired_rollup MUST stay intact!
+          yield* TestClock.adjust(Duration.days(30));
+          yield* settingsSvc.updateSettings({ usageHistoryRetentionDays: 7 });
+          yield* service.readSummary(WINDOW);
+          yield* settingsSvc.updateSettings({ usageHistoryRetentionDays: "unlimited" });
+          yield* service.awaitPersisted;
+          assert.strictEqual(yield* countRollups(), 1);
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 17);
+
+          // Queue a 7-day cutoff again, then loosen to 60 days BEFORE persistCaches runs ->
+          // clamping to 60 days preserves the ~38-day-old rollup!
+          yield* settingsSvc.updateSettings({ usageHistoryRetentionDays: 7 });
+          yield* service.readSummary(WINDOW);
+          yield* settingsSvc.updateSettings({ usageHistoryRetentionDays: 60 });
+          yield* service.awaitPersisted;
+          assert.strictEqual(yield* countRollups(), 1);
+
+          // Keeping retention at 7 days through persistCaches expires the rollup cleanly.
+          yield* settingsSvc.updateSettings({ usageHistoryRetentionDays: 7 });
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+          assert.strictEqual(yield* countRollups(), 0);
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      }),
+  );
+
+  it.effect("skips staging WalkObservation when directory volumeId changes mid-walk", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+      const { transcript, home, settings } = yield* setup;
+      const projectsDir = NodePath.join(home, "claude", "projects");
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 19)));
+      const layer = layerService({
+        prefix: "usage-service-midwalk-volume-resample",
+        home,
+        settings: { ...settings, usageHistoryRetentionDays: "unlimited" },
+      });
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+        const service = yield* UsageService.make;
+        const first = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(first), 19);
+        yield* service.awaitPersisted;
+
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+
+        const actualFsp = yield* Effect.promise(() =>
+          vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        let projectsStatCalls = 0;
+        const statSpy = vi.spyOn(NodeFSP, "stat").mockImplementation((async (
+          target: Parameters<typeof NodeFSP.stat>[0],
+          opts?: Parameters<typeof NodeFSP.stat>[1],
+        ) => {
+          const stats = await actualFsp.stat(target, opts);
+          if (String(target) === projectsDir) {
+            projectsStatCalls += 1;
+            if (projectsStatCalls >= 2 && stats !== undefined) {
+              Object.defineProperty(stats, "dev", {
+                value: typeof stats.dev === "bigint" ? stats.dev + 1000n : stats.dev + 1000,
+              });
+            }
+          }
+          return stats;
+        }) as typeof NodeFSP.stat);
+        yield* Effect.addFinalizer(() => Effect.sync(() => statSpy.mockRestore()));
+
+        yield* service.readSummary(WINDOW);
+        yield* service.awaitPersisted;
+        assert.isAtLeast(projectsStatCalls, 2);
+
+        const readMissingSince = () =>
+          Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+            try {
+              return (
+                db.prepare("SELECT missing_since FROM file WHERE path = ?").get(transcript) as {
+                  readonly missing_since: number | null;
+                }
+              ).missing_since;
+            } finally {
+              db.close();
+            }
+          });
+        // Mid-walk volume change dropped the WalkObservation, so missing_since stays NULL.
+        assert.isNull(yield* readMissingSince());
+
+        // Restoring consistent volumeId across the walk allows missing_since to be stamped.
+        statSpy.mockRestore();
+        yield* service.readSummary(WINDOW);
+        yield* service.awaitPersisted;
+        assert.isNotNull(yield* readMissingSince());
+      }).pipe(Effect.scoped, Effect.provide(layer));
+    }),
+  );
+
+  it.effect(
+    "invalidates older queued walk observations on newer volume mismatch and ignores slower older walks",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        const projectsDir = NodePath.join(home, "claude", "projects");
+        const windowB: UsageSummaryInput = {
+          timeZone: "UTC",
+          sinceDay: UsageDay.make("2026-08-01"),
+          untilDay: UsageDay.make("2026-08-02"),
+        };
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 19)));
+        const layer = layerService({
+          prefix: "usage-service-walk-order-invalidation",
+          home,
+          settings: { ...settings, usageHistoryRetentionDays: "unlimited" },
+        });
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+          const service = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 19);
+          yield* service.awaitPersisted;
+
+          const readMissingSince = () =>
+            Effect.promise(async () => {
+              const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+              try {
+                return (
+                  db.prepare("SELECT missing_since FROM file WHERE path = ?").get(transcript) as {
+                    readonly missing_since: number | null;
+                  }
+                ).missing_since;
+              } finally {
+                db.close();
+              }
+            });
+
+          const actualFsp = yield* Effect.promise(() =>
+            vi.importActual<typeof NodeFSP>("node:fs/promises"),
+          );
+          yield* Effect.promise(() => NodeFSP.rm(transcript));
+
+          // Part A: Walk #1 queues an empty observation (without flushing yet), then newer Walk #2
+          // fails the volume check -> MUST invalidate Walk #1 so awaitPersisted does not stamp missing_since.
+          yield* service.readSummary(WINDOW);
+          let partAStatCalls = 0;
+          const spyA = vi.spyOn(NodeFSP, "stat").mockImplementation((async (
+            target: Parameters<typeof NodeFSP.stat>[0],
+            opts?: Parameters<typeof NodeFSP.stat>[1],
+          ) => {
+            const stats = await actualFsp.stat(target, opts);
+            if (String(target) === projectsDir) {
+              partAStatCalls += 1;
+              if (partAStatCalls === 2 && stats !== undefined) {
+                Object.defineProperty(stats, "dev", {
+                  value: typeof stats.dev === "bigint" ? stats.dev + 1000n : stats.dev + 1000,
+                });
+              }
+            }
+            return stats;
+          }) as typeof NodeFSP.stat);
+          yield* Effect.addFinalizer(() => Effect.sync(() => spyA.mockRestore()));
+          yield* service.readSummary(windowB);
+          spyA.mockRestore();
+          yield* service.awaitPersisted;
+          assert.strictEqual(partAStatCalls, 2);
+          assert.isNull(yield* readMissingSince());
+
+          // Part B: Slower older Walk #1 completes AFTER newer Walk #2 failed the volume check ->
+          // older Walk #1 MUST NOT overwrite or restore invalidated evidence.
+          let markWalk1Paused!: () => void;
+          const walk1Paused = new Promise<void>((resolve) => {
+            markWalk1Paused = resolve;
+          });
+          let releaseWalk1!: () => void;
+          const walk1Released = new Promise<void>((resolve) => {
+            releaseWalk1 = resolve;
+          });
+          let partBStatCalls = 0;
+          const spyB = vi.spyOn(NodeFSP, "stat").mockImplementation((async (
+            target: Parameters<typeof NodeFSP.stat>[0],
+            opts?: Parameters<typeof NodeFSP.stat>[1],
+          ) => {
+            const stats = await actualFsp.stat(target, opts);
+            if (String(target) === projectsDir) {
+              partBStatCalls += 1;
+              if (partBStatCalls === 2) {
+                markWalk1Paused();
+                await walk1Released;
+              } else if (partBStatCalls === 4 && stats !== undefined) {
+                Object.defineProperty(stats, "dev", {
+                  value: typeof stats.dev === "bigint" ? stats.dev + 1000n : stats.dev + 1000,
+                });
+              }
+            }
+            return stats;
+          }) as typeof NodeFSP.stat);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              releaseWalk1();
+              spyB.mockRestore();
+            }),
+          );
+
+          const walk1Fiber = yield* Effect.forkChild(service.readSummary(WINDOW));
+          yield* Effect.promise(() => walk1Paused);
+          yield* service.readSummary(windowB);
+          releaseWalk1();
+          yield* Fiber.join(walk1Fiber);
+          spyB.mockRestore();
+          yield* service.awaitPersisted;
+          assert.strictEqual(partBStatCalls, 4);
+          assert.isNull(yield* readMissingSince());
+
+          // A fresh clean walk now stamps missing_since normally.
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+          assert.isNotNull(yield* readMissingSince());
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "persists newly discovered Antigravity usage to legacy JSON when combined migration fails",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { settings, home } = yield* setup;
+        const agySettings = withDefaultInstances(settings, "antigravity");
+        const scanInput = {
+          instances: [
+            {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              config: undefined,
+              environment: {},
+              configured: true,
+            },
+          ],
+          unreadInstanceIds: [],
+          windowStartMs: 0,
+        };
+
+        // Part A: Antigravity scans while deferred, then UsageService combined migration fails.
+        const prefixA = "usage-service-agy-fallback-after-deferred-failure";
+        const stateDirA = NodePath.join(home, prefixA, "userdata");
+        const conversationsA = NodePath.join(
+          stateDirA,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        const scanJsonPathA = NodePath.join(stateDirA, SCAN_CACHE_FILE_NAME);
+        const agyJsonPathA = NodePath.join(stateDirA, ANTIGRAVITY_CACHE_FILE_NAME);
+        const emptyAgyJson = encodeAntigravityUsageCache(makeAntigravityUsageCache());
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(stateDirA, { recursive: true });
+          await writeAntigravityStep(conversationsA);
+          await NodeFSP.writeFile(scanJsonPathA, "{invalid legacy transcript json");
+          await NodeFSP.writeFile(agyJsonPathA, emptyAgyJson);
+        });
+
+        yield* Effect.gen(function* () {
+          const agy = yield* AntigravityUsage.AntigravityUsage;
+          yield* agy.scan(scanInput);
+          // Before combined migration runs, deferred mode must not overwrite legacy JSON.
+          yield* agy.awaitPersisted;
+          assert.strictEqual(
+            yield* Effect.promise(() => NodeFSP.readFile(agyJsonPathA, "utf8")),
+            emptyAgyJson,
+          );
+
+          // UsageService attempts combined migration, fails on corrupt transcript JSON, and falls back.
+          const service = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 7);
+          yield* service.awaitPersisted;
+
+          const persistedAgyJson = yield* Effect.promise(() =>
+            NodeFSP.readFile(agyJsonPathA, "utf8"),
+          );
+          assert.include(persistedAgyJson, "profile.db");
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: prefixA, home, settings: agySettings })),
+        );
+
+        // Part B: UsageService fails combined migration BEFORE Antigravity ever scans.
+        const prefixB = "usage-service-agy-fallback-before-scan";
+        const stateDirB = NodePath.join(home, prefixB, "userdata");
+        const conversationsB = NodePath.join(
+          stateDirB,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        const scanJsonPathB = NodePath.join(stateDirB, SCAN_CACHE_FILE_NAME);
+        const agyJsonPathB = NodePath.join(stateDirB, ANTIGRAVITY_CACHE_FILE_NAME);
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(stateDirB, { recursive: true });
+          await writeAntigravityStep(conversationsB);
+          await NodeFSP.writeFile(scanJsonPathB, "{invalid legacy transcript json");
+          await NodeFSP.writeFile(agyJsonPathB, emptyAgyJson);
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 7);
+          yield* service.awaitPersisted;
+          const persistedAgyJson = yield* Effect.promise(() =>
+            NodeFSP.readFile(agyJsonPathB, "utf8"),
+          );
+          assert.include(persistedAgyJson, "profile.db");
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: prefixB, home, settings: agySettings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "does not stamp stale cached windows with a newer SQLite revision after Antigravity DB updates",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { settings, home } = yield* setup;
+        const prefix = "usage-service-agy-generation-summary-stamp";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        const agySettings = withDefaultInstances(settings, "antigravity");
+        const windowA: UsageSummaryInput = {
+          timeZone: "UTC",
+          sinceDay: UsageDay.make("2026-08-01"),
+          untilDay: UsageDay.make("2026-08-01"),
+        };
+        const windowB: UsageSummaryInput = {
+          timeZone: "UTC",
+          sinceDay: UsageDay.make("2026-08-02"),
+          untilDay: UsageDay.make("2026-08-02"),
+        };
+
+        // Write initial Antigravity DB inside windowA (2026-08-01T10:00Z, 7 output tokens).
+        yield* Effect.promise(() => writeAntigravityDb(conversations, "profile-a1.db", 7));
+        const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+        const summaryPath = NodePath.join(stateDir, "usage-summary-cache-v1.json");
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(windowA)), 7);
+          yield* service.awaitPersisted;
+
+          // Add a second Antigravity DB INSIDE windowA, then read windowB (2026-08-02).
+          // Antigravity updates SQLite while fileCacheVersion and retiredRevision remain unchanged.
+          yield* Effect.promise(() => writeAntigravityDb(conversations, "profile-a2.db", 13));
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(windowB)), 0);
+          yield* service.awaitPersisted;
+
+          const [sqliteRev, rawSummary] = yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+            try {
+              const rev = (
+                db.prepare("SELECT value FROM meta WHERE key = 'revision'").get() as {
+                  readonly value: string;
+                }
+              ).value;
+              const raw = await NodeFSP.readFile(summaryPath, "utf8");
+              return [rev, raw] as const;
+            } finally {
+              db.close();
+            }
+          });
+          const parsed = decodeUnknownJsonString(rawSummary) as {
+            readonly version: number;
+            readonly scanCacheRevision: string;
+            readonly entries: ReadonlyArray<{ readonly summary: UsageSummary }>;
+          };
+          assert.strictEqual(parsed.version, 2);
+          assert.strictEqual(parsed.scanCacheRevision, sqliteRev);
+          // Stale windowA (7 tokens) MUST NOT be stamped with windowB's newer SQLite revision!
+          assert.strictEqual(parsed.entries.length, 1);
+          assert.strictEqual(parsed.entries[0]!.summary.sinceDay, "2026-08-02");
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+
+        // Restarted provisional read of windowA must not serve stale 7 tokens from disk summary cache.
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          const provisionalA = yield* restarted.readSummary({ ...windowA, provisional: true });
+          assert.strictEqual(totalOutputTokens(provisionalA), 20);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
         );
       }),
   );
