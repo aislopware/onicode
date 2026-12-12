@@ -706,7 +706,9 @@ export function ThemeLibrary({
             aria-pressed={isActive}
             className={cn(
               "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-ring-inset",
-              isActive ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
+              isActive
+                ? "border-primary bg-accent forced-colors:bg-[Highlight]"
+                : "border-border hover:bg-accent/60",
             )}
             key={mode}
             onClick={() => setMode(mode)}
