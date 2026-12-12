@@ -285,6 +285,34 @@ const inspectSiblingDirectory = Effect.fnUntraced(function* (
   return { _tag: "removable", files, bytes, fingerprint: rootFingerprint };
 });
 
+const isRelativeConfigDir = (rawDir: string, path: Path.Path): boolean =>
+  rawDir.length > 0 && !rawDir.startsWith("~") && !path.isAbsolute(rawDir);
+
+const configuredConfigDirs = (
+  serverSettings: Pick<ServerSettings, "providerInstances">,
+  hostEnvironment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): ReadonlyArray<string> => {
+  const dirs: Array<string> = [];
+  const hostConfigDir = envValue(hostEnvironment, "CLAUDE_CONFIG_DIR", platform)?.trim() ?? "";
+  if (hostConfigDir.length > 0) {
+    dirs.push(hostConfigDir);
+  }
+  for (const instance of Object.values(serverSettings.providerInstances)) {
+    if (instance.driver !== "claudeAgent") continue;
+    const rawEnvDir = instance.environment?.findLast((variable) =>
+      platform === "win32"
+        ? variable.name.toUpperCase() === "CLAUDE_CONFIG_DIR"
+        : variable.name === "CLAUDE_CONFIG_DIR",
+    )?.value;
+    const instanceEnvDir = typeof rawEnvDir === "string" ? rawEnvDir.trim() : "";
+    if (instanceEnvDir.length > 0) {
+      dirs.push(instanceEnvDir);
+    }
+  }
+  return dirs;
+};
+
 /**
  * Discovers deduplicated canonical `<configDir>/projects` directories across the default Claude
  * home, inherited `CLAUDE_CONFIG_DIR`, all configured `claudeAgent` provider instances (enabled or
@@ -294,6 +322,7 @@ export const collectClaudeCompactionProjectDirs = Effect.fn(
   "claudeCompactionCleanup.collectProjectDirs",
 )(function* (
   serverSettings: Pick<ServerSettings, "providerInstances">,
+  workspaceCwds: ReadonlyArray<string> = [],
 ): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -302,9 +331,27 @@ export const collectClaudeCompactionProjectDirs = Effect.fn(
   const hostEnvironment = yield* HostProcess.Environment;
 
   const candidateHomes: Array<string> = [path.resolve(path.join(homeDirectory, ".claude"))];
-  const hostConfigDir = envValue(hostEnvironment, "CLAUDE_CONFIG_DIR", platform)?.trim() ?? "";
-  if (hostConfigDir.length > 0) {
-    candidateHomes.push(path.resolve(hostConfigDir));
+  const pushConfigDir = (rawDir: string) => {
+    if (rawDir.length === 0) return;
+    if (rawDir.startsWith("~")) {
+      candidateHomes.push(path.resolve(rawDir));
+      candidateHomes.push(path.resolve(expandHomePath(rawDir, homeDirectory)));
+      return;
+    }
+    if (path.isAbsolute(rawDir)) {
+      candidateHomes.push(path.resolve(rawDir));
+      return;
+    }
+    candidateHomes.push(path.resolve(rawDir));
+    for (const cwd of workspaceCwds) {
+      if (cwd.length > 0) {
+        candidateHomes.push(path.resolve(cwd, rawDir));
+      }
+    }
+  };
+
+  for (const rawDir of configuredConfigDirs(serverSettings, hostEnvironment, platform)) {
+    pushConfigDir(rawDir);
   }
 
   for (const instance of Object.values(serverSettings.providerInstances)) {
@@ -316,18 +363,6 @@ export const collectClaudeCompactionProjectDirs = Effect.fn(
     const configuredHome = typeof rawHomePath === "string" ? rawHomePath.trim() : "";
     if (configuredHome.length > 0) {
       candidateHomes.push(path.resolve(expandHomePath(configuredHome, homeDirectory)));
-    }
-    const rawEnvDir = instance.environment?.findLast((variable) =>
-      platform === "win32"
-        ? variable.name.toUpperCase() === "CLAUDE_CONFIG_DIR"
-        : variable.name === "CLAUDE_CONFIG_DIR",
-    )?.value;
-    const instanceEnvDir = typeof rawEnvDir === "string" ? rawEnvDir.trim() : "";
-    if (instanceEnvDir.length > 0) {
-      candidateHomes.push(path.resolve(instanceEnvDir));
-      if (instanceEnvDir.startsWith("~")) {
-        candidateHomes.push(path.resolve(expandHomePath(instanceEnvDir, homeDirectory)));
-      }
     }
   }
 
@@ -442,8 +477,7 @@ export const makeClaudeCompactionCleanup = Effect.fn("claudeCompactionCleanup.ma
           FROM orchestration_v2_projection_provider_threads AS pt
           LEFT JOIN orchestration_v2_projection_threads AS t
             ON t.thread_id = pt.thread_id
-          WHERE (pt.driver = 'claudeAgent' OR pt.driver IS NULL)
-            AND (
+          WHERE (
               t.thread_id IS NULL
               OR t.deleted_at IS NULL
               OR t.thread_id IN (SELECT thread_id FROM retained_threads)
@@ -474,6 +508,33 @@ export const makeClaudeCompactionCleanup = Effect.fn("claudeCompactionCleanup.ma
       return ids;
     });
 
+    const knownWorkspaceCwds = Effect.fnUntraced(function* (): Effect.fn.Return<
+      ReadonlyArray<string>,
+      SqlError.SqlError
+    > {
+      const rows = yield* sql<{ readonly cwd: string | null }>`
+        SELECT DISTINCT cwd FROM (
+          SELECT workspace_root AS cwd
+          FROM projection_projects
+          WHERE workspace_root IS NOT NULL AND workspace_root != ''
+          UNION
+          SELECT CASE
+            WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.worktreePath')
+          END AS cwd
+          FROM orchestration_v2_projection_threads
+        )
+        WHERE cwd IS NOT NULL AND cwd != ''
+      `.pipe(NodeSqliteClient.readOnly);
+      const cwds: Array<string> = [];
+      for (const row of rows) {
+        if (typeof row.cwd === "string" && row.cwd.length > 0) {
+          cwds.push(row.cwd);
+        }
+      }
+      return cwds;
+    });
+
     return Effect.fn("claudeCompactionCleanup.sweep")(function* (
       serverSettings: Pick<ServerSettings, "providerInstances">,
       now: number,
@@ -490,7 +551,17 @@ export const makeClaudeCompactionCleanup = Effect.fn("claudeCompactionCleanup.ma
       const referencedIds = yield* referencedClaudeNativeThreadIds();
       const protectedIds = new Set<string>([...activeAtStart.nativeThreadIds, ...referencedIds]);
 
-      const projectsDirs = yield* collectClaudeCompactionProjectDirs(serverSettings).pipe(
+      const hasRelativeConfig = configuredConfigDirs(
+        serverSettings,
+        hostEnvironment,
+        hostPlatform,
+      ).some((rawDir) => isRelativeConfigDir(rawDir, path));
+      const workspaceCwds = hasRelativeConfig ? yield* knownWorkspaceCwds() : [];
+
+      const projectsDirs = yield* collectClaudeCompactionProjectDirs(
+        serverSettings,
+        workspaceCwds,
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.provideService(HostProcess.Platform, hostPlatform),
@@ -592,13 +663,18 @@ export const makeClaudeCompactionCleanup = Effect.fn("claudeCompactionCleanup.ma
             // sibling removal error leaves the transcript on disk for the next sweep to rediscover,
             // revalidate, and retry both cleanly.
             if (siblingInspection._tag === "removable") {
-              const currentSibling = yield* fileSystem
-                .lstat(siblingDir)
-                .pipe(Effect.orElseSucceed(() => null));
-              if (currentSibling !== null) {
+              const currentSibling = yield* fileSystem.lstat(siblingDir).pipe(
+                Effect.map((info) => ({ _tag: "found" as const, info })),
+                Effect.catchReason("PlatformError", "NotFound", () =>
+                  Effect.succeed({ _tag: "not-found" as const }),
+                ),
+                Effect.orElseSucceed(() => ({ _tag: "error" as const })),
+              );
+              if (currentSibling._tag === "error") continue;
+              if (currentSibling._tag === "found") {
                 if (
-                  currentSibling.type !== "Directory" ||
-                  fileFingerprint(currentSibling) !== siblingInspection.fingerprint
+                  currentSibling.info.type !== "Directory" ||
+                  fileFingerprint(currentSibling.info) !== siblingInspection.fingerprint
                 ) {
                   continue;
                 }
