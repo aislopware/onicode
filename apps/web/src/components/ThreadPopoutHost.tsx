@@ -32,6 +32,7 @@ import {
   type ThreadPopout,
 } from "../threadPopoutStore";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -98,6 +99,7 @@ function startPopoutWindow(view: Window): () => void {
   };
   const stops = [
     startWorkspaceFocusIn(view.document),
+    registerOpenFavoriteEditorCommand(view),
     registerCommands(commands, { view }),
     // Capture phase, so the key also leaves widgets that swallow keys, such as the terminal.
     registerCommands(

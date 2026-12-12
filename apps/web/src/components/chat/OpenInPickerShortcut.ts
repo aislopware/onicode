@@ -27,25 +27,28 @@ export const OPEN_FAVORITE_EDITOR_ATTRIBUTE = "data-open-favorite-editor";
  * bubble-phase fallback, unless marked `unavailable`: a file preview's path the fallback would
  * swap for the workspace. Capture phase, so a focused terminal does not swallow the chord.
  */
-export function registerOpenFavoriteEditorCommand(): () => void {
+export function registerOpenFavoriteEditorCommand(view?: Window): () => void {
   return registerCommands(
     {
       "editor.openFavorite": (event) => {
         if (event.repeat) return false;
+        const doc = view?.document ?? document;
         const button = [
-          ...document.querySelectorAll<HTMLButtonElement>(`[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`),
+          ...doc.querySelectorAll<HTMLButtonElement>(`[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`),
         ].at(-1);
         if (button === undefined) return false;
         if (button.getAttribute(OPEN_FAVORITE_EDITOR_ATTRIBUTE) === "unavailable") {
           event.preventDefault();
+          event.stopPropagation();
           return;
         }
         if (button.disabled) return false;
         event.preventDefault();
+        event.stopPropagation();
         button.click();
       },
     },
-    { capture: true },
+    view ? { capture: true, view } : { capture: true },
   );
 }
 
