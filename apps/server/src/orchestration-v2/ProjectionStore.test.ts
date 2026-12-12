@@ -8979,9 +8979,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isNotEmpty(countQueries);
       for (const countQuery of countQueries) {
         for (const detail of yield* planOf(countQuery)) {
-          // A thread's counts read only each run's status, never its row and payload.
+          // A thread's own counts read only hidden runs via covering index; fork range counts
+          // bound parent runs to `ordinal <= limits.value` via the thread/ordinal index.
           if (/^SEARCH (r|run) /.test(detail)) {
-            assert.include(detail, "COVERING INDEX", detail);
+            if (detail.includes("orchestration_v2_projection_runs_thread_ordinal_idx")) {
+              assert.include(detail, "(thread_id=? AND ordinal<?)", detail);
+            } else {
+              assert.include(detail, "COVERING INDEX", detail);
+            }
           }
           // A thread's item count reads one count row per hidden run, not one per run it had.
           if (detail.startsWith("SEARCH counts ")) {
@@ -11999,9 +12004,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isEmpty(snapshot.archivedThreads);
       for (const thread of snapshot.threads) assert.equal(thread.visibleItemCount, 2);
       const shellRowReads = statements.filter((statement) =>
-        statement.includes("AS forked_from_run_source_thread_id"),
+        statement.includes("AS inherits_history"),
       ).length;
-      assert.equal(shellRowReads, 3, "shell row queries");
+      const forkAncestryReads = statements.filter((statement) =>
+        statement.includes("WITH RECURSIVE ancestry"),
+      ).length;
+      assert.equal(shellRowReads, 1, "shell row queries");
+      assert.equal(forkAncestryReads, 1, "fork ancestry queries");
     }),
   );
 
@@ -12014,7 +12023,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const targetThreadId = ThreadId.make("thread:projection-imported-fork-shell:target");
       const sideChatThreadId = ThreadId.make("thread:projection-imported-fork-shell:side-chat");
       const sourceRunId = RunId.make("run:projection-imported-fork-shell:source");
-      const rootNodeId = NodeId.make("node:projection-imported-fork-shell:source");
 
       yield* projectionStore.apply({
         id: EventId.make("event:projection-imported-fork-shell:source-thread"),
@@ -12050,32 +12058,40 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           deletedAt: null,
         },
       });
-      yield* projectionStore.apply({
-        id: EventId.make("event:projection-imported-fork-shell:source-run"),
-        type: "run.created",
-        threadId: sourceThreadId,
-        runId: sourceRunId,
-        nodeId: rootNodeId,
-        driver,
-        occurredAt: now,
-        payload: {
-          id: sourceRunId,
+      const applySourceRun = (
+        runId: RunId,
+        ordinal: number,
+        status: "completed" | "rolled_back",
+      ) => {
+        const rootNodeId = NodeId.make(`node:${runId}`);
+        return projectionStore.apply({
+          id: EventId.make(`event:${runId}`),
+          type: "run.created",
           threadId: sourceThreadId,
-          ordinal: 1,
-          providerInstanceId,
-          modelSelection,
-          providerThreadId: null,
-          userMessageId: MessageId.make("message:projection-imported-fork-shell:run"),
-          rootNodeId,
-          activeAttemptId: null,
-          status: "completed",
-          requestedAt: now,
-          startedAt: now,
-          completedAt: now,
-          checkpointId: null,
-          contextHandoffId: null,
-        },
-      });
+          runId,
+          nodeId: rootNodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId: sourceThreadId,
+            ordinal,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`message:${runId}`),
+            rootNodeId,
+            activeAttemptId: null,
+            status,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+      };
+      yield* applySourceRun(sourceRunId, 1, "completed");
 
       for (const [threadId, sideChat] of [
         [targetThreadId, false],
@@ -12162,6 +12178,43 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.equal(targetShell.itemCount, 0);
       assert.equal(targetShell.visibleItemCount, 4);
       assert.equal(targetProjection.visibleTurnItems.length, 4);
+
+      // Capture bindings on each read. Replaying the first cutoff would mask a query
+      // that starts reading the source's later runs as its history grows.
+      const sql = yield* SqlClient.SqlClient;
+      const measureShell = Effect.fn("test.measureForkShell")(function* (sourceRuns: number) {
+        const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        const single = yield* projectionStore.getThreadShell(targetThreadId).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
+        assert.deepEqual(single, targetShell);
+        const path = `file:/fork-shell-${sourceRuns}?vfs=memdb`;
+        using copy = new NodeSqlite.DatabaseSync(path);
+        yield* sql`VACUUM INTO ${path}`;
+        const runs = copy
+          .prepare(
+            "SELECT COUNT(*) AS count FROM orchestration_v2_projection_runs WHERE thread_id = ?",
+          )
+          .get(sourceThreadId);
+        assert.equal(runs?.count, sourceRuns);
+        const steps = statements.reduce((sum, [query, params]) => {
+          const statement = copy.prepare(query);
+          statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+          return sum + statement.stat("vmStep");
+        }, 0);
+        assert.isAbove(steps, 0);
+        return steps;
+      });
+      const initial = yield* measureShell(1);
+      for (let ordinal = 2; ordinal <= 100; ordinal++) {
+        const runId = RunId.make(`${sourceRunId}:${ordinal}`);
+        yield* applySourceRun(runId, ordinal, "rolled_back");
+        yield* applyAssistantItem(`later:${ordinal}`, runId, ordinal + 2);
+      }
+      assert.isAtMost(yield* measureShell(100), initial * 1.1);
 
       const sideChatShell = shell.threads.find((thread) => thread.id === sideChatThreadId);
       assert.equal(sideChatShell?.visibleItemCount, 0);

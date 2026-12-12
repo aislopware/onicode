@@ -9045,3 +9045,4 @@ cdf70de4ec	take	Ported cleanly
 6b8dd783f8	skip	Guest links are permanently excluded from Onicode (GuestPage.tsx removed)
 abedeac924	take	Ported cleanly
 467de16fb7	take	adopted upstream's turnItemSchema(timestamp) over Onicode's manual OrchestrationV2TurnItemJson mirroring: single source of truth eliminates cache/wire drift while keeping Onicode-only fields and omitting removed feedback_request
+e14f1c2dbd	take	adapted for Onicode payloadField, t.updated_at, windowsNonAsciiWorktreePrefix, decodeShells null guard, awareness snapshot without guestShare, and updated Onicode-retained shell plan/batching tests
