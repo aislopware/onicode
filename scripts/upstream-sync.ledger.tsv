@@ -9006,3 +9006,4 @@ bf594749b9	take	fix(web): math read-aloud loads its speech rules as lazy chunks 
 4418497040	take	fix(web): keep right-to-left custom model names in order while editing (#54498)
 fd76428e00	take	strip appendTransaction plugins before rehydrating saved composer undo history
 d6866d1fc6	take	fix(client-runtime): hosts follow live rows again after a quiet resume (#54481)
+cdc1f9ebde	take	ported ACP v2 state_update background terminals; preserved fx command_result, clearTerminatedBackgroundWork lost-work reporting, Onicode pendingBackgroundWork, and aligned publishPendingDetachedTasks
