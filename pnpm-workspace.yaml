@@ -462,7 +462,7 @@ minimumReleaseAgeExclude:
   - "@anthropic-ai/claude-agent-sdk@0.3.346"
   - "@hugeicons/core-free-icons@4.5.0"
   - cf@1.1.0
-  - lucide-react@1.90.0
+  - lucide-react@1.91.0
   - playwright@1.66.0
   - playwright-core@1.66.0
   - tldts@7.6.7
@@ -498,3 +498,11 @@ minimumReleaseAgeExclude:
   - "@tsrs/win32-arm64@7.1.0-rc.3"
   - "@tsrs/win32-x64@7.1.0-rc.3"
   - tsrs@7.1.0-rc.3
+  - "@babel/core@7.29.19"
+  - "@babel/generator@7.29.19"
+  - "@babel/helpers@7.29.19"
+  - "@babel/parser@7.29.19"
+  - "@fontsource-variable/inter@5.3.2"
+  - "@formatjs/intl-getcanonicallocales@4.0.1"
+  - "@formatjs/intl-locale@5.6.0"
+  - "@formatjs/intl-supportedvaluesof@3.2.0"
