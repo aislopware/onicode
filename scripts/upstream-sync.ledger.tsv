@@ -9002,3 +9002,4 @@ e8b0bb2408	take	fix(cli): keep the completed reply after a Codex reconnect (#544
 93dba8261b	take	fix(web): a right-to-left thread group name reads in order while naming it (#54474)
 42b24acdbd	take	ported hedgeIdempotentRequest; kept /.well-known/onicode/environment and omitted dead DPoP/ClientCapabilities references
 7ab46c976b	take	applied 6 zh.json terminology refinements via JSON key merge
+bf594749b9	take	fix(web): math read-aloud loads its speech rules as lazy chunks instead of fetching them (#54508)
