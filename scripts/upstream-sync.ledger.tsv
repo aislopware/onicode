@@ -8855,3 +8855,4 @@ e4eacd797d	take	Port high-contrast open sheet tab outline in Spreadsheet.tsx (pr
 709781de6a	take	fix(client-runtime): work-log commands show \u and \U escapes as their characters (#54050)
 c7d0a59533	take	fix(web): the selected pull request and issue rows show in high contrast mode (#54051)
 8f44ca3e56	take	preserve link-jump tracking across pinch zoom
+3377e2b448	take	preserve hover:bg-accent/60
