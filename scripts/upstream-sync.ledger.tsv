@@ -8950,3 +8950,4 @@ b094b65951	take	Kept Onicode agentSenderKey + projection.messages fast path, ado
 6bd55c829b	take	Ported read-only subagent VoiceOver explanation; preserved toServerClock, omitted mobile-nitro, removed 438a7cae358e3219 across 11 mobile locales
 71f66999eb	skip	removed mobile-nitro surface; verified classic RN apps/mobile/src/features/threads/useStartSideChat.ts alertFailure already uses errorDisplayMessage(squashAtomCommandFailure(failure), m) ?? fallback
 eebc53a854	take	Ported custom branch naming temporary worktree prefix skip; omitted mobile-nitro, removed randomHex from ComposerContextSheet.test.tsx
+ee8afcedf0	take	Kept Onicode self-hosted push & 4-switch Notify me about UI (already has notifyOnCompletion); ported lost-response signature-cache invalidation into pushRegistration.ts + test
