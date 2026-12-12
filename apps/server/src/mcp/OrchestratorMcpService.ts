@@ -4603,7 +4603,7 @@ const make = Effect.gen(function* () {
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
       const requestedRunLimit =
         input.runLimit ??
-        (input.itemId !== undefined || input.afterPosition !== undefined
+        (input.itemId !== undefined || (input.afterPosition ?? -1) !== -1
           ? 0
           : DEFAULT_THREAD_RUN_LIMIT);
       const { parent, target, shell, runCount } = yield* loadReadableThread(

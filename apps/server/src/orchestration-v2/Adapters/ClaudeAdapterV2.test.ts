@@ -4182,6 +4182,183 @@ describe("ClaudeAdapterV2 background compaction", () => {
         );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it.effect(
+    "prepareCompaction uses transcriptHome for forkSession and resolved executable for compactCopy",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const root = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-claude-bg-compaction-managed-",
+        });
+        const transcriptHome = NodePath.join(root, "managed-home");
+        const projectDir = NodePath.join(
+          transcriptHome,
+          "projects",
+          CLAUDE_TEST_RUNTIME_POLICY.cwd!.replace(/[^a-zA-Z0-9]/g, "-"),
+        );
+        yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+        const attachmentsDir = NodePath.join(root, "attachments");
+        yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+
+        const sourceSessionId = "11111111-1111-4111-8111-111111111111";
+        const copySessionId = "22222222-2222-4222-8222-222222222222";
+        const uuid = (n: number) => `bbbbbbbb-0000-4000-8000-${String(n).padStart(12, "0")}`;
+        const sourcePath = NodePath.join(projectDir, `${sourceSessionId}.jsonl`);
+        yield* fileSystem.writeFileString(
+          sourcePath,
+          `${[
+            JSON.stringify({
+              type: "user",
+              uuid: uuid(1),
+              parentUuid: null,
+              sessionId: sourceSessionId,
+              cwd: CLAUDE_TEST_RUNTIME_POLICY.cwd,
+              isSidechain: false,
+              timestamp: "2026-12-10T00:00:00.000Z",
+              message: { role: "user", content: "Run the steps" },
+            }),
+            JSON.stringify({
+              type: "assistant",
+              uuid: uuid(2),
+              parentUuid: uuid(1),
+              sessionId: sourceSessionId,
+              cwd: CLAUDE_TEST_RUNTIME_POLICY.cwd,
+              isSidechain: false,
+              timestamp: "2026-12-10T00:00:01.000Z",
+              message: {
+                role: "assistant",
+                stop_reason: "end_turn",
+                content: [{ type: "text", text: "Step one done." }],
+              },
+            }),
+          ].join("\n")}\n`,
+        );
+
+        const resolvedWindowsExe = "C:\\Users\\dev\\.local\\bin\\claude.exe";
+        const openedQueries: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
+        const forkEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+        const liveMessages = yield* Queue.unbounded<SDKMessage>();
+        const querySession = (
+          messages: Stream.Stream<SDKMessage>,
+        ): ClaudeAdapterV2.ClaudeAgentSdkQuerySession => ({
+          messages,
+          offer: () => Effect.void,
+          setModel: () => Effect.void,
+          applyFlagSettings: () => Effect.void,
+          setPermissionMode: () => Effect.undefined,
+          renameSession: () => Effect.void,
+          backgroundTasks: () => Effect.succeed(false),
+          mcpServerStatus: Effect.succeed([]),
+          mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+          mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+          reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+          getContextUsage: Effect.die("unexpected context usage read"),
+          sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
+          initializationResult: Effect.die("unexpected initialization result read"),
+          reloadOutputStyles: Effect.die("unexpected output style reload"),
+          toggleMcpServer: () => Effect.die("unexpected MCP toggle"),
+          clearMcpServerAuth: () => Effect.die("unexpected MCP clear auth"),
+          stopTask: () => Effect.void,
+          interrupt: Effect.void,
+          close: Effect.void,
+        });
+        const frame = (value: unknown) => value as SDKMessage;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
+          settings: DEFAULT_CLAUDE_SETTINGS,
+          environment: {},
+          transcriptHome,
+          attachmentsDir,
+          fileSystem,
+          path: yield* Path.Path,
+          random: yield* SecureRandom.SecureRandom,
+          idAllocator,
+          queryRunner: {
+            allocateSessionId: Effect.succeed(sourceSessionId),
+            open: (input) =>
+              Effect.sync(() => {
+                openedQueries.push(input);
+                if (input.options.resume === undefined) {
+                  return querySession(Stream.fromQueue(liveMessages));
+                }
+                return querySession(
+                  Stream.make(
+                    frame({
+                      type: "system",
+                      subtype: "compact_boundary",
+                      compact_metadata: {
+                        trigger: "manual",
+                        pre_tokens: 50_000,
+                        post_tokens: 8_000,
+                      },
+                      uuid: uuid(100),
+                      session_id: copySessionId,
+                    }),
+                    frame({
+                      type: "result",
+                      subtype: "success",
+                      is_error: false,
+                      result: "",
+                      uuid: uuid(101),
+                      session_id: copySessionId,
+                    }),
+                  ),
+                );
+              }),
+            forkSession: (input) =>
+              Effect.sync(() => {
+                forkEnvs.push(input.environment);
+                return { sessionId: copySessionId };
+              }),
+            subagentLaunchToolUseId: () => Effect.succeed(null),
+            subagentModel: () => Effect.succeed(null),
+            assertComplete: Effect.void,
+          },
+        });
+        const threadId = ThreadId.make("thread-claude-bg-compaction-managed");
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-claude-bg-managed"),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          backgroundCompaction: Effect.succeed(true),
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        const now = yield* DateTime.now;
+        yield* runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId,
+            providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-bg-managed"),
+            text: "Run the steps",
+            attachments: [],
+          }),
+        );
+
+        yield* runtime.prepareCompaction!({
+          providerThread,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        });
+        assert.equal(forkEnvs[0]?.CLAUDE_CONFIG_DIR, transcriptHome);
+        assert.equal(openedQueries[0]?.options.pathToClaudeCodeExecutable, resolvedWindowsExe);
+        assert.equal(openedQueries[1]?.options.pathToClaudeCodeExecutable, resolvedWindowsExe);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(
+          SpawnExecutableResolution,
+          () => "C:\\Users\\dev\\.local\\bin\\claude.exe",
+        ),
+        Effect.provide(layerAdapterTest),
+      ),
+  );
 });
 
 function makeFakeClaudeCli(answerSetServers = true) {

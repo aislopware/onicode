@@ -16186,6 +16186,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
         });
 
+        const claudeForkEnvironment = (cwd: string | null | undefined): NodeJS.ProcessEnv =>
+          adapterOptions.transcriptHome !== undefined
+            ? {
+                ...adapterOptions.environment,
+                CLAUDE_CONFIG_DIR: adapterOptions.transcriptHome,
+              }
+            : claudeEnvironmentIn(path, adapterOptions.environment, cwd);
+
         const locateClaudeTranscript = Effect.fnUntraced(function* (
           live: Pick<ClaudeLiveQueryContext, "nativeThreadId" | "settingsCwd" | "transcriptPath">,
         ) {
@@ -17072,6 +17080,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* reportPhaseIfVisible(openPhase);
             const installedAtOpen = yield* readInstalledBuild;
             const binaryPath = queryOptions.pathToClaudeCodeExecutable;
+            const openedOptions =
+              binaryPath === undefined
+                ? queryOptions
+                : {
+                    ...queryOptions,
+                    pathToClaudeCodeExecutable: yield* resolveClaudeSdkExecutablePath(
+                      binaryPath,
+                      adapterOptions.environment,
+                    ),
+                  };
             const session = yield* queryRunner
               .open({
                 threadId: turnInput.threadId,
@@ -17079,24 +17097,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ...(adapterOptions.transcriptHome === undefined
                   ? {}
                   : { transcriptHome: adapterOptions.transcriptHome }),
-                options:
-                  binaryPath === undefined
-                    ? queryOptions
-                    : {
-                        ...queryOptions,
-                        pathToClaudeCodeExecutable: yield* resolveClaudeSdkExecutablePath(
-                          binaryPath,
-                          adapterOptions.environment,
-                        ),
-                      },
+                options: openedOptions,
                 ...(turnInput.resume ? { resume: true } : {}),
                 onStartupPhase: (phase) => reportPhaseIfVisible(phase ?? openPhase),
               })
               .pipe(Effect.ensuring(Effect.suspend(() => reportPhaseIfVisible(openPhase))));
-            return { session, installedAtOpen };
+            return { session, installedAtOpen, openedOptions };
           });
           // The SDK spawns the CLI when a query opens, so only the open waits for a provider update.
-          const { session: querySession, installedAtOpen } = yield* (
+          const {
+            session: querySession,
+            installedAtOpen,
+            openedOptions,
+          } = yield* (
             adapterOptions.installationGate === undefined
               ? openQueryRuntime
               : adapterOptions.installationGate.execute(adapterOptions.instanceId, openQueryRuntime)
@@ -17124,7 +17137,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // A new process reads its own compaction point; the old one's is not carried over.
           autoCompactThresholds.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
-            options: queryOptions,
+            options: openedOptions,
             queryPolicy,
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,
@@ -18714,7 +18727,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 .forkSession({
                   sessionId: sourceNativeThreadId,
                   options: { upToMessageId: cutPoint, title: CLAUDE_COMPACTION_TITLE },
-                  environment: adapterOptions.environment,
+                  environment: claudeForkEnvironment(live.settingsCwd ?? session.cwd),
                   threadId,
                   providerSessionId: input.providerSessionId,
                 })
@@ -19846,21 +19859,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // Let the SDK find the session by ID within this Claude home.
               const forkOptions: ForkSessionOptions =
                 upToMessageId === undefined ? {} : { upToMessageId };
-              const forkEnv =
-                adapterOptions.transcriptHome !== undefined
-                  ? {
-                      ...adapterOptions.environment,
-                      CLAUDE_CONFIG_DIR: adapterOptions.transcriptHome,
-                    }
-                  : claudeEnvironmentIn(
-                      path,
-                      adapterOptions.environment,
-                      forkInput.runtimePolicy?.cwd,
-                    );
               const forked = yield* queryRunner.forkSession({
                 sessionId: sourceNativeThreadId,
                 options: forkOptions,
-                environment: forkEnv,
+                environment: claudeForkEnvironment(forkInput.runtimePolicy?.cwd),
                 threadId: forkInput.targetThreadId,
                 providerSessionId: input.providerSessionId,
               });
