@@ -8504,3 +8504,4 @@ af94bda8a8	skip	removed Relay surface (infra/relay & docs/operations/05_relay-ob
 a7c1766c68	take	preserved clientSessionLabel, locale, bot tooltip, and omitted removed browser field
 174479c1b4	take	exported DRIVE_COLON from @onicode/shared/pastedMarkdownLinks instead of markdown-clipboard.ts
 76e67a7145	take	clean port
+0a0c875355	skip	removed apps/mobile-nitro surface; classic RN ThreadUndoNotice + Toast already constrain undo toast to sidebar column
