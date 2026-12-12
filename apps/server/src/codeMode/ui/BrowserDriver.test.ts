@@ -675,4 +675,32 @@ describe("BrowserDriver", () => {
         }),
     ),
   );
+
+  it.effect(
+    "rewrites obu-core tabs.list/tabs.open names in error messages without double-rewriting",
+    () =>
+      withDriver(
+        () =>
+          Effect.fail(
+            new ObuWorkerError({
+              code: "TAB_NOT_FOUND",
+              message:
+                "Tab gone. Call tabs.list to inspect open tabs or tabs.open to open one (not browser.tabs).",
+              dispatched: "no",
+            }),
+          ),
+        ({ driver }) =>
+          Effect.gen(function* () {
+            const exit = yield* Effect.exit(
+              driver.navigate("tab-1", "goto", { url: "https://example.com" }),
+            );
+            const failure = failureOf(exit);
+            assert.include(failure?.message ?? "", "browser.tabs()");
+            assert.include(failure?.message ?? "", "browser.newPage()");
+            assert.notInclude(failure?.message ?? "", "tabs.list");
+            assert.notInclude(failure?.message ?? "", "tabs.open");
+            assert.include(failure?.message ?? "", "(not browser.tabs)");
+          }),
+      ),
+  );
 });

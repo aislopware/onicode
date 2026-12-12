@@ -1,3 +1,4 @@
+import { CODE_MODE_JSON_DIAGNOSTICS } from "./codeModeJsonDiagnostics.ts";
 import { CODE_MODE_OP_SHIMS } from "./codeModeOpShims.ts";
 import { UI_SHARED_PRELUDE } from "./ui/uiShared.ts";
 import { type UiSurfaceSpec, uiSurfacePrelude } from "./UiSurfaceSpec.ts";
@@ -73,6 +74,8 @@ import { resolve as resolvePath } from "node:path";
 
 const PRELOAD = import.meta.path;
 const promiseThen = Promise.prototype.then;
+${CODE_MODE_JSON_DIAGNOSTICS}
+installJsonDiagnostics();
 
 class OniError extends Error {
   constructor(o) {
@@ -284,17 +287,7 @@ const describe = (e) => {
     }
     return { kind: "oni", error, stack: String(e.stack ?? "").split("\\n").filter(isScriptFrame).join("\\n") };
   }
-  let name = typeof e, message = "", stack = "";
-  try {
-    if (e !== null && typeof e === "object") {
-      name = typeof e.name === "string" ? e.name : "Error";
-      message = "message" in e ? String(e.message) : String(e);
-      stack = typeof e.stack === "string" ? e.stack : "";
-    } else {
-      message = String(e);
-    }
-  } catch { message = "The script threw a value that cannot be printed."; }
-  return { kind: "threw", name, message, stack: stack.split("\\n").filter(isScriptFrame).join("\\n") };
+  return describeThrownError(e, api, isScriptFrame);
 };
 
 const finish = (done) => {

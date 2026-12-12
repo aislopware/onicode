@@ -156,6 +156,46 @@ export const codeModeRetries = counter(
   { provider: PROVIDER_KINDS, previous: RUN_CODE_OUTCOMES },
 );
 
+const JSON_DIAGNOSIS_KINDS = [
+  "truncated",
+  "html",
+  "fence",
+  "already_parsed",
+  "jsonl",
+  "comment",
+  "trailing_comma",
+  "spill_header",
+  "python_literal",
+  "single_quote",
+  "empty",
+  "other",
+] as const;
+export type JsonDiagnosisKind = (typeof JSON_DIAGNOSIS_KINDS)[number];
+const JSON_DIAGNOSIS_SET: ReadonlySet<string> = new Set(JSON_DIAGNOSIS_KINDS);
+export const isJsonDiagnosisKind = (value: unknown): value is JsonDiagnosisKind =>
+  typeof value === "string" && JSON_DIAGNOSIS_SET.has(value);
+
+export const codeModeJsonParseErrors = counter(
+  "code_mode.json_parse_error",
+  "run_code script failures diagnosed by the catch-path JSON error locator.",
+  { provider: PROVIDER_KINDS, diagnosis: JSON_DIAGNOSIS_KINDS },
+);
+
+const MCP_RESULT_SHAPES = [
+  "structured",
+  "single_json",
+  "single_text",
+  "json_array",
+  "joined_text",
+  "content",
+] as const;
+
+export const codeModeMcpResultShapes = counter(
+  "code_mode.mcp_result_shape",
+  "Shapes returned by upstream MCP tool calls after Onicode unwrapping.",
+  { shape: MCP_RESULT_SHAPES },
+);
+
 export const codeModeRunnerSpawn = distribution(
   "code_mode.runner.spawn",
   "millisecond",
@@ -269,6 +309,18 @@ export const skillActions = counter("skills.action", "Skill store operations.", 
   errorTag: ERROR_TAG,
   reason: SkillsErrorReason.literals,
 });
+
+export const skillsMissingDelivered = counter(
+  "skills.missing_delivered",
+  "Delivered skills not reported in a provider's first available-commands list.",
+  { provider: PROVIDER_KINDS },
+);
+
+export const skillsCopyFailed = counter(
+  "skills.copy_failed",
+  "Individual skills skipped because copying into a provider delivery view failed.",
+  { provider: PROVIDER_KINDS },
+);
 
 export const memoryActions = counter(
   "memory.action",
@@ -684,6 +736,8 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   codeModeOps,
   codeModeResultBytes,
   codeModeRetries,
+  codeModeJsonParseErrors,
+  codeModeMcpResultShapes,
   codeModeApprovals,
   codeModeApprovalWait,
   codeModeRunnerSpawn,
@@ -698,6 +752,8 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   instructionsDeliveries,
   instructionsProposals,
   skillActions,
+  skillsMissingDelivered,
+  skillsCopyFailed,
   memoryActions,
   pluginActions,
   nativeMcpImports,

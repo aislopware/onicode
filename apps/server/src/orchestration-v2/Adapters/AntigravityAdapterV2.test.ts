@@ -656,8 +656,9 @@ describe("AntigravityAdapterV2 run_code", () => {
       assert.deepEqual(events, ["spawn", "dirs", "spawn"]);
       assert.strictEqual(
         appended[1],
-        `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\n\n${signatures}`,
+        `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${signatures}`,
       );
+      assert.notInclude(appended[1]!, index);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

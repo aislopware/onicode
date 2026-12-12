@@ -266,3 +266,54 @@ it.effect("writes a split server's files and drops them when it shrinks", () =>
     yield* typings.forgetThread(thread);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it("degrades large servers through tiers 1 -> 2 -> 3 deterministically without silently dropping them", () => {
+  const makeTools = (count: number, descRepeat: number) =>
+    Array.from({ length: count }, (_, idx) =>
+      tool({
+        name: `op_${idx}`,
+        description: "Performs an operation on the remote service. ".repeat(descRepeat),
+        inputSchema: {
+          type: "object",
+          properties: { id: { type: "string" }, filter: { type: "string" } },
+          required: ["id"],
+        },
+      }),
+    );
+  const zeta = {
+    kind: "listed" as const,
+    listing: { tools: makeTools(2, 1), resources: false },
+    digest: "z",
+  };
+  const alpha = {
+    kind: "listed" as const,
+    listing: { tools: makeTools(50, 4), resources: false },
+    digest: "a",
+    split: true,
+  };
+  const huge = {
+    kind: "listed" as const,
+    listing: { tools: makeTools(60, 4), resources: false },
+    digest: "h",
+    split: true,
+  };
+  const first = UpstreamMcpTypings.serverSignatures([
+    ["zeta", zeta],
+    ["huge", huge],
+    ["alpha", alpha],
+    ["pending", { kind: "loading" }],
+  ]);
+  const second = UpstreamMcpTypings.serverSignatures([
+    ["pending", { kind: "loading" }],
+    ["alpha", alpha],
+    ["zeta", zeta],
+    ["huge", huge],
+  ]);
+  assert.strictEqual(first.text, second.text);
+  assert.isTrue(first.omitted);
+  assert.include(first.text, "mcp.alpha:");
+  // `huge` exceeds tier 1 + 2 after `alpha` fills most of the 12 KB budget, so it degrades to tier 2/3.
+  assert.include(first.text, "mcp.huge (");
+  assert.include(first.text, "mcp.zeta:");
+  assert.include(first.text, "Other servers: pending (loading)");
+});

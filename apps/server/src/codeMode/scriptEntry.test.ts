@@ -86,11 +86,30 @@ describe("scriptEntry", () => {
   });
 
   it("reports a syntax error as compile_error at the script's line and column", () => {
-    expect(scriptEntry("const ok = 1;\nconst x = ;")).toMatchObject({
+    const result = scriptEntry("const ok = 1;\nconst x = ;");
+    expect(result).toMatchObject({
       code: "invalid_arguments",
       reason: "compile_error",
       data: { line: 2, column: 11 },
     });
+    if ("entry" in result) throw new Error("expected error");
+    const frame = String((result.data as { codeframe?: string }).codeframe);
+    expect(frame).toContain("const x = ;");
+    expect(frame.length).toBeLessThanOrEqual(1_500);
+  });
+
+  it("uses a bounded windowed codeframe on huge single-line scripts and summarizes extra errors", () => {
+    const huge = `const a = "${"x".repeat(3_000)}"; const b = ;`;
+    const single = scriptEntry(huge);
+    if ("entry" in single) throw new Error("expected error");
+    const frame = String((single.data as { codeframe?: string }).codeframe);
+    expect(frame.length).toBeLessThanOrEqual(1_500);
+    expect(frame).toContain("const b = ;");
+    expect(frame).toContain("^");
+
+    const multi = scriptEntry("const a;\nconst b;\n");
+    if ("entry" in multi) throw new Error("expected error");
+    expect(multi.message).toMatch(/\(\+1 more\)$/);
   });
 });
 

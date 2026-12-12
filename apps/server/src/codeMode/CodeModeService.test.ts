@@ -53,6 +53,7 @@ const READ = "return await oni.threads.read({});";
 const PUSH = `return await oni.pullRequests.create({ title: "t", body: "b" });`;
 const ENV = "return process.env;";
 const COMPILE_ERROR = "return (;";
+const JSON_TRUNCATED = "JSON.parse('{\"a\":')";
 const NO_RUNTIME = 'return "no Bun";';
 /** Reads once, then waits on the second read until stopped. */
 const READ_TWICE = "await oni.threads.read({});\nreturn await oni.threads.read({});";
@@ -66,6 +67,14 @@ const SCRIPTS: Readonly<Record<string, TestScript>> = {
       oniError("invalid_arguments", "Unexpected token ';'.", {
         reason: "compile_error",
         tool: "run_code",
+      }),
+    ),
+  [JSON_TRUNCATED]: () =>
+    Effect.fail(
+      oniError("internal", "JSON Parse error: unexpected end of input", {
+        reason: "script_threw",
+        tool: "run_code",
+        data: { name: "SyntaxError", diagnosis: "truncated" },
       }),
     ),
   [NO_RUNTIME]: () =>
@@ -647,6 +656,23 @@ describe("CodeModeService.run", () => {
       assert.deepEqual([refused?.code, refused?.reason], ["unavailable", undefined]);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "counts code_mode.json_parse_error from raw script_threw diagnosis while keeping it out of envelope data",
+    () => {
+      const { layer } = setup({ driver: "antigravity" });
+      const metrics = metricSink();
+      return Effect.gen(function* () {
+        const envelope = yield* run(JSON_TRUNCATED, scopeWith(["code-mode"], "antigravity"));
+        const error = errorOf(envelope);
+        assert.strictEqual(error?.reason, "script_threw");
+        assert.isUndefined((error?.data as { diagnosis?: string } | undefined)?.diagnosis);
+        assert.deepStrictEqual(metrics.named("code_mode.json_parse_error"), [
+          { provider: "antigravity", diagnosis: "truncated" },
+        ]);
+      }).pipe(Effect.provide(layer), metrics.provide);
+    },
+  );
 
   it.effect("no Bun to run the script is Onicode's failure, not the script's", () => {
     const { layer } = setup();

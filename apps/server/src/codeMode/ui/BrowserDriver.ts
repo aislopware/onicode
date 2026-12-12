@@ -89,38 +89,45 @@ const rateLimited = (error: ObuWorkerError) =>
     data: error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs },
   });
 
+/** Translates obu-core's internal tool names (`tabs.list`, `tabs.open`) into code-mode methods. */
+const rewriteObuMessage = (message: string): string =>
+  message
+    .replace(/(?<![.\w])tabs\.list\b/g, "browser.tabs()")
+    .replace(/(?<![.\w])tabs\.open\b/g, "browser.newPage()");
+
 /** spec-ui §2.5: obu worker's error code to the script's error. */
 const mapObuError = (error: ObuWorkerError): OniError => {
+  const message = rewriteObuMessage(error.message);
   switch (error.code) {
     case "TAB_NOT_FOUND":
-      return oniError("not_found", error.message, { reason: "tab_not_found" });
+      return oniError("not_found", message, { reason: "tab_not_found" });
     case "BROWSER_CLOSED":
-      return oniError("unavailable", error.message, { reason: "browser_closed" });
+      return oniError("unavailable", message, { reason: "browser_closed" });
     case "CONSENT_DECLINED":
-      return oniError("permission_denied", error.message, { reason: "host_authorization" });
+      return oniError("permission_denied", message, { reason: "host_authorization" });
     case "PANEL_RESTRICTED":
-      return oniError("unavailable", error.message, { reason: "panel_cdp_restricted" });
+      return oniError("unavailable", message, { reason: "panel_cdp_restricted" });
     case "PANEL_CONTROL":
       return error.controlReason === "closed"
-        ? oniError("not_found", error.message, { reason: "tab_not_found" })
-        : oniError("conflict", error.message, {
+        ? oniError("not_found", message, { reason: "tab_not_found" })
+        : oniError("conflict", message, {
             reason: "human_control",
             data: { controlReason: error.controlReason ?? "unknown" },
           });
     case "BAD_ARGUMENT":
-      return oniError("invalid_arguments", error.message, { reason: "unsupported_argument" });
+      return oniError("invalid_arguments", message, { reason: "unsupported_argument" });
     // The page could not run the locator: unparsable CSS, or contentFrame() on no frame.
     case "BAD_LOCATOR":
-      return oniError("invalid_arguments", error.message, { reason: "bad_locator" });
+      return oniError("invalid_arguments", message, { reason: "bad_locator" });
     case "RESULT_TOO_LARGE":
-      return oniError("result_too_large", error.message, {
+      return oniError("result_too_large", message, {
         data: { driverCode: error.code, dispatched: error.dispatched },
       });
     case "TIMEOUT":
-      return oniError("unavailable", error.message, { reason: "upstream_timeout" });
+      return oniError("unavailable", message, { reason: "upstream_timeout" });
   }
   if (error.status === 429) return rateLimited(error);
-  return oniError("upstream_error", error.message, {
+  return oniError("upstream_error", message, {
     data: {
       driverCode: error.code,
       dispatched: error.dispatched,

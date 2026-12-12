@@ -122,6 +122,9 @@ type ScriptError =
       readonly name: string;
       readonly message: string;
       readonly stack?: string;
+      readonly stderr?: string;
+      readonly stdout?: string;
+      readonly diagnosis?: string;
     };
 
 type ChildMessage =
@@ -676,13 +679,30 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
         }
         const at = scriptPosition(error.stack ?? "", entry.line1Offset);
         const message = mapScriptStack(error.message, entry.line1Offset, roots);
+        const stderr =
+          typeof error.stderr === "string" && error.stderr.length > 0
+            ? mapScriptStack(error.stderr, entry.line1Offset, roots)
+            : undefined;
+        const stdout =
+          typeof error.stdout === "string" && error.stdout.length > 0
+            ? mapScriptStack(error.stdout, entry.line1Offset, roots)
+            : undefined;
+        const diagnosis = typeof error.diagnosis === "string" ? error.diagnosis : undefined;
         return {
           error: oniError("internal", message, {
             reason: "script_threw",
             tool: "run_code",
-            data: { name: error.name, message, stack, ...at },
+            data: {
+              name: error.name,
+              message,
+              stack,
+              ...at,
+              ...(stderr === undefined ? {} : { stderr }),
+              ...(stdout === undefined ? {} : { stdout }),
+              ...(diagnosis === undefined ? {} : { diagnosis }),
+            },
           }),
-          used: message.length + stack.length,
+          used: message.length + stack.length + (stderr?.length ?? 0) + (stdout?.length ?? 0),
         };
       };
 

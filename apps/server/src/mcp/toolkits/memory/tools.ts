@@ -148,7 +148,7 @@ const MemoryDeleteTool = Tool.make("oni_memory_delete", {
 const MemoryReadTool = Tool.make("oni_memory_read", {
   ...shared,
   description:
-    "Read memory notes in full by the names the index lists (`name.md` without `.md`). Project notes are looked up before global ones unless `scope` says which.",
+    "Read memory notes in full by index name. Omit `scope` to check project then global; pass `scope` only to disambiguate.",
   parameters: Schema.Struct({
     names: Schema.Array(NoteNameInput).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
     scope: Schema.optionalKey(ScopeChoice),
@@ -156,6 +156,9 @@ const MemoryReadTool = Tool.make("oni_memory_read", {
   success: Schema.Struct({
     notes: Schema.Array(Schema.Struct({ ...NoteFields, body: Schema.String })),
     missing: Schema.Array(Schema.String),
+    foundInOtherScope: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ name: Schema.String, scope: ResultScope })),
+    ),
   }),
 })
   .annotate(Tool.Title, "Read memory")

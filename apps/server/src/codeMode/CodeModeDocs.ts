@@ -8,6 +8,7 @@ import * as Semaphore from "effect/Semaphore";
 import { Tool } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
+import { takesLinkedEnvironment } from "../mcp/McpToolAccess.ts";
 import { isOpWithheld } from "../mcp/McpToolExposure.ts";
 import { BUN_VERSION } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
@@ -21,6 +22,7 @@ import {
   compactInput,
   compactResult,
   SPLIT_TYPINGS_CHARS,
+  toolNameRewriter,
   type TypingOp,
 } from "./codeModeTypings.ts";
 import { UI_SHARED_TYPINGS } from "./ui/uiShared.ts";
@@ -288,12 +290,19 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
 };
 
 /**
- * Optional inputs left out of the signatures: another environment, named once in the header, and
- * the retry key, which the typings document.
+ * Optional inputs left out of the signatures: another environment (marked per namespace or op from
+ * `takesLinkedEnvironment`), and the retry key, which the typings document.
  */
 const CONTEXT_KEYS: ReadonlySet<string> = new Set(["environmentId", "clientRequestId"]);
+const RETRY_ONLY_KEYS: ReadonlySet<string> = new Set(["clientRequestId"]);
 
 const CATALOGUE_BY_OP = new Map(CODE_MODE_OP_CATALOGUE.map((meta) => [meta.op, meta]));
+const LINKED_ENV_OPS: ReadonlySet<string> = new Set(
+  CODE_MODE_OP_ROWS.filter((row) => {
+    const tool = CODE_MODE_BUILT_IN_TOOLS[row.tool];
+    return tool !== undefined && takesLinkedEnvironment(tool);
+  }).map((row) => row.op),
+);
 
 const SURFACE_CAPABILITY: Readonly<Record<(typeof UI_SURFACES)[number]["root"], string>> = {
   browser: "browser-use",
@@ -317,7 +326,8 @@ export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
           });
     if (ops.length === 0) continue;
     const namespace = ops[0]!.op.split(".").slice(0, 2).join(".");
-    lines.push(`${namespace}:`);
+    const allTakeEnv = ops.every((op) => LINKED_ENV_OPS.has(op.op));
+    lines.push(allTakeEnv ? `${namespace} (environmentId?):` : `${namespace}:`);
     for (const op of ops) {
       const name = op.op.slice(namespace.length + 1);
       if (op.declaration !== undefined) {
@@ -331,7 +341,8 @@ export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
           : typeof op.output.ts === "string"
             ? op.output.ts
             : compactResult(op.output as JsonObject);
-      lines.push(`  ${name}(${compactInput(op.input, CONTEXT_KEYS)}) → ${output}`);
+      const omit = allTakeEnv || !LINKED_ENV_OPS.has(op.op) ? CONTEXT_KEYS : RETRY_ONLY_KEYS;
+      lines.push(`  ${name}(${compactInput(op.input, omit)}) → ${output}`);
     }
   }
   const surfaces =
@@ -421,7 +432,7 @@ const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
 export const buildSignatureSection = (dir: string, capabilities?: ReadonlySet<string>) =>
   [
     "# Onicode script functions",
-    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Most \`oni\` functions also take \`environmentId?\` for another environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
+    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
     "",
     buildSignatures(capabilities),
   ].join("\n");
@@ -465,17 +476,31 @@ const indexDts = (files: ReadonlyArray<string>) =>
     "",
   ].join("\n");
 
-/**
- * The typings, one file per namespace and surface, a large namespace's split one per function;
- * the hash names their directory.
- */
-export const buildDocFiles = (): CodeModeDocFiles => {
+let cachedToolNameRewriter: ((text: string) => string) | undefined;
+let cachedDocRewriter: ((text: string) => string) | undefined;
+
+const flatToolPaths = (): Map<string, string> => {
   const paths = new Map<string, string>(Object.entries(SPLIT_TOOL_PROSE_OPS));
   // A direct-only tool keeps its name: a script can't call it, so it has no op to point at.
   for (const row of CODE_MODE_OP_ROWS) {
     if (!row.directOnly && !paths.has(row.tool)) paths.set(row.tool, row.op);
   }
-  const escapeDoc = docRewriter(paths);
+  return paths;
+};
+
+/** Rewrites legacy flat MCP tool names (e.g. `preview_open`) in runtime error text without escaping `*\/`. */
+export const rewriteFlatToolNames = (text: string): string => {
+  cachedToolNameRewriter ??= toolNameRewriter(flatToolPaths());
+  return cachedToolNameRewriter(text);
+};
+
+/**
+ * The typings, one file per namespace and surface, a large namespace's split one per function;
+ * the hash names their directory.
+ */
+export const buildDocFiles = (): CodeModeDocFiles => {
+  cachedDocRewriter ??= docRewriter(flatToolPaths());
+  const escapeDoc = cachedDocRewriter;
   const files: Record<string, string> = { "core.d.ts": CORE_DTS };
   for (const [file, ops] of typingOps()) {
     const title = file.replace(/\.d\.ts$/, "");
@@ -533,7 +558,7 @@ export const buildIndex = (dir: string, files: Readonly<Record<string, string>>)
     "",
     `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (MCP servers, \`mcp.<server>.<tool>(args)\`, typed in the folder your turn context names), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings with return types: \`${dir}\`, per namespace plus \`core.d.ts\` and \`index.d.ts\`.`,
     "",
-    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then a top-level `return` or trailing expression (a string as is, else JSON), or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail, with a path to the full text.",
+    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then a top-level `return` or trailing expression (a string as is, else JSON), or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail with a path to the full text (plus `; value:` raw JSON/text when cut).",
     "",
     "`image(pathOrBytesOrImageRef)` shows PNG/JPEG/WebP; screenshots arrive as `ImageRef`.",
     "",

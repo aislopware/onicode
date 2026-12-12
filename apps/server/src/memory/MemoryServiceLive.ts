@@ -39,8 +39,9 @@ import {
   STOP_WORDS,
   stripInvisible,
 } from "@onicode/shared/memoryText";
-import { hasCjkWord } from "@onicode/shared/paletteSearch";
+import { foldStrokeLetters, hasCjkWord } from "@onicode/shared/paletteSearch";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -183,24 +184,60 @@ const unconfirmed = (note: MemoryNote): MemoryNote => {
 };
 
 // NFC after dropping accents puts Hangul back together, so a syllable is one character.
+// Stroke folding maps Vietnamese `đ`/`Đ` and similar stroked letters that NFKD leaves intact.
 const foldedWords = (text: string) =>
-  text
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .normalize("NFC")
-    .toLowerCase()
+  foldStrokeLetters(text.normalize("NFKD").replace(/\p{M}/gu, "").normalize("NFC").toLowerCase())
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length > 0);
 
+/** Common 2-character function words (English + folded Vietnamese) excluded from short-token search. */
+const SHORT_STOP_WORDS: ReadonlySet<string> = new Set([
+  "is",
+  "at",
+  "to",
+  "of",
+  "in",
+  "on",
+  "an",
+  "or",
+  "be",
+  "by",
+  "we",
+  "it",
+  "if",
+  "do",
+  "no",
+  "so",
+  "up",
+  "my",
+  "me",
+  "as",
+  "us",
+  "he",
+  "am",
+  // Vietnamese (after accent + stroke folding)
+  "la",
+  "va",
+  "co",
+  "ma",
+  "da",
+  "de",
+  "ra",
+  "vi",
+]);
+
 /**
- * The words a note search looks for: 3 or more characters, or 2 holding a Chinese, Japanese or
- * Korean character, function words left out.
+ * The words a note search looks for: 3+ characters (minus stop words), 2-character CJK words,
+ * and 2-character technical tokens (`PR`, `CI`, `UI`, `db`, `ts`, `go`, `id`, etc.) minus common
+ * 2-char function words.
  */
 export const noteSearchTokens = (query: string) => [
   ...new Set(
     foldedWords(query).filter((word) => {
       const length = Array.from(word).length;
-      return (length >= 3 || (length === 2 && hasCjkWord(word))) && !STOP_WORDS.has(word);
+      if (length >= 3) return !STOP_WORDS.has(word);
+      if (length === 2) return hasCjkWord(word) || !SHORT_STOP_WORDS.has(word);
+      return false;
     }),
   ),
 ];
@@ -231,9 +268,11 @@ const noteField = (text: string): NoteField => {
 };
 
 // Chinese and Japanese write no spaces and Korean attaches particles, so a CJK token is
-// looked for anywhere in the field.
+// looked for anywhere in the field. 2-char non-CJK tokens match exact words only so `"pr"` does
+// not match `"preview"` or `"process"`.
 const holds = (field: NoteField, token: string) => {
   if (hasCjkWord(token)) return field.text.includes(token);
+  if (Array.from(token).length <= 2) return field.words.has(token);
   for (const word of field.words) {
     if (wordMatches(token, word)) return true;
   }
@@ -625,6 +664,12 @@ export const make = Effect.gen(function* () {
     return { ...rest, scope: repoScope(known.key), label: known.label };
   };
 
+  const RECALL_PROJECTS_TTL_MS = 30_000;
+  const recallProjectsCache = new Map<
+    MemoryScopeId,
+    { readonly projectIds: ReadonlyArray<ProjectId>; readonly expiresAt: number }
+  >();
+
   const stickyScope = Effect.fn("MemoryService.stickyScope")(function* (found: ProjectMemoryScope) {
     const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
     const root = repoKeyOf(found.localScope);
@@ -641,6 +686,7 @@ export const make = Effect.gen(function* () {
     });
     if (stale) {
       const known = { key, label: found.label };
+      recallProjectsCache.clear();
       yield* store
         .updateConfig((current) => ({
           ...current,
@@ -662,6 +708,7 @@ export const make = Effect.gen(function* () {
     // Its repository is unknown: create and import nothing into a scope that may not be its own.
     if (resolved.unresolved === true) return resolved;
     if (resolved.localScope !== resolved.scope) {
+      recallProjectsCache.clear();
       const displaced = yield* store
         .rekey(resolved.localScope, { scope: resolved.scope, label: resolved.label })
         .pipe(Effect.mapError(storeFailure));
@@ -1100,6 +1147,31 @@ export const make = Effect.gen(function* () {
     return projectId === undefined ? undefined : yield* scopeOrNone(projectId);
   });
 
+  const recallProjectIdsForScope = Effect.fn("MemoryService.recallProjectIdsForScope")(function* (
+    scope: MemoryScopeId,
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const cached = recallProjectsCache.get(scope);
+    if (cached !== undefined && cached.expiresAt > nowMs) return cached.projectIds;
+    const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
+    const projectIds = (yield* projects.all)
+      .filter((project) => lastKnownScope(project, config).scope === scope)
+      .map((project) => project.projectId);
+    recallProjectsCache.set(scope, { projectIds, expiresAt: nowMs + RECALL_PROJECTS_TTL_MS });
+    if (recallProjectsCache.size > 64) {
+      const oldest = recallProjectsCache.keys().next().value;
+      if (oldest !== undefined) recallProjectsCache.delete(oldest);
+    }
+    return projectIds;
+  });
+
+  const agentRecallProjectIds = Effect.fn("MemoryService.agentRecallProjectIds")(function* (
+    agent: MemoryAgent,
+  ) {
+    const resolved = yield* agentProjectScope(agent.projectId);
+    return resolved === undefined ? [] : yield* recallProjectIdsForScope(resolved.scope);
+  });
+
   const agentRead = Effect.fn("MemoryService.agentRead")(
     function* (
       agent: MemoryAgent,
@@ -1113,13 +1185,24 @@ export const make = Effect.gen(function* () {
       }
       const resolved = yield* agentProjectScope(agent.projectId);
       const scopes: ReadonlyArray<MemoryScopeId> =
-        input.scope === "global" || resolved === undefined
+        input.scope === "global"
           ? [GLOBAL_SCOPE]
           : input.scope === "project"
-            ? [resolved.scope]
-            : [resolved.scope, GLOBAL_SCOPE];
+            ? resolved === undefined
+              ? []
+              : [resolved.scope]
+            : resolved === undefined
+              ? [GLOBAL_SCOPE]
+              : [resolved.scope, GLOBAL_SCOPE];
+      const otherScope: MemoryScopeId | undefined =
+        input.scope === "project"
+          ? GLOBAL_SCOPE
+          : input.scope === "global"
+            ? resolved?.scope
+            : undefined;
       const notes: Array<AgentNote> = [];
       const missing: Array<string> = [];
+      const foundInOtherScope: Array<{ readonly name: string; readonly scope: MemoryScopeId }> = [];
       for (const name of input.names) {
         let found: AgentNote | undefined;
         for (const scope of scopes) {
@@ -1129,10 +1212,25 @@ export const make = Effect.gen(function* () {
             break;
           }
         }
-        if (found === undefined) missing.push(name);
-        else notes.push(found);
+        if (found === undefined) {
+          missing.push(name);
+          if (otherScope !== undefined) {
+            const elsewhere = yield* store
+              .read(otherScope, name)
+              .pipe(Effect.mapError(storeFailure));
+            if (elsewhere !== undefined) {
+              foundInOtherScope.push({ name: elsewhere.name, scope: otherScope });
+            }
+          }
+        } else {
+          notes.push(found);
+        }
       }
-      return { notes, missing };
+      return {
+        notes,
+        missing,
+        ...(foundInOtherScope.length > 0 ? { foundInOtherScope } : {}),
+      };
     },
     measured("recall", "agent", {
       outcomeOf: (result: { readonly notes: ReadonlyArray<unknown> }) =>
@@ -1143,7 +1241,11 @@ export const make = Effect.gen(function* () {
   const agentSearch = Effect.fn("MemoryService.agentSearch")(
     function* (
       agent: MemoryAgent,
-      input: { readonly query: string; readonly limit?: number | undefined },
+      input: {
+        readonly query: string;
+        readonly limit?: number | undefined;
+        readonly includeProjectIds?: boolean | undefined;
+      },
     ) {
       const tokens = noteSearchTokens(input.query);
       const resolved = yield* agentProjectScope(agent.projectId);
@@ -1169,13 +1271,10 @@ export const make = Effect.gen(function* () {
         "memory.search.candidates": candidates.length,
         "memory.search.hits": hits.length,
       });
-      const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
       const projectIds =
-        resolved === undefined
+        input.includeProjectIds === false || resolved === undefined
           ? []
-          : (yield* projects.all)
-              .filter((project) => lastKnownScope(project, config).scope === resolved.scope)
-              .map((project) => project.projectId);
+          : yield* recallProjectIdsForScope(resolved.scope);
       return { notes: hits, projectIds };
     },
     measured("search", "agent", {
@@ -1789,6 +1888,7 @@ export const make = Effect.gen(function* () {
     agentDelete,
     agentRead,
     agentSearch,
+    agentRecallProjectIds,
     takeExecWrites,
     list,
     read,

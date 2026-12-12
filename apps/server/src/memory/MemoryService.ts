@@ -120,12 +120,23 @@ export class MemoryService extends Context.Service<
         readonly scope?: AgentScopeChoice | undefined;
       },
     ) => Effect.Effect<
-      { readonly notes: ReadonlyArray<AgentNote>; readonly missing: ReadonlyArray<string> },
+      {
+        readonly notes: ReadonlyArray<AgentNote>;
+        readonly missing: ReadonlyArray<string>;
+        readonly foundInOtherScope?: ReadonlyArray<{
+          readonly name: string;
+          readonly scope: MemoryScopeId;
+        }>;
+      },
       MemoryError
     >;
     readonly agentSearch: (
       agent: MemoryAgent,
-      input: { readonly query: string; readonly limit?: number | undefined },
+      input: {
+        readonly query: string;
+        readonly limit?: number | undefined;
+        readonly includeProjectIds?: boolean | undefined;
+      },
     ) => Effect.Effect<
       {
         readonly notes: ReadonlyArray<AgentNoteHit>;
@@ -133,6 +144,10 @@ export class MemoryService extends Context.Service<
       },
       MemoryError
     >;
+    /** Project ids sharing the calling agent's memory scope, for concurrent thread recall. */
+    readonly agentRecallProjectIds: (
+      agent: MemoryAgent,
+    ) => Effect.Effect<ReadonlyArray<ProjectId>, MemoryError>;
     /** The writes a `run_code` exec made, once, for its reply. */
     readonly takeExecWrites: (execId: ExecId) => Effect.Effect<ReadonlyArray<MemoryWriteRef>>;
     readonly list: Effect.Effect<MemoryListResult, MemoryError>;

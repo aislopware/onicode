@@ -69,6 +69,18 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   ),
   widget("run_code reply size", FeatureMetrics.codeModeResultBytes, ["provider", "spilled"]),
   widget("Retries after a failed run_code", FeatureMetrics.codeModeRetries, ["previous"], "bar"),
+  widget(
+    "run_code JSON parse diagnostics",
+    FeatureMetrics.codeModeJsonParseErrors,
+    ["provider", "diagnosis"],
+    "categorical_bar",
+  ),
+  widget(
+    "Upstream MCP result shapes",
+    FeatureMetrics.codeModeMcpResultShapes,
+    ["shape"],
+    "categorical_bar",
+  ),
   widget("Script start time", FeatureMetrics.codeModeRunnerSpawn, []),
   widget("Script exits", FeatureMetrics.codeModeRunnerExit, ["kind"], "categorical_bar"),
   widget("Bun runtime installs", FeatureMetrics.codeModeRunnerInstall, ["outcome"], "bar"),
@@ -103,6 +115,8 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   ),
   widget("Instructions proposals", FeatureMetrics.instructionsProposals, ["outcome"], "bar"),
   widget("Skills", FeatureMetrics.skillActions, ["action", "actor", "outcome"], "categorical_bar"),
+  widget("Missing delivered skills", FeatureMetrics.skillsMissingDelivered, ["provider"], "bar"),
+  widget("Skill copy failures", FeatureMetrics.skillsCopyFailed, ["provider"], "bar"),
   widget("Memory", FeatureMetrics.memoryActions, ["action", "outcome"], "categorical_bar"),
   widget(
     "Plugins",

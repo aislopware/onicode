@@ -91,11 +91,110 @@ const positionOf = (starts: ReadonlyArray<number>, offset: number) => {
   return { line: low + 1, column: offset - starts[low]! + 1 };
 };
 
-const compileError = (message: string, at?: { readonly line: number; readonly column: number }) =>
+const CODEFRAME_MAX_CHARS = 1_500;
+const CODEFRAME_MAX_LINE_CHARS = 200;
+const FALLBACK_WINDOW_CHARS = 160;
+
+const windowedLine = (lineText: string, column: number) => {
+  const idx = Math.max(0, Math.min(column - 1, lineText.length));
+  if (lineText.length <= FALLBACK_WINDOW_CHARS) {
+    return { text: lineText, caretCol: idx };
+  }
+  let start = Math.max(0, idx - Math.floor(FALLBACK_WINDOW_CHARS / 2));
+  let end = Math.min(lineText.length, start + FALLBACK_WINDOW_CHARS);
+  if (end - start < FALLBACK_WINDOW_CHARS) {
+    start = Math.max(0, end - FALLBACK_WINDOW_CHARS);
+  }
+  const lead = start > 0 ? "…" : "";
+  const trail = end < lineText.length ? "…" : "";
+  return {
+    text: `${lead}${lineText.slice(start, end)}${trail}`,
+    caretCol: lead.length + (idx - start),
+  };
+};
+
+const fallbackCodeframe = (
+  source: string,
+  starts: ReadonlyArray<number>,
+  at: { readonly line: number; readonly column: number },
+  openedAt?: { readonly line: number; readonly column: number },
+): string => {
+  const rawLines = source.split("\n");
+  const gutterWidth = String(at.line).length;
+  const padNum = (n: number) => String(n).padStart(gutterWidth, " ");
+  const out: Array<string> = [`${SCRIPT_FILE}:${at.line}:${at.column}`];
+  if (at.line > 1) {
+    const prev = rawLines[at.line - 2] ?? "";
+    const clipped =
+      prev.length <= FALLBACK_WINDOW_CHARS ? prev : `${prev.slice(0, FALLBACK_WINDOW_CHARS - 1)}…`;
+    out.push(`${padNum(at.line - 1)} | ${clipped}`);
+  }
+  const cur = rawLines[at.line - 1] ?? "";
+  const win = windowedLine(cur, at.column);
+  out.push(`${padNum(at.line)} | ${win.text}`);
+  out.push(`${" ".repeat(gutterWidth)} | ${" ".repeat(win.caretCol)}^`);
+  if (openedAt !== undefined && (openedAt.line !== at.line || openedAt.column !== at.column)) {
+    out.push(`opened at ${SCRIPT_FILE}:${openedAt.line}:${openedAt.column}`);
+  }
+  void starts;
+  return out.join("\n");
+};
+
+const formatOxcCodeframe = (
+  source: string,
+  starts: ReadonlyArray<number>,
+  error: {
+    readonly message: string;
+    readonly codeframe?: string | null;
+    readonly helpMessage?: string | null;
+    readonly labels: ReadonlyArray<{ readonly start: number; readonly end: number }>;
+  },
+  at?: { readonly line: number; readonly column: number },
+): string | undefined => {
+  const raw = typeof error.codeframe === "string" ? error.codeframe : "";
+  // Drop leading blank lines and oxc's `  x <message>` line, which repeats the error message.
+  const trimmedLines = raw.replace(/^\n+/, "").split("\n");
+  if (trimmedLines[0] !== undefined && /^\s*[×x]\s/.test(trimmedLines[0])) {
+    trimmedLines.shift();
+  }
+  while (trimmedLines.length > 0 && trimmedLines[trimmedLines.length - 1] === "") {
+    trimmedLines.pop();
+  }
+  const cleaned = trimmedLines.join("\n");
+  const tooLong =
+    cleaned.length === 0 ||
+    cleaned.length > CODEFRAME_MAX_CHARS ||
+    trimmedLines.some((line) => line.length > CODEFRAME_MAX_LINE_CHARS);
+  let frame = cleaned;
+  if (tooLong && at !== undefined) {
+    const second = error.labels[1];
+    const openedAt = second === undefined ? undefined : positionOf(starts, second.start);
+    frame = fallbackCodeframe(source, starts, at, openedAt);
+  }
+  if (frame.length === 0) return undefined;
+  const help =
+    typeof error.helpMessage === "string" && error.helpMessage.trim().length > 0
+      ? `\nhelp: ${error.helpMessage.trim()}`
+      : "";
+  return `${frame}${help}`;
+};
+
+const compileError = (
+  message: string,
+  at?: { readonly line: number; readonly column: number },
+  codeframe?: string,
+) =>
   oniError("invalid_arguments", message, {
     reason: "compile_error",
     tool: "run_code",
-    ...(at === undefined ? {} : { data: at }),
+    ...(at === undefined && codeframe === undefined
+      ? {}
+      : {
+          data: {
+            ...at,
+            ...(codeframe === undefined ? {} : { codeframe }),
+          },
+        }),
   });
 
 /**
@@ -105,13 +204,16 @@ const compileError = (message: string, at?: { readonly line: number; readonly co
  */
 export const scriptEntry = (source: string): ScriptEntry | OniError => {
   const parsed = parse(source);
-  const error = parsed.errors.find((candidate) => candidate.message !== TOP_LEVEL_RETURN);
+  const realErrors = parsed.errors.filter((candidate) => candidate.message !== TOP_LEVEL_RETURN);
+  const error = realErrors[0];
   if (error !== undefined) {
+    const starts = lineStarts(source);
     const label = error.labels[0];
-    return compileError(
-      error.message,
-      label === undefined ? undefined : positionOf(lineStarts(source), label.start),
-    );
+    const at = label === undefined ? undefined : positionOf(starts, label.start);
+    const extraCount = realErrors.length - 1;
+    const message = extraCount > 0 ? `${error.message} (+${extraCount} more)` : error.message;
+    const codeframe = formatOxcCodeframe(source, starts, error, at);
+    return compileError(message, at, codeframe);
   }
   const program = parsed.program as unknown as {
     readonly body: ReadonlyArray<Statement>;

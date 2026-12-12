@@ -456,6 +456,18 @@ const make = Effect.gen(function* () {
         }
       }
     }
+    if (result._tag === "Failed" && result.error.reason === "script_threw") {
+      const errorData =
+        result.error.data !== null && typeof result.error.data === "object"
+          ? (result.error.data as Readonly<Record<string, unknown>>)
+          : undefined;
+      if (FeatureMetrics.isJsonDiagnosisKind(errorData?.diagnosis)) {
+        yield* FeatureMetrics.count(FeatureMetrics.codeModeJsonParseErrors, {
+          provider: metrics.driverKind,
+          diagnosis: errorData.diagnosis,
+        });
+      }
+    }
     // A foreground call samples its own duration when it replies; a background one ends here.
     if (ctx.isBackground()) {
       yield* FeatureMetrics.sample(

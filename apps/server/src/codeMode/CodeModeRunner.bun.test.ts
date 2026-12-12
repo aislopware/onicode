@@ -342,6 +342,46 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
     }),
   );
 
+  it.effect(
+    "diagnoses JSON.parse, Response.json, ShellError, AggregateError, and namespace typos inside Bun",
+    () =>
+      Effect.gen(function* () {
+        const truncated = yield* failure(run('JSON.parse(\'{"a":[{"b":"cut off\')'));
+        assert.strictEqual(truncated.reason, "script_threw");
+        assert.include(truncated.message, "unterminated string");
+        assert.include(truncated.message, "at line 1, col");
+        assert.strictEqual(truncated.data.diagnosis, "truncated");
+
+        const htmlResp = yield* failure(
+          run(
+            'const r = new Response("<html>404</html>", { status: 404, headers: { "content-type": "text/html" } }); await r.json();',
+          ),
+        );
+        assert.include(htmlResp.message, "HTTP 404");
+        assert.include(htmlResp.message, "HTML/XML");
+        assert.strictEqual(htmlResp.data.diagnosis, "html");
+
+        const shellErr = yield* failure(
+          run('await Bun.$`sh -c "echo bad-err >&2; exit 2"`.quiet();'),
+        );
+        assert.strictEqual(shellErr.reason, "script_threw");
+        assert.include(String(shellErr.data.stderr ?? ""), "bad-err");
+
+        const aggErr = yield* failure(
+          run(
+            'await Promise.any([Promise.reject(new Error("first")), Promise.reject(new TypeError("second"))]);',
+          ),
+        );
+        assert.include(String(aggErr.data.stack ?? ""), "[0] Error: first");
+        assert.include(String(aggErr.data.stack ?? ""), "[1] TypeError: second");
+
+        const typoErr = yield* failure(
+          run("await (oni.pullRequests as unknown as { rd: () => Promise<void> }).rd();"),
+        );
+        assert.include(String(typoErr.data.stack ?? ""), "oni.pullRequests has:");
+      }),
+  );
+
   it.effect("an OniError from a call keeps its fields and its stack at the call's line", () =>
     Effect.gen(function* () {
       const error = yield* failure(
