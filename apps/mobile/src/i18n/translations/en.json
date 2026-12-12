@@ -48,6 +48,11 @@
     "'s policy does not allow project worktree layout commands."
   ],
   "8c98e3bc48894bde": [["organization"], "'s policy does not allow linked environments."],
+  "7f077a6f7a5a8548": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -4338,6 +4343,8 @@
     ]
   ],
   "7ac271fd763812bc": "Queued message",
+  "d01cbbcbbb3545c6": "Move up",
+  "020d18c320e5dd3f": "Move down",
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
   "716d2957c562c136": "Work history changed. Retry loading it.",
@@ -4376,6 +4383,7 @@
   "66b784f787acf8c1": "Another voice recording is already active.",
   "8863b8ff85b21afd": "Voice transcription is not available.",
   "2f7255bb3a8f19cc": "Microphone access is required for voice input.",
+  "a5f87c8cf33a6fcb": "No microphone found.",
   "9f7fb2408b2b8d4c": "Could not start voice recording.",
   "1772cf06f647b1bf": "Voice recording was interrupted.",
   "5b8c82da953a2290": "Voice input stopped when the app moved to the background.",
@@ -9017,7 +9025,8 @@
   "b8006d44bea13e81": "More search results available. Refine your search to see them.",
   "d7cc941298fa5884": "Files unavailable",
   "4d8592f80d61f581": "No files found",
-  "bbb646ab4aec078f": "Select text",
+  "a8241e5e113bd569": "Select line",
+  "3febc68d653d9a80": "Select line range",
   "0894d32c42fe7e31": "Plain text",
   "0b303b3ba7026e1f": "Files",
   "3e7ac644de5ef747": "Search files",
@@ -9034,6 +9043,7 @@
   "3f7cc599f76d9a2b": "Checking file access…",
   "d78cfeb7477ba03b": "This connection cannot read host files.",
   "db0ba6dfd35ed1db": "Done selecting",
+  "bbb646ab4aec078f": "Select text",
   "3ca50086601d8df1": "Copy path",
   "1215afca9f8fa0a9": "Open PDF",
   "67e986f069cdaa44": "Open in Safari",
@@ -9041,6 +9051,7 @@
   "19a9b9806761347e": "Refresh",
   "11ffb10bbfd6b0e6": "Opening file…",
   "3def8ad09982590d": "This file path is invalid.",
+  "33e4f8947262aec9": "Quoted in draft",
   "e2428d6c91729176": ["Open full-screen preview of ", ["name"]],
   "b9743b02c1cb496d": "The image could not be rendered.",
   "e97a2d246812a23c": "Image unavailable",
@@ -9595,6 +9606,7 @@
   "a02c7f95c854e2ce": "This tracker cannot be read.",
   "72676bb6ee0259c2": "State",
   "b41dac24853bef0c": "Involvement",
+  "5ca269bd41ae5dd4": "Project",
   "352b007b8041ec80": "Labels…",
   "57d8ca854c22553f": ["Labels (", ["count"], ")…"],
   "94cfaf9b5d917194": "Assignee…",
@@ -9604,6 +9616,7 @@
   "5e187b57c02408b8": "Issues Assigned to Me",
   "4414a8cc89aee2a4": "Filter by state",
   "f2fd6e03515d9abc": "Filter by involvement",
+  "675ace56292fd9f2": "Filter by project",
   "7a821793d52b4864": ["Labels ", ["count"]],
   "4ca6604763ab9ec4": "Assignee",
   "259ecde6f0782070": "Sort issues",
@@ -10048,7 +10061,6 @@
   "a64c7bd52cb72534": "Drafts",
   "b5d62a74089a2228": "Reviews",
   "14a6a3829120a098": "Checks",
-  "5ca269bd41ae5dd4": "Project",
   "e81ec06986c421be": "Search labels…",
   "b6d5f10b268ac6b6": "All labels",
   "3bd77b55e2b9019f": "Search authors…",
@@ -10116,6 +10128,23 @@
   "a47b852425d1385a": "Merged",
   "bcdbd67c1aa33eca": "Closed",
   "5fff69737b24d87d": "Draft",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
   "bcd1d2e96d012db8": "Resolve conflicts to merge",
   "3a7df0ca9bdb9d71": [
     "Auto-merge pending (",
@@ -10134,6 +10163,8 @@
   ],
   "4ab721c333742f36": "Auto-merge pending",
   "67fec35412208cff": "Checking stack…",
+  "c868b348e6b2f4b0": "Remove from queue",
+  "817b8840be530998": "Disable auto-merge",
   "1979bbf40d54e473": [
     "The ",
     [
@@ -10172,6 +10203,7 @@
     "?"
   ],
   "bea462493b01cdc4": "Enable auto-merge?",
+  "a8edc9a3b31cf829": "Remove from queue?",
   "9fa1f2b28f48c18f": "Disable auto-merge?",
   "1f0bc13704e0a537": [
     "Merge ",
@@ -10263,7 +10295,6 @@
     "."
   ],
   "407cf5c07f44ac11": "Enable auto-merge",
-  "817b8840be530998": "Disable auto-merge",
   "cb1660ea32c16e1b": "Working…",
   "1dd41005f49e42f4": "Reconnect to merge",
   "1aa5cbd1d8ce8285": "Merge options",
@@ -11174,6 +11205,7 @@
   "875071cd22e01c61": "Could not paste image",
   "3b7c21201052446a": "Add Comment",
   "360ead52d7163dcc": "Add image",
+  "1d693f240f41851d": "Quote",
   "e0148ba13fb4142d": "Comment",
   "e3780e34c08b76e6": "Leave a comment…",
   "c7d81854deaeea8d": "No selection",
@@ -11188,6 +11220,10 @@
   "7a5d1c9379d91c1d": "Latest turn",
   "7e1351b99dc87a64": "Turn",
   "5278f972c1aa05e9": "Repository",
+  "fc09b2c29743bc12": "Clear line selection",
+  "dcb66ca96253d444": "Quote selection in composer",
+  "d1e9fedec3944e77": "Comment on selection",
+  "742ebcf8df19d4d8": "Comment",
   "2d6b4e67d9dec4b0": "No review diffs",
   "7d35634b7d263808": "This thread has no ready turn diffs and the worktree diff is empty.",
   "5e23ec9df03ed48a": "No changes",
@@ -11221,6 +11257,9 @@
     ]
   ],
   "872ff6a35b52bd14": [["start"], " to ", ["end"]],
+  "d5fee41d56b41893": "File excerpt",
+  "3abbdc3094b1008f": "Review guide",
+  "ceaff808ba0d18b9": ["PR #", ["number"], " review"],
   "b0de4bd3441de464": "Review",
   "9928b8d47dd6995d": "Staged, unstaged, and untracked files",
   "47e42af053fd291e": ["Turn ", ["count"]],
@@ -11248,7 +11287,17 @@
   "75e52cedfdbdcedd": "Failed to parse patch. Showing raw patch.",
   "03964e427345c66f": "This preview exceeds the size limit. Changes shown are incomplete. Counts include all changes.",
   "c935146ed628e321": "This preview exceeds the size limit. Changes shown are incomplete.",
-  "4638e55382990dda": ["Comment on ", ["range"]],
+  "2f88c222a37f8bb1": "Tap another line to select a range",
+  "96d0a9d0e6ec43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " line"],
+        "other": [["count"], " lines"]
+      }
+    ]
+  ],
   "1a81ba3d88b688b6": "Select range end",
   "c48d0a86cc82958b": "File preview exceeds the size limit. Counts include all changes.",
   "71ad2e0105adec60": "Could not display file preview.",
@@ -13149,6 +13198,7 @@
   "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
   "eaa192350a5a77de": "Fast worktree checkout",
   "830cf538cac08412": "On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "bfe8496c33b2169d": "Background compaction",
   "053874d81eaeaa89": "Usage limits",
   "0b9bf3c26e587da8": "Resume after usage limits",
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
@@ -13564,6 +13614,7 @@
   "d9de4536f5f3e2f0": "project folders",
   "ff10e831e3611536": "fast worktree checkout",
   "1760c55a7a195c2c": "clone cache",
+  "356b52cd742988fa": "background compaction",
   "d4f8c09b90b099fd": "updates",
   "d35062d3bf8aee3b": "provider updates",
   "231fe0fdc5cf87a1": "restart",
@@ -14331,8 +14382,6 @@
   "f8d9f7cd7fdae259": "Settled",
   "9f8dd2a1ed8088ef": ["Reorder ", ["title"]],
   "dc00611d101531f3": "Move up and Move down reorder within this section. Other actions move between sections.",
-  "d01cbbcbbb3545c6": "Move up",
-  "020d18c320e5dd3f": "Move down",
   "b66171431b1948db": "Arrange threads",
   "667bf02685203ecc": "Close arrange threads",
   "7f26d39b2e4645a9": "Loading",
@@ -15894,7 +15943,6 @@
   "7fff1526d95995cd": "Workflows",
   "3230b4dad06dff84": "Usage",
   "d203713c8ff65b1e": "PRs",
-  "3abbdc3094b1008f": "Review guide",
   "05b8028688fb47d5": "Reconnect or ask someone with write access to retry.",
   "3fecff5649026a6e": "Writing a guide requires a connection and write access.",
   "d25bb6870d32fe56": [
@@ -16316,33 +16364,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "a5f87c8cf33a6fcb": "No microphone found.",
-  "1957ad8996a70911": [
-    "Queued (#",
-    ["position"],
-    ", ",
-    [
-      "state",
-      "select",
-      {
-        "locked": "locked",
-        "mergeable": "ready to merge",
-        "other": "awaiting checks",
-        "queued": "waiting",
-        "unmergeable": "cannot merge"
-      }
-    ],
-    ")"
-  ],
-  "c868b348e6b2f4b0": "Remove from queue",
-  "a8edc9a3b31cf829": "Remove from queue?",
-  "bfe8496c33b2169d": "Background compaction",
-  "7f077a6f7a5a8548": [
-    "Prepare context while the agent works with ",
-    ["providers"],
-    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
-  ],
-  "356b52cd742988fa": "background compaction",
-  "675ace56292fd9f2": "Filter by project"
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

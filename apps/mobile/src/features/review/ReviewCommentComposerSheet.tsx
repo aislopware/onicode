@@ -30,9 +30,10 @@ import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCo
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { changeTone, DiffTokenText, ReviewChangeBar } from "./reviewDiffRendering";
 import { highlightReviewSelectedLines } from "./highlightReviewSelectedLines";
+import type { ReviewRenderableLineRow } from "./reviewModel";
 
 const REVIEW_COMMENT_PREVIEW_MAX_LINES = 5;
-const NO_LINES: ReturnType<typeof getSelectedReviewCommentLines> = [];
+const NO_LINES: ReadonlyArray<ReviewRenderableLineRow> = [];
 const NO_HIGHLIGHTS: ReturnType<typeof highlightReviewSelectedLines> = {};
 
 type ReviewCommentComposerSheetProps = StaticScreenProps<{
@@ -100,12 +101,8 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const lastLine = selectedLines[selectedLines.length - 1] ?? null;
   const firstNumber = firstLine ? getReviewUnifiedLineNumber(firstLine) : null;
   const lastNumber = lastLine ? getReviewUnifiedLineNumber(lastLine) : null;
-  const canSubmit =
-    commentText.trim().length > 0 &&
-    target !== null &&
-    !!environmentId &&
-    !!threadId &&
-    !imagesLoading;
+  const canQuote = target !== null && !!environmentId && !!threadId && !imagesLoading;
+  const canSubmit = commentText.trim().length > 0 && canQuote;
   const selectionLabel =
     selectedLines.length === 1
       ? firstNumber !== null
@@ -157,26 +154,35 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     }
   }
 
-  const handleSubmit = () => {
-    if (
-      !target ||
-      !environmentId ||
-      !threadId ||
-      commentText.trim().length === 0 ||
-      loadingImages.current > 0
-    ) {
+  const commitReviewComment = (text: string) => {
+    if (!target || !environmentId || !threadId || loadingImages.current > 0) {
       return;
     }
 
-    appendReviewCommentToDraft({
-      environmentId,
-      threadId,
-      draft: reviewCommentComposerDraft(target, commentText),
-      attachments: attachmentsRef.current,
-    });
+    if (
+      !appendReviewCommentToDraft({
+        environmentId,
+        threadId,
+        draft: reviewCommentComposerDraft(target, text),
+        attachments: attachmentsRef.current,
+      })
+    ) {
+      return;
+    }
     scheduleUnusedComposerAttachmentCleanup(attachmentsRef.current);
     replaceAttachments([]);
     dismissComposer();
+  };
+
+  const handleQuote = () => {
+    commitReviewComment(commentText);
+  };
+
+  const handleSubmit = () => {
+    if (commentText.trim().length === 0) {
+      return;
+    }
+    commitReviewComment(commentText);
   };
 
   return (
@@ -192,6 +198,15 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                 onPress={() => void handlePickImages()}
               />
               <View className="flex-1" />
+              <ControlPill
+                accessibilityLabel={gt({
+                  context: "verb, quotes selected code into the prompt",
+                })`Quote`}
+                icon="quote.bubble"
+                label={gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
+                disabled={!canQuote}
+                onPress={handleQuote}
+              />
               <ControlPill
                 accessibilityLabel={gt({ context: "verb, submit button" })`Comment`}
                 icon="arrow.up"

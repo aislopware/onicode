@@ -58,6 +58,11 @@
     " não permite comandos de layout de worktree de projetos."
   ],
   "8c98e3bc48894bde": ["A política de ", ["organization"], " não permite ambientes vinculados."],
+  "7f077a6f7a5a8548": [
+    "Prepara o contexto enquanto o agente trabalha com ",
+    ["providers"],
+    ". Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
+  ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
   "6df173423afc9e8e": "Antes de o cache expirar (beta)",
@@ -4422,6 +4427,8 @@
     ]
   ],
   "7ac271fd763812bc": "Mensagem na fila",
+  "d01cbbcbbb3545c6": "Mover para cima",
+  "020d18c320e5dd3f": "Mover para baixo",
   "45fefda8ed839d5d": "Não foi possível sincronizar a thread.",
   "da591440b6b0d949": "Não foi possível carregar a atividade anterior.",
   "716d2957c562c136": "O histórico de trabalho mudou. Tente carregá-lo novamente.",
@@ -4478,6 +4485,7 @@
   "66b784f787acf8c1": "Outra gravação de voz já está ativa.",
   "8863b8ff85b21afd": "A transcrição de voz não está disponível.",
   "2f7255bb3a8f19cc": "É necessário acesso ao microfone para a entrada de voz.",
+  "a5f87c8cf33a6fcb": "Nenhum microfone encontrado.",
   "9f7fb2408b2b8d4c": "Não foi possível iniciar a gravação de voz.",
   "1772cf06f647b1bf": "A gravação de voz foi interrompida.",
   "5b8c82da953a2290": "A entrada de voz parou quando o app foi para segundo plano.",
@@ -9157,7 +9165,8 @@
   "b8006d44bea13e81": "Há mais resultados de pesquisa. Refine sua pesquisa para vê-los.",
   "d7cc941298fa5884": "Arquivos indisponíveis",
   "4d8592f80d61f581": "Nenhum arquivo encontrado",
-  "bbb646ab4aec078f": "Selecionar texto",
+  "a8241e5e113bd569": "Selecionar linha",
+  "3febc68d653d9a80": "Selecionar intervalo de linhas",
   "0894d32c42fe7e31": "Texto simples",
   "0b303b3ba7026e1f": "Arquivos",
   "3e7ac644de5ef747": "Pesquisar arquivos",
@@ -9174,6 +9183,7 @@
   "3f7cc599f76d9a2b": "Verificando acesso aos arquivos…",
   "d78cfeb7477ba03b": "Esta conexão não pode ler arquivos do host.",
   "db0ba6dfd35ed1db": "Concluir seleção",
+  "bbb646ab4aec078f": "Selecionar texto",
   "3ca50086601d8df1": "Copiar caminho",
   "1215afca9f8fa0a9": "Abrir PDF",
   "67e986f069cdaa44": "Abrir no Safari",
@@ -9181,6 +9191,7 @@
   "19a9b9806761347e": "Atualizar",
   "11ffb10bbfd6b0e6": "Abrindo arquivo…",
   "3def8ad09982590d": "Este caminho de arquivo é inválido.",
+  "33e4f8947262aec9": "Citado no rascunho",
   "e2428d6c91729176": ["Abrir pré-visualização em tela cheia de ", ["name"]],
   "b9743b02c1cb496d": "Não foi possível renderizar a imagem.",
   "e97a2d246812a23c": "Imagem indisponível",
@@ -9736,6 +9747,7 @@
   "a02c7f95c854e2ce": "Não é possível ler este rastreador.",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Envolvimento",
+  "5ca269bd41ae5dd4": "Projeto",
   "352b007b8041ec80": "Rótulos…",
   "57d8ca854c22553f": ["Rótulos (", ["count"], ")…"],
   "94cfaf9b5d917194": "Responsável…",
@@ -9745,6 +9757,7 @@
   "5e187b57c02408b8": "Issues atribuídas a mim",
   "4414a8cc89aee2a4": "Filtrar por estado",
   "f2fd6e03515d9abc": "Filtrar por envolvimento",
+  "675ace56292fd9f2": "Filtrar por projeto",
   "7a821793d52b4864": ["Rótulos ", ["count"]],
   "4ca6604763ab9ec4": "Responsável",
   "259ecde6f0782070": "Ordenar issues",
@@ -10189,7 +10202,6 @@
   "a64c7bd52cb72534": "Rascunhos",
   "b5d62a74089a2228": "Revisões",
   "14a6a3829120a098": "Verificações",
-  "5ca269bd41ae5dd4": "Projeto",
   "e81ec06986c421be": "Pesquisar rótulos…",
   "b6d5f10b268ac6b6": "Todos os rótulos",
   "3bd77b55e2b9019f": "Pesquisar autores…",
@@ -10257,6 +10269,23 @@
   "a47b852425d1385a": "Mesclado",
   "bcdbd67c1aa33eca": "Fechado",
   "5fff69737b24d87d": "Rascunho",
+  "1957ad8996a70911": [
+    "Na fila (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "pronta para mesclar",
+        "other": "aguardando verificações",
+        "queued": "aguardando",
+        "unmergeable": "não é possível mesclar"
+      }
+    ],
+    ")"
+  ],
   "bcd1d2e96d012db8": "Resolva os conflitos para mesclar",
   "3a7df0ca9bdb9d71": [
     "Merge automático pendente (",
@@ -10275,6 +10304,8 @@
   ],
   "4ab721c333742f36": "Merge automático pendente",
   "67fec35412208cff": "Verificando a pilha…",
+  "c868b348e6b2f4b0": "Remover da fila",
+  "817b8840be530998": "Desativar merge automático",
   "1979bbf40d54e473": [
     [
       "term",
@@ -10312,6 +10343,7 @@
     "?"
   ],
   "bea462493b01cdc4": "Ativar o merge automático?",
+  "a8edc9a3b31cf829": "Remover da fila?",
   "9fa1f2b28f48c18f": "Desativar o merge automático?",
   "1f0bc13704e0a537": [
     "Mesclar ",
@@ -10403,7 +10435,6 @@
     "."
   ],
   "407cf5c07f44ac11": "Ativar merge automático",
-  "817b8840be530998": "Desativar merge automático",
   "cb1660ea32c16e1b": "Trabalhando…",
   "1dd41005f49e42f4": "Reconecte para mesclar",
   "1aa5cbd1d8ce8285": "Opções de merge",
@@ -11326,6 +11357,7 @@
   "875071cd22e01c61": "Não foi possível colar a imagem",
   "3b7c21201052446a": "Adicionar comentário",
   "360ead52d7163dcc": "Adicionar imagem",
+  "1d693f240f41851d": "Citar",
   "e0148ba13fb4142d": "Comentar",
   "e3780e34c08b76e6": "Deixe um comentário…",
   "c7d81854deaeea8d": "Nenhuma seleção",
@@ -11340,6 +11372,10 @@
   "7a5d1c9379d91c1d": "Último turno",
   "7e1351b99dc87a64": "Turno",
   "5278f972c1aa05e9": "Repositório",
+  "fc09b2c29743bc12": "Limpar seleção de linhas",
+  "dcb66ca96253d444": "Citar seleção no editor de mensagens",
+  "d1e9fedec3944e77": "Comentar seleção",
+  "742ebcf8df19d4d8": "Comentar",
   "2d6b4e67d9dec4b0": "Nenhum diff para revisão",
   "7d35634b7d263808": "Esta thread não tem diffs de turno prontos e o diff do worktree está vazio.",
   "5e23ec9df03ed48a": "Nenhuma alteração",
@@ -11372,6 +11408,9 @@
     ]
   ],
   "872ff6a35b52bd14": [["start"], " a ", ["end"]],
+  "d5fee41d56b41893": "Trecho do arquivo",
+  "3abbdc3094b1008f": "Guia de revisão",
+  "ceaff808ba0d18b9": ["Revisão do PR #", ["number"]],
   "b0de4bd3441de464": "Revisão",
   "9928b8d47dd6995d": "Arquivos preparados, não preparados e não rastreados",
   "47e42af053fd291e": ["Turno ", ["count"]],
@@ -11399,7 +11438,17 @@
   "75e52cedfdbdcedd": "Falha ao analisar o patch. Mostrando o patch bruto.",
   "03964e427345c66f": "Esta pré-visualização excede o limite de tamanho. As alterações mostradas estão incompletas. As contagens incluem todas as alterações.",
   "c935146ed628e321": "Esta pré-visualização excede o limite de tamanho. As alterações mostradas estão incompletas.",
-  "4638e55382990dda": ["Comentar em ", ["range"]],
+  "2f88c222a37f8bb1": "Toque em outra linha para selecionar um intervalo",
+  "96d0a9d0e6ec43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linha"],
+        "other": [["count"], " linhas"]
+      }
+    ]
+  ],
   "1a81ba3d88b688b6": "Selecione o fim do intervalo",
   "c48d0a86cc82958b": "A pré-visualização do arquivo excede o limite de tamanho. As contagens incluem todas as alterações.",
   "71ad2e0105adec60": "Não foi possível exibir a pré-visualização do arquivo.",
@@ -13327,6 +13376,7 @@
   "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "830cf538cac08412": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta Onicode home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
+  "bfe8496c33b2169d": "Compactação em segundo plano",
   "053874d81eaeaa89": "Limites de uso",
   "0b9bf3c26e587da8": "Retomar após limites de uso",
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
@@ -13751,6 +13801,7 @@
   "d9de4536f5f3e2f0": "pastas de projeto",
   "ff10e831e3611536": "checkout rápido de worktree",
   "1760c55a7a195c2c": "cache de clones",
+  "356b52cd742988fa": "compactação em segundo plano",
   "d4f8c09b90b099fd": "atualizações",
   "d35062d3bf8aee3b": "atualizações de provedores",
   "231fe0fdc5cf87a1": "reiniciar",
@@ -14526,8 +14577,6 @@
   "f8d9f7cd7fdae259": "Concluídas",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Mover para cima e Mover para baixo reordenam dentro desta seção. As outras ações movem entre seções.",
-  "d01cbbcbbb3545c6": "Mover para cima",
-  "020d18c320e5dd3f": "Mover para baixo",
   "b66171431b1948db": "Organizar threads",
   "667bf02685203ecc": "Fechar organização de threads",
   "7f26d39b2e4645a9": "Carregando",
@@ -16103,7 +16152,6 @@
   "7fff1526d95995cd": "Workflows",
   "3230b4dad06dff84": "Uso",
   "d203713c8ff65b1e": "PRs",
-  "3abbdc3094b1008f": "Guia de revisão",
   "05b8028688fb47d5": "Reconecte ou peça a alguém com acesso de escrita para tentar novamente.",
   "3fecff5649026a6e": "Escrever um guia exige conexão e acesso de escrita.",
   "d25bb6870d32fe56": [
@@ -16525,33 +16573,5 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "a5f87c8cf33a6fcb": "Nenhum microfone encontrado.",
-  "1957ad8996a70911": [
-    "Na fila (#",
-    ["position"],
-    ", ",
-    [
-      "state",
-      "select",
-      {
-        "locked": "bloqueada",
-        "mergeable": "pronta para mesclar",
-        "other": "aguardando verificações",
-        "queued": "aguardando",
-        "unmergeable": "não é possível mesclar"
-      }
-    ],
-    ")"
-  ],
-  "c868b348e6b2f4b0": "Remover da fila",
-  "a8edc9a3b31cf829": "Remover da fila?",
-  "bfe8496c33b2169d": "Compactação em segundo plano",
-  "7f077a6f7a5a8548": [
-    "Prepara o contexto enquanto o agente trabalha com ",
-    ["providers"],
-    ". Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
-  ],
-  "356b52cd742988fa": "compactação em segundo plano",
-  "675ace56292fd9f2": "Filtrar por projeto"
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }

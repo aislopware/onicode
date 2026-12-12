@@ -174,7 +174,7 @@ export function appendReviewCommentToDraft(input: {
   readonly threadId: ThreadId;
   readonly draft: UpgradedLegacyContext;
   readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
-}): void {
+}): boolean {
   const draftKey = composerDraftKeyForThread(scopedThreadKey(input.environmentId, input.threadId));
   if (
     !insertComposerDraftContext(
@@ -186,7 +186,7 @@ export function appendReviewCommentToDraft(input: {
       m(msg("Too many context items")),
       m(msg("Remove some context from the draft and try again.")),
     );
-    return;
+    return false;
   }
   if (input.attachments && input.attachments.length > 0) {
     const rejectedCount = appendComposerDraftAttachments(draftKey, input.attachments, {
@@ -206,6 +206,7 @@ export function appendReviewCommentToDraft(input: {
       );
     }
   }
+  return true;
 }
 
 function activeComposerDraftKey(thread: {
