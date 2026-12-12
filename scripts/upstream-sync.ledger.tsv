@@ -8609,3 +8609,4 @@ af524659ee	take	resolved ProviderSessionManager.ts requiresAttachment conflict; 
 d24be88f9f	take	fix(web): terminal links under a spaced folder end at a full-width mark (#53440)
 07eb5ad541	take	fix(server): match accented workspace searches in either case (#53442)
 fe5a0bc67c	take	Story testing framework, no-mock-soup lint rule with regenerated Onicode allowlist, and Onicode regression stories
+3360d154e1	take	Make turn.terminal authoritative for root provider turns (dropped upstream telemetry/analytics hunks)
