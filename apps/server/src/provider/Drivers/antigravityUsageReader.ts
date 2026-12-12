@@ -1,9 +1,10 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs stats (ctime), dirent walks, and direct readonly node:sqlite reads for high-throughput conversation scanning.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs stats (ctime), dirent walks, direct readonly node:sqlite reads, and node:zlib zstd verification for high-throughput conversation scanning.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
+import * as NodeZlib from "node:zlib";
 import { pipe } from "effect/Function";
 
 import type { UsageRecord } from "@onicode/provider-core/server/usage";
@@ -18,7 +19,6 @@ type Fields = Map<number, FieldValue[]>;
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 const statFile = NodeUtil.promisify(NodeFS.stat);
-const lstatFile = NodeUtil.promisify(NodeFS.lstat);
 const STAT_CONCURRENCY = 32;
 
 const ROOT_FIELDS: ReadonlySet<number> = new Set([1]);
@@ -775,15 +775,30 @@ function isWithinNativePath(filePath: string, root: string): boolean {
   );
 }
 
+function verifyAntigravityDatabaseRowBlob(data: unknown, expectedRowFingerprint: string): boolean {
+  if (!(data instanceof Uint8Array) || data.byteLength === 0) return false;
+  try {
+    const json = NodeZlib.zstdDecompressSync(data).toString("utf8");
+    const decoded = decodeAntigravityDatabasePayload(json);
+    return decoded !== null && decoded.fingerprint === expectedRowFingerprint;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Checks whether a conversation DB's usage is committed in `usage-cache.sqlite`'s `agy_database`
  * table so Antigravity GC can verify historical usage is preserved before removing the DB.
+ * Requires an exact `expectedFingerprint`, `meta.import_state = 'complete'` inside the same
+ * SQLite read transaction, and a cleanly decodable zstd payload matching that fingerprint.
  */
 export function isAntigravityDbUsageSaved(
   stateDir: string,
   dbPath: string,
-  options?: { readonly expectedFingerprint?: string },
+  options: { readonly expectedFingerprint: string },
 ): boolean {
+  const expectedFingerprint = options.expectedFingerprint;
+  if (expectedFingerprint.length === 0) return false;
   const cacheDbPath = NodePath.join(stateDir, USAGE_CACHE_SQLITE_FILE_NAME);
   if (!NodeFS.existsSync(cacheDbPath)) return false;
   let db: NodeSqlite.DatabaseSync | undefined;
@@ -794,18 +809,39 @@ export function isAntigravityDbUsageSaved(
     try {
       candidates.add(NodeFS.realpathSync(dbPath));
     } catch {}
-    const stmt = db.prepare("SELECT fingerprint FROM agy_database WHERE path = ?");
-    for (const candidate of candidates) {
-      const row = stmt.get(candidate) as { readonly fingerprint?: unknown } | undefined;
-      if (row !== undefined && typeof row.fingerprint === "string") {
-        if (options?.expectedFingerprint !== undefined) {
-          if (row.fingerprint === options.expectedFingerprint) return true;
-        } else {
-          return true;
+    db.exec("BEGIN");
+    try {
+      const importStateRow = db
+        .prepare("SELECT value FROM meta WHERE key = 'import_state'")
+        .get() as { readonly value?: unknown } | undefined;
+      if (importStateRow?.value !== "complete") {
+        db.exec("COMMIT");
+        return false;
+      }
+      const stmt = db.prepare("SELECT fingerprint, data FROM agy_database WHERE path = ?");
+      let matched = false;
+      for (const candidate of candidates) {
+        const row = stmt.get(candidate) as
+          | { readonly fingerprint?: unknown; readonly data?: unknown }
+          | undefined;
+        if (
+          row !== undefined &&
+          typeof row.fingerprint === "string" &&
+          row.fingerprint === expectedFingerprint &&
+          verifyAntigravityDatabaseRowBlob(row.data, row.fingerprint)
+        ) {
+          matched = true;
+          break;
         }
       }
+      db.exec("COMMIT");
+      return matched;
+    } catch (cause) {
+      try {
+        if (db.isTransaction) db.exec("ROLLBACK");
+      } catch {}
+      throw cause;
     }
-    return false;
   } catch {
     return false;
   } finally {
@@ -816,27 +852,20 @@ export function isAntigravityDbUsageSaved(
 }
 
 /**
- * Lists conversation DB paths committed in `usage-cache.sqlite`'s `agy_database` table.
+ * Lists conversation DB paths and their committed fingerprints from `usage-cache.sqlite`'s
+ * `agy_database` table, enforcing `meta.import_state = 'complete'` and valid zstd payload decode.
  */
-export function listSavedAntigravityDbPaths(
+export function listSavedAntigravityDbFingerprints(
   stateDir: string,
   options?: { readonly root?: string; readonly includeGone?: boolean },
-): ReadonlySet<string> {
-  const saved = new Set<string>();
+): ReadonlyMap<string, string> {
+  const saved = new Map<string, string>();
   const cacheDbPath = NodePath.join(stateDir, USAGE_CACHE_SQLITE_FILE_NAME);
   if (!NodeFS.existsSync(cacheDbPath)) return saved;
   let db: NodeSqlite.DatabaseSync | undefined;
   try {
     db = new NodeSqlite.DatabaseSync(cacheDbPath, { readOnly: true, allowExtension: false });
     db.exec("PRAGMA busy_timeout = 5000");
-    const includeGone = options?.includeGone ?? true;
-    const rows = db
-      .prepare(
-        includeGone
-          ? "SELECT path, root FROM agy_database"
-          : "SELECT path, root FROM agy_database WHERE gone_at IS NULL",
-      )
-      .all() as Array<{ readonly path?: unknown; readonly root?: unknown }>;
     const filterRoot = options?.root;
     let canonicalFilterRoot = filterRoot;
     if (filterRoot !== undefined) {
@@ -844,19 +873,59 @@ export function listSavedAntigravityDbPaths(
         canonicalFilterRoot = NodeFS.realpathSync(filterRoot);
       } catch {}
     }
-    for (const row of rows) {
-      if (typeof row.path !== "string" || typeof row.root !== "string") continue;
-      if (
-        filterRoot === undefined ||
-        row.root === filterRoot ||
-        row.root === canonicalFilterRoot ||
-        isWithinNativePath(row.path, filterRoot) ||
-        (canonicalFilterRoot !== undefined && isWithinNativePath(row.path, canonicalFilterRoot))
-      ) {
-        saved.add(row.path);
+    db.exec("BEGIN");
+    try {
+      const importStateRow = db
+        .prepare("SELECT value FROM meta WHERE key = 'import_state'")
+        .get() as { readonly value?: unknown } | undefined;
+      if (importStateRow?.value !== "complete") {
+        db.exec("COMMIT");
+        return saved;
       }
+      const includeGone = options?.includeGone ?? true;
+      const rows = db
+        .prepare(
+          includeGone
+            ? "SELECT path, root, fingerprint, data FROM agy_database"
+            : "SELECT path, root, fingerprint, data FROM agy_database WHERE gone_at IS NULL",
+        )
+        .all() as Array<{
+        readonly path?: unknown;
+        readonly root?: unknown;
+        readonly fingerprint?: unknown;
+        readonly data?: unknown;
+      }>;
+      for (const row of rows) {
+        if (
+          typeof row.path !== "string" ||
+          typeof row.root !== "string" ||
+          typeof row.fingerprint !== "string" ||
+          row.fingerprint.length === 0
+        ) {
+          continue;
+        }
+        if (
+          filterRoot !== undefined &&
+          row.root !== filterRoot &&
+          row.root !== canonicalFilterRoot &&
+          !isWithinNativePath(row.path, filterRoot) &&
+          (canonicalFilterRoot === undefined || !isWithinNativePath(row.path, canonicalFilterRoot))
+        ) {
+          continue;
+        }
+        if (!verifyAntigravityDatabaseRowBlob(row.data, row.fingerprint)) {
+          continue;
+        }
+        saved.set(row.path, row.fingerprint);
+      }
+      db.exec("COMMIT");
+      return saved;
+    } catch (cause) {
+      try {
+        if (db.isTransaction) db.exec("ROLLBACK");
+      } catch {}
+      throw cause;
     }
-    return saved;
   } catch {
     return saved;
   } finally {
@@ -864,6 +933,17 @@ export function listSavedAntigravityDbPaths(
       db?.close();
     } catch {}
   }
+}
+
+/**
+ * Lists conversation DB paths committed in `usage-cache.sqlite`'s `agy_database` table,
+ * enforcing `meta.import_state = 'complete'` and valid zstd payload decode.
+ */
+export function listSavedAntigravityDbPaths(
+  stateDir: string,
+  options?: { readonly root?: string; readonly includeGone?: boolean },
+): ReadonlySet<string> {
+  return new Set(listSavedAntigravityDbFingerprints(stateDir, options).keys());
 }
 
 const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(function* (
@@ -1093,11 +1173,18 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
   };
 });
 
+export interface AntigravityWalkFs {
+  readonly readdir: typeof NodeFSP.readdir;
+  readonly lstat: typeof NodeFSP.lstat;
+}
+
 export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* (
   conversationsDirectories: string | readonly string[],
   sinceMs: number,
   cache?: AntigravityUsageCache,
+  options?: { readonly walkFs?: AntigravityWalkFs },
 ) {
+  const walkFs: AntigravityWalkFs = options?.walkFs ?? NodeFSP;
   const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const nowMs = yield* Clock.currentTimeMillis;
@@ -1145,7 +1232,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     }
     const entries = yield* Effect.promise(async (): Promise<ListedEntry[] | null> => {
       try {
-        const dirents = await NodeFSP.readdir(directory, { withFileTypes: true });
+        const dirents = await walkFs.readdir(directory, { withFileTypes: true });
         return dirents.map((entry) => {
           const isDir = entry.isDirectory();
           const isFile = entry.isFile();
@@ -1173,7 +1260,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         // names-only listing so per-entry lstat handles the race without dropping siblings.
         if (code === "ENOENT") {
           try {
-            const names = await NodeFSP.readdir(directory);
+            const names = await walkFs.readdir(directory);
             return names.map((name) => ({
               name,
               isSymlink: false,
@@ -1207,15 +1294,30 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       const entryPath = pathService.join(directory, entry.name);
       let { isDir, isFile, typeKnown } = entry;
       if (!typeKnown) {
-        const stat = yield* Effect.tryPromise({
-          try: () => lstatFile(entryPath),
-          catch: () => null,
-        }).pipe(Effect.orElseSucceed(() => null));
-        if (stat !== null) {
-          if (stat.isSymbolicLink()) continue;
-          isDir = stat.isDirectory();
-          isFile = stat.isFile();
+        const statResult = yield* Effect.promise(async () => {
+          try {
+            return { ok: true as const, stat: await walkFs.lstat(entryPath) };
+          } catch (cause: unknown) {
+            const code =
+              typeof cause === "object" && cause !== null && "code" in cause
+                ? (cause as { readonly code?: unknown }).code
+                : undefined;
+            return { ok: false as const, code };
+          }
+        });
+        if (statResult.ok) {
+          if (statResult.stat.isSymbolicLink()) continue;
+          isDir = statResult.stat.isDirectory();
+          isFile = statResult.stat.isFile();
           typeKnown = true;
+        } else {
+          // A non-ENOENT lstat failure (e.g. EACCES / EIO) means this root walk is incomplete;
+          // mark rootWalkErrors so cached DBs below this root are not falsely stamped gone_at.
+          if (statResult.code !== "ENOENT") {
+            errors.push(entryPath);
+            rootWalkErrors.add(root);
+          }
+          continue;
         }
       }
       if (isDir) {

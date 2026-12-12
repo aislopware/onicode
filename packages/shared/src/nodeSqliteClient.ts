@@ -362,6 +362,11 @@ parentPort.on("message", (request) => {
       if (failure !== undefined) throw failure;
     }
     open = db.isTransaction;
+    if (!raw && params.length === 0 && /^\\s*PRAGMA\\s+incremental_vacuum(?:\\s*\\(\\s*\\d+\\s*\\))?\\s*;?\\s*$/i.test(sql)) {
+      operation = "execute";
+      db.exec(sql);
+      return reply({ id, rows: [] });
+    }
     operation = "prepare";
     const statement = prepare(sql, cached);
     operation = "execute";
@@ -1091,10 +1096,27 @@ const make = Effect.fn("makeWithDatabase")(function* (
         return result;
       });
 
+    // node:sqlite's StatementSync.run() only steps once, which stops zero-column multi-step
+    // PRAGMAs like `PRAGMA incremental_vacuum(N)` after 1 page; db.exec() steps to completion.
+    const MULTI_STEP_PRAGMA = /^\s*PRAGMA\s+incremental_vacuum(?:\s*\(\s*\d+\s*\))?\s*;?\s*$/i;
+    const execMultiStepPragma = (sql: string) =>
+      Effect.try({
+        try: () => {
+          db.exec(sql);
+          return [] as ReadonlyArray<any>;
+        },
+        catch: (cause) =>
+          new SqlError({
+            reason: classifyError(cause, "Failed to execute statement", "execute"),
+          }),
+      });
+
     const run = (sql: string, params: ReadonlyArray<unknown>, raw = false) =>
-      Effect.flatMap(statementFor(sql, params), (statement) =>
-        runStatement(statement, params, raw ? "raw" : "rows"),
-      );
+      !raw && params.length === 0 && MULTI_STEP_PRAGMA.test(sql)
+        ? execMultiStepPragma(sql)
+        : Effect.flatMap(statementFor(sql, params), (statement) =>
+            runStatement(statement, params, raw ? "raw" : "rows"),
+          );
     const runValues = (sql: string, params: ReadonlyArray<unknown>) =>
       Effect.flatMap(statementFor(sql, params), (statement) =>
         runStatement(statement, params, "values"),
@@ -1168,7 +1190,11 @@ const make = Effect.fn("makeWithDatabase")(function* (
       executeUnprepared(sql, params, rowTransform) {
         const effect = guarded(
           sql,
-          prepare(sql).pipe(Effect.flatMap((statement) => runStatement(statement, params ?? []))),
+          (params === undefined || params.length === 0) && MULTI_STEP_PRAGMA.test(sql)
+            ? execMultiStepPragma(sql)
+            : prepare(sql).pipe(
+                Effect.flatMap((statement) => runStatement(statement, params ?? [])),
+              ),
         );
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },

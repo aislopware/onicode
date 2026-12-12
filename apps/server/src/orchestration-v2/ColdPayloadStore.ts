@@ -80,9 +80,17 @@ export interface EncodedColdChunk {
 
 export interface ColdChunkRow {
   readonly chunk_id: number;
+  readonly thread_id?: string | undefined;
   readonly codec: string;
   readonly sha256: Uint8Array;
   readonly data: Uint8Array;
+}
+
+export interface HydrateColdPayloadOptions {
+  /** When known, verify every loaded cold chunk belongs to this thread. */
+  readonly threadId?: string | undefined;
+  /** Per-row thread IDs aligned with the input payloads/rows array. */
+  readonly threadIds?: ReadonlyArray<string | null | undefined> | undefined;
 }
 
 export interface CompactColdPayloadsOptions {
@@ -391,17 +399,30 @@ function jsonStringUtf8Bytes(text: string): number {
   return Buffer.byteLength(JSON.stringify(text), "utf8");
 }
 
+interface LoadedColdChunkRow extends ColdChunkRow {
+  readonly thread_id: string;
+}
+
 const loadColdChunks = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   chunkIds: ReadonlyArray<number>,
+  threadId?: string,
 ) {
-  const chunksById = new Map<number, ColdChunkRow>();
+  const chunksById = new Map<number, LoadedColdChunkRow>();
   for (const batch of Arr.chunksOf(chunkIds, CHUNK_SELECT_BATCH_SIZE)) {
-    const rows = yield* sql<ColdChunkRow>`
-      SELECT chunk_id, codec, sha256, data
-      FROM orchestration_v2_cold_payloads
-      WHERE chunk_id IN ${sql.in(batch)}
-    `;
+    const rows =
+      threadId === undefined
+        ? yield* sql<LoadedColdChunkRow>`
+            SELECT chunk_id, thread_id, codec, sha256, data
+            FROM orchestration_v2_cold_payloads
+            WHERE chunk_id IN ${sql.in(batch)}
+          `
+        : yield* sql<LoadedColdChunkRow>`
+            SELECT chunk_id, thread_id, codec, sha256, data
+            FROM orchestration_v2_cold_payloads
+            WHERE chunk_id IN ${sql.in(batch)}
+              AND thread_id = ${threadId}
+          `;
     for (const row of rows) {
       chunksById.set(row.chunk_id, row);
     }
@@ -409,15 +430,26 @@ const loadColdChunks = Effect.fnUntraced(function* (
   return chunksById;
 });
 
+function expectedThreadIdAt(
+  options: HydrateColdPayloadOptions | undefined,
+  index: number,
+): string | undefined {
+  if (options?.threadId !== undefined) return options.threadId;
+  const perRow = options?.threadIds?.[index];
+  return perRow ?? undefined;
+}
+
 /**
  * Hydrates an array of `payload_json` strings, batch-loading any referenced cold chunks in a single
- * query and decompressing/verifying each chunk once. Zero-cost fast path when all rows are hot.
+ * query and decompressing/verifying each chunk once. Zero-hop synchronous fast path when all rows
+ * are hot.
  */
-export const hydrateColdPayloadStrings = Effect.fnUntraced(function* (
+export function hydrateColdPayloadStrings(
   sql: SqlClient.SqlClient,
   payloads: ReadonlyArray<string>,
-): Effect.fn.Return<ReadonlyArray<string>, ColdPayloadError | SqlError.SqlError> {
-  if (payloads.length === 0) return payloads;
+  options?: HydrateColdPayloadOptions,
+): Effect.Effect<ReadonlyArray<string>, ColdPayloadError | SqlError.SqlError> {
+  if (payloads.length === 0) return Effect.succeed(payloads);
 
   let pointers: Array<ColdStubPointer | undefined> | undefined;
   const chunkIdSet = new Set<number>();
@@ -433,94 +465,123 @@ export const hydrateColdPayloadStrings = Effect.fnUntraced(function* (
     }
   }
 
-  if (pointers === undefined) return payloads;
+  if (pointers === undefined) return Effect.succeed(payloads);
 
-  const startedAtNs = yield* Clock.monotonicTimeNanos;
-  const metrics = yield* ColdPayloadMetricsRef;
-  const chunksById = yield* loadColdChunks(sql, [...chunkIdSet]);
+  const resolvedPointers = pointers;
+  return Effect.gen(function* () {
+    const startedAtNs = yield* Clock.monotonicTimeNanos;
+    const metrics = yield* ColdPayloadMetricsRef;
+    const chunksById = yield* loadColdChunks(sql, [...chunkIdSet], options?.threadId);
 
-  const decodedByChunkId = new Map<number, ReadonlyArray<string>>();
-  for (const chunkId of chunkIdSet) {
-    const chunk = chunksById.get(chunkId);
-    if (chunk === undefined) {
-      return yield* new ColdPayloadError({
-        reason: "Referenced cold payload chunk is missing",
-        chunkId,
+    const decodedByChunkId = new Map<number, ReadonlyArray<string>>();
+    for (const chunkId of chunkIdSet) {
+      const chunk = chunksById.get(chunkId);
+      if (chunk === undefined) {
+        return yield* new ColdPayloadError({
+          reason: "Referenced cold payload chunk is missing",
+          chunkId,
+        });
+      }
+      const entries = yield* Effect.try({
+        try: () => decodeColdChunk(chunk),
+        catch: (cause) =>
+          isColdPayloadError(cause)
+            ? cause
+            : new ColdPayloadError({
+                reason: "Failed to decode cold payload chunk",
+                chunkId,
+                cause,
+              }),
       });
+      decodedByChunkId.set(chunkId, entries);
     }
-    const entries = yield* Effect.try({
-      try: () => decodeColdChunk(chunk),
-      catch: (cause) =>
-        isColdPayloadError(cause)
-          ? cause
-          : new ColdPayloadError({
-              reason: "Failed to decode cold payload chunk",
-              chunkId,
-              cause,
-            }),
-    });
-    decodedByChunkId.set(chunkId, entries);
-  }
 
-  const hydrated = new Array<string>(payloads.length);
-  for (let i = 0; i < payloads.length; i++) {
-    const pointer = pointers[i];
-    if (pointer === undefined) {
-      hydrated[i] = payloads[i]!;
-      continue;
+    const hydrated = new Array<string>(payloads.length);
+    for (let i = 0; i < payloads.length; i++) {
+      const pointer = resolvedPointers[i];
+      if (pointer === undefined) {
+        hydrated[i] = payloads[i]!;
+        continue;
+      }
+      const chunk = chunksById.get(pointer.chunkId);
+      const expectedThreadId = expectedThreadIdAt(options, i);
+      if (
+        chunk !== undefined &&
+        expectedThreadId !== undefined &&
+        chunk.thread_id !== expectedThreadId
+      ) {
+        return yield* new ColdPayloadError({
+          reason: "Cold payload chunk thread_id mismatch",
+          chunkId: pointer.chunkId,
+        });
+      }
+      const entries = decodedByChunkId.get(pointer.chunkId);
+      const entry = entries?.[pointer.index];
+      if (entry === undefined) {
+        return yield* new ColdPayloadError({
+          reason: `Cold payload index ${pointer.index} out of bounds`,
+          chunkId: pointer.chunkId,
+        });
+      }
+      const actualBytes = Buffer.byteLength(entry, "utf8");
+      if (actualBytes !== pointer.originalBytes) {
+        return yield* new ColdPayloadError({
+          reason: `Cold payload byte length mismatch (${actualBytes} !== ${pointer.originalBytes})`,
+          chunkId: pointer.chunkId,
+        });
+      }
+      hydrated[i] = entry;
     }
-    const entries = decodedByChunkId.get(pointer.chunkId);
-    const entry = entries?.[pointer.index];
-    if (entry === undefined) {
-      return yield* new ColdPayloadError({
-        reason: `Cold payload index ${pointer.index} out of bounds`,
-        chunkId: pointer.chunkId,
-      });
-    }
-    hydrated[i] = entry;
-  }
 
-  const elapsedMs = Number((yield* Clock.monotonicTimeNanos) - startedAtNs) / 1_000_000;
-  metrics.onColdHydrateMs?.(elapsedMs);
-  const table = payloads.some((raw) => raw.startsWith(COLD_STUB_PREFIX) && raw.includes('"type":'))
-    ? ("turn_items" as const)
-    : ("nodes" as const);
-  yield* FeatureMetrics.sample(FeatureMetrics.storageColdHydrateMs, elapsedMs, { table });
-  return hydrated;
-});
+    const elapsedMs = Number((yield* Clock.monotonicTimeNanos) - startedAtNs) / 1_000_000;
+    metrics.onColdHydrateMs?.(elapsedMs);
+    const table = payloads.some(
+      (raw) => raw.startsWith(COLD_STUB_PREFIX) && raw.includes('"type":'),
+    )
+      ? ("turn_items" as const)
+      : ("nodes" as const);
+    yield* FeatureMetrics.sample(FeatureMetrics.storageColdHydrateMs, elapsedMs, { table });
+    return hydrated;
+  });
+}
 
 /**
- * Hydrates `{ payload_json }` rows in-place order, returning the original array untouched when no
- * row holds a `$cold` stub.
+ * Hydrates `{ payload_json }` rows in-place order, returning the original array untouched with
+ * zero extra fiber hops when no row holds a `$cold` stub.
  */
-export const hydrateColdPayloads = Effect.fnUntraced(function* <
-  Row extends { readonly payload_json: string },
->(
+export function hydrateColdPayloads<Row extends { readonly payload_json: string }>(
   sql: SqlClient.SqlClient,
   rows: ReadonlyArray<Row>,
-): Effect.fn.Return<
+  options?: HydrateColdPayloadOptions,
+): Effect.Effect<
   ReadonlyArray<Row & { readonly payload_json: string }>,
   ColdPayloadError | SqlError.SqlError
 > {
-  if (rows.length === 0) return rows;
-  const rawPayloads = rows.map((row) => row.payload_json);
-  const hydrated = yield* hydrateColdPayloadStrings(sql, rawPayloads);
-  if (hydrated === rawPayloads) return rows;
-  return rows.map((row, index) => {
-    const nextPayload = hydrated[index]!;
-    return nextPayload === row.payload_json ? row : { ...row, payload_json: nextPayload };
+  if (rows.length === 0 || !rows.some((row) => isColdStubJson(row.payload_json))) {
+    return Effect.succeed(rows);
+  }
+  return Effect.gen(function* () {
+    const rawPayloads = rows.map((row) => row.payload_json);
+    const hydrated = yield* hydrateColdPayloadStrings(sql, rawPayloads, options);
+    if (hydrated === rawPayloads) return rows;
+    return rows.map((row, index) => {
+      const nextPayload = hydrated[index]!;
+      return nextPayload === row.payload_json ? row : { ...row, payload_json: nextPayload };
+    });
   });
-});
+}
 
-/** Hydrates a single `payload_json` string with a zero-query fast path for hot rows. */
-export const hydrateColdPayload = Effect.fnUntraced(function* (
+/** Hydrates a single `payload_json` string with a zero-hop synchronous fast path for hot rows. */
+export function hydrateColdPayload(
   sql: SqlClient.SqlClient,
   payloadJson: string,
-): Effect.fn.Return<string, ColdPayloadError | SqlError.SqlError> {
-  if (!isColdStubJson(payloadJson)) return payloadJson;
-  const hydrated = yield* hydrateColdPayloadStrings(sql, [payloadJson]);
-  return hydrated[0]!;
-});
+  options?: { readonly threadId?: string | undefined },
+): Effect.Effect<string, ColdPayloadError | SqlError.SqlError> {
+  if (!isColdStubJson(payloadJson)) return Effect.succeed(payloadJson);
+  return hydrateColdPayloadStrings(sql, [payloadJson], options).pipe(
+    Effect.map((hydrated) => hydrated[0]!),
+  );
+}
 
 export type PerRowHydrationResult =
   | { readonly ok: true; readonly payload: string }
@@ -528,13 +589,15 @@ export type PerRowHydrationResult =
 
 /**
  * Per-row hydration that isolates missing or corrupted chunks to the affected rows rather than
- * failing the whole batch (used by `ProjectionStore.getUnreadableThreadIds`).
+ * failing the whole batch (used by `ProjectionStore.getUnreadableThreadIds` and shell hydration).
+ * Zero-hop synchronous fast path when all rows are hot.
  */
-export const hydrateColdPayloadsPerRow = Effect.fnUntraced(function* (
+export function hydrateColdPayloadsPerRow(
   sql: SqlClient.SqlClient,
   payloads: ReadonlyArray<string>,
-): Effect.fn.Return<ReadonlyArray<PerRowHydrationResult>, SqlError.SqlError> {
-  if (payloads.length === 0) return [];
+  options?: HydrateColdPayloadOptions,
+): Effect.Effect<ReadonlyArray<PerRowHydrationResult>, SqlError.SqlError> {
+  if (payloads.length === 0) return Effect.succeed([]);
 
   let pointers: Array<ColdStubPointer | undefined> | undefined;
   const chunkIdSet = new Set<number>();
@@ -551,75 +614,109 @@ export const hydrateColdPayloadsPerRow = Effect.fnUntraced(function* (
   }
 
   if (pointers === undefined) {
-    return payloads.map((payload): PerRowHydrationResult => ({ ok: true, payload }));
+    return Effect.succeed(
+      payloads.map((payload): PerRowHydrationResult => ({ ok: true, payload })),
+    );
   }
 
-  const startedAtNs = yield* Clock.monotonicTimeNanos;
-  const metrics = yield* ColdPayloadMetricsRef;
-  const chunksById = yield* loadColdChunks(sql, [...chunkIdSet]);
+  const resolvedPointers = pointers;
+  return Effect.gen(function* () {
+    const startedAtNs = yield* Clock.monotonicTimeNanos;
+    const metrics = yield* ColdPayloadMetricsRef;
+    const chunksById = yield* loadColdChunks(sql, [...chunkIdSet], options?.threadId);
 
-  const decodedByChunkId = new Map<
-    number,
-    | { readonly ok: true; readonly entries: ReadonlyArray<string> }
-    | { readonly ok: false; readonly error: ColdPayloadError }
-  >();
-  for (const chunkId of chunkIdSet) {
-    const chunk = chunksById.get(chunkId);
-    if (chunk === undefined) {
-      decodedByChunkId.set(chunkId, {
-        ok: false,
-        error: new ColdPayloadError({
-          reason: "Referenced cold payload chunk is missing",
-          chunkId,
-        }),
-      });
-      continue;
-    }
-    decodedByChunkId.set(chunkId, tryDecodeColdChunk(chunkId, chunk));
-  }
-
-  const results = new Array<PerRowHydrationResult>(payloads.length);
-  for (let i = 0; i < payloads.length; i++) {
-    const pointer = pointers[i];
-    if (pointer === undefined) {
-      results[i] = { ok: true, payload: payloads[i]! };
-      continue;
-    }
-    const decoded = decodedByChunkId.get(pointer.chunkId);
-    if (decoded === undefined || !decoded.ok) {
-      results[i] = {
-        ok: false,
-        error:
-          decoded?.error ??
-          new ColdPayloadError({
+    const decodedByChunkId = new Map<
+      number,
+      | { readonly ok: true; readonly entries: ReadonlyArray<string> }
+      | { readonly ok: false; readonly error: ColdPayloadError }
+    >();
+    for (const chunkId of chunkIdSet) {
+      const chunk = chunksById.get(chunkId);
+      if (chunk === undefined) {
+        decodedByChunkId.set(chunkId, {
+          ok: false,
+          error: new ColdPayloadError({
             reason: "Referenced cold payload chunk is missing",
+            chunkId,
+          }),
+        });
+        continue;
+      }
+      decodedByChunkId.set(chunkId, tryDecodeColdChunk(chunkId, chunk));
+    }
+
+    const results = new Array<PerRowHydrationResult>(payloads.length);
+    for (let i = 0; i < payloads.length; i++) {
+      const pointer = resolvedPointers[i];
+      if (pointer === undefined) {
+        results[i] = { ok: true, payload: payloads[i]! };
+        continue;
+      }
+      const chunk = chunksById.get(pointer.chunkId);
+      const expectedThreadId = expectedThreadIdAt(options, i);
+      if (
+        chunk !== undefined &&
+        expectedThreadId !== undefined &&
+        chunk.thread_id !== expectedThreadId
+      ) {
+        results[i] = {
+          ok: false,
+          error: new ColdPayloadError({
+            reason: "Cold payload chunk thread_id mismatch",
             chunkId: pointer.chunkId,
           }),
-      };
-      continue;
+        };
+        continue;
+      }
+      const decoded = decodedByChunkId.get(pointer.chunkId);
+      if (decoded === undefined || !decoded.ok) {
+        results[i] = {
+          ok: false,
+          error:
+            decoded?.error ??
+            new ColdPayloadError({
+              reason: "Referenced cold payload chunk is missing",
+              chunkId: pointer.chunkId,
+            }),
+        };
+        continue;
+      }
+      const entry = decoded.entries[pointer.index];
+      if (entry === undefined) {
+        results[i] = {
+          ok: false,
+          error: new ColdPayloadError({
+            reason: `Cold payload index ${pointer.index} out of bounds`,
+            chunkId: pointer.chunkId,
+          }),
+        };
+        continue;
+      }
+      const actualBytes = Buffer.byteLength(entry, "utf8");
+      if (actualBytes !== pointer.originalBytes) {
+        results[i] = {
+          ok: false,
+          error: new ColdPayloadError({
+            reason: `Cold payload byte length mismatch (${actualBytes} !== ${pointer.originalBytes})`,
+            chunkId: pointer.chunkId,
+          }),
+        };
+        continue;
+      }
+      results[i] = { ok: true, payload: entry };
     }
-    const entry = decoded.entries[pointer.index];
-    if (entry === undefined) {
-      results[i] = {
-        ok: false,
-        error: new ColdPayloadError({
-          reason: `Cold payload index ${pointer.index} out of bounds`,
-          chunkId: pointer.chunkId,
-        }),
-      };
-      continue;
-    }
-    results[i] = { ok: true, payload: entry };
-  }
 
-  const elapsedMs = Number((yield* Clock.monotonicTimeNanos) - startedAtNs) / 1_000_000;
-  metrics.onColdHydrateMs?.(elapsedMs);
-  const table = payloads.some((raw) => raw.startsWith(COLD_STUB_PREFIX) && raw.includes('"type":'))
-    ? ("turn_items" as const)
-    : ("nodes" as const);
-  yield* FeatureMetrics.sample(FeatureMetrics.storageColdHydrateMs, elapsedMs, { table });
-  return results;
-});
+    const elapsedMs = Number((yield* Clock.monotonicTimeNanos) - startedAtNs) / 1_000_000;
+    metrics.onColdHydrateMs?.(elapsedMs);
+    const table = payloads.some(
+      (raw) => raw.startsWith(COLD_STUB_PREFIX) && raw.includes('"type":'),
+    )
+      ? ("turn_items" as const)
+      : ("nodes" as const);
+    yield* FeatureMetrics.sample(FeatureMetrics.storageColdHydrateMs, elapsedMs, { table });
+    return results;
+  });
+}
 
 type CompactionCandidate = {
   readonly kind: "turn_item" | "node";
@@ -930,10 +1027,6 @@ const compactChunkBatch = Effect.fnUntraced(function* (
         { table, stage: "compressed" },
       );
     }
-    if (outcome.skippedChangedCount > 0) {
-      metrics.onColdBatch?.("changed");
-      yield* FeatureMetrics.count(FeatureMetrics.storageColdBatches, { outcome: "changed" });
-    }
     metrics.onColdBatch?.("ok");
     yield* FeatureMetrics.count(FeatureMetrics.storageColdBatches, { outcome: "committed" });
   } else if (outcome.status === "changed" || outcome.status === "thread_ineligible") {
@@ -947,10 +1040,42 @@ const compactChunkBatch = Effect.fnUntraced(function* (
   return outcome;
 });
 
+const eligibleTurnItemPredicate = (
+  sql: SqlClient.SqlClient,
+  prefix: "" | "item",
+  minPayloadBytes: number,
+) => {
+  const col = (name: string) => sql.literal(prefix === "" ? name : `${prefix}.${name}`);
+  return sql`
+    ${col("inline_work_output")} <> 1
+    AND length(${col("payload_json")}) >= ${minPayloadBytes}
+    AND substr(${col("payload_json")}, 1, 10) <> ${COLD_STUB_PREFIX}
+    AND json_valid(${col("payload_json")})
+    AND ${col("payload_json")} NOT LIKE '%htmlRender%'
+    AND ${col("payload_json")} NOT LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
+    AND ${col("payload_json")} NOT LIKE '%preview_recording_stop%'
+    AND ${col("payload_json")} NOT LIKE '%run_code%'
+    AND ${col("payload_json")} NOT LIKE '%"attachmentId"%'
+    AND ${col("payload_json")} NOT LIKE '%attachmentsByQuestionId%'
+    AND CASE
+      WHEN ${col("type")} IN ('user_message', 'assistant_message')
+        AND json_valid(${col("payload_json")})
+        THEN CASE
+          WHEN json_type(${col("payload_json")}, '$.attachments') = 'array'
+            AND json_array_length(${col("payload_json")}, '$.attachments') > 0
+            THEN 1
+          ELSE 0
+        END
+      ELSE 0
+    END = 0
+  `;
+};
+
 /**
  * Background lossless zstd compactor for idle threads' `turn_items` and `nodes` payloads.
- * Packs eligible payloads into `<= 256 KiB` raw chunks, verifies every chunk round-trip inside
- * its SQLite transaction before writing stubs, and yields cooperatively via `betweenPages`.
+ * Packs eligible payloads into `<= 256 KiB` raw chunks (never mixing tables in a chunk), verifies
+ * every chunk round-trip inside its SQLite transaction before writing stubs, isolates per-thread
+ * failures, and yields cooperatively via `betweenPages`.
  */
 export const compactColdPayloads = Effect.fn("ColdPayloadStore.compactColdPayloads")(function* (
   sql: SqlClient.SqlClient,
@@ -989,6 +1114,137 @@ export const compactColdPayloads = Effect.fn("ColdPayloadStore.compactColdPayloa
   let skippedChangedCount = 0;
   let verifyFailedCount = 0;
 
+  const compactThread = Effect.fnUntraced(function* (threadId: string) {
+    let pendingBatch: Array<CompactionCandidate> = [];
+    let pendingRawBytes = 2; // "[]"
+    let abortThread = false;
+
+    const flushBatch = Effect.fnUntraced(function* () {
+      if (pendingBatch.length === 0) return;
+      const batch = pendingBatch;
+      pendingBatch = [];
+      pendingRawBytes = 2;
+      const result = yield* compactChunkBatch(sql, threadId, cutoffIso, batch);
+      compactedTurnItems += result.compactedTurnItems;
+      compactedNodes += result.compactedNodes;
+      rawBytesCompacted += result.rawBytesCompacted;
+      compressedBytesWritten += result.compressedBytesWritten;
+      skippedChangedCount += result.skippedChangedCount;
+      if (result.status === "ok") {
+        chunksWritten++;
+      } else if (result.status === "verify_failed") {
+        verifyFailedCount++;
+        abortThread = true;
+      } else if (result.status === "thread_ineligible") {
+        abortThread = true;
+      }
+      yield* Effect.yieldNow;
+      yield* betweenPages;
+    });
+
+    const enqueueCandidate = Effect.fnUntraced(function* (candidate: CompactionCandidate) {
+      const jsonEntryBytes = jsonStringUtf8Bytes(candidate.payloadJson);
+      const serializedEntryBytes = jsonEntryBytes + (pendingBatch.length > 0 ? 1 : 0);
+      if (pendingBatch.length > 0 && pendingRawBytes + serializedEntryBytes > maxRawChunkBytes) {
+        yield* flushBatch();
+        if (abortThread) return;
+      }
+      pendingBatch.push(candidate);
+      pendingRawBytes += jsonEntryBytes + (pendingBatch.length > 1 ? 1 : 0);
+    });
+
+    // Scan eligible turn items in rowid pages.
+    let afterItemRowId = 0;
+    while (!abortThread) {
+      const rows = yield* sql<{
+        readonly row_id: number;
+        readonly turn_item_id: string;
+        readonly payload_json: string;
+      }>`
+        SELECT rowid AS row_id, turn_item_id, payload_json
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId}
+          AND rowid > ${afterItemRowId}
+          AND ${eligibleTurnItemPredicate(sql, "", minPayloadBytes)}
+        ORDER BY rowid ASC
+        LIMIT ${ROW_SCAN_PAGE_SIZE}
+      `.pipe(NodeSqliteClient.readOnly);
+
+      yield* Effect.yieldNow;
+      for (const row of rows) {
+        if (abortThread) break;
+        if (
+          isColdStubJson(row.payload_json) ||
+          turnItemPayloadHasAttachmentReference(row.payload_json)
+        ) {
+          continue;
+        }
+        const originalBytes = Buffer.byteLength(row.payload_json, "utf8");
+        const previewStub = buildTurnItemColdStub(
+          { chunkId: 1, index: 0, originalBytes },
+          row.payload_json,
+        );
+        if (previewStub === undefined || Buffer.byteLength(previewStub, "utf8") >= originalBytes) {
+          continue;
+        }
+        yield* enqueueCandidate({
+          kind: "turn_item",
+          id: row.turn_item_id,
+          payloadJson: row.payload_json,
+          originalBytes,
+        });
+      }
+      if (rows.length < ROW_SCAN_PAGE_SIZE) break;
+      afterItemRowId = rows[rows.length - 1]!.row_id;
+      yield* betweenPages;
+    }
+
+    // Flush turn_items before scanning nodes so chunks never mix tables.
+    if (!abortThread) {
+      yield* flushBatch();
+    }
+
+    // Scan eligible nodes in rowid pages.
+    let afterNodeRowId = 0;
+    while (!abortThread) {
+      const rows = yield* sql<{
+        readonly row_id: number;
+        readonly node_id: string;
+        readonly payload_json: string;
+      }>`
+        SELECT rowid AS row_id, node_id, payload_json
+        FROM orchestration_v2_projection_nodes
+        WHERE thread_id = ${threadId}
+          AND rowid > ${afterNodeRowId}
+          AND length(payload_json) >= ${minPayloadBytes}
+          AND substr(payload_json, 1, 10) <> ${COLD_STUB_PREFIX}
+          AND json_valid(payload_json)
+        ORDER BY rowid ASC
+        LIMIT ${ROW_SCAN_PAGE_SIZE}
+      `.pipe(NodeSqliteClient.readOnly);
+
+      yield* Effect.yieldNow;
+      for (const row of rows) {
+        if (abortThread) break;
+        if (isColdStubJson(row.payload_json)) continue;
+        const originalBytes = Buffer.byteLength(row.payload_json, "utf8");
+        yield* enqueueCandidate({
+          kind: "node",
+          id: row.node_id,
+          payloadJson: row.payload_json,
+          originalBytes,
+        });
+      }
+      if (rows.length < ROW_SCAN_PAGE_SIZE) break;
+      afterNodeRowId = rows[rows.length - 1]!.row_id;
+      yield* betweenPages;
+    }
+
+    if (!abortThread) {
+      yield* flushBatch();
+    }
+  });
+
   let afterThreadId = "";
   while (true) {
     const threads = yield* sql<{ readonly thread_id: string }>`
@@ -1000,15 +1256,14 @@ export const compactColdPayloads = Effect.fn("ColdPayloadStore.compactColdPayloa
           EXISTS (
             SELECT 1 FROM orchestration_v2_projection_turn_items AS item
             WHERE item.thread_id = t.thread_id
-              AND item.inline_work_output <> 1
-              AND length(item.payload_json) >= ${minPayloadBytes}
-              AND substr(item.payload_json, 1, 10) <> ${COLD_STUB_PREFIX}
+              AND ${eligibleTurnItemPredicate(sql, "item", minPayloadBytes)}
           )
           OR EXISTS (
             SELECT 1 FROM orchestration_v2_projection_nodes AS node
             WHERE node.thread_id = t.thread_id
               AND length(node.payload_json) >= ${minPayloadBytes}
               AND substr(node.payload_json, 1, 10) <> ${COLD_STUB_PREFIX}
+              AND json_valid(node.payload_json)
           )
         )
       ORDER BY t.thread_id ASC
@@ -1018,147 +1273,14 @@ export const compactColdPayloads = Effect.fn("ColdPayloadStore.compactColdPayloa
     if (threads.length === 0) break;
 
     for (const { thread_id: threadId } of threads) {
-      let pendingBatch: Array<CompactionCandidate> = [];
-      let pendingRawBytes = 2; // "[]"
-      let abortThread = false;
-
-      const flushBatch = Effect.fnUntraced(function* () {
-        if (pendingBatch.length === 0) return;
-        const batch = pendingBatch;
-        pendingBatch = [];
-        pendingRawBytes = 2;
-        const result = yield* compactChunkBatch(sql, threadId, cutoffIso, batch);
-        compactedTurnItems += result.compactedTurnItems;
-        compactedNodes += result.compactedNodes;
-        rawBytesCompacted += result.rawBytesCompacted;
-        compressedBytesWritten += result.compressedBytesWritten;
-        skippedChangedCount += result.skippedChangedCount;
-        if (result.status === "ok") {
-          chunksWritten++;
-        } else if (result.status === "verify_failed") {
-          verifyFailedCount++;
-          abortThread = true;
-        } else if (result.status === "thread_ineligible") {
-          abortThread = true;
-        }
-        yield* Effect.yieldNow;
-        yield* betweenPages;
-      });
-
-      const enqueueCandidate = Effect.fnUntraced(function* (candidate: CompactionCandidate) {
-        const jsonEntryBytes = jsonStringUtf8Bytes(candidate.payloadJson);
-        const serializedEntryBytes = jsonEntryBytes + (pendingBatch.length > 0 ? 1 : 0);
-        if (pendingBatch.length > 0 && pendingRawBytes + serializedEntryBytes > maxRawChunkBytes) {
-          yield* flushBatch();
-          if (abortThread) return;
-        }
-        pendingBatch.push(candidate);
-        pendingRawBytes += jsonEntryBytes + (pendingBatch.length > 1 ? 1 : 0);
-      });
-
-      // Scan eligible turn items in rowid pages.
-      let afterItemRowId = 0;
-      while (!abortThread) {
-        const rows = yield* sql<{
-          readonly row_id: number;
-          readonly turn_item_id: string;
-          readonly payload_json: string;
-        }>`
-          SELECT rowid AS row_id, turn_item_id, payload_json
-          FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId}
-            AND rowid > ${afterItemRowId}
-            AND inline_work_output <> 1
-            AND length(payload_json) >= ${minPayloadBytes}
-            AND substr(payload_json, 1, 10) <> ${COLD_STUB_PREFIX}
-            AND payload_json NOT LIKE '%htmlRender%'
-            AND payload_json NOT LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
-            AND payload_json NOT LIKE '%preview_recording_stop%'
-            AND payload_json NOT LIKE '%run_code%'
-            AND payload_json NOT LIKE '%"attachmentId"%'
-            AND payload_json NOT LIKE '%attachmentsByQuestionId%'
-            AND COALESCE(
-              type IN ('user_message', 'assistant_message')
-                AND json_valid(payload_json)
-                AND json_type(payload_json, '$.attachments') = 'array'
-                AND json_array_length(payload_json, '$.attachments') > 0,
-              0
-            ) = 0
-          ORDER BY rowid ASC
-          LIMIT ${ROW_SCAN_PAGE_SIZE}
-        `.pipe(NodeSqliteClient.readOnly);
-
-        yield* Effect.yieldNow;
-        for (const row of rows) {
-          if (abortThread) break;
-          if (
-            isColdStubJson(row.payload_json) ||
-            turnItemPayloadHasAttachmentReference(row.payload_json)
-          ) {
-            continue;
-          }
-          const originalBytes = Buffer.byteLength(row.payload_json, "utf8");
-          const previewStub = buildTurnItemColdStub(
-            { chunkId: 1, index: 0, originalBytes },
-            row.payload_json,
-          );
-          if (
-            previewStub === undefined ||
-            Buffer.byteLength(previewStub, "utf8") >= originalBytes
-          ) {
-            continue;
-          }
-          yield* enqueueCandidate({
-            kind: "turn_item",
-            id: row.turn_item_id,
-            payloadJson: row.payload_json,
-            originalBytes,
-          });
-        }
-        if (rows.length < ROW_SCAN_PAGE_SIZE) break;
-        afterItemRowId = rows[rows.length - 1]!.row_id;
-        yield* betweenPages;
-      }
-
-      // Scan eligible nodes in rowid pages.
-      let afterNodeRowId = 0;
-      while (!abortThread) {
-        const rows = yield* sql<{
-          readonly row_id: number;
-          readonly node_id: string;
-          readonly payload_json: string;
-        }>`
-          SELECT rowid AS row_id, node_id, payload_json
-          FROM orchestration_v2_projection_nodes
-          WHERE thread_id = ${threadId}
-            AND rowid > ${afterNodeRowId}
-            AND length(payload_json) >= ${minPayloadBytes}
-            AND substr(payload_json, 1, 10) <> ${COLD_STUB_PREFIX}
-            AND json_valid(payload_json)
-          ORDER BY rowid ASC
-          LIMIT ${ROW_SCAN_PAGE_SIZE}
-        `.pipe(NodeSqliteClient.readOnly);
-
-        yield* Effect.yieldNow;
-        for (const row of rows) {
-          if (abortThread) break;
-          if (isColdStubJson(row.payload_json)) continue;
-          const originalBytes = Buffer.byteLength(row.payload_json, "utf8");
-          yield* enqueueCandidate({
-            kind: "node",
-            id: row.node_id,
-            payloadJson: row.payload_json,
-            originalBytes,
-          });
-        }
-        if (rows.length < ROW_SCAN_PAGE_SIZE) break;
-        afterNodeRowId = rows[rows.length - 1]!.row_id;
-        yield* betweenPages;
-      }
-
-      if (!abortThread) {
-        yield* flushBatch();
-      }
+      yield* compactThread(threadId).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Skipping cold payload compaction for thread after error", {
+            threadId,
+            cause,
+          }),
+        ),
+      );
     }
 
     if (threads.length < THREAD_SCAN_PAGE_SIZE) break;
@@ -1180,13 +1302,32 @@ export const compactColdPayloads = Effect.fn("ColdPayloadStore.compactColdPayloa
 /**
  * Deletes chunks in `orchestration_v2_cold_payloads` that are no longer referenced by any `$cold`
  * stub in `orchestration_v2_projection_turn_items` or `orchestration_v2_projection_nodes`.
- * Runs reference scan and deletion per thread inside a single write transaction so concurrent
- * thaws or compactions can never race with GC.
+ * Scans each thread read-only first so threads with no orphans never acquire a write lock; only
+ * threads with candidate orphans enter a write transaction to re-verify and delete.
  */
 export const sweepOrphanColdChunks = Effect.fn("ColdPayloadStore.sweepOrphanColdChunks")(function* (
   sql: SqlClient.SqlClient,
   betweenPages: Effect.Effect<void> = Effect.void,
 ): Effect.fn.Return<{ readonly deletedChunkCount: number }, SqlError.SqlError> {
+  const findOrphanChunkIds = (threadId: string) =>
+    sql<{ readonly chunk_id: number }>`
+      SELECT chunk_id
+      FROM orchestration_v2_cold_payloads
+      WHERE thread_id = ${threadId}
+      EXCEPT
+      SELECT CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.$cold[0]') END
+      FROM orchestration_v2_projection_turn_items
+      WHERE thread_id = ${threadId}
+        AND substr(payload_json, 1, 10) = ${COLD_STUB_PREFIX}
+        AND json_valid(payload_json)
+      EXCEPT
+      SELECT CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.$cold[0]') END
+      FROM orchestration_v2_projection_nodes
+      WHERE thread_id = ${threadId}
+        AND substr(payload_json, 1, 10) = ${COLD_STUB_PREFIX}
+        AND json_valid(payload_json)
+    `;
+
   let deletedChunkCount = 0;
   let afterThreadId = "";
 
@@ -1202,50 +1343,31 @@ export const sweepOrphanColdChunks = Effect.fn("ColdPayloadStore.sweepOrphanCold
     if (threads.length === 0) break;
 
     for (const { thread_id: threadId } of threads) {
-      deletedChunkCount += yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const chunks = yield* sql<{ readonly chunk_id: number }>`
-              SELECT chunk_id
-              FROM orchestration_v2_cold_payloads
-              WHERE thread_id = ${threadId}
-            `;
-          if (chunks.length === 0) return 0;
+      const candidateOrphans = yield* findOrphanChunkIds(threadId).pipe(NodeSqliteClient.readOnly);
+      if (candidateOrphans.length > 0) {
+        const candidateSet = new Set(candidateOrphans.map((row) => row.chunk_id));
+        deletedChunkCount += yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const confirmedRows = yield* findOrphanChunkIds(threadId);
+            const confirmedOrphans = confirmedRows
+              .map((row) => row.chunk_id)
+              .filter((chunkId) => candidateSet.has(chunkId));
+            if (confirmedOrphans.length === 0) return 0;
 
-          const referencedRows = yield* sql<{ readonly chunk_id: number | null }>`
-              SELECT DISTINCT json_extract(payload_json, '$.$cold[0]') AS chunk_id
-              FROM orchestration_v2_projection_turn_items
-              WHERE thread_id = ${threadId}
-                AND substr(payload_json, 1, 10) = ${COLD_STUB_PREFIX}
-                AND json_valid(payload_json)
-              UNION
-              SELECT DISTINCT json_extract(payload_json, '$.$cold[0]') AS chunk_id
-              FROM orchestration_v2_projection_nodes
-              WHERE thread_id = ${threadId}
-                AND substr(payload_json, 1, 10) = ${COLD_STUB_PREFIX}
-                AND json_valid(payload_json)
-            `;
-          const referenced = new Set<number>();
-          for (const row of referencedRows) {
-            if (typeof row.chunk_id === "number") referenced.add(row.chunk_id);
-          }
-
-          const orphans = chunks
-            .map((row) => row.chunk_id)
-            .filter((chunkId) => !referenced.has(chunkId));
-          if (orphans.length === 0) return 0;
-
-          let deleted = 0;
-          for (const batch of Arr.chunksOf(orphans, CHUNK_SELECT_BATCH_SIZE)) {
-            const removed = yield* sql<{ readonly chunk_id: number }>`
+            let deleted = 0;
+            for (const batch of Arr.chunksOf(confirmedOrphans, CHUNK_SELECT_BATCH_SIZE)) {
+              const removed = yield* sql<{ readonly chunk_id: number }>`
                 DELETE FROM orchestration_v2_cold_payloads
-                WHERE chunk_id IN ${sql.in(batch)}
+                WHERE thread_id = ${threadId}
+                  AND chunk_id IN ${sql.in(batch)}
                 RETURNING chunk_id
               `;
-            deleted += removed.length;
-          }
-          return deleted;
-        }),
-      );
+              deleted += removed.length;
+            }
+            return deleted;
+          }),
+        );
+      }
       yield* Effect.yieldNow;
       yield* betweenPages;
     }

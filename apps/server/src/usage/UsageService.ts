@@ -61,8 +61,13 @@ import {
   type RetiredRollupEntry,
 } from "./usageAggregation.ts";
 import {
+  isSqliteBusyError,
+  isSqliteCorruptionOrIoError,
   openUsageCacheWithMigration,
+  quarantineUsageCacheDb,
   readUsageCacheRevision,
+  RETIREMENT_EXCLUDED_PROVIDERS,
+  safeCloseUsageCacheDb,
   USAGE_CACHE_DB_FILE_NAME,
   volumeDeviceId,
   type CacheByteStats,
@@ -98,6 +103,10 @@ import {
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
+
+class UsageSqliteError extends Schema.TaggedError<UsageSqliteError>()("UsageSqliteError", {
+  cause: Schema.Defect(),
+}) {}
 
 const LITELLM_RATES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -188,6 +197,16 @@ const encodePersistedSummaryCache = Schema.encodeEffect(
   Schema.fromJsonString(PersistedSummaryCacheFile),
 );
 
+function parseSqliteRevision(revision: string | null): number | null {
+  if (revision === null) return null;
+  const parsed = Number.parseInt(revision, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+const retirementExcludedProviders: ReadonlySet<UsageProviderKind> = new Set(
+  RETIREMENT_EXCLUDED_PROVIDERS,
+);
+
 function commitUsageCacheBatch(
   db: UsageCacheDb,
   batch: UsageCacheCommitBatch,
@@ -198,14 +217,14 @@ function commitUsageCacheBatch(
       readonly byteStats: CacheByteStats;
       readonly hasPendingMaintenance: boolean;
     }
-  | { readonly ok: false } {
+  | { readonly ok: false; readonly cause: unknown } {
   try {
     const result = db.commitBatch(batch);
     const byteStats = db.getCacheByteStats();
     const hasPendingMaintenance = db.hasPendingMaintenance();
     return { ok: true, result, byteStats, hasPendingMaintenance };
-  } catch {
-    return { ok: false };
+  } catch (cause) {
+    return { ok: false, cause };
   }
 }
 
@@ -1008,31 +1027,147 @@ export const make = Effect.gen(function* () {
     }
   }).pipe(Effect.ignore);
 
+  const handleSqliteFailure = Effect.fn("UsageService.handleSqliteFailure")(function* (
+    failedDb: UsageCacheDb | null,
+    cause: unknown,
+  ) {
+    if (isSqliteBusyError(cause)) {
+      yield* Effect.logWarning("usage-cache.sqlite temporarily busy", { cause });
+      return;
+    }
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (failedDb !== null && cacheDb === failedDb) {
+      cacheDb = null;
+      dbHasPendingMaintenance = false;
+    }
+    if (isSqliteCorruptionOrIoError(cause)) {
+      const quarantined = yield* Effect.sync(() =>
+        quarantineUsageCacheDb(usageCacheDbPath, nowMs, failedDb),
+      );
+      yield* FeatureMetrics.count(FeatureMetrics.usageCacheMigration, { outcome: "failed" });
+      yield* Effect.logWarning(
+        "quarantined corrupt usage-cache.sqlite and fell back to JSON cache",
+        { quarantined, cause },
+      );
+    } else {
+      yield* Effect.sync(() => safeCloseUsageCacheDb(failedDb));
+      yield* FeatureMetrics.count(FeatureMetrics.usageCacheMigration, { outcome: "failed" });
+      yield* Effect.logWarning("usage-cache.sqlite operation failed; falling back to JSON cache", {
+        cause,
+      });
+    }
+  });
+
+  const loadLegacyScanCacheJson = Effect.gen(function* () {
+    const readDocument = (filePath: string) =>
+      fileSystem.readFileString(filePath).pipe(
+        Effect.flatMap((raw) => decodeScanCacheFile(raw)),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+    let document = yield* readDocument(scanCachePath);
+    const current = document !== null;
+    for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
+      if (document !== null) break;
+      document = yield* readDocument(path.join(config.stateDir, fileName));
+      cacheDirty = document !== null;
+    }
+    if (document === null) {
+      scanCacheLoaded = true;
+      return;
+    }
+    const decoded = decodeScanCache(document, transcriptFormats);
+    for (const [filePath, entry] of decoded) setFileCache(filePath, entry);
+    if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
+    scanCacheLoaded = true;
+    const saved = (document as { readonly files?: unknown }).files;
+    const complete =
+      typeof saved === "object" && saved !== null && Object.keys(saved).length === decoded.size;
+    const sources = decodeCachedSources(document);
+    if (Option.isSome(sources)) {
+      for (const [key, source] of Object.entries(sources.value.sources))
+        sourceCache.set(key, source);
+      // Coverage describes the saved files, so it needs every one, in this version's format.
+      if (current && complete && fileCache.size > 0) {
+        for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
+          coveredSince.set(key, since);
+      }
+    }
+  });
+
   let scanCacheLoaded = false;
-  // Share first loads so concurrent readers cannot scan against a still-empty cache.
-  const ensureScanCacheLoaded = yield* Effect.cached(
+  const loadScanCacheLock = yield* Semaphore.make(1);
+  // Share first loads via a semaphore + completion flag so transient locks retry cleanly and
+  // SQLite corruption recovers without permanently memoizing a defect.
+  const ensureScanCacheLoaded = loadScanCacheLock.withPermit(
     Effect.gen(function* () {
-      const opened = yield* Effect.sync(() =>
-        openUsageCacheWithMigration({
-          stateDir: config.stateDir,
-          formats: transcriptFormats,
+      if (scanCacheLoaded) return;
+      const nowMs = yield* Clock.currentTimeMillis;
+      const openAttempt = yield* Effect.try({
+        try: () =>
+          openUsageCacheWithMigration({
+            stateDir: config.stateDir,
+            formats: transcriptFormats,
+            nowMs,
+          }),
+        catch: (cause) => new UsageSqliteError({ cause }),
+      }).pipe(
+        Effect.map((opened) => ({ ok: true as const, opened })),
+        Effect.catch(({ cause }) => {
+          if (isSqliteBusyError(cause)) {
+            return Effect.fail(
+              new UsageReadError({
+                reason: "scanFailed",
+                detail: "Usage cache database is temporarily locked.",
+                cause,
+              }),
+            );
+          }
+          return handleSqliteFailure(null, cause).pipe(Effect.as({ ok: false as const }));
         }),
       );
+      if (!openAttempt.ok) {
+        yield* loadLegacyScanCacheJson;
+        return;
+      }
+      const { opened } = openAttempt;
       if (opened.outcome !== null) {
         yield* FeatureMetrics.count(FeatureMetrics.usageCacheMigration, {
           outcome: opened.outcome,
         });
       }
       if (opened.mode === "sqlite") {
+        const loadAttempt = yield* Effect.try({
+          try: () => {
+            const active = opened.db.loadActiveFiles(transcriptFormats);
+            const storedSources = opened.db.listSources();
+            const aliases = opened.db.getSourceAliases();
+            const byteStats = opened.db.getCacheByteStats();
+            const pendingMaintenance = opened.db.hasPendingMaintenance();
+            return { active, storedSources, aliases, byteStats, pendingMaintenance };
+          },
+          catch: (cause) => new UsageSqliteError({ cause }),
+        }).pipe(
+          Effect.map((loaded) => ({ ok: true as const, loaded })),
+          Effect.catch(({ cause }) => {
+            if (isSqliteBusyError(cause)) {
+              safeCloseUsageCacheDb(opened.db);
+              return Effect.fail(
+                new UsageReadError({
+                  reason: "scanFailed",
+                  detail: "Usage cache database is temporarily locked.",
+                  cause,
+                }),
+              );
+            }
+            return handleSqliteFailure(opened.db, cause).pipe(Effect.as({ ok: false as const }));
+          }),
+        );
+        if (!loadAttempt.ok) {
+          yield* loadLegacyScanCacheJson;
+          return;
+        }
+        const { loaded } = loadAttempt;
         cacheDb = opened.db;
-        const loaded = yield* Effect.sync(() => {
-          const active = opened.db.loadActiveFiles(transcriptFormats);
-          const storedSources = opened.db.listSources();
-          const aliases = opened.db.getSourceAliases();
-          const byteStats = opened.db.getCacheByteStats();
-          const pendingMaintenance = opened.db.hasPendingMaintenance();
-          return { active, storedSources, aliases, byteStats, pendingMaintenance };
-        });
         dbHasPendingMaintenance = loaded.pendingMaintenance;
         for (const [key, alias] of loaded.aliases) sourceCache.set(key, alias);
         for (const src of loaded.storedSources) {
@@ -1059,39 +1194,7 @@ export const make = Effect.gen(function* () {
       }
 
       // Fallback to legacy JSON reader if SQLite could not open or migration parity failed.
-      const readDocument = (filePath: string) =>
-        fileSystem.readFileString(filePath).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchCause(() => Effect.succeed(null)),
-        );
-      let document = yield* readDocument(scanCachePath);
-      const current = document !== null;
-      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-        if (document !== null) break;
-        document = yield* readDocument(path.join(config.stateDir, fileName));
-        cacheDirty = document !== null;
-      }
-      if (document === null) {
-        scanCacheLoaded = true;
-        return;
-      }
-      const decoded = decodeScanCache(document, transcriptFormats);
-      for (const [filePath, entry] of decoded) setFileCache(filePath, entry);
-      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
-      scanCacheLoaded = true;
-      const saved = (document as { readonly files?: unknown }).files;
-      const complete =
-        typeof saved === "object" && saved !== null && Object.keys(saved).length === decoded.size;
-      const sources = decodeCachedSources(document);
-      if (Option.isSome(sources)) {
-        for (const [key, source] of Object.entries(sources.value.sources))
-          sourceCache.set(key, source);
-        // Coverage describes the saved files, so it needs every one, in this version's format.
-        if (current && complete && fileCache.size > 0) {
-          for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
-            coveredSince.set(key, since);
-        }
-      }
+      yield* loadLegacyScanCacheJson;
     }),
   );
 
@@ -1099,6 +1202,7 @@ export const make = Effect.gen(function* () {
     readonly summary: UsageSummary;
     readonly ratesVersion: number;
     readonly fileCacheVersion: number;
+    readonly sqliteRevision: number | null;
     readonly fromDisk?: boolean;
   }
 
@@ -1213,12 +1317,14 @@ export const make = Effect.gen(function* () {
     summary: UsageSummary,
     entryRatesVersion: number,
     entryFileCacheVersion: number,
+    entrySqliteRevision: number | null,
   ) => {
     if (persistedSummaries.has(key)) persistedSummaries.delete(key);
     persistedSummaries.set(key, {
       summary,
       ratesVersion: entryRatesVersion,
       fileCacheVersion: entryFileCacheVersion,
+      sqliteRevision: entrySqliteRevision,
     });
     if (persistedSummaries.size > PERSISTED_SUMMARY_LIMIT) {
       const oldest = persistedSummaries.keys().next().value;
@@ -1227,13 +1333,18 @@ export const make = Effect.gen(function* () {
     summaryCacheDirty = true;
   };
 
+  const safeReadUsageCacheRevision = Effect.try({
+    try: () => readUsageCacheRevision(usageCacheDbPath),
+    catch: (cause) => new UsageSqliteError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => null));
+
   const ensurePersistedSummariesLoaded = yield* Effect.cached(
     Effect.gen(function* () {
       const raw = yield* fileSystem.readFileString(summaryCachePath);
       const saved = yield* decodePersistedSummaryCache(raw);
       if (saved.contractVersion !== USAGE_CONTRACT_VERSION) return;
       const [currentRevision, ratesStat] = yield* Effect.all([
-        Effect.sync(() => readUsageCacheRevision(usageCacheDbPath)),
+        safeReadUsageCacheRevision,
         statFingerprint(ratesCachePath),
       ]);
       // Drop stale disk snapshots on load so a later flush can never re-stamp them as valid.
@@ -1272,17 +1383,29 @@ export const make = Effect.gen(function* () {
           ratesCacheMtimeMs: saved.ratesCacheMtimeMs,
         };
       }
+      const loadedSqliteRevision =
+        saved.version === 2 ? parseSqliteRevision(saved.scanCacheRevision) : null;
       for (const entry of saved.entries) {
         if (!persistedSummaries.has(entry.key)) {
           persistedSummaries.set(entry.key, {
             summary: entry.summary,
             ratesVersion: -1,
             fileCacheVersion: -1,
+            sqliteRevision: loadedSqliteRevision,
             fromDisk: true,
           });
         }
       }
     }).pipe(Effect.ignoreCause),
+  );
+
+  const flushScanReaders = Effect.forEach(
+    scanReaders,
+    ({ reader }) =>
+      reader.awaitPersisted === undefined
+        ? Effect.void
+        : reader.awaitPersisted(config.stateDir).pipe(Effect.provideContext(readerContext)),
+    { concurrency: "unbounded", discard: true },
   );
 
   const writeScanCache = makeScanCacheWriter(transcriptFormats);
@@ -1326,27 +1449,61 @@ export const make = Effect.gen(function* () {
           const seq = fileSeqs.get(filePath);
           if (seq !== undefined) dirtySeqsList.push({ path: filePath, provider, seq });
         }
+        const willRunMaintenance = walkObservationsSnapshot.size > 0 || dbHasPendingMaintenance;
         const nowMs = yield* Clock.currentTimeMillis;
-        const committed = yield* Effect.sync(() =>
-          commitUsageCacheBatch(db, {
-            formats: transcriptFormats,
-            nowMs,
-            sources: [...dirtySourcesSnapshot.values()],
-            ...(aliasesWasDirty ? { sourceAliases: new Map(sourceCache) } : {}),
-            dirtyFiles: dirtyFilesList,
-            deletedPaths: deletedPathsSnapshot,
-            dirtySeqs: dirtySeqsList,
-            walkObservations: [...walkObservationsSnapshot.values()],
-            ...(retentionSnapshot > 0 ? { retentionCutoffMs: retentionSnapshot } : {}),
-            runMaintenance: walkObservationsSnapshot.size > 0 || dbHasPendingMaintenance,
-          }),
-        );
+        // Pass already-loaded in-memory active dedupeKeys so retirement never decompresses
+        // thousands of active file_blobs synchronously inside the SQLite write transaction.
+        let liveDedupeKeysByPath: Map<string, readonly string[]> | undefined;
+        if (willRunMaintenance && walkObservationsSnapshot.size > 0) {
+          liveDedupeKeysByPath = new Map();
+          for (const [filePath, entry] of fileCache) {
+            liveDedupeKeysByPath.set(filePath, getFileMeta(entry).uniqueDedupeKeys);
+          }
+          for (const deletedPath of deletedPathsSnapshot) {
+            liveDedupeKeysByPath.delete(deletedPath);
+          }
+          for (const item of dirtyFilesList) {
+            liveDedupeKeysByPath.set(item.path, getFileMeta(item.entry).uniqueDedupeKeys);
+          }
+        }
+        const committed = yield* Effect.try({
+          try: () =>
+            commitUsageCacheBatch(db, {
+              formats: transcriptFormats,
+              nowMs,
+              sources: [...dirtySourcesSnapshot.values()],
+              ...(aliasesWasDirty ? { sourceAliases: new Map(sourceCache) } : {}),
+              dirtyFiles: dirtyFilesList,
+              deletedPaths: deletedPathsSnapshot,
+              dirtySeqs: dirtySeqsList,
+              walkObservations: [...walkObservationsSnapshot.values()],
+              ...(liveDedupeKeysByPath === undefined ? {} : { liveDedupeKeysByPath }),
+              ...(retentionSnapshot > 0 ? { retentionCutoffMs: retentionSnapshot } : {}),
+              runMaintenance: willRunMaintenance,
+            }),
+          catch: (cause) => new UsageSqliteError({ cause }),
+        }).pipe(Effect.orElseSucceed(({ cause }) => ({ ok: false as const, cause })));
         if (committed.ok) {
           dbHasPendingMaintenance = committed.hasPendingMaintenance;
           for (const retiredPath of committed.result.retiredPaths) {
             deleteFileCache(retiredPath, { persistDelete: false, preserveVersion: true });
           }
           persistedFileCacheVersion = snapshotFileCacheVersion;
+          if (committed.result.changed && !committed.result.expiredRollups) {
+            const prevRev = parseSqliteRevision(committed.result.previousRevision);
+            const nextRev = parseSqliteRevision(committed.result.revision);
+            if (prevRev !== null && nextRev !== null) {
+              for (const [key, entry] of persistedSummaries) {
+                if (
+                  !entry.fromDisk &&
+                  entry.fileCacheVersion === snapshotFileCacheVersion &&
+                  entry.sqliteRevision === prevRev
+                ) {
+                  persistedSummaries.set(key, { ...entry, sqliteRevision: nextRev });
+                }
+              }
+            }
+          }
           if (committed.result.retiredCount > 0) {
             yield* FeatureMetrics.count(
               FeatureMetrics.usageRetiredFiles,
@@ -1395,6 +1552,7 @@ export const make = Effect.gen(function* () {
           if (aliasesWasDirty) sourceAliasesDirty = true;
           pendingRetentionCutoffMs = Math.max(pendingRetentionCutoffMs, retentionSnapshot);
           cacheDirty = true;
+          yield* handleSqliteFailure(db, committed.cause);
         }
       }
     } else if (cacheDirty) {
@@ -1433,14 +1591,33 @@ export const make = Effect.gen(function* () {
       persistedFileCacheVersion === fileCacheVersion &&
       persistedRatesVersion === ratesVersion
     ) {
+      // Flush scan readers (including AntigravityUsage) before reading meta.revision so debounced
+      // writes from scan readers cannot bump revision right after we stamp the summary cache.
+      yield* flushScanReaders;
       const ratesStat = yield* statFingerprint(ratesCachePath);
       const activeDb = cacheDb;
-      const sqliteRevision =
-        activeDb !== null ? yield* Effect.sync(() => activeDb.getRevision()) : null;
-      const jsonScanStat = sqliteRevision === null ? yield* statFingerprint(scanCachePath) : null;
+      let sqliteRevisionFailed = false;
+      const sqliteRevision: string | null =
+        activeDb !== null
+          ? yield* Effect.try({
+              try: () => activeDb.getRevision(),
+              catch: (cause) => new UsageSqliteError({ cause }),
+            }).pipe(
+              Effect.catch(({ cause }) => {
+                sqliteRevisionFailed = true;
+                return handleSqliteFailure(activeDb, cause).pipe(Effect.as(null));
+              }),
+            )
+          : null;
+      const currentRevisionNumber = parseSqliteRevision(sqliteRevision);
+      const jsonScanStat =
+        !sqliteRevisionFailed && sqliteRevision === null
+          ? yield* statFingerprint(scanCachePath)
+          : null;
       // Keep summaryCacheDirty set if the scan cache snapshot is not on disk yet or drifted from
       // in-memory state, so the next flush writes both together.
       if (
+        !sqliteRevisionFailed &&
         !cacheDirty &&
         persistedFileCacheVersion === fileCacheVersion &&
         persistedRatesVersion === ratesVersion &&
@@ -1450,8 +1627,17 @@ export const make = Effect.gen(function* () {
         const matchingEntries: Array<{ readonly key: string; readonly summary: UsageSummary }> = [];
         for (const [key, entry] of persistedSummaries) {
           const matches = entry.fromDisk
-            ? !ratesFileUpdatedSinceBoot && !scanCacheChangedSinceBoot
-            : entry.ratesVersion === ratesVersion && entry.fileCacheVersion === fileCacheVersion;
+            ? !ratesFileUpdatedSinceBoot &&
+              !scanCacheChangedSinceBoot &&
+              (sqliteRevision !== null
+                ? persistedSummaryMeta?.kind === "sqlite" &&
+                  sqliteRevision === persistedSummaryMeta.scanCacheRevision
+                : persistedSummaryMeta?.kind === "json")
+            : entry.ratesVersion === ratesVersion &&
+              entry.fileCacheVersion === fileCacheVersion &&
+              (sqliteRevision !== null
+                ? currentRevisionNumber !== null && entry.sqliteRevision === currentRevisionNumber
+                : entry.sqliteRevision === null);
           if (matches) {
             matchingEntries.push({ key, summary: entry.summary });
           } else {
@@ -1524,17 +1710,6 @@ export const make = Effect.gen(function* () {
     const waiting = persistDebounceFiber;
     persistDebounceFiber = undefined;
     return (waiting !== undefined ? Fiber.interrupt(waiting) : Effect.void).pipe(
-      // Flush scan readers (including AntigravityUsage) first so summary cache stamps the final SQLite revision.
-      Effect.andThen(
-        Effect.forEach(
-          scanReaders,
-          ({ reader }) =>
-            reader.awaitPersisted === undefined
-              ? Effect.void
-              : reader.awaitPersisted(config.stateDir).pipe(Effect.provideContext(readerContext)),
-          { concurrency: "unbounded", discard: true },
-        ),
-      ),
       Effect.andThen(Fiber.awaitAll([...pendingPersists])),
       Effect.andThen(
         Effect.suspend(() =>
@@ -1543,6 +1718,8 @@ export const make = Effect.gen(function* () {
             : Effect.void,
         ),
       ),
+      // Ensure scan readers (including AntigravityUsage) are flushed even when summaryCacheDirty was false.
+      Effect.andThen(flushScanReaders),
       Effect.asVoid,
     );
   });
@@ -1792,14 +1969,24 @@ export const make = Effect.gen(function* () {
       if (dbHasPendingMaintenance) {
         cacheDirty = true;
       } else {
+        const canRetireProvider = !retirementExcludedProviders.has(provider);
         for (const [cachedPath, cachedEntry] of fileCache) {
-          if (
-            cachedEntry.provider === provider &&
-            isWithinDirectory(cachedPath, dir) &&
-            !presentPaths.has(cachedPath)
-          ) {
-            cacheDirty = true;
-            break;
+          if (cachedEntry.provider !== provider || !isWithinDirectory(cachedPath, dir)) continue;
+          if (!presentPaths.has(cachedPath)) {
+            if (canRetireProvider) {
+              cacheDirty = true;
+              break;
+            }
+          } else {
+            const currentSource = fileSources.get(cachedPath);
+            if (
+              currentSource !== undefined &&
+              currentSource.root !== dir &&
+              knownSourceVolumes.get(`${provider}\0${currentSource.root}`) === null
+            ) {
+              fileSources.set(cachedPath, { provider, root: dir });
+              cacheDirty = true;
+            }
           }
         }
       }
@@ -2024,9 +2211,7 @@ export const make = Effect.gen(function* () {
         let cacheMatches = false;
         if (ratesMatch) {
           if (persistedSummaryMeta.kind === "sqlite") {
-            const currentRevision = yield* Effect.sync(() =>
-              readUsageCacheRevision(usageCacheDbPath),
-            );
+            const currentRevision = yield* safeReadUsageCacheRevision;
             cacheMatches =
               currentRevision !== null &&
               currentRevision === persistedSummaryMeta.scanCacheRevision;
@@ -2057,6 +2242,7 @@ export const make = Effect.gen(function* () {
           });
           if (markedRefreshing) {
             yield* Effect.all([ensureScanCacheLoaded, loadSavedRates], { concurrency: 2 }).pipe(
+              Effect.ignore,
               Effect.forkIn(serviceScope),
             );
             const finishedAtMs = yield* Clock.currentTimeMillis;
@@ -2279,21 +2465,69 @@ export const make = Effect.gen(function* () {
     const minRetiredSlot = Math.floor(retainedSinceMs / QUARTER_HOUR_MS);
     const maxRetiredSlot = Math.floor(windowEndMs / QUARTER_HOUR_MS);
     const activeRollupDb = cacheDb;
-    const retiredRollupsByDir: ReadonlyArray<readonly RetiredRollupEntry[]> =
+    const emptyRetiredSnapshot: {
+      readonly sqliteRevision: number | null;
+      readonly rollupsByDir: ReadonlyArray<readonly RetiredRollupEntry[]>;
+      readonly retiredKeys: ReadonlySet<string>;
+    } = {
+      sqliteRevision: null,
+      rollupsByDir: scannedDirs.map(() => []),
+      retiredKeys: new Set<string>(),
+    };
+    const retiredSnapshot =
       activeRollupDb === null
-        ? scannedDirs.map(() => [])
-        : yield* Effect.sync(() =>
-            scannedDirs.map(({ provider, dir }) =>
-              transcriptFormats.has(provider)
-                ? activeRollupDb.queryRetiredRollups({
-                    provider,
-                    root: dir,
-                    minSlot: minRetiredSlot,
-                    maxSlot: maxRetiredSlot,
-                  })
-                : [],
-            ),
+        ? emptyRetiredSnapshot
+        : yield* Effect.try({
+            try: () => {
+              const candidateDedupeKeys = new Set<string>();
+              for (const [dirIndex, files] of filesByDir.entries()) {
+                if (!transcriptFormats.has(scannedDirs[dirIndex]!.provider)) continue;
+                for (const file of files) {
+                  if (file.cached !== undefined) {
+                    for (const key of getFileMeta(file.cached).uniqueDedupeKeys) {
+                      candidateDedupeKeys.add(key);
+                    }
+                  } else {
+                    for (const record of file.records) {
+                      if (record.dedupeKey !== null) candidateDedupeKeys.add(record.dedupeKey);
+                    }
+                  }
+                }
+              }
+              const snap = activeRollupDb.queryRetiredSnapshot({
+                dirs: scannedDirs.map(({ provider, dir }) =>
+                  transcriptFormats.has(provider) ? { provider, root: dir } : null,
+                ),
+                minSlot: minRetiredSlot,
+                maxSlot: maxRetiredSlot,
+                candidateDedupeKeys,
+              });
+              return {
+                sqliteRevision: parseSqliteRevision(snap.revision),
+                rollupsByDir: snap.rollupsByDir,
+                retiredKeys: snap.retiredKeys,
+              };
+            },
+            catch: (cause) => new UsageSqliteError({ cause }),
+          }).pipe(
+            Effect.catch(({ cause }) => {
+              if (isSqliteBusyError(cause)) {
+                return Effect.fail(
+                  new UsageReadError({
+                    reason: "scanFailed",
+                    detail: "Usage cache database is temporarily locked.",
+                    cause,
+                  }),
+                );
+              }
+              return handleSqliteFailure(activeRollupDb, cause).pipe(
+                Effect.as(emptyRetiredSnapshot),
+              );
+            }),
           );
+    const snapshotSqliteRevision = retiredSnapshot.sqliteRevision;
+    const retiredRollupsByDir = retiredSnapshot.rollupsByDir;
+    const retiredLiveKeys = retiredSnapshot.retiredKeys;
 
     // The models priced below, as UsageAggregator resolves them: an alias replaces rateModel.
     const rateModels = new Set<string>();
@@ -2447,28 +2681,6 @@ export const make = Effect.gen(function* () {
       }
     }
     const crossFileSessions = sharedSessions(allFiles);
-    const activeKeyDb = cacheDb;
-    const retiredLiveKeys: ReadonlySet<string> =
-      activeKeyDb !== null
-        ? yield* Effect.sync(() => {
-            if (!activeKeyDb.hasRetiredKeys()) return new Set<string>();
-            const candidateKeys = new Set<string>();
-            for (const [dirIndex, files] of filesByDir.entries()) {
-              if (!transcriptFormats.has(scannedDirs[dirIndex]!.provider)) continue;
-              for (const file of files) {
-                const cached = activeCachedFiles.get(file);
-                if (cached !== undefined) {
-                  for (const key of getFileMeta(cached).uniqueDedupeKeys) candidateKeys.add(key);
-                } else {
-                  for (const record of file.records) {
-                    if (record.dedupeKey !== null) candidateKeys.add(record.dedupeKey);
-                  }
-                }
-              }
-            }
-            return activeKeyDb.findRetiredKeys(candidateKeys);
-          })
-        : new Set<string>();
 
     const rollupContextKey = isDaily
       ? encodeUsageRecordKey([
@@ -2664,7 +2876,7 @@ export const make = Effect.gen(function* () {
 
     yield* settingsService
       .withSettingsSnapshot((currentSettings) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           if (settings.usageHistoryRetentionDays === currentSettings.usageHistoryRetentionDays) {
             let pruned = 0;
             for (const [filePath, entry] of fileCache) {
@@ -2701,13 +2913,20 @@ export const make = Effect.gen(function* () {
                 );
               }
             }
-            if (
-              cacheDb !== null &&
-              retentionCutoffMs > 0 &&
-              cacheDb.hasExpiredRetiredRollups(retentionCutoffMs)
-            ) {
-              pendingRetentionCutoffMs = Math.max(pendingRetentionCutoffMs, retentionCutoffMs);
-              cacheDirty = true;
+            const activeRetentionDb = cacheDb;
+            if (activeRetentionDb !== null && retentionCutoffMs > 0) {
+              const hasExpired = yield* Effect.try({
+                try: () => activeRetentionDb.hasExpiredRetiredRollups(retentionCutoffMs),
+                catch: (cause) => new UsageSqliteError({ cause }),
+              }).pipe(
+                Effect.catch(({ cause }) =>
+                  handleSqliteFailure(activeRetentionDb, cause).pipe(Effect.as(false)),
+                ),
+              );
+              if (hasExpired) {
+                pendingRetentionCutoffMs = Math.max(pendingRetentionCutoffMs, retentionCutoffMs);
+                cacheDirty = true;
+              }
             }
           }
         }),
@@ -2766,6 +2985,7 @@ export const make = Effect.gen(function* () {
           summary,
           scanRatesVersion,
           scanFileCacheVersion,
+          snapshotSqliteRevision,
         );
       }
     }

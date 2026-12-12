@@ -39,6 +39,7 @@ import {
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -19653,5 +19654,233 @@ it.effect(
         UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8) WHERE thread_id = ${threadId}
       `;
       assert.deepStrictEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "degrades a corrupt cold shell payload field without failing other threads and rejects cross-thread chunk spoofing",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const projectId = ProjectId.make("project:cold-shell-degrade");
+      const corruptThreadId = ThreadId.make("thread:cold-shell-corrupt");
+      const healthyThreadId = ThreadId.make("thread:cold-shell-healthy");
+      const corruptRunId = RunId.make("run:cold-shell-corrupt:1");
+      const healthyRunId = RunId.make("run:cold-shell-healthy:1");
+      const corruptRootNodeId = NodeId.make("node:cold-shell-corrupt:root");
+      const healthyRootNodeId = NodeId.make("node:cold-shell-healthy:root");
+      const errorItemId = TurnItemId.make("item:cold-shell-corrupt:error");
+      const healthyItemId = TurnItemId.make("item:cold-shell-healthy:cmd");
+
+      const makeThreadEvent = (
+        id: ThreadId,
+        title: string,
+        eventId: string,
+      ): OrchestrationV2DomainEvent => ({
+        id: EventId.make(eventId),
+        type: "thread.created",
+        threadId: id,
+        providerInstanceId,
+        occurredAt: t0,
+        payload: {
+          id,
+          projectId,
+          title,
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: t0,
+          updatedAt: t0,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        makeThreadEvent(corruptThreadId, "Corrupt shell thread", "evt:cold-shell:t1"),
+        makeThreadEvent(healthyThreadId, "Healthy shell thread", "evt:cold-shell:t2"),
+        {
+          id: EventId.make("evt:cold-shell:r1"),
+          type: "run.created",
+          threadId: corruptThreadId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: corruptRunId,
+            threadId: corruptThreadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:cold-shell:u1"),
+            rootNodeId: corruptRootNodeId,
+            activeAttemptId: null,
+            status: "failed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-shell:err1"),
+          type: "turn-item.updated",
+          threadId: corruptThreadId,
+          runId: corruptRunId,
+          nodeId: corruptRootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: errorItemId,
+            threadId: corruptThreadId,
+            runId: corruptRunId,
+            nodeId: corruptRootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "error",
+            failure: {
+              class: "usage_limit",
+              message: `Plan limit reached: ${"detail-".repeat(120)}`,
+              resetAt: "2099-01-01T00:00:00.000Z",
+              code: "usageLimitExceeded",
+              retryable: null,
+            },
+          },
+        },
+        {
+          id: EventId.make("evt:cold-shell:r2"),
+          type: "run.created",
+          threadId: healthyThreadId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: healthyRunId,
+            threadId: healthyThreadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:cold-shell:u2"),
+            rootNodeId: healthyRootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-shell:cmd2"),
+          type: "turn-item.updated",
+          threadId: healthyThreadId,
+          runId: healthyRunId,
+          nodeId: healthyRootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: healthyItemId,
+            threadId: healthyThreadId,
+            runId: healthyRunId,
+            nodeId: healthyRootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "Healthy command",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "command_execution",
+            input: "echo healthy",
+            output: "healthy-output-".repeat(80),
+            exitCode: 0,
+          },
+        },
+      ];
+      for (const event of events) {
+        yield* store.apply(event);
+      }
+
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.add(t0, { days: 10 }),
+      });
+      assert.strictEqual(compacted.compactedTurnItems, 2);
+
+      const beforeSnapshot = yield* store.getShellSnapshot();
+      const beforeCorrupt = beforeSnapshot.threads.find((t) => t.id === corruptThreadId);
+      assert.isDefined(beforeCorrupt);
+      assert.strictEqual(beforeCorrupt?.lastErrorClass, "usage_limit");
+
+      // Corrupt ONLY corruptThreadId's cold chunk.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE thread_id = ${corruptThreadId}
+      `;
+
+      // Shell snapshot must degrade ONLY the unreadable field on corruptThreadId and keep returning
+      // both threads without failing.
+      const degradedSnapshot = yield* store.getShellSnapshot();
+      const degradedCorrupt = degradedSnapshot.threads.find((t) => t.id === corruptThreadId);
+      const degradedHealthy = degradedSnapshot.threads.find((t) => t.id === healthyThreadId);
+      assert.isDefined(degradedCorrupt);
+      assert.isDefined(degradedHealthy);
+      assert.strictEqual(degradedHealthy?.title, "Healthy shell thread");
+      assert.strictEqual(degradedCorrupt?.status, "failed");
+      assert.isNull(degradedCorrupt?.lastErrorClass);
+
+      const degradedSingle = yield* store.getThreadShell(corruptThreadId);
+      assert.isNotNull(degradedSingle);
+      assert.isNull(degradedSingle?.lastErrorClass);
+
+      // Spoofing corruptThreadId's turn item to point at healthyThreadId's cold chunk must be
+      // rejected on read and flagged by getUnreadableThreadIds (affecting ONLY corruptThreadId).
+      const [healthyRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${healthyItemId}
+      `;
+      assert.isTrue(ColdPayloadStore.isColdStubJson(healthyRow!.payload_json));
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${healthyRow!.payload_json}
+        WHERE turn_item_id = ${errorItemId}
+      `;
+
+      const spoofedExit = yield* Effect.exit(
+        store.getTurnItem({ threadId: corruptThreadId, itemId: errorItemId }),
+      );
+      assert.isTrue(Exit.isFailure(spoofedExit));
+      assert.deepStrictEqual(yield* store.getUnreadableThreadIds(), [corruptThreadId]);
+      const healthyItem = yield* store.getTurnItem({
+        threadId: healthyThreadId,
+        itemId: healthyItemId,
+      });
+      assert.isNotNull(healthyItem);
     }).pipe(Effect.provide(layerTest)),
 );

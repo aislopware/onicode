@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Test injects a walkFs wrapper over node:fs/promises to exercise names-only fallback lstat errors.
+import * as NodeFSP from "node:fs/promises";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
@@ -16,10 +19,12 @@ import {
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   isAntigravityDbUsageSaved,
+  listSavedAntigravityDbFingerprints,
   listSavedAntigravityDbPaths,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
+  type AntigravityWalkFs,
 } from "./antigravityUsageReader.ts";
 
 const openDatabase = Effect.fn("openDatabase")(function* (filename: string) {
@@ -483,19 +488,70 @@ describe("readAntigravityUsage", () => {
               cache.dirty = false;
 
               const savedFingerprintA = cache.databases.get(dbAPath)!.fingerprint;
-              assert.isTrue(isAntigravityDbUsageSaved(stateDir, dbAPath));
+              const savedFingerprintB = cache.databases.get(dbBPath)!.fingerprint;
+
+              // Before meta.import_state = 'complete', all saved-usage helpers MUST reject.
+              assert.isFalse(
+                isAntigravityDbUsageSaved(stateDir, dbAPath, {
+                  expectedFingerprint: savedFingerprintA,
+                }),
+              );
+              assert.strictEqual(listSavedAntigravityDbPaths(stateDir, { root: dir }).size, 0);
+              assert.strictEqual(
+                listSavedAntigravityDbFingerprints(stateDir, { root: dir }).size,
+                0,
+              );
+
+              // Mark import_state = 'complete': exact fingerprint & valid zstd blob now pass.
+              cacheDb.setMeta("import_state", "complete");
               assert.isTrue(
                 isAntigravityDbUsageSaved(stateDir, dbAPath, {
                   expectedFingerprint: savedFingerprintA,
                 }),
               );
               assert.isFalse(
+                isAntigravityDbUsageSaved(stateDir, dbAPath, { expectedFingerprint: "" }),
+              );
+              assert.isFalse(
                 isAntigravityDbUsageSaved(stateDir, dbAPath, { expectedFingerprint: "stale-fp" }),
               );
-              assert.isFalse(isAntigravityDbUsageSaved(stateDir, path.join(dir, "never-seen.db")));
+              assert.isFalse(
+                isAntigravityDbUsageSaved(stateDir, path.join(dir, "never-seen.db"), {
+                  expectedFingerprint: savedFingerprintA,
+                }),
+              );
               assert.deepStrictEqual(
                 [...listSavedAntigravityDbPaths(stateDir, { root: dir })].toSorted(),
                 [dbAPath, dbBPath].toSorted(),
+              );
+              assert.deepStrictEqual(
+                listSavedAntigravityDbFingerprints(stateDir, { root: dir }),
+                new Map([
+                  [dbAPath, savedFingerprintA],
+                  [dbBPath, savedFingerprintB],
+                ]),
+              );
+
+              // A corrupted zstd payload in agy_database MUST be rejected by all saved-usage helpers.
+              cacheDb.rawConnection
+                .prepare("UPDATE agy_database SET data = ? WHERE path = ?")
+                .run(new Uint8Array([0x01, 0x02, 0x03]), dbBPath);
+              assert.isFalse(
+                isAntigravityDbUsageSaved(stateDir, dbBPath, {
+                  expectedFingerprint: savedFingerprintB,
+                }),
+              );
+              assert.deepStrictEqual(
+                [...listSavedAntigravityDbPaths(stateDir, { root: dir })],
+                [dbAPath],
+              );
+              assert.deepStrictEqual(
+                listSavedAntigravityDbFingerprints(stateDir, { root: dir }),
+                new Map([[dbAPath, savedFingerprintA]]),
+              );
+              // Restore dbBPath before testing gone_at flow.
+              cacheDb.upsertAntigravityDatabases(
+                new Map([[dbBPath, cache.databases.get(dbBPath)!]]),
               );
 
               // Delete conv-a.db from disk (simulating PR 2B Antigravity GC).
@@ -545,6 +601,132 @@ describe("readAntigravityUsage", () => {
             }),
           (cacheDb) => Effect.sync(() => cacheDb.close()),
         );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "treats non-ENOENT child lstat errors in names-only fallback as incomplete walks so cached DBs are not stamped goneAt",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_782_000_000_000);
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.realPath(yield* tempDir);
+        const subDir = path.join(dir, "sub");
+        yield* fs.makeDirectory(subDir);
+
+        const stamp = [...protoNumber(1, 1780000000), ...protoNumber(2, 0)];
+        const usageTop = [
+          ...protoNumber(1, 1026),
+          ...protoNumber(2, 50),
+          ...protoNumber(3, 15),
+          ...protoText(11, "resp-top"),
+        ];
+        const usageSub = [
+          ...protoNumber(1, 246),
+          ...protoNumber(2, 60),
+          ...protoNumber(3, 25),
+          ...protoText(11, "resp-sub"),
+        ];
+        const topDb = path.join(dir, "top.db");
+        const subDb = path.join(subDir, "nested.db");
+        yield* seedDatabase(topDb, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, usageTop), ...protoBytes(8, stamp)]),
+            ]);
+          }),
+        );
+        yield* seedDatabase(subDb, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, usageSub), ...protoBytes(8, stamp)]),
+            ]);
+          }),
+        );
+
+        const cache = makeAntigravityUsageCache();
+        const baseline = yield* readAntigravityUsage(dir, 0, cache);
+        assert.deepStrictEqual(baseline.errors, []);
+        assert.strictEqual(records(baseline).length, 2);
+
+        // Simulate readdir({ withFileTypes: true }) throwing ENOENT (triggering names-only fallback)
+        // followed by lstat failing with EACCES on `sub`.
+        const eaccesWalkFs: AntigravityWalkFs = {
+          readdir: ((
+            target: Parameters<typeof NodeFSP.readdir>[0],
+            options?: Parameters<typeof NodeFSP.readdir>[1],
+          ) => {
+            if (
+              String(target) === dir &&
+              typeof options === "object" &&
+              options !== null &&
+              "withFileTypes" in options &&
+              options.withFileTypes === true
+            ) {
+              return Promise.reject(Object.assign(new Error("race ENOENT"), { code: "ENOENT" }));
+            }
+            return (NodeFSP.readdir as (...args: unknown[]) => Promise<unknown>)(target, options);
+          }) as typeof NodeFSP.readdir,
+          lstat: ((
+            target: Parameters<typeof NodeFSP.lstat>[0],
+            options?: Parameters<typeof NodeFSP.lstat>[1],
+          ) => {
+            if (String(target) === subDir) {
+              return Promise.reject(
+                Object.assign(new Error("permission denied"), { code: "EACCES" }),
+              );
+            }
+            return (NodeFSP.lstat as (...args: unknown[]) => Promise<unknown>)(target, options);
+          }) as typeof NodeFSP.lstat,
+        };
+
+        yield* TestClock.setTime(1_782_000_500_000);
+        const afterEacces = yield* readAntigravityUsage(dir, 0, cache, { walkFs: eaccesWalkFs });
+        assert.include(afterEacces.errors, subDir);
+        assert.isNull(cache.databases.get(subDb)?.goneAt);
+        assert.deepStrictEqual(records(afterEacces), records(baseline));
+
+        // Now verify ENOENT on a vanished child during names-only fallback does NOT mark the walk incomplete.
+        const enoentWalkFs: AntigravityWalkFs = {
+          readdir: ((
+            target: Parameters<typeof NodeFSP.readdir>[0],
+            options?: Parameters<typeof NodeFSP.readdir>[1],
+          ) => {
+            if (String(target) === dir) {
+              if (
+                typeof options === "object" &&
+                options !== null &&
+                "withFileTypes" in options &&
+                options.withFileTypes === true
+              ) {
+                return Promise.reject(Object.assign(new Error("race ENOENT"), { code: "ENOENT" }));
+              }
+              return Promise.resolve(["vanished", "top.db"]);
+            }
+            return (NodeFSP.readdir as (...args: unknown[]) => Promise<unknown>)(target, options);
+          }) as typeof NodeFSP.readdir,
+          lstat: ((
+            target: Parameters<typeof NodeFSP.lstat>[0],
+            options?: Parameters<typeof NodeFSP.lstat>[1],
+          ) => {
+            if (String(target) === path.join(dir, "vanished")) {
+              return Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" }));
+            }
+            return (NodeFSP.lstat as (...args: unknown[]) => Promise<unknown>)(target, options);
+          }) as typeof NodeFSP.lstat,
+        };
+
+        yield* fs.remove(subDb);
+        yield* TestClock.setTime(1_782_000_900_000);
+        const afterEnoent = yield* readAntigravityUsage(dir, 0, cache, { walkFs: enoentWalkFs });
+        assert.deepStrictEqual(afterEnoent.errors, []);
+        assert.strictEqual(cache.databases.get(subDb)?.goneAt, 1_782_000_900_000);
+        assert.deepStrictEqual(records(afterEnoent), records(baseline));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

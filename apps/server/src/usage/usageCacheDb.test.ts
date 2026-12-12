@@ -15,6 +15,7 @@ import {
 } from "../provider/Drivers/antigravityUsageReader.ts";
 import { QUARTER_HOUR_MS, UsageAggregator } from "./usageAggregation.ts";
 import {
+  isSqliteBusyError,
   MISSING_RETIRE_AFTER_MS,
   openAntigravityUsageCacheDb,
   openUsageCacheWithMigration,
@@ -331,11 +332,28 @@ describe("UsageCacheDb", () => {
         });
         expect(tooEarly.retiredCount).toBe(0);
 
-        // At exactly 7 days: retires into retired_rollup + retired_key, keeps file_blob for 30 days.
+        // At 7 days WITHOUT a current same-volume walk observation: MUST NOT retire!
         const retiredAt = missingAgainAt + MISSING_RETIRE_AFTER_MS;
+        const unobserved = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: retiredAt,
+        });
+        expect(unobserved.retiredCount).toBe(0);
+
+        // At 7 days WITH a current same-volume walk observation: retires into retired_rollup + retired_key, keeps file_blob for 30 days.
         const retired = db.commitBatch({
           formats: TEST_FORMAT_MAP,
           nowMs: retiredAt,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/ext/projects",
+              walkedVolumeId: "dev-ext:10",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: retiredAt,
+            },
+          ],
         });
         expect(retired.retiredCount).toBe(1);
         expect(retired.retiredPaths).toEqual(["/ext/projects/a.jsonl"]);
@@ -353,7 +371,7 @@ describe("UsageCacheDb", () => {
         expect(beforePurge.purgedCount).toBe(0);
         expect(db.getCacheByteStats().retiredBlobBytes).toBeGreaterThan(0);
 
-        // At 30 days: file_blob is purged while retired_rollup and retired_key remain intact.
+        // At 30 days (with NO walkObservations): file_blob is still purged independently while retired_rollup and retired_key remain intact.
         const afterPurge = db.commitBatch({
           formats: TEST_FORMAT_MAP,
           nowMs: retiredAt + RETIRED_BLOB_GRACE_MS,
@@ -432,12 +450,32 @@ describe("UsageCacheDb", () => {
           ],
         });
 
+        const retireAt = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
         const res = db.commitBatch({
           formats: TEST_FORMAT_MAP,
-          nowMs: BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS,
+          nowMs: retireAt,
+          walkObservations: [
+            {
+              provider: "codex",
+              root: "/codex",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: retireAt,
+            },
+            {
+              provider: "claude",
+              root: "/claude",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: retireAt,
+            },
+          ],
         });
         expect(res.retiredCount).toBe(0);
-        expect(res.skippedIneligibleCount).toBe(3);
+        // Codex is excluded directly in SQL, so only the 2 ineligible Claude files are counted.
+        expect(res.skippedIneligibleCount).toBe(2);
         expect(db.loadActiveFiles(TEST_FORMAT_MAP).files.size).toBe(3);
       } finally {
         db.close();
@@ -445,7 +483,7 @@ describe("UsageCacheDb", () => {
     });
   });
 
-  it("globally deduplicates across live files, retiring files in seq order, and retired_key", () => {
+  it("globally deduplicates retiring files in seq order and suppresses late duplicates via retired_key", () => {
     withTempDir((dir) => {
       const dbPath = NodePath.join(dir, USAGE_CACHE_DB_FILE_NAME);
       const db = UsageCacheDb.open(dbPath);
@@ -453,7 +491,7 @@ describe("UsageCacheDb", () => {
         const slot1Ts = Date.parse("2026-08-01T10:02:00.000Z");
         const slot2Ts = Date.parse("2026-08-01T11:02:00.000Z");
 
-        // seq=1 (retiring) has partial copy of "dup-both" at slot1 and "shared-with-live".
+        // seq=1 (retiring) has partial copy of "dup-both" at slot1.
         const file1 = makeCachedFile([
           makeRecord({
             timestampMs: slot1Ts,
@@ -464,18 +502,6 @@ describe("UsageCacheDb", () => {
               cachedInputTokens: 500,
               cacheCreationTokens: 10,
               outputTokens: 20,
-              reasoningTokens: 0,
-            },
-          }),
-          makeRecord({
-            timestampMs: slot1Ts,
-            sessionId: "sess-live",
-            dedupeKey: "shared-with-live",
-            totals: {
-              uncachedInputTokens: 50,
-              cachedInputTokens: 0,
-              cacheCreationTokens: 0,
-              outputTokens: 30,
               reasoningTokens: 0,
             },
           }),
@@ -507,12 +533,12 @@ describe("UsageCacheDb", () => {
             },
           }),
         ]);
-        // seq=3 (LIVE!) holds "shared-with-live".
+        // seq=3 (LIVE!) holds an independent key "live-only".
         const fileLive = makeCachedFile([
           makeRecord({
             timestampMs: slot1Ts,
             sessionId: "sess-live",
-            dedupeKey: "shared-with-live",
+            dedupeKey: "live-only",
             totals: {
               uncachedInputTokens: 50,
               cachedInputTokens: 0,
@@ -551,9 +577,20 @@ describe("UsageCacheDb", () => {
           ],
         });
 
+        const t1 = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
         const firstRetire = db.commitBatch({
           formats: TEST_FORMAT_MAP,
-          nowMs: BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS,
+          nowMs: t1,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(["/p/live.jsonl"]),
+              fullWalk: true,
+              nowMs: t1,
+            },
+          ],
         });
         expect(firstRetire.retiredPaths).toEqual(["/p/1.jsonl", "/p/2.jsonl"]);
 
@@ -564,17 +601,17 @@ describe("UsageCacheDb", () => {
           maxSlot: Math.floor(slot2Ts / QUARTER_HOUR_MS) + 1,
         });
         // "dup-both" placed in seq=1's slot1/sess-first with merged channel max output=90;
-        // "only-second" placed in slot2; "shared-with-live" skipped because live.jsonl still owns it!
+        // "only-second" placed in slot2; "live-only" still active.
         expect(rollups1).toHaveLength(2);
         const dupRollup = rollups1.find((r) => r.sessionId === "sess-first");
         expect(dupRollup?.slot).toBe(Math.floor(slot1Ts / QUARTER_HOUR_MS));
         expect(dupRollup?.totals.outputTokens).toBe(90);
         expect(dupRollup?.records).toBe(1);
-        expect(db.findRetiredKeys(["dup-both", "only-second", "shared-with-live"])).toEqual(
+        expect(db.findRetiredKeys(["dup-both", "only-second", "live-only"])).toEqual(
           new Set(["dup-both", "only-second"]),
         );
 
-        // Now a late-arriving file containing "dup-both" + "shared-with-live" is added and deleted.
+        // Now a late-arriving file containing "dup-both" is added and deleted.
         const t2 = BASE_MS + 10_000 + MISSING_RETIRE_AFTER_MS;
         db.commitBatch({
           formats: TEST_FORMAT_MAP,
@@ -606,9 +643,20 @@ describe("UsageCacheDb", () => {
             },
           ],
         });
+        const t3 = t2 + 1_000 + MISSING_RETIRE_AFTER_MS;
         const secondRetire = db.commitBatch({
           formats: TEST_FORMAT_MAP,
-          nowMs: t2 + 1_000 + MISSING_RETIRE_AFTER_MS,
+          nowMs: t3,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: t3,
+            },
+          ],
         });
         expect(secondRetire.retiredPaths).toEqual(["/p/live.jsonl", "/p/late.jsonl"]);
 
@@ -618,7 +666,7 @@ describe("UsageCacheDb", () => {
           minSlot: Math.floor(slot1Ts / QUARTER_HOUR_MS) - 1,
           maxSlot: Math.floor(slot2Ts / QUARTER_HOUR_MS) + 1,
         });
-        // Total output across all retired rollups: 90 (dup-both) + 40 (only-second) + 30 (shared-with-live) = 160!
+        // Total output across all retired rollups: 90 (dup-both) + 40 (only-second) + 30 (live-only) = 160!
         // "dup-both" from late.jsonl was skipped via retired_key.
         const totalOutput = rollups2.reduce((sum, r) => sum + r.totals.outputTokens, 0);
         expect(totalOutput).toBe(160);
@@ -852,7 +900,20 @@ describe("UsageCacheDb", () => {
           ],
         });
         const retiredAt = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
-        db.commitBatch({ formats: TEST_FORMAT_MAP, nowMs: retiredAt });
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: retiredAt,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-9:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: retiredAt,
+            },
+          ],
+        });
         db.commitBatch({ formats: TEST_FORMAT_MAP, nowMs: retiredAt + RETIRED_BLOB_GRACE_MS });
         expect(db.getCacheByteStats().retiredBlobBytes).toBe(0);
 
@@ -888,6 +949,904 @@ describe("UsageCacheDb", () => {
           expect(actual[0]?.costUsd).toBeCloseTo(expected[0]!.costUsd, 9);
           expect(actual[0]?.cacheSavingsUsd).toBeCloseTo(expected[0]!.cacheSavingsUsd, 9);
         }
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("defers retiring missing files sharing a dedupeKey with an active file (including transitive chains) to preserve channel max", () => {
+    withTempDir((dir) => {
+      const db = UsageCacheDb.open(NodePath.join(dir, USAGE_CACHE_DB_FILE_NAME));
+      try {
+        // Missing file A has higher outputTokens (90) on "shared-k" than active file (30),
+        // plus "chain-k" shared with missing file B.
+        const missingA = makeCachedFile([
+          makeRecord({
+            dedupeKey: "shared-k",
+            sessionId: "s-shared",
+            totals: {
+              uncachedInputTokens: 100,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 90,
+              reasoningTokens: 0,
+            },
+          }),
+          makeRecord({
+            dedupeKey: "chain-k",
+            sessionId: "s-chain",
+            totals: {
+              uncachedInputTokens: 10,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 15,
+              reasoningTokens: 0,
+            },
+          }),
+        ]);
+        // Missing file B shares "chain-k" with deferred missingA (transitively deferred!).
+        const missingB = makeCachedFile([
+          makeRecord({
+            dedupeKey: "chain-k",
+            sessionId: "s-chain",
+            totals: {
+              uncachedInputTokens: 10,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 50,
+              reasoningTokens: 0,
+            },
+          }),
+        ]);
+        // Missing file C is independent and should still retire immediately.
+        const missingC = makeCachedFile([
+          makeRecord({
+            dedupeKey: "independent-k",
+            sessionId: "s-ind",
+            totals: {
+              uncachedInputTokens: 10,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 25,
+              reasoningTokens: 0,
+            },
+          }),
+        ]);
+        // Active file holds lower outputTokens (30) on "shared-k".
+        const activeLive = makeCachedFile([
+          makeRecord({
+            dedupeKey: "shared-k",
+            sessionId: "s-shared",
+            totals: {
+              uncachedInputTokens: 100,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 30,
+              reasoningTokens: 0,
+            },
+          }),
+        ]);
+
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/p", volumeId: "dev-1:1" }],
+          dirtyFiles: [
+            // Put missingB BEFORE missingA to verify fixed-point loop handles reverse order!
+            { path: "/p/b.jsonl", root: "/p", entry: missingB, seq: 1 },
+            { path: "/p/a.jsonl", root: "/p", entry: missingA, seq: 2 },
+            { path: "/p/c.jsonl", root: "/p", entry: missingC, seq: 3 },
+            { path: "/p/live.jsonl", root: "/p", entry: activeLive, seq: 4 },
+          ],
+          runMaintenance: false,
+        });
+
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(["/p/live.jsonl"]),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+
+        const tRetire = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
+        const firstPass = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetire,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(["/p/live.jsonl"]),
+              fullWalk: true,
+              nowMs: tRetire,
+            },
+          ],
+        });
+
+        expect(firstPass.retiredPaths).toEqual(["/p/c.jsonl"]);
+        expect(firstPass.skippedIneligibleCount).toBe(2);
+        const remainingActive = db.loadActiveFiles(TEST_FORMAT_MAP).files;
+        expect(remainingActive.has("/p/a.jsonl")).toBe(true);
+        expect(remainingActive.has("/p/b.jsonl")).toBe(true);
+        expect(remainingActive.has("/p/live.jsonl")).toBe(true);
+        // The 90-token copy in /p/a.jsonl is preserved!
+        expect(remainingActive.get("/p/a.jsonl")?.records[0]?.totals.outputTokens).toBe(90);
+
+        // Once live.jsonl also disappears and ages 7 days, all three retire together preserving maxes!
+        const tLiveMissing = tRetire + 1_000;
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tLiveMissing,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tLiveMissing,
+            },
+          ],
+        });
+        const tAllRetire = tLiveMissing + MISSING_RETIRE_AFTER_MS;
+        const secondPass = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tAllRetire,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tAllRetire,
+            },
+          ],
+        });
+        expect(secondPass.retiredPaths).toEqual(["/p/b.jsonl", "/p/a.jsonl", "/p/live.jsonl"]);
+        expect(secondPass.skippedIneligibleCount).toBe(0);
+        const rollups = db.queryRetiredRollups({
+          provider: "claude",
+          root: "/p",
+          minSlot: Math.floor(BASE_MS / QUARTER_HOUR_MS) - 1,
+          maxSlot: Math.floor(BASE_MS / QUARTER_HOUR_MS) + 1,
+        });
+        expect(rollups.find((r) => r.sessionId === "s-shared")?.totals.outputTokens).toBe(90);
+        expect(rollups.find((r) => r.sessionId === "s-chain")?.totals.outputTokens).toBe(50);
+        expect(rollups.find((r) => r.sessionId === "s-ind")?.totals.outputTokens).toBe(25);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("excludes Codex missing files from hasPendingMaintenance and honors passed liveDedupeKeysByPath without decompressing active blobs", () => {
+    withTempDir((dir) => {
+      const db = UsageCacheDb.open(NodePath.join(dir, USAGE_CACHE_DB_FILE_NAME));
+      try {
+        // Part A: Missing Codex file does not keep hasPendingMaintenance true or count as skippedIneligible.
+        const codexFile = makeCachedFile(
+          [makeRecord({ provider: "codex", model: "gpt-6-astra", dedupeKey: "codex:s1:r1" })],
+          { provider: "codex" },
+        );
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "codex", root: "/codex", volumeId: "dev-1:1" }],
+          dirtyFiles: [{ path: "/codex/missing.jsonl", root: "/codex", entry: codexFile, seq: 1 }],
+          runMaintenance: false,
+        });
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          walkObservations: [
+            {
+              provider: "codex",
+              root: "/codex",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        expect(db.hasPendingMaintenance()).toBe(false);
+        const codexPass = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS,
+          walkObservations: [
+            {
+              provider: "codex",
+              root: "/codex",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS,
+            },
+          ],
+        });
+        expect(codexPass.retiredCount).toBe(0);
+        expect(codexPass.skippedIneligibleCount).toBe(0);
+
+        // Part B: Passed liveDedupeKeysByPath is used instead of decompressing active file_blobs.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/p", volumeId: "dev-1:2" }],
+          dirtyFiles: [
+            {
+              path: "/p/live.jsonl",
+              root: "/p",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-live" })]),
+              seq: 2,
+            },
+            {
+              path: "/p/overlap.jsonl",
+              root: "/p",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-live" })]),
+              seq: 3,
+            },
+            {
+              path: "/p/clean.jsonl",
+              root: "/p",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-clean" })]),
+              seq: 4,
+            },
+          ],
+          runMaintenance: false,
+        });
+        // Corrupt /p/live.jsonl's stored blob in SQLite so DB decompression would decode nothing.
+        db.rawConnection
+          .prepare(
+            "UPDATE file_blob SET data = ? WHERE file_id = (SELECT file_id FROM file WHERE path = ?)",
+          )
+          .run(new Uint8Array([0xde, 0xad, 0xbe, 0xef]), "/p/live.jsonl");
+
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 2_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(["/p/live.jsonl"]),
+              fullWalk: true,
+              nowMs: BASE_MS + 2_000,
+            },
+          ],
+        });
+        const tRetire = BASE_MS + 2_000 + MISSING_RETIRE_AFTER_MS;
+        const retireRes = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetire,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(["/p/live.jsonl"]),
+              fullWalk: true,
+              nowMs: tRetire,
+            },
+          ],
+          liveDedupeKeysByPath: new Map([
+            ["/p/live.jsonl", ["k-live"]],
+            ["/p/overlap.jsonl", ["k-live"]],
+            ["/p/clean.jsonl", ["k-clean"]],
+          ]),
+        });
+        // /p/overlap.jsonl was deferred because passed-in liveDedupeKeysByPath supplied "k-live"
+        // without touching /p/live.jsonl's corrupted blob; /p/clean.jsonl still retired cleanly.
+        expect(retireRes.retiredPaths).toEqual(["/p/clean.jsonl"]);
+        expect(retireRes.skippedIneligibleCount).toBe(1);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("requires current same-volume observation allowlist, adopts remounted volume_id, and counts accurate skippedUnmounted", () => {
+    withTempDir((dir) => {
+      const db = UsageCacheDb.open(NodePath.join(dir, USAGE_CACHE_DB_FILE_NAME));
+      try {
+        // Seed two sources: /volA and /volB, plus an empty /volEmpty.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [
+            { provider: "claude", root: "/volA", volumeId: "dev-A:1" },
+            { provider: "claude", root: "/volB", volumeId: "dev-B:1" },
+            { provider: "claude", root: "/volEmpty", volumeId: "dev-E:1" },
+          ],
+          dirtyFiles: [
+            {
+              path: "/volA/a.jsonl",
+              root: "/volA",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-a" })]),
+              seq: 1,
+            },
+            {
+              path: "/volB/b.jsonl",
+              root: "/volB",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-b" })]),
+              seq: 2,
+            },
+          ],
+          runMaintenance: false,
+        });
+
+        // Mark both missing on their respective same volumes.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/volA",
+              walkedVolumeId: "dev-A:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+            {
+              provider: "claude",
+              root: "/volB",
+              walkedVolumeId: "dev-B:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+
+        // 7 days later: only /volB is observed (e.g. /volA's drive is unmounted and not walked).
+        // Only /volB retires; /volA MUST NOT retire!
+        const tRetire = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
+        const partialObserved = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetire,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/volB",
+              walkedVolumeId: "dev-B:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetire,
+            },
+          ],
+        });
+        expect(partialObserved.retiredPaths).toEqual(["/volB/b.jsonl"]);
+        expect(db.loadActiveFiles(TEST_FORMAT_MAP).files.has("/volA/a.jsonl")).toBe(true);
+
+        // Accurate skippedUnmounted: 0 active files on mismatched volume -> 0 (NOT 1!).
+        const emptyMismatch = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetire + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/volEmpty",
+              walkedVolumeId: "dev-other:99",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetire + 1_000,
+            },
+          ],
+          runMaintenance: false,
+        });
+        expect(emptyMismatch.skippedUnmountedCount).toBe(0);
+
+        // Remounted volume adoption: /ext has keep.jsonl (still on disk) and gone.jsonl (deleted).
+        // When walked on new st_dev "dev-ext-new", keep.jsonl proves the volume is mounted -> adopt!
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/ext", volumeId: "dev-ext-old:1" }],
+          dirtyFiles: [
+            {
+              path: "/ext/keep.jsonl",
+              root: "/ext",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-keep" })]),
+              seq: 3,
+            },
+            {
+              path: "/ext/gone.jsonl",
+              root: "/ext",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-gone" })]),
+              seq: 4,
+            },
+          ],
+          runMaintenance: false,
+        });
+
+        // Walk with null volumeId when ALL files are present -> wouldMiss === 0 -> skippedUnmounted === 0!
+        const nullVolAllPresent = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 2_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/ext",
+              walkedVolumeId: null,
+              presentPaths: new Set(["/ext/keep.jsonl", "/ext/gone.jsonl"]),
+              fullWalk: true,
+              nowMs: BASE_MS + 2_000,
+            },
+          ],
+          runMaintenance: false,
+        });
+        expect(nullVolAllPresent.skippedUnmountedCount).toBe(0);
+
+        // Walk on different device with NO files present -> skippedUnmounted === 2 (exact wouldMiss)!
+        const unmountedAllAbsent = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 3_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/ext",
+              walkedVolumeId: "dev-rootfs:99",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 3_000,
+            },
+          ],
+          runMaintenance: false,
+        });
+        expect(unmountedAllAbsent.skippedUnmountedCount).toBe(2);
+        expect(db.listSources().find((s) => s.root === "/ext")?.volumeId).toBe("dev-ext-old");
+
+        // Reboot/remount changes st_dev to "dev-ext-new", and keep.jsonl IS present -> adopts new volume_id!
+        const tRemount = BASE_MS + 4_000;
+        const remounted = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRemount,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/ext",
+              walkedVolumeId: "dev-ext-new:1",
+              presentPaths: new Set(["/ext/keep.jsonl"]),
+              fullWalk: true,
+              nowMs: tRemount,
+            },
+          ],
+        });
+        expect(remounted.skippedUnmountedCount).toBe(0);
+        expect(db.listSources().find((s) => s.root === "/ext")?.volumeId).toBe("dev-ext-new");
+
+        // 7 days later on the adopted volume_id, /ext/gone.jsonl retires cleanly!
+        const tExtRetire = tRemount + MISSING_RETIRE_AFTER_MS;
+        const extRetired = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tExtRetire,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/ext",
+              walkedVolumeId: "dev-ext-new:1",
+              presentPaths: new Set(["/ext/keep.jsonl"]),
+              fullWalk: true,
+              nowMs: tExtRetire,
+            },
+          ],
+        });
+        expect(extRetired.retiredPaths).toEqual(["/ext/gone.jsonl"]);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("deduplicates overlapping nested roots in queryRetiredSnapshot, scopes retired_key by source_id, prunes retired_key on expiry, and migrates v1 schema", () => {
+    withTempDir((dir) => {
+      const dbPath = NodePath.join(dir, USAGE_CACHE_DB_FILE_NAME);
+      const db = UsageCacheDb.open(dbPath);
+      try {
+        const slotTs = Date.parse("2026-08-01T10:05:00.000Z");
+        const slot = Math.floor(slotTs / QUARTER_HOUR_MS);
+
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [
+            { provider: "claude", root: "/p", volumeId: "dev-1:1" },
+            { provider: "claude", root: "/p/team", volumeId: "dev-1:2" },
+            { provider: "claude", root: "/other", volumeId: "dev-1:3" },
+          ],
+          dirtyFiles: [
+            {
+              path: "/p/root-file.jsonl",
+              root: "/p",
+              entry: makeCachedFile([
+                makeRecord({
+                  timestampMs: slotTs,
+                  dedupeKey: "k-root",
+                  totals: {
+                    uncachedInputTokens: 10,
+                    cachedInputTokens: 0,
+                    cacheCreationTokens: 0,
+                    outputTokens: 100,
+                    reasoningTokens: 0,
+                  },
+                }),
+              ]),
+              seq: 1,
+            },
+            {
+              path: "/p/team/team-file.jsonl",
+              root: "/p/team",
+              entry: makeCachedFile([
+                makeRecord({
+                  timestampMs: slotTs,
+                  dedupeKey: "k-team",
+                  totals: {
+                    uncachedInputTokens: 10,
+                    cachedInputTokens: 0,
+                    cacheCreationTokens: 0,
+                    outputTokens: 250,
+                    reasoningTokens: 0,
+                  },
+                }),
+              ]),
+              seq: 2,
+            },
+          ],
+          runMaintenance: false,
+        });
+
+        // Retire both files under /p and /p/team.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+            {
+              provider: "claude",
+              root: "/p/team",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        const tRetire = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetire,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetire,
+            },
+            {
+              provider: "claude",
+              root: "/p/team",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetire,
+            },
+          ],
+        });
+
+        // Overlapping roots /p and /p/team: /p/team's rollup MUST only appear under /p/team (longest root wins)!
+        const nestedSnap = db.queryRetiredSnapshot({
+          dirs: [
+            { provider: "claude", root: "/p" },
+            { provider: "claude", root: "/p/team" },
+          ],
+          minSlot: slot - 1,
+          maxSlot: slot + 1,
+          candidateDedupeKeys: ["k-root", "k-team"],
+        });
+        expect(nestedSnap.revision).toBe(db.getRevision());
+        expect(nestedSnap.rollupsByDir[0]!.reduce((s, r) => s + r.totals.outputTokens, 0)).toBe(
+          100,
+        );
+        expect(nestedSnap.rollupsByDir[1]!.reduce((s, r) => s + r.totals.outputTokens, 0)).toBe(
+          250,
+        );
+        expect(nestedSnap.retiredKeys).toEqual(new Set(["k-root", "k-team"]));
+
+        // Moving a transcript from retired /p/team to /other: when ONLY /other is scanned,
+        // /other's live copy with "k-team" MUST NOT be suppressed!
+        const otherOnlySnap = db.queryRetiredSnapshot({
+          dirs: [{ provider: "claude", root: "/other" }],
+          minSlot: slot - 1,
+          maxSlot: slot + 1,
+          candidateDedupeKeys: ["k-root", "k-team"],
+        });
+        expect(otherOnlySnap.retiredKeys.size).toBe(0);
+
+        // Expiring retired rollups ALSO deletes retired_key rows so a restored transcript is NOT suppressed!
+        const expiryCutoffMs = (slot + 1) * QUARTER_HOUR_MS;
+        expect(db.hasExpiredRetiredRollups(expiryCutoffMs)).toBe(true);
+        const expiredRes = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetire + 1_000,
+          retentionCutoffMs: expiryCutoffMs,
+          runMaintenance: false,
+        });
+        expect(expiredRes.expiredRollups).toBe(true);
+        expect(db.hasExpiredRetiredRollups(expiryCutoffMs)).toBe(false);
+        expect(db.hasRetiredKeys()).toBe(false);
+        const afterExpirySnap = db.queryRetiredSnapshot({
+          dirs: [{ provider: "claude", root: "/p" }],
+          minSlot: slot - 1,
+          maxSlot: slot + 1,
+          candidateDedupeKeys: ["k-root", "k-team"],
+        });
+        expect(afterExpirySnap.retiredKeys.size).toBe(0);
+      } finally {
+        db.close();
+      }
+
+      // v1 -> v2 schema migration upgrades old single-column retired_key(hash) cleanly.
+      const v1Path = NodePath.join(dir, "legacy-v1.sqlite");
+      const rawV1 = new NodeSqlite.DatabaseSync(v1Path);
+      try {
+        rawV1.exec(`
+          CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+          INSERT INTO meta (key, value) VALUES ('version', '1'), ('import_state', 'complete');
+          CREATE TABLE retired_key (hash BLOB PRIMARY KEY) WITHOUT ROWID;
+          INSERT INTO retired_key (hash) VALUES (X'0102030405060708090a0b0c0d0e0f10');
+        `);
+      } finally {
+        rawV1.close();
+      }
+      const migratedV2 = UsageCacheDb.open(v1Path);
+      try {
+        const cols = (
+          migratedV2.rawConnection.prepare("PRAGMA table_info(retired_key)").all() as Array<{
+            readonly name: string;
+          }>
+        ).map((c) => c.name);
+        expect(cols).toEqual(expect.arrayContaining(["hash", "source_id", "slot"]));
+        expect(migratedV2.getMeta("version")).toBe("2");
+      } finally {
+        migratedV2.close();
+      }
+    });
+  });
+
+  it("aborts migration and keeps legacy JSON intact when any transcript or Antigravity entry fails to decode", () => {
+    // Case A: transcript JSON with one valid entry and one rejected/corrupt entry.
+    withTempDir((stateDir) => {
+      const scanCache: ScanCache = new Map([
+        ["/projects/good.jsonl", makeCachedFile([makeRecord({ dedupeKey: "m-good" })])],
+      ]);
+      const encoded = JSON.parse(
+        [...makeScanCacheWriter(TEST_FORMAT_MAP)(scanCache, {})].join(""),
+      ) as {
+        files: Record<string, unknown>;
+      };
+      encoded.files["/projects/bad.jsonl"] = { s: "not-a-number", p: "claude", r: [], t: [] };
+      const scanJsonPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+      const scanText = JSON.stringify(encoded);
+      NodeFS.writeFileSync(scanJsonPath, scanText);
+
+      const res = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(res.mode).toBe("fallback-json");
+      expect(res.outcome).toBe("mismatch");
+      expect(res.db).toBeNull();
+      expect(NodeFS.existsSync(scanJsonPath)).toBe(true);
+      expect(NodeFS.readFileSync(scanJsonPath, "utf8")).toBe(scanText);
+      expect(readUsageCacheRevision(NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME))).toBeNull();
+    });
+
+    // Case B: Antigravity JSON with one valid DB and one rejected/corrupt DB (negative tokens).
+    withTempDir((stateDir) => {
+      const agyCache = makeAntigravityUsageCache();
+      agyCache.databases.set("/agy/good.db", {
+        fingerprint: "1:2:3/-",
+        data: { models: new Map(), candidates: [] },
+      });
+      const encoded = JSON.parse(encodeAntigravityUsageCache(agyCache)) as {
+        databases: Record<string, unknown>;
+      };
+      encoded.databases["/agy/bad.db"] = { f: 12345, c: "invalid" };
+      const agyJsonPath = NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+      const agyText = JSON.stringify(encoded);
+      NodeFS.writeFileSync(agyJsonPath, agyText);
+
+      const res = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(res.mode).toBe("fallback-json");
+      expect(res.outcome).toBe("mismatch");
+      expect(res.db).toBeNull();
+      expect(NodeFS.existsSync(agyJsonPath)).toBe(true);
+      expect(NodeFS.readFileSync(agyJsonPath, "utf8")).toBe(agyText);
+    });
+  });
+
+  it("sets 0o600 permissions, refuses empty JSON fallback on transient lock for complete DB, and guards concurrent import_state transitions", () => {
+    withTempDir((stateDir) => {
+      const opened = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(opened.mode).toBe("sqlite");
+      const dbPath = opened.db!.path;
+      opened.db!.close();
+
+      if (NodePath.sep === "/") {
+        expect(NodeFS.statSync(dbPath).mode & 0o777).toBe(0o600);
+        for (const suffix of ["-wal", "-shm"]) {
+          if (NodeFS.existsSync(`${dbPath}${suffix}`)) {
+            expect(NodeFS.statSync(`${dbPath}${suffix}`).mode & 0o777).toBe(0o600);
+          }
+        }
+      }
+
+      // Hold a true OS-level exclusive lock on the already-complete DB (in WAL mode a bare
+      // BEGIN EXCLUSIVE still lets readers open, whereas locking_mode=EXCLUSIVE blocks all peers):
+      // openUsageCacheWithMigration MUST NOT silently fall back to an empty JSON cache!
+      const blocker = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        blocker.exec("PRAGMA locking_mode = EXCLUSIVE");
+        blocker.exec("BEGIN EXCLUSIVE");
+        blocker.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('_lock_probe', '1')");
+        blocker.exec("COMMIT");
+        let caught: unknown;
+        try {
+          openUsageCacheWithMigration({
+            stateDir,
+            formats: TEST_FORMAT_MAP,
+            openOptions: { busyTimeoutMs: 15, retryDelaysMs: [5, 5] },
+          });
+        } catch (cause) {
+          caught = cause;
+        }
+        expect(isSqliteBusyError(caught)).toBe(true);
+      } finally {
+        try {
+          if (blocker.isTransaction) blocker.exec("ROLLBACK");
+          blocker.exec("DELETE FROM meta WHERE key = '_lock_probe'");
+          blocker.exec("PRAGMA locking_mode = NORMAL");
+        } catch {}
+        blocker.close();
+      }
+    });
+
+    // Concurrent opener race: if a competing opener already reached 'complete' before our
+    // Step 3 parity check fails, we adopt SQLite and NEVER overwrite 'complete' with 'mismatch'.
+    withTempDir((stateDir) => {
+      const scanCache: ScanCache = new Map([
+        ["/projects/a.jsonl", makeCachedFile([makeRecord({ dedupeKey: "m1" })])],
+      ]);
+      const scanJsonPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+      NodeFS.writeFileSync(
+        scanJsonPath,
+        [...makeScanCacheWriter(TEST_FORMAT_MAP)(scanCache, {})].join(""),
+      );
+
+      const res = openUsageCacheWithMigration({
+        stateDir,
+        formats: TEST_FORMAT_MAP,
+        testHooks: {
+          corruptAfterReopen: (dbPath) => {
+            const peer = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              // Simulate a peer completing migration and mutating state afterwards.
+              peer.exec("DELETE FROM file_blob");
+              peer.exec("UPDATE meta SET value = 'complete' WHERE key = 'import_state'");
+            } finally {
+              peer.close();
+            }
+          },
+        },
+      });
+      expect(res.mode).toBe("sqlite");
+      expect(res.outcome).toBeNull();
+      expect(res.db?.getImportState()).toBe("complete");
+      res.db?.close();
+    });
+  });
+
+  it("reparents migrated files under synthetic subdirectory roots during parent root walk so they retire cleanly", () => {
+    withTempDir((stateDir) => {
+      // Legacy JSON with NO sourceAliases or coveredSince -> migration creates synthetic source
+      // /projects/repo-sub with volume_id = NULL.
+      const scanCache: ScanCache = new Map([
+        [
+          "/projects/repo-sub/s1.jsonl",
+          makeCachedFile([
+            makeRecord({
+              dedupeKey: "syn-1",
+              totals: {
+                uncachedInputTokens: 20,
+                cachedInputTokens: 0,
+                cacheCreationTokens: 0,
+                outputTokens: 77,
+                reasoningTokens: 0,
+              },
+            }),
+          ]),
+        ],
+      ]);
+      NodeFS.writeFileSync(
+        NodePath.join(stateDir, SCAN_CACHE_FILE_NAME),
+        [...makeScanCacheWriter(TEST_FORMAT_MAP)(scanCache, {})].join(""),
+      );
+
+      const migrated = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(migrated.mode).toBe("sqlite");
+      const db = migrated.db!;
+      try {
+        expect(db.listSources()).toEqual([
+          expect.objectContaining({
+            provider: "claude",
+            root: "/projects/repo-sub",
+            volumeId: null,
+          }),
+        ]);
+
+        // Full walk of parent root /projects observes the file is missing -> reparents it to
+        // /projects, removes empty synthetic /projects/repo-sub source, and stamps missing_since!
+        const walk1 = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          sources: [{ provider: "claude", root: "/projects", volumeId: "dev-1:1" }],
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/projects",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        expect(walk1.changed).toBe(true);
+        expect(db.listSources().map((s) => s.root)).toEqual(["/projects"]);
+
+        // 7 days later, the reparented file retires cleanly into /projects's retired_rollup!
+        const tRetire = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
+        const walk2 = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetire,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/projects",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetire,
+            },
+          ],
+        });
+        expect(walk2.retiredPaths).toEqual(["/projects/repo-sub/s1.jsonl"]);
+        const snap = db.queryRetiredSnapshot({
+          dirs: [{ provider: "claude", root: "/projects" }],
+          minSlot: Math.floor(BASE_MS / QUARTER_HOUR_MS) - 1,
+          maxSlot: Math.floor(BASE_MS / QUARTER_HOUR_MS) + 1,
+          candidateDedupeKeys: ["syn-1"],
+        });
+        expect(snap.rollupsByDir[0]).toHaveLength(1);
+        expect(snap.rollupsByDir[0]![0]?.totals.outputTokens).toBe(77);
       } finally {
         db.close();
       }

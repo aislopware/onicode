@@ -8,7 +8,7 @@ export default Effect.gen(function* () {
   // never backfilled during startup migrations.
   yield* sql`
     CREATE TABLE IF NOT EXISTS orchestration_v2_cold_payloads (
-      chunk_id INTEGER PRIMARY KEY,
+      chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
       thread_id TEXT NOT NULL,
       codec TEXT NOT NULL,
       raw_bytes INTEGER NOT NULL,

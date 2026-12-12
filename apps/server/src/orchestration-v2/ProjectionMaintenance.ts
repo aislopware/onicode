@@ -746,8 +746,30 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           ...(options?.coldPayloadsAfterDays === undefined
             ? {}
             : { coldPayloadsAfterDays: options.coldPayloadsAfterDays }),
-        });
-        const orphanSweep = yield* ColdPayloadStore.sweepOrphanColdChunks(sql, betweenPages);
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Cold payload compaction failed during maintenance pass", {
+              cause,
+            }).pipe(
+              Effect.as({
+                compactedTurnItems: 0,
+                compactedNodes: 0,
+                chunksWritten: 0,
+                rawBytesCompacted: 0,
+                compressedBytesWritten: 0,
+                skippedChangedCount: 0,
+                verifyFailedCount: 0,
+              } satisfies ColdPayloadStore.CompactColdPayloadsResult),
+            ),
+          ),
+        );
+        const orphanSweep = yield* ColdPayloadStore.sweepOrphanColdChunks(sql, betweenPages).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Orphan cold chunk sweep failed during maintenance pass", {
+              cause,
+            }).pipe(Effect.as({ deletedChunkCount: 0 })),
+          ),
+        );
 
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;

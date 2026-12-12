@@ -21,7 +21,16 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
-import { openAntigravityUsageCacheDb, type UsageCacheDb } from "../../usage/usageCacheDb.ts";
+import {
+  isSqliteBusyError,
+  isSqliteCorruptionOrIoError,
+  openAntigravityUsageCacheDb,
+  quarantineUsageCacheDb,
+  readUsageCacheRevision,
+  safeCloseUsageCacheDb,
+  USAGE_CACHE_DB_FILE_NAME,
+  UsageCacheDb,
+} from "../../usage/usageCacheDb.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
@@ -35,6 +44,11 @@ import {
 } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
+
+class AntigravityUsageSqliteError extends Schema.TaggedError<AntigravityUsageSqliteError>()(
+  "AntigravityUsageSqliteError",
+  { cause: Schema.Defect() },
+) {}
 const decodeCacheFile = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
 );
@@ -54,18 +68,6 @@ export class AntigravityUsage extends Context.Service<
   }
 >()("onicode/provider/Drivers/AntigravityUsage") {}
 
-const upsertAntigravityBatch = (
-  db: UsageCacheDb,
-  updates: ReadonlyMap<string, CachedDatabase>,
-): { readonly ok: true; readonly agyBytes: number } | { readonly ok: false } => {
-  try {
-    db.upsertAntigravityDatabases(updates);
-    return { ok: true, agyBytes: db.getCacheByteStats().agyBlobBytes };
-  } catch {
-    return { ok: false };
-  }
-};
-
 const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -73,45 +75,136 @@ const make = Effect.gen(function* () {
   const host = yield* ProviderHost.ProviderHost;
   const cache = makeAntigravityUsageCache();
   const cachePath = path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+  const usageCacheDbPath = path.join(host.paths.stateDir, USAGE_CACHE_DB_FILE_NAME);
   let cacheDb: UsageCacheDb | null = null;
+  let loadedMode: "none" | "sqlite" | "deferred-json" | "fallback-json" = "none";
+  const loadLock = yield* Semaphore.make(1);
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
-  const ensureLoaded = yield* Effect.cached(
-    Effect.gen(function* () {
-      const opened = yield* Effect.sync(() =>
-        openAntigravityUsageCacheDb({ stateDir: host.paths.stateDir }),
+  const handleSqliteError = Effect.fn("AntigravityUsage.handleSqliteError")(function* (
+    failedDb: UsageCacheDb | null,
+    cause: unknown,
+  ) {
+    if (isSqliteBusyError(cause)) {
+      yield* Effect.logWarning("usage-cache.sqlite temporarily busy in AntigravityUsage", {
+        cause,
+      });
+      return;
+    }
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (failedDb !== null && cacheDb === failedDb) {
+      cacheDb = null;
+    }
+    loadedMode = "fallback-json";
+    if (isSqliteCorruptionOrIoError(cause)) {
+      const quarantined = yield* Effect.sync(() =>
+        quarantineUsageCacheDb(usageCacheDbPath, nowMs, failedDb),
       );
-      if (opened.outcome !== null) {
-        yield* FeatureMetrics.count(FeatureMetrics.usageCacheMigration, {
-          outcome: opened.outcome,
-        });
-      }
-      if (opened.mode === "sqlite") {
-        cacheDb = opened.db;
-        const loaded = yield* Effect.sync(() => opened.db.loadAntigravityDatabases());
-        for (const [canonical, entry] of loaded) {
-          cache.databases.set(canonical, entry);
-        }
-        const stats = yield* Effect.sync(() => opened.db.getCacheByteStats());
-        if (stats.agyBlobBytes > 0) {
-          yield* FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, stats.agyBlobBytes, {
-            kind: "agy_blobs",
-          });
-        }
-        return;
-      }
-      const document = yield* fileSystem.readFileString(cachePath).pipe(
-        Effect.flatMap((raw) => decodeCacheFile(raw)),
-        Effect.catchCause(() => Effect.succeed(null)),
+      yield* FeatureMetrics.count(FeatureMetrics.usageCacheMigration, { outcome: "failed" });
+      yield* Effect.logWarning(
+        "quarantined corrupt usage-cache.sqlite in AntigravityUsage; falling back to JSON cache",
+        { quarantined, cause },
       );
-      for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+    } else {
+      yield* Effect.sync(() => safeCloseUsageCacheDb(failedDb));
+      yield* FeatureMetrics.count(FeatureMetrics.usageCacheMigration, { outcome: "failed" });
+      yield* Effect.logWarning(
+        "usage-cache.sqlite failed in AntigravityUsage; falling back to JSON cache",
+        { cause },
+      );
+    }
+  });
+
+  const loadLegacyJsonIntoCache = Effect.gen(function* () {
+    const document = yield* fileSystem.readFileString(cachePath).pipe(
+      Effect.flatMap((raw) => decodeCacheFile(raw)),
+      Effect.catchCause(() => Effect.succeed(null)),
+    );
+    for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+      if (!cache.databases.has(canonical)) {
         cache.databases.set(canonical, entry);
       }
-    }),
-  );
+    }
+  });
+
+  /** Must be called while holding `loadLock`. */
+  const tryPromoteDeferredToSqliteUnlocked = Effect.gen(function* () {
+    if (loadedMode !== "deferred-json" || cacheDb !== null) return false;
+    const rev = yield* Effect.try({
+      try: () => readUsageCacheRevision(usageCacheDbPath),
+      catch: (cause) => new AntigravityUsageSqliteError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (rev === null) return false;
+
+    const openedResult = yield* Effect.try({
+      try: () => {
+        const db = UsageCacheDb.open(usageCacheDbPath);
+        try {
+          if (db.getImportState() !== "complete") {
+            db.close();
+            return null;
+          }
+          const loaded = db.loadAntigravityDatabases();
+          const stats = db.getCacheByteStats();
+          return { db, loaded, stats };
+        } catch (cause) {
+          db.close();
+          throw cause;
+        }
+      },
+      catch: (cause) => new AntigravityUsageSqliteError({ cause }),
+    }).pipe(
+      Effect.map((value) => ({ ok: true as const, value })),
+      Effect.catch(({ cause }) =>
+        isSqliteBusyError(cause)
+          ? Effect.logWarning(
+              "usage-cache.sqlite temporarily busy while promoting deferred AntigravityUsage",
+              { cause },
+            ).pipe(Effect.as({ ok: false as const }))
+          : handleSqliteError(null, cause).pipe(Effect.as({ ok: false as const })),
+      ),
+    );
+    if (!openedResult.ok || openedResult.value === null) return false;
+
+    const { db, loaded, stats } = openedResult.value;
+    // Preserve fresher in-memory / dirty entries and mark them dirty so they merge into SQLite,
+    // while adopting any SQLite-only migrated rows into memory.
+    for (const [canonical, memEntry] of cache.databases) {
+      const dbEntry = loaded.get(canonical);
+      if (
+        dbEntry === undefined ||
+        cache.dirtyKeys.has(canonical) ||
+        dbEntry.fingerprint !== memEntry.fingerprint ||
+        (dbEntry.goneAt ?? null) !== (memEntry.goneAt ?? null)
+      ) {
+        cache.dirtyKeys.add(canonical);
+      }
+    }
+    for (const [canonical, dbEntry] of loaded) {
+      if (!cache.databases.has(canonical)) {
+        cache.databases.set(canonical, dbEntry);
+      }
+    }
+    if (cache.dirtyKeys.size > 0) {
+      cache.dirty = true;
+    }
+    cacheDb = db;
+    loadedMode = "sqlite";
+    if (stats.agyBlobBytes > 0) {
+      yield* FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, stats.agyBlobBytes, {
+        kind: "agy_blobs",
+      });
+    }
+    return true;
+  });
 
   const persistNow = Effect.gen(function* () {
+    // Check whether a deferred combined migration has completed before persisting so we switch
+    // to SQLite and merge dirtyKeys instead of writing a split-brain legacy JSON file.
+    if (loadedMode === "deferred-json") {
+      yield* loadLock.withPermit(tryPromoteDeferredToSqliteUnlocked);
+    }
     if (!cache.dirty) return;
     const db = cacheDb;
     if (db !== null) {
@@ -124,11 +217,24 @@ const make = Effect.gen(function* () {
         const entry = cache.databases.get(key);
         if (entry !== undefined) updates.set(key, entry);
       }
-      const result = yield* Effect.sync(() => upsertAntigravityBatch(db, updates));
+      const result = yield* Effect.try({
+        try: () => {
+          db.upsertAntigravityDatabases(updates);
+          return db.getCacheByteStats().agyBlobBytes;
+        },
+        catch: (cause) => new AntigravityUsageSqliteError({ cause }),
+      }).pipe(
+        Effect.map((agyBytes) => ({ ok: true as const, agyBytes })),
+        Effect.catch(({ cause }) =>
+          handleSqliteError(db, cause).pipe(Effect.as({ ok: false as const })),
+        ),
+      );
       if (result.ok) {
-        yield* FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, result.agyBytes, {
-          kind: "agy_blobs",
-        });
+        if (result.agyBytes > 0) {
+          yield* FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, result.agyBytes, {
+            kind: "agy_blobs",
+          });
+        }
       } else {
         for (const key of dirtyKeys) cache.dirtyKeys.add(key);
         cache.dirty = true;
@@ -180,6 +286,92 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const ensureLoaded = loadLock
+    .withPermit(
+      Effect.gen(function* () {
+        if (loadedMode === "sqlite" || loadedMode === "fallback-json") return;
+        if (loadedMode === "deferred-json") {
+          yield* tryPromoteDeferredToSqliteUnlocked;
+          return;
+        }
+        const nowMs = yield* Clock.currentTimeMillis;
+        const openAttempt = yield* Effect.try({
+          try: () => openAntigravityUsageCacheDb({ stateDir: host.paths.stateDir, nowMs }),
+          catch: (cause) => new AntigravityUsageSqliteError({ cause }),
+        }).pipe(
+          Effect.map((opened) => ({ ok: true as const, opened })),
+          Effect.catch(({ cause }) => {
+            if (isSqliteBusyError(cause)) {
+              return Effect.fail(
+                new UsageReadError({
+                  reason: "scanFailed",
+                  detail: "Usage cache database is temporarily locked.",
+                  cause,
+                }),
+              );
+            }
+            return handleSqliteError(null, cause).pipe(Effect.as({ ok: false as const }));
+          }),
+        );
+        if (!openAttempt.ok) {
+          yield* loadLegacyJsonIntoCache;
+          return;
+        }
+        const { opened } = openAttempt;
+        if (opened.outcome !== null) {
+          yield* FeatureMetrics.count(FeatureMetrics.usageCacheMigration, {
+            outcome: opened.outcome,
+          });
+        }
+        if (opened.mode === "sqlite") {
+          const loadAttempt = yield* Effect.try({
+            try: () => {
+              const loaded = opened.db.loadAntigravityDatabases();
+              const stats = opened.db.getCacheByteStats();
+              return { loaded, stats };
+            },
+            catch: (cause) => new AntigravityUsageSqliteError({ cause }),
+          }).pipe(
+            Effect.map((value) => ({ ok: true as const, value })),
+            Effect.catch(({ cause }) => {
+              if (isSqliteBusyError(cause)) {
+                safeCloseUsageCacheDb(opened.db);
+                return Effect.fail(
+                  new UsageReadError({
+                    reason: "scanFailed",
+                    detail: "Usage cache database is temporarily locked.",
+                    cause,
+                  }),
+                );
+              }
+              return handleSqliteError(opened.db, cause).pipe(Effect.as({ ok: false as const }));
+            }),
+          );
+          if (!loadAttempt.ok) {
+            yield* loadLegacyJsonIntoCache;
+            return;
+          }
+          cacheDb = opened.db;
+          loadedMode = "sqlite";
+          for (const [canonical, entry] of loadAttempt.value.loaded) {
+            cache.databases.set(canonical, entry);
+          }
+          if (loadAttempt.value.stats.agyBlobBytes > 0) {
+            yield* FeatureMetrics.sample(
+              FeatureMetrics.usageCacheBytes,
+              loadAttempt.value.stats.agyBlobBytes,
+              { kind: "agy_blobs" },
+            );
+          }
+          return;
+        }
+        // Deferred migration (`outcome === null`) remains eligible for SQLite promotion on later calls.
+        loadedMode = opened.outcome === null ? "deferred-json" : "fallback-json";
+        yield* loadLegacyJsonIntoCache;
+      }),
+    )
+    .pipe(Effect.tap(() => (cacheDb !== null && cache.dirty ? schedulePersist : Effect.void)));
+
   const awaitPersisted = Effect.suspend(() => {
     const waiting = debounceFiber;
     debounceFiber = undefined;
@@ -187,7 +379,9 @@ const make = Effect.gen(function* () {
       Effect.andThen(Fiber.awaitAll([...pendingPersists])),
       Effect.andThen(
         Effect.suspend(() =>
-          cache.dirty ? trackPersist(persistNow).pipe(Effect.flatMap(Fiber.await)) : Effect.void,
+          cache.dirty || loadedMode === "deferred-json"
+            ? trackPersist(persistNow).pipe(Effect.flatMap(Fiber.await))
+            : Effect.void,
         ),
       ),
       Effect.asVoid,

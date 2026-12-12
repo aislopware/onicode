@@ -1039,3 +1039,122 @@ it.effect(
       assert.strictEqual(chunkCount?.count, 0);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "isolates per-thread compaction SQL failures and keeps orphan sweep running if compaction fails during pruneEventStore",
+  () =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const badThreadId = ThreadId.make("thread:cold-isolate:1-bad");
+      const goodThreadId = ThreadId.make("thread:cold-isolate:2-good");
+      const orphanThreadId = ThreadId.make("thread:cold-isolate:3-orphan");
+
+      for (const [tid, itemId] of [
+        [badThreadId, "item:isolate:bad"],
+        [goodThreadId, "item:isolate:good"],
+      ] as const) {
+        yield* sink.write({
+          events: [
+            {
+              ...threadCreated(makeThread(tid, now), now),
+              id: EventId.make(`evt:isolate:create:${tid}`),
+            },
+            {
+              id: EventId.make(`evt:isolate:item:${itemId}`),
+              type: "turn-item.updated",
+              threadId: tid,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(itemId),
+                threadId: tid,
+                runId: null,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: itemId,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "command_execution",
+                input: `echo ${itemId}`,
+                output: "isolate-payload-".repeat(100),
+                exitCode: 0,
+              },
+            },
+          ],
+        });
+      }
+
+      yield* TestClock.adjust("8 days");
+
+      // Part 1: Failing a single thread's scan inside compactColdPayloads must not stop the next thread.
+      const failBadThreadScan: Statement.Transformer = (statement, ctor) => {
+        const [query, params] = statement.compile();
+        if (query.includes("SELECT rowid AS row_id") && params.includes(badThreadId)) {
+          return Effect.succeed(ctor.unsafe("SELECT * FROM __missing_table_bad_thread__"));
+        }
+        return Effect.succeed(statement);
+      };
+      const partial = yield* maintenance
+        .compactColdPayloads({ coldPayloadsAfterDays: 7 })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, failBadThreadScan));
+      assert.strictEqual(partial.compactedTurnItems, 1);
+      assert.strictEqual(partial.chunksWritten, 1);
+
+      const [badRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = 'item:isolate:bad'
+      `;
+      const [goodRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = 'item:isolate:good'
+      `;
+      assert.isFalse(ColdPayloadStore.isColdStubJson(badRow!.payload_json));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(goodRow!.payload_json));
+
+      // Part 2: Failing compactColdPayloads's outer thread scan during pruneEventStore must still
+      // run sweepOrphanColdChunks and return reclaimableBytes.
+      const encodedOrphan = ColdPayloadStore.encodeColdChunk(['{"orphan":true}']);
+      yield* sql`
+        INSERT INTO orchestration_v2_cold_payloads (thread_id, codec, raw_bytes, sha256, data)
+        VALUES (
+          ${orphanThreadId},
+          ${ColdPayloadStore.COLD_PAYLOAD_CODEC},
+          ${encodedOrphan.rawBytes},
+          ${encodedOrphan.sha256},
+          ${encodedOrphan.data}
+        )
+      `;
+
+      const failOuterCompactionScan: Statement.Transformer = (statement, ctor) => {
+        const [query] = statement.compile();
+        if (
+          query.includes("FROM orchestration_v2_projection_threads AS t") &&
+          query.includes("orchestration_v2_projection_turn_items AS item")
+        ) {
+          return Effect.succeed(ctor.unsafe("SELECT * FROM __missing_table_outer_compaction__"));
+        }
+        return Effect.succeed(statement);
+      };
+
+      const pruned = yield* maintenance
+        .pruneEventStore(Effect.void, { coldPayloadsAfterDays: 7 })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, failOuterCompactionScan));
+      assert.strictEqual(pruned.compactedColdTurnItemCount, 0);
+      assert.strictEqual(pruned.compactedColdNodeCount, 0);
+      assert.strictEqual(pruned.deletedOrphanColdChunkCount, 1);
+      assert.isAtLeast(pruned.reclaimableBytes, 0);
+
+      const [orphanRemaining] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_cold_payloads WHERE thread_id = ${orphanThreadId}
+      `;
+      assert.strictEqual(orphanRemaining?.count, 0);
+    }).pipe(Effect.provide(layerTest)),
+);

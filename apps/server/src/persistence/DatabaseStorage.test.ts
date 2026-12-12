@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import * as DatabaseStorage from "./DatabaseStorage.ts";
@@ -24,6 +26,14 @@ const freePages = Effect.map(
     (sql) => sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`,
   ),
   (rows) => rows[0]?.freelist_count ?? 0,
+);
+
+const totalPages = Effect.map(
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ readonly page_count: number }>`PRAGMA page_count`,
+  ),
+  (rows) => rows[0]?.page_count ?? 0,
 );
 
 const storageLayer = <E>(
@@ -49,6 +59,9 @@ it.effect("a new database returns freed pages online without losing data", () =>
     yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
     yield* sql`DROP TABLE discarded`;
     const before = yield* freePages;
+    const beforeTotal = yield* totalPages;
+    const pageSize =
+      (yield* sql<{ readonly page_size: number }>`PRAGMA page_size`)[0]?.page_size ?? 4096;
     assert.isAbove(before, 1024);
     const spans: Array<Tracer.NativeSpan> = [];
     const tracer = Tracer.make({
@@ -59,13 +72,16 @@ it.effect("a new database returns freed pages online without losing data", () =>
       },
     });
     yield* storage.reclaim.pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
+    const actualPagesReclaimed = beforeTotal - (yield* totalPages);
     assert.equal(before - (yield* freePages), 1024);
+    assert.isAtLeast(actualPagesReclaimed, 1024);
     assert.lengthOf(spans, 1);
     assert.deepEqual(
       spans.map((span) => span.name),
       ["DatabaseStorage.reclaim"],
     );
-    assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), 1024);
+    assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), actualPagesReclaimed);
+    assert.equal(spans[0]?.attributes.get("db.reclaimed_bytes"), actualPagesReclaimed * pageSize);
     yield* storage.reclaim;
     assert.equal(yield* freePages, 0);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
@@ -151,7 +167,7 @@ it("scales reclaim page budget with freelist size between 1024 and 16384 pages",
 });
 
 it.effect(
-  "scales online reclaim above 1024 pages for large freelists and reports reclaimed bytes",
+  "batches multi-page reclaim above 1024 pages for large freelists and measures actual page_count shrinkage",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -162,12 +178,30 @@ it.effect(
       yield* sql`DROP TABLE large_discarded`;
 
       const before = yield* freePages;
+      const beforeTotal = yield* totalPages;
       const expectedBudget = DatabaseStorage.computeReclaimPageBudget(before);
       assert.isAbove(expectedBudget, 1024);
       const pageSize =
         (yield* sql<{ readonly page_size: number }>`PRAGMA page_size`)[0]?.page_size ?? 4096;
 
       const reportedBytes: Array<number> = [];
+      const sentMetrics: Array<{
+        readonly name: string;
+        readonly value: number;
+        readonly attributes: Record<string, string | boolean>;
+      }> = [];
+      const metricSink: FeatureMetrics.SentryMetricsApi = {
+        count: () => {},
+        distribution: (name, value, { attributes }) =>
+          sentMetrics.push({ name, value, attributes }),
+      };
+      let pageCountStatements = 0;
+      const countPageChecks: Statement.Transformer = (statement) => {
+        if (statement.compile()[0].includes("PRAGMA page_count")) {
+          pageCountStatements++;
+        }
+        return Effect.succeed(statement);
+      };
       const spans: Array<Tracer.NativeSpan> = [];
       const tracer = Tracer.make({
         span(options) {
@@ -181,19 +215,39 @@ it.effect(
         Effect.provideService(DatabaseStorage.DatabaseStorageMetricsRef, {
           onReclaimedBytes: (bytes) => reportedBytes.push(bytes),
         }),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metricSink),
+        Effect.provideService(Statement.CurrentTransformer, countPageChecks),
         Effect.withTracer(tracer),
         Effect.withTracerEnabled(true),
       );
 
-      const freed = before - (yield* freePages);
-      assert.strictEqual(freed, expectedBudget);
-      assert.strictEqual(spans[0]?.attributes.get("db.reclaimed_pages"), expectedBudget);
-      assert.strictEqual(spans[0]?.attributes.get("db.reclaimed_bytes"), expectedBudget * pageSize);
-      assert.deepStrictEqual(reportedBytes, [expectedBudget * pageSize]);
+      const freedFreePages = before - (yield* freePages);
+      const actualPagesReclaimed = beforeTotal - (yield* totalPages);
+      assert.strictEqual(freedFreePages, expectedBudget);
+      // SQLite also frees pointer-map pages alongside freelist pages, so page_count shrinkage >= budget.
+      assert.isAtLeast(actualPagesReclaimed, expectedBudget);
+      // Each transactional chunk reads page_count before and after its batch of up to RECLAIM_CHUNK_PAGES.
+      assert.strictEqual(
+        pageCountStatements / 2,
+        Math.ceil(expectedBudget / DatabaseStorage.RECLAIM_CHUNK_PAGES),
+      );
+      assert.strictEqual(spans[0]?.attributes.get("db.reclaimed_pages"), actualPagesReclaimed);
+      assert.strictEqual(
+        spans[0]?.attributes.get("db.reclaimed_bytes"),
+        actualPagesReclaimed * pageSize,
+      );
+      assert.deepStrictEqual(reportedBytes, [actualPagesReclaimed * pageSize]);
+      assert.deepStrictEqual(sentMetrics, [
+        {
+          name: "storage.reclaimed_bytes",
+          value: actualPagesReclaimed * pageSize,
+          attributes: { trigger: "scheduled" },
+        },
+      ]);
     }).pipe(Effect.provide(storageLayer(testConfig))),
 );
 
-it.effect("stops online reclaim early when the per-pass wall-clock cap is reached", () =>
+it.effect("stops multi-page reclaim early when the per-pass wall-clock cap is reached", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const storage = yield* DatabaseStorage.DatabaseStorage;
@@ -202,20 +256,169 @@ it.effect("stops online reclaim early when the per-pass wall-clock cap is reache
     yield* sql`DROP TABLE timecap_discarded`;
 
     const before = yield* freePages;
+    const beforeTotal = yield* totalPages;
+    const pageSize =
+      (yield* sql<{ readonly page_size: number }>`PRAGMA page_size`)[0]?.page_size ?? 4096;
     assert.isAbove(before, 1024);
 
-    // Advance TestClock by 20ms on every incremental_vacuum step so the 50ms cap stops after 3 pages.
-    const advanceClockOnVacuum: Statement.Transformer = (statement) =>
-      statement.compile()[0].includes("incremental_vacuum")
-        ? TestClock.adjust("20 millis").pipe(Effect.as(statement))
+    // Advance TestClock by 10ms on each PRAGMA page_count (20ms per 256-page chunk) so the 50ms
+    // cap stops cleanly after 3 chunks (768 freelist pages) instead of all 1024.
+    const advanceClockOnChunk: Statement.Transformer = (statement) =>
+      statement.compile()[0].includes("PRAGMA page_count")
+        ? TestClock.adjust("10 millis").pipe(Effect.as(statement))
         : Effect.succeed(statement);
 
+    const reportedBytes: Array<number> = [];
     yield* storage.reclaim.pipe(
-      Effect.provideService(Statement.CurrentTransformer, advanceClockOnVacuum),
+      Effect.provideService(Statement.CurrentTransformer, advanceClockOnChunk),
+      Effect.provideService(DatabaseStorage.DatabaseStorageMetricsRef, {
+        onReclaimedBytes: (bytes) => reportedBytes.push(bytes),
+      }),
     );
 
     const freed = before - (yield* freePages);
-    assert.strictEqual(freed, 3);
-    assert.isAbove(yield* freePages, 1000);
+    const actualPagesReclaimed = beforeTotal - (yield* totalPages);
+    assert.strictEqual(freed, 3 * DatabaseStorage.RECLAIM_CHUNK_PAGES);
+    assert.isAbove(yield* freePages, 700);
+    assert.deepStrictEqual(reportedBytes, [actualPagesReclaimed * pageSize]);
   }).pipe(Effect.provide(storageLayer(testConfig))),
+);
+
+it.effect(
+  "does not falsely inflate reclaimed bytes when foreground writes consume free pages between chunks",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const storage = yield* DatabaseStorage.DatabaseStorage;
+      yield* sql`CREATE TABLE absorber (value BLOB)`;
+      yield* sql`CREATE TABLE reclaim_race (value BLOB)`;
+      yield* sql`INSERT INTO reclaim_race VALUES (zeroblob(6291456))`;
+      yield* sql`DROP TABLE reclaim_race`;
+
+      const beforeFree = yield* freePages;
+      const pageSize =
+        (yield* sql<{ readonly page_size: number }>`PRAGMA page_size`)[0]?.page_size ?? 4096;
+      assert.isAbove(beforeFree, 1024);
+
+      // After chunk 1 completes (2 PRAGMA page_count reads), simulate a foreground write absorbing
+      // all remaining free pages right before chunk 2 begins measuring its page_count.
+      let pageCountCalls = 0;
+      const absorbRemainingFreePages: Statement.Transformer = (statement) => {
+        if (!statement.compile()[0].includes("PRAGMA page_count")) {
+          return Effect.succeed(statement);
+        }
+        pageCountCalls++;
+        if (pageCountCalls === 3) {
+          return sql`INSERT INTO absorber VALUES (zeroblob(5242880))`.pipe(
+            Effect.orDie,
+            Effect.as(statement),
+          );
+        }
+        return Effect.succeed(statement);
+      };
+
+      const reportedBytes: Array<number> = [];
+      yield* storage.reclaim.pipe(
+        Effect.provideService(Statement.CurrentTransformer, absorbRemainingFreePages),
+        Effect.provideService(DatabaseStorage.DatabaseStorageMetricsRef, {
+          onReclaimedBytes: (bytes) => reportedBytes.push(bytes),
+        }),
+      );
+
+      assert.strictEqual(yield* freePages, 0);
+      assert.lengthOf(reportedBytes, 1);
+      // Only chunk 1's actual page_count shrinkage (~256-257 pages) was reclaimed, NOT the
+      // ~1280 free pages consumed by the foreground write.
+      assert.isAtLeast(reportedBytes[0]!, DatabaseStorage.RECLAIM_CHUNK_PAGES * pageSize);
+      assert.isBelow(reportedBytes[0]!, (DatabaseStorage.RECLAIM_CHUNK_PAGES + 16) * pageSize);
+    }).pipe(Effect.provide(storageLayer(testConfig))),
+);
+
+it.effect("emits the backfill trigger when reclaiming pages freed by cold-payload compaction", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+
+    // Advance TestClock 30 days so the seeded thread is past the 7-day cold compaction threshold.
+    yield* TestClock.adjust("30 days");
+    const oldIso = "1970-01-01T00:00:00.000Z";
+    const threadId = "thread:backfill-reclaim";
+    yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        )
+        VALUES (
+          ${threadId}, 'proj:backfill', 'Old idle thread', 'codex', 'full-access', 'default',
+          ${oldIso}, ${oldIso}, '{}'
+        )
+      `;
+    for (let i = 0; i < 8; i++) {
+      const payload = JSON.stringify({
+        id: `item:backfill:${i}`,
+        threadId,
+        type: "command_execution",
+        startedAt: oldIso,
+        input: `cmd-${i}`,
+        output: `compressible-output-${i}-`.repeat(2800),
+      });
+      yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json, inline_work_output
+          )
+          VALUES (
+            ${`item:backfill:${i}`}, ${threadId}, ${i + 1}, 'command_execution', 'completed',
+            ${oldIso}, ${payload}, 0
+          )
+        `;
+    }
+    // Start with zero free pages so the 1-minute scheduled reclaim pass is a no-op.
+    yield* sql`VACUUM`;
+    assert.strictEqual(yield* freePages, 0);
+
+    // Schedule first compaction at 90s (between the 60s and 120s scheduled reclaim ticks).
+    const compactedAtPath = path.join(path.dirname(config.dbPath), "compacted-at-v2");
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* fs.writeFileString(compactedAtPath, String(nowMs - 6 * 3600 * 1000 + 90_000));
+
+    const sentMetrics: Array<{
+      readonly name: string;
+      readonly value: number;
+      readonly attributes: Record<string, string | boolean>;
+    }> = [];
+    const metricSink: FeatureMetrics.SentryMetricsApi = {
+      count: () => {},
+      distribution: (name, value, { attributes }) => sentMetrics.push({ name, value, attributes }),
+    };
+
+    yield* Effect.gen(function* () {
+      yield* DatabaseStorage.DatabaseStorage;
+      // 1 minute: scheduled reclaim sees 0 free pages -> emits nothing.
+      yield* TestClock.adjust("1 minute");
+      assert.isFalse(sentMetrics.some((m) => m.name === "storage.reclaimed_bytes"));
+      // +30 seconds (90s total): compaction compacts the old thread and immediately reclaims
+      // the newly freed pages under the "backfill" trigger.
+      yield* TestClock.adjust("30 seconds");
+    }).pipe(
+      Effect.provide(DatabaseStorage.layer),
+      Effect.provideService(FeatureMetrics.FeatureMetricSink, metricSink),
+    );
+
+    const backfillSamples = sentMetrics.filter(
+      (m) => m.name === "storage.reclaimed_bytes" && m.attributes.trigger === "backfill",
+    );
+    assert.lengthOf(backfillSamples, 1);
+    assert.isAbove(backfillSamples[0]!.value, 0);
+    assert.strictEqual(yield* freePages, 0);
+  }).pipe(
+    Effect.provide(
+      ProjectionMaintenance.layer.pipe(
+        Layer.provideMerge(Sqlite.layerMemory),
+        Layer.provideMerge(testConfig),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
 );

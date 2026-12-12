@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   buildNodeColdStub,
@@ -20,6 +23,7 @@ import {
   hydrateColdPayload,
   hydrateColdPayloads,
   hydrateColdPayloadsPerRow,
+  hydrateColdPayloadStrings,
   isColdStubJson,
   jsonOutputTextBytes,
   parseColdStub,
@@ -351,5 +355,371 @@ describe("ColdPayloadStore", () => {
       assert.isFalse(remainingChunks.some((c) => c.chunk_id === firstChunkId));
       assert.isAbove(remainingChunks.length, 0);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect(
+    "handles malformed JSON turn_items safely, compacts valid rows in the same and other threads, and skips excluded-only threads in the outer scan",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const now = DateTime.makeUnsafe("2026-10-20T00:00:00.000Z");
+        const oldIso = "2026-10-01T00:00:00.000Z";
+        const threadSame = "thread:cold-malformed:1-same";
+        const threadOther = "thread:cold-malformed:2-other";
+        const threadExcludedOnly = "thread:cold-malformed:3-excluded-only";
+
+        for (const tid of [threadSame, threadOther, threadExcludedOnly]) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, payload_json
+            )
+            VALUES (
+              ${tid}, 'proj:malformed', 'Idle thread', 'codex', 'full-access', 'default',
+              ${oldIso}, ${oldIso}, '{}'
+            )
+          `;
+        }
+
+        const brokenUserPayload = `{"type":"user_message","text":"${"u".repeat(600)}`;
+        const brokenCmdPayload = `{"type":"command_execution","output":"${"c".repeat(600)}`;
+        const validSamePayload = JSON.stringify({
+          id: "item:valid:same",
+          threadId: threadSame,
+          type: "command_execution",
+          startedAt: oldIso,
+          input: "echo same",
+          output: "valid-same-".repeat(80),
+        });
+        const validOtherPayload = JSON.stringify({
+          id: "item:valid:other",
+          threadId: threadOther,
+          type: "command_execution",
+          startedAt: oldIso,
+          input: "echo other",
+          output: "valid-other-".repeat(80),
+        });
+
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json, inline_work_output
+          )
+          VALUES
+            ('item:broken:user', ${threadSame}, 1, 'user_message', 'completed', ${oldIso}, ${brokenUserPayload}, 0),
+            ('item:broken:cmd', ${threadSame}, 2, 'command_execution', 'completed', ${oldIso}, ${brokenCmdPayload}, 0),
+            ('item:valid:same', ${threadSame}, 3, 'command_execution', 'completed', ${oldIso}, ${validSamePayload}, 0),
+            ('item:valid:other', ${threadOther}, 1, 'command_execution', 'completed', ${oldIso}, ${validOtherPayload}, 0),
+            ('item:excl:runcode', ${threadExcludedOnly}, 1, 'dynamic_tool', 'completed', ${oldIso}, ${JSON.stringify(
+              {
+                id: "item:excl:runcode",
+                type: "dynamic_tool",
+                toolName: "run_code",
+                output: "r".repeat(700),
+              },
+            )}, 0),
+            ('item:excl:attid', ${threadExcludedOnly}, 2, 'dynamic_tool', 'completed', ${oldIso}, ${JSON.stringify(
+              {
+                id: "item:excl:attid",
+                type: "dynamic_tool",
+                toolName: "Read",
+                output: { attachmentId: "att-1", body: "a".repeat(700) },
+              },
+            )}, 0),
+            ('item:excl:qatt', ${threadExcludedOnly}, 3, 'user_input_request', 'completed', ${oldIso}, ${JSON.stringify(
+              {
+                id: "item:excl:qatt",
+                type: "user_input_request",
+                questionAnswer: { attachmentsByQuestionId: { q1: [{ id: "a1" }] } },
+                text: "q".repeat(700),
+              },
+            )}, 0),
+            ('item:excl:useratt', ${threadExcludedOnly}, 4, 'user_message', 'completed', ${oldIso}, ${JSON.stringify(
+              {
+                id: "item:excl:useratt",
+                type: "user_message",
+                attachments: [{ id: "att-2" }],
+                text: "m".repeat(700),
+              },
+            )}, 0),
+            ('item:excl:broken', ${threadExcludedOnly}, 5, 'user_message', 'completed', ${oldIso}, ${brokenUserPayload}, 0)
+        `;
+
+        const result = yield* compactColdPayloads(sql, { coldPayloadsAfterDays: 7, now });
+        assert.strictEqual(result.verifyFailedCount, 0);
+        assert.strictEqual(result.compactedTurnItems, 2);
+        assert.strictEqual(result.chunksWritten, 2);
+
+        const rows = yield* sql<{ readonly turn_item_id: string; readonly payload_json: string }>`
+          SELECT turn_item_id, payload_json FROM orchestration_v2_projection_turn_items
+        `;
+        const byId = new Map(rows.map((row) => [row.turn_item_id, row.payload_json]));
+        assert.strictEqual(byId.get("item:broken:user"), brokenUserPayload);
+        assert.strictEqual(byId.get("item:broken:cmd"), brokenCmdPayload);
+        assert.isTrue(isColdStubJson(byId.get("item:valid:same")!));
+        assert.isTrue(isColdStubJson(byId.get("item:valid:other")!));
+        assert.isFalse(isColdStubJson(byId.get("item:excl:runcode")!));
+        assert.isFalse(isColdStubJson(byId.get("item:excl:attid")!));
+        assert.isFalse(isColdStubJson(byId.get("item:excl:qatt")!));
+        assert.isFalse(isColdStubJson(byId.get("item:excl:useratt")!));
+
+        assert.strictEqual(
+          yield* hydrateColdPayload(sql, byId.get("item:valid:same")!, { threadId: threadSame }),
+          validSamePayload,
+        );
+        assert.strictEqual(
+          yield* hydrateColdPayload(sql, byId.get("item:valid:other")!, { threadId: threadOther }),
+          validOtherPayload,
+        );
+
+        // Second pass should not even enter inner per-thread row scans because outer EXISTS filters
+        // out malformed, attachment-bearing, and already-compacted rows.
+        let innerScanQueries = 0;
+        const countInnerScans: Statement.Transformer = (statement) => {
+          const text = statement.compile()[0];
+          if (text.includes("SELECT rowid AS row_id")) {
+            innerScanQueries++;
+          }
+          return Effect.succeed(statement);
+        };
+        const secondPass = yield* compactColdPayloads(sql, { coldPayloadsAfterDays: 7, now }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, countInnerScans),
+        );
+        assert.strictEqual(secondPass.compactedTurnItems, 0);
+        assert.strictEqual(innerScanQueries, 0);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect(
+    "separates turn_items and nodes chunks with accurate metrics, validates originalBytes/thread_id, preserves AUTOINCREMENT chunk IDs, and avoids write locks when sweeping zero orphans",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const now = DateTime.makeUnsafe("2026-10-20T00:00:00.000Z");
+        const oldIso = "2026-10-01T00:00:00.000Z";
+        const threadA = "thread:cold-sep:a";
+        const threadB = "thread:cold-sep:b";
+
+        for (const tid of [threadA, threadB]) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, payload_json
+            )
+            VALUES (
+              ${tid}, 'proj:sep', 'Sep thread', 'codex', 'full-access', 'default',
+              ${oldIso}, ${oldIso}, '{}'
+            )
+          `;
+        }
+
+        const itemA1 = JSON.stringify({
+          id: "item:sep:a1",
+          threadId: threadA,
+          type: "command_execution",
+          startedAt: oldIso,
+          input: "echo a1",
+          output: "item-a1-".repeat(120),
+        });
+        const itemA2 = JSON.stringify({
+          id: "item:sep:a2",
+          threadId: threadA,
+          type: "command_execution",
+          startedAt: oldIso,
+          input: "echo a2",
+          output: "item-a2-".repeat(120),
+        });
+        const itemA2Mutated = JSON.stringify({
+          id: "item:sep:a2",
+          threadId: threadA,
+          type: "command_execution",
+          startedAt: oldIso,
+          input: "echo a2",
+          output: "item-a2-mutated-".repeat(120),
+        });
+        const nodeA1 = JSON.stringify({
+          id: "node:sep:a1",
+          threadId: threadA,
+          kind: "root_turn",
+          status: "completed",
+          fingerprint: "n".repeat(700),
+        });
+
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json, inline_work_output
+          )
+          VALUES
+            ('item:sep:a1', ${threadA}, 1, 'command_execution', 'completed', ${oldIso}, ${itemA1}, 0),
+            ('item:sep:a2', ${threadA}, 2, 'command_execution', 'completed', ${oldIso}, ${itemA2}, 0)
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_nodes (
+            node_id, thread_id, root_node_id, kind, status, payload_json
+          )
+          VALUES ('node:sep:a1', ${threadA}, 'node:sep:a1', 'root_turn', 'completed', ${nodeA1})
+        `;
+
+        const sentMetrics: Array<{
+          readonly type: "count" | "distribution";
+          readonly name: string;
+          readonly value: number;
+          readonly attributes: Record<string, string | boolean>;
+        }> = [];
+        const metricSink: FeatureMetrics.SentryMetricsApi = {
+          count: (name, value, { attributes }) =>
+            sentMetrics.push({ type: "count", name, value, attributes }),
+          distribution: (name, value, { attributes }) =>
+            sentMetrics.push({ type: "distribution", name, value, attributes }),
+        };
+        const recordedBatches: Array<ColdBatchOutcome> = [];
+
+        // Mutate item:sep:a2 right before compactChunkBatch re-reads the turn_items batch so the
+        // batch commits item:sep:a1 while skipping item:sep:a2 (skippedChangedCount = 1).
+        let mutatedA2 = false;
+        const mutateOneInBatch: Statement.Transformer = (statement) => {
+          const text = statement.compile()[0];
+          if (
+            !mutatedA2 &&
+            text.includes("SELECT turn_item_id, payload_json, inline_work_output")
+          ) {
+            mutatedA2 = true;
+            return sql`
+              UPDATE orchestration_v2_projection_turn_items
+              SET payload_json = ${itemA2Mutated}
+              WHERE turn_item_id = 'item:sep:a2'
+            `.pipe(Effect.orDie, Effect.as(statement));
+          }
+          return Effect.succeed(statement);
+        };
+
+        const compacted = yield* compactColdPayloads(sql, { coldPayloadsAfterDays: 7, now }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, mutateOneInBatch),
+          Effect.provideService(FeatureMetrics.FeatureMetricSink, metricSink),
+          Effect.provideService(ColdPayloadMetricsRef, {
+            onColdBatch: (outcome) => recordedBatches.push(outcome),
+          }),
+        );
+
+        assert.isTrue(mutatedA2);
+        assert.strictEqual(compacted.compactedTurnItems, 1);
+        assert.strictEqual(compacted.compactedNodes, 1);
+        assert.strictEqual(compacted.skippedChangedCount, 1);
+        // turn_items and nodes MUST land in separate chunks even though both fit in 256 KiB.
+        assert.strictEqual(compacted.chunksWritten, 2);
+
+        // Batch outcomes must NOT double-count "changed" when the batch committed remaining rows.
+        assert.deepStrictEqual(recordedBatches, ["ok", "ok"]);
+        const batchCounts = sentMetrics.filter((m) => m.name === "storage.cold_batches");
+        assert.deepStrictEqual(
+          batchCounts.map((m) => m.attributes.outcome),
+          ["committed", "committed"],
+        );
+
+        // storage.cold_bytes reports turn_items and nodes separately.
+        const byteSamples = sentMetrics.filter((m) => m.name === "storage.cold_bytes");
+        assert.isTrue(
+          byteSamples.some(
+            (m) => m.attributes.table === "turn_items" && m.attributes.stage === "raw",
+          ),
+        );
+        assert.isTrue(
+          byteSamples.some((m) => m.attributes.table === "nodes" && m.attributes.stage === "raw"),
+        );
+
+        const [itemStubRow] = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:sep:a1'
+        `;
+        const [nodeStubRow] = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id = 'node:sep:a1'
+        `;
+        const itemPointer = parseColdStub(itemStubRow!.payload_json)!;
+        const nodePointer = parseColdStub(nodeStubRow!.payload_json)!;
+        assert.notStrictEqual(itemPointer.chunkId, nodePointer.chunkId);
+
+        // Integrity checks: originalBytes mismatch and cross-thread chunk_id access both fail.
+        const wrongBytesStub = buildNodeColdStub({
+          chunkId: nodePointer.chunkId,
+          index: nodePointer.index,
+          originalBytes: nodePointer.originalBytes + 1,
+        });
+        const wrongBytesExit = yield* Effect.exit(
+          hydrateColdPayload(sql, wrongBytesStub, { threadId: threadA }),
+        );
+        assert.isTrue(Exit.isFailure(wrongBytesExit));
+        if (Exit.isFailure(wrongBytesExit)) {
+          const err = Cause.findErrorOption(wrongBytesExit.cause);
+          assert.strictEqual(err._tag, "Some");
+          if (err._tag === "Some" && err.value._tag === "ColdPayloadError") {
+            assert.include(err.value.reason, "byte length mismatch");
+          }
+        }
+
+        const wrongThreadExit = yield* Effect.exit(
+          hydrateColdPayloadStrings(sql, [itemStubRow!.payload_json], { threadId: threadB }),
+        );
+        assert.isTrue(Exit.isFailure(wrongThreadExit));
+
+        const perRowChecked = yield* hydrateColdPayloadsPerRow(
+          sql,
+          [wrongBytesStub, itemStubRow!.payload_json, itemStubRow!.payload_json],
+          { threadIds: [threadA, threadB, threadA] },
+        );
+        assert.isFalse(perRowChecked[0]!.ok);
+        assert.isFalse(perRowChecked[1]!.ok);
+        if (!perRowChecked[1]!.ok) {
+          assert.include(perRowChecked[1]!.error.reason, "thread_id mismatch");
+        }
+        assert.isTrue(perRowChecked[2]!.ok);
+
+        // Orphan sweep with zero orphans must NOT open a write transaction or execute DELETE.
+        const writeStatements: Array<string> = [];
+        let orphanScanCount = 0;
+        const recordWrites: Statement.Transformer = (statement) => {
+          const text = statement.compile()[0];
+          if (text.includes("EXCEPT")) {
+            orphanScanCount++;
+          }
+          if (text.trim().toUpperCase().startsWith("DELETE")) {
+            writeStatements.push(text);
+          }
+          return Effect.succeed(statement);
+        };
+        const noOrphans = yield* sweepOrphanColdChunks(sql).pipe(
+          Effect.provideService(Statement.CurrentTransformer, recordWrites),
+        );
+        assert.strictEqual(noOrphans.deletedChunkCount, 0);
+        assert.strictEqual(orphanScanCount, 1);
+        assert.deepStrictEqual(writeStatements, []);
+
+        // Deleting the highest chunk via row delete+sweep must NOT allow AUTOINCREMENT chunk_id reuse.
+        const maxChunkIdBeforeDelete = Math.max(itemPointer.chunkId, nodePointer.chunkId);
+        yield* sql`
+          DELETE FROM orchestration_v2_projection_nodes
+          WHERE node_id = 'node:sep:a1'
+        `;
+        const sweptOne = yield* sweepOrphanColdChunks(sql);
+        assert.strictEqual(sweptOne.deletedChunkCount, 1);
+
+        const nodeB1 = JSON.stringify({
+          id: "node:sep:b1",
+          threadId: threadB,
+          kind: "root_turn",
+          status: "completed",
+          fingerprint: "b".repeat(700),
+        });
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_nodes (
+            node_id, thread_id, root_node_id, kind, status, payload_json
+          )
+          VALUES ('node:sep:b1', ${threadB}, 'node:sep:b1', 'root_turn', 'completed', ${nodeB1})
+        `;
+        const compactedB = yield* compactColdPayloads(sql, { coldPayloadsAfterDays: 7, now });
+        assert.strictEqual(compactedB.compactedNodes, 1);
+        const [nodeBStubRow] = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id = 'node:sep:b1'
+        `;
+        const nodeBPointer = parseColdStub(nodeBStubRow!.payload_json)!;
+        assert.isAbove(nodeBPointer.chunkId, maxChunkIdBeforeDelete);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });
