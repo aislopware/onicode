@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ProfileLedger manages standalone profile.sqlite with synchronous=FULL authoring durability.
+// oxlint-disable effecttsgo/node-builtin-import -- ProfileLedger manages standalone profile.sqlite with synchronous=FULL authoring durability.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

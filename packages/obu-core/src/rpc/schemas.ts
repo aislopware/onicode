@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Paths in payloads are checked with the platform rules.
+// oxlint-disable effecttsgo/node-builtin-import -- Paths in payloads are checked with the platform rules.
 import * as NodePath from "node:path";
 
 import { Observation, StepsExpr, TextMatch } from "@onicode/locator-engine/expression";

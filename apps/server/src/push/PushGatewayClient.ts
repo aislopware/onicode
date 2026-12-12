@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The grant digest is one synchronous hash beside a synchronous signature.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The grant digest is one synchronous hash beside a synchronous signature.
 import * as NodeCrypto from "node:crypto";
 
 import {

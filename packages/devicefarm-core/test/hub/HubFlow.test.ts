@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off globalDate:off globalTimers:off abortControllerInEffect:off -- Live HTTP/WS end-to-end test uses native fetch, timers, AbortController, and Node fixtures against the real server.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-fetch-in-effect, effecttsgo/abort-controller-in-effect -- Live HTTP/WS end-to-end test uses native fetch, AbortController, and Node fixtures against the real server.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";

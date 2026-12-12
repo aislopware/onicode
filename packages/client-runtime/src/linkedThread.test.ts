@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The probe fixture uses a Node macrotask boundary.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The probe fixture uses a Node macrotask boundary.
 import * as NodeTimersPromises from "node:timers/promises";
 import {
   EnvironmentId,

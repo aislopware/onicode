@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Launching Chrome subprocesses and capturing bounded stderr require Node builtins.
+// oxlint-disable effecttsgo/node-builtin-import -- Launching Chrome subprocesses and capturing bounded stderr require Node builtins.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

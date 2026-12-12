@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Knip preprocessors resolve paths synchronously.
+// oxlint-disable effecttsgo/node-builtin-import -- Knip preprocessors resolve paths synchronously.
 import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

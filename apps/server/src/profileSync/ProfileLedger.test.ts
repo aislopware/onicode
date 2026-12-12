@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests create isolated temp directories to verify file-backed SQLite pragmas.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests create isolated temp directories to verify file-backed SQLite pragmas.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

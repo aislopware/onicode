@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixtures are compared as raw bytes, so they are read from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixtures are compared as raw bytes, so they are read from disk.
 import * as NodeFS from "node:fs";
 
 import { describe, expect, it } from "@effect/vitest";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - oxc-parser is a native CLI runtime external, loaded with require.
+// oxlint-disable effecttsgo/node-builtin-import -- oxc-parser is a native CLI runtime external, loaded with require.
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 

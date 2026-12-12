@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - O_EXCL lock files with 0600 permissions and O_NOFOLLOW reads require Node fs primitives.
+// oxlint-disable effecttsgo/node-builtin-import -- O_EXCL lock files with 0600 permissions and O_NOFOLLOW reads require Node fs primitives.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

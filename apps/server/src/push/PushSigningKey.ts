@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous Ed25519 signature keeps signing out of every delivery's requirements.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous Ed25519 signature keeps signing out of every delivery's requirements.
 import * as NodeCrypto from "node:crypto";
 
 import type { PushEnvironmentKey } from "@onicode/contracts/pushGateway";

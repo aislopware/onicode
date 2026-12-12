@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Download paths are joined with platform path separators.
+// oxlint-disable effecttsgo/node-builtin-import -- Download paths are joined with platform path separators.
 import * as NodePath from "node:path";
 
 import * as Clock from "effect/Clock";

@@ -10,7 +10,7 @@ export interface SentCall {
 }
 
 // The script-side OniError is a plain JS Error, as the preload defines it.
-// @effect-diagnostics-next-line extendsNativeError:off
+// oxlint-disable-next-line effecttsgo/extends-native-error
 class TestOniError extends Error {
   readonly reason: unknown;
   constructor(fields: { readonly message?: string; readonly reason?: unknown }) {

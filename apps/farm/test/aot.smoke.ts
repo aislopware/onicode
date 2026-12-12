@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// @effect-diagnostics nodeBuiltinImport:off -- Standalone AOT binary smoke script runs directly under Bun or Node outside Effect.
-// @effect-diagnostics globalConsole:off -- Standalone smoke script reports step progress to stdout/stderr.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone AOT binary smoke script runs directly under Bun or Node outside Effect.
+// oxlint-disable effecttsgo/global-console -- Standalone smoke script reports step progress to stdout/stderr.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

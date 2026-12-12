@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalTimers:off - Plain parsing for web workers and React Native, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Plain parsing for web workers and React Native, outside an Effect runtime.
 import * as Schema from "effect/Schema";
 import { Inflate } from "fflate";
 

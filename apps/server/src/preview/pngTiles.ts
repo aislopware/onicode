@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - zlib is the PNG codec; Effect has no wrapper for it.
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Template freshness checks require nanosecond mtime stat and directory size traversal.
+// oxlint-disable effecttsgo/node-builtin-import -- Template freshness checks require nanosecond mtime stat and directory size traversal.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

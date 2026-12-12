@@ -20,7 +20,7 @@ const install = (window: PageWindow) => {
   const key = Symbol.for("oni.m");
   const existing = (window as unknown as Record<symbol, unknown>)[key];
   if (existing !== undefined) return;
-  // @effect-diagnostics-next-line globalRandom:off -- page code, outside any Effect runtime.
+  // oxlint-disable-next-line effecttsgo/global-random -- page code, outside any Effect runtime.
   const epoch = documentEpoch(window.performance.timeOrigin, Math.random());
   const registry = makeRegistry(epoch, (element) => isLive(element, window.document));
   const observer = makeObserver(window, registry);

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - O_NOFOLLOW, creation modes and directory fsync have no Effect FileSystem equivalent.
+// oxlint-disable effecttsgo/node-builtin-import -- O_NOFOLLOW, creation modes and directory fsync have no Effect FileSystem equivalent.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

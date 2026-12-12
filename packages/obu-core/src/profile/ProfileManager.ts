@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Ephemeral profile dirs use exclusive mkdir and crypto random bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- Ephemeral profile dirs use exclusive mkdir and crypto random bytes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

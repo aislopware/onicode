@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - sha256 keys keep the AST summary cache bounded in memory.
+// oxlint-disable effecttsgo/node-builtin-import -- sha256 keys keep the AST summary cache bounded in memory.
 import * as NodeCrypto from "node:crypto";
 
 import type { CodeModeScriptAction, CodeModeScriptSummary } from "@onicode/contracts";

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Integration tests send raw PROXY v2 bytes over node:net sockets.
 import * as NodeNet from "node:net";
 
 import { TailscaleWhoisCache, type TailscaleWhoisResult } from "@onicode/tailscale/localApi";

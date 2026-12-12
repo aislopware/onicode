@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Verifies the signature the way a gateway would, outside the code under test.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Verifies the signature the way a gateway would, outside the code under test.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";

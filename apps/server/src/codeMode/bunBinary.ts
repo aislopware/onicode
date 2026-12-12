@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - finds the dev `bun` package's platform binary by path.
+// oxlint-disable effecttsgo/node-builtin-import -- finds the dev `bun` package's platform binary by path.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeModule from "node:module";

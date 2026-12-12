@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reason phrases come from node:http STATUS_CODES, which Node and Bun both provide.
+// oxlint-disable effecttsgo/node-builtin-import -- Reason phrases come from node:http STATUS_CODES, which Node and Bun both provide.
 import * as NodeHttp from "node:http";
 
 import {

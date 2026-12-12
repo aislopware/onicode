@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test owns a temporary home directory.
+// oxlint-disable effecttsgo/node-builtin-import -- The test owns a temporary home directory.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

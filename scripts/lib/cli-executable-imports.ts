@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeModule from "node:module";
 import { parseSync } from "vite-plus";
 

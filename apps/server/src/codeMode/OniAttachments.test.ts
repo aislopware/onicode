@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - file fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- file fixtures.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

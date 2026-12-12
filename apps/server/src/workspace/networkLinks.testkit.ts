@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- creates temporary symlink fixtures on disk
 import type * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- One raw node:net TCP listener per Android device relays adb connect traffic.
 import * as NodeNet from "node:net";
 
 import * as Context from "effect/Context";

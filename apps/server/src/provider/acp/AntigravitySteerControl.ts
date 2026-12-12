@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- node:sqlite and O_NOFOLLOW read native session files safely.
+// oxlint-disable effecttsgo/node-builtin-import -- node:sqlite and O_NOFOLLOW read native session files safely.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

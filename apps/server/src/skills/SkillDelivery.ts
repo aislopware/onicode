@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a view's folder name is a sha256 of what it holds,
+// oxlint-disable effecttsgo/node-builtin-import -- a view's folder name is a sha256 of what it holds,
 // and Effect's symlink has no type argument for Windows junctions.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

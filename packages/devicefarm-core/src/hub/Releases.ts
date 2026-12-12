@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads optional release registry credentials with node:fs.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads optional release registry credentials with node:fs.
 import * as NodeFS from "node:fs";
 
 import * as Effect from "effect/Effect";
@@ -77,7 +77,7 @@ export const downloadResponse = Effect.fn("Releases.download")(function* (
   }
 
   const fetched = yield* Effect.tryPromise({
-    // @effect-diagnostics-next-line globalFetchInEffect:off -- Releases.downloadResponse keeps HubRawRouterLayer free of HttpClient so tests need no HTTP client layer.
+    // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- Releases.downloadResponse keeps HubRawRouterLayer free of HttpClient so tests need no HTTP client layer.
     try: () => fetch(url, { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }),
     catch: (cause) =>
       new ReleaseFetchError({

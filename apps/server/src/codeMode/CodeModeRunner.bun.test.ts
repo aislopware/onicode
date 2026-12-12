@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a local npm registry, and a socket a grandchild holds.
+// oxlint-disable effecttsgo/node-builtin-import -- a local npm registry, and a socket a grandchild holds.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";

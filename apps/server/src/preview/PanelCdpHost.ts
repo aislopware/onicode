@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - PanelCapture validates capture paths and writes screenshots atomically.
+// oxlint-disable effecttsgo/node-builtin-import -- PanelCapture validates capture paths and writes screenshots atomically.
 import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

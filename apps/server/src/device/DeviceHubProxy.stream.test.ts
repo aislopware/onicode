@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The compression test needs a server with the production WebSocket options.
+// oxlint-disable effecttsgo/node-builtin-import -- The compression test needs a server with the production WebSocket options.
 import { expect, it } from "@effect/vitest";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeHttp from "node:http";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the block hash is a synchronous digest of a small string.
+// oxlint-disable effecttsgo/node-builtin-import -- the block hash is a synchronous digest of a small string.
 import * as NodeCrypto from "node:crypto";
 
 import { INSTRUCTIONS_WARN_BYTES, instructionsByteLength } from "@onicode/contracts";

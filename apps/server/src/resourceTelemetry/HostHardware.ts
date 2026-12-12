@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect has no volume size query.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no volume size query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import type { HostHardwareSnapshot, HostHardwareVolumeUse } from "@onicode/contracts";

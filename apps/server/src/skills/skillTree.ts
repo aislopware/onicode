@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- sha256 over a skill's files, as attachmentStore does.
+// oxlint-disable effecttsgo/node-builtin-import -- sha256 over a skill's files, as attachmentStore does.
 import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@onicode/shared/HostProcess";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes image bytes synchronously and hardlinks validated media into attachments.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes image bytes synchronously and hardlinks validated media into attachments.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 

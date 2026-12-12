@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a card key only needs to be unique.
+// oxlint-disable effecttsgo/node-builtin-import -- a card key only needs to be unique.
 import * as NodeCrypto from "node:crypto";
 
 import {

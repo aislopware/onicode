@@ -1,6 +1,6 @@
 // Deterministic fuzz & regression corpus for obu-core CDP/IPC/path/proxy parsers.
 // Runs fast on PRs (300 iterations); scale via `FUZZ_ITERATIONS=10000` (and optional `FUZZ_SEED`).
-// @effect-diagnostics nodeBuiltinImport:off - Buffer and path check UTF-8 byte lengths and path containment.
+// oxlint-disable effecttsgo/node-builtin-import -- Buffer and path check UTF-8 byte lengths and path containment.
 import * as NodeBuffer from "node:buffer";
 import * as NodePath from "node:path";
 

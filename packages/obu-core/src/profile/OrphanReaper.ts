@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Orphan reaping inspects SingletonLock symlinks and Linux /proc Xvfb entries.
+// oxlint-disable effecttsgo/node-builtin-import -- Orphan reaping inspects SingletonLock symlinks and Linux /proc Xvfb entries.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

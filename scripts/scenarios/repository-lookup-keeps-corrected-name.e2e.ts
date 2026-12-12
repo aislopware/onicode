@@ -83,7 +83,7 @@ test(
     await browser.evaluate(async () => {
       // The desktop window's onicode-dev:// scheme records no resource timing, so the app's React
       // module URL is rebuilt from the hash Vite stamps on every prebundled dependency.
-      // @effect-diagnostics-next-line globalFetch:off - runs in the window, outside any Effect
+      // oxlint-disable-next-line effecttsgo/global-fetch -- runs in the window, outside any Effect
       const metadata = await fetch("/node_modules/.vite/deps/_metadata.json");
       const { browserHash } = (await metadata.json()) as { browserHash?: string };
       if (!browserHash) throw new Error("The app's React module has not loaded");

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- generating per-lease proxy auth tokens requires node:crypto
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- generating per-lease proxy auth tokens requires node:crypto
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 

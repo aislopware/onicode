@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reading browser profiles, DevToolsActivePort, SingletonLock and loopback probes require Node builtins.
+// oxlint-disable effecttsgo/node-builtin-import -- Reading browser profiles, DevToolsActivePort, SingletonLock and loopback probes require Node builtins.
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";

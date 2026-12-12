@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ProfileRelay uses Node fs, dns, net, http, https, and crypto for Folder and S3 SigV4 relays.
+// oxlint-disable effecttsgo/node-builtin-import -- ProfileRelay uses Node fs, dns, net, http, https, and crypto for Folder and S3 SigV4 relays.
 import * as NodeCrypto from "node:crypto";
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeFS from "node:fs";

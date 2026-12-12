@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- LocalAPI speaks raw HTTP over Unix sockets/TCP and probes host socket files without platform-node layers.
+// oxlint-disable effecttsgo/node-builtin-import -- LocalAPI speaks raw HTTP over Unix sockets/TCP and probes host socket files without platform-node layers.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

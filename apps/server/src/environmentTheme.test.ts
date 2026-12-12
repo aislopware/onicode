@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - test fixture computes SHA-256 directly.
+// oxlint-disable effecttsgo/node-builtin-import -- test fixture computes SHA-256 directly.
 import * as NodeCrypto from "node:crypto";
 import {
   DEFAULT_SERVER_SETTINGS,

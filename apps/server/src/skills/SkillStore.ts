@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - directory watch filters staging and temp entries in the native callback.
+// oxlint-disable effecttsgo/node-builtin-import -- directory watch filters staging and temp entries in the native callback.
 import * as NodeFS from "node:fs";
 
 import {

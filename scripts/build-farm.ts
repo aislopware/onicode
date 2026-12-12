@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- Standalone Node build script runs outside the Effect runtime.
-// @effect-diagnostics globalConsole:off -- Standalone build script logs build metadata to stdout/stderr.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone Node build script runs outside the Effect runtime.
+// oxlint-disable effecttsgo/global-console -- Standalone build script logs build metadata to stdout/stderr.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

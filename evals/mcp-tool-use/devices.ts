@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads the agent-device help text at module load and hashes seeds into stable fake ids
 /**
  * Onicode's device tools over a case's world. McpHttpServer's device toolkit runs Onicode's handlers on its
  * DeviceService, whose hosts are fakes holding the world's devices, so every result and error the

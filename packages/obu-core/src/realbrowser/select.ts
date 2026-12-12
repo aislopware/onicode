@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Absolute profile path resolution inspects directory layout via node:fs.
+// oxlint-disable effecttsgo/node-builtin-import -- Absolute profile path resolution inspects directory layout via node:fs.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

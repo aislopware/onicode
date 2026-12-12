@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - appends the script's log and checks its runtime files.
+// oxlint-disable effecttsgo/node-builtin-import -- appends the script's log and checks its runtime files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

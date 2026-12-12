@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- workflow fixtures use files and the fake Claude CLI uses Node streams
+// oxlint-disable effecttsgo/node-builtin-import -- workflow fixtures use files and the fake Claude CLI uses Node streams
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
 import * as ClaudeCodeMode from "./ClaudeCodeMode.ts";
 import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
@@ -17853,7 +17853,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }),
       );
       // The CLI cancels a request once a PermissionRequest hook has answered it.
-      // @effect-diagnostics-next-line abortControllerInEffect:off - Claude, not the test fiber, withdraws the request.
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Claude, not the test fiber, withdraws the request.
       const withdrawal = new AbortController();
       const permission = yield* Effect.promise(() =>
         harness.getOpenedOptions()!.canUseTool!(toolName, toolInput, {
@@ -23024,7 +23024,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       : item.type === "command_execution"
         ? `command ${item.status}: ${item.output ?? ""}`
         : item.type === "assistant_message" || item.type === "user_message"
-          ? `${item.type}`
+          ? item.type
           : `${item.type} ${item.status}`;
 
   it.effect("streams a running workflow member's conversation from its transcript", () =>

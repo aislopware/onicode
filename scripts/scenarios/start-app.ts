@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The app command of e2e.config.ts: starts the dev stack of the checkout it runs in on a fresh
 // Onicode home. e2e stops it with a signal, which ends the scope and the processes it started.
-// @effect-diagnostics-next-line nodeBuiltinImport:off - the launcher pipes requests to the app's server
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the launcher pipes requests to the app's server
 import * as NodeHttp from "node:http";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -144,13 +144,13 @@ interface CdpTarget {
 const closeDevTools = Effect.fn("startApp.closeDevTools")(function* (cdpPort: number) {
   const cdp = `http://127.0.0.1:${cdpPort}`;
   const targets = yield* Effect.tryPromise({
-    // @effect-diagnostics-next-line globalFetchInEffect:off - the DevTools HTTP endpoint, polled while the window starts
+    // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- the DevTools HTTP endpoint, polled while the window starts
     try: async () => (await (await fetch(`${cdp}/json/list`)).json()) as ReadonlyArray<CdpTarget>,
     catch: () => new ScenarioError({ message: "The dev window is not up yet." }),
   });
   const devtools = targets.filter((target) => target.url.startsWith("devtools://"));
   yield* Effect.forEach(devtools, (target) =>
-    // @effect-diagnostics-next-line globalFetchInEffect:off - the DevTools HTTP endpoint
+    // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- the DevTools HTTP endpoint
     Effect.promise(() => fetch(`${cdp}/json/close/${target.id}`)),
   );
   if (devtools.length > 0 || !targets.some((target) => target.url.startsWith(APP_ORIGIN))) {
@@ -370,14 +370,14 @@ const startApp = Effect.fn("startApp")(function* (input: {
   yield* Effect.tryPromise({
     try: async () => {
       const origin = `http://127.0.0.1:${metroPort}`;
-      // @effect-diagnostics-next-line globalFetchInEffect:off - Metro's own HTTP endpoints, polled while it starts
+      // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- Metro's own HTTP endpoints, polled while it starts
       const manifest = await fetch(origin, {
         headers: { "expo-platform": "ios", accept: "application/expo+json,application/json" },
       });
       const { launchAsset } = (await manifest.json()) as {
         readonly launchAsset: { readonly url: string };
       };
-      // @effect-diagnostics-next-line globalFetchInEffect:off - Metro's own HTTP endpoints
+      // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- Metro's own HTTP endpoints
       const bundle = await fetch(launchAsset.url.replace(/^https?:\/\/[^/]+/, origin));
       if (!bundle.ok) throw new Error(`Metro answered ${bundle.status} for the bundle.`);
       await bundle.arrayBuffer();

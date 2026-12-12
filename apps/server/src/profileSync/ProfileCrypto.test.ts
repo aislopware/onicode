@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests verify real Node crypto outputs alongside ProfileCrypto helpers.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests verify real Node crypto outputs alongside ProfileCrypto helpers.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

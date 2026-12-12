@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Browser-side viewer driven by DOM events, with no Effect runtime to schedule on.
+// oxlint-disable effecttsgo/global-timers -- Browser-side viewer driven by DOM events, with no Effect runtime to schedule on.
 import type { RemoteDesktopInputEvent } from "@onicode/contracts";
 
 import {

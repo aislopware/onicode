@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no synchronous digest or bounded 4 KiB header read.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no synchronous digest or bounded 4 KiB header read.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 

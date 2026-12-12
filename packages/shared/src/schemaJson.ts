@@ -45,7 +45,7 @@ const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string, pars
   );
 
   return Effect.try({
-    // @effect-diagnostics-next-line globalJsonInEffect:off - surfaces JSON.parse line/column after offset-preserving stripping.
+    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- surfaces JSON.parse line/column after offset-preserving stripping.
     try: () => JSON.parse(stripped) as unknown,
     catch: (error) =>
       new SchemaIssue.InvalidValue(

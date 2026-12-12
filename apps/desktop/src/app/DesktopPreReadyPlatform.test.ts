@@ -209,7 +209,7 @@ describe("DesktopPreReadyPlatform", () => {
             symlinkSyncMock.mock.calls,
             migrated ? [["Onicode.AppImage", "/Apps/Onicode-0.15.0-x86_64.AppImage"]] : [],
           );
-          // @effect-diagnostics-next-line processEnvInEffect:off
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- asserts the stubbed APPIMAGE process env var
           assert.equal(process.env.APPIMAGE, appImage);
           assert.include(files.get(entryPath), "Exec=/xdg/dev.onicode.Onicode/open-url %U");
           assert.include(files.get("/xdg/dev.onicode.Onicode/open-url"), `app='${appImage}'`);

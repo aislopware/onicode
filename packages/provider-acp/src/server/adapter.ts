@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous SHA-256 hashing of ACP transcript lines and cache keys
 import * as NodeCrypto from "node:crypto";
 
 import {

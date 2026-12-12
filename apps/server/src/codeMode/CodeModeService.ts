@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exec ids are random UUIDs.
+// oxlint-disable effecttsgo/node-builtin-import -- exec ids are random UUIDs.
 import * as NodeCrypto from "node:crypto";
 
 import {

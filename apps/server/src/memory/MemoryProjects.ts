@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Read-only SQLite probe checks whether a Sync Profile exists on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Read-only SQLite probe checks whether a Sync Profile exists on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

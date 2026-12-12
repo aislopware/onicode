@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node built-ins used for random sync IDs, local raw settings reads, and SQLite leave cleanup.
+// oxlint-disable effecttsgo/node-builtin-import -- Node built-ins used for random sync IDs, local raw settings reads, and SQLite leave cleanup.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

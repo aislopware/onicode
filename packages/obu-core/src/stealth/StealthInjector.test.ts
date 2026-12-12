@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Verifies assembled stealth JS parses via node:vm.
 import * as NodeVM from "node:vm";
 
 import { assert, describe, it } from "@effect/vitest";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- resolves symlink targets with Node lstat/readlink directly
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

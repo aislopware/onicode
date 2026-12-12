@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Proxies HTTP/1.1 over a WebSocket byte tunnel via node:http and node:stream.Duplex.
+// oxlint-disable effecttsgo/node-builtin-import -- Proxies HTTP/1.1 over a WebSocket byte tunnel via node:http and node:stream.Duplex.
 import * as NodeHttp from "node:http";
 import * as NodeStream from "node:stream";
 

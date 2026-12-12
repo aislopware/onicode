@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- standalone git sync CLI runs synchronously outside Effect
 // Ports t3code (the `upstream` remote) into Onicode one reviewed commit at a time.
 // See docs/operations/upstream-sync.md. Never `git merge upstream/main`: the rebrand makes
 // a blind merge resurrect removed T3 features and silently undo Onicode changes.
@@ -379,9 +379,7 @@ const port = (sha: string) => {
       const { merged, conflicts } = mergeFile(ours ?? Buffer.alloc(0), base, theirs);
       write(ourTo, merged, mode);
       if (conflicts > 0) problems++;
-      report.push(
-        `${conflicts > 0 ? `CONFLICT  ${ourTo} (${conflicts} hunks)` : `merged    ${ourTo}`}`,
-      );
+      report.push(conflicts > 0 ? `CONFLICT  ${ourTo} (${conflicts} hunks)` : `merged    ${ourTo}`);
     }
     if (wrote && ourMode !== undefined && mode !== ourMode) {
       report.push(`mode      ${ourTo} ${ourMode} -> ${mode}`);

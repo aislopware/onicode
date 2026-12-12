@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Holds a port with a Node HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- Holds a port with a Node HTTP server.
 import * as NodeHttp from "node:http";
 
 import { assert, it } from "@effect/vitest";
@@ -102,7 +102,7 @@ const statusIs = (access: PublicAccess.PublicAccess["Service"], tag: PublicAcces
 /** Opens a request to the public listener and reads its first chunk; `HttpClient` hides the reader. */
 const openStream = (target: TailscaleFunnelTarget, path = "/api/hooks/hook/token") =>
   Effect.promise(async () => {
-    // @effect-diagnostics-next-line globalFetchInEffect:off globalFetch:off
+    // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- reads raw response stream directly; HttpClient hides the reader
     const response = await fetch(`http://${target.localHost}:${target.localPort}${path}`);
     const reader = response.body!.getReader();
     await reader.read();

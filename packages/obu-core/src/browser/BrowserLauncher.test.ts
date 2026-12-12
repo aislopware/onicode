@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests create temporary directories and executables for discovery and Flatpak checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests create temporary directories and executables for discovery and Flatpak checks.
 import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

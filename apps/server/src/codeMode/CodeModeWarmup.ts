@@ -18,9 +18,11 @@ export class CodeModeWarmup extends Context.Service<
 export const layer = Layer.sync(CodeModeWarmup, () => {
   let registered: Effect.Effect<void> | undefined;
   return CodeModeWarmup.of({
-    register: Effect.fn("CodeModeWarmup.register")(function* (warm: Effect.Effect<void>) {
-      registered = warm;
-    }),
+    register: Effect.fn("CodeModeWarmup.register")((warm: Effect.Effect<void>) =>
+      Effect.sync(() => {
+        registered = warm;
+      }),
+    ),
     warm: Effect.suspend(() => registered ?? Effect.void).pipe(
       Effect.catchCause((cause) => Effect.logWarning("code mode warmup failed", { cause })),
       Effect.withSpan("CodeModeWarmup.warm"),

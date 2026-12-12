@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - NodeBuffer decodes CDP base64 screenshots without copying through binary strings.
 import * as NodeBuffer from "node:buffer";
 
 import * as Effect from "effect/Effect";

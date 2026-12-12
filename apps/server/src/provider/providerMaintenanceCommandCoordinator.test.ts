@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - A separate Node process stands in for another server.
 import { assert, it } from "@effect/vitest";
 import { machineLockFile } from "./providerMaintenanceCommandCoordinator.ts";
 

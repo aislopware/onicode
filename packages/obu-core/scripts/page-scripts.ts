@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - build-time generator reading page-js assets and syntax-checking with node:vm.
+// oxlint-disable effecttsgo/node-builtin-import -- build-time generator reading page-js assets and syntax-checking with node:vm.
 
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

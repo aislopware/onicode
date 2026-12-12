@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Peers are keyed by the node:net socket the request arrived on.
 import type * as NodeNet from "node:net";
 
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";

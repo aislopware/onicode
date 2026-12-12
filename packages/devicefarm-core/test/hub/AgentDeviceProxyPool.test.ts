@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off -- Live proxy pooling test uses native fetch and raw WebSockets against HubServer.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-fetch-in-effect -- Live proxy pooling test uses native fetch and raw WebSockets against HubServer.
 import * as NodeHttp from "node:http";
 
 import type { AgentMsg, HubMsg } from "@onicode/devicefarm-contracts/agentProtocol";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - agent-tab.json lives inside the session directory under platform path rules.
+// oxlint-disable effecttsgo/node-builtin-import -- agent-tab.json lives inside the session directory under platform path rules.
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";

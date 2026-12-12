@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- lists blob files to check the store's disk state.
+// oxlint-disable effecttsgo/node-builtin-import -- lists blob files to check the store's disk state.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

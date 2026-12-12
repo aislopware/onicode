@@ -1,5 +1,5 @@
 // Relays JSON-RPC verbatim without Effect: agy spawns one per session and keeps it for hours.
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch
 import * as NodeModule from "node:module";
 import type * as NodeStream from "node:stream";
 

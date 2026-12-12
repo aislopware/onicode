@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Standalone relay processes outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Standalone relay processes outside any Effect runtime.
 /**
  * `mcp <url>`: relays agy's plugin MCP stdio to the runner's stub over HTTP.
  * `zsh <url> ...argv`: agy's `zsh -c`; the runner answers the agent's commands, the real zsh the rest.

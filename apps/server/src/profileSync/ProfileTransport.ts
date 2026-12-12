@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ProfileTransport generates random IDs and adapts WebSocket/HTTP transport streams.
+// oxlint-disable effecttsgo/node-builtin-import -- ProfileTransport generates random IDs and adapts WebSocket/HTTP transport streams.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";

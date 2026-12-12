@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - pre-ready Electron setup reads settings, prepares the Linux desktop entry, and asks Hyprland for its version synchronously before app services are available.
+// oxlint-disable effecttsgo/node-builtin-import -- pre-ready Electron setup reads settings, prepares the Linux desktop entry, and asks Hyprland for its version synchronously before app services are available.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -142,7 +142,7 @@ export const make = Effect.gen(function* () {
               NodeFS.unlinkSync(appImagePath);
               appImagePath = migration.stablePath;
               // Later services and the next update's installer read the AppImage path from here.
-              // @effect-diagnostics-next-line processEnvInEffect:off
+              // oxlint-disable-next-line effecttsgo/process-env-in-effect
               process.env.APPIMAGE = appImagePath;
             } catch {}
             if (migration.replacedPath !== null) {

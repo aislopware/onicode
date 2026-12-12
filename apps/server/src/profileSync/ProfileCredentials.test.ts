@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Credential sync tests create isolated temp directories to verify Antigravity token file sync.
+// oxlint-disable effecttsgo/node-builtin-import -- Credential sync tests create isolated temp directories to verify Antigravity token file sync.
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,

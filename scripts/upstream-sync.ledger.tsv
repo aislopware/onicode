@@ -8664,3 +8664,4 @@ e82f9db23f	take	fix(shared): writer replies notify the checkpoint worker once pe
 2dac00371b	take	fix(web): keep line breaks in secret request reasons (#53535)
 44e42d7925	take	Ported Antigravity steer answer visibility after wakeup tool call; handled finalize_reply before pendingPromptSteers early return
 12ef4bc393	take	Ported Claude failed web_search error text preservation
+67f96926f1	take	Effect rules in Oxlint (effecttsgo/*), unified oxlint-disable syntax across Onicode files, preserved brandedSchemaClasses + schema-class-missing-brand and mobile e2e nodeBuiltinImport override, dropped removed marketing/docs/mobile-nitro surfaces

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - cleanup uses Node's retrying rm and the SDK mock callback reads the probe settings file synchronously.
+// oxlint-disable effecttsgo/node-builtin-import -- cleanup uses Node's retrying rm and the SDK mock callback reads the probe settings file synchronously.
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ClaudeSettings, type ServerProvider } from "@onicode/contracts";
@@ -70,7 +70,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         args: ["--probe"],
         cwd: workspace,
         env: { PATH: `.:${hostPath}`, "BASH_FUNC_oni_launch%%": '() { echo "$PWD $@"; }' },
-        // @effect-diagnostics-next-line abortControllerInEffect:off - The launcher exits on its own.
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The launcher exits on its own.
         signal: new AbortController().signal,
       });
       const output = yield* Effect.promise(() => child.stdout.setEncoding("utf8").toArray());

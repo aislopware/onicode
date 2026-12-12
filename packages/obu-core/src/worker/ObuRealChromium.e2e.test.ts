@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs a local HTTP fixture server, reads PNG screenshots, and checks live Chrome child processes.
+// oxlint-disable effecttsgo/node-builtin-import -- runs a local HTTP fixture server, reads PNG screenshots, and checks live Chrome child processes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

@@ -49,7 +49,7 @@ export default {
       return await handler(request);
     } catch (error) {
       // Layer construction failed, which means the Worker's settings are wrong.
-      // @effect-diagnostics-next-line globalConsole:off -- No Effect runtime exists to log through when its layers fail to build.
+      // oxlint-disable-next-line effecttsgo/global-console -- No Effect runtime exists to log through when its layers fail to build.
       console.error("push gateway could not start", error);
       return refuse(503, "misconfigured");
     }

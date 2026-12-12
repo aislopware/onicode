@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a synchronous digest names each connection's config.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous digest names each connection's config.
 // The environment's connections to users' MCP servers for code-mode scripts. One service, never
 // part of a provider session: provider restarts and credential rotation leave its connections, and
 // the background execs using them, alone (canon 7).

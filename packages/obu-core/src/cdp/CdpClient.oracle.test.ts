@@ -107,7 +107,7 @@ const referenceModel = (history: History): Expected => {
       reached.add("burst-ring-overflow");
     }
     if (count >= EVENT_BUS_CAPACITY) {
-      sub.queue = new Array<ModelEvent>(EVENT_BUS_CAPACITY).fill(BURST_EVENT);
+      sub.queue = Array.from({ length: EVENT_BUS_CAPACITY }, () => BURST_EVENT);
       return;
     }
     for (let i = 0; i < count; i += 1) sub.queue.push(BURST_EVENT);

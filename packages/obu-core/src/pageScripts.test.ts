@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - verifies generated page scripts against disk and node:vm syntax.
+// oxlint-disable effecttsgo/node-builtin-import -- verifies generated page scripts against disk and node:vm syntax.
 
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

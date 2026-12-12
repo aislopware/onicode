@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off - The reporter runs in input handlers, outside an Effect runtime.
 import {
   type EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,

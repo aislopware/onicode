@@ -1,4 +1,4 @@
-// @effect-diagnostics globalJsonInEffect:off
+// oxlint-disable effecttsgo/global-json-in-effect -- serializes arbitrary eval harness JSON payloads verbatim
 /**
  * `device.*` ops of a run_code script. `list`, `open`, `close` and `screen().screenshot()` are their
  * device tools' calls. Other ops drive agent-device in the thread's own session, so they run as the

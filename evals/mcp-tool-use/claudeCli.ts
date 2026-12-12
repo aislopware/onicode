@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - The Agent SDK takes an AbortController and session files carry wall-clock stamps.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- The Agent SDK takes an AbortController and session files carry wall-clock stamps.
 /**
  * Runs a sample on the logged-in Claude Code CLI instead of the Messages API. The Agent SDK drives
  * the CLI in print mode with Onicode's own launch options; Onicode's tools come from a stub MCP

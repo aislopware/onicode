@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests create temp folder relays and a local mock S3 HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests create temp folder relays and a local mock S3 HTTP server.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";

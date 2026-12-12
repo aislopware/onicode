@@ -16,7 +16,7 @@ interface InspectorTarget {
 
 /** Evaluates an expression in the main process and returns its JSON value. */
 export const evaluateInMain = async <A>(inspectPort: number, expression: string): Promise<A> => {
-  // @effect-diagnostics-next-line globalFetch:off - a promise helper for e2e fixtures, outside any Effect
+  // oxlint-disable-next-line effecttsgo/global-fetch -- a promise helper for e2e fixtures, outside any Effect
   const response = await fetch(`http://127.0.0.1:${inspectPort}/json/list`);
   const targets = (await response.json()) as ReadonlyArray<InspectorTarget>;
   const target = targets[0];

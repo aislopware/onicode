@@ -2,7 +2,7 @@
  * Devices leased from an aislopware Device Farm hub (https://github.com/aislopware/devicefarm).
  * Talks directly to the hub's HTTP, SSE, and WebSocket APIs without spawning local CLI helpers.
  */
-// @effect-diagnostics nodeBuiltinImport:off - packs .app bundles with tar for Farm upload.
+// oxlint-disable effecttsgo/node-builtin-import -- packs .app bundles with tar for Farm upload.
 import * as NodeChildProcess from "node:child_process";
 
 import {
