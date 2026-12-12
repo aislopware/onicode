@@ -57,11 +57,6 @@
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
   "8c98e3bc48894bde": ["Policyn för ", ["organization"], " tillåter inte länkade miljöer."],
-  "7f077a6f7a5a8548": [
-    "Förbered kontexten medan agenten arbetar med ",
-    ["providers"],
-    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
-  ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
   "6df173423afc9e8e": "Innan cachen går ut (beta)",
@@ -4395,8 +4390,6 @@
     ]
   ],
   "7ac271fd763812bc": "Köat meddelande",
-  "d01cbbcbbb3545c6": "Flytta upp",
-  "020d18c320e5dd3f": "Flytta ned",
   "45fefda8ed839d5d": "Kunde inte synkronisera tråden.",
   "da591440b6b0d949": "Kunde inte läsa in tidigare aktivitet.",
   "716d2957c562c136": "Arbetshistoriken ändrades. Försök läsa in den igen.",
@@ -4449,7 +4442,6 @@
   "66b784f787acf8c1": "En annan röstinspelning är redan aktiv.",
   "8863b8ff85b21afd": "Rösttranskribering är inte tillgänglig.",
   "2f7255bb3a8f19cc": "Mikrofonåtkomst krävs för röstinmatning.",
-  "a5f87c8cf33a6fcb": "Ingen mikrofon hittades.",
   "9f7fb2408b2b8d4c": "Kunde inte starta röstinspelningen.",
   "1772cf06f647b1bf": "Röstinspelningen avbröts.",
   "5b8c82da953a2290": "Röstinmatningen stoppades när appen flyttades till bakgrunden.",
@@ -7795,7 +7787,6 @@
   "6218c3fb8624cbcd": "Bara aviseringar",
   "763ad513af5fa9d2": "Bara ljud",
   "9dd3469b2a5a9163": "Aviseringar med ljud",
-  "1fc9a5b50f2757e7": "Det gick inte att öppna trådfönstret",
   "df4264a13829e7f0": "Läser in meddelanden…",
   "31bba4f1e8eedc76": "Synkroniserar meddelanden…",
   "b93a0fc300745519": "Det gick inte att synkronisera meddelanden",
@@ -7836,8 +7827,6 @@
   "39616a09efe97827": "Standard",
   "46869d51bf04342d": "Lås proportioner",
   "7dbe0ec516217751": "Lås upp proportioner",
-  "9bcd5d376f71671d": "Den här webbläsarfliken finns i huvudfönstret",
-  "8d5cae422ef84b98": "Återgå till huvudfönstret för att visa webbläsaren",
   "ccb938b1de43bad1": [["label"], ". Använd piltangenterna för att ändra storlek."],
   "8fef72f17b8b2003": "Ändra storlek på webbläsarens visningsyta från vänsterkanten",
   "4273d02029fb65eb": "Ändra storlek på webbläsarens visningsyta från högerkanten",
@@ -8160,7 +8149,6 @@
   "809d0e3585ae77f9": "Subagenttrådar kan inte starta sidochattar.",
   "2bf8fbd744403f7e": "Sidochattar är inte redo än. Försök igen om en stund.",
   "9d41bd09a6e0a18a": "Uppdatera den här miljöns Onicode-server för att använda sidochattar.",
-  "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
   "f8abce94738017ae": "Det gick inte att komprimera kontexten.",
@@ -8545,9 +8533,6 @@
   "b787aa9ced655c64": "Bärbar dator",
   "1dee05196915a0c0": "Mini-PC",
   "e72aa4c8d6e56a06": "Arbetsstation",
-  "de15a761c845d969": "Föregående träff",
-  "0a64b8e3c2f85eed": "Nästa träff",
-  "a5c773ea160bd33a": "Stäng sökningen",
   "2622efbd254ba5c2": "Pullar de senaste ändringarna…",
   "25062252ee139088": "Startar versionshanteringsåtgärd…",
   "ee305820609daa52": [
@@ -10020,7 +10005,6 @@
   "0f1b6a056664b5d9": "Det gick inte att öppna sökvägen",
   "6a3e1703658aff72": "Det gick inte att initiera libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Stäng och öppna terminalen igen för att försöka igen."],
-  "75564189a4660dd1": "Sök i terminalen",
   "7ddf4a6c388df5f9": "Enkel",
   "8439849a7c713585": "Staplade",
   "bceed73aed25e9b6": "Sida vid sida",
@@ -10976,11 +10960,11 @@
   "8203f2f0724e25c3": "Kommentera markerad text",
   "392f151cfaf9c7cc": "Enter för att spara citatkommentaren; Command/Ctrl+Enter för att spara och skicka; Shift+Enter för ny rad.",
   "fc064ca26ee7531b": "Lägg till en valfri kommentar…",
-  "49e356fb6a8bc6f1": ["Spara i inmatningsfältet (", ["shortcut"], ")"],
   "5faaba2f94d48413": "Korta ned kommentaren",
-  "55ea4384a5bea291": "Spara",
+  "49e356fb6a8bc6f1": ["Spara i inmatningsfältet (", ["shortcut"], ")"],
   "b667ece21d884a48": ["Spara och skicka (", ["shortcut"], ")"],
   "5b77aa0071e5b735": "Skicka",
+  "55ea4384a5bea291": "Spara",
   "f4238bce6dd83f34": [
     "Kommentarer får innehålla högst",
     " ",
@@ -11255,7 +11239,6 @@
   "3f3fb47cac945d51": "Stoppar",
   "e7bc4bcbd3a22324": "Stoppa generering",
   "5274e0fdc6fa45c5": "Stoppar…",
-  "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
   "54ecd49e45235577": "Avbryt",
   "b81daff902d87761": "Föregående fråga",
   "786e36352b17e2bf": "Föregående",
@@ -11597,7 +11580,6 @@
   "e302f2ff8b95e12b": "Det gick inte att kopiera den relativa sökvägen",
   "62464c2e857ca14f": "Det gick inte att kopiera den fullständiga sökvägen",
   "c0da2587fc795ced": "Förhandsvisa media",
-  "0a669d9783403000": "Öppna diff",
   "ca22903258f8a238": "Öppna i den integrerade webbläsaren",
   "46377bad527326ed": "Ladda ned",
   "ca2745d6d9c14356": ["Filalternativ för ", ["label"]],
@@ -12416,9 +12398,6 @@
   "a082cfba804653ff": ["Kontext: ", ["used"], " % använt"],
   "c881c77ced4aa81e": ["Kontext: ", ["usedTokens"], " token använda"],
   "e284d76bb8a2f715": [["used"], " av ", ["max"], " token"],
-  "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
-  "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
   "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
   "faee49a94a7f52f7": ["Återställs om ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], " % kvar"],
@@ -12439,6 +12418,9 @@
   "eb14f029220a1981": "Stäng fel",
   "e2dd1df33d37f171": "Användningsgränsen för ChatGPT har nåtts",
   "847d9f569fae7112": "Kopiera begäran till administratören",
+  "de15a761c845d969": "Föregående träff",
+  "0a64b8e3c2f85eed": "Nästa träff",
+  "a5c773ea160bd33a": "Stäng sökningen",
   "4a4f474fd09e90fd": ["Flyttas till ", ["machine"]],
   "735861fe5a3126ac": ["Fortsätter på ", ["machine"]],
   "54636ba8f7b5d514": "Den här tråden flyttades hit via en begränsad länk",
@@ -15815,23 +15797,6 @@
   ],
   "becf3e34a74397c7": "Kunde inte kontrollera medlemskap i stacken",
   "6b9d2b7e175ebfa0": "Kontrollerar medlemskap i stacken…",
-  "1957ad8996a70911": [
-    "I kö (#",
-    ["position"],
-    ", ",
-    [
-      "state",
-      "select",
-      {
-        "locked": "låst",
-        "mergeable": "redo att slås ihop",
-        "other": "väntar på kontroller",
-        "queued": "väntar",
-        "unmergeable": "kan inte slås ihop"
-      }
-    ],
-    ")"
-  ],
   "d3e7281c3d7f33f1": "Automatisk merge",
   "d37a348d26551bcc": [
     "Fäll ihop panelen för ",
@@ -19009,7 +18974,6 @@
   "1c49865d3474a6fc": "Tråd: nästa",
   "f3d8f81de0f3f663": "Tråd: markera som klar",
   "81af34b9e2bb4ed7": "Tråd: fäst",
-  "33f48a29f21532b7": "Tråd: öppna i eget fönster",
   "8298dd9ebe225f36": "Tråd: generera om titel",
   "e1fd2948276c18e3": "Tråd: ångra",
   "a3bcedcc70a86ee9": "Användning: kostnad",
@@ -19079,7 +19043,6 @@
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "d15c3375b72fa1de": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
   "6601877529f4e924": "Mapprader på två rader",
-  "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn.",
   "d5955ff43dc976f4": "Fristående trådfönster",
   "c7db92800b6b1f4c": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns Onicode-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "b43641ed4dc3539a": "Arbetsflöden",
@@ -19087,7 +19050,6 @@
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
   "bb45f1f3e73b1a88": "Blandat",
-  "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "830cf538cac08412": "På en Mac klonas nya worktrees från en utcheckning som cachas i Onicode-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "3836976622328d61": "Vad agenter här får göra där",
@@ -19554,6 +19516,7 @@
   "6cb2ba29a0e46a59": "Mikrofontest är inte tillgängligt i den här webbläsaren. Använd HTTPS eller skrivbordsappen.",
   "e1acd960a4559a88": "Inget ljud spelades in. Försök igen.",
   "d951f80d14c53fe4": "Kunde inte spela in ljud från mikrofonen. Försök igen.",
+  "a5f87c8cf33a6fcb": "Ingen mikrofon hittades.",
   "44e71e90eca5da2f": "Kunde inte komma åt mikrofonen.",
   "81884cf4474c0fab": "Spela in",
   "dd2d9da97c1faf1f": "Inspelningstid",
@@ -22372,7 +22335,6 @@
   "851cfdd5c0526192": "Återställ mallar för pull requests till standard",
   "1bc708752a0c225c": "Följ mallar för pull requests",
   "4125238369262ae7": "Modell för commit-meddelanden, text i pull requests och namn på grenar eller bokmärken. När den är inaktiverad används modellen för textgenerering som konfigurerats för miljön.",
-  "0a8e9faa011e7f80": ["Återställ ", ["title"], " till standard"],
   "bfd67f86669476ae": "Modellen för versionshanteringstexter sparades inte",
   "33e5bc3860f0adaf": "Skrivmodellen sparades inte",
   "3bf1007d65221692": "Använd en separat modell för versionshanteringstexter",
@@ -22458,26 +22420,6 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Roterade loggar",
   "d2ec244eb75fd586": "Webbläsarartefakter",
-  "b1305b0b0f2f9483": "Kodlägesartefakter",
-  "87f39c9c5edf43b1": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["environment"], ": Rensade ", ["count"], " inaktiv tråd."],
-        "other": [["environment"], ": Rensade ", ["count"], " inaktiva trådar."]
-      }
-    ]
-  ],
-  "c3ee5e5b9c9f4ce0": "Leverantörssessioner",
-  "db84b5d037b94aca": [
-    ["environment"],
-    ": ",
-    ["removed"],
-    " borttagna, ",
-    ["skipped"],
-    " behållna."
-  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -22559,33 +22501,13 @@
   "1076a32182269155": "Behåller redigeringar och ospårade filer. Tar bort ignorerade filer, inklusive .env.",
   "574584b1cd0a6a88": "Behåll worktrees med lokala ändringar",
   "4c9d23857ae8ff93": "Artefakter och loggar",
-  "9b3527d7dc1891be": "Standardvärden för automatisk lagringsrensning",
-  "876b3bbdc72e9cf7": [
-    "Automatisk rensning behåller nu som standard aktuella loggar, webbläsarbilder, kodlägesartefakter, komprimerad historik och leverantörssessioner. Automatisk borttagning väntar till ",
-    ["date"],
-    " så att du kan justera eller stänga av valfri regel. Worktrees förblir avstängda om du inte aktiverar dem."
-  ],
-  "bc121133901385f2": "Automatisk rensning behåller nu som standard aktuella loggar, webbläsarbilder, kodlägesartefakter, komprimerad historik och leverantörssessioner. Befintliga installationer väntar 7 dagar före den första automatiska borttagningen så att du kan justera eller stänga av valfri regel. Worktrees förblir avstängda om du inte aktiverar dem.",
   "e065d797ff57c64b": "Ta bort gamla webbläsarartefakter",
   "bd4222786f070821": "Ta bort sparade webbläsarfångster efter så här många dagar. Äldre länkar till fångster öppnas inte längre.",
   "2c7c50c2fa083703": "Ta bort gamla roterade loggar",
   "9b4cb2120752a649": "Ta bort inaktiva roterade loggfiler efter så här många dagar. Aktuella loggar behålls.",
-  "5dd7cd01819e5b11": "Ta bort gamla kodlägesartefakter",
-  "bb9df222d9b6355a": "Ta bort skriptspill, media och anropsloggar från inaktiva trådar efter så här många dagar. Aktiva trådar behålls.",
-  "dcf10adbbd05b6be": "Komprimera nyttolaster i inaktiva trådar",
-  "559d091194a83a44": "Komprimera stora verktygsutdata i inaktiva trådar förlustfritt efter så här många dagar för att spara databasutrymme.",
-  "4b87f3dfbdd823de": "Ta bort gamla leverantörssessioner",
-  "74d420cf8abd8734": "Ta bort inaktiva Antigravity-sessionsdatabaser efter så här många dagar samtidigt som användningshistorik och användarfiler bevaras.",
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Mapp",
   "ada7b9a4d96959d2": "Tråd",
-  "d767d49e774bba6d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ": Automatisk borttagning är pausad under 7-dagarsperioden."
-  ],
   "3c0300c97b7abfeb": [
     {
       "i": 1,
@@ -23753,6 +23675,7 @@
   "a13bf104e9658b64": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att återställa åsidosättningen.",
   "ccbf9b85953438d9": "Anslut miljöerna för att återställa åsidosättningarna.",
   "bb07d11abf370eed": "Detaljer om bakgrundspolicy",
+  "0a8e9faa011e7f80": ["Återställ ", ["title"], " till standard"],
   "c0b6755ebd063022": "Återställ åsidosättning till standard",
   "e84e6c201ab89df1": "Återställ till ärvt värde",
   "4bec371d2bc40155": "Blandat bland valda miljöer",
@@ -23846,7 +23769,6 @@
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
-  "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
@@ -24128,16 +24050,6 @@
       "v": "v"
     },
     " väntande"
-  ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " tråd med pull request"],
-        "other": [["shown"], " trådar med pull request"]
-      }
-    ]
   ],
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
   "fff4e0dabbb7668d": "Ny tråd i gruppen",
@@ -25567,5 +25479,98 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ],
+  "1957ad8996a70911": [
+    "I kö (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "låst",
+        "mergeable": "redo att slås ihop",
+        "other": "väntar på kontroller",
+        "queued": "väntar",
+        "unmergeable": "kan inte slås ihop"
+      }
+    ],
+    ")"
+  ],
+  "7f077a6f7a5a8548": [
+    "Förbered kontexten medan agenten arbetar med ",
+    ["providers"],
+    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+  ],
+  "bfe8496c33b2169d": "Komprimering i bakgrunden",
+  "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
+  "0a669d9783403000": "Öppna diff",
+  "75564189a4660dd1": "Sök i terminalen",
+  "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
+  "1fc9a5b50f2757e7": "Det gick inte att öppna trådfönstret",
+  "9bcd5d376f71671d": "Den här webbläsarfliken finns i huvudfönstret",
+  "8d5cae422ef84b98": "Återgå till huvudfönstret för att visa webbläsaren",
+  "33f48a29f21532b7": "Tråd: öppna i eget fönster",
+  "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn.",
+  "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Flytta upp",
+  "020d18c320e5dd3f": "Flytta ned",
+  "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
+  "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
+  "d5fee41d56b41893": "Filutdrag",
+  "1d693f240f41851d": "Citera",
+  "dcb66ca96253d444": "Citera markering i inmatningsfältet",
+  "d1e9fedec3944e77": "Kommentera markering",
+  "742ebcf8df19d4d8": "Kommentera",
+  "b1305b0b0f2f9483": "Kodlägesartefakter",
+  "87f39c9c5edf43b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["environment"], ": Rensade ", ["count"], " inaktiv tråd."],
+        "other": [["environment"], ": Rensade ", ["count"], " inaktiva trådar."]
+      }
+    ]
+  ],
+  "c3ee5e5b9c9f4ce0": "Leverantörssessioner",
+  "db84b5d037b94aca": [
+    ["environment"],
+    ": ",
+    ["removed"],
+    " borttagna, ",
+    ["skipped"],
+    " behållna."
+  ],
+  "9b3527d7dc1891be": "Standardvärden för automatisk lagringsrensning",
+  "876b3bbdc72e9cf7": [
+    "Automatisk rensning behåller nu som standard aktuella loggar, webbläsarbilder, kodlägesartefakter, komprimerad historik och leverantörssessioner. Automatisk borttagning väntar till ",
+    ["date"],
+    " så att du kan justera eller stänga av valfri regel. Worktrees förblir avstängda om du inte aktiverar dem."
+  ],
+  "bc121133901385f2": "Automatisk rensning behåller nu som standard aktuella loggar, webbläsarbilder, kodlägesartefakter, komprimerad historik och leverantörssessioner. Befintliga installationer väntar 7 dagar före den första automatiska borttagningen så att du kan justera eller stänga av valfri regel. Worktrees förblir avstängda om du inte aktiverar dem.",
+  "5dd7cd01819e5b11": "Ta bort gamla kodlägesartefakter",
+  "bb9df222d9b6355a": "Ta bort skriptspill, media och anropsloggar från inaktiva trådar efter så här många dagar. Aktiva trådar behålls.",
+  "dcf10adbbd05b6be": "Komprimera nyttolaster i inaktiva trådar",
+  "559d091194a83a44": "Komprimera stora verktygsutdata i inaktiva trådar förlustfritt efter så här många dagar för att spara databasutrymme.",
+  "4b87f3dfbdd823de": "Ta bort gamla leverantörssessioner",
+  "74d420cf8abd8734": "Ta bort inaktiva Antigravity-sessionsdatabaser efter så här många dagar samtidigt som användningshistorik och användarfiler bevaras.",
+  "d767d49e774bba6d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Automatisk borttagning är pausad under 7-dagarsperioden."
+  ]
 }

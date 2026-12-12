@@ -53,6 +53,7 @@ import {
 } from "@onicode/shared/pushActivity";
 import { routineSpan } from "@onicode/shared/routineSpan";
 import { graphemeFloor } from "@onicode/shared/String";
+import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -68,10 +69,12 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { builtInPushGatewayUrls } from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -404,6 +407,8 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
   const relay = yield* PushActivityRelay.PushActivityRelay;
+  const outboxOption = yield* Effect.serviceOption(EffectOutbox.EffectOutboxV2);
+  const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
   const scope = yield* Effect.scope;
   const environmentId = yield* serverEnvironment.getEnvironmentId;
   const gatewayUrls = (yield* Config.String("ONICODE_PUSH_GATEWAY_URLS").pipe(
@@ -469,6 +474,46 @@ const make = Effect.gen(function* () {
   let reseedRetry: Fiber.Fiber<void> | undefined;
 
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+  /** Suppresses false-alarm failure alerts while an automatic recovery continuation is pending. */
+  const pendingCrashContinuation = (
+    runId: string,
+    now: number,
+  ): Effect.Effect<{ readonly availableAtMs: number } | null> => {
+    const effectId = `effect:crash-continuation:${runId}`;
+    const parseAvailableAt = (iso: string): number => {
+      const parsed = DateTime.make(iso);
+      return Option.isSome(parsed) ? DateTime.toEpochMillis(parsed.value) : now;
+    };
+    if (Option.isSome(outboxOption)) {
+      return outboxOption.value.get(effectId).pipe(
+        Effect.map((effect) =>
+          Option.isSome(effect) &&
+          (effect.value.status === "pending" || effect.value.status === "running")
+            ? { availableAtMs: parseAvailableAt(effect.value.availableAt) }
+            : null,
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+    }
+    if (Option.isSome(sqlOption)) {
+      return sqlOption.value<{ readonly available_at: string }>`
+        SELECT available_at
+        FROM orchestration_v2_effect_outbox
+        WHERE effect_id = ${effectId}
+          AND status IN ('pending', 'running')
+        LIMIT 1
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => {
+          const row = rows[0];
+          return row === undefined ? null : { availableAtMs: parseAvailableAt(row.available_at) };
+        }),
+        Effect.orElseSucceed(() => null),
+      );
+    }
+    return Effect.succeed(null);
+  };
 
   const nextIosTimestampSec = (deviceId: PushDeviceId, now: number): number => {
     const nowSec = Math.floor(now / 1000);
@@ -1256,6 +1301,38 @@ const make = Effect.gen(function* () {
         ? null
         : stabilized;
     const runStatus = thread === undefined ? null : (thread.activityRunStatus ?? thread.status);
+    const failedRunId =
+      runStatus === "failed" && thread?.latestRunStopRequested !== true
+        ? (thread?.latestRunId ?? next?.latestRunId ?? null)
+        : null;
+    const pendingContinuation =
+      failedRunId === null ? null : yield* pendingCrashContinuation(failedRunId, now);
+    if (pendingContinuation !== null && (isLive(previous) || next?.phase === "failed")) {
+      const targetDeadline = Math.max(
+        now + FAILED_CONFIRM_DELAY_MS,
+        pendingContinuation.availableAtMs + 500,
+      );
+      const existing = confirmTimers.get(threadId);
+      if (existing === undefined || existing.fiber === null || targetDeadline > existing.deadline) {
+        if (existing?.fiber != null) yield* Fiber.interrupt(existing.fiber);
+        const remainingMs = Math.max(1, targetDeadline - now);
+        const entry: { readonly deadline: number; fiber: Fiber.Fiber<void> | null } = {
+          deadline: targetDeadline,
+          fiber: null,
+        };
+        confirmTimers.set(threadId, entry);
+        entry.fiber = yield* Effect.sleep(remainingMs).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (confirmTimers.get(threadId) === entry) entry.fiber = null;
+              return enqueue({ _tag: "thread", threadId });
+            }),
+          ),
+          Effect.forkIn(scope),
+        );
+      }
+      return null;
+    }
     // Delay actual run completions (continuation grace) and unseen failures (watching-client visit grace);
     // stops, interrupts, cancels, archives and deletes apply immediately.
     const confirmDelayMs =

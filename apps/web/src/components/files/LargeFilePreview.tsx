@@ -16,7 +16,7 @@ import {
   largeFileStartsPlain,
   type ShownFileText,
 } from "./largeFilePreviewRoute";
-import SourceFilePreview from "./ReadOnlySourcePreview";
+import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -42,6 +42,7 @@ export default function LargeFilePreview(props: {
   readonly revealLine: number | null;
   readonly revealRequestId: number;
   readonly wordWrap: boolean;
+  readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
   const lines = estimatedLines(props.preview, props.sizeBytes);
   const plain = largeFileStartsPlain({
@@ -140,6 +141,7 @@ function FullTextPreview(
             tokenizeMaxLength={
               highlightsLargeFile(props.estimatedLines, file) ? Number.POSITIVE_INFINITY : 0
             }
+            {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
           />
         </div>
       )}

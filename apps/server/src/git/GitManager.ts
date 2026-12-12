@@ -3141,6 +3141,56 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => false),
       );
 
+  const verifyPublishedPrHead = Effect.fn("GitManager.verifyPublishedPrHead")(function* (
+    cwd: string,
+    branch: string,
+    target: { readonly remoteName: string; readonly branchName: string } | null,
+  ) {
+    if (target) {
+      const remoteRef = `refs/heads/${target.branchName}`;
+      const { commitSha } = yield* gitCore.resolveCommit({ cwd, revision: `refs/heads/${branch}` });
+      const result = yield* gitCore.execute({
+        operation: "GitManager.verifyPublishedPrHead",
+        cwd,
+        args: ["ls-remote", "--refs", "--exit-code", "--", target.remoteName, remoteRef],
+        allowNonZeroExit: true,
+        timeoutMs: 20_000,
+      });
+      if (result.stdoutTruncated || (result.exitCode !== 0 && result.exitCode !== 2)) {
+        return yield* new GitManagerError({
+          operation: "runPrStep",
+          cwd,
+          detail: "Could not verify the remote branch for the pull request.",
+        });
+      }
+      // Git can also return refs with the same suffix. Only the exact branch is the PR head.
+      const published = result.stdout
+        .split("\n")
+        .map((line) => line.split("\t"))
+        .find(([, ref]) => ref === remoteRef)?.[0];
+      if (published === commitSha) {
+        return {
+          remoteName: target.remoteName,
+          upstreamRef: `${target.remoteName}/${target.branchName}`,
+        };
+      }
+      if (published !== undefined) {
+        return yield* new GitManagerError({
+          operation: "runPrStep",
+          cwd,
+          detail:
+            "The remote branch points to a different commit. Push before opening the pull request.",
+        });
+      }
+    }
+
+    return yield* new GitManagerError({
+      operation: "runPrStep",
+      cwd,
+      detail: "Current branch has not been pushed. Push before creating a PR.",
+    });
+  });
+
   const openPrFromBranch = Effect.fn("openPrFromBranch")(function* <E>(
     cwd: string,
     fallbackBranch: string | null,
@@ -3168,32 +3218,43 @@ export const make = Effect.gen(function* () {
         detail: "Cannot create a pull request from detached HEAD.",
       });
     }
-    if (!details.hasUpstream) {
-      return yield* new GitManagerError({
-        operation: "runPrStep",
-        cwd,
-        detail: "Current branch has not been pushed. Push before creating a PR.",
-      });
-    }
-
     // A configured push remote receives the commits while the branch keeps
     // tracking its upstream, so the PR head is the push remote's branch.
-    const pushTarget =
-      pushRemoteRef ??
-      (yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: true }).pipe(
-        Effect.map((target) =>
-          target?.viaPushRemote
+    const pushTarget = details.hasUpstream
+      ? (pushRemoteRef ??
+        (yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: true }).pipe(
+          Effect.map((target) =>
+            target?.viaPushRemote
+              ? {
+                  remoteName: target.remoteName,
+                  upstreamRef: `${target.remoteName}/${target.branchName}`,
+                }
+              : undefined,
+          ),
+          Effect.orElseSucceed(() => undefined),
+        )))
+      : undefined;
+
+    // A restricted fetch refspec can leave a published branch without a local upstream.
+    // In that case Git's ahead count is relative to the base, so verify the actual PR head.
+    const headRef = details.hasUpstream
+      ? pushTarget
+      : yield* verifyPublishedPrHead(
+          cwd,
+          branch,
+          pushRemoteRef
             ? {
-                remoteName: target.remoteName,
-                upstreamRef: `${target.remoteName}/${target.branchName}`,
+                remoteName: pushRemoteRef.remoteName,
+                branchName: extractBranchNameFromRemoteRef(pushRemoteRef.upstreamRef, {
+                  remoteName: pushRemoteRef.remoteName,
+                }),
               }
-            : undefined,
-        ),
-        Effect.orElseSucceed(() => undefined),
-      ));
+            : yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: false }),
+        );
+
     const headContext = yield* resolveBranchHeadContext(
       cwd,
-      pushTarget ? { branch, ...pushTarget } : { branch, upstreamRef: details.upstreamRef },
+      headRef ? { branch, ...headRef } : { branch, upstreamRef: details.upstreamRef },
     );
 
     // A head can have open PRs into several bases; only one into the requested base is this PR.
@@ -3211,14 +3272,18 @@ export const make = Effect.gen(function* () {
 
     // A PR opened from the remote branch would leave out commits not pushed yet. With a push
     // remote, aheadCount measures the tracked upstream instead.
-    if (pushTarget === undefined && details.aheadCount > 0) {
+    if (details.hasUpstream && pushTarget === undefined && details.aheadCount > 0) {
       return yield* new GitManagerError({
         operation: "runPrStep",
         cwd,
         detail: `The branch has ${details.aheadCount} unpushed commit${details.aheadCount === 1 ? "" : "s"}. Push before opening the PR.`,
       });
     }
-    if (pushTarget !== undefined && (yield* remoteRefLacksHead(cwd, pushTarget.upstreamRef))) {
+    if (
+      details.hasUpstream &&
+      pushTarget !== undefined &&
+      (yield* remoteRefLacksHead(cwd, pushTarget.upstreamRef))
+    ) {
       return yield* new GitManagerError({
         operation: "runPrStep",
         cwd,

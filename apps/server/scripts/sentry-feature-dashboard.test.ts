@@ -41,5 +41,12 @@ describe("sentry-feature-dashboard", () => {
     expect(metricField("sum", FeatureMetrics.storageAgyGcBytes)).toBe(
       "sum(value,storage.agy_gc_bytes,counter,byte)",
     );
+    expect(metricField("p95", FeatureMetrics.providerRecoveryDuration)).toBe(
+      "p95(value,provider.recovery.duration,distribution,millisecond)",
+    );
+    const recoveryWidget = dashboardBody(7).widgets.find(
+      (widget) => widget.title === "Provider recovery auto-continuations",
+    );
+    expect(recoveryWidget?.queries[0]?.columns).toEqual(["provider", "kind", "outcome"]);
   });
 });

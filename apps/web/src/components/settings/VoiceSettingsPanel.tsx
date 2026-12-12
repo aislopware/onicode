@@ -1307,6 +1307,8 @@ function TranscriptionTest(props: {
                 <Button
                   size="sm"
                   variant="outline"
+                  onPointerEnter={speech.prewarm}
+                  onFocus={speech.prewarm}
                   onClick={() => {
                     setShowTranscript(true);
                     void speech.start();

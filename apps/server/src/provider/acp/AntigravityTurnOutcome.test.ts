@@ -399,7 +399,7 @@ describe("watchAntigravityPromptOutcome", () => {
         false,
       );
       // Mid-turn Go transport drops (EOF, network switches, stream idle timeouts) are retryable
-      // transport errors and auto-resume once the turn has already reached the model.
+      // transport errors with 5 in-turn resumes once agy persisted the prompt (even before the model answered).
       for (const error of [
         NETWORK_BANNER_EOF_ERROR,
         REQUEST_EOF_ERROR,
@@ -420,21 +420,54 @@ describe("watchAntigravityPromptOutcome", () => {
               retryable: true,
             }),
             resumeWith: "continue",
+            maxResumes: 5,
+            sawModelProgress: true,
           },
         );
       }
-      // Before the model answered, the turn is not auto-resumed.
+      // Once agy persisted USER_INPUT, a network drop before the model answered still resumes with "continue".
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],
           [ERROR_MESSAGE, REQUEST_EOF_ERROR],
         ]),
-        reusable({
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          maxResumes: 5,
+        },
+      );
+      // When the readable DB proves zero user/turn steps were persisted after startIndex, resend the prompt.
+      assert.deepEqual(yield* turn([[ERROR_MESSAGE, REQUEST_EOF_ERROR]]), {
+        ...reusable({
           class: "transport_error",
           message: "There was a network issue connecting to Antigravity. Retry this turn.",
           code: "NETWORK_ERROR",
           retryable: true,
         }),
+        resumeWith: "resend",
+        maxResumes: 5,
+      });
+      // An unrecognized non-error step without USER_INPUT or PLANNER_RESPONSE leaves prompt delivery unknown: fail visibly.
+      assert.deepEqual(
+        yield* turn([
+          [TOOL, reply],
+          [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+        ]),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          unknownPromptDelivery: true,
+        },
       );
       assert.deepEqual(
         yield* turn([
@@ -451,8 +484,20 @@ describe("watchAntigravityPromptOutcome", () => {
             retryable: true,
           }),
           resumeWith: "continue",
+          maxResumes: 5,
+          sawModelProgress: true,
         },
       );
+      assert.deepEqual(yield* turn([[ERROR_MESSAGE, STREAM_IDLE_TIMEOUT_ERROR]]), {
+        ...reusable({
+          class: "transport_error",
+          message: "Antigravity timed out waiting for a response from the server. Retry this turn.",
+          code: "STREAM_IDLE_TIMEOUT",
+          retryable: true,
+        }),
+        resumeWith: "resend",
+        maxResumes: 5,
+      });
       // Unrecognized non-HTTP errors still fall back to a generic non-auto-resuming provider error.
       assert.deepEqual(
         yield* turn([
@@ -526,6 +571,126 @@ describe("watchAntigravityPromptOutcome", () => {
         ]),
       );
       assert.isUndefined(yield* steered(errorBeforeSteer, []));
+      // Repeated pre-prompt network drops keep requesting "resend" until USER_INPUT is recorded.
+      assert.deepEqual(
+        yield* steered([[ERROR_MESSAGE, REQUEST_EOF_ERROR]], [[ERROR_MESSAGE, REQUEST_EOF_ERROR]]),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "resend",
+          maxResumes: 5,
+        },
+      );
+      assert.deepEqual(
+        yield* steered(
+          [[ERROR_MESSAGE, REQUEST_EOF_ERROR]],
+          [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+          ],
+        ),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          maxResumes: 5,
+        },
+      );
+      // Prompt receipt and model progress are scoped to the failed steer, not prompt A's baseline.
+      assert.deepEqual(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [[ERROR_MESSAGE, REQUEST_EOF_ERROR]],
+        ),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "resend",
+          maxResumes: 5,
+        },
+      );
+      assert.deepEqual(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [
+            [TOOL, reply],
+            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+          ],
+        ),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          unknownPromptDelivery: true,
+        },
+      );
+      assert.deepEqual(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+          ],
+        ),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          maxResumes: 5,
+        },
+      );
+      assert.deepEqual(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+          ],
+        ),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          maxResumes: 5,
+          sawModelProgress: true,
+        },
+      );
       // Google account verification errors surface the verified continuation link on both
       // pretty-printed and compact HTTP bodies, while rejecting untrusted or malformed URLs.
       for (const [url, compact, accepted] of [
@@ -894,6 +1059,32 @@ describe("watchAntigravityPromptOutcome", () => {
         assert.equal(unknownModel.failure.code, "UNKNOWN_MODEL");
         assert.equal(unknownModel.failure.retryable, false);
         assert.equal(unknownModel.failure.message, "unknown model key MODEL_PLACEHOLDER_M99");
+        assert.isUndefined(unknownModel.resumeWith);
+
+        // UNKNOWN_MODEL never auto-resumes even when the turn has reached the model.
+        const unknownModelAfterPlanner = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [PLANNER_RESPONSE, 3, Buffer.from("thinking")],
+          [
+            ERROR_MESSAGE,
+            4,
+            errorPayload(
+              "Error 400, Message: unknown model key MODEL_PLACEHOLDER_M99, Status: INVALID_ARGUMENT, Details: []",
+            ),
+          ],
+        ]);
+        assert.equal(unknownModelAfterPlanner.failure.code, "UNKNOWN_MODEL");
+        assert.equal(unknownModelAfterPlanner.failure.retryable, false);
+        assert.isUndefined(unknownModelAfterPlanner.resumeWith);
+
+        // 404 remains strictly gated on reachedModel (promptReceived alone is NOT enough).
+        const notFoundBeforeModel = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [ERROR_MESSAGE, 4, STATUS_NOT_FOUND_ERROR],
+        ]);
+        assert.equal(notFoundBeforeModel.failure.code, "NOT_FOUND");
+        assert.equal(notFoundBeforeModel.failure.retryable, false);
+        assert.isUndefined(notFoundBeforeModel.resumeWith);
 
         // A transient capacity error naming an internal MODEL_PLACEHOLDER_* must stay retryable capacity, not UNKNOWN_MODEL.
         const capacityWithPlaceholder = yield* expectOutcome([
@@ -924,6 +1115,7 @@ describe("watchAntigravityPromptOutcome", () => {
         assert.equal(wrappedTimeout.failure.class, "transport_error");
         assert.equal(wrappedTimeout.failure.code, "STREAM_IDLE_TIMEOUT");
         assert.equal(wrappedTimeout.resumeWith, "continue");
+        assert.equal(wrappedTimeout.maxResumes, 5);
 
         const wrappedStatusError = yield* expectOutcome([
           [USER_INPUT, 3, Buffer.from("hello")],
@@ -937,6 +1129,7 @@ describe("watchAntigravityPromptOutcome", () => {
         assert.equal(wrappedStatusError.failure.class, "transport_error");
         assert.equal(wrappedStatusError.failure.code, "STREAM_IDLE_TIMEOUT");
         assert.equal(wrappedStatusError.resumeWith, "continue");
+        assert.equal(wrappedStatusError.maxResumes, 5);
 
         // A 400 INVALID_ARGUMENT mentioning stream idle timeout must NOT be reclassified as a transport error.
         const clientErrorNotTransport = yield* expectOutcome([
@@ -952,6 +1145,62 @@ describe("watchAntigravityPromptOutcome", () => {
         ]);
         assert.notEqual(clientErrorNotTransport.failure.class, "transport_error");
         assert.isUndefined(clientErrorNotTransport.resumeWith);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "resends when a fresh DB proves prompt absence and never blindly resumes when the session log is unreadable",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+
+        // First prompt creates a brand-new DB containing only a pre-prompt network error -> resend.
+        const freshSessionId = "11111111-2222-4333-8444-555555555555";
+        const freshDbPath = path.join(conversations, `${freshSessionId}.db`);
+        const freshCheck = yield* watchAntigravityPromptOutcome(profileDirectory, freshSessionId);
+        {
+          const db = new NodeSqlite.DatabaseSync(freshDbPath);
+          try {
+            db.exec(
+              "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+            );
+            db.prepare("INSERT INTO steps VALUES (?, ?, ?)").run(
+              0,
+              ERROR_MESSAGE,
+              NETWORK_BANNER_EOF_ERROR,
+            );
+          } finally {
+            db.close();
+          }
+        }
+        const freshOutcome = failureOf(yield* freshCheck({ stopReason: "end_turn" }));
+        assert.equal(freshOutcome?.failure.class, "transport_error");
+        assert.equal(freshOutcome?.failure.code, "NETWORK_ERROR");
+        assert.equal(freshOutcome?.resumeWith, "resend");
+        assert.equal(freshOutcome?.maxResumes, 5);
+
+        // If the DB file is replaced (inode mismatch -> sameFile === false) or corrupted, never auto-resume.
+        const corruptCheck = yield* watchAntigravityPromptOutcome(profileDirectory, freshSessionId);
+        yield* fs.remove(freshDbPath);
+        yield* fs.writeFile(freshDbPath, Buffer.from("not a sqlite database"));
+        assert.isUndefined(failureOf(yield* corruptCheck({ stopReason: "end_turn" })));
+        const corruptRefusal = failureOf(yield* corruptCheck({ stopReason: "refusal" }));
+        assert.equal(corruptRefusal?.failure.class, "usage_limit");
+        assert.isUndefined(corruptRefusal?.resumeWith);
+
+        // When the DB is unreadable before the prompt (falls back to typedOnly), never auto-resume.
+        const unreadableBefore = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          freshSessionId,
+        );
+        assert.isUndefined(failureOf(yield* unreadableBefore({ stopReason: "end_turn" })));
+        const typedRefusal = failureOf(yield* unreadableBefore({ stopReason: "refusal" }));
+        assert.equal(typedRefusal?.failure.class, "usage_limit");
+        assert.isUndefined(typedRefusal?.resumeWith);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

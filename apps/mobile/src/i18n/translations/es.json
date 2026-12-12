@@ -58,6 +58,11 @@
     " no permite comandos de diseño de worktrees de proyectos."
   ],
   "8c98e3bc48894bde": ["La política de ", ["organization"], " no permite entornos vinculados."],
+  "7f077a6f7a5a8548": [
+    "Prepara el contexto mientras el agente trabaja con ",
+    ["providers"],
+    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+  ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",
   "6df173423afc9e8e": "Antes de que caduque la caché (beta)",
@@ -4421,6 +4426,8 @@
     ]
   ],
   "7ac271fd763812bc": "Mensaje en cola",
+  "d01cbbcbbb3545c6": "Subir",
+  "020d18c320e5dd3f": "Bajar",
   "45fefda8ed839d5d": "No se pudo sincronizar el hilo.",
   "da591440b6b0d949": "No se pudo cargar la actividad anterior.",
   "716d2957c562c136": "El historial de trabajo cambió. Vuelve a cargarlo.",
@@ -4477,6 +4484,7 @@
   "66b784f787acf8c1": "Ya hay otra grabación de voz activa.",
   "8863b8ff85b21afd": "La transcripción de voz no está disponible.",
   "2f7255bb3a8f19cc": "La entrada de voz necesita acceso al micrófono.",
+  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono.",
   "9f7fb2408b2b8d4c": "No se pudo iniciar la grabación de voz.",
   "1772cf06f647b1bf": "Se interrumpió la grabación de voz.",
   "5b8c82da953a2290": "La entrada de voz se detuvo al pasar la app a segundo plano.",
@@ -9169,7 +9177,8 @@
   "b8006d44bea13e81": "Hay más resultados de búsqueda. Afina la búsqueda para verlos.",
   "d7cc941298fa5884": "Archivos no disponibles",
   "4d8592f80d61f581": "No se encontraron archivos",
-  "bbb646ab4aec078f": "Seleccionar texto",
+  "a8241e5e113bd569": "Seleccionar línea",
+  "3febc68d653d9a80": "Seleccionar rango de líneas",
   "0894d32c42fe7e31": "Texto sin formato",
   "0b303b3ba7026e1f": "Archivos",
   "3e7ac644de5ef747": "Buscar archivos",
@@ -9186,6 +9195,7 @@
   "3f7cc599f76d9a2b": "Comprobando el acceso a los archivos…",
   "d78cfeb7477ba03b": "Esta conexión no puede leer archivos del host.",
   "db0ba6dfd35ed1db": "Terminar selección",
+  "bbb646ab4aec078f": "Seleccionar texto",
   "3ca50086601d8df1": "Copiar ruta",
   "1215afca9f8fa0a9": "Abrir PDF",
   "67e986f069cdaa44": "Abrir en Safari",
@@ -9193,6 +9203,7 @@
   "19a9b9806761347e": "Actualizar",
   "11ffb10bbfd6b0e6": "Abriendo archivo…",
   "3def8ad09982590d": "La ruta de este archivo no es válida.",
+  "33e4f8947262aec9": "Citado en el borrador",
   "e2428d6c91729176": ["Abrir vista previa a pantalla completa de ", ["name"]],
   "b9743b02c1cb496d": "No se pudo renderizar la imagen.",
   "e97a2d246812a23c": "Imagen no disponible",
@@ -9748,6 +9759,7 @@
   "a02c7f95c854e2ce": "No se puede leer este gestor de issues.",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Participación",
+  "5ca269bd41ae5dd4": "Proyecto",
   "352b007b8041ec80": "Etiquetas…",
   "57d8ca854c22553f": ["Etiquetas (", ["count"], ")…"],
   "94cfaf9b5d917194": "Asignado…",
@@ -9757,6 +9769,7 @@
   "5e187b57c02408b8": "Issues asignadas a mí",
   "4414a8cc89aee2a4": "Filtrar por estado",
   "f2fd6e03515d9abc": "Filtrar por participación",
+  "675ace56292fd9f2": "Filtrar por proyecto",
   "7a821793d52b4864": ["Etiquetas ", ["count"]],
   "4ca6604763ab9ec4": "Asignado",
   "259ecde6f0782070": "Ordenar issues",
@@ -10201,7 +10214,6 @@
   "a64c7bd52cb72534": "Borradores",
   "b5d62a74089a2228": "Revisiones",
   "14a6a3829120a098": "Comprobaciones",
-  "5ca269bd41ae5dd4": "Proyecto",
   "e81ec06986c421be": "Buscar etiquetas…",
   "b6d5f10b268ac6b6": "Todas las etiquetas",
   "3bd77b55e2b9019f": "Buscar autores…",
@@ -10269,6 +10281,23 @@
   "a47b852425d1385a": "Fusionada",
   "bcdbd67c1aa33eca": "Cerrada",
   "5fff69737b24d87d": "Borrador",
+  "1957ad8996a70911": [
+    "En cola (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "lista para fusionar",
+        "other": "esperando comprobaciones",
+        "queued": "en espera",
+        "unmergeable": "no se puede fusionar"
+      }
+    ],
+    ")"
+  ],
   "bcd1d2e96d012db8": "Resuelve los conflictos para fusionar",
   "3a7df0ca9bdb9d71": [
     "Fusión automática pendiente (",
@@ -10287,6 +10316,8 @@
   ],
   "4ab721c333742f36": "Fusión automática pendiente",
   "67fec35412208cff": "Comprobando la pila…",
+  "c868b348e6b2f4b0": "Quitar de la cola",
+  "817b8840be530998": "Desactivar la fusión automática",
   "1979bbf40d54e473": [
     "La ",
     [
@@ -10325,6 +10356,7 @@
     "?"
   ],
   "bea462493b01cdc4": "¿Activar la fusión automática?",
+  "a8edc9a3b31cf829": "¿Quitar de la cola?",
   "9fa1f2b28f48c18f": "¿Desactivar la fusión automática?",
   "1f0bc13704e0a537": [
     "Fusionar ",
@@ -10416,7 +10448,6 @@
     "."
   ],
   "407cf5c07f44ac11": "Activar la fusión automática",
-  "817b8840be530998": "Desactivar la fusión automática",
   "cb1660ea32c16e1b": "Trabajando…",
   "1dd41005f49e42f4": "Vuelve a conectarte para fusionar",
   "1aa5cbd1d8ce8285": "Opciones de merge",
@@ -11327,6 +11358,7 @@
   "875071cd22e01c61": "No se pudo pegar la imagen",
   "3b7c21201052446a": "Añadir comentario",
   "360ead52d7163dcc": "Añadir imagen",
+  "1d693f240f41851d": "Citar",
   "e0148ba13fb4142d": "Comentar",
   "e3780e34c08b76e6": "Deja un comentario…",
   "c7d81854deaeea8d": "Sin selección",
@@ -11341,6 +11373,10 @@
   "7a5d1c9379d91c1d": "Último turno",
   "7e1351b99dc87a64": "Turno",
   "5278f972c1aa05e9": "Repositorio",
+  "fc09b2c29743bc12": "Borrar selección de líneas",
+  "dcb66ca96253d444": "Citar selección en el cuadro de mensaje",
+  "d1e9fedec3944e77": "Comentar la selección",
+  "742ebcf8df19d4d8": "Comentar",
   "2d6b4e67d9dec4b0": "No hay diffs de revisión",
   "7d35634b7d263808": "Este hilo no tiene diffs de turno listos y el diff del worktree está vacío.",
   "5e23ec9df03ed48a": "Sin cambios",
@@ -11373,6 +11409,9 @@
     ]
   ],
   "872ff6a35b52bd14": [["start"], " a ", ["end"]],
+  "d5fee41d56b41893": "Extracto de archivo",
+  "3abbdc3094b1008f": "Guía de revisión",
+  "ceaff808ba0d18b9": ["Revisión de la PR #", ["number"]],
   "b0de4bd3441de464": "Revisión",
   "9928b8d47dd6995d": "Archivos preparados, sin preparar y sin seguimiento",
   "47e42af053fd291e": ["Turno ", ["count"]],
@@ -11400,7 +11439,17 @@
   "75e52cedfdbdcedd": "No se pudo analizar el parche. Se muestra el parche sin procesar.",
   "03964e427345c66f": "Esta vista previa supera el límite de tamaño. Los cambios mostrados están incompletos. Los recuentos incluyen todos los cambios.",
   "c935146ed628e321": "Esta vista previa supera el límite de tamaño. Los cambios mostrados están incompletos.",
-  "4638e55382990dda": ["Comentar en ", ["range"]],
+  "2f88c222a37f8bb1": "Toca otra línea para seleccionar un rango",
+  "96d0a9d0e6ec43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " línea"],
+        "other": [["count"], " líneas"]
+      }
+    ]
+  ],
   "1a81ba3d88b688b6": "Seleccionar el final del rango",
   "c48d0a86cc82958b": "La vista previa del archivo supera el límite de tamaño. Los recuentos incluyen todos los cambios.",
   "71ad2e0105adec60": "No se pudo mostrar la vista previa del archivo.",
@@ -13338,6 +13387,7 @@
   "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "830cf538cac08412": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de Onicode en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
+  "bfe8496c33b2169d": "Compactación en segundo plano",
   "053874d81eaeaa89": "Límites de uso",
   "0b9bf3c26e587da8": "Reanudar tras los límites de uso",
   "537b13fd9a0e132a": "Reanuda automáticamente los hilos cuando se restablecen sus límites de uso. Puedes cancelar la reanudación automática en cada hilo.",
@@ -13762,6 +13812,7 @@
   "d9de4536f5f3e2f0": "carpetas de proyecto",
   "ff10e831e3611536": "checkout rápido de worktrees",
   "1760c55a7a195c2c": "caché de clones",
+  "356b52cd742988fa": "compactación en segundo plano",
   "d4f8c09b90b099fd": "actualizaciones",
   "d35062d3bf8aee3b": "actualizaciones de proveedores",
   "231fe0fdc5cf87a1": "reiniciar",
@@ -14385,7 +14436,7 @@
       "t": "p"
     }
   },
-  "a5ab121035166e53": "Completa las respuestas pendientes",
+  "d6b5637818cf8693": "Selecciona todas las opciones que correspondan",
   "545e67cafc32dc6b": "Esta conexión no puede enviar respuestas.",
   "870b48c4ace8376f": ["Se canceló la clonación de ", ["name"]],
   "0d56a11efaf66ce6": ["No se pudo clonar ", ["name"]],
@@ -14546,8 +14597,6 @@
   "f8d9f7cd7fdae259": "Resueltos",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Subir y Bajar reordenan dentro de esta sección. Las demás acciones mueven entre secciones.",
-  "d01cbbcbbb3545c6": "Subir",
-  "020d18c320e5dd3f": "Bajar",
   "b66171431b1948db": "Organizar hilos",
   "667bf02685203ecc": "Cerrar Organizar hilos",
   "7f26d39b2e4645a9": "Cargando",
@@ -15674,36 +15723,6 @@
   ],
   "fb2fe827fc0ce688": "Sesión iniciada",
   "689e6589f69aad05": "Origen",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "usado"
-  ],
-  "15e5138588b1ae1d": [
-    "Queda un",
-    " ",
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        " %"
-      ]
-    }
-  ],
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15802,34 +15821,7 @@
   "68fe54fc4a6d82fb": "Tokens procesados por hora",
   "49d64133cd934a93": "Coste por día",
   "0c581a229e4b9f18": "Tokens procesados por día",
-  "7b93ae1a94cbf801": "Coste bruto de tokens",
   "1970dd579f8318a4": "Tokens procesados",
-  "5adf08393a398d50": "* si se facturara a la tarifa completa de la API",
-  "f76787a89714a83e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["En ", ["sessions"], " sesión"],
-        "other": ["En ", ["sessions"], " sesiones"]
-      }
-    ]
-  ],
-  "a9f93d88f46da966": [
-    ["share"],
-    " del coste · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "537e46319d96bb6d": [["share"], " de los tokens · ", ["cost"]],
   "9a72bddd0bfab649": "Totales",
   "09babaefe414c995": [["tokens"], " por hora activa"],
   "e21525aaf4d46f6c": [["tokens"], " por día activo"],
@@ -15865,20 +15857,6 @@
   "3c3cbf29e6cffcaa": "Por velocidad",
   "482bf515e244b65c": [["cost"], " de recargo"],
   "6c9aa89730dc32f3": "Por modelo",
-  "fa9f7f538b97854d": [["share"], " de los tokens · sin tarifas conocidas"],
-  "cf2ff8847f78cd79": [
-    "sin tarifas conocidas · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
   "2f3938b87c64406c": "Sin precio",
   "6ae2efb2b48d3ff6": [
     "Contado una sola vez entre los entornos que comparten un directorio de transcripciones:",
@@ -15892,15 +15870,11 @@
   "49c4cd88ca4d260a": "No hay actividad en esta ventana.",
   "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
   "e530f384a0d19632": "Cancelar dictado",
-  "f03e8cc5b9869a42": "Terminar dictado",
   "27462e1470f4846e": "Preparando la entrada de voz",
   "af3f008d527296eb": "Detener la entrada de voz",
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
   "7b24d6356be51736": "Iniciar dictado",
   "acceb71163899fef": "Borrador",
-  "28e0e9951a3121ab": [["status"], ", dictando en ", ["destination"]],
-  "26fd3bee79115f93": "Muestra los controles de dictado",
-  "c43ff42b3f7fabea": "Oculta los controles de dictado",
   "6cd19936ba9f9f89": "Reintentar dictado",
   "048e5d07e2ae001e": "Tu elección de transcripción cambió.",
   "3c3a60f7ed588826": "No se pudo leer esta grabación. Vuelve a grabar.",
@@ -15908,7 +15882,6 @@
   "a10ccb794f8ad2a5": "Instala un modelo de transcripción para este entorno en Ajustes → Voz e inténtalo de nuevo.",
   "cc61e38b6c24e852": "Actualiza Onicode para transcribir en un entorno.",
   "392ddd7038b5cc2b": "Preparando",
-  "357e12a1c75e47a0": ["Grabando ", ["time"]],
   "ab3942bf93ba68fc": "Transcribiendo",
   "d5c3087874b4aaba": "No se pudo enviar la respuesta",
   "60fbd9ca94b40a70": ["Motivo de ", ["title"]],
@@ -16122,7 +16095,6 @@
   "7fff1526d95995cd": "Flujos de trabajo",
   "3230b4dad06dff84": "Uso",
   "d203713c8ff65b1e": "PR",
-  "3abbdc3094b1008f": "Guía de revisión",
   "05b8028688fb47d5": "Vuelve a conectarte o pide a alguien con acceso de escritura que lo reintente.",
   "3fecff5649026a6e": "Para escribir una guía se necesita conexión y acceso de escritura.",
   "d25bb6870d32fe56": [
@@ -16549,32 +16521,29 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
   "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono.",
-  "1957ad8996a70911": [
-    "En cola (#",
-    ["position"],
-    ", ",
+  "b40f317a248dc666": "Grabando",
+  "fb8d1b27c581abb5": [
     [
-      "state",
-      "select",
+      "count",
+      "plural",
       {
-        "locked": "bloqueada",
-        "mergeable": "lista para fusionar",
-        "other": "esperando comprobaciones",
-        "queued": "en espera",
-        "unmergeable": "no se puede fusionar"
+        "one": [["formatted"], " sesión"],
+        "other": [["formatted"], " sesiones"]
       }
-    ],
-    ")"
+    ]
   ],
-  "c868b348e6b2f4b0": "Quitar de la cola",
-  "a8edc9a3b31cf829": "¿Quitar de la cola?",
-  "bfe8496c33b2169d": "Compactación en segundo plano",
-  "7f077a6f7a5a8548": [
-    "Prepara el contexto mientras el agente trabaja con ",
-    ["providers"],
-    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+  "b8edb943bfbbf168": [["share"], " del coste"],
+  "c7450e8d6a3fcc4a": [["share"], " de los tokens"],
+  "d818fe0e2e529c56": "Estimación de API",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
   ],
-  "356b52cd742988fa": "compactación en segundo plano",
-  "675ace56292fd9f2": "Filtrar por proyecto"
+  "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"]
 }

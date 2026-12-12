@@ -768,12 +768,28 @@ export const browserUsePanelCaptures = counter(
   { outcome: ["ok", "refused", "failed"] },
 );
 
+const RECOVERY_KINDS = ["crash", "network", "hang"] as const;
+const RECOVERY_ATTEMPT_BUCKETS = ["1", "2", "3", "4", "5", "5+"] as const;
+const RECOVERY_PROGRESS_FLAGS = ["true", "false"] as const;
+
 export const providerCrashContinue = counter(
   "provider.crash_continue",
-  "Mid-turn provider process crashes evaluated for automatic continuation.",
+  "Mid-turn provider failures (crash, network, hang) evaluated for automatic recovery continuation.",
   {
     provider: PROVIDER_KINDS,
-    outcome: ["continued", "blocked", "capped", "stopped", "superseded"],
+    outcome: [
+      "scheduled",
+      "continued",
+      "recovered",
+      "exhausted",
+      "blocked",
+      "capped",
+      "stopped",
+      "superseded",
+    ],
+    kind: RECOVERY_KINDS,
+    attempt: RECOVERY_ATTEMPT_BUCKETS,
+    progress: RECOVERY_PROGRESS_FLAGS,
   },
 );
 
@@ -782,6 +798,17 @@ export const providerCrashContinueUptime = distribution(
   "millisecond",
   "Run duration before a mid-turn provider crash triggered automatic continuation.",
   { provider: PROVIDER_KINDS },
+);
+
+export const providerRecoveryDuration = distribution(
+  "provider.recovery.duration",
+  "millisecond",
+  "Elapsed time from a failed turn to automatic recovery completion or terminal end.",
+  {
+    provider: PROVIDER_KINDS,
+    kind: RECOVERY_KINDS,
+    outcome: ["recovered", "exhausted", "stopped", "superseded", "blocked"],
+  },
 );
 
 export const providerIdlePool = counter(
@@ -975,6 +1002,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   providerCorruptedMedia,
   providerCrashContinue,
   providerCrashContinueUptime,
+  providerRecoveryDuration,
   providerIdlePool,
   providerPrewarm,
   providerPoolActions,

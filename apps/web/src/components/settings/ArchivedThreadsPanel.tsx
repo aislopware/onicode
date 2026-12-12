@@ -35,6 +35,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { nextArchivedChunkView } from "./ArchivedThreadsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { textDirection } from "~/textDirection";
 
 const ARCHIVE_ACTIONS = [
   {
@@ -282,6 +283,7 @@ export function ArchivedThreadsPanel() {
 
   const renderRow = (thread: ArchivedThread) => {
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const title = threadTitleText(thread.title, m);
     return (
       <SettingsRow
         key={`${thread.environmentId}:${thread.id}`}
@@ -294,7 +296,7 @@ export function ArchivedThreadsPanel() {
             contextMenuSourceOf(event),
           );
         }}
-        title={threadTitleText(thread.title, m)}
+        title={<span dir={textDirection(title)}>{title}</span>}
         description={
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
             {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}

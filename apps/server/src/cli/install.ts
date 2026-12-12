@@ -17,6 +17,7 @@ import {
   isVersionExecutable,
   readPosixLauncherTarget,
   recordPinnedRuntimeLauncher,
+  resolveExistingRealPath,
   writePosixLauncher,
 } from "../service/pinnedRuntime.ts";
 import {
@@ -79,12 +80,16 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
   // Resolve fully so a link through a symlinked Onicode home still counts as ours; a dangling one
-  // (a pruned version) falls back to its own text.
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
+  // (a pruned version) resolves through its deepest existing ancestor.
+  const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
   const current = windows
-    ? yield* fs.readFileString(link).pipe(Effect.map(generatedWindowsShimTarget), Effect.option)
+    ? yield* fs.readFileString(link).pipe(
+        Effect.map(generatedWindowsShimTarget),
+        Effect.flatMap((target) =>
+          target === undefined ? Effect.undefined : resolveExistingRealPath(target),
+        ),
+        Effect.option,
+      )
     : yield* fs.readLink(link).pipe(
         Effect.flatMap((target) =>
           fs.realPath(link).pipe(Effect.orElseSucceed(() => path.resolve(binDir, target))),

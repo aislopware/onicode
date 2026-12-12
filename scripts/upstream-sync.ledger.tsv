@@ -8875,3 +8875,53 @@ c309072ddc	take	preserve inlineContextLength (#968), corruptedNotes (#1018), and
 acf7a72103	take	remap client-runtime/state/threadOrder.ts to apps/mobile/src/features/threads/threadOrder.ts; preserve groupsFirst planIds
 ceed760210	take	preserve turn-item.updated branch in deliverDeferredSteers
 71469b0f91	take	preserve delegated fast-settle queued-run guard in Orchestrator.ts, payloadField() in ProjectionStore.ts, and CommandId/MessageId imports in UsageLimitRecoveryWorker.ts
+a52dd34836	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobile already handles bottom-anchored shelf scrolling via thread-list-shelf-anchor.tsx
+c7c6075cff	take	preserved Capy radio tokens while appending forced-colors utilities
+50631219dd	take	adopted packages/shared/src/reviewCommentFormat.ts across web+mobile, mapped Hugeicons Android CursorTextIcon/QuoteIcon, kept Capy citationCardClassName + composerContextLinkMarkdown + !imagesLoading + LargeFilePreview reveal + FilePreviewPanel draft, omitted 12 mobile-nitro files
+c85d66e709	take	regenerated AnnotationStyles.generated.ts with --oni-* tokens, kept PR #1103 ComposerDictationCancelAction + recallPrompt + guardRemoval + isImeKeyDown + Capy tokens, omitted 2 mobile-nitro files
+0eba1f173c	skip	removed T3 Connect / Clerk mobile welcome sign-in flow and mobile-nitro surface
+af0972a873	take	clean port
+a63dc9ee90	take	preserved PR #1105 kind === reasoning branch in WorkLog.tsx
+132ca30c45	take	adapted useCutOffText callback ref without useLayoutEffect, preserved isNotice, PR #1105 reasoningDurationMs, hasLiveOverlay, activeExec, and pop-out ownerDocument.defaultView selection check
+ed478ae0ae	take	kept !imagesLoading/loadingImages guard + discardRenderedImage, updated Onicode-only use-composer-attachment-actions.test.tsx for narrowed ComposerMediaSource
+aea7d3dbf7	take	clean port
+cdbfc4156c	take	clean port
+9e3d84f81c	take	preserved PR #1012 sections/limitSectionHeading/ProviderInstanceIcon/source.quotaAccounts, preserved desktop-only Settings copy and 4-arg usageAxisHourLabel, omitted 6 mobile-nitro files
+bf17d66c68	take	preserved already-ahead transcribe-cpp@0.6.0 & catalog.json models@0.5.0, kept oni-speech-reply and Clean up transcripts heading, omitted 2 mobile-nitro files
+dd43d31703	take	clean port
+8d704755b9	take	preserved Onicode wording in htmlRender.ts, kept 6-key agentContextBudget.json (mcpToolListJsonBytes -3B to 84195), omitted already-present claude-haiku-5-5 in evals/run.ts
+a7abd45208	take	omitted 8 removed apps/mobile-nitro files (incl. 4 Android drawables); classic RN uses ENVIRONMENT_MACHINE_SYMBOLS + sfSymbolIcon
+4975551eee	take	preserved Capy radio tokens while appending forced-colors utilities
+9e221ceea5	take	clean port
+b3afee6948	take	installed onnxruntime-node@1.31.1 via vp i, omitted removed stageClerkPasskeyNativeBinaries, preserved clearReplayBuffer + oni.38 + third-party license overrides
+734197d057	skip	removed apps/mobile-nitro surface and skipped #3202 (0eba1f173c) T3 Connect welcome screen; WelcomeIntro.tsx and welcomeMotion.ts do not exist in Onicode
+cbe7f43003	take	clean port
+75c63770b5	take	adapted: kept Onicode pushTarget/remoteRefLacksHead and omitted skipped #3110 GitManagerError.reason
+48417da2f5	take	adapted: omitted mobile-nitro RequestCards.tsx and nitro i18n keys; scrubbed font-oni-medium
+e2b99fc3fb	take	clean port
+e37861dccd	take	clean port, preserved ~/icons
+facad8a353	take	adapted: omitted mobile-nitro ScheduledTasksScreen/scheduledTaskForm
+3a2606e3b0	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobile already preserves follow-up text on failed send via mergeComposerDraftContent (use-thread-composer-state.ts:986)
+4801dfc6b4	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobile already shows the Settings environment filter menu unconditionally with All connected environments
+30195159d5	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobile does not persist a sticky modelSelection on new thread creation
+d5d812c3c0	take	adapted: omitted mobile-nitro ComposerCommandMenu.tsx
+dbbff87695	skip	kept Onicode's resolveExistingRealPath in service/pinnedRuntime.ts: already resolves Windows junction shims (including missing leaf executables and UNC guard) with existing test
+9cbc983008	take	adapted: used Onicode resolveExistingRealPath and symlinksSupported guard
+2147d99568	take	clean port
+dbc9b1ab4c	take	clean port
+4d4d537ecd	take	clean port, preserved ~/icons
+488df35bd9	take	adapted: preserved Capy non-reacted border-border token
+64fe9a63cd	skip	mobile-nitro removed; classic RN apps/mobile already preserves and merges composer context mentions on queued edit in resolveQueuedEditPayload
+bd8bcb17cf	skip	mobile-nitro removed; classic RN SettingsScheduledTasksRouteScreen already keeps Runs on menu enabled whenever availableTargets.length > 0 on a new task draft
+55644d7394	take	adapted: preserved threadTitleText fallback
+4787854d75	take	adapted: preserved threadTitleText fallback and ~/icons
+34f9625e92	take	clean port
+644f440df2	take	clean port
+6c62554d0f	take	adapted: omitted mobile-nitro ComposerCommandMenu.tsx
+b048271557	skip	kept Onicode's resolveExistingRealPath ownsTarget in cli/update.ts: already handles Windows junction shims (including pruned targets and multi-junction aliases) with comprehensive test coverage
+d3c0fc8379	take	adapted: preserved stampProviderThreads, guardCommandStatusRegressions, checkpointCaptureEffectId, and PR #1110 crashContinuationEffect
+eca46b27d3	take	adapted: preserved Wave 90 #2714 workflow.pullCurrentBranchWhenIdle and omitted removed AgentAwarenessRelay
+692a4e0357	take	adapted: preserved PR #1112 memoByKey and concurrency: 8 in ClaudeSkills.ts
+c2c097e372	take	clean port
+208bde02d8	take	clean port
+909192d8be	take	adapted: remapped cloud/serviceLauncherClient.{ts,test.ts} to service/serviceLauncherClient.{ts,test.ts}; used resolveExistingRealPath and onicode.exe/onicode.cmd

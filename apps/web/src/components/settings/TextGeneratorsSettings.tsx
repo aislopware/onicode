@@ -451,8 +451,8 @@ function TextGeneratorWizard({
                             aria-checked={selected}
                             className={
                               selected
-                                ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-accent px-2 py-3 text-sm font-medium text-foreground outline-none focus-visible:outline-ring-inset"
-                                : "flex flex-col items-center gap-2 rounded-lg border border-border px-2 py-3 text-sm font-medium text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:outline-ring-inset"
+                                ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-accent px-2 py-3 text-sm font-medium text-foreground outline-none focus-visible:outline-ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:outline-double forced-colors:focus-visible:-outline-offset-4"
+                                : "flex flex-col items-center gap-2 rounded-lg border border-border px-2 py-3 text-sm font-medium text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:outline-ring-inset forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2"
                             }
                             onClick={() => {
                               setPreset(candidate);
