@@ -9068,3 +9068,4 @@ f1adf6a210	take	clean port
 ddba40bc44	take	clean port
 780715e38c	take	clean port
 a5de0f7ca4	take	combined Onicode's pending-sweep/raced-launch assertions with upstream's late-answer/deleted-thread rejection checks
+e3fa84f516	take	preserved resetCachedWorkHistory beside onlyOpenStatsChanged
