@@ -12,6 +12,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useQuietThreadShell } from "~/state/entities";
 import { environmentPresentations } from "~/state/presentation";
 import { useLinkedIssueSummary } from "~/state/issues";
+import { textDirection } from "~/textDirection";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
 import {
@@ -166,7 +167,12 @@ function LinkedIssueRowImpl({
         className="w-80 max-w-[calc(100vw-2rem)]"
       >
         {glyph}
-        <span className="min-w-0 flex-1 line-clamp-2 whitespace-normal leading-4.5">{title}</span>
+        <span
+          className="min-w-0 flex-1 line-clamp-2 whitespace-normal text-start leading-4.5"
+          dir={textDirection(title)}
+        >
+          {title}
+        </span>
       </SharedTooltipTrigger>
       <div className="flex h-5 min-w-0 items-center gap-1.5 ps-9 pe-2.5 text-xs text-muted-foreground">
         <span aria-hidden className="shrink-0 tabular-nums">
