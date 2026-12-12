@@ -1180,24 +1180,48 @@ describe("claudeCompactionCleanup", () => {
     () =>
       runCleanupFixture(({ homeDir, claudeProjectsDir, sweep, fs, path }) =>
         Effect.gen(function* () {
-          // 1. Multi-byte UTF-8 ("é" / "🚀") crossing the 64 KiB boundary in an unused compaction.
-          const utf8Id = "e1111111-1111-4111-8111-111111111111";
-          const utf8Path = path.join(claudeProjectsDir, `${utf8Id}.jsonl`);
+          // 1. Multi-byte UTF-8 ("🚀") inside a protected internal `sessionId` split EXACTLY across
+          // byte offset 65,536 (bytes 0..1 in chunk 0, bytes 2..3 in chunk 1), with an unprotected
+          // filename UUID so retention depends on streaming UTF-8 decoding across chunks.
+          const utf8FilenameId = "e1111111-1111-4111-8111-111111111111";
+          const utf8ProtectedId = "protected-🚀-session";
+          yield* insertProviderThread({
+            threadId: "thread-utf8-protected",
+            providerThreadId: "pt-utf8-protected",
+            nativeId: utf8ProtectedId,
+          });
+          const utf8Path = path.join(claudeProjectsDir, `${utf8FilenameId}.jsonl`);
+          const utf8Line2Prefix = `{"type":"custom-title","sessionId":"protected-`;
+          const utf8Line1Base = JSON.stringify({
+            type: "user",
+            uuid: "u-1",
+            parentUuid: null,
+            sessionId: utf8FilenameId,
+            forkedFrom: { sessionId: SOURCE_SESSION_ID, messageUuid: "src-1" },
+            message: { role: "user", content: "" },
+          });
+          const utf8PadLen =
+            65_536 -
+            2 -
+            Buffer.byteLength(utf8Line1Base, "utf8") -
+            1 -
+            Buffer.byteLength(utf8Line2Prefix, "utf8");
           const utf8Text = `${[
             JSON.stringify({
               type: "user",
               uuid: "u-1",
               parentUuid: null,
-              sessionId: utf8Id,
+              sessionId: utf8FilenameId,
               forkedFrom: { sessionId: SOURCE_SESSION_ID, messageUuid: "src-1" },
-              message: { role: "user", content: `${"a".repeat(65_460)}🚀é${"b".repeat(4_000)}` },
+              message: { role: "user", content: "a".repeat(utf8PadLen) },
             }),
             JSON.stringify({
               type: "custom-title",
-              sessionId: utf8Id,
+              sessionId: utf8ProtectedId,
               customTitle: CLAUDE_COMPACTION_TITLE,
             }),
           ].join("\n")}\n`;
+          expect(Buffer.from(utf8Text, "utf8").indexOf(Buffer.from("🚀", "utf8"))).toBe(65_534);
           yield* fs.writeFileString(utf8Path, utf8Text);
 
           // 2. >64 KiB trailing single line (tail precheck finds no newline -> falls through to full scan).
@@ -1261,8 +1285,8 @@ describe("claudeCompactionCleanup", () => {
           };
 
           const result = yield* sweep(settings);
-          expect(result.sessions).toBe(3);
-          expect(yield* fs.exists(utf8Path)).toBe(false);
+          expect(result.sessions).toBe(2);
+          expect(yield* fs.exists(utf8Path)).toBe(true);
           expect(yield* fs.exists(hugeTailPath)).toBe(false);
           expect(yield* fs.exists(legacyPath)).toBe(false);
           expect(yield* fs.exists(bomPath)).toBe(true);
@@ -1586,6 +1610,7 @@ describe("claudeCompactionCleanup", () => {
           yield* Deferred.await(writePaused);
           // `beforeWrite` has ALREADY released the entry from `entries`, and SQLite does NOT yet
           // have `copySessionId`, yet `hold` keeps `copySessionId` protected from concurrent sweep!
+          expect(yield* compactions.has(providerThread.id)).toBe(false);
           expect(yield* compactions.ready(providerThread.id)).toBeUndefined();
           expect((yield* compactions.activeState).nativeThreadIds.has(copySessionId)).toBe(true);
           expect(yield* sweepSameServer(DEFAULT_SERVER_SETTINGS, NOW_MS)).toEqual({
@@ -1967,6 +1992,108 @@ describe("claudeCompactionCleanup", () => {
         expect(yield* realFs.exists(filePath)).toBe(false);
         expect(yield* realFs.exists(siblingDir)).toBe(false);
       }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "preserves the transcript when sibling lstat revalidation fails transiently so a later sweep retries both",
+    () =>
+      Effect.gen(function* () {
+        const realFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homeDir = yield* realFs.realPath(
+          yield* realFs.makeTempDirectoryScoped({ prefix: "oni-claude-sibling-lstat-retry-" }),
+        );
+        const projectDir = path.join(homeDir, ".claude", "projects", "-workspace");
+        yield* realFs.makeDirectory(projectDir, { recursive: true });
+
+        const sessionId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2";
+        const filePath = path.join(projectDir, `${sessionId}.jsonl`);
+        const siblingDir = path.join(projectDir, sessionId);
+        const siblingFile = path.join(siblingDir, "agent-1.jsonl");
+
+        yield* realFs.writeFileString(filePath, forkedCompactionTranscript(sessionId));
+        yield* realFs.makeDirectory(siblingDir, { recursive: true });
+        yield* realFs.writeFileString(siblingFile, "subagent-payload\n");
+        yield* setMtime(filePath, OLD_MS);
+        yield* setMtime(siblingFile, OLD_MS);
+        yield* setMtime(siblingDir, OLD_MS);
+
+        let siblingLstatCalls = 0;
+        const flakyFs: FileSystem.FileSystem = {
+          ...realFs,
+          lstat: (target) => {
+            if (target === siblingDir) {
+              siblingLstatCalls += 1;
+              // 1st call is inside inspectSiblingDirectory; 2nd call is pre-delete revalidation.
+              if (siblingLstatCalls === 2) {
+                return Effect.fail(new Error("EIO: transient I/O error") as never);
+              }
+            }
+            return realFs.lstat(target);
+          },
+        };
+
+        const sweep = yield* makeClaudeCompactionCleanup({
+          isDevHome: Effect.succeed(false),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, flakyFs),
+          Effect.provideService(HostProcess.HomeDirectory, homeDir),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+
+        const first = yield* sweep(DEFAULT_SERVER_SETTINGS, NOW_MS);
+        expect(first).toEqual({ sessions: 0, files: 0, bytes: 0 });
+        expect(yield* realFs.exists(filePath)).toBe(true);
+        expect(yield* realFs.exists(siblingDir)).toBe(true);
+
+        const second = yield* sweep(DEFAULT_SERVER_SETTINGS, NOW_MS);
+        expect(second.sessions).toBe(1);
+        expect(second.files).toBe(2);
+        expect(yield* realFs.exists(filePath)).toBe(false);
+        expect(yield* realFs.exists(siblingDir)).toBe(false);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "resolves relative CLAUDE_CONFIG_DIR against project workspace roots stored in SQLite",
+    () =>
+      runCleanupFixture(
+        ({ homeDir, sweep, sql, fs, path }) =>
+          Effect.gen(function* () {
+            const workspaceRoot = path.join(homeDir, "workspace-rel");
+            const relProjectsDir = path.join(workspaceRoot, ".claude-local", "projects", "-repo");
+            yield* fs.makeDirectory(relProjectsDir, { recursive: true });
+            yield* sql`
+              INSERT INTO projection_projects (
+                project_id,
+                title,
+                workspace_root,
+                scripts_json,
+                created_at,
+                updated_at,
+                deleted_at
+              ) VALUES (
+                'proj-rel',
+                'Relative Claude Config',
+                ${workspaceRoot},
+                '[]',
+                '2026-12-13T00:00:00.000Z',
+                '2026-12-13T00:00:00.000Z',
+                NULL
+              )
+            `;
+
+            const orphanId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3";
+            const orphanPath = path.join(relProjectsDir, `${orphanId}.jsonl`);
+            yield* fs.writeFileString(orphanPath, forkedCompactionTranscript(orphanId));
+            yield* setMtime(orphanPath, OLD_MS);
+
+            const result = yield* sweep();
+            expect(result.sessions).toBe(1);
+            expect(yield* fs.exists(orphanPath)).toBe(false);
+          }),
+        { hostEnvironment: { CLAUDE_CONFIG_DIR: ".claude-local" } },
+      ),
   );
 
   it.effect("fails closed without deleting files when SQLite lookup fails", () =>
