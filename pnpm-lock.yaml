@@ -7,172 +7,172 @@ importers:
     configDependencies: {}
     packageManagerDependencies:
       pnpm:
-        specifier: 12.28.0
-        version: 12.28.0
+        specifier: 12.29.0
+        version: 12.29.0
 
 packages:
 
-  '@pnpm/exe.android-arm64@12.28.0':
-    resolution: {integrity: sha512-YGg2VpU/OGotgDmCPBJwIATmwiFJ8WEY1NHgX7dLampNvCbgTTOYV3FY7n39QP+bzcVB9N9yZomtWteKDapacA==}
+  '@pnpm/exe.android-arm64@12.29.0':
+    resolution: {integrity: sha512-ZmPIJSxTwkYLwBTkxkv41jKaNUFL9+0u1rTSrYs+PJo+WJGYQ58LJhMZhaqFWmItcf+yczBevOAVb/FfNPe2Yw==}
     cpu: [arm64]
     os: [android]
 
-  '@pnpm/exe.android-x64@12.28.0':
-    resolution: {integrity: sha512-dg8ljKwZEVs9/y+tuoJY8C5EgzU72x6eRuHVy51H0YUB4txDlsodbUqS6u2Opho+lGhTjMPqGFWYTHQs8SikHg==}
+  '@pnpm/exe.android-x64@12.29.0':
+    resolution: {integrity: sha512-GmerSw4ZcDDwWLBovWyx9G/BW+NqMTa1a0c5shkbga/8ONTlL0zdR0cDeFoP24u2TFq8KehAEmYdyAf8W+BZNA==}
     cpu: [x64]
     os: [android]
 
-  '@pnpm/exe.darwin-arm64@12.28.0':
-    resolution: {integrity: sha512-RjEfVMpuwwKiEImhtoRxooIlRxXtyklzyiIL7Dij/P2bAoj9bV6iyJCP4LjwFpUBFSwLxEKfxkDvONKZENDbxQ==}
+  '@pnpm/exe.darwin-arm64@12.29.0':
+    resolution: {integrity: sha512-TORKHG9GItCv7/14kQ6zZXSn/bygexOmhQGQnGHNVMjOZnIGO//3tgyXFJGYUhsVCst9F3JllzvWfFikxpE9HA==}
     cpu: [arm64]
     os: [darwin]
 
-  '@pnpm/exe.darwin-x64@12.28.0':
-    resolution: {integrity: sha512-bqhVrmTkkD6SBFQVwmyBpavjotb2xHFY3cMJkOXt2E2Q+yluahfIxVlescBBSpUgknl6X/QHeTFskukMDjBUPw==}
+  '@pnpm/exe.darwin-x64@12.29.0':
+    resolution: {integrity: sha512-/zm+wzVr5L3KUXobSRf7o2XKKxwF4wuD+b0XiuvvU2vRvRi8QsBgDr1YBkZekaHzl879Rnmqa1KJOxcriby0eA==}
     cpu: [x64]
     os: [darwin]
 
-  '@pnpm/exe.freebsd-x64@12.28.0':
-    resolution: {integrity: sha512-8vWbm8bqfVUOfRPAXXBPg2dgOSWpv9F4DUhY9USbEMmy2N2NOmM87IuGzdDl4pNtXGg7Icwm6oBtLWE9cC0+0g==}
+  '@pnpm/exe.freebsd-x64@12.29.0':
+    resolution: {integrity: sha512-XhKuxemgNKnVofGv/p0CLD16h6pCxwYmueBYEU4perAa7aGLlMlXb8LiuXozH1rDEg0TdHu1hUSGH38sX/NHsQ==}
     cpu: [x64]
     os: [freebsd]
 
-  '@pnpm/exe.linux-arm64-musl@12.28.0':
-    resolution: {integrity: sha512-uMQ0jc3pUo69gqV5Tl1k8MyImxxPdV+sinicJHRcNDkRG/DDdB1CyN8uV7C2B1zXG+k/qGviWD/d05XRljzzAg==}
+  '@pnpm/exe.linux-arm64-musl@12.29.0':
+    resolution: {integrity: sha512-QLxTQdIv48YhEDVpqjjWPO1DHOalo0mHKf64yxwFpItf0M1oJS9+DdGj2OKB6g65ZIB9RAsImV4rOl66Zm/VqQ==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@pnpm/exe.linux-arm64@12.28.0':
-    resolution: {integrity: sha512-YFAAb/yB0g2xKskSnBZzL2Vp9FO8vH/VjPCEU+X0tGdcSIeSYC6E69/gtMUO6P0iC3tP1g5zgKw+IKR9VAO1bg==}
+  '@pnpm/exe.linux-arm64@12.29.0':
+    resolution: {integrity: sha512-tejnXtwjwGTI/vmQU5oX5ixkL0EWtLh0Hdi2o+ULaMNxMHMX4nYmV6WXOI4btYxHpC1bz3vx9XhVl4urDg5I3g==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@pnpm/exe.linux-loong64@12.28.0':
-    resolution: {integrity: sha512-Fw8RYQhs4ngPIoA5rWpSx0HL3vhLDHa4YOyMLRkA4YMKm0+EAcQ+7J0aywB8kSMCPs5FyBlmZF/DXRPdmgWVRw==}
+  '@pnpm/exe.linux-loong64@12.29.0':
+    resolution: {integrity: sha512-Ygo4BKonDop7DmVHOsR6WAdMQbZRGAGbfKByn1GCdpH6F34rDUnsWgife3T4llhy4eNcDMp7KDgkhs3qve+rfw==}
     cpu: [loong64]
     os: [linux]
     libc: [glibc]
 
-  '@pnpm/exe.linux-ppc64@12.28.0':
-    resolution: {integrity: sha512-P865Vd0X4WRkjlwoUCGeCNRSwV/yknzCV8jRupNzBPkEn22ipWT1Q0fdTzw+wDtHTVWPtLNIW6tPUNMbEWylVQ==}
+  '@pnpm/exe.linux-ppc64@12.29.0':
+    resolution: {integrity: sha512-wVfbR0Tydxj2Fpa/Cc3jQl0slz3FnPhjzuQ36qLgG1fgNLw5T4kfGjjJenXjZuJMXSKDyJM62TlFQ6aBMtoQ9g==}
     cpu: [ppc64]
     os: [linux]
     libc: [glibc]
 
-  '@pnpm/exe.linux-riscv64@12.28.0':
-    resolution: {integrity: sha512-Vyk9kfvKBMcx8Iik4YlcWBUwous4GkkfuiQWCqQZowCdenshB0Ih/ldd4By30SnO1aXUYbIC+4tpXj7kpAdHog==}
+  '@pnpm/exe.linux-riscv64@12.29.0':
+    resolution: {integrity: sha512-NSR1TLEBufeEyMay1wJFJHcYEcUUxsmN9rtItggiXRKRf2bVI5OxEL7K+QG2PCY7vPc5Nie6Rg6AsHlw9wExnQ==}
     cpu: [riscv64]
     os: [linux]
     libc: [glibc]
 
-  '@pnpm/exe.linux-s390x@12.28.0':
-    resolution: {integrity: sha512-AedJmqZwM0ZJgz2X9AM00Gz/9wVSyCpClEGVKiO/w0FOrpT67SEQjViDOVA9Q/WGsKAnecVfVgyfgvTbmRBisw==}
+  '@pnpm/exe.linux-s390x@12.29.0':
+    resolution: {integrity: sha512-w6q9l2BTxBw1GlhYFHES8bxD8PvAFMb9EUH9ZlTkl39jowuKsOhW1buvLCGbj1U8V1mpHQ3hARG10OnxIu4n6g==}
     cpu: [s390x]
     os: [linux]
     libc: [glibc]
 
-  '@pnpm/exe.linux-x64-musl@12.28.0':
-    resolution: {integrity: sha512-jo5Gg5DvgMuV8oZ+aViLZ0CSJjeYx+jqZPVste3+Tf82YD72QTYHQHIDNQpdHwEws6d9Y2GZRVO15+233JI0JQ==}
+  '@pnpm/exe.linux-x64-musl@12.29.0':
+    resolution: {integrity: sha512-zUBAx9QItglXuR1ds6BYCNi/K+jYzIshfOUZca8wrbarVv9l6dsck7YDTV5Lu/I5slG5+N83wo7txij9azzdnQ==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@pnpm/exe.linux-x64@12.28.0':
-    resolution: {integrity: sha512-hzT0UVCGIcvN+1/kCLLmBXV0OU8xAtW7wCGEZYr+KHiotWBUIvxtLLxeuZ+lQ1RBdBxkeFn1DYSxRIR3B/PrJg==}
+  '@pnpm/exe.linux-x64@12.29.0':
+    resolution: {integrity: sha512-mDruKCmsGUqjfdPn8UuE8f/AyzOnM4jOOcV+biMlUwTZ2JnmZJ2z0Jn0aszNxaMiBR7np8qKvUq+hp+zHYbTQQ==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@pnpm/exe.netbsd-x64@12.28.0':
-    resolution: {integrity: sha512-W9UBoKVIA+2FlepxNkrk4ycQSo24N91VgLgp0fbblYPASXr0BBRp0gMKhEt3VW37yfAHMfq0KvS0dcrxpXj7kw==}
+  '@pnpm/exe.netbsd-x64@12.29.0':
+    resolution: {integrity: sha512-kDApgDB2yTTGVbF8JvjdKA+hBSMLrJHImYhRoHoIgvGJw5AZ5SyVImXV3ulZxncYnUTF6390UfO5DG9Yp7seCg==}
     cpu: [x64]
     os: [netbsd]
 
-  '@pnpm/exe.win32-arm64@12.28.0':
-    resolution: {integrity: sha512-HwQvaCN0fo3rr48CVIVKgVf43AOUzvh2xh+FrpBBMBziphLxbhilGBrUvUPQgONCf5kkjxONe3cl5rMY1dz20g==}
+  '@pnpm/exe.win32-arm64@12.29.0':
+    resolution: {integrity: sha512-R5Hdr1GMPRQX6gkpYEjkkLZWCJobRKu0hfmQ+F3Fk9wlc3WXBRXYlr9w7eE7/QCAIUOIyO/UW9p8hhlzYOXiHg==}
     cpu: [arm64]
     os: [win32]
 
-  '@pnpm/exe.win32-x64@12.28.0':
-    resolution: {integrity: sha512-JT4sRqf2wGGDoV7Fsnl3a7Oj4h76GIYTKFaRr0x/seikXAkc8S+wUI1OoXQLs+pps0kGiaU9/FUMRO3QrWFP3w==}
+  '@pnpm/exe.win32-x64@12.29.0':
+    resolution: {integrity: sha512-5tZodpAuQ2IDOP3sCDBJwjeq9C0y0vycMOoAUdQzX1urqIcusSRaDy4rwooBLyXZPDbN/0z71kqLTgLfJ9k0MQ==}
     cpu: [x64]
     os: [win32]
 
-  pnpm@12.28.0:
-    resolution: {integrity: sha512-Hb5zvDuXWpKAPLWLXmXnYawi5gmQ5rxbXYm3PfYW7sdKruX4MpDd1ij+wpiP6Gn7+4gRf2iiyGxdElvatzITaQ==}
+  pnpm@12.29.0:
+    resolution: {integrity: sha512-3q6a4pKKUXx0tiL0aCmoYSZcAk2KJvCQDVUaiU8CaVG4w6i/oJzM2hUtNUra4p/eozZn9nrWsZwHlFClI5oocQ==}
     engines: {node: '>=18'}
     hasBin: true
 
 snapshots:
 
-  '@pnpm/exe.android-arm64@12.28.0':
+  '@pnpm/exe.android-arm64@12.29.0':
     optional: true
 
-  '@pnpm/exe.android-x64@12.28.0':
+  '@pnpm/exe.android-x64@12.29.0':
     optional: true
 
-  '@pnpm/exe.darwin-arm64@12.28.0':
+  '@pnpm/exe.darwin-arm64@12.29.0':
     optional: true
 
-  '@pnpm/exe.darwin-x64@12.28.0':
+  '@pnpm/exe.darwin-x64@12.29.0':
     optional: true
 
-  '@pnpm/exe.freebsd-x64@12.28.0':
+  '@pnpm/exe.freebsd-x64@12.29.0':
     optional: true
 
-  '@pnpm/exe.linux-arm64-musl@12.28.0':
+  '@pnpm/exe.linux-arm64-musl@12.29.0':
     optional: true
 
-  '@pnpm/exe.linux-arm64@12.28.0':
+  '@pnpm/exe.linux-arm64@12.29.0':
     optional: true
 
-  '@pnpm/exe.linux-loong64@12.28.0':
+  '@pnpm/exe.linux-loong64@12.29.0':
     optional: true
 
-  '@pnpm/exe.linux-ppc64@12.28.0':
+  '@pnpm/exe.linux-ppc64@12.29.0':
     optional: true
 
-  '@pnpm/exe.linux-riscv64@12.28.0':
+  '@pnpm/exe.linux-riscv64@12.29.0':
     optional: true
 
-  '@pnpm/exe.linux-s390x@12.28.0':
+  '@pnpm/exe.linux-s390x@12.29.0':
     optional: true
 
-  '@pnpm/exe.linux-x64-musl@12.28.0':
+  '@pnpm/exe.linux-x64-musl@12.29.0':
     optional: true
 
-  '@pnpm/exe.linux-x64@12.28.0':
+  '@pnpm/exe.linux-x64@12.29.0':
     optional: true
 
-  '@pnpm/exe.netbsd-x64@12.28.0':
+  '@pnpm/exe.netbsd-x64@12.29.0':
     optional: true
 
-  '@pnpm/exe.win32-arm64@12.28.0':
+  '@pnpm/exe.win32-arm64@12.29.0':
     optional: true
 
-  '@pnpm/exe.win32-x64@12.28.0':
+  '@pnpm/exe.win32-x64@12.29.0':
     optional: true
 
-  pnpm@12.28.0:
+  pnpm@12.29.0:
     optionalDependencies:
-      '@pnpm/exe.android-arm64': 12.28.0
-      '@pnpm/exe.android-x64': 12.28.0
-      '@pnpm/exe.darwin-arm64': 12.28.0
-      '@pnpm/exe.darwin-x64': 12.28.0
-      '@pnpm/exe.freebsd-x64': 12.28.0
-      '@pnpm/exe.linux-arm64': 12.28.0
-      '@pnpm/exe.linux-arm64-musl': 12.28.0
-      '@pnpm/exe.linux-loong64': 12.28.0
-      '@pnpm/exe.linux-ppc64': 12.28.0
-      '@pnpm/exe.linux-riscv64': 12.28.0
-      '@pnpm/exe.linux-s390x': 12.28.0
-      '@pnpm/exe.linux-x64': 12.28.0
-      '@pnpm/exe.linux-x64-musl': 12.28.0
-      '@pnpm/exe.netbsd-x64': 12.28.0
-      '@pnpm/exe.win32-arm64': 12.28.0
-      '@pnpm/exe.win32-x64': 12.28.0
+      '@pnpm/exe.android-arm64': 12.29.0
+      '@pnpm/exe.android-x64': 12.29.0
+      '@pnpm/exe.darwin-arm64': 12.29.0
+      '@pnpm/exe.darwin-x64': 12.29.0
+      '@pnpm/exe.freebsd-x64': 12.29.0
+      '@pnpm/exe.linux-arm64': 12.29.0
+      '@pnpm/exe.linux-arm64-musl': 12.29.0
+      '@pnpm/exe.linux-loong64': 12.29.0
+      '@pnpm/exe.linux-ppc64': 12.29.0
+      '@pnpm/exe.linux-riscv64': 12.29.0
+      '@pnpm/exe.linux-s390x': 12.29.0
+      '@pnpm/exe.linux-x64': 12.29.0
+      '@pnpm/exe.linux-x64-musl': 12.29.0
+      '@pnpm/exe.netbsd-x64': 12.29.0
+      '@pnpm/exe.win32-arm64': 12.29.0
+      '@pnpm/exe.win32-x64': 12.29.0
 
 ---
 lockfileVersion: '9.0'
@@ -196,8 +196,8 @@ catalogs:
       specifier: 0.7.0
       version: 0.7.0
     '@pierre/trees':
-      specifier: 1.2.0
-      version: 1.2.0
+      specifier: 1.3.0
+      version: 1.3.0
     '@sentry/core':
       specifier: 11.16.0
       version: 11.16.0
@@ -211,8 +211,8 @@ catalogs:
       specifier: 11.16.0
       version: 11.16.0
     '@tanstack/oracles':
-      specifier: 0.0.5
-      version: 0.0.5
+      specifier: 0.0.7
+      version: 0.0.7
     '@types/react':
       specifier: ~19.3.3
       version: 19.3.3
@@ -280,8 +280,8 @@ catalogs:
       specifier: 11.1.2
       version: 11.1.2
     tldts:
-      specifier: 7.6.6
-      version: 7.6.6
+      specifier: 7.6.7
+      version: 7.6.7
     unified:
       specifier: 11.0.5
       version: 11.0.5
@@ -389,7 +389,7 @@ patchedDependencies:
   '@react-native-menu/menu@2.4.0': 367e70993b48e98d8212f1ab08e6537de3f49672d61ac4b7c5baa96323af1e3e
   '@react-native/normalize-colors@0.88.2': 0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928
   '@react-navigation/native-stack@7.21.2': 9c599e52aaf2f653faf27e48dd4b11cd99d0b420b5d724e8221787125c518cae
-  '@tanstack/oracles@0.0.5': ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626
+  '@tanstack/oracles@0.0.7': 3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e
   '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
   '@zip.js/zip.js@2.25.1': cb3596293f7a8a6cfe3fade1ab0be9aa33accc3e96e14c1fc8e17bcd333fdb36
   app-builder-lib@26.18.1: 2e7af0288d4464739a084c8f0c43ab4dcf158f465391a348f0c1f2739d402c79
@@ -442,7 +442,7 @@ importers:
         version: 6.55.0(patch_hash=803852b61b8a895f025a4e34275f8ca9b4f4cb368d5f221cde4a033bc0171f68)(@clack/prompts@1.9.0)
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   apps/desktop:
     dependencies:
@@ -495,18 +495,18 @@ importers:
         specifier: 2.0.0-samsara.15
         version: 2.0.0-samsara.15(typescript@7.0.2)
       playwright-core:
-        specifier: 1.65.2
-        version: 1.65.2
+        specifier: 1.66.0
+        version: 1.66.0
       react-grab:
         specifier: ^0.2.0
         version: 0.2.0(react@19.3.0)
       tldts:
         specifier: 'catalog:'
-        version: 7.6.6
+        version: 7.6.7
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -517,14 +517,14 @@ importers:
         specifier: 3.0.0-samsara.16
         version: 3.0.0-samsara.16(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)(typescript@7.0.2)
       jsdom:
-        specifier: ^31.1.0
-        version: 31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)
+        specifier: ^31.2.0
+        version: 31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   apps/farm:
     dependencies:
@@ -546,7 +546,7 @@ importers:
         version: link:../../packages/shared
       '@tanstack/oracles':
         specifier: 'catalog:'
-        version: 0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+        version: 0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -558,7 +558,7 @@ importers:
         version: 4.11.0
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   apps/mobile:
     dependencies:
@@ -590,8 +590,8 @@ importers:
         specifier: 7.2.1
         version: 7.2.1
       '@hugeicons/core-free-icons':
-        specifier: ^4.4.0
-        version: 4.4.0
+        specifier: ^4.5.0
+        version: 4.5.0
       '@legendapp/list':
         specifier: 3.9.4
         version: 3.9.4(patch_hash=7eba731850a419bf4c834a3a9c752ffcc1c798e0094412fe6c21c5d818a1011f)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -835,7 +835,7 @@ importers:
         version: 0.13.1(patch_hash=32188d0c1251507f72db3d3afe613d38f5d6de1a60fcbf52ed21bc575f971874)(@e2e-dev/core@0.26.1)(e2e@0.26.1)
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@generaltranslation/compiler':
         specifier: 2.0.0-samsara.14
         version: 2.0.0-samsara.14(supports-color@8.1.1)(typescript@7.0.2)
@@ -844,7 +844,7 @@ importers:
         version: link:../web
       '@pierre/trees':
         specifier: 'catalog:'
-        version: 1.2.0(@pierre/theme@2.1.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
+        version: 1.3.0(@pierre/theme@2.1.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
       '@types/mdast':
         specifier: ^4.0.4
         version: 4.0.4
@@ -864,8 +864,8 @@ importers:
         specifier: 3.0.0-samsara.16
         version: 3.0.0-samsara.16(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)(typescript@7.0.2)
       jsdom:
-        specifier: ^31.1.0
-        version: 31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)
+        specifier: ^31.2.0
+        version: 31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)
       nitrogen:
         specifier: 0.37.2
         version: 0.37.2
@@ -876,8 +876,8 @@ importers:
   apps/server:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
-        specifier: ^0.3.337
-        version: 0.3.337(@anthropic-ai/sdk@1.12.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
+        specifier: ^0.3.346
+        version: 0.3.346(@anthropic-ai/sdk@1.12.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
       '@breezystack/lamejs':
         specifier: 1.2.7
         version: 1.2.7
@@ -1008,8 +1008,8 @@ importers:
         specifier: 0.162.0
         version: 0.162.0
       playwright-core:
-        specifier: 1.65.2
-        version: 1.65.2
+        specifier: 1.66.0
+        version: 1.66.0
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
@@ -1033,7 +1033,7 @@ importers:
         version: 3.9.0
       tldts:
         specifier: 'catalog:'
-        version: 7.6.6
+        version: 7.6.7
       transcribe-cpp:
         specifier: 0.6.0
         version: 0.6.0
@@ -1055,7 +1055,7 @@ importers:
         version: 4.2.1(@effect/platform-node@4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0)))(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@handy-computer/models':
         specifier: 0.5.0
         version: 0.5.0
@@ -1100,7 +1100,7 @@ importers:
         version: 1.19.6(patch_hash=8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4)
       '@tanstack/oracles':
         specifier: 'catalog:'
-        version: 0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+        version: 0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -1111,8 +1111,8 @@ importers:
         specifier: ^3.4.0
         version: 3.4.0
       agent-device:
-        specifier: 0.22.0
-        version: 0.22.0
+        specifier: 0.22.1
+        version: 0.22.1
       bun:
         specifier: 1.4.5
         version: 1.4.5
@@ -1130,7 +1130,7 @@ importers:
         version: 17.1.0
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   apps/web:
     dependencies:
@@ -1174,8 +1174,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@hugeicons/core-free-icons':
-        specifier: ^4.4.0
-        version: 4.4.0
+        specifier: ^4.5.0
+        version: 4.5.0
       '@legendapp/list':
         specifier: 3.9.4
         version: 3.9.4(patch_hash=7eba731850a419bf4c834a3a9c752ffcc1c798e0094412fe6c21c5d818a1011f)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -1208,7 +1208,7 @@ importers:
         version: 1.7.3(patch_hash=dec85c332c3a21dbab782463f76b2dc433022e614c75868226665821ede1499b)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@pierre/trees':
         specifier: 'catalog:'
-        version: 1.2.0(@pierre/theme@2.1.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
+        version: 1.3.0(@pierre/theme@2.1.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
       '@pierre/words':
         specifier: file:deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz
         version: file:apps/web/deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz(@pierre/highlights@0.7.0)(react@19.3.0)
@@ -1321,8 +1321,8 @@ importers:
         specifier: ^0.19.1
         version: 0.19.1
       lucide-react:
-        specifier: ^1.89.0
-        version: 1.89.0(@types/react@19.3.3)(react@19.3.0)
+        specifier: ^1.90.0
+        version: 1.90.0(@types/react@19.3.3)(react@19.3.0)
       parse5:
         specifier: 8.1.1
         version: 8.1.1
@@ -1368,7 +1368,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@generaltranslation/compiler':
         specifier: 2.0.0-samsara.14
         version: 2.0.0-samsara.14(supports-color@8.1.1)(typescript@7.0.2)
@@ -1404,7 +1404,7 @@ importers:
         version: 6.3.1(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(babel-plugin-react-compiler@1.0.0)(oxc-transform-react@0.156.0)
       '@vitest/browser-playwright':
         specifier: 5.1.2
-        version: 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(playwright@1.65.2)(vitest@5.1.2)
+        version: 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(playwright@1.66.0)(vitest@5.1.2)
       gt:
         specifier: 3.0.0-samsara.16
         version: 3.0.0-samsara.16(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)(typescript@7.0.2)
@@ -1412,8 +1412,8 @@ importers:
         specifier: ~0.156.0
         version: 0.156.0
       playwright:
-        specifier: 1.65.2
-        version: 1.65.2
+        specifier: 1.66.0
+        version: 1.66.0
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -1422,13 +1422,13 @@ importers:
         version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)'
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   evals:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
-        specifier: ^0.3.337
-        version: 0.3.337(@anthropic-ai/sdk@1.12.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
+        specifier: ^0.3.346
+        version: 0.3.346(@anthropic-ai/sdk@1.12.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
       '@effect/platform-node':
         specifier: 4.2.1
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
@@ -1445,21 +1445,21 @@ importers:
         specifier: 4.2.1
         version: 4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686)
       jsdom:
-        specifier: ^31.1.0
-        version: 31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)
+        specifier: ^31.2.0
+        version: 31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)
       playwright-core:
-        specifier: 1.65.2
-        version: 1.65.2
+        specifier: 1.66.0
+        version: 1.66.0
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   infra/push-gateway:
     dependencies:
@@ -1489,26 +1489,26 @@ importers:
         version: 0.2.2
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.2
-        version: 2.0.2(@types/node@26.6.12)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(workerd@1.20261208.1)
+        specifier: 2.0.3
+        version: 2.0.3(@types/node@26.6.12)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(workerd@1.20261208.1)
       '@cloudflare/workers-types':
-        specifier: 5.20261208.1
-        version: 5.20261208.1
+        specifier: 5.20261210.1
+        version: 5.20261210.1
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       cf:
-        specifier: 1.0.0
-        version: 1.0.0(@types/node@26.6.12)
+        specifier: 1.1.0
+        version: 1.1.0(@types/node@26.6.12)
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
         version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)'
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   oxlint-plugin-onicode:
     dependencies:
@@ -1524,10 +1524,10 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/audio-cpp:
     devDependencies:
@@ -1615,10 +1615,10 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@tanstack/oracles':
         specifier: 'catalog:'
-        version: 0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+        version: 0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/mdast':
         specifier: ^4.0.4
         version: 4.0.4
@@ -1642,7 +1642,7 @@ importers:
         version: 11.0.5
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/contracts:
     dependencies:
@@ -1652,16 +1652,16 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@tanstack/oracles':
         specifier: 'catalog:'
-        version: 0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+        version: 0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/devicefarm-contracts:
     dependencies:
@@ -1671,13 +1671,13 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/shared':
         specifier: workspace:*
         version: link:../shared
       '@tanstack/oracles':
         specifier: 'catalog:'
-        version: 0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+        version: 0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -1686,7 +1686,7 @@ importers:
         version: 4.11.0
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/devicefarm-core:
     dependencies:
@@ -1714,10 +1714,10 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@tanstack/oracles':
         specifier: 'catalog:'
-        version: 0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+        version: 0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -1729,7 +1729,7 @@ importers:
         version: 4.11.0
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/effect-acp:
     dependencies:
@@ -1745,13 +1745,13 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/effect-codex-app-server:
     dependencies:
@@ -1767,13 +1767,13 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/issue-tracker-jira:
     dependencies:
@@ -1798,13 +1798,13 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/issue-tracker-linear:
     dependencies:
@@ -1823,13 +1823,13 @@ importers:
         version: 4.2.1(@effect/platform-node@4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0)))(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/locator-engine:
     dependencies:
@@ -1842,7 +1842,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1851,7 +1851,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/obu-core:
     dependencies:
@@ -1867,10 +1867,10 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@tanstack/oracles':
         specifier: 'catalog:'
-        version: 0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+        version: 0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -1879,7 +1879,7 @@ importers:
         version: 4.11.0
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-acp:
     dependencies:
@@ -1904,7 +1904,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -1913,7 +1913,7 @@ importers:
         version: link:../effect-acp
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-acp-registry:
     dependencies:
@@ -1941,7 +1941,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/provider-testing':
         specifier: workspace:*
         version: link:../provider-testing
@@ -1953,7 +1953,7 @@ importers:
         version: link:../effect-acp
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-command-code:
     dependencies:
@@ -1975,7 +1975,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -1984,7 +1984,7 @@ importers:
         version: link:../effect-acp
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-core:
     dependencies:
@@ -2003,13 +2003,13 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-cursor:
     dependencies:
@@ -2037,7 +2037,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/provider-testing':
         specifier: workspace:*
         version: link:../provider-testing
@@ -2046,7 +2046,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-fx:
     dependencies:
@@ -2071,7 +2071,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -2080,7 +2080,7 @@ importers:
         version: link:../effect-acp
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-kiro:
     dependencies:
@@ -2102,7 +2102,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -2111,7 +2111,7 @@ importers:
         version: link:../effect-acp
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-muse:
     dependencies:
@@ -2136,7 +2136,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/provider-testing':
         specifier: workspace:*
         version: link:../provider-testing
@@ -2145,7 +2145,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-opencode:
     dependencies:
@@ -2179,7 +2179,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/provider-testing':
         specifier: workspace:*
         version: link:../provider-testing
@@ -2188,7 +2188,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-pi:
     dependencies:
@@ -2210,7 +2210,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/provider-testing':
         specifier: workspace:*
         version: link:../provider-testing
@@ -2219,7 +2219,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-testing:
     dependencies:
@@ -2241,13 +2241,13 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/secret-provider-bitwarden:
     dependencies:
@@ -2272,13 +2272,13 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/secret-provider-core:
     dependencies:
@@ -2294,13 +2294,13 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/secret-provider-definitions:
     dependencies:
@@ -2337,13 +2337,13 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/shared:
     dependencies:
@@ -2428,10 +2428,10 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@tanstack/oracles':
         specifier: 'catalog:'
-        version: 0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+        version: 0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/hast':
         specifier: ^3.0.5
         version: 3.0.5
@@ -2452,7 +2452,7 @@ importers:
         version: 2.0.3
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-azure-devops:
     dependencies:
@@ -2477,7 +2477,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/source-control-testing':
         specifier: workspace:*
         version: link:../source-control-testing
@@ -2486,7 +2486,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-bitbucket:
     dependencies:
@@ -2511,7 +2511,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/source-control-testing':
         specifier: workspace:*
         version: link:../source-control-testing
@@ -2520,7 +2520,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-core:
     dependencies:
@@ -2536,13 +2536,13 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-cursor-origin:
     dependencies:
@@ -2567,13 +2567,13 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-definitions:
     dependencies:
@@ -2628,7 +2628,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/source-control-testing':
         specifier: workspace:*
         version: link:../source-control-testing
@@ -2637,7 +2637,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-gitcafe:
     dependencies:
@@ -2659,7 +2659,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/source-control-testing':
         specifier: workspace:*
         version: link:../source-control-testing
@@ -2668,7 +2668,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-github:
     dependencies:
@@ -2699,7 +2699,7 @@ importers:
         version: 4.2.1(@effect/platform-node@4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0)))(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/source-control-testing':
         specifier: workspace:*
         version: link:../source-control-testing
@@ -2708,7 +2708,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-gitlab:
     dependencies:
@@ -2730,7 +2730,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/source-control-testing':
         specifier: workspace:*
         version: link:../source-control-testing
@@ -2739,7 +2739,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-tanstack-source:
     dependencies:
@@ -2758,7 +2758,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@onicode/source-control-testing':
         specifier: workspace:*
         version: link:../source-control-testing
@@ -2767,7 +2767,7 @@ importers:
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/source-control-testing:
     dependencies:
@@ -2808,13 +2808,13 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/tailscale:
     dependencies:
@@ -2830,10 +2830,10 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@tanstack/oracles':
         specifier: 'catalog:'
-        version: 0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+        version: 0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -2842,7 +2842,7 @@ importers:
         version: 4.11.0
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   scripts:
     dependencies:
@@ -2871,8 +2871,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/shared
       agent-device:
-        specifier: 0.22.0
-        version: 0.22.0
+        specifier: 0.22.1
+        version: 0.22.1
       e2e:
         specifier: 0.26.1
         version: 0.26.1
@@ -2880,8 +2880,8 @@ importers:
         specifier: 4.2.1
         version: 4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686)
       playwright-core:
-        specifier: 1.65.2
-        version: 1.65.2
+        specifier: 1.66.0
+        version: 1.66.0
       plist:
         specifier: 'catalog:'
         version: 5.1.3
@@ -2894,7 +2894,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.1
-        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       '@types/pngjs':
         specifier: 6.0.5
         version: 6.0.5
@@ -2906,7 +2906,7 @@ importers:
         version: typescript@7.0.2
       vite-plus:
         specifier: 1.10.0
-        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+        version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
 packages:
 
@@ -2923,8 +2923,8 @@ packages:
     resolution: {integrity: sha512-jRvAhvW23+TeMGVCME2WGejP/TjzyDg7TplUep3t8HcEYnC2/8zqhCy9RRrjjVs1ljcygABZ8pQ21MbCRdF01w==}
     engines: {node: '>=22'}
 
-  '@anthropic-ai/claude-agent-sdk@0.3.337':
-    resolution: {integrity: sha512-hYyN5haRBmiYwIoGeOfpZ7NiboSXBk7rK1rUwzIMagiLXqJEiCjIw5ifZzg1OwhFwdSEcPnDJbX5vTuUq7QIyQ==}
+  '@anthropic-ai/claude-agent-sdk@0.3.346':
+    resolution: {integrity: sha512-WLrQu0V0WxareDXVlzk352Cv7Vmuri4GGyUIf1doTs9PfdIuk4zhbN6XzVbrNMJ0KIVIx6te/Fk0QcmPkCx0AQ==}
     engines: {node: '>=18.14.0'}
     peerDependencies:
       '@anthropic-ai/sdk': '>=0.93.0'
@@ -3442,23 +3442,23 @@ packages:
     resolution: {integrity: sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ==}
     engines: {node: '>= 20.12.0'}
 
-  '@cloudflare/build-output-utils@1.0.0':
-    resolution: {integrity: sha512-xhImRDZSyBr1KqzxipIo325NjysfaX9NMEqVX6FQmUc9N5iYb5U6zwv9IBigngzZNDgUCl0fbH3eHjjENUtGnA==}
-
   '@cloudflare/build-output-utils@1.0.1':
     resolution: {integrity: sha512-Xd0rKSw/KelBtRo49/ifucDtDiu7Oty9EwSCzeIKk85G0KjGHscwztplZwWRqB2u7ohZ9F9WonRCKKnH8iv2tg==}
 
-  '@cloudflare/config@1.0.0':
-    resolution: {integrity: sha512-Fhy/BF5n7LzJ3TPwFkZzfAa3yp+h0MasTJGW5aJVhL7M3NfdhJSEtUQHTFqxiAYRbnD+hClBes4WsLNsBj/oVQ==}
+  '@cloudflare/build-output-utils@1.0.2':
+    resolution: {integrity: sha512-ieml+wOE2dVu+D5RhVF2cFMnEgR1ic+jZzEfrsYd2kUCJIeQYLJI/n35eLqMtneG+XNzNK2AQm/zvbzvWrOCpQ==}
 
   '@cloudflare/config@1.1.0':
     resolution: {integrity: sha512-hcItHRDwhOmVdgiQ1ImzBhTk+SMbuIVECxZijpLmYpysX4j77XkddgO344BHDYbaKmI0dj6ABzUkZW5f28i5Ig==}
 
-  '@cloudflare/runtime-types@1.0.1':
-    resolution: {integrity: sha512-bp9N6nG/odfqRDaXVoOS8EdlTQA/CF0ONL/gcOT22/HJbwYSFpsxgzswTIFEVLf6f0vjPimAINEg6lHB0QvaqA==}
+  '@cloudflare/config@1.1.1':
+    resolution: {integrity: sha512-5PrhlRNmpxgL8G/RYcnCARZrc0nYNaBncC02XaJcx/JZEl2d4NABXRLjbl2oOMs7OlTTNFOv/spD4iMli4jJmA==}
 
   '@cloudflare/runtime-types@1.0.2':
     resolution: {integrity: sha512-HEX/qf9WPK/DJq9/Bz8gz/r6jOMACViiwlKmEqYqLPz0C6KuoTj/cUY2+RJXpVpUYE8AxOPfTbNnLVFrIefvbA==}
+
+  '@cloudflare/runtime-types@1.0.3':
+    resolution: {integrity: sha512-8aexgsFJLAol594EYQZl6IUh32+yYLCix5iyg7tK1jIoJjwR9t+RQZHz5zwznonmJhbPW2clpl0AtzMwm7DzHg==}
 
   '@cloudflare/unenv-preset@2.16.2':
     resolution: {integrity: sha512-JBP1+Z7ZSNG/d4mRP+y8VC5dka3tZVMLEZRvS+rzQ4DGV1EoxRFQckcJTTkXbHSQiTj0DtNI01Zwb/V2fX0mvQ==}
@@ -3469,27 +3469,15 @@ packages:
       workerd:
         optional: true
 
-  '@cloudflare/vite-plugin@2.0.2':
-    resolution: {integrity: sha512-pbYk1uV5qzCGuYeT7+dz6fkdK6TPODhpw/ihsBHpK/tuYSevHMjLV5yA6+e5gIOUzdUixtuXdp/6/DmH8Kkh5A==}
+  '@cloudflare/vite-plugin@2.0.3':
+    resolution: {integrity: sha512-pHVIppqwp3C1yldPAawlV6k8U3chL7NMFqhRfinksDJQCgNbLSS8rGYThxB4rZzOohe4mykO2RiJYhwNNQSNbg==}
     peerDependencies:
       vite: ^7.0.0 || ^8.0.0
-
-  '@cloudflare/workerd-darwin-64@1.20261207.1':
-    resolution: {integrity: sha512-qu50Q/S1Mu0cNsMIyTWNkivDJGw/qtKDwAxAAFqtpDJg8Lkr89Ju+jTHA6t00h3YurWGlddAImvXZ0ULUWPCig==}
-    engines: {node: '>=16'}
-    cpu: [x64]
-    os: [darwin]
 
   '@cloudflare/workerd-darwin-64@1.20261208.1':
     resolution: {integrity: sha512-lUJd9RX0Br8dO7ck9eq7U0LJarHAau54RX70HZRhTTjrYesfD0uFbaJojgEm5LcPY5swkj90qKiGmg38wFe4Aw==}
     engines: {node: '>=16'}
     cpu: [x64]
-    os: [darwin]
-
-  '@cloudflare/workerd-darwin-arm64@1.20261207.1':
-    resolution: {integrity: sha512-cq+QaA2PwSBqY9EKo64Bol0L7pph5+qZb1vA4i/piMjRHZ02ZoQ0Xyg/Ta4cLvUkuuYeRHzrTfMiYIWgjU14RQ==}
-    engines: {node: '>=16'}
-    cpu: [arm64]
     os: [darwin]
 
   '@cloudflare/workerd-darwin-arm64@1.20261208.1':
@@ -3498,22 +3486,10 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
-  '@cloudflare/workerd-linux-64@1.20261207.1':
-    resolution: {integrity: sha512-Qd+FSYICDSqzPAQZ0MZFD1zlItH9WFq8fA37sHAQeeqqk/wHF+1FFNHHpYooS7bep8UkYcRCWedI7Yv18ghXtQ==}
-    engines: {node: '>=16'}
-    cpu: [x64]
-    os: [linux]
-
   '@cloudflare/workerd-linux-64@1.20261208.1':
     resolution: {integrity: sha512-246CgC7hfymTXA5gOnQoVo0Nxq7SFyDK9qcWdbecCHCdnfmqCcKk5zn/Maj6q6Fjlm8k7UxWkQcCoT7F/FTuuA==}
     engines: {node: '>=16'}
     cpu: [x64]
-    os: [linux]
-
-  '@cloudflare/workerd-linux-arm64@1.20261207.1':
-    resolution: {integrity: sha512-Eu69QZ6Ul9Y2dLcNssadWDyQsQfYjmlRFD2FAIzaozyF6xGJJK2sRAWW9xUStnfRn48YswK04G5heCx3a4BKCA==}
-    engines: {node: '>=16'}
-    cpu: [arm64]
     os: [linux]
 
   '@cloudflare/workerd-linux-arm64@1.20261208.1':
@@ -3522,23 +3498,17 @@ packages:
     cpu: [arm64]
     os: [linux]
 
-  '@cloudflare/workerd-windows-64@1.20261207.1':
-    resolution: {integrity: sha512-0YR5+B8FxK+f6sM9XqSHB0mlS+51pCVfWnnX+wOk2rElwDjU/NbrMX6ftuRsBErup/nFnpQpqhgxGSR7o76oIA==}
-    engines: {node: '>=16'}
-    cpu: [x64]
-    os: [win32]
-
   '@cloudflare/workerd-windows-64@1.20261208.1':
     resolution: {integrity: sha512-YJ1W/Qmk07nU0IE9jNG/FjY0KulCPRwCaPTBgDZeQH020xNpCerF4pjQOoZDnCb3t1+J9eRqHMyK2LDpnvMegQ==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [win32]
 
-  '@cloudflare/workers-types@5.20261207.1':
-    resolution: {integrity: sha512-VTDKl/dJDuNCBNEu95D1CPEV+y69Ak3lFw2xdgVyv29zHjGPYJrPbVN0fKqtPx6rUUjOhWVcOOZhN9ieixLq3Q==}
-
   '@cloudflare/workers-types@5.20261208.1':
     resolution: {integrity: sha512-ydbxtJZ76JPAYAOsziih9KRqm3V+e7/qdKwPu7hl3yaEbINqwM+QzdzT9Y1o5hhEgUEZANtF2BjCYrFJCZt38w==}
+
+  '@cloudflare/workers-types@5.20261210.1':
+    resolution: {integrity: sha512-Vd0mQBI15mjxeXNt8Md6pALkdVQmVoMzN96TEFQscaku8O//kbYFBQI9KDLMPFNZs2sEFutGhwWgYiS0sfgsGg==}
 
   '@coderabbitai/config@5.6.0':
     resolution: {integrity: sha512-QeBT44uwSJL7fG4U5kU5UYIGg+BLperAz2uEdVwC2MevpaJcsWixAa2JwK8YaZC0HwkGsdeRUC1SMgPRkMbxNw==}
@@ -4447,8 +4417,8 @@ packages:
     peerDependencies:
       hono: ^4 || ^5.0.0-0
 
-  '@hugeicons/core-free-icons@4.4.0':
-    resolution: {integrity: sha512-7Mz8bmGoY6tZ6l3C2TXwNMLVSr0I8HPwjjFIERAuJFj3rWwLxdF2ZLkDqdrVuEE1dx5b/VXyIsP4WoSU6Q40KQ==}
+  '@hugeicons/core-free-icons@4.5.0':
+    resolution: {integrity: sha512-rtYzoqplxsB+pY9FRMkSb3CC8wCQkI8yNcBv4b1323SyYbQHpghK4hn4Mg7RxvA8hPtDka0aPXnyz/iZRzCn9w==}
 
   '@iarna/toml@2.2.5':
     resolution: {integrity: sha512-trnsAYxU3xnS1gPHPyU961coFyLkh4gAD/0zQ5mymY4yOZ+CYvsPqUbOFSw0aDM4y0tV7tiFxL/1XfXPNC6IPg==}
@@ -6689,8 +6659,8 @@ packages:
       shiki:
         optional: true
 
-  '@pierre/trees@1.2.0':
-    resolution: {integrity: sha512-QwtMPGhb1xCwxoJ5jpz57IrAR0zBekEtr5CAuHv6C6Su0vk6y1pfii6+Q2Mocj1E3Tl/Bp4Aj9VB5DPp/6q44g==}
+  '@pierre/trees@1.3.0':
+    resolution: {integrity: sha512-q4NfcZCGnhPHqdNyQhsXUthafnoxcm7vdbMukDqQUkdKEUxVm3xU+r31Fzc6b+Casc+fA9hG6C/yDgjEGGEsEg==}
     peerDependencies:
       react: ^18.3.1 || ^19.0.0
       react-dom: ^18.3.1 || ^19.0.0
@@ -7401,8 +7371,8 @@ packages:
     resolution: {integrity: sha512-w1+YvwmTkwt5n8yUqEH3IWZ9DsmorCZW/EQ3KYHnqEgIkOZpH54NvW6/Epq3Dzb8H0ifIeYX8PExvrNLIH5FIA==}
     engines: {node: '>=20.19'}
 
-  '@tanstack/oracles@0.0.5':
-    resolution: {integrity: sha512-5UOCYHquHLh7RK50K/FDneo7SAMIzyExfbaUD+b+YhWiBvHmrkPoBTKfGpQy5iW788Dr20PcT+XHzY5v4dX6Fw==}
+  '@tanstack/oracles@0.0.7':
+    resolution: {integrity: sha512-50AswcGeqU695++Rse0XB++MUJAzAJ2yukWU0ZGwJ/8EM4IuwEjF8dNvra1fWfcYsilI8GUKMEX2Zj26fi29Tw==}
     engines: {node: '>=20'}
     hasBin: true
     peerDependencies:
@@ -8352,8 +8322,8 @@ packages:
       ai:
         optional: true
 
-  agent-device@0.22.0:
-    resolution: {integrity: sha512-NFcWfsypSHlH1uZ7AejwtC5RLzmYTHyvPoqNezdgr5ONB/tie5ZeFni8Di5ZXkKSMf0EegM8BnjkcUercghngg==}
+  agent-device@0.22.1:
+    resolution: {integrity: sha512-jvAtgk0OaRG1qwbpYlAmvKtHgA7ivSUhN4EVhGenS99GI6mRFmP+dHZrXUnsp9mif9YLfFF/C58V0aMvrgkeEg==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -8678,8 +8648,8 @@ packages:
   ccount@2.0.1:
     resolution: {integrity: sha512-eyrF0jiFpY+3drT6383f1qhkbGsLSifNAjA61IUjZjmLCWjItY6LB9ft9YhoDgwfmclB2zhu51Lc7+95b8NRAg==}
 
-  cf@1.0.0:
-    resolution: {integrity: sha512-sTyJsNgozO6yHI7l5U1pNdshUXbiHB/bsY7RgPp2Nxx5d3tAkKkyV25+Ql5bXIRw30y5ucX1UY+Sy5qCihmyFg==}
+  cf@1.1.0:
+    resolution: {integrity: sha512-c271h/ZYq/icFbb2SieCNHlY17VQWrMXHntX8lYyMTvGpL04E6MS29wRGYoq4Jm1VObW/xFMGM18a9Yp+MIgQA==}
     engines: {node: ^22.23.0 || ^24.22.0 || ^26.12.0}
     hasBin: true
 
@@ -10250,8 +10220,8 @@ packages:
   jsc-safe-url@0.2.4:
     resolution: {integrity: sha512-0wM3YBWtYePOjfyXQH5MWQ8H7sdk5EXSwZvmSLKk2RboVQ2Bu239jycHDz5J/8Blf3K0Qnoy2b6xD+z10MFB+Q==}
 
-  jsdom@31.1.0:
-    resolution: {integrity: sha512-as/5l6LvvkNodvftPSSdEC3S5kcM5SUi6YV9fl7DnXaAEninZ/qtTfqRu8t7y/KAafQSzdqoCf0YjucP7UHEvA==}
+  jsdom@31.2.0:
+    resolution: {integrity: sha512-caXr7Roz//+6iDEMOs+qZr0Fs9CPMx2AErFoDQmmGA14mM4iefbbcikeY5odc8OtlqLaObaB/5P1nlgNzkh9RA==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
     peerDependencies:
       '@napi-rs/canvas': ^1.0.13
@@ -10484,8 +10454,8 @@ packages:
   lru_map@0.4.1:
     resolution: {integrity: sha512-I+lBvqMMFfqaV8CJCISjI3wbjmwVu/VyOoU7+qtu9d7ioW5klMgsTTiUOUp+DJvfTTzKXoPbyC6YfgkNcyPSOg==}
 
-  lucide-react@1.89.0:
-    resolution: {integrity: sha512-yBHSg1Axuap6ebaiCNd88ZRE8hEIGyRYiX/4WdXf4bTT5kx/OkDyoILBpB1HaNuA5YvrZXH3A42aeK85mAxV9A==}
+  lucide-react@1.90.0:
+    resolution: {integrity: sha512-XI8n7p0/a/mayznuOyYTGudRESzIJcjJfQkZw7/leue3gAjr7wQYcSNnrI1ZY05avg9c1mbyOm+JobTKmfq5nw==}
     peerDependencies:
       '@types/react': '*'
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -10869,17 +10839,17 @@ packages:
     resolution: {integrity: sha512-z0yWI+4FDrrweS8Zmt4Ej5HdJmky15+L2e6Wgn3+iK5fWzb6T3fhNFq2+MeTRb064c6Wr4N/wv0DzQTjNzHNGQ==}
     engines: {node: '>=10'}
 
-  miniflare@5.20261207.1:
-    resolution: {integrity: sha512-GnsYrwst8LwY15YjhY5T0+v/cZeLeSwXqlzqjbjluFjhIhuSFnFggaTEb5xBUX5Oa5zd2GZORSOiro114WRXkA==}
-    engines: {node: '>=22.12.0'}
+  miniflare@5.20261208.0:
+    resolution: {integrity: sha512-SLGtClwWmqFP4i5wDVr1XLEgdlueux3NyWqTuibS5YBo77m1N4uRvF/HrDAxQV/g8kpJ/H1hLIMDhhhei8AhOA==}
+    engines: {node: '>=22.19.0'}
     peerDependencies:
       kerberos: ^2.0.0
     peerDependenciesMeta:
       kerberos:
         optional: true
 
-  miniflare@5.20261208.0:
-    resolution: {integrity: sha512-SLGtClwWmqFP4i5wDVr1XLEgdlueux3NyWqTuibS5YBo77m1N4uRvF/HrDAxQV/g8kpJ/H1hLIMDhhhei8AhOA==}
+  miniflare@5.20261208.1:
+    resolution: {integrity: sha512-sw2IubEPKq5wjnFbSUUsb3kFv2VBaAKf52rzM9FZbAR1Le0euWVSAIfb1BIcpsE42kShKYl6zmsrpI5uDkELOQ==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
       kerberos: ^2.0.0
@@ -11337,13 +11307,13 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright-core@1.65.2:
-    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
+  playwright-core@1.66.0:
+    resolution: {integrity: sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.2:
-    resolution: {integrity: sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==}
+  playwright@1.66.0:
+    resolution: {integrity: sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -12334,11 +12304,11 @@ packages:
     resolution: {integrity: sha512-LgO3D9yZJjApUiuUfl9iFAwrtaX4+lok3wJIqttGoKCHlWUqHqbQpnxCf82L8FjgKsh4iGo78hqJwgL8F6To2A==}
     engines: {node: '>=14.0.0'}
 
-  tldts-core@7.6.6:
-    resolution: {integrity: sha512-WcgEuYSUY9eVtmGxUBFaKiTsjagUcZnyJJQMcP8db+s4jVItviIr6xScEoXHYrncORvePkWp+1r2jINTAJ/v4g==}
+  tldts-core@7.6.7:
+    resolution: {integrity: sha512-XKwBJNIoQbr1fSjG8c5XMlmRX4MEuSRSqKfwf/F7sfhRVAWR/azbpUdPJCnKo2c3T9bemDgCKPqAAH30Lr9k2A==}
 
-  tldts@7.6.6:
-    resolution: {integrity: sha512-adv1gIMp9hXM1LDU2qSVPNvU40sORbc3GFqxN8cyc/dIqEIyOyCrdUu/rTRtnajqbIJtOHcq7To5roZvMymKxw==}
+  tldts@7.6.7:
+    resolution: {integrity: sha512-NXpO45vQGNakb48p6aosE8msUBe6DxBZQd3bRObCe5EXCYwRRrQLWQ26/cwaQbvMHvh6dsZn/c2QEzeBjPDRhw==}
     hasBin: true
 
   tmp-promise@3.0.3:
@@ -12769,11 +12739,6 @@ packages:
   wicked-good-xpath@1.3.0:
     resolution: {integrity: sha512-Gd9+TUn5nXdwj/hFsPVx5cuHHiF5Bwuc30jZ4+ronF1qHK5O7HD0sgmXWSEgwKquT3ClLoKPVbO6qGwVwLzvAw==}
 
-  workerd@1.20261207.1:
-    resolution: {integrity: sha512-vOuf9okxAHmCPuWjlH1sb/iM/1K/GWMOv9IKXujErf8fSoZ/Gt7MEHmTBG8cMQImEVECo4yd9jPfaCgm3lRZwA==}
-    engines: {node: '>=16'}
-    hasBin: true
-
   workerd@1.20261208.1:
     resolution: {integrity: sha512-HnSftyCrYnvM7NpTs9Fp/NHLIG4PFw4CFDn5uX+2pncH/EmtB0VFyC9JCnJG/ay1TX3HiyTLzMGhCCUN9/oMUA==}
     engines: {node: '>=16'}
@@ -12958,7 +12923,7 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
-  '@anthropic-ai/claude-agent-sdk@0.3.337(@anthropic-ai/sdk@1.12.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)':
+  '@anthropic-ai/claude-agent-sdk@0.3.346(@anthropic-ai/sdk@1.12.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 1.12.0(zod@4.6.7)
       '@modelcontextprotocol/sdk': 1.32.2(supports-color@10.2.2)(zod@4.6.7)
@@ -13597,35 +13562,35 @@ snapshots:
       fast-wrap-ansi: 0.2.2
       sisteransi: 2.0.0
 
-  '@cloudflare/build-output-utils@1.0.0':
-    dependencies:
-      '@cloudflare/config': 1.0.0
-
   '@cloudflare/build-output-utils@1.0.1':
     dependencies:
       '@cloudflare/config': 1.1.0
 
-  '@cloudflare/config@1.0.0':
+  '@cloudflare/build-output-utils@1.0.2':
     dependencies:
-      zod: 4.6.6
+      '@cloudflare/config': 1.1.1
 
   '@cloudflare/config@1.1.0':
     dependencies:
       zod: 4.6.6
 
-  '@cloudflare/runtime-types@1.0.1(@types/node@26.6.12)':
+  '@cloudflare/config@1.1.1':
     dependencies:
-      miniflare: 5.20261207.1(@types/node@26.6.12)
-      workerd: 1.20261207.1
+      zod: 4.6.6
+
+  '@cloudflare/runtime-types@1.0.2(@types/node@26.6.12)':
+    dependencies:
+      miniflare: 5.20261208.0(@types/node@26.6.12)
+      workerd: 1.20261208.1
     transitivePeerDependencies:
       - '@types/node'
       - bufferutil
       - kerberos
       - utf-8-validate
 
-  '@cloudflare/runtime-types@1.0.2(@types/node@26.6.12)':
+  '@cloudflare/runtime-types@1.0.3(@types/node@26.6.12)':
     dependencies:
-      miniflare: 5.20261208.0(@types/node@26.6.12)
+      miniflare: 5.20261208.1(@types/node@26.6.12)
       workerd: 1.20261208.1
     transitivePeerDependencies:
       - '@types/node'
@@ -13639,13 +13604,13 @@ snapshots:
     optionalDependencies:
       workerd: 1.20261208.1
 
-  '@cloudflare/vite-plugin@2.0.2(@types/node@26.6.12)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(workerd@1.20261208.1)':
+  '@cloudflare/vite-plugin@2.0.3(@types/node@26.6.12)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(workerd@1.20261208.1)':
     dependencies:
-      '@cloudflare/build-output-utils': 1.0.1
-      '@cloudflare/config': 1.1.0
-      '@cloudflare/runtime-types': 1.0.2(@types/node@26.6.12)
+      '@cloudflare/build-output-utils': 1.0.2
+      '@cloudflare/config': 1.1.1
+      '@cloudflare/runtime-types': 1.0.3(@types/node@26.6.12)
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261208.1)
-      miniflare: 5.20261208.0(@types/node@26.6.12)
+      miniflare: 5.20261208.1(@types/node@26.6.12)
       unenv: 2.0.0-rc.24
       vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)'
       ws: 8.23.2
@@ -13656,39 +13621,24 @@ snapshots:
       - utf-8-validate
       - workerd
 
-  '@cloudflare/workerd-darwin-64@1.20261207.1':
-    optional: true
-
   '@cloudflare/workerd-darwin-64@1.20261208.1':
-    optional: true
-
-  '@cloudflare/workerd-darwin-arm64@1.20261207.1':
     optional: true
 
   '@cloudflare/workerd-darwin-arm64@1.20261208.1':
     optional: true
 
-  '@cloudflare/workerd-linux-64@1.20261207.1':
-    optional: true
-
   '@cloudflare/workerd-linux-64@1.20261208.1':
-    optional: true
-
-  '@cloudflare/workerd-linux-arm64@1.20261207.1':
     optional: true
 
   '@cloudflare/workerd-linux-arm64@1.20261208.1':
     optional: true
 
-  '@cloudflare/workerd-windows-64@1.20261207.1':
-    optional: true
-
   '@cloudflare/workerd-windows-64@1.20261208.1':
     optional: true
 
-  '@cloudflare/workers-types@5.20261207.1': {}
-
   '@cloudflare/workers-types@5.20261208.1': {}
+
+  '@cloudflare/workers-types@5.20261210.1': {}
 
   '@coderabbitai/config@5.6.0':
     dependencies:
@@ -13885,10 +13835,10 @@ snapshots:
       '@effect/tsgo-win32-arm64': 0.76.2
       '@effect/tsgo-win32-x64': 0.76.2
 
-  '@effect/vitest@4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)':
+  '@effect/vitest@4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)':
     dependencies:
       effect: 4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686)
-      vite-plus: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+      vite-plus: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
     transitivePeerDependencies:
       - '@arethetypeswrong/core'
       - '@astrojs/compiler-rs'
@@ -14818,7 +14768,7 @@ snapshots:
     dependencies:
       hono: 4.13.21
 
-  '@hugeicons/core-free-icons@4.4.0': {}
+  '@hugeicons/core-free-icons@4.5.0': {}
 
   '@iarna/toml@2.2.5': {}
 
@@ -16226,7 +16176,7 @@ snapshots:
       react-dom: 19.3.0(react@19.3.0)
       shiki: 4.6.0
 
-  '@pierre/trees@1.2.0(@pierre/theme@2.1.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)':
+  '@pierre/trees@1.3.0(@pierre/theme@2.1.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)':
     dependencies:
       '@pierre/theming': 1.0.2(@pierre/theme@2.1.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
       preact: 11.0.0-beta.0
@@ -16935,10 +16885,10 @@ snapshots:
 
   '@tanstack/history@1.162.5': {}
 
-  '@tanstack/oracles@0.0.5(patch_hash=ef3aa80e4b8a35f7e0e9d00c75932b187b7e923a03fc3a43536601eb0a841626)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))':
+  '@tanstack/oracles@0.0.7(patch_hash=3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e)(fast-check@4.11.0)(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))':
     dependencies:
       fast-check: 4.11.0
-      vite-plus: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+      vite-plus: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   '@tanstack/pacer@0.23.1':
     dependencies:
@@ -17523,13 +17473,13 @@ snapshots:
       babel-plugin-react-compiler: 1.0.0
       oxc-transform-react: 0.156.0
 
-  '@vitest/browser-playwright@5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(playwright@1.65.2)(vitest@5.1.2)':
+  '@vitest/browser-playwright@5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(playwright@1.66.0)(vitest@5.1.2)':
     dependencies:
       '@vitest/browser': 5.1.2(patch_hash=92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(vitest@5.1.2)
       '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
-      playwright: 1.65.2
+      playwright: 1.66.0
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -17541,7 +17491,7 @@ snapshots:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.13(@testing-library/dom@10.4.2)
       '@vitest/browser': 5.1.2(patch_hash=92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(vitest@5.1.2)
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -17558,7 +17508,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
       ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
@@ -17605,7 +17555,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
 
   '@vitest/utils@5.1.2':
     dependencies:
@@ -17758,7 +17708,7 @@ snapshots:
 
   agent-device@0.21.45: {}
 
-  agent-device@0.22.0: {}
+  agent-device@0.22.1: {}
 
   agent-install@0.0.6:
     dependencies:
@@ -18180,12 +18130,12 @@ snapshots:
 
   ccount@2.0.1: {}
 
-  cf@1.0.0(@types/node@26.6.12):
+  cf@1.1.0(@types/node@26.6.12):
     dependencies:
-      '@cloudflare/build-output-utils': 1.0.0
-      '@cloudflare/config': 1.0.0
-      '@cloudflare/runtime-types': 1.0.1(@types/node@26.6.12)
-      miniflare: 5.20261207.1(@types/node@26.6.12)
+      '@cloudflare/build-output-utils': 1.0.1
+      '@cloudflare/config': 1.1.0
+      '@cloudflare/runtime-types': 1.0.2(@types/node@26.6.12)
+      miniflare: 5.20261208.0(@types/node@26.6.12)
     transitivePeerDependencies:
       - '@types/node'
       - bufferutil
@@ -20029,7 +19979,7 @@ snapshots:
 
   jsc-safe-url@0.2.4: {}
 
-  jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0):
+  jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0):
     dependencies:
       '@exodus/bytes': 1.16.0(patch_hash=ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8)(@noble/hashes@2.5.0)
       bcp-47: 3.0.1
@@ -20255,7 +20205,7 @@ snapshots:
 
   lru_map@0.4.1: {}
 
-  lucide-react@1.89.0(@types/react@19.3.3)(react@19.3.0):
+  lucide-react@1.90.0(@types/react@19.3.3)(react@19.3.0):
     dependencies:
       react: 19.3.0
     optionalDependencies:
@@ -21153,14 +21103,14 @@ snapshots:
 
   mimic-response@3.1.0: {}
 
-  miniflare@5.20261207.1(@types/node@26.6.12):
+  miniflare@5.20261208.0(@types/node@26.6.12):
     dependencies:
-      '@cloudflare/workers-types': 5.20261207.1
+      '@cloudflare/workers-types': 5.20261208.1
       '@cspotcode/source-map-support': 0.8.1
       '@types/ws': 8.18.2
       sharp: 0.35.5(@types/node@26.6.12)
-      undici: 7.30.2
-      workerd: 1.20261207.1
+      undici: 8.14.1
+      workerd: 1.20261208.1
       ws: 8.23.2
       youch: 4.1.0-beta.10
       zod: 4.6.6
@@ -21169,7 +21119,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  miniflare@5.20261208.0(@types/node@26.6.12):
+  miniflare@5.20261208.1(@types/node@26.6.12):
     dependencies:
       '@cloudflare/workers-types': 5.20261208.1
       '@cspotcode/source-map-support': 0.8.1
@@ -21625,7 +21575,7 @@ snapshots:
       '@oxc-transform/binding-win32-ia32-msvc': 0.161.0
       '@oxc-transform/binding-win32-x64-msvc': 0.161.0
 
-  oxfmt@0.82.0(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)):
+  oxfmt@0.82.0(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)):
     dependencies:
       tinypool: 2.2.0
     optionalDependencies:
@@ -21648,9 +21598,9 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.82.0
       '@oxfmt/binding-win32-ia32-msvc': 0.82.0
       '@oxfmt/binding-win32-x64-msvc': 0.82.0
-      vite-plus: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+      vite-plus: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
-  oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)):
+  oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.97.0
       '@oxlint/binding-android-arm64': 1.97.0
@@ -21671,7 +21621,7 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.97.0
       '@oxlint/binding-win32-ia32-msvc': 1.97.0
       '@oxlint/binding-win32-x64-msvc': 1.97.0
-      vite-plus: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+      vite-plus: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   p-cancelable@2.1.1: {}
 
@@ -21814,11 +21764,11 @@ snapshots:
 
   playwright-core@1.65.1: {}
 
-  playwright-core@1.65.2: {}
+  playwright-core@1.66.0: {}
 
-  playwright@1.65.2:
+  playwright@1.66.0:
     dependencies:
-      playwright-core: 1.65.2
+      playwright-core: 1.66.0
 
   plist@3.1.0:
     dependencies:
@@ -23017,11 +22967,11 @@ snapshots:
 
   tinyrainbow@3.2.0: {}
 
-  tldts-core@7.6.6: {}
+  tldts-core@7.6.7: {}
 
-  tldts@7.6.6:
+  tldts@7.6.7:
     dependencies:
-      tldts-core: 7.6.6
+      tldts-core: 7.6.7
 
   tmp-promise@3.0.3:
     dependencies:
@@ -23045,7 +22995,7 @@ snapshots:
 
   tough-cookie@6.1.0:
     dependencies:
-      tldts: 7.6.6
+      tldts: 7.6.7
 
   tr46@0.0.3: {}
 
@@ -23151,7 +23101,8 @@ snapshots:
 
   undici@6.29.1: {}
 
-  undici@7.30.2: {}
+  undici@7.30.2:
+    optional: true
 
   undici@8.14.1: {}
 
@@ -23301,7 +23252,7 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.4
 
-  vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1):
+  vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1):
     dependencies:
       '@oxc-project/runtime': 0.162.0
       '@oxc-project/types': 0.162.0
@@ -23313,13 +23264,13 @@ snapshots:
       '@vitest/snapshot': 5.1.2
       '@vitest/spy': 5.1.2
       '@vitest/utils': 5.1.2
-      oxfmt: 0.82.0(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
-      oxlint: 1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+      oxfmt: 0.82.0(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+      oxlint: 1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       tsrs: 7.1.0-rc.1
       vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)'
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))
     optionalDependencies:
-      '@vitest/browser-playwright': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(playwright@1.65.2)(vitest@5.1.2)
+      '@vitest/browser-playwright': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(playwright@1.66.0)(vitest@5.1.2)
       '@voidzero-dev/vite-plus-darwin-arm64': 1.10.0
       '@voidzero-dev/vite-plus-darwin-x64': 1.10.0
       '@voidzero-dev/vite-plus-linux-arm64-gnu': 1.10.0
@@ -23328,7 +23279,7 @@ snapshots:
       '@voidzero-dev/vite-plus-linux-x64-musl': 1.10.0
       '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.10.0
       '@voidzero-dev/vite-plus-win32-x64-msvc': 1.10.0
-      playwright: 1.65.2
+      playwright: 1.66.0
     transitivePeerDependencies:
       - '@arethetypeswrong/core'
       - '@astrojs/compiler-rs'
@@ -23365,7 +23316,7 @@ snapshots:
       - vue-tsc
       - yaml
 
-  vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)):
+  vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
@@ -23384,10 +23335,10 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
       '@types/node': 26.6.12
-      '@vitest/browser-playwright': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(playwright@1.65.2)(vitest@5.1.2)
+      '@vitest/browser-playwright': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(playwright@1.66.0)(vitest@5.1.2)
       '@vitest/browser-preview': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(vitest@5.1.2)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
-      jsdom: 31.1.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)
+      jsdom: 31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0)
     transitivePeerDependencies:
       - msw
 
@@ -23461,14 +23412,6 @@ snapshots:
   why-is-node-running@3.2.1: {}
 
   wicked-good-xpath@1.3.0: {}
-
-  workerd@1.20261207.1:
-    optionalDependencies:
-      '@cloudflare/workerd-darwin-64': 1.20261207.1
-      '@cloudflare/workerd-darwin-arm64': 1.20261207.1
-      '@cloudflare/workerd-linux-64': 1.20261207.1
-      '@cloudflare/workerd-linux-arm64': 1.20261207.1
-      '@cloudflare/workerd-windows-64': 1.20261207.1
 
   workerd@1.20261208.1:
     optionalDependencies:

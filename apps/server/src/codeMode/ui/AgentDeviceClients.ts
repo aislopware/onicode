@@ -16,7 +16,11 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import { DeviceService } from "../../device/DeviceService.ts";
-import { AgentDeviceSdk, type AgentDeviceModule } from "./AgentDeviceSdk.ts";
+import {
+  AgentDeviceSdk,
+  type AgentDeviceModule,
+  type AgentDeviceNormalizedError,
+} from "./AgentDeviceSdk.ts";
 
 export interface AgentDeviceTarget {
   readonly threadId: ThreadId;
@@ -94,11 +98,9 @@ const refusedConnection = (value: unknown, depth = 0): boolean => {
   return "cause" in value && refusedConnection(value.cause, depth + 1);
 };
 
-type NormalizedError = ReturnType<AgentDeviceModule["normalizeAgentDeviceError"]>;
-
 // A 401 is a token the daemon no longer accepts: the local daemon restarted, or an SSH forward
 // now reaches another one.
-const daemonLost = (error: unknown, normalized: NormalizedError) =>
+const daemonLost = (error: unknown, normalized: AgentDeviceNormalizedError) =>
   normalized.details?.["reason"] === "remote_daemon_unavailable" ||
   normalized.code === "UNAUTHORIZED" ||
   refusedConnection(error);

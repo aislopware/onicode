@@ -16,10 +16,10 @@
     "@onicode/contracts": "workspace:*",
     "@onicode/provider-testing": "workspace:*",
     "@onicode/shared": "workspace:*",
-    "agent-device": "0.22.0",
+    "agent-device": "0.22.1",
     "e2e": "0.26.1",
     "effect": "catalog:",
-    "playwright-core": "1.65.2",
+    "playwright-core": "1.66.0",
     "plist": "catalog:",
     "pngjs": "7.0.0",
     "sharp": "0.35.6"

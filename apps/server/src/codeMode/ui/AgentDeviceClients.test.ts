@@ -8,6 +8,7 @@ import {
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as AgentDevice from "agent-device";
+import type { AgentDeviceDaemonTransport } from "./AgentDeviceSdk.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -18,9 +19,6 @@ import { DeviceService } from "../../device/DeviceService.ts";
 import * as AgentDeviceClients from "./AgentDeviceClients.ts";
 import { AgentDeviceSdk, type AgentDeviceModule } from "./AgentDeviceSdk.ts";
 
-type AgentDeviceDaemonTransport = NonNullable<
-  NonNullable<Parameters<typeof AgentDevice.createAgentDeviceClient>[1]>["transport"]
->;
 type Binding = AgentDeviceClients.AgentDeviceBinding;
 
 const hostId = DeviceHostId.make("local");

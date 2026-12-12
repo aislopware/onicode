@@ -140,7 +140,9 @@ const COMMAND_CALLS: {
   // The SDK sends positionals from `app` only, so a lone URL goes as the app (a deep link).
   deepLink: (client, [args], signal) =>
     client.apps.open(
-      args.app === undefined ? { app: args.url, signal } : { app: args.app, url: args.url, signal },
+      args.app === undefined
+        ? { app: args.url, snapshot: false, signal }
+        : { app: args.app, url: args.url, snapshot: false, signal },
     ),
   settings: (client, [args], signal) =>
     client.settings.update({
@@ -577,6 +579,7 @@ export const makeRuns = Effect.gen(function* () {
         clientCall(ctx, session, "write", (client, signal) =>
           client.apps.open({
             app: appId,
+            snapshot: false,
             ...defined({ relaunch: options?.relaunch, url: options?.url }),
             ...(options?.metroPort === undefined
               ? {}

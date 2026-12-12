@@ -1,5 +1,5 @@
-agent-device 0.22.0 prints this help; apps/server/src/device/deviceToolVersions.json pins that version. Regenerate from
-the repo root with: node scripts/node_modules/agent-device/bin/agent-device.mjs help [commands|record|screenshot|open|settings|fill]
+agent-device 0.22.1 prints this help; apps/server/src/device/deviceToolVersions.json pins that version. Regenerate from
+the repo root with: node scripts/node_modules/agent-device/bin/agent-device.mjs help [commands|record|screenshot|open|settings|fill|apps]
 
 $ agent-device help
 agent-device <command> [args] [--json]
@@ -55,8 +55,9 @@ Guides (agent-device help <topic>):
   react-native / react-devtools / cdp / tv / web / macos / remote
   physical-device / ios-system-ui / maestro
   foldable    iPhone Duo panels, the fold command, and why refs die on a pose change
+
 $ agent-device help commands
-agent-device 0.22.0 — commands
+agent-device 0.22.1 — commands
 
 Full command catalog. Use agent-device help <command> for exact flags and behavior.
 
@@ -186,6 +187,7 @@ Related:
   agent-device help <command>   command-specific flags
   agent-device help manual-qa   routine QA loop
   agent-device help workflow    full automation reference
+
 $ agent-device help record
 Usage:
   agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]
@@ -198,6 +200,7 @@ Command flags:
   --hide-touches              Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only
   --scope <app|device|system>  Record: app requires an active app session; device/system records the whole screen
   --out <path>                Output path
+
 $ agent-device help screenshot
 Usage:
   agent-device screenshot [path] [--out <path>] [--overlay-refs] [--crop-on <selector-expression>] [--pixel-density <n>] [--screen-mask <black>] [--fullscreen, --full, -f] [--scale <0.01-1>] [--no-stabilize] [--normalize-status-bar] [--capture-backend runner]
@@ -215,6 +218,7 @@ Command flags:
   --no-stabilize              Screenshot: capture immediately without Android status-bar stabilization (the default)
   --normalize-status-bar      Screenshot: temporarily normalize iOS simulator or ADB-backed Android status-bar chrome for deterministic screenshot diffs; ADB-backed Android waits for transient UI to fade
   --capture-backend runner    Screenshot: on Apple targets capture through the XCTest runner (XCUIScreen), which leaves out the simulator-drawn Dynamic Island, instead of simctl; refused on other platforms, provider sessions and macOS surfaces the helper captures, and with --pixel-density, --screen-mask and --normalize-status-bar
+
 $ agent-device help open
 Usage:
   agent-device open [appOrUrl] [url] [--activity <component>] [--launch-console <path>] [--launch-args <arg>] [--test-ime] [--no-test-ime] [--save-script [path]] [--force, --overwrite] [--no-record] [--relaunch] [--no-snapshot] [--timeout <ms>] [--wait <ms>] [--surface app|frontmost-app|desktop|menubar] [--metro-host <host>] [--metro-port <port>] [--bundle-url <url>] [--launch-url <url>] [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
@@ -246,6 +250,7 @@ Command flags:
   --no-record                 Do not record this action
   --timeout <ms>              Boot/Open/Prepare: startup budget covering the device boot (and runner preparation for prepare). Replay/Snapshot/Test: maximum wall-clock time for the command or attempt. With --settle: the settle-wait deadline (default 10s)
   --wait <ms>                 Open: limit the wait for a busy device or expired session cleanup to n ms
+
 $ agent-device help settings
 Usage:
   agent-device settings <wifi|bluetooth|airplane|mobile-data|keep-awake|location|animations> <on|off> | settings location set <lat> <lon> | settings appearance <light|dark|toggle> | settings text-size [extra-small|small|medium|large|extra-large|extra-extra-large|extra-extra-extra-large|accessibility-medium|accessibility-large|accessibility-extra-large|accessibility-extra-extra-large|accessibility-extra-extra-extra-large] | settings timezone <iana-zone|reset> | settings locale <locale-id|reset> | settings <faceid|touchid> <match|nonmatch|enroll|unenroll> | settings fingerprint <match|nonmatch> | settings clear-app-state [app-id] | settings reset-keychain clear | settings permission <grant|deny|reset> <all|camera|microphone|contacts|contacts-limited|notifications|calendar|location|location-always|media-library|motion|reminders|siri> | settings permission <grant|deny|reset> photos [full|limited] | settings permission <grant|reset> <accessibility|screen-recording|input-monitoring> [--app <id-or-name>]
@@ -275,6 +280,7 @@ Settings:
 
 Command flags:
   --app <id-or-name>  Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package
+
 $ agent-device help fill
 Usage:
   agent-device fill <x> <y> <text> | fill <@ref|selector> <text> | fill <x y|@ref|selector> --text-stdin
@@ -292,3 +298,12 @@ Command flags:
   --depth, -d <depth>  Snapshot: limit snapshot depth
   --scope, -s <scope>  Snapshot: scope snapshot to label/identifier
   --raw                Snapshot: raw node output
+
+$ agent-device help apps
+Usage:
+  agent-device apps [--all]
+
+List the apps installed on the selected device. The appsFilter input includes or excludes system and OEM apps. Before provider allocation, lists uploaded app assets when the selected provider exposes a catalog. On a live device, defaults to user-installed apps; use --all to include system/OEM apps.
+
+Command flags:
+  --all  Apps: include system/OEM apps
