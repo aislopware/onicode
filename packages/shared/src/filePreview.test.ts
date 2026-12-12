@@ -202,6 +202,7 @@ describe("attachment preview classification", () => {
     ["clip.weba", "", "audio"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
     ["report.xls", "application/vnd.ms-excel", "unsupported"],
+    ["report.csv", "application/csv", "text"],
     ["image.bmp", "application/octet-stream", "image"],
     ["photo.heic", "application/octet-stream", "image"],
     ["scan.tiff", "application/octet-stream", "image"],

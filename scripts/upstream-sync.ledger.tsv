@@ -8962,3 +8962,4 @@ f8b7ed0ae8	take	Kept Onicode fontCodePages/fontCharsets split with \cpg0 support
 81400d8b18	take	Ported lazy subagentChainIds map & single shellTrimFacts pass; preserved shownWhenIdle/workflowStep
 f9d13c1887	take	Ported excludeSubagents in getPullRequestSnapshot using payloadField matching Migration 132 index
 1809b8df0f	take	Ported ODS ruby reading formatting; used fflate TestArchive instead of JSZip
+437602077e	take	fix(shared): preview CSV attachments labeled application/csv as tables (#54341)
