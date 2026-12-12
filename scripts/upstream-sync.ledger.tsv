@@ -8848,3 +8848,4 @@ b053e81696	take	Port legacy protocol-3 service update start guard (remapped clou
 e4eacd797d	take	Port high-contrast open sheet tab outline in Spreadsheet.tsx (preserved Capy panelTabVariants)
 7289d32435	take	fix(shared): preview desktop entry attachments as text on Linux (#54030)
 4ce65c3f72	take	Port moved-thread archived continuation hiding across client-runtime, web, and classic RN mobile (omitted removed mobile-nitro)
+43280ec66b	take	fix(provider-core): offer Update now behind Omarchy's account dispatcher (#54069)
