@@ -2436,6 +2436,8 @@ export interface AcpPromptSteerBoundary {
     readonly hasCompletedPreSteerReply: boolean;
     readonly hasCompletedPreSteerBoundary?: boolean;
   }) => "release_deferred" | "none";
+  /** Called when one or more deferred steers are released at the start of their answer. */
+  readonly onSteerReleased?: () => void;
   /** Called when the adapter learns another provider reply is pending or resuming. */
   readonly onReplyResumed?: () => void;
 }
@@ -4374,28 +4376,55 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const clearTerminatedBackgroundWork = Effect.fnUntraced(function* (reportLost = false) {
           agentRequests.clear();
           yield* cancelPendingRuntimeRequests();
-          const { carryover, detached, runningIds } = yield* continuationPermit.withPermit(
-            Effect.gen(function* () {
-              yield* Ref.update(continuationGeneration, (value) => value + 1);
-              const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
-              if (carryover !== null) {
-                yield* Effect.forEach(carryover.subagents, stopSubagentTranscriptFollower, {
-                  discard: true,
-                });
+          const { carryover, detached, runningIds, awaitedToolIds } =
+            yield* continuationPermit.withPermit(
+              Effect.gen(function* () {
+                yield* Ref.update(continuationGeneration, (value) => value + 1);
+                const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
+                if (carryover !== null) {
+                  yield* Effect.forEach(carryover.subagents, stopSubagentTranscriptFollower, {
+                    discard: true,
+                  });
+                }
+                const detached = yield* Ref.getAndSet(detachedBackgroundCommands, new Map());
+                const runningIds = yield* Ref.getAndSet(runningBackgroundTaskIds, new Set());
+                const awaitedToolIds = yield* Ref.getAndSet(detachedAwaitedToolIds, new Set());
+                yield* Ref.set(wakeBuffer, []);
+                yield* Ref.set(wakeReports, noWakeReports);
+                yield* Ref.set(continuationRequested, false);
+                yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
+                yield* Ref.set(handledBackgroundTaskIdsInActiveTurn, new Set());
+                yield* stopIdleOutlivingSubagents();
+                yield* Ref.set(lastTurnRoute, null);
+                return { carryover, detached, runningIds, awaitedToolIds };
+              }),
+            );
+          const lostAwaitedCommands: Array<OrchestrationV2PendingBackgroundTask> = [];
+          if (awaitedToolIds.size > 0) {
+            const currentActive = yield* Ref.get(activeTurn);
+            const releasedOwners = yield* Ref.get(detachedUnawaitedTools);
+            const collectAwaited = (toolCallId: string, tool: AcpToolCallState | undefined) => {
+              if (tool === undefined) return;
+              const status = toolStatus(tool.status);
+              if (status !== "pending" && status !== "running" && status !== "waiting") return;
+              const description = (tool.command ?? tool.title ?? "").trim();
+              lostAwaitedCommands.push({
+                taskId: toolCallId.trim(),
+                kind: "command",
+                ...(description.length > 0 ? { description } : {}),
+                ...(tool.command ? { command: tool.command } : {}),
+                awaited: true,
+              });
+            };
+            for (const toolCallId of awaitedToolIds) {
+              const owner = releasedOwners.get(toolCallId);
+              if (owner !== undefined) {
+                collectAwaited(toolCallId, owner.tools.get(toolCallId));
+              } else if (currentActive !== null) {
+                collectAwaited(toolCallId, currentActive.tools.get(toolCallId));
               }
-              const detached = yield* Ref.getAndSet(detachedBackgroundCommands, new Map());
-              const runningIds = yield* Ref.getAndSet(runningBackgroundTaskIds, new Set());
-              yield* Ref.set(detachedAwaitedToolIds, new Set());
-              yield* Ref.set(wakeBuffer, []);
-              yield* Ref.set(wakeReports, noWakeReports);
-              yield* Ref.set(continuationRequested, false);
-              yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
-              yield* Ref.set(handledBackgroundTaskIdsInActiveTurn, new Set());
-              yield* stopIdleOutlivingSubagents();
-              yield* Ref.set(lastTurnRoute, null);
-              return { carryover, detached, runningIds };
-            }),
-          );
+            }
+          }
           yield* endReleasedTools("failed");
           const lostTasks: Array<OrchestrationV2PendingBackgroundTask> = [];
           const seenTaskIds = new Set<string>();
@@ -4443,6 +4472,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ...(description.length > 0 ? { description } : {}),
               ...(tool.command ? { command: tool.command } : {}),
             });
+          }
+          for (const task of lostAwaitedCommands) {
+            addLostTask(task);
           }
           for (const taskId of runningIds) {
             addLostTask({ taskId: taskId.trim(), kind: "background_task" });
@@ -5352,6 +5384,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.preSteerBoundaryPassed = false;
             if (preSteerReply !== null) {
               yield* finalizePreSteerReply(context, preSteerReply);
+              context.steerBoundary?.onSteerReleased?.();
             } else {
               yield* closeTextStreams(context);
             }
@@ -13164,6 +13197,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (yield* promptInactivityPaused(context, ignoreDetachableCommand)) {
                   return "skipped" as const;
                 }
+                // Settling or recycling would drop or kill active native swarm work; the inactivity watchdog keeps tracking it.
+                if (backgroundActivity !== undefined) return "skipped" as const;
                 const detachableCommands = canDetachOpenPromptCommands
                   ? [...context.tools.values()].filter(isDetachableOpenPromptCommand)
                   : [];
@@ -13194,14 +13229,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* finalizeTurn(context, "completed");
                   return "detached" as const;
                 }
-                // Recycling would kill native swarm work; the inactivity watchdog keeps tracking it.
-                if (backgroundActivity !== undefined) return "skipped" as const;
                 context.unsettledReplyVerifyFiber = undefined;
                 openAgentRequests.clear();
                 yield* quarantineNativeTransportAtGeneration(runtimeGeneration);
                 yield* advanceRuntimeCallbackGeneration;
                 yield* requireRuntimeRestart;
-                yield* cancelPendingRuntimeRequests();
+                yield* clearTerminatedBackgroundWork(true);
                 yield* finalizeTurn(context, "completed");
                 return "recycled" as const;
               }),
@@ -13333,8 +13366,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* quarantineNativeTransportAtGeneration(generation);
               yield* advanceRuntimeCallbackGeneration;
               yield* requireRuntimeRestart;
-              yield* cancelPendingRuntimeRequests();
               yield* terminalizeOpenForegroundTools(context, "failed");
+              yield* clearTerminatedBackgroundWork(true);
               // Bounded: it runs under the transition permit that Stop and the next turn wait on.
               const checkPromptOutcome = context.inactivityOutcomeCheck;
               const recorded =

@@ -4703,6 +4703,115 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    it.effect(
+      "keeps a mid-reply steer's answer final when Onicode's transcript watcher releases it and a later wakeup runs a tool first",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "oni-agy-watcher-steer-answer-",
+          });
+          const transcriptPath = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            "mock-session-1",
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          );
+          yield* fileSystem.makeDirectory(path.dirname(transcriptPath), { recursive: true });
+          const lines: Array<string> = [];
+          const appendTranscript = (stepIndex: number, type: string) =>
+            Effect.gen(function* () {
+              lines.push(JSON.stringify({ step_index: stepIndex, type, status: "DONE" }));
+              yield* fileSystem.writeFileString(transcriptPath, `${lines.join("\n")}\n`);
+            });
+          yield* appendTranscript(1, "USER_INPUT");
+
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.27", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, usage, send, startTurn, until } = opened;
+          const steerId = MessageId.make("message-antigravity-watcher-mid-reply-steer");
+
+          yield* startTurn(1, false);
+          yield* appendTranscript(2, "USER_INPUT");
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Starting the background job now." },
+          });
+          const started = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          // Steer arrives mid-reply while replyOpen=true, so onSteerQueued defers it.
+          yield* session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Which config does the job read?"),
+          });
+          yield* until(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerId &&
+              event.status === "pending",
+          );
+
+          // Pre-steer reply finishes and the disk watcher confirms the steer was delivered on usage_update.
+          yield* appendTranscript(3, "USER_INPUT");
+          yield* send(usage);
+          const delivered = yield* until(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerId &&
+              event.status === "completed",
+          );
+          assert.deepEqual(steerEvents(delivered), [[steerId, "completed", true]]);
+
+          const steerAnswer = "It reads config/prod.yaml.";
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: steerAnswer },
+          });
+          yield* send(usage);
+          // Background wakeup runs a tool before its summary; the steer's answer must remain final.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_wakeup_tail",
+            kind: "execute",
+            title: "tail -n 10 job.log",
+            status: "completed",
+            rawInput: { CommandLine: "tail -n 10 job.log" },
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "The job finished cleanly." },
+          });
+          yield* send(usage);
+          yield* opened.releaseSteer;
+          const run = yield* until((event) => event.type === "turn.terminal");
+
+          assert.include(finalAssistantTexts([...delivered, ...run]), steerAnswer);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect.each([
       {
         label: "settles an absorbed steer in place",
@@ -11351,6 +11460,153 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         assert.deepEqual(
           threadAtTurn3End?.type === "provider_thread.updated"
             ? threadAtTurn3End.providerThread.pendingBackgroundTasks
+            : undefined,
+          [],
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "reports background_work.lost and fails detached awaited commands when agy exits between turns",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-agy-detach-crash-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const { session, command, usage, send, startTurn, until, throughTerminal, runtimeDies } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            { profileDirectory: profile, skipInitialUsage: true },
+          );
+
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("10 seconds");
+        const turn1Events = yield* throughTerminal;
+        const turn1Terminal = turn1Events.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Agent exits between turns while the detached awaited command is still running.
+        yield* runtimeDies;
+        const crashEvents = yield* until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        const failedTool = crashEvents.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        assert.equal(
+          failedTool?.type === "turn_item.updated" && failedTool.turnItem.status,
+          "failed",
+        );
+        const lostEvent = crashEvents.find((event) => event.type === "background_work.lost");
+        assert.isDefined(lostEvent);
+        assert.deepEqual(lostEvent?.type === "background_work.lost" ? lostEvent.tasks : undefined, [
+          {
+            taskId: command.toolCallId,
+            kind: "command",
+            description: command.title,
+            command: command.title,
+            awaited: true,
+          },
+        ]);
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "cleans up prior detached commands and emits background_work.lost when a later turn retires for inactivity",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-agy-detach-retire-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const { session, command, usage, send, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              skipInitialUsage: true,
+              onSteerPrompt: () => Effect.undefined,
+            },
+          );
+
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("10 seconds");
+        yield* throughTerminal;
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Turn 2 sends a silent prompt that hangs past the 15-minute inactivity watchdog.
+        yield* startTurn(2, false);
+        const retireFiber = yield* throughTerminal.pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("15 minutes");
+        const turn2Events = yield* Fiber.join(retireFiber);
+        const turn2Terminal = turn2Events.at(-1);
+        assert.equal(turn2Terminal?.type === "turn.terminal" && turn2Terminal.status, "failed");
+
+        const failedTool = turn2Events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        assert.equal(
+          failedTool?.type === "turn_item.updated" && failedTool.turnItem.status,
+          "failed",
+          "prior turn's detached command must terminate when the watchdog kills the runtime",
+        );
+        const lostEvent = turn2Events.find((event) => event.type === "background_work.lost");
+        assert.isDefined(lostEvent);
+        assert.equal(
+          lostEvent?.type === "background_work.lost" && lostEvent.tasks[0]?.taskId,
+          command.toolCallId,
+        );
+        const clearedThread = turn2Events.find(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            Array.isArray(event.providerThread.pendingBackgroundTasks) &&
+            event.providerThread.pendingBackgroundTasks.length === 0,
+        );
+        assert.isDefined(clearedThread);
+        const finalThread = turn2Events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.deepEqual(
+          finalThread?.type === "provider_thread.updated"
+            ? (finalThread.providerThread.pendingBackgroundTasks ?? [])
             : undefined,
           [],
         );

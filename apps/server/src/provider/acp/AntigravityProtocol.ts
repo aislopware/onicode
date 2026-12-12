@@ -1397,10 +1397,7 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         replyEndsInText = false;
       }
       if (!hasPendingSteers) return "none";
-      if (hasCompletedPreSteerReply) {
-        answeringSteer = true;
-        return "release_deferred";
-      }
+      if (hasCompletedPreSteerReply) return "release_deferred";
       const startsPlannerOutput =
         update.sessionUpdate === "agent_thought_chunk" ||
         update.sessionUpdate === "agent_message_chunk" ||
@@ -1411,7 +1408,6 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         hasOpenForegroundTools !== true &&
         startsPlannerOutput
       ) {
-        answeringSteer = true;
         return "release_deferred";
       }
       return "none";
@@ -1421,15 +1417,17 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       replyOpen = true;
       answeredSteer = false;
       if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
-      answeringSteer = true;
       return "release_deferred";
     },
     onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
       replyOpen = true;
       answeredSteer = false;
       if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
-      answeringSteer = true;
       return "release_deferred";
+    },
+    onSteerReleased: () => {
+      answeringSteer = true;
+      answeredSteer = false;
     },
     onReplyResumed: () => {
       replyOpen = true;
