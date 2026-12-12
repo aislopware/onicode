@@ -21,6 +21,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
@@ -69,6 +70,11 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as SharedCheckoutGuard from "./sharedCheckoutGuard.ts";
+import {
+  withGitCheckoutLease,
+  withWorkspaceLease,
+  withTurnStartLease,
+} from "../workspace/workspaceLease.ts";
 import type {
   SourceControlProvider,
   SourceControlRefSelector,
@@ -5135,6 +5141,74 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             (call) => call.baseRefName === "main" && call.headSelector === "feature/no-upstream-pr",
           ),
         ).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "allows worktree turn startup after checkout while push still excludes branch changes and cleanup",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.realPath(yield* makeTempDir("onicode-git-manager-"));
+        const syncFs = FileSystem.makeNoop({ realPath: (target) => Effect.succeed(target) });
+        yield* initRepo(cwd);
+        yield* runGit(cwd, ["remote", "add", "origin", yield* createBareRemote()]);
+        yield* fs.writeFileString(NodePath.join(cwd, "feature.txt"), "feature\n");
+        const gate = {
+          matches: (args: ReadonlyArray<string>) => args.includes("push"),
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        };
+        const { manager } = yield* makeManager({ gitSpawnGate: gate });
+        const workflow = yield* GitWorkflowService.make.pipe(
+          Effect.provideService(GitManager.GitManager, manager),
+          Effect.provide(
+            Layer.mergeAll(
+              SharedCheckoutGuard.layerAllowAll,
+              VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
+            ),
+          ),
+        );
+
+        const events: string[] = [];
+        const record = (name: string) => Effect.sync(() => events.push(name));
+        const action = yield* workflow
+          .runStackedAction(
+            { cwd, actionId: "publish", action: "commit_push", featureBranch: true },
+            {
+              progressReporter: {
+                publish: (event) =>
+                  event.kind === "phase_started" && event.phase === "branch"
+                    ? Effect.gen(function* () {
+                        yield* withTurnStartLease(syncFs, path, cwd, record("start")).pipe(
+                          Effect.forkChild({ startImmediately: true }),
+                        );
+                        events.push("checkout");
+                      })
+                    : Effect.void,
+              },
+            },
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(gate.reached);
+        const checkout = yield* withGitCheckoutLease(syncFs, path, cwd, record("switch")).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const later = yield* withTurnStartLease(syncFs, path, cwd, record("later")).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const cleanup = yield* withWorkspaceLease(syncFs, path, cwd, record("cleanup")).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const duringPush = [...events];
+        yield* Deferred.succeed(gate.release, undefined);
+        expect((yield* Fiber.join(action)).push.status).toBe("pushed");
+        yield* Fiber.join(checkout);
+        yield* Fiber.join(later);
+        yield* Fiber.join(cleanup);
+        expect(duringPush).toEqual(["checkout", "start"]);
+        expect(events.indexOf("switch")).toBeLessThan(events.indexOf("later"));
       }),
   );
 

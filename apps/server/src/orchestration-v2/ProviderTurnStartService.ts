@@ -53,7 +53,7 @@ import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterV2.ts";
-import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -3971,7 +3971,7 @@ export const layer: Layer.Layer<
                 path.resolve(cwd),
                 thread.worktreePath === null
                   ? startSettled
-                  : withWorkspaceLease(fileSystem, path, thread.worktreePath, startSettled),
+                  : withTurnStartLease(fileSystem, path, thread.worktreePath, startSettled),
               );
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;

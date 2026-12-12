@@ -9025,3 +9025,4 @@ ccfb322ea2	take	Ported cleanly
 96f5c65757	take	Ported cleanly
 488cd1aed8	take	Ported cleanly
 807abdda6b	take	Ported cleanly
+eab6ee05c3	take	Preserved workspaceLease symlink canonicalization signatures, SharedCheckoutGuard in GitWorkflowService/GitManager, withWorkspaceLease import in storageCleanup.test.ts, and adapted GitManager.test.ts via progressReporter

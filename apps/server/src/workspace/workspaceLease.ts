@@ -34,6 +34,7 @@ const makeKeyedLease = () => {
 const workspaceLease = makeKeyedLease();
 const checkoutLease = makeKeyedLease();
 const terminalLease = makeKeyedLease();
+const turnStartLease = makeKeyedLease();
 
 const holdLease = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   workspaceLease(key, (semaphore) => semaphore.withPermits(EXCLUSIVE)(effect));
@@ -55,8 +56,47 @@ export const withWorkspaceLease = <A, E, R>(
     Effect.flatMap((key) => holdLease(key, effect)),
   );
 
-// Git mutations exclude each other, but hold the folder shared so a long commit
-// or push does not keep terminals from opening there.
+// Turn startup can recreate the checkout. Keep it apart from terminal startup
+// and local Git changes, but let it overlap publishing an already prepared branch.
+export const withTurnStartLease = <A, E, R>(
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  cwd: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  canonicalize(fileSystem, path, path.resolve(cwd)).pipe(
+    Effect.flatMap((key) =>
+      holdSharedWorkspaceLease(
+        key,
+        turnStartLease(key, (semaphore) => semaphore.withPermits(EXCLUSIVE)(effect)),
+      ),
+    ),
+  );
+
+export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+
+// Keep the branch stable and the directory alive through push and PR creation.
+export const withGitActionLease = <A, E, R>(
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  cwd: string,
+  run: (local: WithLocalChanges) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  canonicalize(fileSystem, path, path.resolve(cwd)).pipe(
+    Effect.flatMap((key) =>
+      holdSharedWorkspaceLease(
+        key,
+        checkoutLease(key, (semaphore) =>
+          semaphore.withPermits(EXCLUSIVE)(
+            run((effect) => turnStartLease(key, (turn) => turn.withPermits(1)(effect))),
+          ),
+        ),
+      ),
+    ),
+  );
+
+// A branch switch may already have passed its idle check. Reserve it before
+// waiting for a push, so a later turn cannot start on the outgoing branch.
 export const withGitCheckoutLease = <A, E, R>(
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
@@ -65,8 +105,13 @@ export const withGitCheckoutLease = <A, E, R>(
 ): Effect.Effect<A, E, R> =>
   canonicalize(fileSystem, path, path.resolve(cwd)).pipe(
     Effect.flatMap((key) =>
-      checkoutLease(key, (semaphore) =>
-        semaphore.withPermits(EXCLUSIVE)(holdSharedWorkspaceLease(key, effect)),
+      holdSharedWorkspaceLease(
+        key,
+        turnStartLease(key, (turn) =>
+          turn.withPermits(1)(
+            checkoutLease(key, (semaphore) => semaphore.withPermits(EXCLUSIVE)(effect)),
+          ),
+        ),
       ),
     ),
   );
@@ -82,7 +127,12 @@ export const withTerminalLease = <A, E, R>(
   canonicalize(fileSystem, path, path.resolve(cwd)).pipe(
     Effect.flatMap((key) =>
       terminalLease(key, (semaphore) =>
-        semaphore.withPermits(EXCLUSIVE)(holdSharedWorkspaceLease(key, effect)),
+        semaphore.withPermits(EXCLUSIVE)(
+          holdSharedWorkspaceLease(
+            key,
+            turnStartLease(key, (turn) => turn.withPermits(1)(effect)),
+          ),
+        ),
       ),
     ),
   );
