@@ -713,6 +713,12 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       "https://example.com",
       "/Users/me/app.ts:42",
     ]);
+    const repeatedBare = "<a>[x](https://example.com) ".repeat(1000);
+    expect(
+      links(
+        `${repeatedBare}<a href="x">outer [inner](https://other.com) /Users/me/app.ts:42`,
+      ).slice(-2),
+    ).toEqual(["https://other.com", "/Users/me/app.ts:42"]);
     expect(
       links("Config lives in /Users/me/Library/Application Support/Onicode/settings.json now."),
     ).toEqual([]);

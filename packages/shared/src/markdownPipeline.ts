@@ -55,11 +55,16 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
     // A bare `<a>` opened in an attributed anchor closes it only if the bare one closes too.
     const nested = new Set<MarkdownImageHastNode>();
     const bare = new Set<MarkdownImageHastNode>();
+    let openAttributed = 0;
     // An attributed anchor closes the open attributed one; bare anchors inside it stay text.
     const closeAttributed = () => {
+      if (openAttributed === 0) return;
       const outer = anchors.lastIndexOf(null);
       if (outer < 0) return;
-      for (const anchor of anchors.splice(outer)) if (anchor) bare.add(anchor);
+      for (const anchor of anchors.splice(outer)) {
+        if (anchor === null) openAttributed -= 1;
+        else bare.add(anchor);
+      }
     };
     let rawTextTag: string | undefined;
     const visit = (node: MarkdownImageHastNode) => {
@@ -93,13 +98,18 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
             if (!isBare) closeAttributed();
             else if (anchors.at(-1) === null) nested.add(node);
             anchors.push(isBare ? node : null);
+            if (!isBare) openAttributed += 1;
           } else if (closing === "a") {
             const anchor = anchors.pop();
-            if (anchor && nested.has(anchor)) anchors.pop();
+            if (anchor === null) {
+              openAttributed -= 1;
+            } else if (anchor && nested.has(anchor)) {
+              if (anchors.pop() === null) openAttributed -= 1;
+            }
           }
         }
       } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
-        anchorAt.set(node, rawTextTag || anchors.includes(null) ? null : anchors.at(-1)!);
+        anchorAt.set(node, rawTextTag || openAttributed > 0 ? null : anchors.at(-1)!);
       }
       // Markdown links render as anchors: they close raw ones, including any opened in their label.
       // The linker skips their labels.

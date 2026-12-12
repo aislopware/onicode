@@ -7117,6 +7117,40 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
       expect(otherBaseActions).toEqual([]);
 
+      // Azure DevOps accepts full `refs/heads/<branch>` base refs while listing `baseRefName`
+      // without the prefix; both existing and post-creation lookups match the normalized branch.
+      const azureExisting = yield* makeManager({
+        providerScenario: { kind: "azure-devops", prListSequence: [[open, intoDevelop]] },
+      });
+      expect(
+        yield* azureExisting.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          baseBranch: "refs/heads/develop",
+        }),
+      ).toMatchObject({ status: "opened_existing", number: 8, baseBranch: "develop" });
+      expect(created(azureExisting.providerCalls)).toEqual([]);
+
+      const azureCreated = yield* makeManager({
+        providerScenario: { kind: "azure-devops", prListSequence: [[open], [open, intoDevelop]] },
+      });
+      expect(
+        yield* azureCreated.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          baseBranch: "refs/heads/develop",
+        }),
+      ).toMatchObject({
+        status: "created",
+        number: 8,
+        url: intoDevelop.url,
+        baseBranch: "develop",
+      });
+
       // A draft of a PR the host does not list yet is still an opened PR, with the reason.
       const unlisted = yield* makeManager({
         providerScenario: { prListSequence: [[], []], createsDraftChangeRequests: false },

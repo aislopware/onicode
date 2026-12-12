@@ -533,6 +533,14 @@ export function SourceControlWritingSettingsSection() {
           settingKeys={["sourceControlWriterModelSelection"]}
           {...setting("source-control-writer-model")}
           description={gt`Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.`}
+          resetAction={
+            hasServerTargets && (mixedWriterModel || usesDedicatedModel) ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset ${{ title: setting("source-control-writer-model").title }} to default`}
+                onClick={() => updateSettings({ sourceControlWriterModelSelection: null })}
+              />
+            ) : null
+          }
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">

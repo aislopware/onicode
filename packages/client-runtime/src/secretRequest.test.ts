@@ -197,6 +197,35 @@ describe("secretRequestReasonParts", () => {
       link: null,
       after: "",
     });
+    const citations = "[1]".repeat(4000);
+    expect(
+      secretRequestReasonParts({
+        url: "https://a.dev/keys",
+        reason: `Open https://a.dev/keys${citations}`,
+      }),
+    ).toEqual({
+      before: "Open ",
+      link: { href: "https://a.dev/keys", host: "a.dev" },
+      after: citations,
+    });
+    expect(
+      secretRequestReasonParts({
+        reason: "Open https://a.dev/keys?a=1&ids[1][2] and copy it.",
+      }),
+    ).toEqual({
+      before: "Open ",
+      link: { href: "https://a.dev/keys?a=1&ids[1][2]", host: "a.dev" },
+      after: " and copy it.",
+    });
+    expect(
+      secretRequestReasonParts({
+        reason: "Open https://a.dev/keys?a=1[1][2] and copy it.",
+      }),
+    ).toEqual({
+      before: "Open ",
+      link: { href: "https://a.dev/keys?a=1", host: "a.dev" },
+      after: "[1][2] and copy it.",
+    });
   });
 });
 

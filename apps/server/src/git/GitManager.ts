@@ -63,6 +63,7 @@ import {
 } from "@onicode/shared/git";
 import { isSshRemoteUrl } from "@onicode/shared/sourceControl";
 import { graphemeFloor } from "@onicode/shared/String";
+import { normalizeRefName } from "@onicode/source-control-core/server/pullRequestUtils";
 import {
   type ChangeRequestTerminology,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -2621,20 +2622,24 @@ export const make = Effect.gen(function* () {
   ) {
     const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
+    const expectedBaseBranch =
+      baseBranch !== undefined && provider.kind === "azure-devops"
+        ? normalizeRefName(baseBranch)
+        : baseBranch;
     for (const headSelector of probe.headSelectors) {
       const pullRequests = yield* provider.listChangeRequests({
         cwd,
         headSelector,
         state: "open",
         // Filtering by base happens after the host's limit, so one result can hide the match.
-        limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
+        limit: expectedBaseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
       });
       const normalizedPullRequests = pullRequests.map(toPullRequestInfo);
 
       const firstPullRequest = normalizedPullRequests.find(
         (pullRequest) =>
           matchesBranchHeadContext(pullRequest, headContext) &&
-          (baseBranch === undefined || pullRequest.baseRefName === baseBranch),
+          (expectedBaseBranch === undefined || pullRequest.baseRefName === expectedBaseBranch),
       );
       if (firstPullRequest) {
         return {

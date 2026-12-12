@@ -498,7 +498,7 @@ export function UsageRow({
                 {segments.map((segment) => (
                   <span
                     key={segment.key}
-                    className="forced-colors:bg-[Highlight]"
+                    className="forced-colors:bg-[Highlight]!"
                     style={{ flexGrow: segment.tokens, backgroundColor: segment.color }}
                   />
                 ))}
