@@ -8,10 +8,22 @@ const RULE = "no-untranslated-copy";
 // Split these one level deeper; they hold most of each app.
 const SPLIT = new Set(["apps/web/src/components", "apps/mobile/src/features"]);
 
-const lint = NodeChildProcess.spawnSync("vp", ["lint", "--format=json", ...ROOTS], {
-  encoding: "utf8",
-  maxBuffer: 512 * 1024 * 1024,
-});
+const root = NodePath.join(import.meta.dirname, "..");
+const lint = NodeChildProcess.spawnSync(
+  process.execPath,
+  [
+    NodePath.join(root, "node_modules/@effect/tsgo/dist/effect-tsgo.cjs"),
+    "vp",
+    "lint",
+    "--format=json",
+    ...ROOTS,
+  ],
+  {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 512 * 1024 * 1024,
+  },
+);
 const report: { diagnostics: ReadonlyArray<{ code?: string; filename: string }> } = JSON.parse(
   lint.stdout,
 );
