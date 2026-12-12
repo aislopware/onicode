@@ -363,8 +363,6 @@ import {
 } from "./ComposerCommandMenuLayer";
 import { useRestingComposerControlsLayout } from "./useRestingComposerControlsLayout";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
-
-const EMPTY_INLINE_FILE_ID_SET = new Set<string>();
 import {
   RuntimeModeLimitsTargetContext,
   runtimeModeLimitsTarget,
@@ -392,6 +390,8 @@ import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
+
+const EMPTY_INLINE_FILE_ID_SET: ReadonlySet<string> = new Set<string>();
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;

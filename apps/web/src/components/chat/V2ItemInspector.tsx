@@ -46,6 +46,7 @@ import { fileChangeInspectorPaths, fileReadNotFoundText } from "./V2ItemInspecto
 interface V2ItemInspectorProps {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly environmentId: EnvironmentId;
+  readonly threadRef?: ScopedThreadRef | null | undefined;
   readonly cwd?: string | undefined;
   readonly workspaceRoot?: string | undefined;
   readonly onOpenToolDiff?: ((target: ToolCallDiffTarget) => void) | undefined;
@@ -130,6 +131,7 @@ function StructuredValue({
 function useFetchedTurnItem(
   projectedItem: OrchestrationV2ProjectedTurnItem,
   environmentId: EnvironmentId,
+  threadRef: ScopedThreadRef | null | undefined,
   source: TurnItemSource | undefined,
   skip = false,
 ) {
@@ -141,8 +143,8 @@ function useFetchedTurnItem(
     projectedWireItem.status === "running" &&
     (projectedWireItem.type === "command_execution" || projectedWireItem.type === "dynamic_tool");
   const liveToolItem = useTurnItemOutput(
-    isLiveTool ? { environmentId, threadId: projectedItem.sourceThreadId } : null,
-    projectedItem.sourceItemId,
+    isLiveTool ? (threadRef ?? { environmentId, threadId: projectedItem.sourceThreadId }) : null,
+    threadRef ? projectedWireItem.id : projectedItem.sourceItemId,
   );
   const wireItem =
     liveToolItem !== null && liveToolItem.type === projectedWireItem.type
@@ -260,6 +262,7 @@ function ToolOutput(props: ToolOutputState) {
 export function FetchedToolOutput(props: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly environmentId: EnvironmentId;
+  readonly threadRef?: ScopedThreadRef | null | undefined;
   readonly fileRead: boolean;
   readonly cwd: string | undefined;
   readonly workspaceRoot: string | undefined;
@@ -271,6 +274,7 @@ export function FetchedToolOutput(props: {
   const { item, output } = useFetchedTurnItem(
     props.projectedItem,
     props.environmentId,
+    props.threadRef,
     props.source,
   );
   const excerpt =
@@ -379,6 +383,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   const fetched = useFetchedTurnItem(
     props.projectedItem,
     props.environmentId,
+    props.threadRef,
     props.source,
     streamsOutput,
   );

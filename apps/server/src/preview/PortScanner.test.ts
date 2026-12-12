@@ -1828,3 +1828,67 @@ effectIt.effect(
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
+
+effectIt.effect(
+  "clears pid owner caches after an unretained scan once POLL_INTERVAL passes",
+  () => {
+    let envReads = 0;
+    const procEnviron = `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=unretained-thread\0`;
+    const missing = FileSystem.makeNoop({});
+    const layer = PortScanner.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerForeground,
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              if (path === "/proc/4242/environ") {
+                envReads += 1;
+                return Effect.succeed(procEnviron);
+              }
+              if (path === "/proc/4242/stat") {
+                return Effect.succeed("4242 (node) S 1 4242 4242 0");
+              }
+              return missing.readFileString(path);
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              input.command === "lsof"
+                ? Effect.succeed(processOutput("p4242\ncnode\nn127.0.0.1:43199\n"))
+                : Effect.succeed(processOutput("4242 1 4242\n")),
+          }),
+          Layer.succeed(HostProcess.Platform, "linux"),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.succeed(FetchHttpClient.Fetch, () =>
+                Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent()();
+      expect(yield* scanner.scan()).toMatchObject([
+        { port: 43199, pid: 4242, agent: { threadId: "unretained-thread" } },
+      ]);
+      expect(envReads).toBe(1);
+
+      // Immediate back-to-back scan reuses the cached owner within POLL_INTERVAL.
+      expect(yield* scanner.scan()).toMatchObject([
+        { port: 43199, pid: 4242, agent: { threadId: "unretained-thread" } },
+      ]);
+      expect(envReads).toBe(1);
+
+      // Once POLL_INTERVAL passes with no retainers, idle cleanup evicts the pid cache so a reused
+      // pid is re-read on the next scan.
+      yield* TestClock.adjust(Duration.seconds(4));
+      expect(yield* scanner.scan()).toMatchObject([
+        { port: 43199, pid: 4242, agent: { threadId: "unretained-thread" } },
+      ]);
+      expect(envReads).toBe(2);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);

@@ -1206,13 +1206,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const scanSnapshot = (configuredUrls: ReadonlyArray<string>) =>
     scanSemaphore.withPermits(1)(scanUnlocked(configuredUrls));
 
-  const scanOnce: PortDiscovery["Service"]["scan"] = (configuredUrls = []) => {
-    const normalized = normalizeConfiguredUrls(configuredUrls);
-    return scanSnapshot(normalized).pipe(
-      Effect.map((snapshot) => projectWebProbeSnapshot(snapshot, normalized)),
-      Effect.withSpan("PortDiscovery.scan"),
-    );
-  };
+  // Start the poll loop lazily while at least one client retains discovery, and stop it when idle
+  // so no periodic wakeups fire while unused.
+  const retentionSemaphore = yield* Semaphore.make(1);
+  const pollFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
+  const idleCleanupFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
 
   const pollTick = Effect.fnUntraced(
     function* () {
@@ -1263,6 +1261,28 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       if ([...threads.values()].some((threadId) => threadId !== null)) requestAgentScan();
     }),
   );
+  const interruptInBackground = (fiber: Fiber.Fiber<void, never>) =>
+    Fiber.interrupt(fiber).pipe(
+      withoutParentSpan,
+      Effect.forkIn(serviceScope, { startImmediately: true }),
+      Effect.asVoid,
+    );
+  const scheduleIdleCleanupUnlocked = Effect.gen(function* () {
+    if ((yield* Ref.get(stateRef)).retainCount > 0) return;
+    const existingCleanup = yield* Ref.getAndSet(idleCleanupFiberRef, null);
+    if (existingCleanup !== null) {
+      yield* interruptInBackground(existingCleanup);
+    }
+    const cleanupFiber = yield* Effect.sleep(POLL_INTERVAL).pipe(
+      Effect.andThen(clearIdleCaches),
+      withoutParentSpan,
+      Effect.forkIn(serviceScope, { startImmediately: true }),
+    );
+    yield* Ref.set(idleCleanupFiberRef, cleanupFiber);
+  });
+  const scheduleIdleCleanupIfUnretained = retentionSemaphore.withPermits(1)(
+    scheduleIdleCleanupUnlocked,
+  );
   const scheduledPoll = Ref.get(stateRef).pipe(
     Effect.flatMap((state) =>
       state.retainCount === 0
@@ -1272,11 +1292,21 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ),
     ),
   );
-  // Start the poll loop lazily while at least one client retains discovery, and stop it when idle
-  // so no periodic wakeups fire while unused.
-  const retentionSemaphore = yield* Semaphore.make(1);
-  const pollFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
-  const idleCleanupFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
+
+  const scanOnce: PortDiscovery["Service"]["scan"] = (configuredUrls = []) => {
+    const normalized = normalizeConfiguredUrls(configuredUrls);
+    return scanSnapshot(normalized).pipe(
+      Effect.ensuring(
+        Ref.get(stateRef).pipe(
+          Effect.flatMap((state) =>
+            state.retainCount === 0 ? scheduleIdleCleanupIfUnretained : Effect.void,
+          ),
+        ),
+      ),
+      Effect.map((snapshot) => projectWebProbeSnapshot(snapshot, normalized)),
+      Effect.withSpan("PortDiscovery.scan"),
+    );
+  };
 
   const acquireRetention = Effect.fn("PortDiscovery.retain")(function* () {
     requestAgentScan();
@@ -1289,7 +1319,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         if (!idleBefore) return false;
         const pendingCleanup = yield* Ref.getAndSet(idleCleanupFiberRef, null);
         if (pendingCleanup !== null) {
-          yield* Fiber.interrupt(pendingCleanup);
+          yield* interruptInBackground(pendingCleanup);
         }
         const existingPoll = yield* Ref.get(pollFiberRef);
         if (existingPoll === null) {
@@ -1319,18 +1349,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       if (!becameIdle) return;
       const runningPoll = yield* Ref.getAndSet(pollFiberRef, null);
       if (runningPoll !== null) {
-        yield* Fiber.interrupt(runningPoll);
+        yield* interruptInBackground(runningPoll);
       }
-      const existingCleanup = yield* Ref.getAndSet(idleCleanupFiberRef, null);
-      if (existingCleanup !== null) {
-        yield* Fiber.interrupt(existingCleanup);
-      }
-      const cleanupFiber = yield* Effect.sleep(POLL_INTERVAL).pipe(
-        Effect.andThen(clearIdleCaches),
-        withoutParentSpan,
-        Effect.forkIn(serviceScope, { startImmediately: true }),
-      );
-      yield* Ref.set(idleCleanupFiberRef, cleanupFiber);
+      yield* scheduleIdleCleanupUnlocked;
     }),
   );
 

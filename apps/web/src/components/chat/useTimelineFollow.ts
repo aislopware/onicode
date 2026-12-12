@@ -503,12 +503,17 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   };
   const onIsAtEndChangeStable = useStableCallback(onIsAtEndChange);
 
-  // timelineEntries leave out reasoning rows (their text is not in the
-  // structure), and reasoning counts as tool activity, like any work row.
-  const runningTurnHasReasoning =
+  // timelineEntries leave out reasoning, command_execution, and dynamic_tool rows
+  // (their streamed content is stripped from the structure), and all three count
+  // as tool activity, like any work row.
+  const runningTurnHasStreamedWork =
     activeRunningTurnId !== null &&
     serverProjection?.visibleTurnItems.some(
-      (row) => row.item.type === "reasoning" && row.item.runId === activeRunningTurnId,
+      (row) =>
+        (row.item.type === "reasoning" ||
+          row.item.type === "command_execution" ||
+          row.item.type === "dynamic_tool") &&
+        row.item.runId === activeRunningTurnId,
     ) === true;
   // Z: the release scrolls, and that scroll must follow the commit that drops
   // the anchored end space; the trigger is streamed thread data. A
@@ -518,7 +523,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   useLayoutEffect(() => {
     if (timelineAnchorMessageId === null || !timelineLiveFollowEnabled) return;
     if (
-      runningTurnHasReasoning ||
+      runningTurnHasStreamedWork ||
       shouldReleaseTimelineAnchorForToolActivity({
         anchorMessageId: timelineAnchorMessageId,
         liveFollowEnabled: timelineLiveFollowEnabled,
@@ -530,7 +535,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     }
   }, [
     activeRunningTurnId,
-    runningTurnHasReasoning,
+    runningTurnHasStreamedWork,
     scrollToEndStable,
     timelineAnchorMessageId,
     timelineEntries,

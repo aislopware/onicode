@@ -144,10 +144,10 @@ function toThreadStructureTurnItem(item: TurnItem): ThreadStructureTurnItem {
       structure = rest;
     } else if (item.type === "command_execution") {
       const { output, updatedAt: _updatedAt, ...rest } = item;
-      structure = { ...rest, hasOutput: Boolean(output) };
+      structure = { ...rest, hasOutput: typeof output === "string" && output.length > 0 };
     } else {
       const { output, codeModeProgress: _codeModeProgress, updatedAt: _updatedAt, ...rest } = item;
-      structure = { ...rest, hasOutput: Boolean(output) };
+      structure = { ...rest, hasOutput: output !== undefined && output !== null && output !== "" };
     }
     structureTurnItems.set(item, structure);
   }

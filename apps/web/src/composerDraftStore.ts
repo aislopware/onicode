@@ -5039,7 +5039,7 @@ export function useComposerThreadDraftMeta(
   );
 }
 
-/** Leaf prompt reader separated from non-prompt draft metadata. */
+/** Reads only the draft prompt so meta/attachment slices stay referentially stable across keystrokes. */
 export function useComposerThreadPrompt(threadRef: ComposerThreadTarget): string {
   return useComposerDraftStore((state) => getComposerDraftState(state, threadRef)?.prompt ?? "");
 }

@@ -319,7 +319,9 @@ const PRESSURE_INTERVAL_IDLE = Duration.seconds(30);
 const EPISODE_GAP_MS = 60_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
-const CPU_SAMPLE_MAX_AGE_MS = 30_000;
+// Exceeds PRESSURE_INTERVAL_IDLE (30s spaced after sample completion) so backgrounded samples do
+// not treat every consecutive CPU delta as stale.
+const CPU_SAMPLE_MAX_AGE_MS = 60_000;
 const LOAD_AVERAGE_MS = 60_000;
 const VOLUME_REFRESH_MS = 60_000;
 

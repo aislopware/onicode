@@ -1188,4 +1188,27 @@ describe("HostResources adaptive pressure interval", () => {
       yield* Fiber.interrupt(watch);
     }).pipe(Effect.scoped, Effect.provide(layer));
   });
+
+  it.effect("keeps CPU pressure deltas valid across 30s backgrounded intervals", () => {
+    const layer = layerDarwin(Effect.succeed(1)).pipe(
+      Layer.provide(
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunOpportunisticWork: Effect.succeed(false),
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      setup(0.98);
+      host.load = 32;
+      const hostResources = yield* HostResources.HostResources;
+      // First reading establishes CPU baseline via the initial 200ms pair; second reading 35s
+      // later exceeds the old 30s stale cutoff (matching a 30s idle sleep plus sample work) and
+      // must reuse the prior baseline directly (no 200ms fallback sleep) while still grading CPU.
+      const first = yield* readPressure;
+      expect(first.cpu).toBe("severe");
+      yield* TestClock.adjust("35 seconds");
+      const second = yield* hostResources.readPressure;
+      expect(second.cpu).toBe("severe");
+    }).pipe(Effect.provide(layer));
+  });
 });
