@@ -81,6 +81,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   type ProviderSessionId,
   type ProviderThreadId,
+  type ProviderTurnId,
   type ProviderDriverKind,
   RunId,
   RUN_STOPPED_BY_USER_REASON,
@@ -505,7 +506,10 @@ export interface OrchestratorV2Shape {
     options?: {
       readonly sourceRunId?: RunId;
       readonly completedRunId?: RunId;
-      readonly settledSteerHostRunId?: RunId;
+      readonly settledSteer?: {
+        readonly messageId: MessageId;
+        readonly providerTurnId: ProviderTurnId;
+      };
     },
   ) => Effect.Effect<void, OrchestratorProjectionError>;
   /** Commits cancellation with the child's Stop after descendants accept stopping. */
@@ -4566,8 +4570,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !isTerminalDelegatedTaskStatus(task.status) ||
         task.completionDelivery?.state !== "pending"
       )
-        return;
-      if (parentRun !== undefined && isLiveRun(parentRun)) return;
+        return {};
+      if (parentRun !== undefined && isLiveRun(parentRun)) return {};
       const records = yield* loadProjectionForCommand(
         command,
         ["runs", "subagents", "messages", "providerTurns"],
@@ -4580,7 +4584,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedTask: task,
         now,
       }).pipe(mapDispatchError(command));
-      if (plan.task.completionDelivery?.state === "pending") return;
+      if (plan.task.completionDelivery?.state === "pending") return {};
       yield* emitEvent({
         type: "subagent.updated",
         threadId: command.parentThreadId,
@@ -4599,7 +4603,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )) {
         yield* emitEvent(event);
       }
-      return plan.parentRun?.id;
+      return plan.parentRun === undefined ? {} : { parentRunId: plan.parentRun.id };
     }
     // task_status and oni_thread_read use distinct command IDs, so two
     // valid observations can race after their read preflight. Re-emit the
@@ -4620,7 +4624,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: task,
       });
-      return;
+      return {};
     }
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
@@ -4652,10 +4656,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       delivery === null ||
       delivery === undefined
     ) {
-      return;
+      return {};
     }
     if (!delivery.taskIds.includes(task.id)) {
-      return;
+      return {};
     }
 
     const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
@@ -4673,18 +4677,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deliveryRun !== undefined &&
       deliveryRun.userMessageId !== delivery.messageId &&
       delegatedTaskTerminalStatus(deliveryRun.status) !== null;
-    const steeredHostClearable =
+    const steersInFlightCheck =
       remainingTaskIds.length === 0 &&
       terminalSteeredHost &&
-      !(yield* awaitsCheckpointCapture(deliveryRun)) &&
-      (yield* effectOutbox
-        .steersInFlight({ threadId: command.parentThreadId, messageId: delivery.messageId })
-        .pipe(mapDispatchError(command))).length === 0;
+      !(yield* awaitsCheckpointCapture(deliveryRun))
+        ? yield* effectOutbox
+            .steersInFlight({ threadId: command.parentThreadId, messageId: delivery.messageId })
+            .pipe(
+              Effect.map((effects) => ({ ok: true as const, count: effects.length })),
+              Effect.catch((cause) =>
+                Effect.logWarning(
+                  "Deferring emptied steered delivery cleanup after in-flight steer lookup failed",
+                  {
+                    threadId: command.parentThreadId,
+                    runId: deliveryRun.id,
+                    messageId: delivery.messageId,
+                    cause,
+                  },
+                ).pipe(Effect.as({ ok: false as const })),
+              ),
+            )
+        : undefined;
+    const deferredReconcileHostRunId =
+      steersInFlightCheck?.ok === false && deliveryRun !== undefined ? deliveryRun.id : undefined;
+    const steeredHostClearable =
+      deliveryRun !== undefined &&
+      steersInFlightCheck?.ok === true &&
+      steersInFlightCheck.count === 0;
     const clearDelivery =
       remainingTaskIds.length === 0 &&
       (deliveryRun === undefined || deliveryRun.status === "queued" || steeredHostClearable);
     const stoppedHost =
       steeredHostClearable &&
+      deliveryRun !== undefined &&
       (yield* projectionStore
         .hasRunInterruptRequest(command.parentThreadId, deliveryRun.id)
         .pipe(mapDispatchError(command)));
@@ -4711,7 +4736,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
         : [];
     const pendingReopenedFromRunId =
-      (steeredHostClearable && deliveryRun.status === "failed" ? deliveryRun.id : undefined) ??
+      (steeredHostClearable && deliveryRun !== undefined && deliveryRun.status === "failed"
+        ? deliveryRun.id
+        : undefined) ??
       delivery.reopenedFromRunId ??
       cohort.reopenedFromRunId;
     const nextDelivery =
@@ -4795,7 +4822,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run: deliveryRun,
           now,
         });
-        return parentRun.id;
+        return { parentRunId: parentRun.id };
       }
       const message = completionDeliveryMessage(deliveryProjection, delivery);
       if (message !== undefined) {
@@ -4824,7 +4851,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
-    return parentRun.id;
+    return {
+      parentRunId: parentRun.id,
+      ...(deferredReconcileHostRunId === undefined ? {} : { deferredReconcileHostRunId }),
+    } as {
+      readonly parentRunId?: RunId;
+      readonly deferredReconcileHostRunId?: RunId;
+    };
   });
 
   const disposeDelegatedCompletionCohort = Effect.fn(
@@ -19672,12 +19705,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cohort: cohort ?? { disposition: "open", nextGeneration: 1, delivery: null },
           nextTaskStates: new Map(),
           now,
+          ...(latestRun?.status === "failed" ? { reopenedFromRunId: latestRun.id } : {}),
         });
         reconciled.add(parentRun.id);
       }
       return reconciled;
     },
   );
+
+  const reconcileGuardedSteeredHost = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    hostRunId: RunId,
+  ) {
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+      runIds: [hostRunId],
+    });
+    const hostRun = runs.find((run) => run.id === hostRunId);
+    if (
+      hostRun === undefined ||
+      delegatedTaskTerminalStatus(hostRun.status) === null ||
+      (yield* awaitsCheckpointCapture(hostRun))
+    ) {
+      return;
+    }
+    yield* reconcileEmptiedSteeredDeliveries(threadId, hostRun.id);
+    const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageRunIds: [hostRun.id],
+      messageRoles: ["user"],
+    });
+    const parentRunIds = new Set(
+      messages.flatMap((candidate) =>
+        candidate.delegatedCompletion !== undefined && candidate.id !== hostRun.userMessageId
+          ? [candidate.delegatedCompletion.parentRunId]
+          : [],
+      ),
+    );
+    yield* offerEachDelegatedCompletionDelivery(threadId, parentRunIds);
+  });
 
   const retryDelegatedCompletionDeliverySettlement =
     /* Retries only; recoverDelegatedTask or finalizeDelegatedCompletionDelivery owns the span. */
@@ -19897,6 +19961,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
       readonly skipDelegatedCompletionOffer?: true;
+      readonly deferredReconcileHostRunId?: RunId;
     },
     OrchestratorV2Error
   > {
@@ -19917,6 +19982,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     let skipDelegatedCompletionOffer: true | undefined;
+    let deferredReconcileHostRunId: RunId | undefined;
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
@@ -20444,10 +20510,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         break;
       case "delegated_task.completion-delivery.acknowledge":
-      case "delegated_task.completion-delivery.dispose":
-        updateDelegatedCompletionOnlyRunId =
-          yield* dispatchDelegatedTaskCompletionDeliveryResolution(command, events);
+      case "delegated_task.completion-delivery.dispose": {
+        const resolved = yield* dispatchDelegatedTaskCompletionDeliveryResolution(command, events);
+        updateDelegatedCompletionOnlyRunId = resolved.parentRunId;
+        deferredReconcileHostRunId = resolved.deferredReconcileHostRunId;
         break;
+      }
       case "thread.created.record":
         yield* dispatchCreatedThreadRecord(command, events);
         break;
@@ -20480,6 +20548,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { updateDelegatedCompletionOnlyRunId }),
       ...(skipDelegatedCompletionOffer === undefined ? {} : { skipDelegatedCompletionOffer }),
+      ...(deferredReconcileHostRunId === undefined ? {} : { deferredReconcileHostRunId }),
     };
   });
 
@@ -20910,6 +20979,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ))
         ) {
           yield* offerDelegatedCompletionDeliveriesAfterCommit(command.parentThreadId, restore);
+        }
+        if (
+          (command.type === "delegated_task.completion-delivery.acknowledge" ||
+            command.type === "delegated_task.completion-delivery.dispose") &&
+          plan.deferredReconcileHostRunId !== undefined
+        ) {
+          const deferredHostRunId = plan.deferredReconcileHostRunId;
+          yield* retryAfterCommit(
+            `reconcile-steer-host:${command.parentThreadId}:${deferredHostRunId}`,
+            threadDispatch.withLock(
+              command.parentThreadId,
+              reconcileGuardedSteeredHost(command.parentThreadId, deferredHostRunId),
+            ),
+            { threadId: command.parentThreadId, runId: deferredHostRunId },
+          );
         }
 
         if (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) {
@@ -21907,7 +21991,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       options?: {
         readonly sourceRunId?: RunId;
         readonly completedRunId?: RunId;
-        readonly settledSteerHostRunId?: RunId;
+        readonly settledSteer?: {
+          readonly messageId: MessageId;
+          readonly providerTurnId: ProviderTurnId;
+        };
       },
     ) {
       const completedRunId = options?.completedRunId;
@@ -21917,51 +22004,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           retryDelegatedCompletionDeliverySettlement(threadId, completedRunId),
         );
       }
-      const settledSteerHostRunId = options?.settledSteerHostRunId;
-      if (settledSteerHostRunId !== undefined) {
-        yield* threadDispatch
-          .withLock(
+      const settledSteer = options?.settledSteer;
+      if (settledSteer !== undefined) {
+        const reconcileSettledSteer = Effect.gen(function* () {
+          const projection = yield* projectionStore.getThreadRecords(
             threadId,
-            Effect.gen(function* () {
-              const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-                runIds: [settledSteerHostRunId],
-              });
-              const hostRun = runs.find((run) => run.id === settledSteerHostRunId);
-              if (
-                hostRun === undefined ||
-                delegatedTaskTerminalStatus(hostRun.status) === null ||
-                (yield* awaitsCheckpointCapture(hostRun))
-              ) {
-                return;
-              }
-              yield* reconcileEmptiedSteeredDeliveries(threadId, settledSteerHostRunId);
-            }),
-          )
-          .pipe(
-            Effect.catchCauseIf(
-              (cause) => !Cause.hasInterruptsOnly(cause),
-              (cause) =>
-                Effect.logWarning(
-                  "Retrying emptied steered delivery reconciliation after steer settled",
-                  {
-                    threadId,
-                    runId: settledSteerHostRunId,
-                    cause,
-                  },
-                ).pipe(
-                  Effect.andThen(
-                    retryAfterCommit(
-                      `settle:${threadId}:${settledSteerHostRunId}`,
-                      threadDispatch.withLock(
-                        threadId,
-                        retryDelegatedCompletionDeliverySettlement(threadId, settledSteerHostRunId),
-                      ),
-                      { threadId, runId: settledSteerHostRunId },
-                    ),
+            ["messages", "attempts", "providerTurns"],
+            {
+              messageIds: [settledSteer.messageId],
+              providerTurnIds: [settledSteer.providerTurnId],
+            },
+          );
+          const message = projection.messages.find((item) => item.id === settledSteer.messageId);
+          if (message?.delegatedCompletion === undefined) return;
+          const turn = projection.providerTurns.find(
+            (item) => item.id === settledSteer.providerTurnId,
+          );
+          const attempt = projection.attempts.find((item) => item.id === turn?.runAttemptId);
+          const hostRunId = attempt?.runId ?? message.runId;
+          if (hostRunId === null) return;
+          yield* reconcileGuardedSteeredHost(threadId, hostRunId);
+        });
+        yield* threadDispatch.withLock(threadId, reconcileSettledSteer).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning(
+                "Retrying emptied steered delivery reconciliation after steer settled",
+                {
+                  threadId,
+                  messageId: settledSteer.messageId,
+                  cause,
+                },
+              ).pipe(
+                Effect.andThen(
+                  retryAfterCommit(
+                    `reconcile-steer:${threadId}:${settledSteer.messageId}`,
+                    threadDispatch.withLock(threadId, reconcileSettledSteer),
+                    { threadId, messageId: settledSteer.messageId },
                   ),
                 ),
-            ),
-          );
+              ),
+          ),
+        );
       }
       const sourceRunId = options?.sourceRunId;
       if (sourceRunId !== undefined) {

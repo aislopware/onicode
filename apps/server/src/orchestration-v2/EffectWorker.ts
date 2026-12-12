@@ -165,20 +165,11 @@ export const layerExecutor: Layer.Layer<
         function* (effect) {
           const request = effect.request;
           if (request.type !== "provider-turn.steer") return;
-          const { messageId, providerTurnId } = request;
-          const projection = yield* threads.getThreadRecords(
-            effect.threadId,
-            ["messages", "attempts", "providerTurns"],
-            { messageIds: [messageId], providerTurnIds: [providerTurnId] },
-          );
-          const message = projection.messages.find((item) => item.id === messageId);
-          if (message?.delegatedCompletion === undefined) return;
-          const turn = projection.providerTurns.find((item) => item.id === providerTurnId);
-          const attempt = projection.attempts.find((item) => item.id === turn?.runAttemptId);
-          const hostRunId = attempt?.runId ?? message.runId;
-          if (hostRunId === null) return;
           yield* threads.recoverDelegatedTask(effect.threadId, {
-            settledSteerHostRunId: hostRunId,
+            settledSteer: {
+              messageId: request.messageId,
+              providerTurnId: request.providerTurnId,
+            },
           });
         },
         (result, effect) =>
