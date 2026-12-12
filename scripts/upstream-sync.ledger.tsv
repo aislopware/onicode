@@ -8624,3 +8624,4 @@ bcafd50746	take	Recognize ACP MCP calls by toolCall.data.name (dropped upstream 
 0c662b3e5f	take	fix(web): settings pick rows fit on one line (#53142)
 ed27d43421	take	kept canEditScripts, onicode.json, settingFieldPaths, wholeScopedKeyManaged, useManagedPolicy
 447c084656	take	kept ArrowRightLeftIcon, SCOPE_SUMMARY_TEMPLATES string call, divide-border
+ce4877b74a	take	kept syncEnvironments & ~/icons; fixed prompt: messages(template.description)
