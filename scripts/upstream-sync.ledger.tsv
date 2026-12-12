@@ -8837,3 +8837,4 @@ aeb638c8cc	take	Port high-contrast forced-color-adjust classes in color-picker.t
 47ea20114e	take	fix(web): Find in rendered Markdown starts on the first visible match instead of jumping past a Mermaid diagram (#54004)
 b202ad0b2a	take	Port dev app single-instance cleanup & backoff (remapped DesktopClerk second-instance guard to DesktopDeepLinks.ts + test; preserved inspectPort/mockKeychain/loadedBuild)
 1e7b9f4637	take	Port distinct provider counting across machines + 11-locale plural key (preserved single-channel updater imports, updated updateEverything.logic.test.ts)
+4da26d0149	take	fix(web): an issue title in the detail panel reads right to left (#54012)
