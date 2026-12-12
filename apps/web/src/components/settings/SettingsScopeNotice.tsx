@@ -43,7 +43,8 @@ export function SettingsScopeNotice({
   eligibleEnvironmentIds,
   inline = false,
 }: {
-  children: string;
+  /** A line above the choices; leave it out when the page already says what to pick. */
+  children?: string;
   /** Renders inside a section instead of as its own page. */
   inline?: boolean;
   target: "environment" | "all" | "project" | "checkout";
@@ -183,9 +184,11 @@ export function SettingsScopeNotice({
   };
   const notice = (
     <div className="space-y-3">
-      <p role="status" className="text-sm text-muted-foreground">
-        {children}
-      </p>
+      {children ? (
+        <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
+          {children}
+        </p>
+      ) : null}
       <div className="space-y-4">
         {choiceGroups.map((group) =>
           group?.displayName ? (
