@@ -877,41 +877,61 @@ const make = Effect.gen(function* () {
         (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${wanted}` }));
       if (hasLocalBranch || hasOriginBranch) {
         const baseRef = hasLocalBranch ? wanted : `origin/${wanted}`;
-        const remoteBase = startFromOrigin
-          ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef })
+        const remoteTarget = startFromOrigin
+          ? yield* git.resolveWorktreeBaseRemote({ cwd, refName: baseRef })
           : null;
-        return remoteBase === null
-          ? { refName: baseRef, baseRefName: baseRef }
-          : {
-              refName: remoteBase.commitSha,
-              baseRefName: `refs/remotes/${remoteBase.remoteRefName}`,
-            };
-      }
-      // Preserve non-branch refs (tags, commit SHAs, non-origin remotes, `-` / `@{-1}`) and
-      // unfetched remote branches accepted by ThreadLaunchService.checkWorktreeBase.
-      if (
-        startFromOrigin &&
-        !baseBranch.startsWith("refs/tags/") &&
-        !(yield* git.hasCommit({ cwd, refName: `refs/tags/${baseBranch}` }))
-      ) {
-        const remoteBase = yield* git.fetchWorktreeBaseCommit({
-          cwd,
-          refName: baseBranch.replace(/^refs\/remotes\//, ""),
-        });
+        const remoteBase =
+          remoteTarget !== null
+            ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef, remote: remoteTarget })
+            : null;
         if (remoteBase !== null) {
           return {
             refName: remoteBase.commitSha,
             baseRefName: `refs/remotes/${remoteBase.remoteRefName}`,
           };
         }
-      }
-      const resolvedRef = baseBranch === "-" ? "@{-1}" : baseBranch;
-      if (
-        resolvedRef !== "HEAD" &&
-        !resolvedRef.startsWith(":") &&
-        (yield* git.hasCommit({ cwd, refName: resolvedRef }))
-      ) {
-        return { refName: resolvedRef, baseRefName: resolvedRef };
+        // When `startFromOrigin` confirmed the remote deleted this branch, do not start from a
+        // stale `origin/<branch>` tracking ref; fall through to the repository's default branch.
+        if (hasLocalBranch || remoteTarget === null) {
+          return { refName: baseRef, baseRefName: baseRef };
+        }
+      } else {
+        // Preserve non-branch refs (tags, commit SHAs, non-origin remotes, `-` / `@{-1}`) and
+        // unfetched remote branches accepted by ThreadLaunchService.checkWorktreeBase.
+        const remoteRef = baseBranch.replace(/^refs\/remotes\//, "");
+        let confirmedMissingRemoteTrackingRef = false;
+        if (
+          startFromOrigin &&
+          !baseBranch.startsWith("refs/tags/") &&
+          !(yield* git.hasCommit({ cwd, refName: `refs/tags/${baseBranch}` }))
+        ) {
+          const remoteTarget = yield* git.resolveWorktreeBaseRemote({ cwd, refName: remoteRef });
+          if (remoteTarget !== null) {
+            const remoteBase = yield* git.fetchWorktreeBaseCommit({
+              cwd,
+              refName: remoteRef,
+              remote: remoteTarget,
+            });
+            if (remoteBase !== null) {
+              return {
+                refName: remoteBase.commitSha,
+                baseRefName: `refs/remotes/${remoteBase.remoteRefName}`,
+              };
+            }
+            confirmedMissingRemoteTrackingRef =
+              remoteRef === `${remoteTarget.remoteName}/${remoteTarget.branchName}` ||
+              baseBranch === `refs/remotes/${remoteTarget.remoteName}/${remoteTarget.branchName}`;
+          }
+        }
+        const resolvedRef = baseBranch === "-" ? "@{-1}" : baseBranch;
+        if (
+          !confirmedMissingRemoteTrackingRef &&
+          resolvedRef !== "HEAD" &&
+          !resolvedRef.startsWith(":") &&
+          (yield* git.hasCommit({ cwd, refName: resolvedRef }))
+        ) {
+          return { refName: resolvedRef, baseRefName: resolvedRef };
+        }
       }
     }
     const defaultBranch =

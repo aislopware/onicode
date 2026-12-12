@@ -123,6 +123,7 @@ const BLOCK_CHILDREN = new Set([
   "table",
   "details",
   "hr",
+  "section",
   "h1",
   "h2",
   "h3",

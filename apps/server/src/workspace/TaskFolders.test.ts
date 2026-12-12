@@ -1087,6 +1087,46 @@ it.live("starts each repository from the base branch where it has one", () =>
         yield* head(path.join(fromTag.taskFolder.root, "web"), "HEAD"),
         yield* head(web, "main"),
       );
+
+      // When startFromOrigin confirms a remote branch was deleted, stale tracking refs must not
+      // be used; both origin/<branch> and <non-origin>/<branch> fall back to the default branch.
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const webOrigin = path.join(tmp, "web-origin.git");
+      const webMainOriginSha = yield* head(web, "origin/main");
+      yield* run(web, "checkout", "-b", "stale-remote");
+      yield* run(web, "commit", "--allow-empty", "-m", "deleted on remote");
+      yield* run(web, "push", "-q", "origin", "stale-remote");
+      yield* run(web, "remote", "add", "upstream", webOrigin);
+      yield* run(web, "fetch", "-q", "upstream");
+      yield* run(web, "checkout", "main");
+      yield* run(web, "branch", "-D", "stale-remote");
+      yield* run(tmp, "--git-dir", webOrigin, "branch", "-D", "stale-remote");
+      const stalePlan = yield* taskFolders.plan({ projectId, repositories: [{ path: web }] });
+      assert.isNotNull(stalePlan);
+      const fromDeletedOrigin = yield* taskFolders.create({
+        plan: stalePlan!,
+        branch: "from-deleted-origin",
+        projectStart: { refName: "main", baseRefName: "main" },
+        baseBranch: "origin/stale-remote",
+        startFromOrigin: true,
+        projectCommands: "permitted",
+      });
+      assert.equal(
+        yield* head(path.join(fromDeletedOrigin.taskFolder.root, "web"), "HEAD"),
+        webMainOriginSha,
+      );
+      const fromDeletedUpstream = yield* taskFolders.create({
+        plan: stalePlan!,
+        branch: "from-deleted-upstream",
+        projectStart: { refName: "main", baseRefName: "main" },
+        baseBranch: "upstream/stale-remote",
+        startFromOrigin: true,
+        projectCommands: "permitted",
+      });
+      assert.equal(
+        yield* head(path.join(fromDeletedUpstream.taskFolder.root, "web"), "HEAD"),
+        webMainOriginSha,
+      );
     }),
   ),
 );
