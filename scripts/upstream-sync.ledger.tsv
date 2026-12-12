@@ -9004,3 +9004,4 @@ e8b0bb2408	take	fix(cli): keep the completed reply after a Codex reconnect (#544
 7ab46c976b	take	applied 6 zh.json terminology refinements via JSON key merge
 bf594749b9	take	fix(web): math read-aloud loads its speech rules as lazy chunks instead of fetching them (#54508)
 4418497040	take	fix(web): keep right-to-left custom model names in order while editing (#54498)
+fd76428e00	take	strip appendTransaction plugins before rehydrating saved composer undo history
