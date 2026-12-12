@@ -3826,7 +3826,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.isUndefined(terminal.pollUnsafe());
         yield* TestClock.adjust("14 minutes");
       }
-      assert.isDefined(terminal.pollUnsafe(), "the silent turn should retire at its deadline");
+      assert.equal(
+        yield* Queue.take(opened.inactivityChecks),
+        "retired",
+        "the silent turn should retire at its deadline",
+      );
       const failed = (yield* Fiber.join(terminal)).at(-1);
       assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
       assert.include(failed?.type === "turn.terminal" && failed.failure?.message, "15 minutes");

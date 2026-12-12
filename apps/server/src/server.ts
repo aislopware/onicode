@@ -65,6 +65,7 @@ import * as PushGatewayClient from "./push/PushGatewayClient.ts";
 import * as PushHttp from "./push/http.ts";
 import * as PushNotifications from "./push/PushNotifications.ts";
 import * as PushSigningKey from "./push/PushSigningKey.ts";
+import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
@@ -1587,7 +1588,10 @@ const layerMakeRoutes = Layer.mergeAll(
       SpeechSynthesisStreams.layer.pipe(
         Layer.provideMerge(
           Layer.mergeAll(
-            SpeechService.layer.pipe(Layer.provide(layerServerSettings)),
+            SpeechService.layer.pipe(
+              Layer.provide(layerServerSettings),
+              Layer.provide(SpeechCleanupTagger.layer),
+            ),
             SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
             MathSpeech.layer,
           ).pipe(Layer.provide(SpeechModelStore.layer)),

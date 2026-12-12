@@ -22,6 +22,7 @@ import {
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
+  resolveExistingRealPath,
   writePosixLauncher,
 } from "./pinnedRuntime.ts";
 import {
@@ -184,6 +185,7 @@ const repointWindowsShims = Effect.fn("service.service_launcher_client.repoint_w
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
     const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+    const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, "win32");
     const installBinDir =
       environment["ONICODE_INSTALL_BIN_DIR"] ||
@@ -213,7 +215,13 @@ const repointWindowsShims = Effect.fn("service.service_launcher_client.repoint_w
         const contents = yield* fs.readFileString(shim).pipe(Effect.option);
         if (Option.isNone(contents)) return;
         const current = generatedWindowsShimTarget(contents.value);
-        if (current === undefined || !isVersionExecutable(path, versionsDir, current)) return;
+        if (current === undefined) return;
+        // The installer may have reached the same Onicode home through a junction.
+        if (
+          !isVersionExecutable(path, versionsDir, current) &&
+          !isVersionExecutable(path, realVersionsDir, yield* resolveExistingRealPath(current))
+        )
+          return;
         yield* fs.writeFileString(shim, `@echo off\r\n"${target.entryPath}" %*`);
       }).pipe(
         Effect.catchCause((cause) =>

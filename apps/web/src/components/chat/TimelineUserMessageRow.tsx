@@ -26,7 +26,10 @@ import {
 } from "@onicode/client-runtime/state/thread-workflows";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import { resolveUserMessagePresentation } from "@onicode/client-runtime/user-message";
+import {
+  resolveUserMessagePresentation,
+  splitUserMessageFileQuotes,
+} from "@onicode/client-runtime/user-message";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
@@ -636,6 +639,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+  const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
       const record = asKnownContextRecord(candidate);
@@ -1223,7 +1227,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             {fileCardsOnly || audioOnly ? null : (
               <div onCopyCapture={onBodyCopyCapture}>
                 <CollapsibleUserMessageBody
-                  text={resolvedContext.text}
+                  text={body.text}
+                  quotes={body.quotes}
                   renderContextReference={renderContextReference}
                   skills={ctx.skills}
                   markdownCwd={ctx.markdownCwd}
@@ -1431,6 +1436,7 @@ const COLLAPSED_USER_MESSAGE_FADE_MASK = `linear-gradient(to bottom, black calc(
 
 const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {
   text: string;
+  quotes: ReturnType<typeof splitUserMessageFileQuotes>["quotes"];
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ServerProviderSkill>;
   markdownCwd: string | undefined;
@@ -1439,7 +1445,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
-  const hasVisibleBody = props.text.trim().length > 0;
+  const hasVisibleBody = props.text.trim().length > 0 || props.quotes.length > 0;
   const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(
     props.collapsible !== false && hasVisibleBody,
   );
@@ -1467,13 +1473,21 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               : undefined
           }
         >
-          <div ref={contentRef}>
+          <div
+            ref={contentRef}
+            className={props.quotes.length ? "flex min-w-0 flex-col gap-2.5" : undefined}
+          >
             <UserMessageBody
               text={props.text}
               renderContextReference={props.renderContextReference}
               skills={props.skills}
               markdownCwd={props.markdownCwd}
             />
+            {props.quotes.map(({ record, start }) => (
+              <div key={start} className="min-w-0">
+                {props.renderContextReference(record)}
+              </div>
+            ))}
           </div>
         </div>
       ) : null}

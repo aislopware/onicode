@@ -54,6 +54,12 @@ vi.mock("../../components/ui/AppSymbol", () => ({
 vi.mock("../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ scale: 1 }),
 }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => ({ session: { showSilenceNote: () => false } }),
+}));
+vi.mock("./VoiceInputProvider", () => ({
+  voiceInputAtom: {},
+}));
 
 import { ComposerDictationButton, ComposerDictationCancelAction } from "./ComposerDictationControl";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
@@ -76,11 +82,11 @@ function renderControls(
     act(() => root.unmount());
     container.remove();
   });
-  const presentation = resolveVoiceComposerPresentation(state, 5);
+  const presentation = resolveVoiceComposerPresentation(state);
   act(() => {
     root.render(
       <>
-        <ComposerDictationCancelAction presentation={presentation} onCancel={handlers.onCancel} />
+        <ComposerDictationCancelAction state={state} onCancel={handlers.onCancel} />
         <ComposerDictationButton
           state={state}
           statusLabel={presentation.statusLabel}

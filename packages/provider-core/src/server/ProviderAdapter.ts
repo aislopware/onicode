@@ -14,6 +14,7 @@ import {
   MessageId,
   ModelSelection,
   NodeId,
+  NonNegativeInt,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
@@ -258,6 +259,10 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadDisposition: Schema.Literals(["reusable", "broken"]),
     /** The provider dropped this turn's request before persisting it to native history. */
     promptDropped: Schema.optional(Schema.Literal(true)),
+    /** In-turn network recovery attempts already spent before this terminal failure. */
+    priorNetworkRetries: Schema.optional(NonNegativeInt),
+    /** Explicit recovery veto when prompt delivery is unknown or teardown failed. */
+    recoveryBlocked: Schema.optional(Schema.Boolean),
     /** Child turns outlive root failure and report their own terminals; otherwise open children settle. */
     childTurnsContinue: Schema.optional(Schema.Literal(true)),
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
@@ -611,6 +616,8 @@ export interface ProviderAdapterV2TurnInput {
   readonly nativeThreadHasTurns?: boolean;
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
+  /** Remaining in-turn network retries allowed for a recovery continuation; absent means full allowance. */
+  readonly remainingNetworkRetries?: number | undefined;
   readonly resume?: true;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;

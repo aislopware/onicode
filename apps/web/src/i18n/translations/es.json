@@ -58,11 +58,6 @@
     " no permite comandos de diseño de worktrees de proyectos."
   ],
   "8c98e3bc48894bde": ["La política de ", ["organization"], " no permite entornos vinculados."],
-  "7f077a6f7a5a8548": [
-    "Prepara el contexto mientras el agente trabaja con ",
-    ["providers"],
-    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
-  ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",
   "6df173423afc9e8e": "Antes de que caduque la caché (beta)",
@@ -4426,8 +4421,6 @@
     ]
   ],
   "7ac271fd763812bc": "Mensaje en cola",
-  "d01cbbcbbb3545c6": "Subir",
-  "020d18c320e5dd3f": "Bajar",
   "45fefda8ed839d5d": "No se pudo sincronizar el hilo.",
   "da591440b6b0d949": "No se pudo cargar la actividad anterior.",
   "716d2957c562c136": "El historial de trabajo cambió. Vuelve a cargarlo.",
@@ -4484,7 +4477,6 @@
   "66b784f787acf8c1": "Ya hay otra grabación de voz activa.",
   "8863b8ff85b21afd": "La transcripción de voz no está disponible.",
   "2f7255bb3a8f19cc": "La entrada de voz necesita acceso al micrófono.",
-  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono.",
   "9f7fb2408b2b8d4c": "No se pudo iniciar la grabación de voz.",
   "1772cf06f647b1bf": "Se interrumpió la grabación de voz.",
   "5b8c82da953a2290": "La entrada de voz se detuvo al pasar la app a segundo plano.",
@@ -7849,7 +7841,6 @@
   "6218c3fb8624cbcd": "Solo notificaciones",
   "763ad513af5fa9d2": "Solo sonido",
   "9dd3469b2a5a9163": "Notificaciones con sonido",
-  "1fc9a5b50f2757e7": "No se pudo abrir la ventana del hilo",
   "df4264a13829e7f0": "Cargando mensajes…",
   "31bba4f1e8eedc76": "Sincronizando mensajes…",
   "b93a0fc300745519": "No se pudieron sincronizar los mensajes",
@@ -7890,8 +7881,6 @@
   "39616a09efe97827": "Estándar",
   "46869d51bf04342d": "Bloquear relación de aspecto",
   "7dbe0ec516217751": "Desbloquear relación de aspecto",
-  "9bcd5d376f71671d": "Esta pestaña del navegador está en la ventana principal",
-  "8d5cae422ef84b98": "Volver a la ventana principal para ver el navegador",
   "ccb938b1de43bad1": [["label"], ". Usa las flechas para cambiar el tamaño."],
   "8fef72f17b8b2003": "Cambiar el tamaño del viewport desde el borde izquierdo",
   "4273d02029fb65eb": "Cambiar el tamaño del viewport desde el borde derecho",
@@ -8217,7 +8206,6 @@
   "809d0e3585ae77f9": "Los hilos de subagentes no pueden iniciar chats laterales.",
   "2bf8fbd744403f7e": "Los chats laterales aún no están listos. Vuelve a intentarlo en un momento.",
   "9d41bd09a6e0a18a": "Actualiza el servidor de Onicode de este entorno para usar chats laterales.",
-  "7ce4baaec52762dd": "Vuelve a la ventana principal para iniciar un chat lateral.",
   "04c97ae61f290b83": "Los chats laterales empiezan después del primer mensaje.",
   "48b6684ebd5e0190": "Disponible cuando el worktree del hilo esté configurado.",
   "f8abce94738017ae": "No se pudo compactar el contexto.",
@@ -8602,9 +8590,6 @@
   "b787aa9ced655c64": "Portátil",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Estación de trabajo",
-  "de15a761c845d969": "Coincidencia anterior",
-  "0a64b8e3c2f85eed": "Coincidencia siguiente",
-  "a5c773ea160bd33a": "Cerrar búsqueda",
   "2622efbd254ba5c2": "Obteniendo los últimos cambios…",
   "25062252ee139088": "Iniciando la acción de control de versiones…",
   "ee305820609daa52": [
@@ -10078,7 +10063,6 @@
   "0f1b6a056664b5d9": "No se puede abrir la ruta",
   "6a3e1703658aff72": "No se puede inicializar libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Cierra y vuelve a abrir la terminal para reintentarlo."],
-  "75564189a4660dd1": "Buscar en la terminal",
   "7ddf4a6c388df5f9": "Individual",
   "8439849a7c713585": "Apiladas",
   "bceed73aed25e9b6": "En paralelo",
@@ -11016,11 +11000,11 @@
   "8203f2f0724e25c3": "Comentar el texto seleccionado",
   "392f151cfaf9c7cc": "Enter para guardar el comentario de la cita; Command/Ctrl+Enter para guardar y enviar; Shift+Enter para una línea nueva.",
   "fc064ca26ee7531b": "Agregar un comentario opcional…",
-  "49e356fb6a8bc6f1": ["Guardar en el editor (", ["shortcut"], ")"],
   "5faaba2f94d48413": "Acortar comentario",
-  "55ea4384a5bea291": "Guardar",
+  "49e356fb6a8bc6f1": ["Guardar en el editor (", ["shortcut"], ")"],
   "b667ece21d884a48": ["Guardar y enviar (", ["shortcut"], ")"],
   "5b77aa0071e5b735": "Enviar",
+  "55ea4384a5bea291": "Guardar",
   "f4238bce6dd83f34": [
     "Los comentarios pueden tener hasta",
     " ",
@@ -11295,7 +11279,6 @@
   "3f3fb47cac945d51": "Deteniendo",
   "e7bc4bcbd3a22324": "Detener la generación",
   "5274e0fdc6fa45c5": "Deteniendo…",
-  "00965e5fc25107db": ["Interrumpir (", ["shortcut"], ")"],
   "54ecd49e45235577": "Interrumpir",
   "b81daff902d87761": "Pregunta anterior",
   "786e36352b17e2bf": "Anterior",
@@ -11633,7 +11616,6 @@
   "e302f2ff8b95e12b": "No se pudo copiar la ruta relativa",
   "62464c2e857ca14f": "No se pudo copiar la ruta completa",
   "c0da2587fc795ced": "Vista previa del contenido",
-  "0a669d9783403000": "Abrir diff",
   "ca22903258f8a238": "Abrir en el navegador integrado",
   "46377bad527326ed": "Descargar",
   "ca2745d6d9c14356": ["Opciones de archivo de ", ["label"]],
@@ -12460,9 +12442,6 @@
   "a082cfba804653ff": ["Contexto: ", ["used"], " % usado"],
   "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
-  "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
-  "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
   "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
   "faee49a94a7f52f7": ["Se restablece en ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], " % restante"],
@@ -12483,6 +12462,9 @@
   "eb14f029220a1981": "Descartar error",
   "e2dd1df33d37f171": "Se alcanzó el límite de uso de ChatGPT",
   "847d9f569fae7112": "Copiar solicitud para el administrador",
+  "de15a761c845d969": "Coincidencia anterior",
+  "0a64b8e3c2f85eed": "Coincidencia siguiente",
+  "a5c773ea160bd33a": "Cerrar búsqueda",
   "4a4f474fd09e90fd": ["Moviendo a ", ["machine"]],
   "735861fe5a3126ac": ["Continúa en ", ["machine"]],
   "54636ba8f7b5d514": "Este hilo se movió aquí a través de un vínculo limitado",
@@ -15897,23 +15879,6 @@
   ],
   "becf3e34a74397c7": "No se pudo comprobar la pertenencia a la pila",
   "6b9d2b7e175ebfa0": "Comprobando la pertenencia a la pila…",
-  "1957ad8996a70911": [
-    "En cola (#",
-    ["position"],
-    ", ",
-    [
-      "state",
-      "select",
-      {
-        "locked": "bloqueada",
-        "mergeable": "lista para fusionar",
-        "other": "esperando comprobaciones",
-        "queued": "en espera",
-        "unmergeable": "no se puede fusionar"
-      }
-    ],
-    ")"
-  ],
   "d3e7281c3d7f33f1": "Fusión automática",
   "d37a348d26551bcc": [
     "Contraer el panel de la ",
@@ -19115,7 +19080,6 @@
   "1c49865d3474a6fc": "Hilo: siguiente",
   "f3d8f81de0f3f663": "Hilo: resolver",
   "81af34b9e2bb4ed7": "Hilo: fijar",
-  "33f48a29f21532b7": "Hilo: abrir en ventana independiente",
   "8298dd9ebe225f36": "Hilo: regenerar título",
   "e1fd2948276c18e3": "Hilo: deshacer",
   "a3bcedcc70a86ee9": "Uso: coste",
@@ -19185,7 +19149,6 @@
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "d15c3375b72fa1de": "Muestra los hilos de las carpetas en dos líneas: el título y, debajo, los elementos que colocas en la tarjeta de hilo de la barra lateral en Apariencia.",
   "6601877529f4e924": "Filas de carpeta en dos líneas",
-  "4d8fc9313e363b2d": "Abre un hilo en su propia ventana desde el menú de su título o con clic derecho.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
   "c7db92800b6b1f4c": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio Onicode de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
   "b43641ed4dc3539a": "Flujos de trabajo",
@@ -19193,7 +19156,6 @@
   "a8db80235fa5f820": "Restablecer las ejecuciones omitidas conservadas al valor predeterminado",
   "b02798098387a77e": "Ejecuciones omitidas conservadas",
   "bb45f1f3e73b1a88": "Mixto",
-  "bfe8496c33b2169d": "Compactación en segundo plano",
   "830cf538cac08412": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de Onicode en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "3836976622328d61": "Qué pueden hacer allí los agentes de aquí",
@@ -19675,6 +19637,7 @@
   "6cb2ba29a0e46a59": "La prueba del micrófono no está disponible en este navegador. Usa HTTPS o la app de escritorio.",
   "e1acd960a4559a88": "No se grabó audio. Inténtalo de nuevo.",
   "d951f80d14c53fe4": "No se pudo grabar el audio del micrófono. Inténtalo de nuevo.",
+  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono.",
   "44e71e90eca5da2f": "No se pudo acceder al micrófono.",
   "81884cf4474c0fab": "Grabar",
   "dd2d9da97c1faf1f": "Tiempo de grabación",
@@ -22502,7 +22465,6 @@
   "851cfdd5c0526192": "Restablecer las plantillas de pull request al valor predeterminado",
   "1bc708752a0c225c": "Seguir las plantillas de pull request",
   "4125238369262ae7": "Modelo para los mensajes de commit, el texto de las pull requests y los nombres de ramas o marcadores. Si está desactivado, se usa el modelo de generación de texto configurado para este entorno.",
-  "0a8e9faa011e7f80": ["Restablecer ", ["title"], " al valor predeterminado"],
   "bfd67f86669476ae": "No se guardó el modelo de escritura para el control de versiones",
   "33e5bc3860f0adaf": "No se guardó el modelo de escritura",
   "3bf1007d65221692": "Usar un modelo de escritura distinto para el control de versiones",
@@ -22751,19 +22713,6 @@
   "b0448bb421176d00": ["Sincronizado · ", ["count"], " equipos"],
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " equipos accesibles"],
   "062d35b77066ccc5": "1 equipo",
-  "1e09bda1a46f3985": "Cobertura de sincronización",
-  "a0e0096977bb9611": [
-    ["bound"],
-    " de ",
-    ["totalRepos"],
-    " repositorios vinculados · ",
-    ["synced"],
-    " de ",
-    ["totalNotes"],
-    " notas sincronizadas"
-  ],
-  "d83089669a5cd9ca": [["count"], " con remoto cambiado"],
-  "8b276c8eecc61ac3": [["count"], " retenidas"],
   "a8fcd117cea78144": [["count"], " cifradas"],
   "bbbe435fa85cb367": "Cifrado de extremo a extremo con la clave de cada equipo. Sincroniza claves API y tokens OAuth de proveedores, cabeceras/env y sesiones OAuth de MCP, tokens de control de versiones y claves de voz. Los inicios de sesión de Claude CLI permanecen en el llavero del sistema.",
   "090209815d74f169": "Máquinas en este perfil",
@@ -22847,19 +22796,10 @@
   "a746e464a428cd43": "Los equipos seleccionados descartan su configuración local separada y adoptan este perfil compartido de inmediato.",
   "97da54536213ed17": "Unirse a un perfil existente…",
   "937f78c821fc8c0c": "Crear perfil de sincronización",
-  "c51866382504d968": "Relay configurado pero no utilizable en este equipo",
-  "354e825c36692025": "Aprueba la configuración de relay sincronizada en Requiere atención antes de que este equipo pueda sincronizar a través de él.",
-  "c84894029f2b1775": "Añade credenciales de relay S3 en este equipo para que pueda conectarse a tu relay compartido.",
-  "4abded1c659ab025": "La política administrada de tu organización bloquea la sincronización por relay en este equipo.",
-  "344aa4257ba93420": "Revisa tu configuración de relay para que los equipos sin conexión sigan sincronizados.",
-  "8cd3bed98a2df980": "Configurar relay",
-  "ffbabef61017fb1d": "No se puede acceder a otros equipos",
-  "1039eb8012484abc": "No hay ningún otro equipo conectado actualmente ni un relay configurado. Configura un relay para sincronizar cambios aunque los equipos no estén en línea al mismo tiempo.",
   "6a0ba286ff1cc99d": "Se detectaron anulaciones locales separadas",
   "01a32d435eddd605": "Eliminar todas las anulaciones locales",
   "b14d921976ac882c": "Añadir máquina…",
   "2b3ba291c3dc8eae": "Salir del perfil…",
-  "f42e8ca9284e6e82": "Revisar y vincular",
   "d9c7c1db04b4e789": "Sincronizar credenciales",
   "2756e04d7d32a352": "Cargando equipos…",
   "557a92f5a97dfded": "Leyendo los equipos sincronizados de este perfil.",
@@ -23857,6 +23797,7 @@
   "a13bf104e9658b64": "Conecta los checkouts seleccionados, o actualiza sus entornos, para restablecer esta anulación.",
   "ccbf9b85953438d9": "Conecta los entornos para restablecer estas anulaciones.",
   "bb07d11abf370eed": "Detalles de la política en segundo plano",
+  "0a8e9faa011e7f80": ["Restablecer ", ["title"], " al valor predeterminado"],
   "c0b6755ebd063022": "Restablecer la anulación al valor predeterminado",
   "e84e6c201ab89df1": "Restablecer al valor heredado",
   "4bec371d2bc40155": "Varía entre los entornos seleccionados",
@@ -23950,7 +23891,6 @@
   "6a6e92b79568d715": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador título de ventana título de pestaña alt tab barra de tareas estado del hilo orden en curso aprobación",
   "250a9fc4b7e8bbda": "beta flujo de trabajo workflow ejecuciones duraderas automatización pasos programación webhook carpeta",
   "ad9c3407cab83d7a": "workflow flujo historial retención eliminar antiguas ejecuciones omitidas webhook history retention skipped runs",
-  "ab8f35e31aabf233": "beta compactar compactación contexto ventana de contexto resumir pausa codex claude pi opencode",
   "53893f6abff70b43": "beta worktree rápido checkout clonar apfs copy-on-write caché macos velocidad",
   "7980d0b2268783f3": "enviar audio del micrófono dictado destino voz habla stt transcripción entorno máquina consentimiento privacidad nube OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
@@ -24234,16 +24174,6 @@
     },
     " pendientes"
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " hilo con pull request"],
-        "other": [["shown"], " hilos con pull request"]
-      }
-    ]
-  ],
   "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
   "fff4e0dabbb7668d": "Nuevo hilo en el grupo",
   "e63f39d2dec63ede": "Desfijar grupo",
@@ -24354,6 +24284,26 @@
       {
         "=1": "Desfijado,",
         "other": ["Desfijados ", ["count"], ","]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Actualizar ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " proveedor"],
+        "other": [["providers"], " proveedores"]
+      }
+    ],
+    " en ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " máquina"],
+        "other": [["machines"], " máquinas"]
       }
     ]
   ],
@@ -24687,26 +24637,6 @@
       {
         "one": ["Se actualizó ", ["servers"], " servidor"],
         "other": ["Se actualizaron ", ["servers"], " servidores"]
-      }
-    ]
-  ],
-  "44f4b38d4af447bd": [
-    "Actualizar ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " proveedor"],
-        "other": [["providers"], " proveedores"]
-      }
-    ],
-    " en ",
-    [
-      "machines",
-      "plural",
-      {
-        "one": [["machines"], " máquina"],
-        "other": [["machines"], " máquinas"]
       }
     ]
   ],
@@ -25720,5 +25650,80 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo con pull request"],
+        "other": [["shown"], " hilos con pull request"]
+      }
+    ]
+  ],
+  "1957ad8996a70911": [
+    "En cola (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "lista para fusionar",
+        "other": "esperando comprobaciones",
+        "queued": "en espera",
+        "unmergeable": "no se puede fusionar"
+      }
+    ],
+    ")"
+  ],
+  "7f077a6f7a5a8548": [
+    "Prepara el contexto mientras el agente trabaja con ",
+    ["providers"],
+    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+  ],
+  "bfe8496c33b2169d": "Compactación en segundo plano",
+  "ab8f35e31aabf233": "beta compactar compactación contexto ventana de contexto resumir pausa codex claude pi opencode",
+  "0a669d9783403000": "Abrir diff",
+  "75564189a4660dd1": "Buscar en la terminal",
+  "7ce4baaec52762dd": "Vuelve a la ventana principal para iniciar un chat lateral.",
+  "1fc9a5b50f2757e7": "No se pudo abrir la ventana del hilo",
+  "9bcd5d376f71671d": "Esta pestaña del navegador está en la ventana principal",
+  "8d5cae422ef84b98": "Volver a la ventana principal para ver el navegador",
+  "33f48a29f21532b7": "Hilo: abrir en ventana independiente",
+  "4d8fc9313e363b2d": "Abre un hilo en su propia ventana desde el menú de su título o con clic derecho.",
+  "00965e5fc25107db": ["Interrumpir (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Subir",
+  "020d18c320e5dd3f": "Bajar",
+  "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
+  "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
+  "d5fee41d56b41893": "Extracto de archivo",
+  "1d693f240f41851d": "Citar",
+  "dcb66ca96253d444": "Citar selección en el cuadro de mensaje",
+  "d1e9fedec3944e77": "Comentar la selección",
+  "742ebcf8df19d4d8": "Comentar",
+  "1e09bda1a46f3985": "Cobertura de sincronización",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " de ",
+    ["totalRepos"],
+    " repositorios vinculados · ",
+    ["synced"],
+    " de ",
+    ["totalNotes"],
+    " notas sincronizadas"
+  ],
+  "d83089669a5cd9ca": [["count"], " con remoto cambiado"],
+  "8b276c8eecc61ac3": [["count"], " retenidas"],
+  "c51866382504d968": "Relay configurado pero no utilizable en este equipo",
+  "354e825c36692025": "Aprueba la configuración de relay sincronizada en Requiere atención antes de que este equipo pueda sincronizar a través de él.",
+  "c84894029f2b1775": "Añade credenciales de relay S3 en este equipo para que pueda conectarse a tu relay compartido.",
+  "4abded1c659ab025": "La política administrada de tu organización bloquea la sincronización por relay en este equipo.",
+  "344aa4257ba93420": "Revisa tu configuración de relay para que los equipos sin conexión sigan sincronizados.",
+  "8cd3bed98a2df980": "Configurar relay",
+  "ffbabef61017fb1d": "No se puede acceder a otros equipos",
+  "1039eb8012484abc": "No hay ningún otro equipo conectado actualmente ni un relay configurado. Configura un relay para sincronizar cambios aunque los equipos no estén en línea al mismo tiempo.",
+  "f42e8ca9284e6e82": "Revisar y vincular"
 }
