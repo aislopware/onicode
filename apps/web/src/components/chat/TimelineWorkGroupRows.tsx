@@ -1063,7 +1063,7 @@ function LiveRecentStepsRail({
                   text={escapeAsterisksOutsideMath(step.text)}
                   cwd={markdownCwd}
                   parseRawHtml={false}
-                  extensions={thoughtPreviewMarkdown(gt`Thinking`)}
+                  extensions={thoughtPreviewMarkdown(gt`Thinking`, "text")}
                 />
               ) : (
                 step.text
