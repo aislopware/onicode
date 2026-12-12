@@ -8919,3 +8919,4 @@ bd8bcb17cf	skip	mobile-nitro removed; classic RN SettingsScheduledTasksRouteScre
 644f440df2	take	clean port
 6c62554d0f	take	adapted: omitted mobile-nitro ComposerCommandMenu.tsx
 b048271557	skip	kept Onicode's resolveExistingRealPath ownsTarget in cli/update.ts: already handles Windows junction shims (including pruned targets and multi-junction aliases) with comprehensive test coverage
+d3c0fc8379	take	adapted: preserved stampProviderThreads, guardCommandStatusRegressions, checkpointCaptureEffectId, and PR #1110 crashContinuationEffect
