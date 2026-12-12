@@ -811,10 +811,48 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       `;
       assert.deepEqual(yield* indexedThreads, [parent]);
 
+      // Soft-deleting and departing via payload_json also fire the narrowed FTS triggers.
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET deleted_at = '2026-09-27T02:05:00.000Z'
+        WHERE thread_id = ${parent}
+      `;
+      assert.deepEqual(yield* indexedThreads, []);
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET deleted_at = NULL
+        WHERE thread_id = ${parent}
+      `;
+      assert.deepEqual(yield* indexedThreads, [parent]);
+
+      const [parentRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${parent}
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.handoff', json('{"state":"departed"}'))
+        WHERE thread_id = ${parent}
+      `;
+      assert.deepEqual(yield* indexedThreads, []);
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = ${parentRow!.payload_json}
+        WHERE thread_id = ${parent}
+      `;
+      assert.deepEqual(yield* indexedThreads, [parent]);
+
       // total_changes counts trigger writes, so 1 means the index was untouched.
       const changes = sql<{ readonly n: number }>`SELECT total_changes() AS n`.pipe(
         Effect.map(([row]) => row?.n ?? 0),
       );
+      const beforeTouch = yield* changes;
+      yield* ProjectionStore.writeThreadTouches(
+        sql,
+        new Map([[parent, "2026-09-27T03:00:00.000Z"]]),
+      );
+      assert.strictEqual((yield* changes) - beforeTouch, 1);
+      assert.deepEqual(yield* indexedThreads, [parent]);
+
       const before = yield* changes;
       yield* sql`
         UPDATE orchestration_v2_projection_messages
@@ -1916,6 +1954,34 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
       assert.deepEqual(
         titles.threads?.map((row) => row.id),
         [old],
+      );
+
+      // A touch leaves payload_json byte-identical while older-settled title search overlays updated_at.
+      const touchedAt = at(95);
+      const [beforeOldRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${old}
+      `;
+      yield* ProjectionStore.writeThreadTouches(
+        sql,
+        new Map([[old, DateTime.formatIso(touchedAt)]]),
+      );
+      const [afterOldRow] = yield* sql<{
+        readonly payload_json: string;
+        readonly updated_at: string;
+      }>`
+        SELECT payload_json, updated_at FROM orchestration_v2_projection_threads WHERE thread_id = ${old}
+      `;
+      assert.strictEqual(afterOldRow?.payload_json, beforeOldRow?.payload_json);
+      assert.strictEqual(afterOldRow?.updated_at, DateTime.formatIso(touchedAt));
+      const touchedTitles = yield* run({ titlesOnly: true });
+      assert.strictEqual(
+        DateTime.formatIso(touchedTitles.threads![0]!.updatedAt),
+        DateTime.formatIso(touchedAt),
+      );
+      const touchedTitleMatches = yield* search.searchThreads({ query: "plover", limit: 5 });
+      assert.include(
+        touchedTitleMatches.matches.map((match) => match.threadId),
+        old,
       );
       yield* Effect.forEach(
         Array.from({ length: 50 }, (_, index) => {

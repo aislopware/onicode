@@ -37,6 +37,7 @@ import {
   type PullRequestPushTargetShape,
 } from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import type * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
+import * as BunBinary from "../../codeMode/bunBinary.ts";
 import type { CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
 import {
   codeModeRoots,
@@ -208,6 +209,8 @@ export interface AntigravityAdapterV2Options {
   ) => Effect.Effect<CodeModeThreadDirs, OniError>;
   /** Hands Onicode's skills to each agy process and hides the thread's switched-off ones. */
   readonly skillDelivery?: SkillDelivery.SkillDelivery["Service"];
+  /** Shared Bun runtime used for the lightweight plugin MCP bridge when installed. */
+  readonly bunRuntime?: BunBinary.BunRuntime["Service"];
 }
 
 /** agy reads profile plugins after the session starts; without Onicode's tools a turn is useless. */
@@ -314,6 +317,8 @@ interface AntigravityFlavorServices {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly host: ProviderHost.ProviderHost["Service"];
+  readonly bunRuntime?: BunBinary.BunRuntime["Service"];
+  readonly adapterScope?: Scope.Scope;
 }
 
 export function makeAntigravityAcpAdapterFlavor(
@@ -613,6 +618,16 @@ export function makeAntigravityAcpAdapterFlavor(
         yield* ensureOnicodePlugin({
           profileDirectory: pluginRoute.profileDirectory,
           self: options.selfInvocation,
+          ...(options.bunRuntime === undefined || options.host === undefined
+            ? {}
+            : {
+                bun: options.bunRuntime,
+                stateDir: options.host.paths.stateDir,
+                sessionScope: scope,
+                ...(options.adapterScope === undefined
+                  ? {}
+                  : { warmupScope: options.adapterScope }),
+              }),
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, options.fileSystem),
           Effect.provideService(Path.Path, options.path),
@@ -1274,11 +1289,16 @@ export function makeAntigravityAcpAdapterFlavor(
 export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(function* (
   options: AntigravityAdapterV2Options,
 ) {
+  const bunRuntime =
+    options.bunRuntime ?? Option.getOrUndefined(yield* Effect.serviceOption(BunBinary.BunRuntime));
+  const adapterScope = Option.getOrUndefined(yield* Effect.serviceOption(Scope.Scope));
   const services: AntigravityFlavorServices = {
     random: yield* SecureRandom.SecureRandom,
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
+    ...(bunRuntime === undefined ? {} : { bunRuntime }),
+    ...(adapterScope === undefined ? {} : { adapterScope }),
   };
   return yield* makeAcpAdapterV2({
     instanceId: options.instanceId,

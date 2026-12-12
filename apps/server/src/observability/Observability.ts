@@ -90,6 +90,7 @@ export const layer = Layer.unwrap(
 
         return Layer.mergeAll(
           Layer.succeed(Tracer.Tracer, heapAttribution.tracer),
+          Layer.succeed(HeapAttribution.ActiveSpanTracker, heapAttribution.spanTracker),
           BrowserTraceCollector.layer(sink, { sampleRoutineSpans }),
         );
       }),

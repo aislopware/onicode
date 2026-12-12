@@ -518,9 +518,12 @@ const cleanupFixture = (
                   : outboxStatus !== null &&
                       strings.join("").includes("orchestration_v2_effect_outbox")
                     ? [{ status: outboxStatus }]
-                    : strings.join("").includes("SELECT t.payload_json, p.workspace_root")
+                    : strings
+                          .join("")
+                          .includes("SELECT t.payload_json, t.updated_at, p.workspace_root")
                       ? deletedThreads.map((thread) => ({
                           payload_json: JSON.stringify(thread),
+                          updated_at: DateTime.formatIso(thread.updatedAt),
                           workspaceRoot:
                             projectRoots.find(
                               (_root, index) => thread.projectId === `project-${index + 1}`,

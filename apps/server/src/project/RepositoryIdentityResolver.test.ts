@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { vi } from "vite-plus/test";
 
@@ -627,5 +628,567 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       expect(identity?.owner).toBe("Onicode");
       expect(identity?.name).toBe("onicode");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  it.effect(
+    "avoids spawning git across repeated sweeps for non-git and remote-less folders even while files and HEAD churn",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const nonGitDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-sweep-nongit-",
+        });
+        const noRemoteDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-sweep-noremote-",
+        });
+        const globalConfigDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-sweep-global-",
+        });
+        vi.stubEnv("GIT_CONFIG_GLOBAL", path.join(globalConfigDir, "gitconfig"));
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+
+        yield* git(noRemoteDir, ["init"]);
+        yield* git(noRemoteDir, [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "initial",
+        ]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const runs: Array<ReadonlyArray<string>> = [];
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                runs.push(input.args);
+                return runner.run(input);
+              }),
+          }),
+        );
+
+        expect(yield* resolver.resolve(nonGitDir)).toBeNull();
+        expect(yield* resolver.resolve(noRemoteDir)).toBeNull();
+        expect(runs.length).toBeGreaterThan(0);
+
+        runs.length = 0;
+
+        // File churn in a non-git folder and commits/branch switches in a remote-less repo must
+        // not invalidate the 15-minute negative cache across minute-by-minute sweeps.
+        for (let sweep = 0; sweep < 10; sweep++) {
+          yield* TestClock.adjust("65 seconds");
+          yield* fileSystem.writeFileString(path.join(nonGitDir, `note-${sweep}.txt`), `${sweep}`);
+          if (sweep === 1) {
+            yield* git(noRemoteDir, ["checkout", "-b", "feature-churn"]);
+          } else if (sweep === 2) {
+            yield* git(noRemoteDir, [
+              "-c",
+              "user.name=Test",
+              "-c",
+              "user.email=test@example.com",
+              "-c",
+              "commit.gpgsign=false",
+              "commit",
+              "--allow-empty",
+              "-m",
+              "churn",
+            ]);
+          }
+          expect(yield* resolver.resolve(nonGitDir)).toBeNull();
+          expect(yield* resolver.resolve(noRemoteDir)).toBeNull();
+        }
+        expect(runs).toEqual([]);
+
+        // Once the 15-minute TTL expires, the resolver re-checks git.
+        yield* TestClock.adjust("5 minutes");
+        expect(yield* resolver.resolve(nonGitDir)).toBeNull();
+        expect(yield* resolver.resolve(noRemoteDir)).toBeNull();
+        expect(runs.length).toBeGreaterThan(0);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect(
+    "detects git remote add origin immediately with zero clock advance in both a main checkout and a worktree",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-worktree-remote-",
+        });
+        const mainDir = path.join(tempRoot, "main");
+        const worktreeDir = path.join(tempRoot, "worktree");
+        yield* fileSystem.makeDirectory(mainDir);
+        vi.stubEnv("GIT_CONFIG_GLOBAL", path.join(tempRoot, "gitconfig"));
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+
+        yield* git(mainDir, ["init"]);
+        yield* git(mainDir, [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "initial",
+        ]);
+        yield* git(mainDir, ["worktree", "add", "-b", "wt-branch", worktreeDir]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const runs: Array<ReadonlyArray<string>> = [];
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                runs.push(input.args);
+                return runner.run(input);
+              }),
+          }),
+        );
+
+        expect(yield* resolver.resolve(mainDir)).toBeNull();
+        expect(yield* resolver.resolve(worktreeDir)).toBeNull();
+
+        runs.length = 0;
+        expect(yield* resolver.resolve(mainDir)).toBeNull();
+        expect(yield* resolver.resolve(worktreeDir)).toBeNull();
+        expect(runs).toEqual([]);
+
+        yield* git(mainDir, ["remote", "add", "origin", "git@github.com:Onicode/onicode.git"]);
+
+        const mainIdentity = yield* resolver.resolve(mainDir);
+        const worktreeIdentity = yield* resolver.resolve(worktreeDir);
+        expect(mainIdentity?.canonicalKey).toBe("github.com/onicode/onicode");
+        expect(worktreeIdentity?.canonicalKey).toBe("github.com/onicode/onicode");
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect(
+    "detects git init in cwd and in an ancestor folder immediately with zero clock advance",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwdRepo = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-init-cwd-",
+        });
+        const parentRepo = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-init-parent-",
+        });
+        const nestedSubdir = path.join(parentRepo, "packages", "app");
+        yield* fileSystem.makeDirectory(nestedSubdir, { recursive: true });
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const runs: Array<ReadonlyArray<string>> = [];
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                runs.push(input.args);
+                return runner.run(input);
+              }),
+          }),
+        );
+
+        expect(yield* resolver.resolve(cwdRepo)).toBeNull();
+        expect(yield* resolver.resolve(nestedSubdir)).toBeNull();
+
+        runs.length = 0;
+        expect(yield* resolver.resolve(cwdRepo)).toBeNull();
+        expect(yield* resolver.resolve(nestedSubdir)).toBeNull();
+        expect(runs).toEqual([]);
+
+        yield* git(cwdRepo, ["init"]);
+        yield* git(cwdRepo, ["remote", "add", "origin", "git@github.com:Onicode/cwd-repo.git"]);
+        expect((yield* resolver.resolve(cwdRepo))?.canonicalKey).toBe(
+          "github.com/onicode/cwd-repo",
+        );
+
+        yield* git(parentRepo, ["init"]);
+        yield* git(parentRepo, [
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:Onicode/parent-repo.git",
+        ]);
+        expect((yield* resolver.resolve(nestedSubdir))?.canonicalKey).toBe(
+          "github.com/onicode/parent-repo",
+        );
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect.each(["root-timeout", "spawn-error", "safe-directory", "remote-timeout"] as const)(
+    "retries %s after 1 minute instead of caching it for 15 minutes",
+    (failureMode) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: `oni-repository-identity-${failureMode}-`,
+        });
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["remote", "add", "origin", "git@github.com:Onicode/onicode.git"]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        let failOnce = true;
+        let gitCalls = 0;
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                gitCalls += 1;
+                const isRootProbe = input.args.includes("--show-toplevel");
+                const isRemoteProbe = input.args.includes("remote");
+                if (failOnce && failureMode === "root-timeout" && isRootProbe) {
+                  failOnce = false;
+                  return Effect.succeed({
+                    stdout: "",
+                    stderr: "",
+                    code: null,
+                    timedOut: true,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  });
+                }
+                if (failOnce && failureMode === "spawn-error" && isRootProbe) {
+                  failOnce = false;
+                  return Effect.fail(
+                    new ProcessRunner.ProcessSpawnError({
+                      command: input.command,
+                      argumentCount: input.args.length,
+                      cause: new Error("ENOENT"),
+                    }),
+                  );
+                }
+                if (failOnce && failureMode === "safe-directory" && isRootProbe) {
+                  failOnce = false;
+                  return Effect.succeed({
+                    stdout: "",
+                    stderr: `fatal: detected dubious ownership in repository at '${cwd}'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory ${cwd}\n`,
+                    code: ChildProcessSpawner.ExitCode(128),
+                    timedOut: false,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  });
+                }
+                if (failOnce && failureMode === "remote-timeout" && isRemoteProbe) {
+                  failOnce = false;
+                  return Effect.succeed({
+                    stdout: "",
+                    stderr: "",
+                    code: null,
+                    timedOut: true,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  });
+                }
+                return runner.run(input);
+              }),
+          }),
+        );
+
+        expect(yield* resolver.resolve(cwd)).toBeNull();
+        const callsAfterFailure = gitCalls;
+
+        // Still cached as Unknown before 1 minute elapses.
+        yield* TestClock.adjust("59 seconds");
+        expect(yield* resolver.resolve(cwd)).toBeNull();
+        expect(gitCalls).toBe(callsAfterFailure);
+
+        // Retried once the 1-minute Unknown TTL expires.
+        yield* TestClock.adjust("2 seconds");
+        const identity = yield* resolver.resolve(cwd);
+        expect(identity?.canonicalKey).toBe("github.com/onicode/onicode");
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect("unsets LC_ALL (case-insensitively on win32) when invoking git probes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "oni-repository-identity-lc-all-",
+      });
+      const observedEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.sync(() => {
+              observedEnvs.push(input.env);
+              return {
+                stdout: "",
+                stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+                code: ChildProcessSpawner.ExitCode(128),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+      );
+
+      vi.stubEnv("LC_ALL", "de_DE.UTF-8");
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+
+      expect(yield* resolver.resolve(cwd)).toBeNull();
+      expect(observedEnvs.length).toBeGreaterThan(0);
+      const posixEnv = observedEnvs[0];
+      expect(posixEnv).toBeDefined();
+      expect(Object.hasOwn(posixEnv!, "LC_ALL")).toBe(true);
+      expect(posixEnv!.LC_ALL).toBeUndefined();
+      expect(posixEnv!.LANGUAGE).toBe("C");
+      expect(posixEnv!.LC_MESSAGES).toBe("C");
+
+      observedEnvs.length = 0;
+      yield* resolver
+        .resolve(cwd, { refresh: true })
+        .pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.Environment, { lc_all: "fr_FR.UTF-8" }),
+        );
+      expect(observedEnvs.length).toBeGreaterThan(0);
+      const winEnv = observedEnvs[0];
+      expect(winEnv).toBeDefined();
+      expect(Object.hasOwn(winEnv!, "LC_ALL")).toBe(true);
+      expect(winEnv!.LC_ALL).toBeUndefined();
+      expect(Object.hasOwn(winEnv!, "lc_all")).toBe(true);
+      expect(winEnv!.lc_all).toBeUndefined();
+      expect(winEnv!.LANGUAGE).toBe("C");
+      expect(winEnv!.LC_MESSAGES).toBe("C");
+    }),
+  );
+
+  it.effect(
+    "does not cache stale 15-minute NoRemote or NotRepository when git remote add or git init races mid-probe",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-concurrent-race-",
+        });
+        const noRemoteDir = path.join(tempRoot, "no-remote");
+        const nonGitDir = path.join(tempRoot, "non-git");
+        yield* fileSystem.makeDirectory(noRemoteDir);
+        yield* fileSystem.makeDirectory(nonGitDir);
+        yield* git(noRemoteDir, ["init"]);
+
+        vi.stubEnv("GIT_CONFIG_GLOBAL", path.join(tempRoot, "gitconfig"));
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        let mutatedRemote = false;
+        let mutatedInit = false;
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.gen(function* () {
+                const result = yield* runner.run(input);
+                if (
+                  !mutatedRemote &&
+                  input.args.includes("remote") &&
+                  input.args.includes("-v") &&
+                  input.args.some((arg) => arg.endsWith("no-remote"))
+                ) {
+                  mutatedRemote = true;
+                  yield* runner.run({
+                    command: "git",
+                    args: [
+                      "-C",
+                      noRemoteDir,
+                      "remote",
+                      "add",
+                      "origin",
+                      "git@github.com:Onicode/mid-probe-remote.git",
+                    ],
+                  });
+                }
+                if (
+                  !mutatedInit &&
+                  input.args.includes("--show-toplevel") &&
+                  input.args.includes(nonGitDir)
+                ) {
+                  mutatedInit = true;
+                  yield* runner.run({ command: "git", args: ["-C", nonGitDir, "init"] });
+                  yield* runner.run({
+                    command: "git",
+                    args: [
+                      "-C",
+                      nonGitDir,
+                      "remote",
+                      "add",
+                      "origin",
+                      "git@github.com:Onicode/mid-probe-init.git",
+                    ],
+                  });
+                }
+                return result;
+              }),
+          }),
+        );
+
+        // Both mutations happen after git observes the pre-mutation state and before the probe returns.
+        expect(yield* resolver.resolve(noRemoteDir)).toBeNull();
+        expect(yield* resolver.resolve(nonGitDir)).toBeNull();
+        expect(mutatedRemote).toBe(true);
+        expect(mutatedInit).toBe(true);
+
+        // Fingerprint mismatch downgrades to Unknown (1m TTL), not 15m NoRemote/NotRepository.
+        yield* TestClock.adjust("61 seconds");
+        expect((yield* resolver.resolve(noRemoteDir))?.canonicalKey).toBe(
+          "github.com/onicode/mid-probe-remote",
+        );
+        expect((yield* resolver.resolve(nonGitDir))?.canonicalKey).toBe(
+          "github.com/onicode/mid-probe-init",
+        );
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect(
+    "returns Unknown (1m TTL) for a corrupt .git directory so in-place .git/HEAD repairs recover quickly",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-corrupt-head-",
+        });
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["remote", "add", "origin", "git@github.com:Onicode/repaired.git"]);
+
+        const headPath = path.join(cwd, ".git", "HEAD");
+        const validHead = yield* fileSystem.readFileString(headPath);
+        yield* fileSystem.writeFileString(headPath, "not-a-valid-head\n");
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        let gitCalls = 0;
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                gitCalls += 1;
+                return runner.run(input);
+              }),
+          }),
+        );
+
+        expect(yield* resolver.resolve(cwd)).toBeNull();
+        const callsAfterCorrupt = gitCalls;
+
+        // Repair .git/HEAD in place without changing the .git directory's own entry.
+        yield* fileSystem.writeFileString(headPath, validHead);
+
+        // Cached as Unknown before 1 minute elapses.
+        yield* TestClock.adjust("59 seconds");
+        expect(yield* resolver.resolve(cwd)).toBeNull();
+        expect(gitCalls).toBe(callsAfterCorrupt);
+
+        // Recovers once the 1-minute Unknown TTL expires (well before 15 minutes).
+        yield* TestClock.adjust("2 seconds");
+        expect((yield* resolver.resolve(cwd))?.canonicalKey).toBe("github.com/onicode/repaired");
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect(
+    "returns Unknown (1m TTL) instead of 15-minute NoRemote when local config uses includeIf and invalidates on global config edits",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-include-if-",
+        });
+        const includeRepo = path.join(tempRoot, "include-repo");
+        const plainRepo = path.join(tempRoot, "plain-repo");
+        const globalConfigPath = path.join(tempRoot, "gitconfig");
+        const extraConfigPath = path.join(tempRoot, "extra.gitconfig");
+        yield* fileSystem.makeDirectory(includeRepo);
+        yield* fileSystem.makeDirectory(plainRepo);
+
+        vi.stubEnv("GIT_CONFIG_GLOBAL", globalConfigPath);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+
+        yield* fileSystem.writeFileString(
+          extraConfigPath,
+          '[remote "origin"]\n\turl = git@github.com:Onicode/included.git\n',
+        );
+        yield* git(includeRepo, ["init"]);
+        yield* git(includeRepo, [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "initial",
+        ]);
+        const localConfigPath = path.join(includeRepo, ".git", "config");
+        const existingConfig = yield* fileSystem.readFileString(localConfigPath);
+        yield* fileSystem.writeFileString(
+          localConfigPath,
+          `${existingConfig}\n[includeIf "onbranch:feature"]\n\tpath = ${normalizePathSeparators(extraConfigPath)}\n`,
+        );
+
+        yield* git(plainRepo, ["init"]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        let gitCalls = 0;
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                gitCalls += 1;
+                return runner.run(input);
+              }),
+          }),
+        );
+
+        // On the default branch, includeIf "onbranch:feature" does not match, so no remote yet.
+        expect(yield* resolver.resolve(includeRepo)).toBeNull();
+        const callsAfterIncludeMiss = gitCalls;
+
+        // Switching to `feature` activates the included remote without modifying `.git/config`.
+        yield* git(includeRepo, ["checkout", "-b", "feature"]);
+
+        // Still cached as Unknown before 1 minute elapses.
+        yield* TestClock.adjust("59 seconds");
+        expect(yield* resolver.resolve(includeRepo)).toBeNull();
+        expect(gitCalls).toBe(callsAfterIncludeMiss);
+
+        // Retries once the 1-minute Unknown TTL expires (instead of staying stale for 15 minutes).
+        yield* TestClock.adjust("2 seconds");
+        expect((yield* resolver.resolve(includeRepo))?.canonicalKey).toBe(
+          "github.com/onicode/included",
+        );
+
+        // Editing GIT_CONFIG_GLOBAL invalidates a cached NoRemote entry immediately.
+        expect(yield* resolver.resolve(plainRepo)).toBeNull();
+        yield* fileSystem.writeFileString(
+          globalConfigPath,
+          '[remote "origin"]\n\turl = git@github.com:Onicode/from-global.git\n',
+        );
+        expect((yield* resolver.resolve(plainRepo))?.canonicalKey).toBe(
+          "github.com/onicode/from-global",
+        );
+      }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 });

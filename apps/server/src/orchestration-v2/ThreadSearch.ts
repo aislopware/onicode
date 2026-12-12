@@ -455,6 +455,7 @@ export const messageHitsQuery = (
 
 const TitleCandidateRow = Schema.Struct({
   thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),
+  updatedAt: Schema.DateTimeUtcFromString,
   projectTitle: Schema.String,
 });
 
@@ -866,12 +867,13 @@ export const make = Effect.gen(function* () {
     `,
   });
 
-  const titleCandidates = SqlSchema.findAll({
+  const titleCandidatesQuery = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.NullOr(ProjectId) }),
     Result: TitleCandidateRow,
     execute: ({ projectId }) => sql`
       SELECT
         threads.payload_json AS thread,
+        threads.updated_at AS "updatedAt",
         projects.title AS "projectTitle"
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
@@ -881,6 +883,15 @@ export const make = Effect.gen(function* () {
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
     `,
   });
+  const titleCandidates = (request: { readonly projectId: ProjectId | null }) =>
+    titleCandidatesQuery(request).pipe(
+      Effect.map((rows) =>
+        rows.map(({ thread, updatedAt, projectTitle }) => ({
+          thread: { ...thread, updatedAt },
+          projectTitle,
+        })),
+      ),
+    );
 
   const olderSettledTitleCandidates = SqlSchema.findAll({
     Request: Schema.Struct({

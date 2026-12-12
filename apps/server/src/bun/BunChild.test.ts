@@ -68,18 +68,63 @@ it.layer(NodeServices.layer, { excludeTestServices: true })("BunChild.materializ
     }),
   );
 
-  it.effect("touchRuntime marks a build in use", () =>
+  it.effect("touchRuntime marks a build and its files in use and returns false when missing", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-bun-child-" });
-      const dir = yield* BunChild.materializeRuntime({ root, buildHash: "b", files: {} });
+      const dir = yield* BunChild.materializeRuntime({
+        root,
+        buildHash: "b",
+        files: { "bridge.mjs": "bridge", "bunfig.toml": "# config\n" },
+      });
+      const bridgePath = path.join(dir, "bridge.mjs");
       const now = yield* Clock.currentTimeMillis;
-      yield* fs.utimes(dir, (now - 2 * DAY_MS) / 1000, (now - 2 * DAY_MS) / 1000);
+      const staleSeconds = (now - 2 * DAY_MS) / 1000;
+      yield* fs.utimes(bridgePath, staleSeconds, staleSeconds);
+      yield* fs.utimes(dir, staleSeconds, staleSeconds);
 
-      yield* BunChild.touchRuntime(dir);
+      assert.isTrue(yield* BunChild.touchRuntime(dir, ["bridge.mjs", "bunfig.toml"]));
 
-      const mtime = Option.getOrThrow((yield* fs.stat(dir)).mtime).getTime();
-      assert.isAbove(mtime, now - HOUR_MS);
+      const dirMtime = Option.getOrThrow((yield* fs.stat(dir)).mtime).getTime();
+      const fileMtime = Option.getOrThrow((yield* fs.stat(bridgePath)).mtime).getTime();
+      assert.isAbove(dirMtime, now - HOUR_MS);
+      assert.isAbove(fileMtime, now - HOUR_MS);
+
+      yield* fs.remove(bridgePath);
+      assert.isFalse(yield* BunChild.touchRuntime(dir, ["bridge.mjs", "bunfig.toml"]));
+
+      yield* fs.remove(dir, { recursive: true });
+      assert.isFalse(yield* BunChild.touchRuntime(dir));
+    }),
+  );
+
+  it.effect("recreates the runtime directory cleanly when an expected file is missing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-bun-child-" });
+      const files = { "bridge.mjs": "bridge-body", "bunfig.toml": "preload = []\n" };
+
+      const dir = yield* BunChild.materializeRuntime({ root, buildHash: "build-recover", files });
+      const bridgePath = path.join(dir, "bridge.mjs");
+      const configPath = path.join(dir, "bunfig.toml");
+
+      // Simulate OS temp pruning removing one file while leaving the directory and sibling intact.
+      yield* fs.remove(bridgePath);
+      assert.isFalse(yield* BunChild.touchRuntime(dir, Object.keys(files)));
+
+      const recovered = yield* BunChild.materializeRuntime({
+        root,
+        buildHash: "build-recover",
+        files,
+      });
+
+      assert.strictEqual(recovered, dir);
+      assert.deepStrictEqual((yield* fs.readDirectory(root)).sort(), ["build-recover"]);
+      assert.strictEqual(yield* fs.readFileString(bridgePath), "bridge-body");
+      assert.strictEqual(yield* fs.readFileString(configPath), "preload = []\n");
+      assert.isTrue(yield* BunChild.touchRuntime(dir, Object.keys(files)));
     }),
   );
 });

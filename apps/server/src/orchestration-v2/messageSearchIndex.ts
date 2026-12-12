@@ -351,9 +351,10 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
       END
     `;
     // Keep archived, deleted, and departed threads out of FTS5 so they never eat the candidate cap.
+    // Narrow to the columns excludedThreadSql reads so updated_at-only touches skip trigger evaluation.
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_thread_exclude
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF archived_at, deleted_at, payload_json ON orchestration_v2_projection_threads
       WHEN NOT (${sql.literal(excludedThreadSql("old"))})
         AND (${sql.literal(excludedThreadSql("new"))})
       BEGIN
@@ -368,7 +369,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
     `;
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_thread_include
-      AFTER UPDATE ON orchestration_v2_projection_threads
+      AFTER UPDATE OF archived_at, deleted_at, payload_json ON orchestration_v2_projection_threads
       WHEN (${sql.literal(excludedThreadSql("old"))})
         AND NOT (${sql.literal(excludedThreadSql("new"))})
       BEGIN

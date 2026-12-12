@@ -6,6 +6,7 @@ import {
   type RemoteDesktopDisplay,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { routineSpan } from "@onicode/shared/routineSpan";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -73,9 +74,9 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
   const mayControl = () =>
     hosting && mac && Electron.systemPreferences.isTrustedAccessibilityClient(false);
 
-  const mainWindow = Effect.fn("desktop.ipc.remoteDesktop.mainWindow")(function* (
-    event: DesktopIpc.DesktopIpcInvokeEvent | undefined,
-  ) {
+  const mainWindow = Effect.fn("desktop.ipc.remoteDesktop.mainWindow", {
+    attributes: routineSpan,
+  })(function* (event: DesktopIpc.DesktopIpcInvokeEvent | undefined) {
     const main = yield* windows.main;
     if (
       event === undefined ||
@@ -87,7 +88,9 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
     return main.value;
   });
 
-  const capabilities = Effect.fn("desktop.ipc.remoteDesktop.readCapabilities")(function* () {
+  const capabilities = Effect.fn("desktop.ipc.remoteDesktop.readCapabilities", {
+    attributes: routineSpan,
+  })(function* () {
     const clipboard = mac ? (yield* Effect.promise(loadMacHost)).clipboardAccess() : null;
     return {
       displays: displays(),
@@ -122,7 +125,9 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
       channel: IpcChannels.REMOTE_DESKTOP_CAPABILITIES_CHANNEL,
       payload: Schema.Void,
       result: RemoteDesktopHostCapabilities,
-      handler: Effect.fn("desktop.ipc.remoteDesktop.capabilities")(function* (_input, event) {
+      handler: Effect.fn("desktop.ipc.remoteDesktop.capabilities", {
+        attributes: routineSpan,
+      })(function* (_input, event) {
         yield* mainWindow(event);
         return yield* capabilities();
       }),

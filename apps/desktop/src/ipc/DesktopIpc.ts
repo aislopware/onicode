@@ -1,3 +1,4 @@
+import { routineSpan } from "@onicode/shared/routineSpan";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -121,7 +122,10 @@ export const make = (
                     return yield* new DesktopIpcUntrustedSenderError({ channel });
                   }
                   return yield* handler(raw, event);
-                }).pipe(Effect.annotateLogs({ channel }), Effect.withSpan("desktop.ipc.invoke")),
+                }).pipe(
+                  Effect.annotateLogs({ channel }),
+                  Effect.withSpan("desktop.ipc.invoke", { attributes: routineSpan }),
+                ),
               ),
             );
           },
@@ -161,7 +165,7 @@ export const make = (
                   return yield* handler();
                 }).pipe(
                   Effect.annotateLogs({ channel }),
-                  Effect.withSpan("desktop.ipc.invokeSync"),
+                  Effect.withSpan("desktop.ipc.invokeSync", { attributes: routineSpan }),
                 ),
               );
             });
@@ -267,7 +271,9 @@ export const makeIpcMethod = <
       decode(raw).pipe(
         Effect.flatMap((input) => method.handler(input, event)),
         Effect.flatMap(encode),
-        Effect.withSpan("desktop.ipc.method", { attributes: { channel: method.channel } }),
+        Effect.withSpan("desktop.ipc.method", {
+          attributes: { ...routineSpan, channel: method.channel },
+        }),
       ),
   };
 };
@@ -312,11 +318,11 @@ export const makeSyncIpcMethod = <
   return {
     channel: method.channel,
     handler: () =>
-      method
-        .handler()
-        .pipe(
-          Effect.flatMap(encode),
-          Effect.withSpan("desktop.ipc.method", { attributes: { channel: method.channel } }),
-        ),
+      method.handler().pipe(
+        Effect.flatMap(encode),
+        Effect.withSpan("desktop.ipc.method", {
+          attributes: { ...routineSpan, channel: method.channel },
+        }),
+      ),
   };
 };

@@ -111,6 +111,8 @@ const VERSION_PROBE_TIMEOUT = "10 seconds";
 export interface BunBinary {
   /** The binary to spawn, installing the pinned build first when nothing else provides one. */
   readonly executable: Effect.Effect<string, OniError>;
+  /** Already-installed local binary without triggering a download or PATH probe. */
+  readonly installedExecutable?: Effect.Effect<string | undefined>;
   readonly version?: string;
   readonly state?: Effect.Effect<ComputerDriverInstall>;
 }
@@ -124,8 +126,23 @@ export class BunRuntime extends Context.Service<
     readonly state: Effect.Effect<ComputerDriverInstall>;
     /** The binary to spawn, installing the pinned build first when nothing else provides one. */
     readonly executable: Effect.Effect<string, OniError>;
+    /** Already-installed local binary without triggering a download or PATH probe. */
+    readonly installedExecutable?: Effect.Effect<string | undefined>;
   }
 >()("onicode/codeMode/bunBinary/BunRuntime") {}
+
+/**
+ * Returns the Bun binary path immediately when already installed locally, or `undefined`
+ * without starting a download. Falls back to `state` + `executable` for test doubles that
+ * omit `installedExecutable`.
+ */
+export const resolveInstalledBun = Effect.fnUntraced(function* (
+  bun: Pick<BunRuntime["Service"], "state" | "executable" | "installedExecutable">,
+) {
+  if (bun.installedExecutable !== undefined) return yield* bun.installedExecutable;
+  if ((yield* bun.state).state !== "installed") return undefined;
+  return yield* bun.executable.pipe(Effect.orElseSucceed(() => undefined));
+});
 
 const BUN_RUNTIME_BASE_DIRS = new WeakMap<BunRuntime["Service"], string>();
 
@@ -172,7 +189,8 @@ const createBunBinary = Effect.fnUntraced(function* (options: BunBinaryOptions) 
   let unsupportedLogged = false;
 
   const install = Effect.fn("CodeModeRunner.install")(function* () {
-    if ((yield* tool.state).state === "installed") return yield* tool.executable;
+    const existing = yield* tool.installedExecutable;
+    if (existing !== undefined) return existing;
     const started = yield* Clock.currentTimeMillis;
     return yield* tool.executable.pipe(
       Effect.tapError((error) =>
@@ -277,6 +295,17 @@ const createBunBinary = Effect.fnUntraced(function* (options: BunBinaryOptions) 
     return tool.state;
   });
 
+  const installedExecutable: Effect.Effect<string | undefined> = Effect.gen(function* () {
+    const override = environment.ONICODE_BUN_BINARY?.trim();
+    if (override) return override;
+    if (dev !== undefined) return dev;
+    if (installed !== undefined && NodeFS.existsSync(installed)) return installed;
+    if (fromPath !== undefined && NodeFS.existsSync(fromPath)) return fromPath;
+    const found = yield* tool.installedExecutable;
+    installed = found;
+    return found;
+  });
+
   const executable = Effect.suspend(() => {
     const override = environment.ONICODE_BUN_BINARY?.trim();
     if (override) return Effect.succeed(override);
@@ -290,6 +319,7 @@ const createBunBinary = Effect.fnUntraced(function* (options: BunBinaryOptions) 
     version: release?.version ?? BUN_VERSION,
     state,
     executable,
+    installedExecutable,
   } satisfies BunRuntime["Service"];
 });
 

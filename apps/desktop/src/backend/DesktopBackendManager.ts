@@ -272,6 +272,7 @@ export interface DesktopBackendInstance {
   readonly stop: (options?: { readonly timeout?: Duration.Duration }) => Effect.Effect<void>;
   readonly currentConfig: Effect.Effect<Option.Option<DesktopBackendStartConfig>>;
   readonly snapshot: Effect.Effect<DesktopBackendSnapshot>;
+  readonly changes: Stream.Stream<void>;
   readonly waitForReady: (timeout: Duration.Duration) => Effect.Effect<boolean>;
 }
 
@@ -832,6 +833,16 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     })),
   );
   const currentConfig = SubscriptionRef.get(state).pipe(Effect.map((current) => current.config));
+  const changes = SubscriptionRef.changes(state).pipe(
+    Stream.changesWith(
+      (previous, next) =>
+        previous.config === next.config &&
+        previous.ready === next.ready &&
+        previous.desiredRunning === next.desiredRunning &&
+        Option.isSome(previous.restartFiber) === Option.isSome(next.restartFiber),
+    ),
+    Stream.as<void>(undefined),
+  );
 
   const cancelRestart = Effect.gen(function* () {
     const restartFiber = yield* SubscriptionRef.modify(state, (current) => [
@@ -1381,6 +1392,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     stop,
     currentConfig,
     snapshot,
+    changes,
     waitForReady,
   } satisfies DesktopBackendInstance;
 });

@@ -1702,3 +1702,139 @@ it.effect(
       assert.equal(matched?.id, ProjectId.make("project:race-reverse"));
     }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
 );
+
+it.effect("opens no syncFolders span when hydrate is not due and resumes once due", () =>
+  Effect.gen(function* () {
+    const syncEnded = yield* Queue.unbounded<void>();
+    let startedSyncSpans = 0;
+    const tracer = Tracer.make({
+      span: (options) => {
+        if (options.name === "ProjectService.syncFolders") {
+          startedSyncSpans += 1;
+        }
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          if (span.name === "ProjectService.syncFolders") {
+            Queue.offerUnsafe(syncEnded, undefined);
+          }
+        };
+        return span;
+      },
+    });
+
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "project-sync-folders-due-",
+    });
+    const service = yield* ProjectService.make.pipe(Effect.withTracer(tracer));
+    const projectId = ProjectId.make("project:sync-folders-due");
+
+    yield* service
+      .create({
+        commandId: CommandId.make("command:sync-folders-due:create"),
+        projectId,
+        title: "Due check",
+        workspaceRoot,
+      })
+      .pipe(Effect.withTracer(tracer));
+    yield* Queue.take(syncEnded);
+    assert.equal(startedSyncSpans, 1);
+
+    // Not-due reads through getById, snapshot, and listPage must not fork or open syncFolders spans.
+    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
+    yield* service.snapshot.pipe(Effect.withTracer(tracer));
+    yield* service.listPage({ cursor: 0, limit: 10 }).pipe(Effect.withTracer(tracer));
+    yield* TestClock.adjust("29 seconds");
+    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
+    yield* Effect.yieldNow;
+    assert.equal(startedSyncSpans, 1);
+
+    // Once the 30s interval elapses, hydrate runs syncFolders again.
+    yield* TestClock.adjust("1 second");
+    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
+    yield* Queue.take(syncEnded);
+    assert.equal(startedSyncSpans, 2);
+
+    // getShell never hydrates or schedules folder syncs, even after the interval elapses again.
+    yield* TestClock.adjust("30 seconds");
+    assert.isTrue(
+      Option.isSome(yield* service.getShell(projectId).pipe(Effect.withTracer(tracer))),
+    );
+    yield* Effect.yieldNow;
+    assert.equal(startedSyncSpans, 2);
+  }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect("clears scanningRoots via fiber observer even if a folder sync fiber dies", () =>
+  Effect.gen(function* () {
+    const syncEnded = yield* Queue.unbounded<void>();
+    let startedSyncSpans = 0;
+    const tracer = Tracer.make({
+      span: (options) => {
+        if (options.name === "ProjectService.syncFolders") {
+          startedSyncSpans += 1;
+        }
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          if (span.name === "ProjectService.syncFolders") {
+            Queue.offerUnsafe(syncEnded, undefined);
+          }
+        };
+        return span;
+      },
+    });
+
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "project-sync-folders-defect-",
+    });
+    const realRoot = yield* fileSystem.realPath(workspaceRoot);
+    let failNextRead = false;
+    const flakyFs: FileSystem.FileSystem = {
+      ...fileSystem,
+      readDirectoryEntries: (target) =>
+        Effect.suspend(() => {
+          if (failNextRead && (target === workspaceRoot || target === realRoot)) {
+            failNextRead = false;
+            return Effect.die(new Error("simulated readDirectoryEntries defect"));
+          }
+          return fileSystem.readDirectoryEntries(target);
+        }),
+    };
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(FileSystem.FileSystem, flakyFs),
+      Effect.withTracer(tracer),
+    );
+    const projectId = ProjectId.make("project:sync-folders-defect");
+
+    yield* service
+      .create({
+        commandId: CommandId.make("command:sync-folders-defect:create"),
+        projectId,
+        title: "Defect cleanup",
+        workspaceRoot,
+      })
+      .pipe(Effect.withTracer(tracer));
+    yield* Queue.take(syncEnded);
+    assert.equal(startedSyncSpans, 1);
+
+    // Trigger a folder sync whose fiber dies with a defect.
+    failNextRead = true;
+    yield* TestClock.adjust("30 seconds");
+    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
+    yield* Queue.take(syncEnded);
+    yield* Effect.yieldNow;
+    assert.equal(startedSyncSpans, 2);
+    assert.isFalse(failNextRead);
+
+    // Once the interval elapses again, scanningRoots must have been cleared so the next sync runs.
+    yield* TestClock.adjust("30 seconds");
+    yield* service.getById(projectId).pipe(Effect.withTracer(tracer));
+    yield* Queue.take(syncEnded);
+    assert.equal(startedSyncSpans, 3);
+  }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
+);

@@ -64,6 +64,7 @@ import {
   restoreBundledFrontend,
   getDatabaseMigrationProgress,
   getLocalEnvironmentBootstraps,
+  installLocalEnvironmentBootstrapsForwarding,
   getLocalEnvironmentBearerToken,
   getSystemLocale,
   getPreferredSystemLanguages,
@@ -122,6 +123,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* installNotificationBadge();
   yield* installRemoteDesktop();
   yield* PreviewIpc.installPreviewEventForwarding();
+  yield* installLocalEnvironmentBootstrapsForwarding();
 
   yield* ipc.handle(AppActivationIpc.setReady);
   yield* ipc.handle(AppActivationIpc.claim);

@@ -1192,6 +1192,7 @@ export interface DesktopBridge {
   /** A JPEG of the app window, or null when it cannot be captured or error reporting is off. */
   captureWindowScreenshot?: () => Promise<Uint8Array | null>;
   getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
+  onLocalEnvironmentBootstrapsChanged?: (listener: () => void) => () => void;
   getLocalEnvironmentEnabled: () => boolean;
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
   /** The environment ID recorded in this app's Onicode home, such as its own machine's background service. */

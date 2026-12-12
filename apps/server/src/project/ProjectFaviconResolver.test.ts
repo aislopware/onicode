@@ -100,6 +100,60 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         );
       }),
     );
+
+    it.effect(
+      "tags reachesShare, findIconFromSource, and firstInOrder as routine spans and probes in small ordered batches",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const batchCwd = yield* makeTempDir;
+          // Index 3 sits in batch 0 (size 4), so index 4 (public/favicon.ico) must not be probed.
+          yield* writeTextFile(batchCwd, "public/favicon.svg", "<svg>batch0</svg>");
+
+          const statted: Array<string> = [];
+          const resolver = yield* makeResolverWithFileSystem(
+            FileSystem.FileSystem.of({
+              ...fileSystem,
+              stat: (filePath) => {
+                statted.push(filePath);
+                return fileSystem.stat(filePath);
+              },
+            }),
+          );
+          const { ended, tracer } = makeRecordingTracer();
+
+          expect(yield* resolver.resolvePath(batchCwd).pipe(Effect.withTracer(tracer))).toBe(
+            path.join(batchCwd, "public", "favicon.svg"),
+          );
+          expect(statted).not.toContain(path.join(batchCwd, "public", "favicon.ico"));
+
+          const sourceCwd = yield* makeTempDir;
+          yield* writeTextFile(sourceCwd, "index.html", '<link rel="icon" href="/brand.svg">');
+          yield* writeTextFile(sourceCwd, "public/brand.svg", "<svg>brand</svg>");
+          yield* resolver.resolvePath(sourceCwd).pipe(Effect.withTracer(tracer));
+
+          for (const spanName of [
+            "ProjectFaviconResolver.reachesShare",
+            "ProjectFaviconResolver.findIconFromSource",
+            "ProjectFaviconResolver.firstInOrder",
+            "ProjectFaviconResolver.findExistingFile",
+          ]) {
+            const matching = ended.filter((span) => span.name === spanName);
+            expect(matching.length, spanName).toBeGreaterThan(0);
+            expect(
+              matching.filter(
+                (span) => span.status._tag === "Ended" && Exit.hasInterrupts(span.status.exit),
+              ).length,
+              `${spanName} interrupts`,
+            ).toBe(0);
+            expect(
+              matching.every((span) => span.attributes.get("onicode.trace.routine") === true),
+              `${spanName} routine`,
+            ).toBe(true);
+          }
+        }),
+    );
   });
 
   describe("resolvePath", () => {
@@ -191,6 +245,128 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         yield* Effect.exit(resolver.resolvePath(cwd));
         expect(rootStats).toBe(1);
       }),
+    );
+
+    it.effect(
+      "caches missing favicons for 5 minutes while rechecking missing workspace roots after 1 minute",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const emptyCwd = yield* makeTempDir;
+          const missingCwd = path.join(yield* makeTempDir, "missing-workspace");
+          const emptyProbe = path.join(emptyCwd, "favicon.svg");
+          let emptyStats = 0;
+          let missingRootStats = 0;
+
+          const resolver = yield* makeResolverWithFileSystem(
+            FileSystem.FileSystem.of({
+              ...fileSystem,
+              stat: (filePath) => {
+                if (filePath === emptyProbe) emptyStats += 1;
+                if (filePath === missingCwd) missingRootStats += 1;
+                return fileSystem.stat(filePath);
+              },
+            }),
+          );
+
+          expect(yield* resolver.resolvePath(emptyCwd)).toBeNull();
+          expect(emptyStats).toBe(1);
+
+          expect(Exit.isFailure(yield* Effect.exit(resolver.resolvePath(missingCwd)))).toBe(true);
+          expect(missingRootStats).toBe(1);
+
+          yield* TestClock.adjust("59 seconds");
+          expect(Exit.isFailure(yield* Effect.exit(resolver.resolvePath(missingCwd)))).toBe(true);
+          expect(missingRootStats).toBe(1);
+
+          // Missing workspace roots expire after 1 minute; existing empty workspaces stay cached.
+          yield* TestClock.adjust("2 seconds");
+          expect(Exit.isFailure(yield* Effect.exit(resolver.resolvePath(missingCwd)))).toBe(true);
+          expect(missingRootStats).toBe(2);
+          expect(yield* resolver.resolvePath(emptyCwd)).toBeNull();
+          expect(emptyStats).toBe(1);
+
+          yield* TestClock.adjust("3 minutes");
+          expect(yield* resolver.resolvePath(emptyCwd)).toBeNull();
+          expect(emptyStats).toBe(1);
+
+          // Once 5 minutes elapse, the negative cache entry expires and rescans.
+          yield* TestClock.adjust("1 minute");
+          expect(yield* resolver.resolvePath(emptyCwd)).toBeNull();
+          expect(emptyStats).toBe(2);
+        }),
+    );
+
+    it.effect(
+      "falls through to the shared workspace cache entry on an override miss without rescanning",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const emptyCwd = yield* makeTempDir;
+          const populatedCwd = yield* makeTempDir;
+          yield* writeTextFile(populatedCwd, "favicon.svg", "<svg>shared</svg>");
+
+          const statted: Array<string> = [];
+          const resolver = yield* makeResolverWithFileSystem(
+            FileSystem.FileSystem.of({
+              ...fileSystem,
+              stat: (filePath) => {
+                statted.push(filePath);
+                return fileSystem.stat(filePath);
+              },
+            }),
+          );
+
+          // 1) Default lookup caches the empty workspace; subsequent override misses reuse it.
+          expect(yield* resolver.resolvePath(emptyCwd)).toBeNull();
+          expect(statted).toContain(path.join(emptyCwd, "favicon.svg"));
+          statted.length = 0;
+
+          expect(yield* resolver.resolvePath(emptyCwd, "brand/missing-1.svg")).toBeNull();
+          expect(yield* resolver.resolvePath(emptyCwd, "brand/missing-2.svg")).toBeNull();
+          expect(statted).not.toContain(path.join(emptyCwd, "favicon.svg"));
+          expect(statted).not.toContain(path.join(emptyCwd, "index.html"));
+
+          // 2) Override miss first warms the shared default entry so a default lookup does not rescan.
+          const sharedIcon = path.join(populatedCwd, "favicon.svg");
+          expect(yield* resolver.resolvePath(populatedCwd, "brand/missing.svg")).toBe(sharedIcon);
+          statted.length = 0;
+
+          expect(yield* resolver.resolvePath(populatedCwd)).toBe(sharedIcon);
+          expect(statted).toEqual([sharedIcon]);
+
+          // 3) Deleting the shared fallback invalidates both the override and shared entries.
+          yield* fileSystem.remove(sharedIcon).pipe(Effect.orDie);
+          expect(yield* resolver.resolvePath(populatedCwd, "brand/missing.svg")).toBeNull();
+        }),
+    );
+
+    it.effect(
+      "validates the cached default fallback when both explicit override and default favicon are deleted",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          const cwd = yield* makeTempDir;
+
+          yield* writeTextFile(cwd, "brand.svg", "<svg>explicit</svg>");
+          yield* writeTextFile(cwd, "favicon.svg", "<svg>default</svg>");
+
+          expect(yield* resolver.resolvePath(cwd)).toBe(path.join(cwd, "favicon.svg"));
+          expect(yield* resolver.resolvePath(cwd, "brand.svg")).toBe(path.join(cwd, "brand.svg"));
+
+          yield* fileSystem.remove(path.join(cwd, "brand.svg")).pipe(Effect.orDie);
+          yield* fileSystem.remove(path.join(cwd, "favicon.svg")).pipe(Effect.orDie);
+          yield* writeTextFile(cwd, "favicon.ico", "icon");
+
+          // Falling back from the deleted explicit override must validate the stale default cache
+          // entry and discover the newly added favicon.ico on the very next request.
+          expect(yield* resolver.resolvePath(cwd, "brand.svg")).toBe(path.join(cwd, "favicon.ico"));
+          expect(yield* resolver.resolvePath(cwd)).toBe(path.join(cwd, "favicon.ico"));
+        }),
     );
 
     it.effect("prefers a onicode.json iconPath over well-known files", () =>

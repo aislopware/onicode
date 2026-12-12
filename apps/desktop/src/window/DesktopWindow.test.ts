@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Electron from "electron";
@@ -43,7 +44,10 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import {
+  LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
+  SNAP_SHOT_EVENT_CHANNEL,
+} from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
@@ -148,8 +152,10 @@ function makeFakeBrowserWindow() {
     getNormalBounds: window.getNormalBounds,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
+    isLoadingMainFrame: webContents.isLoadingMainFrame,
     isMaximized: window.isMaximized,
     isMinimized: window.isMinimized,
+    isWebContentsDestroyed: webContents.isDestroyed,
     loadURL: window.loadURL,
     maximize: window.maximize,
     openDevTools: webContents.openDevTools,
@@ -263,6 +269,7 @@ function layerTest(input: {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
+    changes: Stream.empty,
     load: Effect.sync(() => desktopSettings),
     setMainWindowBounds: (bounds, isMaximized) =>
       Effect.gen(function* () {
@@ -1046,6 +1053,58 @@ describe("DesktopWindow", () => {
         ]);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "dispatches local bootstrap changes as a bare signal without payload or window reveal",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        let revealCalls = 0;
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          onReveal: () => {
+            revealCalls += 1;
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          // Before a window exists, dispatch does not create or reveal one.
+          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
+          assert.equal(yield* Ref.get(createCount), 0);
+          assert.equal(revealCalls, 0);
+          assert.deepEqual(fakeWindow.send.mock.calls, []);
+
+          // Once the main window exists, dispatch sends only the channel name with no payload.
+          yield* Ref.set(mainWindow, Option.some(fakeWindow.window));
+          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
+          assert.equal(revealCalls, 0);
+          assert.deepEqual(fakeWindow.send.mock.calls, [
+            [LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL],
+          ]);
+
+          // Even while the main frame is still loading, bootstrap invalidations send immediately
+          // instead of deferring behind did-finish-load.
+          fakeWindow.isLoadingMainFrame.mockReturnValue(true);
+          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
+          assert.equal(revealCalls, 0);
+          assert.deepEqual(fakeWindow.send.mock.calls, [
+            [LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL],
+            [LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL],
+          ]);
+          assert.equal(fakeWindow.webContentsOnce.mock.calls.length, 0);
+
+          // Destroyed webContents are skipped safely.
+          fakeWindow.isWebContentsDestroyed.mockReturnValue(true);
+          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
+          assert.equal(fakeWindow.send.mock.calls.length, 2);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect.each([

@@ -6,6 +6,9 @@ import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
@@ -22,12 +25,15 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
+import * as DesktopLocalBootstraps from "../../backend/DesktopLocalBootstraps.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import {
   getLocalEnvironmentBootstraps,
+  installLocalEnvironmentBootstrapsForwarding,
   pickFolder,
   probeRemoteEditors,
   readMedia,
@@ -70,6 +76,7 @@ const defaultWslInstance: DesktopBackendManager.DesktopBackendInstance = {
     restartAttempt: 0,
     restartScheduled: false,
   }),
+  changes: Stream.empty,
   waitForReady: () => Effect.succeed(true),
 };
 
@@ -84,7 +91,15 @@ const backendConfigurationLayer = Layer.succeed(
 );
 
 const bootstrapsLayer = (instances: ReadonlyArray<DesktopBackendManager.DesktopBackendInstance>) =>
-  Layer.merge(DesktopBackendPool.layerTest([...instances]), backendConfigurationLayer);
+  DesktopLocalBootstraps.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        DesktopBackendPool.layerTest([...instances]),
+        backendConfigurationLayer,
+        DesktopAppSettings.layerTest(),
+      ),
+    ),
+  );
 
 describe("getLocalEnvironmentBootstraps", () => {
   it.effect("hands out the current window's token to a backend launched with the secret", () =>
@@ -148,6 +163,67 @@ describe("getLocalEnvironmentBootstraps", () => {
         ]),
       ),
     ),
+  );
+
+  it.effect("forwards structural bootstrap changes as bare signals without token payloads", () =>
+    Effect.gen(function* () {
+      const readyRef = yield* SubscriptionRef.make(false);
+      const dispatched = yield* Queue.unbounded<void>();
+      const instance: DesktopBackendManager.DesktopBackendInstance = {
+        ...defaultWslInstance,
+        currentConfig: Effect.succeedSome({
+          ...readyWslConfig,
+          bootstrap: {
+            ...readyWslConfig.bootstrap,
+            desktopBootstrapSecret: "desktop-secret",
+          },
+        }),
+        snapshot: SubscriptionRef.get(readyRef).pipe(
+          Effect.map((ready) => ({
+            desiredRunning: true,
+            ready,
+            activePid: Option.some(123),
+            restartAttempt: 0,
+            restartScheduled: false,
+          })),
+        ),
+        changes: SubscriptionRef.changes(readyRef).pipe(Stream.as<void>(undefined)),
+      };
+      const layer = Layer.merge(
+        bootstrapsLayer([instance]),
+        Layer.mock(DesktopWindow.DesktopWindow)({
+          dispatchLocalEnvironmentBootstrapsChanged: Queue.offer(dispatched, undefined).pipe(
+            Effect.asVoid,
+          ),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* installLocalEnvironmentBootstrapsForwarding();
+        yield* Effect.yieldNow;
+        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
+
+        // Repeating the same state is deduped.
+        yield* SubscriptionRef.set(readyRef, false);
+        yield* Effect.yieldNow;
+        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
+
+        // Flipping ready emits exactly one bare signal; the handler still supplies the token on pull.
+        yield* SubscriptionRef.set(readyRef, true);
+        assert.isUndefined(yield* Queue.take(dispatched));
+        const pulled = yield* getLocalEnvironmentBootstraps.handler();
+        assert.deepEqual(pulled, [
+          {
+            id: "wsl:default",
+            label: "WSL (Ubuntu)",
+            runningDistro: "Ubuntu",
+            httpBaseUrl: "http://127.0.0.1:3774/",
+            wsBaseUrl: "ws://127.0.0.1:3774/",
+            bootstrapToken: "current-window-token",
+          },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(layer));
+    }),
   );
 });
 

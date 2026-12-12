@@ -1,5 +1,6 @@
 import "vite-plus/test/config";
-import { defineConfig, mergeConfig } from "vite-plus";
+import * as NodeModule from "node:module";
+import { defineConfig, mergeConfig, type UserConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -59,6 +60,92 @@ const packExecutableTargets = packExecutableTarget
     ]
   : undefined;
 
+const BUILTIN_MODULES = new Set<string>(NodeModule.builtinModules);
+const isNodeBuiltin = (id: string) => id.startsWith("node:") || BUILTIN_MODULES.has(id);
+
+type PackConfig = Extract<NonNullable<UserConfig["pack"]>, readonly unknown[]>[number];
+
+const serverPackConfig: PackConfig = {
+  // SEA embeds one entry; expose the workers as hidden subcommands.
+  entry: packBootstrap
+    ? ["src/bin.ts"]
+    : packExecutable
+      ? ["src/binMain.ts"]
+      : ["src/bin.ts", "src/claude-history-worker.ts", "src/process-launcher.ts"],
+  outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
+  sourcemap: !packExecutable,
+  // V8 keeps every loaded module's source resident.
+  minify: true,
+  clean: true,
+  outputOptions: {
+    // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
+    charset: "ascii" as const,
+    keepNames: true,
+    // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
+    ...(packBootstrap ? { codeSplitting: false } : {}),
+  },
+  ...(packBootstrap
+    ? {
+        exe: {
+          fileName: "onicode",
+          outDir: "dist-exe",
+          ...(packExecutableTargets ? { targets: packExecutableTargets } : {}),
+          // Node SEA useCodeCache breaks import(), which the server needs.
+          seaConfig: {
+            useCodeCache: false,
+            // The bootstrap loads the embedded CLI with require(esm).
+            execArgv: ["--require-module"],
+            assets: cliAssets(cliAssetDir),
+          },
+        },
+      }
+    : {}),
+  // jsonc-parser's UMD main requires its own files at runtime, which the bundle cannot follow.
+  alias: { "jsonc-parser": "jsonc-parser/lib/esm/main.js" },
+  deps: {
+    // alwaysBundle=false has no opinion; neverBundle must retain transitive native acceleration.
+    alwaysBundle: shouldBundleCliDependency,
+    neverBundle: (id: string) =>
+      (packBootstrap && id === "./binMain.ts") || isExternalCliDependency(id),
+    onlyBundle: false,
+  },
+  banner: {
+    js: "#!/usr/bin/env node\n",
+  },
+  define: {
+    __ONICODE_RELEASE_CHANNEL__: JSON.stringify(releaseChannel),
+    // A build of the app with its own push gateway names it here, so its installs need no setup.
+    __ONICODE_PUSH_GATEWAY_URLS__: JSON.stringify(
+      loadRepoEnv().ONICODE_PUSH_GATEWAY_URLS?.trim() ?? "",
+    ),
+    // A build with a Sentry project names it here; without one the server never starts Sentry.
+    __ONICODE_SENTRY_SERVER_DSN__: JSON.stringify(
+      loadRepoEnv().ONICODE_SENTRY_SERVER_DSN?.trim() ?? "",
+    ),
+  },
+};
+
+const bunBridgePackConfig: PackConfig = {
+  entry: ["src/acp-mcp-bridge-bun.ts"],
+  outDir: packExecutable ? cliAssetDir : "dist",
+  format: "esm" as const,
+  sourcemap: false,
+  minify: true,
+  clean: false,
+  fixedExtension: true,
+  outputOptions: {
+    charset: "ascii" as const,
+    keepNames: true,
+    codeSplitting: false,
+  },
+  deps: {
+    // Self-contained single file materialized outside app.asar for Bun; only node:* builtins stay external.
+    alwaysBundle: (id: string) => !isNodeBuiltin(id),
+    neverBundle: (id: string) => isNodeBuiltin(id),
+    onlyBundle: false,
+  },
+};
+
 // The root config's `projects` route repo-root runs to package configs,
 // including this one. Inheriting them would make this config a container.
 const { projects: _rootTestProjects, ...baseTestConfig } = baseConfig.test ?? {};
@@ -77,65 +164,7 @@ export default mergeConfig(
         },
       },
     },
-    pack: {
-      // SEA embeds one entry; expose the workers as hidden subcommands.
-      entry: packBootstrap
-        ? ["src/bin.ts"]
-        : packExecutable
-          ? ["src/binMain.ts"]
-          : ["src/bin.ts", "src/claude-history-worker.ts", "src/process-launcher.ts"],
-      outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
-      sourcemap: !packExecutable,
-      // V8 keeps every loaded module's source resident.
-      minify: true,
-      clean: true,
-      outputOptions: {
-        // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
-        charset: "ascii",
-        keepNames: true,
-        // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
-        ...(packBootstrap ? { codeSplitting: false } : {}),
-      },
-      ...(packBootstrap
-        ? {
-            exe: {
-              fileName: "onicode",
-              outDir: "dist-exe",
-              ...(packExecutableTargets ? { targets: packExecutableTargets } : {}),
-              // Node SEA useCodeCache breaks import(), which the server needs.
-              seaConfig: {
-                useCodeCache: false,
-                // The bootstrap loads the embedded CLI with require(esm).
-                execArgv: ["--require-module"],
-                assets: cliAssets(cliAssetDir),
-              },
-            },
-          }
-        : {}),
-      // jsonc-parser's UMD main requires its own files at runtime, which the bundle cannot follow.
-      alias: { "jsonc-parser": "jsonc-parser/lib/esm/main.js" },
-      deps: {
-        // alwaysBundle=false has no opinion; neverBundle must retain transitive native acceleration.
-        alwaysBundle: shouldBundleCliDependency,
-        neverBundle: (id: string) =>
-          (packBootstrap && id === "./binMain.ts") || isExternalCliDependency(id),
-        onlyBundle: false,
-      },
-      banner: {
-        js: "#!/usr/bin/env node\n",
-      },
-      define: {
-        __ONICODE_RELEASE_CHANNEL__: JSON.stringify(releaseChannel),
-        // A build of the app with its own push gateway names it here, so its installs need no setup.
-        __ONICODE_PUSH_GATEWAY_URLS__: JSON.stringify(
-          loadRepoEnv().ONICODE_PUSH_GATEWAY_URLS?.trim() ?? "",
-        ),
-        // A build with a Sentry project names it here; without one the server never starts Sentry.
-        __ONICODE_SENTRY_SERVER_DSN__: JSON.stringify(
-          loadRepoEnv().ONICODE_SENTRY_SERVER_DSN?.trim() ?? "",
-        ),
-      },
-    },
+    pack: packBootstrap ? serverPackConfig : [serverPackConfig, bunBridgePackConfig],
     test: {
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
       fileParallelism: false,

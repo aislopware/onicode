@@ -2,6 +2,7 @@ import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@onicode/shared/serverSettings";
 import { currentDesktopBootstrapToken } from "@onicode/shared/desktopBootstrapToken";
+import { routineSpan } from "@onicode/shared/routineSpan";
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
@@ -841,7 +842,7 @@ export const make = Effect.gen(function* () {
     const bootstrapToken = yield* currentDesktopBootstrapToken(
       bootstrapSecret,
       yield* Clock.currentTimeMillis,
-    ).pipe(Effect.provideService(Mac.Mac, mac));
+    ).pipe(Effect.annotateSpans(routineSpan), Effect.provideService(Mac.Mac, mac));
     const observabilitySettings = yield* readBackendObservabilitySettings.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -911,6 +912,7 @@ export const make = Effect.gen(function* () {
   const currentBootstrapToken = Effect.gen(function* () {
     const secret = yield* getOrCreateBootstrapSecret;
     return yield* currentDesktopBootstrapToken(secret, yield* Clock.currentTimeMillis).pipe(
+      Effect.annotateSpans(routineSpan),
       Effect.provideService(Mac.Mac, mac),
     );
   });
@@ -935,7 +937,11 @@ export const make = Effect.gen(function* () {
         return environment.platform === "win32" ? "Windows" : "Local environment";
       }
       return distro ? `WSL (${distro})` : "WSL";
-    }).pipe(Effect.withSpan("desktop.backendConfiguration.resolvePrimaryLabel")),
+    }).pipe(
+      Effect.withSpan("desktop.backendConfiguration.resolvePrimaryLabel", {
+        attributes: routineSpan,
+      }),
+    ),
     // The span options depend on each request's port and distro.
     resolveWsl: Effect.fnUntraced(
       function* (input) {

@@ -96,6 +96,7 @@ import {
   USER_INPUT_NONE_SELECTED_ANSWER,
 } from "@onicode/contracts";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
+import { routineSpan } from "@onicode/shared/routineSpan";
 import { threadSkillOverridesEqual, threadToolOverridesEqual } from "@onicode/shared/agentTools";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import { expandAssistantCitationsForProvider } from "@onicode/shared/assistantCitations";
@@ -22740,13 +22741,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getPullRequestSnapshot(options)
         .pipe(Effect.mapError(shellProjectionError));
     }),
-    getAgentAwarenessSnapshot: Effect.fn("OrchestratorV2.getAgentAwarenessSnapshot")(
-      function (threadId, options) {
-        return projectionStore
-          .getAgentAwarenessSnapshot(threadId, options)
-          .pipe(Effect.mapError(shellProjectionError));
-      },
-    ),
+    getAgentAwarenessSnapshot: Effect.fn("OrchestratorV2.getAgentAwarenessSnapshot", {
+      attributes: routineSpan,
+    })(function (threadId, options) {
+      return projectionStore
+        .getAgentAwarenessSnapshot(threadId, options)
+        .pipe(Effect.mapError(shellProjectionError));
+    }),
     getShellSnapshot: Effect.fn("OrchestratorV2.getShellSnapshot")(function (options) {
       return projectionStore.getShellSnapshot(options).pipe(Effect.mapError(shellProjectionError));
     }),
