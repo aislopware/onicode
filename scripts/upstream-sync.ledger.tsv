@@ -8896,3 +8896,4 @@ a7abd45208	take	omitted 8 removed apps/mobile-nitro files (incl. 4 Android drawa
 b3afee6948	take	installed onnxruntime-node@1.31.1 via vp i, omitted removed stageClerkPasskeyNativeBinaries, preserved clearReplayBuffer + oni.38 + third-party license overrides
 734197d057	skip	removed apps/mobile-nitro surface and skipped #3202 (0eba1f173c) T3 Connect welcome screen; WelcomeIntro.tsx and welcomeMotion.ts do not exist in Onicode
 cbe7f43003	take	clean port
+75c63770b5	take	adapted: kept Onicode pushTarget/remoteRefLacksHead and omitted skipped #3110 GitManagerError.reason
