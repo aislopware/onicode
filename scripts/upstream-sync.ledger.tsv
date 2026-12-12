@@ -8972,3 +8972,4 @@ c39b396c44	skip	kept Onicode's HostProcess.NetworkInterfaces + isLinkLocalAddres
 a7d41cbd91	take	fix(web): screen readers name the provider display name field (#54370)
 7f400a70bd	take	Ported managed Codex versionAdvisory & managedUpdate capabilities; preserved HostProcess.Environment
 e9eb84cf3f	take	Ported bounded Scope.close release timeout in ProcessRunner + PortScanner SIGKILL survival test
+bb758e0171	take	fix(web): a right-to-left project name reads in order on the new-thread page (#54387)
