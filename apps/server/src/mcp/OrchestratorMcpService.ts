@@ -3669,15 +3669,23 @@ const make = Effect.gen(function* () {
           const taskResult = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
+          const childCreatedEvent = result.storedEvents.find(
+            (stored) =>
+              stored.event.type === "thread.created" && stored.event.threadId === childThreadId,
+          );
+          const effectiveChildMode =
+            childCreatedEvent?.event.type === "thread.created"
+              ? childCreatedEvent.event.payload.runtimeMode
+              : runtimeMode;
           const inheritedDowngrade =
             (input.runtimeMode === undefined || input.runtimeMode === "inherit") &&
-            runtimeMode !== parent.thread.runtimeMode;
+            effectiveChildMode !== parent.thread.runtimeMode;
           if (!inheritedDowngrade || taskResult.next === undefined) return taskResult;
           const approvalScope =
-            runtimeMode === "approval-required"
+            effectiveChildMode === "approval-required"
               ? "edits, shell, or script calls"
               : "shell or script calls";
-          const downgradeNote = `Target provider does not advertise ${parent.thread.runtimeMode}; child runs in ${runtimeMode} and may require approval for ${approvalScope}.`;
+          const downgradeNote = `Target provider does not advertise ${parent.thread.runtimeMode}; child runs in ${effectiveChildMode} and may require approval for ${approvalScope}.`;
           return {
             ...taskResult,
             next: `${taskResult.next} ${downgradeNote}`,

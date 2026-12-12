@@ -43,6 +43,8 @@ import {
 } from "./AntigravityEditLocation.ts";
 
 const TOOL_TEXT_LIMIT = 8_000;
+/** Matches `RESULT_TEXT_MAX_BYTES.antigravity` so inline `run_code` results keep their whole body in preview. */
+const RUN_CODE_TEXT_LIMIT = 9 * 1024;
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
 const RUN_CODE_PREVIEW_TRUNCATED = "\n\n… [output truncated in preview] …\n\n";
 const COMPARED_CUT_TAIL = TOOL_TEXT_LIMIT - 64;
@@ -410,7 +412,9 @@ function sanitizeToolValue(
           : COMMAND_TEXT_FIELDS.has(field)
             ? boundCommandText
             : boundText;
-    const text = bound(value, Math.min(TOOL_TEXT_LIMIT, budget.text));
+    const isRunCodeText = bound === boundCommandText && parseRunCodeHeader(value) !== undefined;
+    const textLimit = isRunCodeText ? RUN_CODE_TEXT_LIMIT : TOOL_TEXT_LIMIT;
+    const text = bound(value, Math.min(textLimit, budget.text));
     budget.text -= text.length;
     return text;
   }

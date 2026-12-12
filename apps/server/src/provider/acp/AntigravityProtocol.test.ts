@@ -112,9 +112,16 @@ describe("native Antigravity subagent tools", () => {
         true,
       );
       expect(sanitized.text.endsWith("END_MARKER")).toBe(true);
-      expect(sanitized.text.length).toBeLessThanOrEqual(8_000);
+      expect(sanitized.text.length).toBeLessThanOrEqual(9 * 1024);
       expect(isCutAntigravityToolText(sanitized.text)).toBe(true);
     }
+    // An 8_800-char inline run_code result (within Antigravity's 9 KiB cap) stays unclipped in preview.
+    const inlineRunCode = `[ok · 0.12 s · exec-inline]\n${"b".repeat(8_700)}`;
+    const inlineSanitized = sanitizeAntigravityToolPayload({ text: inlineRunCode }) as {
+      text: string;
+    };
+    expect(inlineSanitized.text).toBe(inlineRunCode);
+    expect(isCutAntigravityToolText(inlineSanitized.text)).toBe(false);
     // Non-run_code command text starting with `[ok · …]` (missing `exec-`) stays tail-only.
     const nonRunCodeCmd = sanitizeAntigravityToolPayload({
       text: `${fakeHeader}\n${"a".repeat(20_000)}\nEND_MARKER`,
