@@ -77,7 +77,7 @@ vi.mock("react-native", () => ({
   View: () => null,
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" }));
+vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
 

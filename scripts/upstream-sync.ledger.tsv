@@ -8949,3 +8949,4 @@ b094b65951	take	Kept Onicode agentSenderKey + projection.messages fast path, ado
 9a9c41143f	take	fix(shared): typing an emphasised skill at the end keeps earlier chips out of math (#54271)
 6bd55c829b	take	Ported read-only subagent VoiceOver explanation; preserved toServerClock, omitted mobile-nitro, removed 438a7cae358e3219 across 11 mobile locales
 71f66999eb	skip	removed mobile-nitro surface; verified classic RN apps/mobile/src/features/threads/useStartSideChat.ts alertFailure already uses errorDisplayMessage(squashAtomCommandFailure(failure), m) ?? fallback
+eebc53a854	take	Ported custom branch naming temporary worktree prefix skip; omitted mobile-nitro, removed randomHex from ComposerContextSheet.test.tsx
