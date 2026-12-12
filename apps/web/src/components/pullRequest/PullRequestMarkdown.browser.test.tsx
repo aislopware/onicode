@@ -99,7 +99,7 @@ it.each([false, true])(
     );
     // A borrowed checkout holds another repository's files, so a path opens on the forge instead.
     await expect.element(screen.getByText("Entry")).toBeInTheDocument();
-    const fileLink = screen.container.querySelector(".chat-markdown-file-link");
+    const fileLink = screen.container.querySelector('a[href="/repo/src/index.ts"]');
     const forgeLink = screen.container.querySelector(
       'a[href="https://github.com/enterprise/private/blob/abc123/src/index.ts"]',
     );

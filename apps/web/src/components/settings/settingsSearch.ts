@@ -1128,7 +1128,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "open-source-licenses",
     title: msg("Open source licenses"),
     to: "/settings/about",
-    searchTerms: [msg("Third-party notices")],
+    searchTerms: [msg("Legal"), msg("Third-party notices")],
   },
   {
     id: "keybindings",

@@ -2,10 +2,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@onicode/contracts";
 import {
-  filterSearchableThreads,
-  threadTitleMatchesQuery,
-} from "@onicode/client-runtime/state/thread-search";
-import {
   EnvironmentId,
   type ProjectId,
   ScheduledTaskId,
@@ -18,9 +14,7 @@ import {
   type RuntimeMode,
   type ProviderInteractionMode,
   type ServerSettings,
-  type ThreadId,
 } from "@onicode/contracts";
-import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/models";
 import { rebaseScheduledTaskDestination } from "@onicode/client-runtime/scheduled-task-draft";
 import {
   parseWebhookFilterDrafts,
@@ -571,18 +565,6 @@ export function hasDraftChanges(
   );
 }
 
-export function moveDraftToThread(
-  draft: DraftState,
-  thread: { readonly id: ThreadId; readonly projectId: ProjectId },
-): DraftState {
-  return {
-    ...draft,
-    threadId: thread.id,
-    projectId: thread.projectId,
-    threadMode: draft.threadMode === "new_thread" ? "continue" : draft.threadMode,
-  };
-}
-
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
 export function unbindDraftFromThread(draft: DraftState): DraftState {
   if (!draft.threadId) return draft;
@@ -595,30 +577,23 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
   };
 }
 
-export function changeDraftProject(draft: DraftState, projectId: string): DraftState {
+/** Back in the task's own project, its saved thread returns; a read-only picker can't offer it. */
+export function changeDraftProject(
+  draft: DraftState,
+  projectId: string,
+  saved: Pick<ScheduledTask, "projectId" | "threadId"> | null = null,
+): DraftState {
   if (projectId === draft.projectId) return draft;
+  if (saved?.threadId && projectId === saved.projectId && draft.threadMode !== "new_thread") {
+    return {
+      ...draft,
+      projectId,
+      threadId: saved.threadId,
+      baseRef: "",
+      existingWorktreePath: "",
+    };
+  }
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
-}
-
-/** Threads a task can move to. The current one is left out; the picker always shows it. */
-export function scheduledTaskDestinationThreads(
-  threads: ReadonlyArray<EnvironmentThreadShell>,
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: string;
-    readonly currentThreadId: ThreadId | null;
-    readonly query: string;
-  },
-): ReadonlyArray<EnvironmentThreadShell> {
-  return filterSearchableThreads(threads)
-    .filter(
-      (thread) =>
-        thread.environmentId === target.environmentId &&
-        thread.projectId === target.projectId &&
-        thread.id !== target.currentThreadId &&
-        threadTitleMatchesQuery(thread.title, target.query),
-    )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
 export function scheduledTaskDefaultModel(

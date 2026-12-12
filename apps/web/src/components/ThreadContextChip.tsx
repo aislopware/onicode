@@ -5,6 +5,7 @@ import { MessagesSquareIcon } from "~/icons";
 import { useGT } from "gt-react";
 
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useProjectIconFallbacks } from "~/hooks/useProjectIconFallbacks";
 import { useProject, useQuietThreadShell } from "~/state/entities";
@@ -78,7 +79,7 @@ export function ThreadContextChip(props: {
             ) : (
               <MessagesSquareIcon />
             )}
-            <ContextChipLabel>{title}</ContextChipLabel>
+            <ContextChipLabel dir={textDirection(title)}>{title}</ContextChipLabel>
           </ContextChip>
         }
       />

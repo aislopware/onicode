@@ -8,6 +8,7 @@ import { unified, type Processor } from "unified";
 
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
+import { parseUrl } from "./url.ts";
 
 export const THREAD_LINK_PROTOCOL = "oni-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
@@ -185,11 +186,55 @@ function percentDecoded(id: string): string | undefined {
   }
 }
 
+const APP_THREAD_SEGMENT = String.raw`(?:%[0-9A-Fa-f]{2}|[^/?#\s])+`;
+const APP_THREAD_PATH = new RegExp(`^(${APP_THREAD_SEGMENT})/(${APP_THREAD_SEGMENT})$`);
+
+function parseAppThreadLinkPath(path: string): ThreadLink | null {
+  const match = APP_THREAD_PATH.exec(path);
+  if (!match) return null;
+  const environmentId = Option.getOrNull(decodeEnvironmentId(percentDecoded(match[1]!)));
+  const threadId = Option.getOrNull(decodeThreadId(percentDecoded(match[2]!)));
+  if (environmentId === null || threadId === null) return null;
+  return { environmentId, threadId, exact: true };
+}
+
+// First path segments the app or its server serve as something other than `/$env/$thread`.
+const NON_THREAD_SEGMENTS = new Set([
+  "api",
+  "assets",
+  "attachments",
+  "draft",
+  "mcp",
+  "oauth",
+  "projects",
+  "remote-desktop",
+  "settings",
+]);
+
+function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): ThreadLink | null {
+  const url = parseUrl(href);
+  // Opaque origins all serialize as "null", so they never name an app.
+  if (!url || url.origin === "null" || url.search || url.hash) return null;
+  if (!appOrigins.some((origin) => parseUrl(origin)?.origin === url.origin)) return null;
+  if (url.pathname.startsWith("/threads/")) {
+    return parseAppThreadLinkPath(url.pathname.slice("/threads/".length));
+  }
+  const path = url.pathname.slice(1);
+  return NON_THREAD_SEGMENTS.has(path.slice(0, path.indexOf("/")))
+    ? null
+    : parseAppThreadLinkPath(path);
+}
+
 /**
  * v1 and v2 ids are as written: thread ids hold percent escapes of their own. A v3 link, for an
- * environment a v2 link cannot name, percent-encodes both ids.
+ * environment a v2 link cannot name, percent-encodes both ids. `appOrigins` are origins serving
+ * Onicode (the page's own, a self-hosted server's), whose thread routes open inside the client too.
  */
-export function parseThreadLinkHref(href: string): ThreadLink | null {
+export function parseThreadLinkHref(
+  href: string,
+  appOrigins: ReadonlyArray<string> = [],
+): ThreadLink | null {
+  if (appOrigins.length > 0 && /^https?:/i.test(href)) return parseAppThreadLink(href, appOrigins);
   if (href.startsWith(V1_PREFIX)) {
     const threadId = Option.getOrNull(decodeThreadId(href.slice(V1_PREFIX.length)));
     return threadId === null ? null : { environmentId: null, threadId };
