@@ -1,4 +1,4 @@
-import { isIntermediateCheckpointBaseline } from "@onicode/contracts";
+import { isIntermediateCheckpointBaseline, RUN_CODE_TOOL_NAME } from "@onicode/contracts";
 import type {
   CheckpointId,
   OrchestrationV2ConversationMessage,
@@ -23,6 +23,7 @@ import {
   dedupeTurnItemBodies,
 } from "@onicode/shared/orchestrationV2DedupedBodies";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@onicode/shared/mcpApp";
+import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import { graphemeFloor } from "@onicode/shared/String";
 import {
   commandIndicatesFailure,
@@ -30,6 +31,8 @@ import {
   omitToolOutputImageData,
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
+
+import { summarizeRunCodeInput } from "../codeMode/scriptSummary.ts";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -518,9 +521,15 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
     case "dynamic_tool": {
       const { output: rawOutput, ...projected } = item;
       const output = compactDynamicToolOutput(rawOutput, item.toolName);
+      const codeModeSummary =
+        item.codeModeSummary ??
+        (resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME
+          ? summarizeRunCodeInput(item.input)
+          : undefined);
       return {
         ...projected,
         input: summarizeDynamicValue(item.input),
+        ...(codeModeSummary === undefined ? {} : { codeModeSummary }),
         ...(output === undefined ? {} : { output }),
         ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
       };
@@ -600,12 +609,19 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
         input: truncateDetail(item.input, MAX_ON_DEMAND_BYTES) ?? "",
         output: truncateDetail(item.output, MAX_ON_DEMAND_BYTES),
       };
-    case "dynamic_tool":
+    case "dynamic_tool": {
+      const codeModeSummary =
+        item.codeModeSummary ??
+        (resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME
+          ? summarizeRunCodeInput(item.input)
+          : undefined);
       return {
         ...item,
         input: boundDynamicValue(item.input),
         output: boundToolOutput(item.output),
+        ...(codeModeSummary === undefined ? {} : { codeModeSummary }),
       };
+    }
     case "reasoning": {
       if (item.textOmitted === undefined) return item;
       const { textOmitted: _textOmitted, ...detail } = item;

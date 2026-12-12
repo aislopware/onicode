@@ -5340,6 +5340,430 @@
   "08a665e9d68c0120": "Nie udało się połączyć z transkrypcją na żywo.",
   "e5dd1bc7e06d05c5": "Nie udało się wysłać audio z mikrofonu.",
   "2aa7bc5b038bc9b2": "Nie udało się zakończyć transkrypcji na żywo.",
+  "ed67efb7cc0af069": ["Błąd: ", ["title"]],
+  "8226e8394f398d85": ["Odrzucono: ", ["title"]],
+  "9f4f42fc1d557b51": ["Zatrzymano: ", ["title"]],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Oczekiwanie na skrypt",
+        "completed": "Zaczekano na skrypt",
+        "failed": "Błąd oczekiwania na skrypt",
+        "declined": "Odrzucono oczekiwanie na skrypt",
+        "stopped": "Zatrzymano oczekiwanie na skrypt",
+        "other": "Oczekiwanie na skrypt"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Zatrzymywanie skryptu",
+        "completed": "Zatrzymano skrypt",
+        "failed": "Nie udało się zatrzymać skryptu",
+        "declined": "Odrzucono zatrzymanie skryptu",
+        "stopped": "Zatrzymano skrypt",
+        "other": "Zatrzymywanie skryptu"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Sprawdzanie stanu skryptu",
+        "completed": "Sprawdzono stan skryptu",
+        "failed": "Nie udało się sprawdzić stanu skryptu",
+        "declined": "Odrzucono sprawdzenie stanu skryptu",
+        "stopped": "Zatrzymano sprawdzanie stanu skryptu",
+        "other": "Sprawdzanie stanu skryptu"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Odczytywanie obrazu",
+        "completed": "Odczytano obraz",
+        "failed": "Nie udało się odczytać obrazu",
+        "declined": "Odrzucono odczyt obrazu",
+        "stopped": "Zatrzymano odczyt obrazu",
+        "other": "Odczytywanie obrazu"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Otwieranie ", ["target"]],
+        "completed": ["Otwarto ", ["target"]],
+        "failed": ["Nie udało się otworzyć ", ["target"]],
+        "declined": ["Odrzucono otwarcie ", ["target"]],
+        "stopped": ["Zatrzymano otwieranie ", ["target"]],
+        "other": ["Otwieranie ", ["target"]]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Klikanie „", ["target"], "”"],
+        "completed": ["Kliknięto „", ["target"], "”"],
+        "failed": ["Nie udało się kliknąć „", ["target"], "”"],
+        "declined": ["Odrzucono kliknięcie „", ["target"], "”"],
+        "stopped": ["Zatrzymano klikanie „", ["target"], "”"],
+        "other": ["Klikanie „", ["target"], "”"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Wykonywanie zrzutu przeglądarki",
+        "completed": "Wykonano zrzut przeglądarki",
+        "failed": "Błąd zrzutu przeglądarki",
+        "declined": "Odrzucono zrzut przeglądarki",
+        "stopped": "Zatrzymano zrzut przeglądarki",
+        "other": "Wykonywanie zrzutu przeglądarki"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Wpisywanie w przeglądarce",
+        "completed": "Wpisano w przeglądarce",
+        "failed": "Błąd wpisywania w przeglądarce",
+        "declined": "Odrzucono wpisywanie w przeglądarce",
+        "stopped": "Zatrzymano wpisywanie w przeglądarce",
+        "other": "Wpisywanie w przeglądarce"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Oczekiwanie na stronę",
+        "completed": "Zaczekano na stronę",
+        "failed": "Błąd oczekiwania na stronę",
+        "declined": "Odrzucono oczekiwanie na stronę",
+        "stopped": "Zatrzymano oczekiwanie na stronę",
+        "other": "Oczekiwanie na stronę"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Inspekcja strony",
+        "completed": "Sprawdzono stronę",
+        "failed": "Nie udało się sprawdzić strony",
+        "declined": "Odrzucono inspekcję strony",
+        "stopped": "Zatrzymano inspekcję strony",
+        "other": "Inspekcja strony"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Używanie przeglądarki · ", ["target"]],
+        "completed": ["Użyto przeglądarki · ", ["target"]],
+        "failed": ["Błąd przeglądarki · ", ["target"]],
+        "declined": ["Odrzucono przeglądarkę · ", ["target"]],
+        "stopped": ["Zatrzymano przeglądarkę · ", ["target"]],
+        "other": ["Używanie przeglądarki · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Używanie przeglądarki",
+        "completed": "Użyto przeglądarki",
+        "failed": "Błąd przeglądarki",
+        "declined": "Odrzucono przeglądarkę",
+        "stopped": "Zatrzymano przeglądarkę",
+        "other": "Używanie przeglądarki"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Uruchamianie ", ["target"]],
+        "completed": ["Uruchomiono ", ["target"]],
+        "failed": ["Nie udało się uruchomić ", ["target"]],
+        "declined": ["Odrzucono uruchomienie ", ["target"]],
+        "stopped": ["Zatrzymano uruchamianie ", ["target"]],
+        "other": ["Uruchamianie ", ["target"]]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Instalowanie aplikacji na urządzeniu",
+        "completed": "Zainstalowano aplikację na urządzeniu",
+        "failed": "Nie udało się zainstalować aplikacji",
+        "declined": "Odrzucono instalację aplikacji",
+        "stopped": "Zatrzymano instalację aplikacji",
+        "other": "Instalowanie aplikacji na urządzeniu"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Przechwytywanie ekranu urządzenia",
+        "completed": "Przechwycono ekran urządzenia",
+        "failed": "Błąd zrzutu ekranu urządzenia",
+        "declined": "Odrzucono zrzut ekranu urządzenia",
+        "stopped": "Zatrzymano zrzut ekranu urządzenia",
+        "other": "Przechwytywanie ekranu urządzenia"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Odczytywanie logów urządzenia",
+        "completed": "Odczytano logi urządzenia",
+        "failed": "Nie udało się odczytać logów urządzenia",
+        "declined": "Odrzucono odczyt logów urządzenia",
+        "stopped": "Zatrzymano odczyt logów urządzenia",
+        "other": "Odczytywanie logów urządzenia"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Używanie urządzenia",
+        "completed": "Użyto urządzenia",
+        "failed": "Błąd urządzenia",
+        "declined": "Odrzucono urządzenie",
+        "stopped": "Zatrzymano urządzenie",
+        "other": "Używanie urządzenia"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Sterowanie ", ["target"]],
+        "completed": ["Sterowano ", ["target"]],
+        "failed": ["Błąd sterowania ", ["target"]],
+        "declined": ["Odrzucono sterowanie ", ["target"]],
+        "stopped": ["Zatrzymano sterowanie ", ["target"]],
+        "other": ["Sterowanie ", ["target"]]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Przechwytywanie ekranu",
+        "completed": "Przechwycono ekran",
+        "failed": "Błąd zrzutu ekranu",
+        "declined": "Odrzucono zrzut ekranu",
+        "stopped": "Zatrzymano zrzut ekranu",
+        "other": "Przechwytywanie ekranu"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Używanie komputera",
+        "completed": "Użyto komputera",
+        "failed": "Błąd komputera",
+        "declined": "Odrzucono komputer",
+        "stopped": "Zatrzymano komputer",
+        "other": "Używanie komputera"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Wywoływanie ", ["target"]],
+        "completed": ["Wywołano ", ["target"]],
+        "failed": ["Błąd ", ["target"]],
+        "declined": ["Odrzucono ", ["target"]],
+        "stopped": ["Zatrzymano ", ["target"]],
+        "other": ["Wywoływanie ", ["target"]]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Uruchamianie ", ["program"]],
+        "completed": ["Uruchomiono ", ["program"]],
+        "failed": ["Błąd ", ["program"]],
+        "declined": ["Odrzucono ", ["program"]],
+        "stopped": ["Zatrzymano ", ["program"]],
+        "other": ["Uruchamianie ", ["program"]]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Uruchamianie polecenia",
+        "completed": "Uruchomiono polecenie",
+        "failed": "Błąd polecenia",
+        "declined": "Odrzucono polecenie",
+        "stopped": "Zatrzymano polecenie",
+        "other": "Uruchamianie polecenia"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Pobieranie ", ["host"]],
+        "completed": ["Pobrano ", ["host"]],
+        "failed": ["Błąd pobierania ", ["host"]],
+        "declined": ["Odrzucono pobieranie ", ["host"]],
+        "stopped": ["Zatrzymano pobieranie ", ["host"]],
+        "other": ["Pobieranie ", ["host"]]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Pobieranie URL",
+        "completed": "Pobrano URL",
+        "failed": "Błąd pobierania URL",
+        "declined": "Odrzucono pobieranie URL",
+        "stopped": "Zatrzymano pobieranie URL",
+        "other": "Pobieranie URL"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Zapisywanie ", ["file"]],
+        "completed": ["Zapisano ", ["file"]],
+        "failed": ["Błąd zapisu ", ["file"]],
+        "declined": ["Odrzucono zapis ", ["file"]],
+        "stopped": ["Zatrzymano zapis ", ["file"]],
+        "other": ["Zapisywanie ", ["file"]]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Odczytywanie ", ["file"]],
+        "completed": ["Odczytano ", ["file"]],
+        "failed": ["Błąd odczytu ", ["file"]],
+        "declined": ["Odrzucono odczyt ", ["file"]],
+        "stopped": ["Zatrzymano odczyt ", ["file"]],
+        "other": ["Odczytywanie ", ["file"]]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Zapisywanie pliku",
+        "completed": "Zapisano plik",
+        "failed": "Błąd zapisu pliku",
+        "declined": "Odrzucono zapis pliku",
+        "stopped": "Zatrzymano zapis pliku",
+        "other": "Zapisywanie pliku"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Odczytywanie pliku",
+        "completed": "Odczytano plik",
+        "failed": "Błąd odczytu pliku",
+        "declined": "Odrzucono odczyt pliku",
+        "stopped": "Zatrzymano odczyt pliku",
+        "other": "Odczytywanie pliku"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Dołączanie obrazu",
+        "completed": "Dołączono obraz",
+        "failed": "Błąd dołączania obrazu",
+        "declined": "Odrzucono dołączanie obrazu",
+        "stopped": "Zatrzymano dołączanie obrazu",
+        "other": "Dołączanie obrazu"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["Oczekiwanie · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -7848,6 +8272,7 @@
   "69643c4709fff61e": [["hours"], " godz. ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " godz. ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Zgłoszenie",
   "419f0d628cf40808": "Gałąź",
   "bbb46141e6b2842e": "ID lub link",
   "b6696b946a92478c": [["name"], " (konfiguracja, przy dokończeniu)"],
@@ -17241,6 +17666,5 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "c58b93a7d1fc5b54": "Zgłoszenie"
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

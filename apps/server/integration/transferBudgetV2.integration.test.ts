@@ -136,6 +136,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptTextDeltas: true,
   acceptCompactItemBodies: true,
   acceptPrunedOffWindowMessages: true,
+  acceptCodeModeProgress: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {

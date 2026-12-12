@@ -46,6 +46,7 @@ import { memorySavedOfToolOutput } from "@onicode/shared/toolOutput";
 import { CodeExecStopAction } from "./CodeExecStopAction";
 import { MemorySavedAction } from "./MemorySavedAction";
 import { McpSignInAction } from "./McpSignInAction";
+import { resolveWorkEntryToolPresentation } from "@onicode/client-runtime/work-log/presentation";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
 import * as DateTime from "effect/DateTime";
@@ -379,9 +380,10 @@ export function ViewedImagesTimelineRow({
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
-  const serverIcon = useMcpServerIcon(workEntry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
+  const workPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, m);
+  const serverIcon = useMcpServerIcon(workEntry.toolSource?.key ?? workPresentation?.mcpServerKey);
   const { threadRef, onImageExpand, timestampFormat } = ctx;
   const { retryableWorkspacePreparationRunIds, onRetryWorkspacePreparation } = ctx;
   const threadTarget = useThreadReadTarget(

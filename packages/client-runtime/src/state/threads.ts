@@ -48,6 +48,7 @@ import {
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
+  applyOrchestrationV2CodeModeProgress,
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
   keepSubagentModelCopy,
@@ -895,6 +896,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return;
     }
 
+    if (item.kind === "code-mode-progress") {
+      yield* SubscriptionRef.updateSome(state, (current) => {
+        if (Option.isNone(current.data)) return Option.none();
+        const nextProjection = applyOrchestrationV2CodeModeProgress(
+          current.data.value,
+          item.progress,
+        );
+        return nextProjection === null || nextProjection === current.data.value
+          ? Option.none()
+          : Option.some({ ...current, data: Option.some(nextProjection) });
+      });
+      return;
+    }
+
     yield* applyEventsLocked([item], false);
   });
 
@@ -1638,6 +1653,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               acceptDedupedBodies: true as const,
               ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
               acceptCompactItemBodies: true as const,
+              acceptCodeModeProgress: true as const,
             };
             attempt = input;
             return input;

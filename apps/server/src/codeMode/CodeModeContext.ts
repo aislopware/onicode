@@ -49,6 +49,8 @@ export interface ExecContext {
   readonly execId: ExecId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  /** Provider native tool-use id when known (e.g. Claude `_meta["claudecode/toolUseId"]`). */
+  readonly toolUseId?: string | undefined;
   readonly provider: CodeModeProvider;
   readonly cwd: string;
   readonly extraRoots: ReadonlyArray<string>;

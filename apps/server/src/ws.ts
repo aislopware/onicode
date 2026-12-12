@@ -192,6 +192,7 @@ import * as PluginService from "./plugins/PluginService.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
+import * as CodeModeLiveProgress from "./codeMode/CodeModeLiveProgress.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as MemoryService from "./memory/MemoryService.ts";
@@ -1565,6 +1566,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly acceptTextDeltas?: boolean;
     readonly acceptCompactItemBodies?: boolean;
     readonly acceptPrunedOffWindowMessages?: boolean;
+    readonly acceptCodeModeProgress?: boolean;
   }) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
@@ -1584,6 +1586,9 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         : compacted;
     };
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const codeModeLiveProgress = yield* Effect.serviceOption(
+      CodeModeLiveProgress.CodeModeLiveProgress,
+    );
 
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.thread_id": input.threadId,
@@ -1646,6 +1651,20 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           ),
         );
 
+    const liveTail = (liveAfterSequence: number) => {
+      const events = eventStreamFrom(liveAfterSequence);
+      if (input.acceptCodeModeProgress !== true || Option.isNone(codeModeLiveProgress)) {
+        return events;
+      }
+      const progressStream = codeModeLiveProgress.value.stream(input.threadId).pipe(
+        Stream.map((progress): OrchestrationV2ThreadStreamItem => ({
+          kind: "code-mode-progress",
+          progress,
+        })),
+      );
+      return Stream.merge(events, progressStream, { haltStrategy: "left" });
+    };
+
     // The marker shares the initial chunk, so RPC sends it without waiting for an Ack.
     const initialThenLive = (
       items: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
@@ -1655,7 +1674,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         input.requestCompletionMarker === true
           ? [...items, { kind: "synchronized" as const }]
           : items,
-      ).pipe(Stream.concat(eventStreamFrom(liveAfterSequence)), withLiveDedupe);
+      ).pipe(Stream.concat(liveTail(liveAfterSequence)), withLiveDedupe);
 
     const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);

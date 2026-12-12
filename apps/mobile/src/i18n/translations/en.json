@@ -4389,6 +4389,430 @@
   "08a665e9d68c0120": "Could not connect to live transcription.",
   "e5dd1bc7e06d05c5": "Could not send microphone audio.",
   "2aa7bc5b038bc9b2": "Could not finish live transcription.",
+  "ed67efb7cc0af069": ["Failed: ", ["title"]],
+  "8226e8394f398d85": ["Declined: ", ["title"]],
+  "9f4f42fc1d557b51": ["Stopped: ", ["title"]],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Waited for a script",
+        "declined": "Declined waiting for a script",
+        "failed": "Failed waiting for a script",
+        "inProgress": "Waiting for a script",
+        "other": "Waiting for a script",
+        "stopped": "Stopped waiting for a script"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Stopped a script",
+        "declined": "Declined to stop a script",
+        "failed": "Failed to stop a script",
+        "inProgress": "Stopping a script",
+        "other": "Stopping a script",
+        "stopped": "Stopped a script"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Checked script status",
+        "declined": "Declined to check script status",
+        "failed": "Failed to check script status",
+        "inProgress": "Checking script status",
+        "other": "Checking script status",
+        "stopped": "Stopped checking script status"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read image",
+        "declined": "Declined to read image",
+        "failed": "Failed to read image",
+        "inProgress": "Reading image",
+        "other": "Reading image",
+        "stopped": "Stopped reading image"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Opened ", ["target"]],
+        "declined": ["Declined to open ", ["target"]],
+        "failed": ["Failed to open ", ["target"]],
+        "inProgress": ["Opening ", ["target"]],
+        "other": ["Opening ", ["target"]],
+        "stopped": ["Stopped opening ", ["target"]]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Clicked “", ["target"], "”"],
+        "declined": ["Declined to click “", ["target"], "”"],
+        "failed": ["Failed to click “", ["target"], "”"],
+        "inProgress": ["Clicking “", ["target"], "”"],
+        "other": ["Clicking “", ["target"], "”"],
+        "stopped": ["Stopped clicking “", ["target"], "”"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Took browser screenshot",
+        "declined": "Declined to take browser screenshot",
+        "failed": "Failed to take browser screenshot",
+        "inProgress": "Taking browser screenshot",
+        "other": "Taking browser screenshot",
+        "stopped": "Stopped taking browser screenshot"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Typed in browser",
+        "declined": "Declined typing in browser",
+        "failed": "Failed typing in browser",
+        "inProgress": "Typing in browser",
+        "other": "Typing in browser",
+        "stopped": "Stopped typing in browser"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Waited for page",
+        "declined": "Declined waiting for page",
+        "failed": "Failed waiting for page",
+        "inProgress": "Waiting for page",
+        "other": "Waiting for page",
+        "stopped": "Stopped waiting for page"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Inspected page",
+        "declined": "Declined to inspect page",
+        "failed": "Failed to inspect page",
+        "inProgress": "Inspecting page",
+        "other": "Inspecting page",
+        "stopped": "Stopped inspecting page"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Used browser · ", ["target"]],
+        "declined": ["Declined browser · ", ["target"]],
+        "failed": ["Failed in browser · ", ["target"]],
+        "inProgress": ["Using browser · ", ["target"]],
+        "other": ["Using browser · ", ["target"]],
+        "stopped": ["Stopped browser · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Used browser",
+        "declined": "Declined browser",
+        "failed": "Failed in browser",
+        "inProgress": "Using browser",
+        "other": "Using browser",
+        "stopped": "Stopped browser"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Launched ", ["target"]],
+        "declined": ["Declined to launch ", ["target"]],
+        "failed": ["Failed to launch ", ["target"]],
+        "inProgress": ["Launching ", ["target"]],
+        "other": ["Launching ", ["target"]],
+        "stopped": ["Stopped launching ", ["target"]]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installed app on device",
+        "declined": "Declined to install app on device",
+        "failed": "Failed to install app on device",
+        "inProgress": "Installing app on device",
+        "other": "Installing app on device",
+        "stopped": "Stopped installing app on device"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Captured device screen",
+        "declined": "Declined to capture device screen",
+        "failed": "Failed to capture device screen",
+        "inProgress": "Capturing device screen",
+        "other": "Capturing device screen",
+        "stopped": "Stopped capturing device screen"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read device logs",
+        "declined": "Declined to read device logs",
+        "failed": "Failed to read device logs",
+        "inProgress": "Reading device logs",
+        "other": "Reading device logs",
+        "stopped": "Stopped reading device logs"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Used device",
+        "declined": "Declined device",
+        "failed": "Failed on device",
+        "inProgress": "Using device",
+        "other": "Using device",
+        "stopped": "Stopped device"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Controlled ", ["target"]],
+        "declined": ["Declined controlling ", ["target"]],
+        "failed": ["Failed controlling ", ["target"]],
+        "inProgress": ["Controlling ", ["target"]],
+        "other": ["Controlling ", ["target"]],
+        "stopped": ["Stopped controlling ", ["target"]]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Captured screen",
+        "declined": "Declined to capture screen",
+        "failed": "Failed to capture screen",
+        "inProgress": "Capturing screen",
+        "other": "Capturing screen",
+        "stopped": "Stopped capturing screen"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Used computer",
+        "declined": "Declined computer",
+        "failed": "Failed on computer",
+        "inProgress": "Using computer",
+        "other": "Using computer",
+        "stopped": "Stopped computer"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Called ", ["target"]],
+        "declined": ["Declined ", ["target"]],
+        "failed": ["Failed ", ["target"]],
+        "inProgress": ["Calling ", ["target"]],
+        "other": ["Calling ", ["target"]],
+        "stopped": ["Stopped ", ["target"]]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Ran ", ["program"]],
+        "declined": ["Declined ", ["program"]],
+        "failed": ["Failed ", ["program"]],
+        "inProgress": ["Running ", ["program"]],
+        "other": ["Running ", ["program"]],
+        "stopped": ["Stopped ", ["program"]]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ran command",
+        "declined": "Declined command",
+        "failed": "Failed command",
+        "inProgress": "Running command",
+        "other": "Running command",
+        "stopped": "Stopped command"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Fetched ", ["host"]],
+        "declined": ["Declined fetching ", ["host"]],
+        "failed": ["Failed fetching ", ["host"]],
+        "inProgress": ["Fetching ", ["host"]],
+        "other": ["Fetching ", ["host"]],
+        "stopped": ["Stopped fetching ", ["host"]]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Fetched URL",
+        "declined": "Declined fetching URL",
+        "failed": "Failed fetching URL",
+        "inProgress": "Fetching URL",
+        "other": "Fetching URL",
+        "stopped": "Stopped fetching URL"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Wrote ", ["file"]],
+        "declined": ["Declined writing ", ["file"]],
+        "failed": ["Failed writing ", ["file"]],
+        "inProgress": ["Writing ", ["file"]],
+        "other": ["Writing ", ["file"]],
+        "stopped": ["Stopped writing ", ["file"]]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Read ", ["file"]],
+        "declined": ["Declined reading ", ["file"]],
+        "failed": ["Failed reading ", ["file"]],
+        "inProgress": ["Reading ", ["file"]],
+        "other": ["Reading ", ["file"]],
+        "stopped": ["Stopped reading ", ["file"]]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wrote file",
+        "declined": "Declined writing file",
+        "failed": "Failed writing file",
+        "inProgress": "Writing file",
+        "other": "Writing file",
+        "stopped": "Stopped writing file"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read file",
+        "declined": "Declined reading file",
+        "failed": "Failed reading file",
+        "inProgress": "Reading file",
+        "other": "Reading file",
+        "stopped": "Stopped reading file"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Attached image",
+        "declined": "Declined attaching image",
+        "failed": "Failed attaching image",
+        "inProgress": "Attaching image",
+        "other": "Attaching image",
+        "stopped": "Stopped attaching image"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["Waiting · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -6881,6 +7305,7 @@
   "69643c4709fff61e": [["hours"], "h ", ["minutes"], "m ", ["seconds"], "s"],
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Issue",
   "419f0d628cf40808": "Branch",
   "bbb46141e6b2842e": "ID or link",
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
@@ -15677,6 +16102,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "c58b93a7d1fc5b54": "Issue"
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

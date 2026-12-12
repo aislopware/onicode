@@ -205,6 +205,15 @@ export const codeModeApprovalWait = distribution(
   { provider: PROVIDER_KINDS, kind: APPROVAL_KINDS, outcome: APPROVAL_OUTCOMES },
 );
 
+export const codeModeSummarySource = counter(
+  "code_mode.summary.source",
+  "How run_code script status summaries were derived (explicit title, AST, leading comment, or none).",
+  {
+    provider: PROVIDER_KINDS,
+    source: ["title", "ast", "comment", "none"],
+  },
+);
+
 export const mcpUpstreamCalls = counter(
   "mcp_upstream.call",
   "Scripts' calls to the user's MCP servers.",
@@ -679,6 +688,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   codeModeRunnerExit,
   codeModeRunnerInstall,
   codeModeRunnerInstallMs,
+  codeModeSummarySource,
   mcpUpstreamCalls,
   mcpUpstreamCallDuration,
   mcpUpstreamConnections,

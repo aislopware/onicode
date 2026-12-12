@@ -6,6 +6,7 @@ import type {
 import { boundedSnapshotProjection } from "@onicode/shared/orchestrationV2BoundedSnapshot";
 
 import {
+  applyOrchestrationV2CodeModeProgress,
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
 } from "./orchestrationV2Projection.ts";
@@ -56,6 +57,12 @@ export function applyThreadStreamItem(
           : null,
       historyCursor: item.hasMoreHistory === true ? (item.historyCursor ?? null) : null,
     };
+  }
+  if (item.kind === "code-mode-progress") {
+    const projection = applyOrchestrationV2CodeModeProgress(state.projection, item.progress);
+    return projection === null || projection === state.projection
+      ? state
+      : { ...state, projection };
   }
   if (item.kind === "synchronized" || item.sequence <= state.sequence) return state;
   if (item.kind === "unknown-event") return { ...state, sequence: item.sequence };

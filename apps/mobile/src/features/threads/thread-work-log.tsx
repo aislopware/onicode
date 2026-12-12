@@ -1014,7 +1014,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const is24Hour = useSystem24HourClock();
   const locale = useFormattingLocale();
   const messages = useMessages();
-  const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
+  const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
+  const serverIcon = useMcpServerIcon(
+    row.workEntry.toolSource?.key ?? toolPresentation?.mcpServerKey,
+  );
   const openLinkedThread = useOpenLinkedThread();
   const readTarget = threadReadTarget(row.projectedItem.item, props.environmentId);
   const readRef = readTarget?.ref ?? null;
@@ -1280,7 +1283,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         exit {failedExitCode}
       </Text>
     );
-  const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
   const rowLabel =
     row.groupStandIn?.label ??
     workEntryRowLabel(row.workEntry, false, messages, props.workspaceRoot);
@@ -1699,7 +1701,13 @@ export function ThreadWorkGroupToggle(props: {
   readonly iconSubtleColor: import("react-native").ColorValue;
   readonly summary: string;
   readonly summaryKind: ToolGroupSummaryKind;
-  readonly summaryToolIcon?: "browser" | "device" | "onicode" | "pull-request" | "brain";
+  readonly summaryToolIcon?:
+    | "browser"
+    | "computer"
+    | "device"
+    | "onicode"
+    | "pull-request"
+    | "brain";
   readonly themeAppearance: "light" | "dark";
   readonly toolSurface?: import("@onicode/contracts").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;

@@ -4455,6 +4455,430 @@
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
+  "ed67efb7cc0af069": ["Misslyckades: ", ["title"]],
+  "8226e8394f398d85": ["Avvisades: ", ["title"]],
+  "9f4f42fc1d557b51": ["Stoppades: ", ["title"]],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Väntar på ett skript",
+        "completed": "Väntade på ett skript",
+        "failed": "Misslyckades vänta på skript",
+        "declined": "Avvisade väntan på skript",
+        "stopped": "Stoppade väntan på skript",
+        "other": "Väntar på ett skript"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Stoppar ett skript",
+        "completed": "Stoppade ett skript",
+        "failed": "Kunde inte stoppa skript",
+        "declined": "Avvisade att stoppa skript",
+        "stopped": "Stoppade skript",
+        "other": "Stoppar ett skript"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Kontrollerar skriptstatus",
+        "completed": "Kontrollerade skriptstatus",
+        "failed": "Kunde inte kontrollera skriptstatus",
+        "declined": "Avvisade kontroll av skriptstatus",
+        "stopped": "Stoppade kontroll av skriptstatus",
+        "other": "Kontrollerar skriptstatus"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Läser bild",
+        "completed": "Läste bild",
+        "failed": "Kunde inte läsa bild",
+        "declined": "Avvisade läsning av bild",
+        "stopped": "Stoppade läsning av bild",
+        "other": "Läser bild"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Öppnar ", ["target"]],
+        "completed": ["Öppnade ", ["target"]],
+        "failed": ["Kunde inte öppna ", ["target"]],
+        "declined": ["Avvisade att öppna ", ["target"]],
+        "stopped": ["Stoppade öppning av ", ["target"]],
+        "other": ["Öppnar ", ["target"]]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Klickar på ”", ["target"], "”"],
+        "completed": ["Klickade på ”", ["target"], "”"],
+        "failed": ["Kunde inte klicka på ”", ["target"], "”"],
+        "declined": ["Avvisade klick på ”", ["target"], "”"],
+        "stopped": ["Stoppade klick på ”", ["target"], "”"],
+        "other": ["Klickar på ”", ["target"], "”"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Tar webbläsarskärmbild",
+        "completed": "Tog webbläsarskärmbild",
+        "failed": "Kunde inte ta webbläsarskärmbild",
+        "declined": "Avvisade webbläsarskärmbild",
+        "stopped": "Stoppade webbläsarskärmbild",
+        "other": "Tar webbläsarskärmbild"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Skriver i webbläsaren",
+        "completed": "Skrev i webbläsaren",
+        "failed": "Misslyckades skriva i webbläsaren",
+        "declined": "Avvisade skrivning i webbläsaren",
+        "stopped": "Stoppade skrivning i webbläsaren",
+        "other": "Skriver i webbläsaren"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Väntar på sida",
+        "completed": "Väntade på sida",
+        "failed": "Misslyckades vänta på sida",
+        "declined": "Avvisade väntan på sida",
+        "stopped": "Stoppade väntan på sida",
+        "other": "Väntar på sida"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Inspekterar sida",
+        "completed": "Inspekterade sida",
+        "failed": "Kunde inte inspektera sida",
+        "declined": "Avvisade sidinspektion",
+        "stopped": "Stoppade sidinspektion",
+        "other": "Inspekterar sida"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Använder webbläsare · ", ["target"]],
+        "completed": ["Använde webbläsare · ", ["target"]],
+        "failed": ["Webbläsarfel · ", ["target"]],
+        "declined": ["Avvisade webbläsare · ", ["target"]],
+        "stopped": ["Stoppade webbläsare · ", ["target"]],
+        "other": ["Använder webbläsare · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Använder webbläsare",
+        "completed": "Använde webbläsare",
+        "failed": "Webbläsarfel",
+        "declined": "Avvisade webbläsare",
+        "stopped": "Stoppade webbläsare",
+        "other": "Använder webbläsare"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Startar ", ["target"]],
+        "completed": ["Startade ", ["target"]],
+        "failed": ["Kunde inte starta ", ["target"]],
+        "declined": ["Avvisade start av ", ["target"]],
+        "stopped": ["Stoppade start av ", ["target"]],
+        "other": ["Startar ", ["target"]]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Installerar app på enhet",
+        "completed": "Installerade app på enhet",
+        "failed": "Kunde inte installera app på enhet",
+        "declined": "Avvisade appinstallation",
+        "stopped": "Stoppade appinstallation",
+        "other": "Installerar app på enhet"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Tar enhetsskärmbild",
+        "completed": "Tog enhetsskärmbild",
+        "failed": "Kunde inte ta enhetsskärmbild",
+        "declined": "Avvisade enhetsskärmbild",
+        "stopped": "Stoppade enhetsskärmbild",
+        "other": "Tar enhetsskärmbild"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Läser enhetsloggar",
+        "completed": "Läste enhetsloggar",
+        "failed": "Kunde inte läsa enhetsloggar",
+        "declined": "Avvisade enhetsloggar",
+        "stopped": "Stoppade läsning av enhetsloggar",
+        "other": "Läser enhetsloggar"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Använder enhet",
+        "completed": "Använde enhet",
+        "failed": "Enhetsfel",
+        "declined": "Avvisade enhet",
+        "stopped": "Stoppade enhet",
+        "other": "Använder enhet"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Styr ", ["target"]],
+        "completed": ["Styrde ", ["target"]],
+        "failed": ["Misslyckades styra ", ["target"]],
+        "declined": ["Avvisade styrning av ", ["target"]],
+        "stopped": ["Stoppade styrning av ", ["target"]],
+        "other": ["Styr ", ["target"]]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Tar skärmbild",
+        "completed": "Tog skärmbild",
+        "failed": "Kunde inte ta skärmbild",
+        "declined": "Avvisade skärmbild",
+        "stopped": "Stoppade skärmbild",
+        "other": "Tar skärmbild"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Använder dator",
+        "completed": "Använde dator",
+        "failed": "Datorfel",
+        "declined": "Avvisade dator",
+        "stopped": "Stoppade dator",
+        "other": "Använder dator"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Anropar ", ["target"]],
+        "completed": ["Anropade ", ["target"]],
+        "failed": ["Misslyckades: ", ["target"]],
+        "declined": ["Avvisade ", ["target"]],
+        "stopped": ["Stoppade ", ["target"]],
+        "other": ["Anropar ", ["target"]]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Kör ", ["program"]],
+        "completed": ["Körde ", ["program"]],
+        "failed": ["Misslyckades: ", ["program"]],
+        "declined": ["Avvisade ", ["program"]],
+        "stopped": ["Stoppade ", ["program"]],
+        "other": ["Kör ", ["program"]]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Kör kommando",
+        "completed": "Körde kommando",
+        "failed": "Kommando misslyckades",
+        "declined": "Avvisade kommando",
+        "stopped": "Stoppade kommando",
+        "other": "Kör kommando"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Hämtar ", ["host"]],
+        "completed": ["Hämtade ", ["host"]],
+        "failed": ["Misslyckades hämta ", ["host"]],
+        "declined": ["Avvisade hämtning av ", ["host"]],
+        "stopped": ["Stoppade hämtning av ", ["host"]],
+        "other": ["Hämtar ", ["host"]]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Hämtar URL",
+        "completed": "Hämtade URL",
+        "failed": "Misslyckades hämta URL",
+        "declined": "Avvisade URL-hämtning",
+        "stopped": "Stoppade URL-hämtning",
+        "other": "Hämtar URL"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Skriver ", ["file"]],
+        "completed": ["Skrev ", ["file"]],
+        "failed": ["Misslyckades skriva ", ["file"]],
+        "declined": ["Avvisade skrivning av ", ["file"]],
+        "stopped": ["Stoppade skrivning av ", ["file"]],
+        "other": ["Skriver ", ["file"]]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Läser ", ["file"]],
+        "completed": ["Läste ", ["file"]],
+        "failed": ["Misslyckades läsa ", ["file"]],
+        "declined": ["Avvisade läsning av ", ["file"]],
+        "stopped": ["Stoppade läsning av ", ["file"]],
+        "other": ["Läser ", ["file"]]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Skriver fil",
+        "completed": "Skrev fil",
+        "failed": "Misslyckades skriva fil",
+        "declined": "Avvisade filskrivning",
+        "stopped": "Stoppade filskrivning",
+        "other": "Skriver fil"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Läser fil",
+        "completed": "Läste fil",
+        "failed": "Misslyckades läsa fil",
+        "declined": "Avvisade filläsning",
+        "stopped": "Stoppade filläsning",
+        "other": "Läser fil"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Bifogar bild",
+        "completed": "Bifogade bild",
+        "failed": "Misslyckades bifoga bild",
+        "declined": "Avvisade bildbilaga",
+        "stopped": "Stoppade bildbilaga",
+        "other": "Bifogar bild"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["Väntar · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -6947,6 +7371,7 @@
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Ärende",
   "419f0d628cf40808": "Gren",
   "bbb46141e6b2842e": "ID eller länk",
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
@@ -15734,6 +16159,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "c58b93a7d1fc5b54": "Ärende"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

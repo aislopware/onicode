@@ -46,7 +46,7 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { CodeModeCard, ExecId } from "./codeMode.ts";
+import { CodeModeCard, CodeModeLiveProgress, CodeModeScriptSummary, ExecId } from "./codeMode.ts";
 import { InstructionsProposalCard } from "./instructions.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -2449,6 +2449,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
     output: Schema.optional(Schema.Unknown),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */
     outputOmitted: Schema.optional(Schema.Boolean),
+    /** Server-derived structured AST/title summary for `run_code` scripts (wire-only, optional). */
+    codeModeSummary: Schema.optional(CodeModeScriptSummary),
+    /** Ephemeral client-side live gate progress while a `run_code` script is running. */
+    codeModeProgress: Schema.optional(CodeModeLiveProgress),
   }),
 ]);
 export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;
@@ -3571,6 +3575,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     output: Schema.optional(Schema.Unknown),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */
     outputOmitted: Schema.optional(Schema.Boolean),
+    /** Server-derived structured AST/title summary for `run_code` scripts (wire-only, optional). */
+    codeModeSummary: Schema.optional(CodeModeScriptSummary),
+    /** Ephemeral client-side live gate progress while a `run_code` script is running. */
+    codeModeProgress: Schema.optional(CodeModeLiveProgress),
   }),
 ]);
 export type OrchestrationV2TurnItemJson = typeof OrchestrationV2TurnItemJson.Type;
@@ -5101,6 +5109,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptCompactItemBodies: Schema.optionalKey(Schema.Boolean),
   /** The client accepts bounded snapshots that omit off-window completed assistant messages. */
   acceptPrunedOffWindowMessages: Schema.optionalKey(Schema.Boolean),
+  /** The client applies ephemeral live progress items for running `run_code` scripts. */
+  acceptCodeModeProgress: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -5264,6 +5274,10 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       kind: Schema.Literal("event"),
       sequence: NonNegativeInt,
       event: OrchestrationV2DomainEvent,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("code-mode-progress"),
+      progress: CodeModeLiveProgress,
     }),
     ...OrchestrationV2ThreadTextDelta.members,
     OrchestrationV2UnknownThreadStreamEvent,

@@ -4009,6 +4009,430 @@
   "08a665e9d68c0120": "실시간 받아쓰기에 연결할 수 없습니다.",
   "e5dd1bc7e06d05c5": "마이크 오디오를 보낼 수 없습니다.",
   "2aa7bc5b038bc9b2": "실시간 받아쓰기를 마칠 수 없습니다.",
+  "ed67efb7cc0af069": ["실패: ", ["title"]],
+  "8226e8394f398d85": ["거부됨: ", ["title"]],
+  "9f4f42fc1d557b51": ["중지됨: ", ["title"]],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "스크립트 대기 중",
+        "completed": "스크립트 대기 완료",
+        "failed": "스크립트 대기 실패",
+        "declined": "스크립트 대기 거부됨",
+        "stopped": "스크립트 대기 중지됨",
+        "other": "스크립트 대기 중"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "스크립트 중지 중",
+        "completed": "스크립트 중지됨",
+        "failed": "스크립트 중지 실패",
+        "declined": "스크립트 중지 거부됨",
+        "stopped": "스크립트 중지됨",
+        "other": "스크립트 중지 중"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "스크립트 상태 확인 중",
+        "completed": "스크립트 상태 확인됨",
+        "failed": "스크립트 상태 확인 실패",
+        "declined": "스크립트 상태 확인 거부됨",
+        "stopped": "스크립트 상태 확인 중지됨",
+        "other": "스크립트 상태 확인 중"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "이미지 읽는 중",
+        "completed": "이미지 읽음",
+        "failed": "이미지 읽기 실패",
+        "declined": "이미지 읽기 거부됨",
+        "stopped": "이미지 읽기 중지됨",
+        "other": "이미지 읽는 중"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " 여는 중"],
+        "completed": ["", ["target"], " 열음"],
+        "failed": ["", ["target"], " 열기 실패"],
+        "declined": ["", ["target"], " 열기 거부됨"],
+        "stopped": ["", ["target"], " 열기 중지됨"],
+        "other": ["", ["target"], " 여는 중"]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["“", ["target"], "” 클릭 중"],
+        "completed": ["“", ["target"], "” 클릭함"],
+        "failed": ["“", ["target"], "” 클릭 실패"],
+        "declined": ["“", ["target"], "” 클릭 거부됨"],
+        "stopped": ["“", ["target"], "” 클릭 중지됨"],
+        "other": ["“", ["target"], "” 클릭 중"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "브라우저 스크린샷 촬영 중",
+        "completed": "브라우저 스크린샷 촬영함",
+        "failed": "브라우저 스크린샷 실패",
+        "declined": "브라우저 스크린샷 거부됨",
+        "stopped": "브라우저 스크린샷 중지됨",
+        "other": "브라우저 스크린샷 촬영 중"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "브라우저에 입력 중",
+        "completed": "브라우저에 입력함",
+        "failed": "브라우저 입력 실패",
+        "declined": "브라우저 입력 거부됨",
+        "stopped": "브라우저 입력 중지됨",
+        "other": "브라우저에 입력 중"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "페이지 대기 중",
+        "completed": "페이지 대기 완료",
+        "failed": "페이지 대기 실패",
+        "declined": "페이지 대기 거부됨",
+        "stopped": "페이지 대기 중지됨",
+        "other": "페이지 대기 중"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "페이지 검사 중",
+        "completed": "페이지 검사함",
+        "failed": "페이지 검사 실패",
+        "declined": "페이지 검사 거부됨",
+        "stopped": "페이지 검사 중지됨",
+        "other": "페이지 검사 중"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["브라우저 사용 중 · ", ["target"]],
+        "completed": ["브라우저 사용함 · ", ["target"]],
+        "failed": ["브라우저 실패 · ", ["target"]],
+        "declined": ["브라우저 거부됨 · ", ["target"]],
+        "stopped": ["브라우저 중지됨 · ", ["target"]],
+        "other": ["브라우저 사용 중 · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "브라우저 사용 중",
+        "completed": "브라우저 사용함",
+        "failed": "브라우저 실패",
+        "declined": "브라우저 거부됨",
+        "stopped": "브라우저 중지됨",
+        "other": "브라우저 사용 중"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " 실행 중"],
+        "completed": ["", ["target"], " 실행함"],
+        "failed": ["", ["target"], " 실행 실패"],
+        "declined": ["", ["target"], " 실행 거부됨"],
+        "stopped": ["", ["target"], " 실행 중지됨"],
+        "other": ["", ["target"], " 실행 중"]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "기기에 앱 설치 중",
+        "completed": "기기에 앱 설치함",
+        "failed": "앱 설치 실패",
+        "declined": "앱 설치 거부됨",
+        "stopped": "앱 설치 중지됨",
+        "other": "기기에 앱 설치 중"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "기기 화면 캡처 중",
+        "completed": "기기 화면 캡처함",
+        "failed": "기기 화면 캡처 실패",
+        "declined": "기기 화면 캡처 거부됨",
+        "stopped": "기기 화면 캡처 중지됨",
+        "other": "기기 화면 캡처 중"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "기기 로그 읽는 중",
+        "completed": "기기 로그 읽음",
+        "failed": "기기 로그 읽기 실패",
+        "declined": "기기 로그 읽기 거부됨",
+        "stopped": "기기 로그 읽기 중지됨",
+        "other": "기기 로그 읽는 중"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "기기 사용 중",
+        "completed": "기기 사용함",
+        "failed": "기기 오류",
+        "declined": "기기 거부됨",
+        "stopped": "기기 중지됨",
+        "other": "기기 사용 중"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " 제어 중"],
+        "completed": ["", ["target"], " 제어함"],
+        "failed": ["", ["target"], " 제어 실패"],
+        "declined": ["", ["target"], " 제어 거부됨"],
+        "stopped": ["", ["target"], " 제어 중지됨"],
+        "other": ["", ["target"], " 제어 중"]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "화면 캡처 중",
+        "completed": "화면 캡처함",
+        "failed": "화면 캡처 실패",
+        "declined": "화면 캡처 거부됨",
+        "stopped": "화면 캡처 중지됨",
+        "other": "화면 캡처 중"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "컴퓨터 사용 중",
+        "completed": "컴퓨터 사용함",
+        "failed": "컴퓨터 오류",
+        "declined": "컴퓨터 거부됨",
+        "stopped": "컴퓨터 중지됨",
+        "other": "컴퓨터 사용 중"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["target"], " 호출 중"],
+        "completed": ["", ["target"], " 호출함"],
+        "failed": ["", ["target"], " 호출 실패"],
+        "declined": ["", ["target"], " 호출 거부됨"],
+        "stopped": ["", ["target"], " 호출 중지됨"],
+        "other": ["", ["target"], " 호출 중"]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["program"], " 실행 중"],
+        "completed": ["", ["program"], " 실행함"],
+        "failed": ["", ["program"], " 실행 실패"],
+        "declined": ["", ["program"], " 실행 거부됨"],
+        "stopped": ["", ["program"], " 실행 중지됨"],
+        "other": ["", ["program"], " 실행 중"]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "명령 실행 중",
+        "completed": "명령 실행함",
+        "failed": "명령 실패",
+        "declined": "명령 거부됨",
+        "stopped": "명령 중지됨",
+        "other": "명령 실행 중"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["host"], " 가져오는 중"],
+        "completed": ["", ["host"], " 가져옴"],
+        "failed": ["", ["host"], " 가져오기 실패"],
+        "declined": ["", ["host"], " 가져오기 거부됨"],
+        "stopped": ["", ["host"], " 가져오기 중지됨"],
+        "other": ["", ["host"], " 가져오는 중"]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "URL 가져오는 중",
+        "completed": "URL 가져옴",
+        "failed": "URL 가져오기 실패",
+        "declined": "URL 가져오기 거부됨",
+        "stopped": "URL 가져오기 중지됨",
+        "other": "URL 가져오는 중"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["file"], " 쓰는 중"],
+        "completed": ["", ["file"], " 씀"],
+        "failed": ["", ["file"], " 쓰기 실패"],
+        "declined": ["", ["file"], " 쓰기 거부됨"],
+        "stopped": ["", ["file"], " 쓰기 중지됨"],
+        "other": ["", ["file"], " 쓰는 중"]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["file"], " 읽는 중"],
+        "completed": ["", ["file"], " 읽음"],
+        "failed": ["", ["file"], " 읽기 실패"],
+        "declined": ["", ["file"], " 읽기 거부됨"],
+        "stopped": ["", ["file"], " 읽기 중지됨"],
+        "other": ["", ["file"], " 읽는 중"]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "파일 쓰는 중",
+        "completed": "파일 씀",
+        "failed": "파일 쓰기 실패",
+        "declined": "파일 쓰기 거부됨",
+        "stopped": "파일 쓰기 중지됨",
+        "other": "파일 쓰는 중"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "파일 읽는 중",
+        "completed": "파일 읽음",
+        "failed": "파일 읽기 실패",
+        "declined": "파일 읽기 거부됨",
+        "stopped": "파일 읽기 중지됨",
+        "other": "파일 읽는 중"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "이미지 첨부 중",
+        "completed": "이미지 첨부함",
+        "failed": "이미지 첨부 실패",
+        "declined": "이미지 첨부 거부됨",
+        "stopped": "이미지 첨부 중지됨",
+        "other": "이미지 첨부 중"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["대기 중 · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -6493,6 +6917,7 @@
   "69643c4709fff61e": [["hours"], "시간 ", ["minutes"], "분 ", ["seconds"], "초"],
   "49be54dbb30869ff": [["hours"], "시간 ", ["seconds"], "초"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "이슈",
   "419f0d628cf40808": "브랜치",
   "bbb46141e6b2842e": "ID 또는 링크",
   "b6696b946a92478c": [["name"], "(설정, 정리 시)"],
@@ -9019,6 +9444,7 @@
   "293377eb25ebdf48": "미리 보기 주석",
   "9ffc2b5860b3aaa4": "업로드 실패",
   "5b472f57107b9a40": "다시 첨부",
+  "663b7ebb68c09c16": [["name"], " 업로드 다시 시도"],
   "6ab65beb9ec9bbb5": ["미리 보기 동영상 첨부 파일, ", ["name"], ", ", ["size"]],
   "6e47058eabb1f3f2": ["파일 첨부, ", ["name"], ", ", ["size"]],
   "9026f76bd6864dd6": [["name"], "은(는) 이 초안에 저장되지 않았습니다. 보내려면 다시 첨부하세요."],
@@ -10002,7 +10428,6 @@
   "3276283a85b605cb": "이미지 첨부 파일",
   "2b42c1091a72572f": "초안 첨부 파일이 유지되지 않을 수 있음",
   "92628396c558d315": "준비 중",
-  "663b7ebb68c09c16": [["name"], " 업로드 다시 시도"],
   "ca2186d929e928bc": [["name"], " 제거"],
   "144142ac0ee6dd52": [["name"], " 재생"],
   "d02690dfa6033e39": "다시 첨부",
@@ -17534,8 +17959,6 @@
   "a8db80235fa5f820": "보관할 건너뛴 실행을 기본값으로 재설정",
   "b02798098387a77e": "보관할 건너뛴 실행",
   "bb45f1f3e73b1a88": "혼합",
-  "1fdf38562bbcf86e": "Claude 또는 Codex 턴이 끝난 뒤 빈 입력창에 예상되는 다음 메시지를 표시합니다. Tab을 누르면 사용합니다. 제안마다 요금제에서 캐시된 요청이 하나 더 발생합니다. Codex 0.165 이상이 필요합니다. Claude 스레드는 다시 시작하면 업데이트됩니다.",
-  "ab8c13ed56c1c28b": "다음 프롬프트 제안",
   "830cf538cac08412": "Mac에서 모든 파일을 쓰는 대신 Onicode 홈 폴더에 캐시된 체크아웃에서 새 워크트리를 복제합니다. 불가능하면 Git의 일반 체크아웃을 사용합니다. 끄면 캐시가 삭제됩니다.",
   "eaa192350a5a77de": "빠른 워크트리 체크아웃",
   "3836976622328d61": "이곳의 에이전트가 그곳에서 할 수 있는 작업",
@@ -19796,6 +20219,9 @@
   "0f2f621b14cb9594": "펼침",
   "5343a6d5a58c9fee": "활성 서브에이전트와 연결된 풀 리퀘스트를 먼저 엽니다. 없으면 3개 이상의 파일 또는 50줄 이상이 편집되었을 때 변경 사항을 엽니다.",
   "04f0afcb696860e0": "패널 미리 열기 기본값으로 재설정",
+  "1fdf38562bbcf86e": "Claude 또는 Codex 턴이 끝난 뒤 빈 입력창에 예상되는 다음 메시지를 표시합니다. Tab을 누르면 사용합니다. 제안마다 요금제에서 캐시된 요청이 하나 더 발생합니다. Codex 0.165 이상이 필요합니다. Claude 스레드는 다시 시작하면 업데이트됩니다.",
+  "c6fcc247fc1ddb08": "다음 프롬프트 제안을 기본값으로 재설정",
+  "ab8c13ed56c1c28b": "다음 프롬프트 제안",
   "d0f59e3bd18a620a": "200,000 토큰이 넘는 유휴 Claude 스레드를 압축할 시점입니다. 돌아온 뒤, 프롬프트 캐시가 만료되기 직전, 또는 압축 안 함 중에서 선택합니다. 각 Claude 제공자에서 재정의할 수 있습니다.",
   "c4187917b1a58a7f": "유휴 스레드 압축 기본값으로 재설정",
   "e4ca6af30278cfd4": "새 프로젝트",
@@ -21950,6 +22376,7 @@
   "897996e9c77ad677": "스레드 확인 요청 채팅 기록",
   "d5a157cc8a5c372f": "확인 데스크톱 앱 종료 바로 길게 누르기 두 번 클릭 두 번 누르기",
   "2446344cc0192553": "생성된 스레드 제목 소스 제어 콘텐츠 기본 제공자",
+  "d2f2aa0fd4e21fc9": "tab complete Tab 완성 자동 완성 다음 프롬프트 다음 메시지 예측 Claude Codex 고스트 텍스트",
   "d503b7b5c884e329": "생성된 스레드 제목 프롬프트 사용자 지정 스타일 이름 지정 이름 바꾸기 다시 생성",
   "4a586e2689f2d497": "정보 업데이트 확인 다운로드 설치 업그레이드 릴리스",
   "141ef3dc34748801": "onicode 명령",
@@ -23509,8 +23936,5 @@
   "8a7fde7c3ead39fc": "검토 가이드 준비됨",
   "6d7f7e9d1c304fbf": "검토 가이드 실패",
   "3c0251c48f1b09b1": "가이드 열기",
-  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다",
-  "d2f2aa0fd4e21fc9": "tab complete Tab 완성 자동 완성 다음 프롬프트 다음 메시지 예측 Claude Codex 고스트 텍스트",
-  "c6fcc247fc1ddb08": "다음 프롬프트 제안을 기본값으로 재설정",
-  "c58b93a7d1fc5b54": "이슈"
+  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다"
 }

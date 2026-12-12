@@ -3896,6 +3896,430 @@
   "08a665e9d68c0120": "无法连接到实时转写。",
   "e5dd1bc7e06d05c5": "无法发送麦克风音频。",
   "2aa7bc5b038bc9b2": "无法完成实时转写。",
+  "ed67efb7cc0af069": ["失败：", ["title"]],
+  "8226e8394f398d85": ["已拒绝：", ["title"]],
+  "9f4f42fc1d557b51": ["已停止：", ["title"]],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在等待脚本",
+        "completed": "已等待脚本",
+        "failed": "等待脚本失败",
+        "declined": "已拒绝等待脚本",
+        "stopped": "已停止等待脚本",
+        "other": "正在等待脚本"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在停止脚本",
+        "completed": "已停止脚本",
+        "failed": "停止脚本失败",
+        "declined": "已拒绝停止脚本",
+        "stopped": "已停止脚本",
+        "other": "正在停止脚本"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在检查脚本状态",
+        "completed": "已检查脚本状态",
+        "failed": "检查脚本状态失败",
+        "declined": "已拒绝检查脚本状态",
+        "stopped": "已停止检查脚本状态",
+        "other": "正在检查脚本状态"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在读取图片",
+        "completed": "已读取图片",
+        "failed": "读取图片失败",
+        "declined": "已拒绝读取图片",
+        "stopped": "已停止读取图片",
+        "other": "正在读取图片"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在打开 ", ["target"]],
+        "completed": ["已打开 ", ["target"]],
+        "failed": ["打开失败：", ["target"]],
+        "declined": ["已拒绝打开 ", ["target"]],
+        "stopped": ["已停止打开 ", ["target"]],
+        "other": ["正在打开 ", ["target"]]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在点击“", ["target"], "”"],
+        "completed": ["已点击“", ["target"], "”"],
+        "failed": ["点击“", ["target"], "”失败"],
+        "declined": ["已拒绝点击“", ["target"], "”"],
+        "stopped": ["已停止点击“", ["target"], "”"],
+        "other": ["正在点击“", ["target"], "”"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在截取浏览器截图",
+        "completed": "已截取浏览器截图",
+        "failed": "浏览器截图失败",
+        "declined": "已拒绝浏览器截图",
+        "stopped": "已停止浏览器截图",
+        "other": "正在截取浏览器截图"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在浏览器中输入",
+        "completed": "已在浏览器中输入",
+        "failed": "浏览器输入失败",
+        "declined": "已拒绝浏览器输入",
+        "stopped": "已停止浏览器输入",
+        "other": "正在浏览器中输入"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在等待页面",
+        "completed": "已等待页面",
+        "failed": "等待页面失败",
+        "declined": "已拒绝等待页面",
+        "stopped": "已停止等待页面",
+        "other": "正在等待页面"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在检查页面",
+        "completed": "已检查页面",
+        "failed": "检查页面失败",
+        "declined": "已拒绝检查页面",
+        "stopped": "已停止检查页面",
+        "other": "正在检查页面"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在使用浏览器 · ", ["target"]],
+        "completed": ["已使用浏览器 · ", ["target"]],
+        "failed": ["浏览器操作失败 · ", ["target"]],
+        "declined": ["已拒绝浏览器 · ", ["target"]],
+        "stopped": ["已停止浏览器 · ", ["target"]],
+        "other": ["正在使用浏览器 · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在使用浏览器",
+        "completed": "已使用浏览器",
+        "failed": "浏览器操作失败",
+        "declined": "已拒绝浏览器",
+        "stopped": "已停止浏览器",
+        "other": "正在使用浏览器"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在启动 ", ["target"]],
+        "completed": ["已启动 ", ["target"]],
+        "failed": ["启动失败：", ["target"]],
+        "declined": ["已拒绝启动 ", ["target"]],
+        "stopped": ["已停止启动 ", ["target"]],
+        "other": ["正在启动 ", ["target"]]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在设备上安装应用",
+        "completed": "已在设备上安装应用",
+        "failed": "安装应用失败",
+        "declined": "已拒绝安装应用",
+        "stopped": "已停止安装应用",
+        "other": "正在设备上安装应用"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在截取设备屏幕",
+        "completed": "已截取设备屏幕",
+        "failed": "截取设备屏幕失败",
+        "declined": "已拒绝截取设备屏幕",
+        "stopped": "已停止截取设备屏幕",
+        "other": "正在截取设备屏幕"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在读取设备日志",
+        "completed": "已读取设备日志",
+        "failed": "读取设备日志失败",
+        "declined": "已拒绝读取设备日志",
+        "stopped": "已停止读取设备日志",
+        "other": "正在读取设备日志"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在使用设备",
+        "completed": "已使用设备",
+        "failed": "设备操作失败",
+        "declined": "已拒绝设备",
+        "stopped": "已停止设备",
+        "other": "正在使用设备"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在控制 ", ["target"]],
+        "completed": ["已控制 ", ["target"]],
+        "failed": ["控制失败：", ["target"]],
+        "declined": ["已拒绝控制 ", ["target"]],
+        "stopped": ["已停止控制 ", ["target"]],
+        "other": ["正在控制 ", ["target"]]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在截屏",
+        "completed": "已截屏",
+        "failed": "截屏失败",
+        "declined": "已拒绝截屏",
+        "stopped": "已停止截屏",
+        "other": "正在截屏"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在使用电脑",
+        "completed": "已使用电脑",
+        "failed": "电脑操作失败",
+        "declined": "已拒绝电脑",
+        "stopped": "已停止电脑",
+        "other": "正在使用电脑"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在调用 ", ["target"]],
+        "completed": ["已调用 ", ["target"]],
+        "failed": ["调用失败：", ["target"]],
+        "declined": ["已拒绝调用 ", ["target"]],
+        "stopped": ["已停止调用 ", ["target"]],
+        "other": ["正在调用 ", ["target"]]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在运行 ", ["program"]],
+        "completed": ["已运行 ", ["program"]],
+        "failed": ["运行失败：", ["program"]],
+        "declined": ["已拒绝运行 ", ["program"]],
+        "stopped": ["已停止运行 ", ["program"]],
+        "other": ["正在运行 ", ["program"]]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在运行命令",
+        "completed": "已运行命令",
+        "failed": "命令失败",
+        "declined": "已拒绝命令",
+        "stopped": "已停止命令",
+        "other": "正在运行命令"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在请求 ", ["host"]],
+        "completed": ["已请求 ", ["host"]],
+        "failed": ["请求失败：", ["host"]],
+        "declined": ["已拒绝请求 ", ["host"]],
+        "stopped": ["已停止请求 ", ["host"]],
+        "other": ["正在请求 ", ["host"]]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在请求 URL",
+        "completed": "已请求 URL",
+        "failed": "请求 URL 失败",
+        "declined": "已拒绝请求 URL",
+        "stopped": "已停止请求 URL",
+        "other": "正在请求 URL"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在写入 ", ["file"]],
+        "completed": ["已写入 ", ["file"]],
+        "failed": ["写入失败：", ["file"]],
+        "declined": ["已拒绝写入 ", ["file"]],
+        "stopped": ["已停止写入 ", ["file"]],
+        "other": ["正在写入 ", ["file"]]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在读取 ", ["file"]],
+        "completed": ["已读取 ", ["file"]],
+        "failed": ["读取失败：", ["file"]],
+        "declined": ["已拒绝读取 ", ["file"]],
+        "stopped": ["已停止读取 ", ["file"]],
+        "other": ["正在读取 ", ["file"]]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在写入文件",
+        "completed": "已写入文件",
+        "failed": "写入文件失败",
+        "declined": "已拒绝写入文件",
+        "stopped": "已停止写入文件",
+        "other": "正在写入文件"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在读取文件",
+        "completed": "已读取文件",
+        "failed": "读取文件失败",
+        "declined": "已拒绝读取文件",
+        "stopped": "已停止读取文件",
+        "other": "正在读取文件"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "正在附加图片",
+        "completed": "已附加图片",
+        "failed": "附加图片失败",
+        "declined": "已拒绝附加图片",
+        "stopped": "已停止附加图片",
+        "other": "正在附加图片"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["等待中 · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -6380,6 +6804,7 @@
   "69643c4709fff61e": [["hours"], " 小时 ", ["minutes"], " 分 ", ["seconds"], " 秒"],
   "49be54dbb30869ff": [["hours"], " 小时 ", ["seconds"], " 秒"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "issue",
   "419f0d628cf40808": "分支",
   "bbb46141e6b2842e": "ID 或链接",
   "b6696b946a92478c": [["name"], "（设置，标为已搞定时）"],
@@ -8860,6 +9285,7 @@
   "293377eb25ebdf48": "预览标注",
   "9ffc2b5860b3aaa4": "上传失败",
   "5b472f57107b9a40": "重新附加",
+  "663b7ebb68c09c16": ["重新上传 ", ["name"]],
   "6ab65beb9ec9bbb5": ["预览视频附件，", ["name"], "，", ["size"]],
   "6e47058eabb1f3f2": ["文件附件，", ["name"], "，", ["size"]],
   "9026f76bd6864dd6": [["name"], " 未随此草稿保存。请重新附加后再发送。"],
@@ -9822,7 +10248,6 @@
   "3276283a85b605cb": "图片附件",
   "2b42c1091a72572f": "草稿附件可能无法保留",
   "92628396c558d315": "正在准备",
-  "663b7ebb68c09c16": ["重新上传 ", ["name"]],
   "ca2186d929e928bc": ["移除 ", ["name"]],
   "144142ac0ee6dd52": ["播放 ", ["name"]],
   "d02690dfa6033e39": "重新添加附件",
@@ -17261,8 +17686,6 @@
   "a8db80235fa5f820": "将保留的已跳过运行数重置为默认值",
   "b02798098387a77e": "保留的已跳过运行",
   "bb45f1f3e73b1a88": "各不相同",
-  "1fdf38562bbcf86e": "Claude 或 Codex 完成一轮回复后，在空输入框中预测下一条消息。按 Tab 使用它。每次预测都会在你的套餐上产生一次额外的缓存请求。需要 Codex 0.165+。Claude 会话在重启后更新。",
-  "ab8c13ed56c1c28b": "建议下一条提示词",
   "830cf538cac08412": "在 Mac 上，从缓存在 Onicode 主目录中的工作副本克隆新的工作树，无需逐个写入每个文件。无法使用时改为 Git 的常规检出。关闭后会删除缓存。",
   "eaa192350a5a77de": "快速创建工作树",
   "3836976622328d61": "这里的智能体在另一环境中的权限",
@@ -19502,6 +19925,9 @@
   "0f2f621b14cb9594": "展开",
   "5343a6d5a58c9fee": "优先打开运行中的子智能体和关联的 pull request；否则在更改至少 3 个文件或 50 行时打开“更改”面板。",
   "04f0afcb696860e0": "重置主动面板为默认值",
+  "1fdf38562bbcf86e": "Claude 或 Codex 完成一轮回复后，在空输入框中预测下一条消息。按 Tab 使用它。每次预测都会在你的套餐上产生一次额外的缓存请求。需要 Codex 0.165+。Claude 会话在重启后更新。",
+  "c6fcc247fc1ddb08": "重置下一个提示词建议为默认值",
+  "ab8c13ed56c1c28b": "建议下一条提示词",
   "d0f59e3bd18a620a": "空闲且超过 200,000 token 的 Claude 会话何时压缩：在你回来后、提示缓存即将过期前，或从不压缩。每个 Claude 提供方都可以单独覆盖此设置。",
   "c4187917b1a58a7f": "重置压缩空闲会话为默认值",
   "e4ca6af30278cfd4": "新项目",
@@ -21629,6 +22055,7 @@
   "897996e9c77ad677": "询问 之前 会话 聊天记录",
   "d5a157cc8a5c372f": "确认 桌面应用 退出 直接 长按 双击 按两次",
   "2446344cc0192553": "生成 会话标题 版本控制 内容 默认 提供方",
+  "d2f2aa0fd4e21fc9": "tab complete Tab 补全 自动补全 预测下一条提示词 下一条消息 Claude Codex 幽灵文本",
   "d503b7b5c884e329": "生成 会话标题 提示词 自定义 风格 命名 重命名 重新生成",
   "4a586e2689f2d497": "关于 检查更新 下载 安装 升级 发布",
   "141ef3dc34748801": "onicode 命令",
@@ -23160,8 +23587,5 @@
   "8a7fde7c3ead39fc": "审查导览已就绪",
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
-  "f105ebba00bd4f07": "无法开始生成审查导览",
-  "d2f2aa0fd4e21fc9": "tab complete Tab 补全 自动补全 预测下一条提示词 下一条消息 Claude Codex 幽灵文本",
-  "c6fcc247fc1ddb08": "重置下一个提示词建议为默认值",
-  "c58b93a7d1fc5b54": "issue"
+  "f105ebba00bd4f07": "无法开始生成审查导览"
 }

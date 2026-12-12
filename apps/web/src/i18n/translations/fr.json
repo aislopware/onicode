@@ -4514,6 +4514,430 @@
   "08a665e9d68c0120": "Impossible de se connecter à la transcription en direct.",
   "e5dd1bc7e06d05c5": "Impossible d’envoyer l’audio du microphone.",
   "2aa7bc5b038bc9b2": "Impossible de terminer la transcription en direct.",
+  "ed67efb7cc0af069": ["Échec : ", ["title"]],
+  "8226e8394f398d85": ["Refusé : ", ["title"]],
+  "9f4f42fc1d557b51": ["Arrêté : ", ["title"]],
+  "297d615c072300dc": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "En attente d’un script",
+        "completed": "Script attendu",
+        "failed": "Échec de l’attente du script",
+        "declined": "Attente du script refusée",
+        "stopped": "Attente du script arrêtée",
+        "other": "En attente d’un script"
+      }
+    ]
+  ],
+  "0ec8c123c05d900a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Arrêt d’un script",
+        "completed": "Script arrêté",
+        "failed": "Échec de l’arrêt du script",
+        "declined": "Arrêt du script refusé",
+        "stopped": "Script arrêté",
+        "other": "Arrêt d’un script"
+      }
+    ]
+  ],
+  "7140ecfaafb2e5f2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Vérification de l’état du script",
+        "completed": "État du script vérifié",
+        "failed": "Échec de la vérification du script",
+        "declined": "Vérification du script refusée",
+        "stopped": "Vérification du script arrêtée",
+        "other": "Vérification de l’état du script"
+      }
+    ]
+  ],
+  "6455cd0f7f7233c1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Lecture de l’image",
+        "completed": "Image lue",
+        "failed": "Échec de lecture de l’image",
+        "declined": "Lecture de l’image refusée",
+        "stopped": "Lecture de l’image arrêtée",
+        "other": "Lecture de l’image"
+      }
+    ]
+  ],
+  "ba5c08126ec3ba5b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Ouverture de ", ["target"]],
+        "completed": ["Ouvert : ", ["target"]],
+        "failed": ["Échec d’ouverture de ", ["target"]],
+        "declined": ["Ouverture refusée : ", ["target"]],
+        "stopped": ["Ouverture arrêtée : ", ["target"]],
+        "other": ["Ouverture de ", ["target"]]
+      }
+    ]
+  ],
+  "72255ed6899cd55d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Clic sur « ", ["target"], " »"],
+        "completed": ["Cliqué sur « ", ["target"], " »"],
+        "failed": ["Échec du clic sur « ", ["target"], " »"],
+        "declined": ["Clic refusé sur « ", ["target"], " »"],
+        "stopped": ["Clic arrêté sur « ", ["target"], " »"],
+        "other": ["Clic sur « ", ["target"], " »"]
+      }
+    ]
+  ],
+  "ecc9ed718696207f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Capture d’écran du navigateur",
+        "completed": "Capture du navigateur prise",
+        "failed": "Échec de la capture du navigateur",
+        "declined": "Capture du navigateur refusée",
+        "stopped": "Capture du navigateur arrêtée",
+        "other": "Capture d’écran du navigateur"
+      }
+    ]
+  ],
+  "a9e2d5b15fdf107b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Saisie dans le navigateur",
+        "completed": "Saisi dans le navigateur",
+        "failed": "Échec de saisie dans le navigateur",
+        "declined": "Saisie dans le navigateur refusée",
+        "stopped": "Saisie dans le navigateur arrêtée",
+        "other": "Saisie dans le navigateur"
+      }
+    ]
+  ],
+  "dfadf7e94093835f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "En attente de la page",
+        "completed": "Page attendue",
+        "failed": "Échec d’attente de la page",
+        "declined": "Attente de la page refusée",
+        "stopped": "Attente de la page arrêtée",
+        "other": "En attente de la page"
+      }
+    ]
+  ],
+  "11c5adf25cf8563e": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Inspection de la page",
+        "completed": "Page inspectée",
+        "failed": "Échec d’inspection de la page",
+        "declined": "Inspection de la page refusée",
+        "stopped": "Inspection de la page arrêtée",
+        "other": "Inspection de la page"
+      }
+    ]
+  ],
+  "107a83330c4c10ee": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Utilisation du navigateur · ", ["target"]],
+        "completed": ["Navigateur utilisé · ", ["target"]],
+        "failed": ["Échec du navigateur · ", ["target"]],
+        "declined": ["Navigateur refusé · ", ["target"]],
+        "stopped": ["Navigateur arrêté · ", ["target"]],
+        "other": ["Utilisation du navigateur · ", ["target"]]
+      }
+    ]
+  ],
+  "f8174a3cb524d25a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Utilisation du navigateur",
+        "completed": "Navigateur utilisé",
+        "failed": "Échec du navigateur",
+        "declined": "Navigateur refusé",
+        "stopped": "Navigateur arrêté",
+        "other": "Utilisation du navigateur"
+      }
+    ]
+  ],
+  "5a6242afa6f821bf": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Lancement de ", ["target"]],
+        "completed": ["Lancé : ", ["target"]],
+        "failed": ["Échec du lancement de ", ["target"]],
+        "declined": ["Lancement refusé : ", ["target"]],
+        "stopped": ["Lancement arrêté : ", ["target"]],
+        "other": ["Lancement de ", ["target"]]
+      }
+    ]
+  ],
+  "2f15430c32570d08": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Installation de l’app sur l’appareil",
+        "completed": "App installée sur l’appareil",
+        "failed": "Échec d’installation sur l’appareil",
+        "declined": "Installation sur l’appareil refusée",
+        "stopped": "Installation sur l’appareil arrêtée",
+        "other": "Installation de l’app sur l’appareil"
+      }
+    ]
+  ],
+  "dcc3054af7ffadad": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Capture de l’écran de l’appareil",
+        "completed": "Écran de l’appareil capturé",
+        "failed": "Échec de capture de l’appareil",
+        "declined": "Capture de l’appareil refusée",
+        "stopped": "Capture de l’appareil arrêtée",
+        "other": "Capture de l’écran de l’appareil"
+      }
+    ]
+  ],
+  "86eef64f2ed242d6": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Lecture des journaux de l’appareil",
+        "completed": "Journaux de l’appareil lus",
+        "failed": "Échec de lecture des journaux",
+        "declined": "Lecture des journaux refusée",
+        "stopped": "Lecture des journaux arrêtée",
+        "other": "Lecture des journaux de l’appareil"
+      }
+    ]
+  ],
+  "944ec15c57e7daf3": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Utilisation de l’appareil",
+        "completed": "Appareil utilisé",
+        "failed": "Échec sur l’appareil",
+        "declined": "Appareil refusé",
+        "stopped": "Appareil arrêté",
+        "other": "Utilisation de l’appareil"
+      }
+    ]
+  ],
+  "2baa5752eb968362": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Contrôle de ", ["target"]],
+        "completed": ["Contrôlé : ", ["target"]],
+        "failed": ["Échec du contrôle de ", ["target"]],
+        "declined": ["Contrôle refusé : ", ["target"]],
+        "stopped": ["Contrôle arrêté : ", ["target"]],
+        "other": ["Contrôle de ", ["target"]]
+      }
+    ]
+  ],
+  "bd475575168c3f00": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Capture d’écran",
+        "completed": "Écran capturé",
+        "failed": "Échec de la capture d’écran",
+        "declined": "Capture d’écran refusée",
+        "stopped": "Capture d’écran arrêtée",
+        "other": "Capture d’écran"
+      }
+    ]
+  ],
+  "6d5eef77003e8c3a": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Utilisation de l’ordinateur",
+        "completed": "Ordinateur utilisé",
+        "failed": "Échec sur l’ordinateur",
+        "declined": "Ordinateur refusé",
+        "stopped": "Ordinateur arrêté",
+        "other": "Utilisation de l’ordinateur"
+      }
+    ]
+  ],
+  "945ed72b8da6ba81": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Appel de ", ["target"]],
+        "completed": ["Appelé : ", ["target"]],
+        "failed": ["Échec : ", ["target"]],
+        "declined": ["Refusé : ", ["target"]],
+        "stopped": ["Arrêté : ", ["target"]],
+        "other": ["Appel de ", ["target"]]
+      }
+    ]
+  ],
+  "8f0cb5c5023008c2": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Exécution de ", ["program"]],
+        "completed": ["Exécuté : ", ["program"]],
+        "failed": ["Échec : ", ["program"]],
+        "declined": ["Refusé : ", ["program"]],
+        "stopped": ["Arrêté : ", ["program"]],
+        "other": ["Exécution de ", ["program"]]
+      }
+    ]
+  ],
+  "a1207b684dbc5975": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Exécution de la commande",
+        "completed": "Commande exécutée",
+        "failed": "Échec de la commande",
+        "declined": "Commande refusée",
+        "stopped": "Commande arrêtée",
+        "other": "Exécution de la commande"
+      }
+    ]
+  ],
+  "25480f80e924b61f": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Récupération de ", ["host"]],
+        "completed": ["Récupéré : ", ["host"]],
+        "failed": ["Échec de récupération de ", ["host"]],
+        "declined": ["Récupération refusée : ", ["host"]],
+        "stopped": ["Récupération arrêtée : ", ["host"]],
+        "other": ["Récupération de ", ["host"]]
+      }
+    ]
+  ],
+  "4a563d7fffcf4c51": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Récupération de l’URL",
+        "completed": "URL récupérée",
+        "failed": "Échec de récupération de l’URL",
+        "declined": "Récupération de l’URL refusée",
+        "stopped": "Récupération de l’URL arrêtée",
+        "other": "Récupération de l’URL"
+      }
+    ]
+  ],
+  "606f5b804c30defa": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Écriture de ", ["file"]],
+        "completed": ["Écrit : ", ["file"]],
+        "failed": ["Échec d’écriture de ", ["file"]],
+        "declined": ["Écriture refusée : ", ["file"]],
+        "stopped": ["Écriture arrêtée : ", ["file"]],
+        "other": ["Écriture de ", ["file"]]
+      }
+    ]
+  ],
+  "72d34c26a7e98be1": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Lecture de ", ["file"]],
+        "completed": ["Lu : ", ["file"]],
+        "failed": ["Échec de lecture de ", ["file"]],
+        "declined": ["Lecture refusée : ", ["file"]],
+        "stopped": ["Lecture arrêtée : ", ["file"]],
+        "other": ["Lecture de ", ["file"]]
+      }
+    ]
+  ],
+  "79163784814ccc49": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Écriture du fichier",
+        "completed": "Fichier écrit",
+        "failed": "Échec d’écriture du fichier",
+        "declined": "Écriture du fichier refusée",
+        "stopped": "Écriture du fichier arrêtée",
+        "other": "Écriture du fichier"
+      }
+    ]
+  ],
+  "e2423a222afb6f70": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Lecture du fichier",
+        "completed": "Fichier lu",
+        "failed": "Échec de lecture du fichier",
+        "declined": "Lecture du fichier refusée",
+        "stopped": "Lecture du fichier arrêtée",
+        "other": "Lecture du fichier"
+      }
+    ]
+  ],
+  "340c00b43b057203": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": "Ajout d’une image",
+        "completed": "Image ajoutée",
+        "failed": "Échec d’ajout de l’image",
+        "declined": "Ajout de l’image refusé",
+        "stopped": "Ajout de l’image arrêté",
+        "other": "Ajout d’une image"
+      }
+    ]
+  ],
+  "de88b7ec140b2c7d": ["En attente · ", ["step"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -7006,6 +7430,7 @@
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Ticket",
   "419f0d628cf40808": "Branche",
   "bbb46141e6b2842e": "ID ou lien",
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
@@ -9687,6 +10112,7 @@
   "293377eb25ebdf48": "Annotation de l’aperçu",
   "9ffc2b5860b3aaa4": "échec de l’envoi",
   "5b472f57107b9a40": "joindre à nouveau",
+  "663b7ebb68c09c16": ["Relancer l’envoi de ", ["name"]],
   "6ab65beb9ec9bbb5": ["Vidéo d’aperçu jointe, ", ["name"], ", ", ["size"]],
   "6e47058eabb1f3f2": ["Fichier joint, ", ["name"], ", ", ["size"]],
   "9026f76bd6864dd6": [
@@ -10718,7 +11144,6 @@
   "3276283a85b605cb": "Image jointe",
   "2b42c1091a72572f": "La pièce jointe du brouillon risque de ne pas être conservée",
   "92628396c558d315": "Préparation",
-  "663b7ebb68c09c16": ["Relancer l’envoi de ", ["name"]],
   "ca2186d929e928bc": ["Retirer ", ["name"]],
   "144142ac0ee6dd52": ["Lire ", ["name"]],
   "d02690dfa6033e39": "Joindre à nouveau",
@@ -18647,8 +19072,6 @@
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
-  "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
-  "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "830cf538cac08412": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier Onicode home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "3836976622328d61": "Ce que les agents d’ici peuvent faire là-bas",
@@ -21023,6 +21446,9 @@
   "0f2f621b14cb9594": "Développés",
   "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
   "04f0afcb696860e0": "Réinitialiser les panneaux proactifs à la valeur par défaut",
+  "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
+  "c6fcc247fc1ddb08": "Réinitialiser la suggestion du prochain prompt à la valeur par défaut",
+  "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "d0f59e3bd18a620a": "Quand compacter un fil Claude inactif de plus de 200 000 tokens : à votre retour, juste avant l’expiration de son cache de prompt, ou jamais. Chaque fournisseur Claude peut remplacer ce paramètre.",
   "c4187917b1a58a7f": "Réinitialiser le compactage des fils inactifs à la valeur par défaut",
   "e4ca6af30278cfd4": "Nouveaux projets",
@@ -23242,6 +23668,7 @@
   "897996e9c77ad677": "demander avant fil historique de discussion",
   "d5a157cc8a5c372f": "confirmation app de bureau quitter direct maintenir double clic appuyer deux fois",
   "2446344cc0192553": "titres de fils générés gestion de versions contenu fournisseur par défaut",
+  "d2f2aa0fd4e21fc9": "tab complete autocomplétion complétion prédire prochain prompt message claude codex texte fantôme",
   "d503b7b5c884e329": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "4a586e2689f2d497": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
   "141ef3dc34748801": "Commande onicode",
@@ -24914,8 +25341,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "d2f2aa0fd4e21fc9": "tab complete autocomplétion complétion prédire prochain prompt message claude codex texte fantôme",
-  "c6fcc247fc1ddb08": "Réinitialiser la suggestion du prochain prompt à la valeur par défaut",
-  "c58b93a7d1fc5b54": "Ticket"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }
