@@ -9059,3 +9059,4 @@ c16ce2cd14	take	clean port
 132a75594d	take	adopted upstream sharedObjects/pendingPack check in GitVcsDriver.test.ts; kept Onicode's direct foreground completion check in GitVcsDriverCore.test.ts (stronger, no unjoined fiber)
 035c796c62	take	adapted AuthorizedClientsSettings.tsx to preserve useFormattingLocale() and bot deviceType branch
 9d40ec64f8	take	resolved withheldTokens conflict; summary retains withheldTokens redaction
+97e2fa51f3	take	preserved FarmDeviceHostConfigs, SettingsPatchKeyOverlap guard, and updated PR #1139 settings.test.ts disjointness test
