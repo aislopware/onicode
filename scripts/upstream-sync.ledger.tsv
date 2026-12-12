@@ -9033,3 +9033,4 @@ dbe4c98ee7	take	Ported cleanly
 d7cb06ecba	take	Preserved deferGroupsEnabled (outlineWorkStart, inlineWorkLimit, deferred_groups empty CTE stub on !canFold, candidateRuns subagent/checkpoint filter) alongside upstream bounded history reads
 5009efa3d7	take	Preserved providerSessionIds fast path and json_valid payloadField guard in activeOrShownTransfer
 b5e4247f4b	take	Preserved unread-delegated-steers recovery path, subagents_pending_completion_idx test, and projection_updated_at in LegacyV1ThreadImporter
+1cb262300a	take	Kept stoppedSubagents alongside subagentStatuses in ProjectionRecordFilter
