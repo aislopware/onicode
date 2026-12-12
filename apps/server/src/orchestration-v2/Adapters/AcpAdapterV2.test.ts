@@ -10888,6 +10888,10 @@ describe("AcpAdapterV2", () => {
       assert.isFalse(yield* pendingWork);
       yield* runtime.startTurn(turnInput(1));
       const firstPrompt = yield* Queue.take(prompts);
+      assert.isFalse(
+        yield* pendingWork,
+        "an active unfinalized turn must not report pending background work (blocks mid-turn worktree handoff)",
+      );
       assert.isDefined(reportForegroundWork);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "running" });
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "idle" });

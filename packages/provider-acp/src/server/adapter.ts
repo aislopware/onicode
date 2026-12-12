@@ -3462,12 +3462,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
-        // Prompts detached solely for background commands release their wire pin once those
-        // detached command holds expire or are explicitly unawaited.
+        // Prompts detached solely for background commands delegate retention to
+        // detachedAwaitedToolIds, wakeBuffer, and continuationRequested so normal
+        // completion, expiry, unawait, and session replacement never leak a wire pin.
         type PendingWirePrompt = {
           readonly turn: ActiveAcpTurn;
           detachedForCommandHold: boolean;
-          commandHoldReleased: boolean;
         };
         const pendingWirePrompts = new Set<PendingWirePrompt>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
@@ -4120,16 +4120,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (status === "pending" || status === "running") return true;
           }
           return false;
-        });
-        const releaseDetachedCommandWirePromptsIfNoneAwaited = Effect.fnUntraced(function* (
-          sessionId: string,
-        ) {
-          if (yield* hasRunningDetachedAwaitedCommands(sessionId)) return;
-          for (const entry of pendingWirePrompts) {
-            if (entry.detachedForCommandHold && entry.turn.nativeThreadId === sessionId) {
-              entry.commandHoldReleased = true;
-            }
-          }
         });
         const pendingDetachedAwaitedTasks = Effect.fnUntraced(function* (
           nativeThreadId: string,
@@ -13323,7 +13313,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     return next;
                   });
                   for (const nativeSessionId of affectedSessions) {
-                    yield* releaseDetachedCommandWirePromptsIfNoneAwaited(nativeSessionId);
                     yield* publishPendingDetachedTasks(
                       nativeSessionId,
                       active !== null && active.nativeThreadId === nativeSessionId ? active : null,
@@ -13518,15 +13507,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // queued turns send a new prompt without cancelling background work.
                   yield* Deferred.succeed(context.foregroundIdle, undefined);
                   yield* finalizeTurn(context, "completed");
-                  const hasAwaitedAfterDetach = yield* hasRunningDetachedAwaitedCommands(
-                    context.nativeThreadId,
-                  );
                   for (const entry of pendingWirePrompts) {
                     if (entry.turn === context) {
                       entry.detachedForCommandHold = true;
-                      if (!hasAwaitedAfterDetach) {
-                        entry.commandHoldReleased = true;
-                      }
                     }
                   }
                   if ((yield* Ref.get(detachedAwaitedToolIds)).size > 0) {
@@ -13946,9 +13929,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         const pendingBackgroundWork = Effect.gen(function* () {
-          if ([...pendingWirePrompts].some((entry) => !entry.commandHoldReleased)) return true;
-          if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
+          if (
+            [...pendingWirePrompts].some(
+              (entry) => entry.turn.finalized && !entry.detachedForCommandHold,
+            )
+          ) {
+            return true;
+          }
           const rootSessionId = yield* Ref.get(activeSessionId);
+          if (yield* hasRunningDetachedAwaitedCommands(rootSessionId)) return true;
+          if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           if (
             followsAgentWorkState &&
             rootSessionId !== null &&
@@ -13966,7 +13956,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if ((yield* Ref.get(midTurnUnreportedCompletedTaskIds)).size > 0) return true;
           if (yield* Ref.get(continuationRequested)) return true;
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
-          if (yield* hasRunningDetachedAwaitedCommands(rootSessionId)) return true;
           const active = yield* Ref.get(activeTurn);
           if (
             active !== null &&
@@ -14580,7 +14569,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const pending: PendingWirePrompt = {
                     turn: context,
                     detachedForCommandHold: false,
-                    commandHoldReleased: false,
                   };
                   pendingWirePrompts.add(pending);
                   return pending;
@@ -17691,7 +17679,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           }
                           return next ?? current;
                         });
-                        yield* releaseDetachedCommandWirePromptsIfNoneAwaited(nativeThreadId);
                         yield* publishPendingDetachedTasks(
                           nativeThreadId,
                           context?.nativeThreadId === nativeThreadId ? context : null,

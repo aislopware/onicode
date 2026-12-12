@@ -560,6 +560,125 @@ const layerProjectDeletionTest = Layer.mergeAll(
 );
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {
+  it.effect("preserves stored attachment sizeBytes when an older client edits a queued run", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectId = ProjectId.make("runtime-project-queued-edit-size");
+      const threadId = ThreadId.make("runtime-thread-queued-edit-size");
+      const editModelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      yield* projects.create({
+        commandId: CommandId.make("runtime-queued-edit-size:project"),
+        projectId,
+        title: "Queued Edit Size",
+        workspaceRoot: "/tmp/runtime-queued-edit-size",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-queued-edit-size:thread"),
+        threadId,
+        projectId,
+        title: "Queued Edit Size",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection: editModelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const now = yield* DateTime.now;
+      const runId = RunId.make("runtime-queued-edit-size:run");
+      const messageId = MessageId.make("runtime-queued-edit-size:message");
+      const actualSizeBytes = 60 * 1024 * 1024;
+      const retained = {
+        type: "file" as const,
+        id: "large-file-1",
+        name: "recording.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: actualSizeBytes,
+      };
+      const removed = {
+        type: "file" as const,
+        id: "removed-file-1",
+        name: "drop.txt",
+        mimeType: "text/plain",
+        sizeBytes: 12,
+      };
+      const added = {
+        type: "file" as const,
+        id: "added-file-1",
+        name: "new.txt",
+        mimeType: "text/plain",
+        sizeBytes: 34,
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("runtime-queued-edit-size:run"),
+            type: "run.created",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: 1,
+              providerInstanceId: editModelSelection.instanceId,
+              modelSelection: editModelSelection,
+              providerThreadId: null,
+              userMessageId: messageId,
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "queued",
+              requestedAt: now,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make("runtime-queued-edit-size:message"),
+            type: "message.updated",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: messageId,
+              threadId,
+              runId,
+              nodeId: null,
+              role: "user",
+              text: "Original queued prompt",
+              attachments: [retained, removed],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+
+      // Older mobile client dropped fullSizeBytes and resends retained capped at 50 MiB.
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make("runtime-queued-edit-size:edit"),
+        threadId,
+        runId,
+        text: "Edited queued prompt",
+        attachments: [{ ...retained, sizeBytes: 50 * 1024 * 1024 }, added],
+      });
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const updated = projection.messages.find((message) => message.id === messageId);
+      assert.deepEqual(updated?.attachments, [retained, added]);
+    }),
+  );
+
   it.effect.each(["thread"] as const)(
     "deleting a %s removes its thread-bound automations through the effect worker",
     (deletion) =>
@@ -4116,6 +4235,106 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           status: "running",
           result: null,
         });
+      }),
+  );
+
+  it.effect(
+    "automatic settlement keeps a remotely delegated thread open while a follow-up is queued",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("runtime-delegated-held-followup");
+        yield* seedProject({
+          projectId: ProjectId.make("delegated-held-project"),
+          title: "Delegated",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: null,
+          createdAt: "2026-09-17T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make("delegated-held-create"),
+          threadId,
+          projectId: ProjectId.make("delegated-held-project"),
+          title: "Delegated task",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          linkOrigin: { sessionId: "peer-session-a", label: "Machine A" },
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("env-machine-a"),
+            threadId: ThreadId.make("parent-on-a"),
+            title: "Parent",
+          },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make("delegated-held-active"),
+          threadId,
+          messageId: MessageId.make("delegated-held-active"),
+          text: "Initial task",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make("delegated-held-followup"),
+          threadId,
+          messageId: MessageId.make("delegated-held-followup"),
+          text: "Parent follow-up",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const activeRun = before.runs.find((run) => run.status === "starting");
+        const queuedRun = before.runs.find((run) => run.status === "queued");
+        assert.isDefined(activeRun);
+        assert.isDefined(queuedRun);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make("command:runtime-reconcile:delegated-held-followup"),
+          events: [
+            {
+              id: EventId.make("delegated-held-failed"),
+              type: "run.updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...activeRun, status: "failed", completedAt: now },
+            },
+            {
+              id: EventId.make("delegated-held-hold"),
+              type: "run.updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...queuedRun, queueHeld: true },
+            },
+          ],
+        });
+        yield* TestClock.adjust(Orchestrator.QUEUED_TURN_START_GRACE_MS);
+        const shell = yield* orchestrator.getThreadShell(threadId);
+        const settled = yield* orchestrator
+          .dispatch({
+            type: "thread.auto-settle",
+            commandId: CommandId.make("delegated-held-auto-settle"),
+            threadId,
+            snapshotAt: shell?.updatedAt ?? now,
+          })
+          .pipe(Effect.exit);
+        assert.equal(settled._tag, "Failure");
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNull(after.thread.settledAt);
+        assert.equal(after.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
       }),
   );
 });

@@ -11468,7 +11468,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
             : undefined,
           [],
         );
-        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
         yield* releaseSteer;
         yield* Queue.take(promptCallbacks);
         yield* Queue.take(promptCallbacks);
@@ -11938,6 +11938,98 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         });
         assert.deepEqual(duplicateRelease.matched, []);
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Completing the remaining awaited command normally releases hasPendingBackgroundWork
+        // even when the open wire prompt stays held by the unawaited command.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...secondCommand,
+          status: "completed",
+          rawOutput: { output: "watch finished", exit_code: 0 },
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === secondCommand.toolCallId &&
+            event.turnItem.status === "completed",
+        );
+        // Drain the continuation offer for secondCommand so wakeBuffer/continuationRequested are clear
+        // while Turn 1's wire prompt remains open.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "first finished", exit_code: 0 },
+        });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "releases hasPendingBackgroundWork when a detached awaited command finishes normally without continuations and re-pins on re-await",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-agy-detach-nocont-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const { session, providerThread, command, usage, send, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            { profileDirectory: profile, skipInitialUsage: true, withoutContinuation: true },
+          );
+
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        // Mid-turn, an active unfinalized prompt must not block worktree handoff.
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("10 seconds");
+        yield* throughTerminal;
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Releasing and re-awaiting without continuationRequests still toggles hasPendingBackgroundWork.
+        const released = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: [command.toolCallId],
+          awaited: false,
+        });
+        assert.deepEqual(released.matched, [command.toolCallId]);
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+
+        const reawaited = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: [command.toolCallId],
+          awaited: true,
+        });
+        assert.deepEqual(reawaited.matched, [command.toolCallId]);
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Normal completion releases hasPendingBackgroundWork even while Turn 1's wire prompt stays open.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+            event.turnItem.status === "completed",
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
   );
 

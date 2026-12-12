@@ -401,8 +401,8 @@ it.each([
 
 // regression: #31079 paste rules restyled dropped text, and dropped Markdown skipped the composer's parser
 it.each([
-  // Shown bold like the same paste; the sent text stays verbatim.
-  ["signal = (7 * 2**3 * 5)**4", "signal = (7 * 23 * 5)4"],
+  // Delimiter runs beside punctuation stay literal like the same paste; the sent text stays verbatim.
+  ["signal = (7 * 2**3 * 5)**4", "signal = (7 * 2**3 * 5)**4"],
   ["a **bold** and *soft* word", "a bold and soft word"],
 ])("drops %s like a paste", async (dropped, shown) => {
   await using screen = await mountEditor("");

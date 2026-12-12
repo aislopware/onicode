@@ -126,7 +126,7 @@ const run = Effect.fn("Story.run")(function* (
         return;
       }
       // Middleware such as ProviderSessionManager's stalled-retry rewrite can replace the event
-      // object while keeping the turn's type/thread/turn identity.
+      // object while keeping the turn's type/thread/turn identity (rewriting interrupted -> failed).
       if (event.type === "turn.terminal" || event.type === "provider_turn.updated") {
         const turnId =
           event.type === "turn.terminal" ? event.providerTurnId : event.providerTurn.id;
@@ -142,7 +142,14 @@ const run = Effect.fn("Story.run")(function* (
             queued.type === "turn.terminal"
               ? queued.providerThreadId
               : queued.providerTurn.providerThreadId;
-          if (queuedTurnId === turnId && queuedThreadId === threadId) {
+          const statusMatches =
+            event.type === "turn.terminal" && queued.type === "turn.terminal"
+              ? queued.status === event.status ||
+                (queued.status === "interrupted" && event.status === "failed")
+              : event.type === "provider_turn.updated" && queued.type === "provider_turn.updated"
+                ? queued.providerTurn.status === event.providerTurn.status
+                : false;
+          if (queuedTurnId === turnId && queuedThreadId === threadId && statusMatches) {
             pendingEventAcks.delete(queued);
             Deferred.doneUnsafe(entry.done, Exit.void);
             return;

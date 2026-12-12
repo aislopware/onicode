@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type AgentBrowserUseTarget,
   EnvironmentId,
   EventId,
   type ModelSelection,
@@ -15,6 +16,7 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   ThreadId,
+  TurnItemId,
   ServerSettingsError,
   type ThreadToolOverrides,
   type McpServerProjectOverrides,
@@ -48,6 +50,10 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BrowserUseService from "../browserUse/BrowserUseService.ts";
+import * as ComputerService from "../computer/ComputerService.ts";
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
+import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import {
   CodexProviderCapabilitiesV2,
   normalizeCodexThreadLoadModelSelection,
@@ -306,6 +312,9 @@ function makeThreadCreatedEvent(input: {
   readonly now: DateTime.Utc;
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
+  readonly origin?: Pick<OrchestrationV2AppThread, "createdBy" | "creationSource"> & {
+    readonly lineage?: OrchestrationV2AppThread["lineage"];
+  };
   readonly toolOverrides?: ThreadToolOverrides;
 }) {
   return Effect.gen(function* () {
@@ -319,8 +328,8 @@ function makeThreadCreatedEvent(input: {
       nativeThreadId: "native-thread",
     });
     const thread: OrchestrationV2AppThread = {
-      createdBy: "user",
-      creationSource: "web",
+      createdBy: input.origin?.createdBy ?? "user",
+      creationSource: input.origin?.creationSource ?? "web",
       id: input.threadId,
       projectId,
       title: "Provider session manager",
@@ -332,13 +341,14 @@ function makeThreadCreatedEvent(input: {
       worktreePath: null,
       activeProviderThreadId: providerThreadId,
       lineage:
-        input.delegatedBy === undefined
+        input.origin?.lineage ??
+        (input.delegatedBy === undefined
           ? { parentThreadId: null, relationshipToParent: null, rootThreadId: input.threadId }
           : {
               parentThreadId: input.delegatedBy,
               relationshipToParent: "subagent",
               rootThreadId: input.delegatedBy,
-            },
+            }),
       forkedFrom: null,
       createdAt: input.now,
       updatedAt: input.now,
@@ -419,6 +429,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+    readonly holdsIdleRelease?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
     readonly runtimeIdleTimeoutMs?: number;
@@ -529,11 +540,11 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
                 }),
               )
             : Stream.fromQueue(events).pipe(
-                Stream.tap((event) =>
-                  Effect.sync(() => {
-                    if (event.type === "provider_session.updated") session = event.providerSession;
-                  }),
-                ),
+                // A map keeps the queue's batches, as adapters' queue-backed streams do.
+                Stream.map((event) => {
+                  if (event.type === "provider_session.updated") session = event.providerSession;
+                  return event;
+                }),
                 Stream.ensuring(
                   options.eventStreamsEnded === undefined
                     ? Effect.void
@@ -557,6 +568,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             : {
                 hasPendingBackgroundWorkForThread: () => options.hasPendingBackgroundWorkForThread!,
               }),
+          ...(options.holdsIdleRelease === undefined
+            ? {}
+            : { holdsIdleRelease: options.holdsIdleRelease }),
           ensureThread: () => unimplemented("ensureThread unused in test"),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
@@ -629,6 +643,7 @@ function layerTest(input: {
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+  readonly holdsIdleRelease?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
   readonly runtimeIdleTimeoutMs?: number;
@@ -651,6 +666,14 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
+  readonly computerServiceLayer?: Layer.Layer<ComputerService.ComputerService>;
+  readonly browserUseServiceLayer?: Layer.Layer<BrowserUseService.BrowserUseService>;
+  readonly upstreamMcpPoolLayer?: Layer.Layer<UpstreamMcpPool.UpstreamMcpPool>;
+  readonly commandOutputAppend?: (input: {
+    readonly threadId: ThreadId;
+    readonly itemId: TurnItemId;
+    readonly chunk: string;
+  }) => Effect.Effect<void>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -688,6 +711,7 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
+      ...(input.holdsIdleRelease === undefined ? {} : { holdsIdleRelease: input.holdsIdleRelease }),
       ...(input.backgroundTasksEndWithProcess === undefined
         ? {}
         : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
@@ -766,9 +790,18 @@ function layerTest(input: {
       Layer.provide(
         Layer.mergeAll(
           layerRegistry.pipe(Layer.provideMerge(McpProviderSessions.layer)),
-          CommandOutputHub.layer.pipe(
-            Layer.provide(Layer.merge(layerConfiguredEventSink, layerTestStores)),
-          ),
+          input.commandOutputAppend === undefined
+            ? CommandOutputHub.layer.pipe(
+                Layer.provide(Layer.merge(layerConfiguredEventSink, layerTestStores)),
+              )
+            : Layer.succeed(
+                CommandOutputHub.CommandOutputHub,
+                CommandOutputHub.CommandOutputHub.of({
+                  append: input.commandOutputAppend,
+                  finish: () => Effect.void,
+                  subscribe: () => Stream.empty,
+                }),
+              ),
           layerConfiguredEventSink,
           IdAllocator.layer,
           layerProviderEventIngestorTest,
@@ -779,6 +812,9 @@ function layerTest(input: {
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
+          ...(input.computerServiceLayer === undefined ? [] : [input.computerServiceLayer]),
+          ...(input.browserUseServiceLayer === undefined ? [] : [input.browserUseServiceLayer]),
+          ...(input.upstreamMcpPoolLayer === undefined ? [] : [input.upstreamMcpPoolLayer]),
         ),
       ),
     ),
@@ -877,10 +913,77 @@ const unreadableSettings =
       }),
     ).pipe(Layer.provide(layer));
 
+const TEST_COMPUTER_MCP_SERVER = {
+  command: "/usr/local/bin/cua-driver",
+  args: ["mcp"],
+  env: {},
+} as const;
+
+const layerTestComputerServiceReady = Layer.succeed(
+  ComputerService.ComputerService,
+  ComputerService.ComputerService.of({
+    mcpServer: Effect.succeedSome(TEST_COMPUTER_MCP_SERVER),
+    status: Effect.succeed({
+      state: "ready",
+      installed: true,
+      supported: true,
+      running: true,
+      permissionMode: "agent",
+      permissions: { accessibility: true, screenRecording: true },
+    } as never),
+    daemonEndpoint: Effect.die("unused in test"),
+    changes: Stream.empty,
+  }),
+);
+
+const layerTestBrowserUseServiceReady = Layer.succeed(
+  BrowserUseService.BrowserUseService,
+  BrowserUseService.BrowserUseService.of({
+    ready: Effect.succeed(true),
+    session: () => Effect.die("unused in test"),
+    endSession: () => Effect.void,
+    status: Effect.succeed({ state: "ready", installed: true, supported: true } as never),
+  }),
+);
+
+function makeTestUpstreamMcpPoolLayer(primed: Ref.Ref<ReadonlyArray<ThreadId>>) {
+  return Layer.succeed(
+    UpstreamMcpPool.UpstreamMcpPool,
+    UpstreamMcpPool.UpstreamMcpPool.of({
+      prime: (threadId) => Ref.update(primed, (all) => [...all, threadId]),
+      tools: () => Effect.succeed([]),
+      serversForThread: () => Effect.succeed([]),
+      fingerprint: () => Effect.undefined,
+      listed: () => new Map(),
+      call: () => Effect.die("unused in test"),
+      listResources: () => Effect.succeed([]),
+      readResource: () => Effect.die("unused in test"),
+      forgetThread: () => Effect.void,
+      sessionEnded: () => Effect.void,
+      execEnded: () => Effect.void,
+      serverChanged: () => Effect.void,
+      policyChanged: Effect.void,
+      threadChanged: () => Effect.succeed(false),
+      signInTarget: () => Effect.undefined,
+      statusForThread: () => Effect.succeed([]),
+    }),
+  );
+}
+
 function runBrowserAccessScenario(input: {
   readonly enableAgentBrowserAccess: boolean;
   readonly projectOverride: boolean;
   readonly deviceOverride?: boolean;
+  readonly computer?: {
+    readonly enabled: boolean;
+    readonly projectOverride?: boolean;
+    readonly providers?: Readonly<Record<string, boolean>>;
+  };
+  readonly browserUse?: {
+    readonly enabled: boolean;
+    readonly target?: AgentBrowserUseTarget;
+    readonly projectOverride?: boolean;
+  };
   readonly enableAgentDeviceAccess?: boolean;
   readonly enableDeviceSupport?: boolean;
   readonly createThread?: boolean;
@@ -936,12 +1039,24 @@ function runBrowserAccessScenario(input: {
           state,
           idleTimeoutMs: 1_000,
           mcpConfigs,
+          ...(input.computer === undefined
+            ? {}
+            : { computerServiceLayer: layerTestComputerServiceReady }),
+          ...(input.browserUse === undefined
+            ? {}
+            : { browserUseServiceLayer: layerTestBrowserUseServiceReady }),
           serverSettingsLayer: (input.settingsUnreadable === true ||
             input.settingsReadsBeforeFailure !== undefined
             ? unreadableSettings(input.settingsReadsBeforeFailure ?? 0)
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
             ServerSettings.layerTest({
               enableAgentBrowserAccess: input.enableAgentBrowserAccess,
+              enableAgentBrowserUse: input.browserUse?.enabled ?? false,
+              ...(input.browserUse?.target === undefined
+                ? {}
+                : { agentBrowserUseTarget: input.browserUse.target }),
+              enableAgentComputerAccess: input.computer?.enabled ?? false,
+              agentComputerAccessProviders: input.computer?.providers ?? {},
               ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
               ...(input.disabledAgentMcpServers === undefined
                 ? {}
@@ -958,6 +1073,12 @@ function runBrowserAccessScenario(input: {
                   ...(input.deviceOverride === undefined
                     ? {}
                     : { enableAgentDeviceAccess: input.deviceOverride }),
+                  ...(input.computer?.projectOverride === undefined
+                    ? {}
+                    : { enableAgentComputerAccess: input.computer.projectOverride }),
+                  ...(input.browserUse?.projectOverride === undefined
+                    ? {}
+                    : { enableAgentBrowserUse: input.browserUse.projectOverride }),
                   ...(input.projectMcpServers === undefined
                     ? {}
                     : { mcpServers: input.projectMcpServers }),
@@ -2234,5 +2355,334 @@ it.effect(
           ),
         ),
       );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps an idle session open while its runtime holds the release",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const holds = yield* Ref.make(true);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-held-idle-release");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        yield* TestClock.adjust("5 minutes");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* Ref.set(holds, false);
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(Effect.provide(layerTest({ state, holdsIdleRelease: Ref.get(holds) })));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps a reused credential the running process holds when re-attaching fails",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const armed = yield* Ref.make(false);
+      const paused = yield* Deferred.make<void>();
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-reattach-fails");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const original = (yield* Ref.get(mcpConfigs)).at(-1);
+        const originalToken = original?.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.isDefined(originalToken);
+        yield* manager.detach({ providerSessionId, threadId });
+
+        // The re-attach reuses the credential, then fails to publish.
+        yield* Ref.set(armed, true);
+        const reattach = yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(paused);
+        yield* Fiber.interrupt(reattach);
+
+        // The still-running process keeps the credential it holds.
+        assert.equal((yield* registry.resolve(originalToken!))?.thread.threadId, threadId);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+            pauseAttachWrite: { armed, paused },
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 lets the events in flight finish when their session closes",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      const appendStarted = yield* Deferred.make<void>();
+      const appendGate = yield* Deferred.make<void>();
+      const appendFinished = yield* Deferred.make<void>();
+      const releaseRecorded = yield* Deferred.make<void>();
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-in-flight-close");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const events = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(events);
+        // One batch: the second event is already pulled when the close lands.
+        yield* Queue.offerAll(
+          events,
+          ["first", "second"].map((chunk) => ({
+            type: "command_output.delta" as const,
+            driver: CODEX_DRIVER,
+            threadId,
+            itemId: TurnItemId.make(`turn-item:in-flight-output-${chunk}`),
+            chunk,
+          })),
+        );
+        yield* Deferred.await(appendStarted);
+
+        // Wake from another fiber so the close reaches the pump before the handler resumes.
+        yield* manager.closeInstance(modelSelection.instanceId).pipe(Effect.forkChild);
+        yield* Deferred.await(releaseRecorded);
+        yield* Deferred.succeed(appendGate, undefined);
+
+        yield* Deferred.await(appendFinished);
+        assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            eventStreamsEnded,
+            releaseRecorded,
+            commandOutputAppend: (appendInput) =>
+              appendInput.chunk === "first"
+                ? Deferred.succeed(appendStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(appendGate)),
+                    Effect.asVoid,
+                  )
+                : Deferred.succeed(appendFinished, undefined).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 gives Claude code mode on every kind of thread, whatever the old Labs switch says",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const primed = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+      const settingsLayer = ServerSettings.layerTest({
+        codeMode: false,
+        mcpServers: {
+          docs: {
+            enabled: true,
+            transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+          },
+        },
+      }).pipe(Layer.orDie);
+      const parentThreadId = ThreadId.make("thread-code-mode-kinds-parent");
+      const kinds = [
+        ["normal", {}],
+        ["delegated child", { delegatedBy: parentThreadId }],
+        ["scheduled task", { origin: { createdBy: "system", creationSource: "server" } }],
+        [
+          "workflow step",
+          {
+            origin: {
+              createdBy: "system",
+              creationSource: "server",
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: ThreadId.make("thread-code-mode-kinds-workflow step"),
+                workflowStep: true,
+              },
+            },
+          },
+        ],
+        ["webhook", { origin: { createdBy: "system", creationSource: "mcp" } }],
+      ] as const;
+      const opened = yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        return yield* Effect.forEach(kinds, ([kind, thread]) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make(`thread-code-mode-kinds-${kind}`);
+            yield* eventSink.write({
+              events: [
+                yield* makeThreadCreatedEvent({
+                  idAllocator,
+                  threadId,
+                  now: yield* DateTime.now,
+                  ...thread,
+                }),
+              ],
+            });
+            const providerSessionId = yield* idAllocator.allocate.providerSession({
+              providerInstanceId: modelSelection.instanceId,
+              threadId,
+            });
+            yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+            const config = (yield* mcpSessions.read(threadId))!;
+            const scope = yield* registry.resolve(
+              config.authorizationHeader.replace(/^Bearer\s+/, ""),
+            );
+            return {
+              kind,
+              codeMode: scope?.capabilities.has("code-mode") === true,
+              servers: (config.tools?.servers ?? []).map((server) => server.name),
+            };
+          }),
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerTest({
+              state,
+              idleTimeoutMs: 24 * 60 * 60 * 1_000,
+              capabilities: ClaudeProviderCapabilitiesV2,
+              serverSettingsLayer: settingsLayer,
+              upstreamMcpPoolLayer: makeTestUpstreamMcpPoolLayer(primed),
+            }),
+            settingsLayer,
+          ),
+        ),
+        Effect.orDie,
+      );
+      // The user's servers reach every kind through the hub, never the provider.
+      assert.deepEqual(
+        Array.from(opened),
+        kinds.map(([kind]) => ({ kind, codeMode: true, servers: [] })),
+      );
+      assert.deepEqual(
+        yield* Ref.get(primed),
+        kinds.map(([kind]) => ThreadId.make(`thread-code-mode-kinds-${kind}`)),
+      );
+    }),
+);
+
+it.effect("ProviderSessionManagerV2 gives computer tools per project and per provider", () =>
+  Effect.gen(function* () {
+    const scenario = (
+      computer: NonNullable<Parameters<typeof runBrowserAccessScenario>[0]["computer"]>,
+    ) =>
+      runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        computer,
+      }).pipe(
+        // Scripts' `computer.*` where the OS's role table is final, the stdio server elsewhere.
+        Effect.map(
+          (config) =>
+            config?.capabilities?.has("computer") === true ||
+            config?.computerMcpServer !== undefined,
+        ),
+      );
+    assert.isTrue(yield* scenario({ enabled: true }));
+    assert.isTrue(yield* scenario({ enabled: false, projectOverride: true }));
+    assert.isFalse(yield* scenario({ enabled: false }));
+    assert.isFalse(yield* scenario({ enabled: true, projectOverride: false }));
+    assert.isFalse(yield* scenario({ enabled: true, providers: { codex: false } }));
+    assert.isTrue(yield* scenario({ enabled: true, providers: { claudeAgent: false } }));
+  }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 gives a browser driver per project, and the panel's only with the panel",
+  () =>
+    Effect.gen(function* () {
+      const scenario = (
+        browser: boolean,
+        browserUse: NonNullable<Parameters<typeof runBrowserAccessScenario>[0]["browserUse"]>,
+      ) =>
+        runBrowserAccessScenario({
+          enableAgentBrowserAccess: browser,
+          projectOverride: browser,
+          browserUse,
+        }).pipe(
+          Effect.map((config) => ({
+            // Scripts' `browser.*` drive it.
+            driver: config?.browserUse?.target,
+            drivesPanel: config?.capabilities?.has("preview-driver"),
+          })),
+        );
+      assert.deepEqual(yield* scenario(true, { enabled: true }), {
+        driver: "panel",
+        drivesPanel: true,
+      });
+      assert.deepEqual(yield* scenario(false, { enabled: true }), {
+        driver: undefined,
+        drivesPanel: false,
+      });
+      // A Chrome of the agent's own needs no panel, and leaves the panel's page tools listed.
+      assert.deepEqual(yield* scenario(false, { enabled: true, target: "isolated" }), {
+        driver: "isolated",
+        drivesPanel: false,
+      });
+      assert.deepEqual(yield* scenario(true, { enabled: true, target: "personal" }), {
+        driver: "personal",
+        drivesPanel: false,
+      });
+      assert.deepEqual(yield* scenario(true, { enabled: false, projectOverride: true }), {
+        driver: "panel",
+        drivesPanel: true,
+      });
+      assert.deepEqual(yield* scenario(true, { enabled: true, projectOverride: false }), {
+        driver: undefined,
+        drivesPanel: false,
+      });
+      assert.deepEqual(yield* scenario(true, { enabled: false }), {
+        driver: undefined,
+        drivesPanel: false,
+      });
     }),
 );
