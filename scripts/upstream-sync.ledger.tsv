@@ -8957,3 +8957,4 @@ ce60f890ed	take	fix(web): F6 and Shift+F6 keep main chat and side chat areas in 
 f8b7ed0ae8	take	Kept Onicode fontCodePages/fontCharsets split with \cpg0 support in documentTextWorker.ts & extendedDocumentPreview.ts; ported 3 RTF font code-page regression test cases
 9667be28d7	take	Ported empty token filter skip into Onicode holdsEveryToken helper
 0cdf20ea40	take	perf(server): skip history reads when recording a new thread (#54238)
+5917e3426e	skip	removed guest-sharing surface (withGuestAttachments / guestMessageId absent; verified zero getThreadSnapshotWindow calls remain in ThreadMessageIntake.ts)
