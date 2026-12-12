@@ -9074,3 +9074,4 @@ e3fa84f516	take	preserved resetCachedWorkHistory beside onlyOpenStatsChanged
 d62f2a25c6	take	clean port (PR #1142 retention recheck preserved)
 feb9328cb2	take	also removed duplicate driverKind/configSchema/defaultConfig from Onicode-only packages/provider-command-code/src/server/adapter.ts
 125fda8be4	take	clean port
+5f424b5de5	take	preserved generic holdRunAwaitingCapture(projection, settledRunIds), payloadField in ProjectionStore, and returned boolean from dispatchThreadMutation so PR #1138 archivedThreadIds never cancels crash recovery on unarchived busy side chats
