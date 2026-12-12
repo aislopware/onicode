@@ -950,14 +950,63 @@ function extractLeadingCommentTitle(
   return undefined;
 }
 
+const MAX_IDENTIFIER_CHARS = 128;
+
+function boundActionForWire(action: CodeModeScriptAction): CodeModeScriptAction {
+  const opTooLong = action.op.length > MAX_IDENTIFIER_CHARS;
+  const serverTooLong = action.server !== undefined && action.server.length > MAX_IDENTIFIER_CHARS;
+  if (!opTooLong && !serverTooLong) return action;
+  const fallbackOp =
+    action.kind === "oni_op"
+      ? "oni"
+      : action.kind === "mcp"
+        ? !serverTooLong && action.server !== undefined
+          ? `mcp.${action.server}`
+          : "mcp"
+        : action.kind;
+  const { server: existingServer, ...rest } = action;
+  return {
+    ...rest,
+    op: opTooLong ? fallbackOp : action.op,
+    ...(serverTooLong || existingServer === undefined ? {} : { server: existingServer }),
+  };
+}
+
 function extractCommentFromRawPrefix(code: string): string | undefined {
   const lines = code.slice(0, OVERSIZED_COMMENT_PREFIX_CHARS).split("\n");
+  let inBlock = false;
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
-    const match = /^(?:\/\/+|\/\*+|\*)\s*(.*?)\s*(?:\*\/)?$/u.exec(trimmed);
-    if (!match) break;
-    const text = match[1]?.trim() ?? "";
+    let text = "";
+    if (inBlock) {
+      const endIdx = trimmed.indexOf("*/");
+      if (endIdx !== -1) {
+        text = trimmed
+          .slice(0, endIdx)
+          .replace(/^\*+\s?/u, "")
+          .trim();
+        inBlock = false;
+      } else {
+        text = trimmed.replace(/^\*+\s?/u, "").trim();
+      }
+    } else if (trimmed.startsWith("//")) {
+      text = trimmed.replace(/^\/\/+\s?/u, "").trim();
+    } else if (trimmed.startsWith("/*")) {
+      const rest = trimmed.slice(2);
+      const endIdx = rest.indexOf("*/");
+      if (endIdx !== -1) {
+        text = rest
+          .slice(0, endIdx)
+          .replace(/^\*+\s?/u, "")
+          .trim();
+      } else {
+        inBlock = true;
+        text = rest.replace(/^\*+\s?/u, "").trim();
+      }
+    } else {
+      break;
+    }
     if (!text || COMMENT_DIRECTIVE.test(text)) continue;
     if (/[;{}]$/u.test(text) || /^(?:import|export|const|let|var|return|await)\b/u.test(text)) {
       continue;
@@ -1309,8 +1358,9 @@ function extractAstSummary(code: string): {
   let totalActions = 0;
   let visited = 0;
 
-  const pushAction = (action: CodeModeScriptAction | undefined) => {
-    if (!action) return;
+  const pushAction = (rawAction: CodeModeScriptAction | undefined) => {
+    if (!rawAction) return;
+    const action = boundActionForWire(rawAction);
     totalActions += 1;
     const key = actionKey(action);
     if (seenKeys.has(key)) return;

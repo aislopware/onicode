@@ -366,5 +366,18 @@ describe("scriptSummary", () => {
     expect(hugeToolSummary?.actions[0]?.op).toBe("mcp.linear");
     expect(hugeToolSummary?.actions[0]?.server).toBe("linear");
     expect((hugeToolSummary?.actions[0]?.target?.length ?? 0) <= 48).toBe(true);
+
+    // Non-MCP oversized literal member names are also bounded across all action kinds.
+    const hugeOniSummary = summarizeRunCodeInput({
+      code: `await oni["${"x".repeat(5_000)}"]();`,
+    });
+    expect(hugeOniSummary?.actions[0]).toEqual({
+      kind: "oni_op",
+      op: "oni",
+    });
+
+    // Oversized scripts with multi-line block comments lacking leading `*` keep their title.
+    const hugeBlockComment = `/*\nCompare lockfiles\n*/\nconst pad = "${"y".repeat(140_000)}";`;
+    expect(summarizeRunCodeInput({ code: hugeBlockComment })?.title).toBe("Compare lockfiles");
   });
 });
