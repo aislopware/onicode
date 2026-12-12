@@ -8911,3 +8911,4 @@ dbbff87695	skip	kept Onicode's resolveExistingRealPath in service/pinnedRuntime.
 dbc9b1ab4c	take	clean port
 4d4d537ecd	take	clean port, preserved ~/icons
 488df35bd9	take	adapted: preserved Capy non-reacted border-border token
+64fe9a63cd	skip	mobile-nitro removed; classic RN apps/mobile already preserves and merges composer context mentions on queued edit in resolveQueuedEditPayload
