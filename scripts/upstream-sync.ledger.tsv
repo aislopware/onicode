@@ -8583,3 +8583,4 @@ a7e6e4cc77	take	fix(web): offline banner buttons no longer shift under the curso
 72cfa32850	take	fix(web): terminal links under a spaced folder stop at a Markdown link destination (#53361)
 60c8afe618	take	hybrid Adopt-vs-Keep: kept Onicode changeRequestsClosedByItem (pull_request_merge + pull_request_update close) and adopted upstream nested args unwrap, stack:true -> any, stale agentEnds cleanup, and compactDynamicToolOutput toolName arg
 ab51840952	take	fix(web): a right-to-left pull request title reads right to left (#53377)
+285c370e48	take	adapted docs/user/cli.md to onicode, ~/.onicode/userdata, and no --channel nightly
