@@ -46,6 +46,8 @@ export const GET_ERROR_REPORTING_CHANNEL = "desktop:get-error-reporting";
 export const SET_ERROR_REPORTING_ENABLED_CHANNEL = "desktop:set-error-reporting-enabled";
 export const CAPTURE_WINDOW_SCREENSHOT_CHANNEL = "desktop:capture-window-screenshot";
 export const GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL = "desktop:get-local-environment-bootstraps";
+export const LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL =
+  "desktop:local-environment-bootstraps-changed";
 export const GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL = "desktop:get-local-environment-enabled";
 export const SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL = "desktop:set-local-environment-enabled";
 export const GET_HOST_ENVIRONMENT_ID_CHANNEL = "desktop:get-host-environment-id";

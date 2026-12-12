@@ -605,4 +605,113 @@ describe("compact shell wire codec", () => {
       expect(decodedUpdated.thread.pullRequests).toBeUndefined();
     }
   });
+
+  it("omits endedWatch on shell PR wire encoding (plain, compact, updated, and patched) while decoding it optionally", () => {
+    const watch = {
+      startedAt: "2026-10-02T00:00:00.000Z",
+      headSha: "deadbeef",
+      failedChecks: [],
+      passed: false,
+      passedChecks: ["lint"],
+      remarksThrough: "2026-10-02T00:00:00.000Z",
+      remarkIds: [],
+      conflicting: false,
+      wakes: 0,
+    };
+    const endedWatch = {
+      ...watch,
+      startedAt: "2026-10-01T00:00:00.000Z",
+      passed: true,
+    };
+    const basePr = {
+      host: "github.com",
+      repository: "aislopware/onicode",
+      number: 99,
+      url: "https://github.com/aislopware/onicode/pull/99",
+      source: "agent" as const,
+      linkedAt: "2026-10-02T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+      watch,
+    };
+    const prWithEndedWatch = { ...basePr, endedWatch };
+    const thread = makeFullThreadShell("thread:prs-ended-watch", {
+      pullRequests: [prWithEndedWatch],
+    });
+    const expectedThread = makeFullThreadShell("thread:prs-ended-watch", {
+      pullRequests: [basePr],
+    });
+    const snapshot: OrchestrationV2ShellHttpSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 15,
+      projects: [makeProjectShell(projectA)],
+      threads: [thread],
+      archivedThreads: [],
+    };
+    const expectedSnapshot: OrchestrationV2ShellHttpSnapshot = {
+      ...snapshot,
+      threads: [expectedThread],
+    };
+
+    const plainWire = JSON.parse(JSON.stringify(encodeHttp(snapshot))) as {
+      readonly threads: ReadonlyArray<{
+        readonly pullRequests: ReadonlyArray<Record<string, unknown>>;
+      }>;
+    };
+    const compactWire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as {
+      readonly threads: ReadonlyArray<{
+        readonly pullRequests: ReadonlyArray<Record<string, unknown>>;
+      }>;
+    };
+    expect("endedWatch" in plainWire.threads[0]!.pullRequests[0]!).toBe(false);
+    expect("endedWatch" in compactWire.threads[0]!.pullRequests[0]!).toBe(false);
+    expect(decodeHttp(plainWire)).toEqual(expectedSnapshot);
+    expect(decodeHttp(compactWire)).toEqual(expectedSnapshot);
+
+    const updatedWire = JSON.parse(
+      JSON.stringify(
+        encodeStreamItem({
+          kind: "thread.updated",
+          sequence: 16,
+          location: "active",
+          thread,
+          compactShell: true,
+        }),
+      ),
+    ) as { readonly thread: { readonly pullRequests: ReadonlyArray<Record<string, unknown>> } };
+    expect("endedWatch" in updatedWire.thread.pullRequests[0]!).toBe(false);
+    expect(decodeStreamItem(updatedWire)).toEqual({
+      kind: "thread.updated",
+      sequence: 16,
+      location: "active",
+      thread: expectedThread,
+    });
+
+    const patchedWire = JSON.parse(
+      JSON.stringify(
+        encodeStreamItem({
+          kind: "thread.patched",
+          sequence: 17,
+          location: "active",
+          threadId: thread.id,
+          patch: { pullRequests: [prWithEndedWatch] },
+        }),
+      ),
+    ) as { readonly patch: { readonly pullRequests: ReadonlyArray<Record<string, unknown>> } };
+    expect("endedWatch" in patchedWire.patch.pullRequests[0]!).toBe(false);
+    expect(decodeStreamItem(patchedWire)).toEqual({
+      kind: "thread.patched",
+      sequence: 17,
+      location: "active",
+      threadId: thread.id,
+      patch: { pullRequests: [basePr] },
+    });
+
+    // Backward compatibility: wire payloads from older servers that include endedWatch still decode.
+    const legacyWire = structuredClone(plainWire);
+    legacyWire.threads[0]!.pullRequests[0]!.endedWatch = endedWatch;
+    expect(decodeHttp(legacyWire)).toEqual(snapshot);
+  });
 });

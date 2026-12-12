@@ -549,6 +549,54 @@ describe("thread shell branches", () => {
       { ...link, stack: null },
     ]);
   });
+
+  it("omits endedWatch when encoding shell pull requests while still decoding it optionally", () => {
+    const codec = Schema.toCodecJson(
+      Schema.Struct({ pullRequests: OrchestrationV2ThreadShell.fields.pullRequests }),
+    );
+    const encode = Schema.encodeSync(codec);
+    const decode = Schema.decodeUnknownSync(codec);
+    const watch = {
+      startedAt: "2026-10-01T00:00:00.000Z",
+      headSha: "abc1234",
+      failedChecks: [],
+      passed: false,
+      passedChecks: ["ci/build"],
+      remarksThrough: "2026-10-01T00:00:00.000Z",
+      remarkIds: [],
+      conflicting: false,
+      wakes: 0,
+    };
+    const endedWatch = {
+      ...watch,
+      startedAt: "2026-09-30T00:00:00.000Z",
+      passed: true,
+    };
+    const link = {
+      host: "github.com",
+      repository: "acme/app",
+      number: 7,
+      url: "https://github.com/acme/app/pull/7",
+      source: "agent" as const,
+      linkedAt: "2026-10-01T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+      watch,
+      endedWatch,
+    };
+
+    const encoded = encode({ pullRequests: [link] }) as {
+      readonly pullRequests: ReadonlyArray<Record<string, unknown>>;
+    };
+    expect(encoded.pullRequests).toHaveLength(1);
+    expect("endedWatch" in encoded.pullRequests[0]!).toBe(false);
+    expect(encoded.pullRequests[0]?.watch).toEqual(watch);
+
+    // Decoding payloads without endedWatch succeeds, and older wire payloads carrying endedWatch still decode.
+    const { endedWatch: _omitted, ...withoutEndedWatch } = link;
+    expect(decode(encoded)).toEqual({ pullRequests: [withoutEndedWatch] });
+    expect(decode({ pullRequests: [link] })).toEqual({ pullRequests: [link] });
+  });
 });
 
 describe("code mode on clients from before it", () => {

@@ -496,9 +496,44 @@ const loadSecondaryConnectionRegistration = Effect.fn(
   };
 });
 
-// The bridge has no topology event. Cache registrations until bearer credentials near expiry.
+// Push signals wake immediately; keep a slow tick for bearer expiry, rejected-bootstrap retries, and primary discovery.
 const PLATFORM_POLL_INTERVAL = "3 seconds";
+const PLATFORM_PUSH_POLL_INTERVAL = "30 seconds";
 const SECONDARY_BEARER_REFRESH_SKEW_MS = 5_000;
+
+const signalStream = (subscribe: (listener: () => void) => () => void): Stream.Stream<void> =>
+  Stream.callback<void>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() =>
+        subscribe(() => {
+          Queue.offerUnsafe(queue, undefined);
+        }),
+      ),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    ).pipe(Effect.asVoid),
+  );
+
+export function createPlatformRegistrationTriggers(options?: {
+  readonly subscribeBootstrapsChanged?: (listener: () => void) => () => void;
+  readonly addFocusListener?: (listener: () => void) => () => void;
+  readonly addVisibilityListener?: (listener: () => void) => () => void;
+}): Stream.Stream<void> {
+  const subscribe = options?.subscribeBootstrapsChanged;
+  if (subscribe === undefined) {
+    return Stream.tick(PLATFORM_POLL_INTERVAL);
+  }
+  const sources: Array<Stream.Stream<void>> = [
+    Stream.tick(PLATFORM_PUSH_POLL_INTERVAL),
+    signalStream(subscribe),
+  ];
+  if (options?.addFocusListener !== undefined) {
+    sources.push(signalStream(options.addFocusListener));
+  }
+  if (options?.addVisibilityListener !== undefined) {
+    sources.push(signalStream(options.addVisibilityListener));
+  }
+  return Stream.mergeAll(sources, { concurrency: "unbounded" });
+}
 
 function secondaryBearerExpiresAtEpochMs(
   issuedAtEpochMs: number,
@@ -788,10 +823,37 @@ const layerPlatformConnectionSource = Layer.effect(
       return registrations as ReadonlyArray<PlatformConnectionRegistration>;
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    const bridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
+    const onBootstrapsChanged = bridge?.onLocalEnvironmentBootstrapsChanged;
+    const triggers = createPlatformRegistrationTriggers({
+      ...(onBootstrapsChanged === undefined
+        ? {}
+        : {
+            subscribeBootstrapsChanged: (listener) => onBootstrapsChanged.call(bridge, listener),
+          }),
+      ...(typeof window === "undefined"
+        ? {}
+        : {
+            addFocusListener: (listener) => {
+              window.addEventListener("focus", listener);
+              return () => window.removeEventListener("focus", listener);
+            },
+          }),
+      ...(typeof document === "undefined"
+        ? {}
+        : {
+            addVisibilityListener: (listener) => {
+              const onVisibilityChange = () => {
+                if (!document.hidden) listener();
+              };
+              document.addEventListener("visibilitychange", onVisibilityChange);
+              return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+            },
+          }),
+    });
+
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
-      ),
+      registrations: triggers.pipe(Stream.mapEffect(() => buildPlatformRegistrations)),
     });
   }),
 );

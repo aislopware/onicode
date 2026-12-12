@@ -7,8 +7,13 @@ import {
   type DesktopSshEnvironmentTarget,
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 import {
   ConnectionBlockedError,
@@ -18,6 +23,7 @@ import {
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
+  createPlatformRegistrationTriggers,
   isRejectedSecondaryBootstrap,
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
@@ -433,4 +439,89 @@ describe("desktop-local bearer cache across token changes", () => {
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
   });
+});
+
+describe("platform registration triggers", () => {
+  it.effect(
+    "reacts immediately to bootstrap push, focus, and visibility while relaxing the background tick to 30s",
+    () =>
+      Effect.gen(function* () {
+        let emitPush: (() => void) | undefined;
+        let emitFocus: (() => void) | undefined;
+        let emitVisible: (() => void) | undefined;
+        const unsubscribedPush = vi.fn();
+        const unsubscribedFocus = vi.fn();
+        const unsubscribedVisible = vi.fn();
+        const triggers = yield* Queue.unbounded<void>();
+
+        const fiber = yield* Effect.forkChild(
+          createPlatformRegistrationTriggers({
+            subscribeBootstrapsChanged: (listener) => {
+              emitPush = listener;
+              return unsubscribedPush;
+            },
+            addFocusListener: (listener) => {
+              emitFocus = listener;
+              return unsubscribedFocus;
+            },
+            addVisibilityListener: (listener) => {
+              emitVisible = listener;
+              return unsubscribedVisible;
+            },
+          }).pipe(Stream.runForEach(() => Queue.offer(triggers, undefined).pipe(Effect.asVoid))),
+          { startImmediately: true },
+        );
+
+        // Initial tick fires immediately at t=0.
+        expect(yield* Queue.take(triggers)).toBeUndefined();
+
+        // No 3s polling occurs while push is active; 29s stays silent.
+        yield* TestClock.adjust(Duration.seconds(29));
+        yield* Effect.yieldNow;
+        expect(Option.isNone(yield* Queue.poll(triggers))).toBe(true);
+
+        // Push signal wakes immediately without waiting for the 30s tick.
+        emitPush?.();
+        expect(yield* Queue.take(triggers)).toBeUndefined();
+
+        // Focus and visibility return wake immediately for sleep/wake recovery.
+        emitFocus?.();
+        expect(yield* Queue.take(triggers)).toBeUndefined();
+
+        emitVisible?.();
+        expect(yield* Queue.take(triggers)).toBeUndefined();
+
+        // Reaching 30s emits the slow background maintenance tick.
+        yield* TestClock.adjust(Duration.seconds(1));
+        expect(yield* Queue.take(triggers)).toBeUndefined();
+
+        yield* Fiber.interrupt(fiber);
+        expect(unsubscribedPush).toHaveBeenCalledTimes(1);
+        expect(unsubscribedFocus).toHaveBeenCalledTimes(1);
+        expect(unsubscribedVisible).toHaveBeenCalledTimes(1);
+      }),
+  );
+
+  it.effect("falls back to 3s polling when push subscription is absent", () =>
+    Effect.gen(function* () {
+      const triggers = yield* Queue.unbounded<void>();
+      const fiber = yield* Effect.forkChild(
+        createPlatformRegistrationTriggers().pipe(
+          Stream.runForEach(() => Queue.offer(triggers, undefined).pipe(Effect.asVoid)),
+        ),
+        { startImmediately: true },
+      );
+
+      expect(yield* Queue.take(triggers)).toBeUndefined();
+
+      yield* TestClock.adjust(Duration.seconds(2));
+      yield* Effect.yieldNow;
+      expect(Option.isNone(yield* Queue.poll(triggers))).toBe(true);
+
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(yield* Queue.take(triggers)).toBeUndefined();
+
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
 });

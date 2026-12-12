@@ -12,7 +12,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
-import { unwrapLocalEnvironmentBootstrapsResult } from "./localEnvironmentBootstraps.ts";
+import { createLocalEnvironmentBootstrapsBridge } from "./localEnvironmentBootstraps.ts";
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",
@@ -104,6 +104,29 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
 let cachedLocalEnvironmentEnabled: boolean | undefined;
 
+// Subscribe before exposing the bridge so any bootstrap change invalidates cached reads.
+// Capture-phase DOM listeners clear the cache before renderer sleep/wake handlers re-read.
+const localEnvironmentBootstraps = createLocalEnvironmentBootstrapsBridge({
+  readSync: () => ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL),
+  subscribeChanged: (listener) => {
+    ipcRenderer.on(IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL, () => {
+      listener();
+    });
+  },
+  addFocusListener: (listener) => {
+    window.addEventListener("focus", listener, true);
+  },
+  addVisibilityListener: (listener) => {
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (!document.hidden) listener();
+      },
+      true,
+    );
+  },
+});
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,
   restoreBundledFrontend: () => ipcRenderer.invoke(IpcChannels.RESTORE_BUNDLED_FRONTEND_CHANNEL),
@@ -159,10 +182,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     );
     return Array.isArray(result) ? result.filter((tag) => typeof tag === "string") : [];
   },
-  getLocalEnvironmentBootstraps: () =>
-    unwrapLocalEnvironmentBootstrapsResult(
-      ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL),
-    ),
+  getLocalEnvironmentBootstraps: localEnvironmentBootstraps.getLocalEnvironmentBootstraps,
+  onLocalEnvironmentBootstrapsChanged:
+    localEnvironmentBootstraps.onLocalEnvironmentBootstrapsChanged,
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
   getLocalEnvironmentEnabled: () => {

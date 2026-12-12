@@ -1,5 +1,5 @@
 // Relays JSON-RPC verbatim without Effect: agy spawns one per session and keeps it for hours.
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeModule from "node:module";
 import type * as NodeStream from "node:stream";
 
@@ -13,15 +13,32 @@ import type * as Undici from "undici";
 
 import { extendConnectionAttemptTimeout, ignoreMacosTypeOfServiceEinval } from "../outboundHttp.ts";
 
-// undici is external to the CLI bundle; Node single-executables can load it from disk only with require.
-const requireUndici = NodeModule.createRequire(import.meta.url);
-
 /** agy waits up to an hour for a tool; undici's own five-minute timeouts must not cut it first. */
 const PLUGIN_DISPATCHER_OPTIONS = { headersTimeout: 0, bodyTimeout: 0 } as const;
 
 export type BridgeDispatcherFactory = (
   options: typeof PLUGIN_DISPATCHER_OPTIONS,
 ) => Undici.Dispatcher;
+
+export type BunFetchRequestInit = NonNullable<Parameters<typeof fetch>[1]> & {
+  readonly timeout?: boolean | number;
+};
+
+export type BridgeFetch = (
+  input: Parameters<typeof fetch>[0],
+  init?: BunFetchRequestInit,
+) => Promise<Response>;
+
+export interface RunAcpMcpBridgeOptions {
+  readonly dispatcherFactory?: BridgeDispatcherFactory;
+  /** Overrides Bun runtime detection in tests. Defaults to `typeof process.versions.bun === "string"`. */
+  readonly isBun?: boolean;
+  /** Overrides global `fetch` in tests. */
+  readonly fetch?: BridgeFetch;
+}
+
+const isBunRuntime = (versions: NodeJS.ProcessVersions = process.versions): boolean =>
+  typeof (versions as { readonly bun?: unknown }).bun === "string";
 
 type JsonRpcId = string | number;
 
@@ -61,8 +78,14 @@ export async function runAcpMcpBridge(
   env: NodeJS.ProcessEnv,
   stdin: NodeStream.Readable,
   stdout: NodeStream.Writable,
-  dispatcherFactory?: BridgeDispatcherFactory,
+  dispatcherFactoryOrOptions?: BridgeDispatcherFactory | RunAcpMcpBridgeOptions,
 ): Promise<number> {
+  const options: RunAcpMcpBridgeOptions =
+    typeof dispatcherFactoryOrOptions === "function"
+      ? { dispatcherFactory: dispatcherFactoryOrOptions }
+      : (dispatcherFactoryOrOptions ?? {});
+  const useBunFetch = options.isBun ?? isBunRuntime();
+  const fetchImpl: BridgeFetch = options.fetch ?? fetch;
   const endpoint = env.ONICODE_ACP_MCP_ENDPOINT;
   const authorization = env.ONICODE_ACP_MCP_AUTHORIZATION;
   if (endpoint === undefined || authorization === undefined) {
@@ -89,22 +112,36 @@ export async function runAcpMcpBridge(
 
   let dispatcher: Undici.Dispatcher | undefined;
   let post: Post = (body, headers, signal) =>
-    fetch(endpoint, { method: "POST", headers, body, signal });
+    fetchImpl(endpoint, { method: "POST", headers, body, signal });
   if (plugin) {
-    const undici = requireUndici("undici") as typeof Undici;
-    const pluginDispatcher = (dispatcherFactory ?? ((options) => new undici.Agent(options)))(
-      PLUGIN_DISPATCHER_OPTIONS,
-    );
-    dispatcher = pluginDispatcher;
-    // Node's global fetch runs its internal undici copy, which ignores an npm dispatcher.
-    post = (body, headers, signal) =>
-      undici.fetch(endpoint, {
-        method: "POST",
-        headers,
-        body,
-        signal,
-        dispatcher: pluginDispatcher,
-      }) as unknown as Promise<Response>;
+    if (useBunFetch) {
+      // Bun stubs undici and ignores headersTimeout: 0; native fetch needs timeout: false so
+      // hour-long tool calls are not cut at Bun's five-minute default idle timeout.
+      post = (body, headers, signal) =>
+        fetchImpl(endpoint, {
+          method: "POST",
+          headers,
+          body,
+          signal,
+          timeout: false,
+        });
+    } else {
+      // undici is external to the CLI bundle; Node single-executables can load it from disk only with require.
+      const undici = NodeModule.createRequire(import.meta.url)("undici") as typeof Undici;
+      const pluginDispatcher = (
+        options.dispatcherFactory ?? ((dispatcherOptions) => new undici.Agent(dispatcherOptions))
+      )(PLUGIN_DISPATCHER_OPTIONS);
+      dispatcher = pluginDispatcher;
+      // Node's global fetch runs its internal undici copy, which ignores an npm dispatcher.
+      post = (body, headers, signal) =>
+        undici.fetch(endpoint, {
+          method: "POST",
+          headers,
+          body,
+          signal,
+          dispatcher: pluginDispatcher,
+        }) as unknown as Promise<Response>;
+    }
   }
 
   let sessionId: string | undefined;
@@ -237,8 +274,10 @@ export async function runAcpMcpBridge(
 
 /** The `acp-mcp-bridge` command, dispatched by `bin.ts` before the CLI module graph loads. */
 export async function runAcpMcpBridgeCli(): Promise<void> {
-  ignoreMacosTypeOfServiceEinval();
-  extendConnectionAttemptTimeout();
+  if (!isBunRuntime()) {
+    ignoreMacosTypeOfServiceEinval();
+    extendConnectionAttemptTimeout();
+  }
   process.once("SIGTERM", () => process.stdin.destroy());
   const code = await runAcpMcpBridge(process.env, process.stdin, process.stdout);
   process.exitCode = code;

@@ -51,6 +51,7 @@ import {
   pushAlertKind,
   pushNotificationForState,
 } from "@onicode/shared/pushActivity";
+import { routineSpan } from "@onicode/shared/routineSpan";
 import { graphemeFloor } from "@onicode/shared/String";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -506,7 +507,7 @@ const make = Effect.gen(function* () {
       }
     > = childRequests,
   ) {
-    const owner = yield* projects.getById(thread.projectId);
+    const owner = yield* projects.getShell(thread.projectId);
     if (Option.isNone(owner)) return null;
     const asked = [...activeChildRequests.values()]
       .filter((child) => child.listed === thread.id)
@@ -526,9 +527,11 @@ const make = Effect.gen(function* () {
     return state === null || snoozedCompletion(thread, state, now) ? null : state;
   });
 
-  const readThread = Effect.fn("PushNotifications.readThread")(function* (threadId: ThreadId) {
-    return (yield* threads.getAgentAwarenessSnapshot(threadId)).threads[0];
-  });
+  const readThread = Effect.fn("PushNotifications.readThread", { attributes: routineSpan })(
+    function* (threadId: ThreadId) {
+      return (yield* threads.getAgentAwarenessSnapshot(threadId)).threads[0];
+    },
+  );
 
   /**
    * Records what a thread shown under another asks. Returns the listed thread whose row that
@@ -1211,7 +1214,9 @@ const make = Effect.gen(function* () {
         );
   });
 
-  const processThread = Effect.fn("PushNotifications.processThread")(function* (changed: ThreadId) {
+  const processThread = Effect.fn("PushNotifications.processThread", {
+    attributes: routineSpan,
+  })(function* (changed: ThreadId) {
     if (!tracking) return null;
     const now = yield* Clock.currentTimeMillis;
     let threadId = changed;

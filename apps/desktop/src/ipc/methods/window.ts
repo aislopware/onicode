@@ -13,24 +13,25 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   REMOTE_CAPABLE_EDITOR_IDS,
   SystemSettingsPaneSchema,
-  type DesktopEnvironmentBootstrap,
   type PickedThemeFile,
   type SystemSettingsPane,
 } from "@onicode/contracts";
 import { PROJECT_FAVICON_EXTENSIONS } from "@onicode/shared/projectFavicon";
 import { resolveEditorCommand } from "@onicode/shared/editor";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { routineSpan } from "@onicode/shared/routineSpan";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as DesktopState from "../../app/DesktopState.ts";
 
-import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
+import * as DesktopLocalBootstraps from "../../backend/DesktopLocalBootstraps.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopClockFormat from "../../app/DesktopClockFormat.ts";
 import * as DesktopCustomFrontend from "../../app/DesktopCustomFrontend.ts";
@@ -71,12 +72,6 @@ const ContextMenuInput = Schema.Struct({
   position: Schema.optionalKey(ContextMenuPosition),
   source: Schema.optionalKey(ContextMenuSource),
 });
-
-function toWebSocketBaseUrl(httpBaseUrl: URL): string {
-  const url = new URL(httpBaseUrl.href);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  return url.href;
-}
 
 export const getDatabaseMigrationProgress = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL,
@@ -158,55 +153,27 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),
-  handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBootstraps")(function* () {
-    const pool = yield* DesktopBackendPool.DesktopBackendPool;
-    const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-    const instances = yield* pool.list;
-    const bootstraps: DesktopEnvironmentBootstrap[] = [];
-    for (const instance of instances) {
-      const isPrimary = instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID;
-      const config = yield* instance.currentConfig;
-      const snapshot = yield* instance.snapshot;
-      if (Option.isNone(config) || Option.isSome(config.value.preflightFailure)) {
-        const fatalPreflight =
-          Option.isSome(config) &&
-          Option.isSome(config.value.preflightFailure) &&
-          config.value.preflightFailure.value.fatal;
-        const stoppedPreflight =
-          Option.isSome(config) &&
-          Option.isSome(config.value.preflightFailure) &&
-          (!snapshot.desiredRunning || !snapshot.restartScheduled);
-        if (isPrimary || fatalPreflight || stoppedPreflight) continue;
-        bootstraps.push({
-          id: instance.id,
-          label: yield* instance.label,
-          runningDistro: null,
-          httpBaseUrl: null,
-          wsBaseUrl: null,
-        });
-        continue;
-      }
-      const { bootstrap, httpBaseUrl } = config.value;
-      const runningDistro = config.value.runningDistro ?? null;
-      bootstraps.push({
-        id: instance.id,
-        label: runningDistro === null ? yield* instance.label : `WSL (${runningDistro})`,
-        runningDistro,
-        httpBaseUrl: httpBaseUrl.href,
-        wsBaseUrl: toWebSocketBaseUrl(httpBaseUrl),
-        // The renderer uses this token with httpBaseUrl once the backend has reported ready.
-        // Use the current window's derived token; the launch config's token may be stale.
-        ...(!snapshot.ready
-          ? {}
-          : bootstrap.desktopBootstrapSecret
-            ? { bootstrapToken: yield* configuration.currentBootstrapToken }
-            : bootstrap.desktopBootstrapToken
-              ? { bootstrapToken: bootstrap.desktopBootstrapToken }
-              : {}),
-      });
-    }
-    return bootstraps;
-  }),
+  handler: () =>
+    DesktopLocalBootstraps.DesktopLocalBootstraps.use(
+      (localBootstraps) => localBootstraps.read,
+    ).pipe(
+      Effect.withSpan("desktop.ipc.window.getLocalEnvironmentBootstraps", {
+        attributes: routineSpan,
+      }),
+    ),
+});
+
+export const installLocalEnvironmentBootstrapsForwarding = Effect.fn(
+  "desktop.ipc.window.installLocalEnvironmentBootstrapsForwarding",
+)(function* () {
+  const localBootstraps = yield* DesktopLocalBootstraps.DesktopLocalBootstraps;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  yield* Effect.forkScoped(
+    localBootstraps.changes.pipe(
+      Stream.runForEach(() => desktopWindow.dispatchLocalEnvironmentBootstrapsChanged),
+    ),
+    { startImmediately: true },
+  );
 });
 
 function extractWslDistroFromEnvironmentId(envId: string): string | null {

@@ -6,55 +6,83 @@ import { readDesktopSecondaryBootstraps } from "./desktopLocal";
 
 const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2_000;
 
+export interface DesktopLocalBootstrapsAtomOptions {
+  readonly readBootstraps?: () => ReadonlyArray<DesktopEnvironmentBootstrap>;
+  readonly subscribeChanged?: () => ((listener: () => void) => () => void) | undefined;
+  readonly pollMs?: number;
+}
+
 /**
- * The bridge exposes no change event, so this re-reads on an interval while
- * anything reads it; failed reads retain the latest successful snapshot, while
- * a successful empty read clears it. The reader returns the same array while
- * nothing changed, so an unchanged poll notifies no one.
+ * Subscribes to the desktop bridge's push invalidation signal when available, falling back to
+ * interval polling when absent. Always refreshes on focus and visibility return to recover from
+ * sleep/wake timer lag. Failed reads retain the latest successful snapshot, while a successful
+ * empty read clears it; unchanged snapshots keep referential identity and notify no one.
  */
-const desktopLocalBootstrapsAtom = Atom.make((get) => {
-  const isHidden = () => typeof document !== "undefined" && document.hidden;
-  const refresh = () => {
-    if (isHidden()) return;
-    get.setSelf(readDesktopSecondaryBootstraps());
-  };
-  let interval: ReturnType<typeof setInterval> | null = null;
-  const startInterval = () => {
-    if (interval !== null || isHidden()) return;
-    interval = setInterval(refresh, DESKTOP_LOCAL_BOOTSTRAP_POLL_MS);
-  };
-  const stopInterval = () => {
-    if (interval === null) return;
-    clearInterval(interval);
-    interval = null;
-  };
-  startInterval();
-  const onVisibilityChange = () => {
-    if (isHidden()) {
-      stopInterval();
-    } else {
+export function createDesktopLocalBootstrapsAtom(options?: DesktopLocalBootstrapsAtomOptions) {
+  const readBootstraps = options?.readBootstraps ?? readDesktopSecondaryBootstraps;
+  const resolveSubscribe =
+    options?.subscribeChanged ??
+    (() => {
+      const bridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
+      const subscribe = bridge?.onLocalEnvironmentBootstrapsChanged;
+      return subscribe === undefined
+        ? undefined
+        : (listener: () => void) => subscribe.call(bridge, listener);
+    });
+  const pollMs = options?.pollMs ?? DESKTOP_LOCAL_BOOTSTRAP_POLL_MS;
+
+  return Atom.make((get) => {
+    const isHidden = () => typeof document !== "undefined" && document.hidden;
+    const refresh = () => {
+      get.setSelf(readBootstraps());
+    };
+    const refreshIfVisible = () => {
+      if (isHidden()) return;
       refresh();
-      startInterval();
-    }
-  };
-  const onFocus = () => refresh();
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", onVisibilityChange);
-  }
-  if (typeof window !== "undefined") {
-    window.addEventListener("focus", onFocus);
-  }
-  get.addFinalizer(() => {
-    stopInterval();
+    };
+    const subscribe = resolveSubscribe();
+    const unsubscribePush = subscribe?.(refresh);
+    let interval: ReturnType<typeof setInterval> | null = null;
+    const startInterval = () => {
+      if (subscribe !== undefined || interval !== null || isHidden()) return;
+      interval = setInterval(refreshIfVisible, pollMs);
+    };
+    const stopInterval = () => {
+      if (interval === null) return;
+      clearInterval(interval);
+      interval = null;
+    };
+    startInterval();
+    const onVisibilityChange = () => {
+      if (isHidden()) {
+        stopInterval();
+      } else {
+        refresh();
+        startInterval();
+      }
+    };
+    const onFocus = () => refreshIfVisible();
     if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.addEventListener("visibilitychange", onVisibilityChange);
     }
     if (typeof window !== "undefined") {
-      window.removeEventListener("focus", onFocus);
+      window.addEventListener("focus", onFocus);
     }
-  });
-  return readDesktopSecondaryBootstraps();
-}).pipe(Atom.withLabel("desktop-local-bootstraps"));
+    get.addFinalizer(() => {
+      unsubscribePush?.();
+      stopInterval();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", onFocus);
+      }
+    });
+    return readBootstraps();
+  }).pipe(Atom.withLabel("desktop-local-bootstraps"));
+}
+
+const desktopLocalBootstrapsAtom = createDesktopLocalBootstrapsAtom();
 
 export function useDesktopLocalBootstraps(): ReadonlyArray<DesktopEnvironmentBootstrap> {
   return useAtomValue(desktopLocalBootstrapsAtom);

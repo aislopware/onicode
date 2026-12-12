@@ -1163,6 +1163,7 @@ describe("DesktopUpdates", () => {
           restartAttempt: 0,
           restartScheduled: false,
         })),
+        changes: Stream.empty,
         waitForReady: () => Effect.succeed(true),
       } satisfies DesktopBackendPool.DesktopBackendInstance;
     };

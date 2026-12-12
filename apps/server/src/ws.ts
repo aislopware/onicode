@@ -19,6 +19,7 @@ import {
 import { readTailscaleWhois } from "@onicode/tailscale";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as HttpObservability from "@onicode/shared/httpObservability";
+import { routineSpan } from "@onicode/shared/routineSpan";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
@@ -1949,9 +1950,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     // producing an identical wire sequence (including periodic cursor resends).
     const lastSentShells = new Map<ThreadId, TrackedShellEntry>();
 
-    const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems")(function* (
-      events: ReadonlyArray<ShellApplicationEvent>,
-    ) {
+    const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems", {
+      attributes: routineSpan,
+    })(function* (events: ReadonlyArray<ShellApplicationEvent>) {
       const coalesced = coalesceShellApplicationEvents(events);
       const now = yield* Clock.currentTimeMillis;
       const retained = coalesced.filter(

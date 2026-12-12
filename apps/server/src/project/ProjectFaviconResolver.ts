@@ -23,7 +23,9 @@ import * as OniProjectFileLoader from "./OniProjectFileLoader.ts";
 const FAVICON_CACHE_CAPACITY = 512;
 const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
 const FAVICON_POSITIVE_CACHE_TTL = Duration.minutes(10);
-const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(1);
+const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(15);
+const FAVICON_MISSING_ROOT_CACHE_TTL = Duration.minutes(1);
+const FAVICON_PROBE_BATCH_SIZE = 4;
 
 function faviconCacheKey(cwd: string, faviconPath?: string): string {
   return `${faviconPath ?? ""}\0${cwd}`;
@@ -443,10 +445,9 @@ export const make = Effect.gen(function* () {
   const projectFileLoader = yield* OniProjectFileLoader.OniProjectFileLoader;
 
   // stat and open of a path a link carries onto a share would sign in to it first.
-  const reachesShare = Effect.fn("ProjectFaviconResolver.reachesShare")(function* (
-    projectCwd: string,
-    absolutePath: string,
-  ) {
+  const reachesShare = Effect.fn("ProjectFaviconResolver.reachesShare", {
+    attributes: routineSpan,
+  })(function* (projectCwd: string, absolutePath: string) {
     const reached = yield* Effect.promise(() =>
       networkPathReachedBy(path, absolutePath, { allowedRoot: projectCwd }),
     );
@@ -521,7 +522,9 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
-  const findIconFromSource = Effect.fn("ProjectFaviconResolver.findIconFromSource")(function* (
+  const findIconFromSource = Effect.fn("ProjectFaviconResolver.findIconFromSource", {
+    attributes: routineSpan,
+  })(function* (
     projectCwd: string,
     sourceFile: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
@@ -586,18 +589,24 @@ export const make = Effect.gen(function* () {
     return yield* findExistingFile(projectCwd, candidates, "workspace");
   });
 
-  // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
-  // A failure surfaces only if no earlier probe found a file. Probes are short file checks, so the
-  // rest finish on their own after a hit rather than being interrupted into failed trace spans.
-  const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder")(function* <A>(
+  // Probe in small ordered batches and join in list order so lower-ranked probes cannot delay a
+  // hit and wide fan-outs do not saturate libuv. A failure surfaces only if no earlier probe found
+  // a file. Probes are short file checks, so the rest of a batch finish on their own after a hit
+  // rather than being interrupted into failed trace spans.
+  const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder", {
+    attributes: routineSpan,
+  })(function* <A>(
     items: ReadonlyArray<A>,
     probe: (item: A) => Effect.Effect<string | null, ProjectFaviconResolutionError>,
   ) {
-    const fibers = yield* Effect.forEach(items, (item) => Effect.forkDetach(probe(item)));
-    for (const fiber of fibers) {
-      const found = yield* Fiber.join(fiber);
-      if (found) {
-        return found;
+    for (let offset = 0; offset < items.length; offset += FAVICON_PROBE_BATCH_SIZE) {
+      const batch = items.slice(offset, offset + FAVICON_PROBE_BATCH_SIZE);
+      const fibers = yield* Effect.forEach(batch, (item) => Effect.forkDetach(probe(item)));
+      for (const fiber of fibers) {
+        const found = yield* Fiber.join(fiber);
+        if (found) {
+          return found;
+        }
       }
     }
     return null;
@@ -606,6 +615,7 @@ export const make = Effect.gen(function* () {
   const resolvePathUncached = Effect.fn("ProjectFaviconResolver.resolvePathUncached")(function* (
     cwd: string,
     faviconPath?: string,
+    fallback?: () => Effect.Effect<string | null, ProjectFaviconResolutionError>,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
     const projectCwd = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(
       Effect.mapError(
@@ -621,6 +631,9 @@ export const make = Effect.gen(function* () {
       const existing = yield* findExistingFile(projectCwd, [faviconPath], "filesystem");
       if (existing) {
         return existing;
+      }
+      if (fallback !== undefined) {
+        return yield* fallback();
       }
     }
 
@@ -653,23 +666,31 @@ export const make = Effect.gen(function* () {
     return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
   });
 
-  const faviconCache = yield* Cache.makeWith<string, string | null, ProjectFaviconResolutionError>(
-    (key) => {
-      const { cwd, faviconPath } = parseFaviconCacheKey(key);
-      return resolvePathUncached(cwd, faviconPath);
-    },
-    {
-      capacity: FAVICON_CACHE_CAPACITY,
-      timeToLive: Exit.match({
-        onSuccess: (value: string | null) =>
-          value === null ? FAVICON_NEGATIVE_CACHE_TTL : FAVICON_POSITIVE_CACHE_TTL,
-        onFailure: (cause) =>
-          Option.exists(Cause.findErrorOption(cause), isMissingWorkspaceRoot)
-            ? FAVICON_NEGATIVE_CACHE_TTL
-            : Duration.zero,
-      }),
-    },
-  );
+  const faviconCache: Cache.Cache<string, string | null, ProjectFaviconResolutionError> =
+    yield* Cache.makeWith<string, string | null, ProjectFaviconResolutionError>(
+      (key) => {
+        const { cwd, faviconPath } = parseFaviconCacheKey(key);
+        const defaultKey = faviconCacheKey(cwd);
+        return resolvePathUncached(
+          cwd,
+          faviconPath,
+          faviconPath !== undefined && key !== defaultKey
+            ? () => Cache.get(faviconCache, defaultKey)
+            : undefined,
+        );
+      },
+      {
+        capacity: FAVICON_CACHE_CAPACITY,
+        timeToLive: Exit.match({
+          onSuccess: (value: string | null) =>
+            value === null ? FAVICON_NEGATIVE_CACHE_TTL : FAVICON_POSITIVE_CACHE_TTL,
+          onFailure: (cause) =>
+            Option.exists(Cause.findErrorOption(cause), isMissingWorkspaceRoot)
+              ? FAVICON_MISSING_ROOT_CACHE_TTL
+              : Duration.zero,
+        }),
+      },
+    );
 
   const resolvePath: ProjectFaviconResolver["Service"]["resolvePath"] = Effect.fn(
     "ProjectFaviconResolver.resolvePath",
@@ -699,6 +720,10 @@ export const make = Effect.gen(function* () {
     }
 
     yield* Cache.invalidate(faviconCache, key);
+    const defaultKey = faviconCacheKey(cwd);
+    if (key !== defaultKey) {
+      yield* Cache.invalidateWhen(faviconCache, defaultKey, (value) => value === cached);
+    }
     return yield* Cache.get(faviconCache, key);
   });
 

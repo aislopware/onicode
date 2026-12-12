@@ -226,6 +226,7 @@ function layerPool(
           prepareCaptureReveal: Effect.void,
           dispatchMenuAction: () => Effect.die("unexpected menu action"),
           dispatchSnapShotEvent: () => Effect.void,
+          dispatchLocalEnvironmentBootstrapsChanged: Effect.void,
           zoomMain: () => Effect.die("unexpected zoom"),
           allowThreadPopout: () => Effect.void,
           revealThreadPopout: () => Effect.void,
@@ -402,5 +403,41 @@ describe("DesktopBackendPool", () => {
       assert.equal(stopped.restartScheduled, false);
       assert.equal(Option.isNone(yield* pool.get(id)), true);
     }).pipe(Effect.provide(layerPool(Ref.makeUnsafe("Windows")))),
+  );
+
+  it.effect("publishes pool membership changes on register and unregister", () =>
+    Effect.gen(function* () {
+      const id = DesktopBackendPool.BackendInstanceId("wsl:Ubuntu");
+      const pool = yield* DesktopBackendPool.DesktopBackendPool;
+      const membershipIds = yield* Queue.unbounded<ReadonlyArray<string>>();
+      yield* Effect.forkScoped(
+        pool.changes.pipe(
+          Stream.runForEach((instances) =>
+            Queue.offer(
+              membershipIds,
+              instances.map((instance) => instance.id),
+            ).pipe(Effect.asVoid),
+          ),
+        ),
+        { startImmediately: true },
+      );
+
+      assert.deepEqual(yield* Queue.take(membershipIds), [DesktopBackendPool.PRIMARY_INSTANCE_ID]);
+
+      yield* pool.register({
+        id,
+        label: Effect.succeed("WSL (Ubuntu)"),
+        configResolve: Effect.succeed(runningConfig),
+      });
+      assert.deepEqual(yield* Queue.take(membershipIds), [
+        DesktopBackendPool.PRIMARY_INSTANCE_ID,
+        id,
+      ]);
+
+      yield* pool.unregister(id);
+      assert.deepEqual(yield* Queue.take(membershipIds), [DesktopBackendPool.PRIMARY_INSTANCE_ID]);
+      yield* Effect.yieldNow;
+      assert.isTrue(Option.isNone(yield* Queue.poll(membershipIds)));
+    }).pipe(Effect.scoped, Effect.provide(layerPool(Ref.makeUnsafe("Windows")))),
   );
 });

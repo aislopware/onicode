@@ -3,6 +3,7 @@ import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaGetter from "effect/SchemaGetter";
@@ -2814,6 +2815,20 @@ const ThreadShellPullRequestLink = Schema.Struct({
         stack.base,
         ...stack.layers.map((layer) => layer.headBranch),
       ]),
+    ),
+  ),
+  // Clients never read endedWatch on shell pull requests; omit it on encode while keeping decode
+  // optional so older servers and cached snapshots remain compatible.
+  endedWatch: ThreadPullRequestLink.fields.endedWatch.pipe(
+    Schema.decodeTo(
+      Schema.toType(ThreadPullRequestLink.fields.endedWatch),
+      SchemaTransformation.transformOptional<
+        ThreadPullRequestWatch | undefined,
+        ThreadPullRequestWatch | undefined
+      >({
+        decode: (value) => value,
+        encode: Option.none,
+      }),
     ),
   ),
 });

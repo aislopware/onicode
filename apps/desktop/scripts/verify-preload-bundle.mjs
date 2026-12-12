@@ -9,6 +9,7 @@ import { parseSync } from "vite-plus";
 const expectedDesktopBridgeApis = [
   "getClientPlatform",
   "getLocalEnvironmentBootstraps",
+  "onLocalEnvironmentBootstrapsChanged",
   "getPathForFile",
   "pickFolder",
 ];

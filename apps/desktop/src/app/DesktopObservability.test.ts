@@ -1,11 +1,15 @@
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { keepRoutineSample, routineSpan } from "@onicode/shared/routineSpan";
 import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
@@ -28,6 +32,7 @@ const decodeDesktopBackendChildLogRecord = Schema.decodeEffect(
 
 const TraceRecordLine = Schema.Struct({
   name: Schema.String,
+  spanId: Schema.String,
   attributes: Schema.Record(Schema.String, Schema.Unknown),
   events: Schema.Array(
     Schema.Struct({
@@ -295,4 +300,75 @@ describe("DesktopObservability", () => {
       ),
     );
   });
+
+  it.effect(
+    "drops fast successful routine spans while always keeping slow, failed, and non-routine spans",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-desktop-routine-sampling-test-",
+        });
+        const layerEnvironment = layerEnvironmentFor(baseDir, false);
+        const tracePath = yield* Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          return environment.path.join(environment.logDir, "desktop.trace.ndjson");
+        }).pipe(Effect.provide(layerEnvironment));
+
+        const fastSpanIds = yield* Effect.gen(function* () {
+          const ids = yield* Effect.forEach(
+            Array.from({ length: 8 }, (_, index) => index),
+            () =>
+              Effect.currentSpan.pipe(
+                Effect.map((span) => span.spanId),
+                Effect.withSpan("desktop-routine-fast", { attributes: routineSpan }),
+              ),
+          );
+
+          yield* Effect.void.pipe(Effect.withSpan("desktop-non-routine-fast"));
+
+          const slowFiber = yield* Effect.forkChild(
+            Effect.sleep(Duration.millis(15)).pipe(
+              Effect.withSpan("desktop-routine-slow", { attributes: routineSpan }),
+            ),
+            { startImmediately: true },
+          );
+          yield* TestClock.adjust(Duration.millis(15));
+          yield* Fiber.join(slowFiber);
+
+          yield* Effect.exit(
+            Effect.fail("routine-failure").pipe(
+              Effect.withSpan("desktop-routine-failed", { attributes: routineSpan }),
+            ),
+          );
+
+          return ids;
+        }).pipe(
+          Effect.provide(DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironment))),
+        );
+
+        const unsampledFastSpanIds = fastSpanIds.filter((spanId) => !keepRoutineSample(spanId));
+        assert.isAbove(unsampledFastSpanIds.length, 0);
+
+        const traceRecords = (yield* fileSystem.readFileString(tracePath))
+          .trim()
+          .split("\n")
+          .filter((line) => line.length > 0)
+          .map((line) => decodeTraceRecordLine(line));
+
+        const recordedSpanIds = new Set(traceRecords.map((record) => record.spanId));
+        for (const spanId of unsampledFastSpanIds) {
+          assert.isFalse(recordedSpanIds.has(spanId));
+        }
+        const recordedNames = new Set(traceRecords.map((record) => record.name));
+        assert.isTrue(recordedNames.has("desktop-non-routine-fast"));
+        assert.isTrue(recordedNames.has("desktop-routine-slow"));
+        assert.isTrue(recordedNames.has("desktop-routine-failed"));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici, layerEmptyEnv),
+        ),
+      ),
+  );
 });

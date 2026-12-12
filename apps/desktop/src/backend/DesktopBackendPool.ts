@@ -16,8 +16,8 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as FileSystem from "effect/FileSystem";
@@ -101,6 +101,7 @@ export class DesktopBackendPool extends Context.Service<
   {
     readonly get: (id: BackendInstanceId) => Effect.Effect<Option.Option<DesktopBackendInstance>>;
     readonly list: Effect.Effect<readonly DesktopBackendInstance[]>;
+    readonly changes: Stream.Stream<readonly DesktopBackendInstance[]>;
     readonly primary: Effect.Effect<DesktopBackendInstance>;
     readonly register: (
       spec: BackendInstanceSpec,
@@ -298,7 +299,7 @@ export const layer = Layer.effect(
         ),
     });
 
-    const instancesRef = yield* SynchronizedRef.make<
+    const instancesRef = yield* SubscriptionRef.make<
       ReadonlyMap<BackendInstanceId, RegisteredInstance>
     >(
       new Map([
@@ -309,9 +310,23 @@ export const layer = Layer.effect(
       ]),
     );
 
+    const activeInstances = (
+      instances: ReadonlyMap<BackendInstanceId, RegisteredInstance>,
+    ): readonly DesktopBackendInstance[] =>
+      Array.from(instances.values()).flatMap((entry) =>
+        entry._tag === "Active" ? [entry.instance] : [],
+      );
+
+    const sameInstanceList = (
+      previous: readonly DesktopBackendInstance[],
+      next: readonly DesktopBackendInstance[],
+    ): boolean =>
+      previous.length === next.length &&
+      previous.every((instance, index) => instance === next[index]);
+
     const register: DesktopBackendPool["Service"]["register"] = (spec) =>
       Effect.suspend(() =>
-        SynchronizedRef.modifyEffect(
+        SubscriptionRef.modifyEffect(
           instancesRef,
           (
             current,
@@ -366,7 +381,7 @@ export const layer = Layer.effect(
         return yield* new DesktopBackendPoolCannotUnregisterPrimaryError();
       }
       const done = yield* Deferred.make<void>();
-      const action = yield* SynchronizedRef.modifyEffect(
+      const action = yield* SubscriptionRef.modifyEffect(
         instancesRef,
         (
           current,
@@ -395,7 +410,7 @@ export const layer = Layer.effect(
         return;
       }
 
-      const finish = SynchronizedRef.modifyEffect(instancesRef, (current) => {
+      const finish = SubscriptionRef.modifyEffect(instancesRef, (current) => {
         const closing = current.get(id);
         if (closing?._tag !== "Closing" || closing.done !== done) {
           return Effect.succeed([undefined, current] as const);
@@ -415,19 +430,17 @@ export const layer = Layer.effect(
 
     return DesktopBackendPool.of({
       get: Effect.fn("DesktopBackendPool.get")(function (id) {
-        return SynchronizedRef.get(instancesRef).pipe(
+        return SubscriptionRef.get(instancesRef).pipe(
           Effect.map((instances) => {
             const entry = instances.get(id);
             return entry?._tag === "Active" ? Option.some(entry.instance) : Option.none();
           }),
         );
       }),
-      list: SynchronizedRef.get(instancesRef).pipe(
-        Effect.map((instances) =>
-          Array.from(instances.values()).flatMap((entry) =>
-            entry._tag === "Active" ? [entry.instance] : [],
-          ),
-        ),
+      list: SubscriptionRef.get(instancesRef).pipe(Effect.map(activeInstances)),
+      changes: SubscriptionRef.changes(instancesRef).pipe(
+        Stream.map(activeInstances),
+        Stream.changesWith(sameInstanceList),
       ),
       primary: Effect.succeed(primary),
       register,
@@ -448,12 +461,16 @@ export const layerTest = (
       const byId = new Map<BackendInstanceId, DesktopBackendInstance>(
         instances.map((instance) => [instance.id, instance] as const),
       );
+      const instancesRef = yield* SubscriptionRef.make<readonly DesktopBackendInstance[]>(
+        Array.from(byId.values()),
+      );
       const primary = instances[0]!;
       return DesktopBackendPool.of({
         get: Effect.fn("DesktopBackendPool.get")(function (id) {
           return Effect.succeed(Option.fromNullishOr(byId.get(id)));
         }),
-        list: Effect.succeed(Array.from(byId.values())),
+        list: SubscriptionRef.get(instancesRef),
+        changes: SubscriptionRef.changes(instancesRef),
         primary: Effect.succeed(primary),
         register: Effect.fn("DesktopBackendPool.register")(function () {
           return Effect.die("DesktopBackendPool.layerTest does not support register");

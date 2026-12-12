@@ -1147,4 +1147,94 @@ describe("DesktopBackendManager", () => {
       assert.isTrue(yield* Deferred.isDone(teardownFinished));
     }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect("emits state changes across preflight failure, retry, and ready flip", () =>
+    Effect.gen(function* () {
+      const attempts = yield* Ref.make(0);
+      const allowReady = yield* Deferred.make<void>();
+      const instance = yield* makeTestInstance({
+        configResolve: Ref.updateAndGet(attempts, (count) => count + 1).pipe(
+          Effect.map((attempt) =>
+            attempt === 1
+              ? {
+                  ...pollingConfig,
+                  preflightFailure: Option.some({ reason: "WSL starting", fatal: false }),
+                }
+              : pollingConfig,
+          ),
+        ),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.gen(function* () {
+              const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+              const finish = Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)).pipe(
+                Effect.asVoid,
+              );
+              yield* Effect.addFinalizer(() => finish);
+              return makeProcess({
+                exitCode: Deferred.await(exit),
+                kill: () => finish,
+              });
+            }),
+          ),
+        ),
+        httpClientLayer: layerHttpClient((request) =>
+          Deferred.await(allowReady).pipe(Effect.as(responseForRequest(request, 200))),
+        ),
+      });
+
+      const observed = yield* Queue.unbounded<{
+        readonly hasPreflightFailure: boolean;
+        readonly restartScheduled: boolean;
+        readonly ready: boolean;
+      }>();
+      yield* Effect.forkScoped(
+        instance.changes.pipe(
+          Stream.runForEach(() =>
+            Effect.gen(function* () {
+              const config = yield* instance.currentConfig;
+              const snapshot = yield* instance.snapshot;
+              yield* Queue.offer(observed, {
+                hasPreflightFailure:
+                  Option.isSome(config) && Option.isSome(config.value.preflightFailure),
+                restartScheduled: snapshot.restartScheduled,
+                ready: snapshot.ready,
+              });
+            }),
+          ),
+        ),
+        { startImmediately: true },
+      );
+
+      // Initial subscription state.
+      assert.deepEqual(yield* Queue.take(observed), {
+        hasPreflightFailure: false,
+        restartScheduled: false,
+        ready: false,
+      });
+
+      // Transient preflight failure records failure and schedules a retry.
+      yield* instance.start;
+      let latest = yield* Queue.take(observed);
+      while (!latest.hasPreflightFailure || !latest.restartScheduled) {
+        latest = yield* Queue.take(observed);
+      }
+      assert.isFalse(latest.ready);
+
+      // Retry clears preflight failure; completing readiness flips ready -> true.
+      yield* TestClock.adjust(Duration.millis(500));
+      while (latest.hasPreflightFailure) {
+        latest = yield* Queue.take(observed);
+      }
+      assert.isFalse(latest.ready);
+
+      yield* Deferred.succeed(allowReady, undefined);
+      while (!latest.ready) {
+        latest = yield* Queue.take(observed);
+      }
+      assert.isTrue(latest.ready);
+      assert.isFalse(latest.hasPreflightFailure);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
 });

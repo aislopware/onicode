@@ -14,7 +14,8 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as SynchronizedRef from "effect/SynchronizedRef";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import {
@@ -178,6 +179,7 @@ export class DesktopAppSettings extends Context.Service<
   {
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
+    readonly changes: Stream.Stream<DesktopSettings>;
     readonly setErrorReportingEnabled: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -484,23 +486,25 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  const settingsRef = yield* SynchronizedRef.make(DEFAULT_DESKTOP_SETTINGS);
+  const settingsRef = yield* SubscriptionRef.make(DEFAULT_DESKTOP_SETTINGS);
   // Writing over a settings file we could not read would erase the preferences it holds.
   const persistenceEnabled = yield* Ref.make(true);
 
   const updateInMemory = (update: (settings: DesktopSettings) => DesktopSettings) =>
-    SynchronizedRef.modify(settingsRef, (settings) => {
+    SubscriptionRef.modifySome(settingsRef, (settings) => {
       const nextSettings = update(settings);
-      return [settingsChange(nextSettings, nextSettings !== settings), nextSettings] as const;
+      return nextSettings === settings
+        ? ([settingsChange(settings, false), Option.none()] as const)
+        : ([settingsChange(nextSettings, true), Option.some(nextSettings)] as const);
     });
 
   const persist = (
     update: (settings: DesktopSettings) => DesktopSettings,
   ): Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError> =>
-    SynchronizedRef.modifyEffect(settingsRef, (settings) => {
+    SubscriptionRef.modifySomeEffect(settingsRef, (settings) => {
       const nextSettings = update(settings);
       if (nextSettings === settings) {
-        return Effect.succeed([settingsChange(settings, false), settings] as const);
+        return Effect.succeed([settingsChange(settings, false), Option.none()] as const);
       }
 
       return Ref.get(persistenceEnabled).pipe(
@@ -520,12 +524,13 @@ export const make = Effect.gen(function* () {
               )
             : Effect.void,
         ),
-        Effect.as([settingsChange(nextSettings, true), nextSettings] as const),
+        Effect.as([settingsChange(nextSettings, true), Option.some(nextSettings)] as const),
       );
     });
 
   return DesktopAppSettings.of({
-    get: SynchronizedRef.get(settingsRef),
+    get: SubscriptionRef.get(settingsRef),
+    changes: SubscriptionRef.changes(settingsRef),
     load: Effect.gen(function* () {
       const settings = yield* readSettings(fileSystem, environment.desktopSettingsPath).pipe(
         Effect.catch((cause) =>
@@ -539,7 +544,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
-      return yield* SynchronizedRef.setAndGet(settingsRef, settings);
+      return yield* SubscriptionRef.setAndGet(settingsRef, settings);
     }).pipe(Effect.withSpan("desktop.settings.load")),
     setMainWindowBounds: Effect.fn("desktop.settings.setMainWindowBounds")(
       function* (bounds, isMaximized) {
@@ -611,22 +616,24 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
   Layer.effect(
     DesktopAppSettings,
     Effect.gen(function* () {
-      const settingsRef = yield* SynchronizedRef.make(initialSettings);
-      const update = (f: (settings: DesktopSettings) => DesktopSettings) =>
-        SynchronizedRef.modify(settingsRef, (settings) => {
-          const nextSettings = f(settings);
-          return [
-            {
-              settings: nextSettings,
-              changed: nextSettings !== settings,
-            },
-            nextSettings,
-          ] as const;
-        });
+      const settingsRef = yield* SubscriptionRef.make(initialSettings);
+      const update = (
+        f: (settings: DesktopSettings) => DesktopSettings,
+      ): Effect.Effect<DesktopSettingsChange> =>
+        SubscriptionRef.modifySome(
+          settingsRef,
+          (settings): readonly [DesktopSettingsChange, Option.Option<DesktopSettings>] => {
+            const nextSettings = f(settings);
+            return nextSettings === settings
+              ? [{ settings, changed: false }, Option.none()]
+              : [{ settings: nextSettings, changed: true }, Option.some(nextSettings)];
+          },
+        );
 
       return DesktopAppSettings.of({
-        get: SynchronizedRef.get(settingsRef),
-        load: SynchronizedRef.get(settingsRef),
+        get: SubscriptionRef.get(settingsRef),
+        changes: SubscriptionRef.changes(settingsRef),
+        load: SubscriptionRef.get(settingsRef),
         setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
           function (bounds, isMaximized) {
             return update((settings) => setMainWindowBounds(settings, bounds, isMaximized));

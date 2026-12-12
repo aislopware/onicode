@@ -139,7 +139,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const shells = snapshot.threads;
   const indexRead = traceSqlStatements();
   const index = yield* store.listActiveShellIndex().pipe(Effect.withTracer(indexRead.tracer));
-  // Migration 132's index answers every payload field the read selects, so no row is parsed.
+  // Migration 162's active-shell index answers every payload field the read selects, so no row is parsed.
   // Only the pull request link and remote subagent subqueries call a JSON function.
   assert.deepEqual(yield* jsonCallsOf(indexRead.statements[0]!), [
     "json_type(2)",
@@ -3979,7 +3979,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
       settledAt: null,
       snoozedUntil: null,
     });
-    // Migration 132's index answers every payload field these reads take, so no row is parsed.
+    // Migration 162's active-shell index answers every payload field these reads take, so no row is parsed.
     const threadReads = reads.statements.filter((statement) =>
       statement.includes("FROM orchestration_v2_projection_threads t"),
     );
@@ -18695,6 +18695,387 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             (row) => row.item.runId === gRun2 && row.item.deferredWork !== undefined,
           ),
         );
+      }),
+  );
+
+  it.effect(
+    "writeThreadTouches leaves payload_json byte-identical while thread, shell, PR, and settlement readers overlay updated_at",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const projectId = ProjectId.make("project:touch-overlay");
+        const threadId = ThreadId.make("thread:touch-overlay");
+        const t0 = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+        const t1 = DateTime.makeUnsafe("2026-12-01T01:00:00.000Z");
+        const t2 = DateTime.makeUnsafe("2026-12-01T02:00:00.000Z");
+        const prLink: ThreadPullRequestLink = {
+          host: "github.com",
+          repository: "owner/repo",
+          number: 162,
+          url: "https://github.com/owner/repo/pull/162",
+          source: "manual",
+          linkedAt: DateTime.formatIso(t0),
+          snapshot: null,
+          stack: null,
+        };
+
+        yield* store.apply({
+          id: EventId.make("event:touch-overlay:thread"),
+          type: "thread.created",
+          threadId,
+          occurredAt: t0,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId,
+            title: "Touch overlay thread",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            pullRequests: [prLink],
+            activeProviderThreadId: null,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: t0,
+            updatedAt: t0,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+
+        const [beforeRow] = yield* sql<{
+          readonly payload_json: string;
+          readonly updated_at: string;
+        }>`
+          SELECT payload_json, updated_at
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+        `;
+        assert.isDefined(beforeRow);
+        assert.strictEqual(beforeRow!.updated_at, DateTime.formatIso(t0));
+
+        // Applying a message event triggers writeThreadTouches without rewriting payload_json.
+        yield* store.apply({
+          id: EventId.make("event:touch-overlay:msg"),
+          type: "message.updated",
+          threadId,
+          occurredAt: t1,
+          payload: {
+            id: MessageId.make("message:touch-overlay:1"),
+            threadId,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            createdBy: "user",
+            creationSource: "web",
+            text: "Hello after touch",
+            streaming: false,
+            attachments: [],
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        });
+
+        const [afterRow] = yield* sql<{
+          readonly payload_json: string;
+          readonly updated_at: string;
+        }>`
+          SELECT payload_json, updated_at
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+        `;
+        assert.strictEqual(afterRow!.payload_json, beforeRow!.payload_json);
+        assert.strictEqual(afterRow!.updated_at, DateTime.formatIso(t1));
+
+        // Every thread-decoding read overlays updated_at on top of payload_json.
+        const expectTime = (actual: DateTime.Utc | undefined, expected: DateTime.Utc) => {
+          assert.isDefined(actual);
+          assert.strictEqual(DateTime.formatIso(actual!), DateTime.formatIso(expected));
+        };
+        expectTime((yield* store.getThread(threadId)).updatedAt, t1);
+        expectTime((yield* store.findThread(threadId))?.updatedAt, t1);
+        expectTime((yield* store.getThreadProjection(threadId)).thread.updatedAt, t1);
+        expectTime((yield* store.getRuntimeRecoveryProjection(threadId)).thread.updatedAt, t1);
+        expectTime((yield* store.getThreadShell(threadId))?.updatedAt, t1);
+        expectTime(
+          (yield* store.getShellSnapshot({ location: "active", projectId })).threads.find(
+            (row) => row.id === threadId,
+          )?.updatedAt,
+          t1,
+        );
+        expectTime(
+          (yield* store.getAgentAwarenessSnapshot(threadId)).threads.find(
+            (row) => row.id === threadId,
+          )?.updatedAt,
+          t1,
+        );
+        expectTime(
+          (yield* store.getPullRequestSnapshot({ threadId })).threads.find(
+            (row) => row.id === threadId,
+          )?.updatedAt,
+          t1,
+        );
+        expectTime(
+          (yield* store.getSettlementCandidates(threadId)).find((row) => row.id === threadId)
+            ?.updatedAt,
+          t1,
+        );
+        expectTime(
+          (yield* store.listActiveThreads(projectId)).find((row) => row.id === threadId)?.updatedAt,
+          t1,
+        );
+
+        // provider-thread.updated activates from active_provider_thread_id column and skips
+        // rewriting payload_json on subsequent updates for the already-active provider thread.
+        const providerThreadId = ProviderThreadId.make("provider-thread:touch-overlay:1");
+        const providerThreadPayload: OrchestrationV2ProviderThread = {
+          id: providerThreadId,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          driver,
+          providerInstanceId,
+          providerSessionId: null,
+          status: "active",
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: t1,
+          updatedAt: t1,
+        };
+        yield* store.apply({
+          id: EventId.make("event:touch-overlay:pt-activate"),
+          type: "provider-thread.updated",
+          threadId,
+          providerInstanceId,
+          occurredAt: t1,
+          payload: providerThreadPayload,
+        });
+        const [afterActivateRow] = yield* sql<{
+          readonly active_provider_thread_id: string | null;
+          readonly payload_json: string;
+        }>`
+          SELECT active_provider_thread_id, payload_json
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+        `;
+        assert.strictEqual(afterActivateRow!.active_provider_thread_id, providerThreadId);
+
+        // Second update for the same already-active provider thread touches updated_at only.
+        yield* store.apply({
+          id: EventId.make("event:touch-overlay:pt-steady"),
+          type: "provider-thread.updated",
+          threadId,
+          providerInstanceId,
+          occurredAt: t2,
+          payload: { ...providerThreadPayload, lastRunOrdinal: 2, updatedAt: t2 },
+        });
+        const [afterSteadyRow] = yield* sql<{
+          readonly payload_json: string;
+          readonly updated_at: string;
+        }>`
+          SELECT payload_json, updated_at
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+        `;
+        assert.strictEqual(afterSteadyRow!.payload_json, afterActivateRow!.payload_json);
+        assert.strictEqual(afterSteadyRow!.updated_at, DateTime.formatIso(t2));
+        expectTime((yield* store.getThread(threadId)).updatedAt, t2);
+      }),
+  );
+
+  it.effect(
+    "limit recovery with null completed_at compares failure.resetAt against t.updated_at rather than stale payload_json",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const projectId = ProjectId.make("project:limit-null-completed");
+        const threadId = ThreadId.make("thread:limit-null-completed");
+        const runId = RunId.make("run:limit-null-completed");
+        const rootNodeId = NodeId.make("node:limit-null-completed");
+        const t0 = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+        const mid = DateTime.makeUnsafe("2026-12-01T00:30:00.000Z");
+        const resetAt = DateTime.makeUnsafe("2026-12-01T01:00:00.000Z");
+        const afterReset = DateTime.makeUnsafe("2026-12-01T02:00:00.000Z");
+
+        yield* store.apply({
+          id: EventId.make("event:limit-null-completed:thread"),
+          type: "thread.created",
+          threadId,
+          occurredAt: t0,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId,
+            title: "Null completed_at limit recovery",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: t0,
+            updatedAt: t0,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:limit-null-completed:run"),
+          type: "run.created",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("message:limit-null-completed"),
+            rootNodeId,
+            activeAttemptId: null,
+            status: "failed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:limit-null-completed:error"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: TurnItemId.make("item:limit-null-completed:error"),
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "error",
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              resetAt: DateTime.formatIso(resetAt),
+              code: "usageLimitExceeded",
+              retryable: null,
+            },
+          },
+        });
+
+        // With completed_at = NULL and t.updated_at = t0 < resetAt, the thread is a candidate.
+        const initial = (yield* store.getLimitRecoveryCandidates({
+          now: t0,
+          autoResume: true,
+          snooze: false,
+        })).find((row) => row.id === threadId);
+        assert.isDefined(initial);
+        assert.isNull(initial!.latestRunCompletedAt);
+        assert.strictEqual(DateTime.formatIso(initial!.updatedAt), DateTime.formatIso(t0));
+
+        // Touch before resetAt: payload_json stays unchanged, candidate still qualifies with updatedAt = mid.
+        const [beforeRow] = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+        `;
+        yield* ProjectionStore.writeThreadTouches(
+          sql,
+          new Map([[threadId, DateTime.formatIso(mid)]]),
+        );
+        const midCandidate = (yield* store.getLimitRecoveryCandidates({
+          now: t0,
+          autoResume: true,
+          snooze: false,
+        })).find((row) => row.id === threadId);
+        assert.isDefined(midCandidate);
+        assert.strictEqual(DateTime.formatIso(midCandidate!.updatedAt), DateTime.formatIso(mid));
+
+        // Touch the thread past resetAt without rewriting payload_json (whose $.updatedAt stays t0).
+        yield* ProjectionStore.writeThreadTouches(
+          sql,
+          new Map([[threadId, DateTime.formatIso(afterReset)]]),
+        );
+        const [afterRow] = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+        `;
+        assert.strictEqual(afterRow!.payload_json, beforeRow!.payload_json);
+
+        // SQL must read t.updated_at (afterReset > resetAt), dropping the stale candidate.
+        const afterTouch = (yield* store.getLimitRecoveryCandidates({
+          now: t0,
+          autoResume: true,
+          snooze: false,
+        })).find((row) => row.id === threadId);
+        assert.isUndefined(afterTouch);
+      }),
+  );
+
+  it.effect(
+    "active-shell index queries pin orchestration_v2_projection_threads_active_shell_idx",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const projectId = ProjectId.make("project:active-shell-plan");
+        const completedAfter = "2026-12-01T00:00:00.000Z";
+        const recorded: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        const record = Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          recorded.push(statement.compile());
+          return Effect.succeed(statement);
+        });
+
+        yield* store.listActiveSubagentThreadIds().pipe(record);
+        yield* store.listActiveShellIndex().pipe(record);
+        yield* store.listActiveThreads(projectId).pipe(record);
+        yield* store.getAgentAwarenessSnapshot(undefined, { completedAfter }).pipe(record);
+
+        const activeShellQueries = recorded.filter(([query]) =>
+          query.includes("INDEXED BY orchestration_v2_projection_threads_active_shell_idx"),
+        );
+        assert.lengthOf(activeShellQueries, 4);
+        for (const [query, params] of activeShellQueries) {
+          const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${query}`,
+            params,
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+          assert.include(plan, "orchestration_v2_projection_threads_active_shell_idx", query);
+        }
       }),
   );
 });

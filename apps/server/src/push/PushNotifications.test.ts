@@ -31,6 +31,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -275,7 +276,7 @@ const setup = Effect.fn(function* (options?: {
         }),
       }),
       Layer.mock(ProjectService.ProjectService)({
-        getById: (projectId) =>
+        getShell: (projectId) =>
           Effect.sync(() => {
             const title = projectTitles.get(projectId);
             return title === undefined
@@ -288,7 +289,6 @@ const setup = Effect.fn(function* (options?: {
                   scripts: [],
                   createdAt: EPOCH,
                   updatedAt: EPOCH,
-                  deletedAt: null,
                 });
           }),
       }),
@@ -2440,6 +2440,36 @@ describe("PushNotifications", () => {
       );
     }),
   );
+
+  it.effect("tags readThread and processThread spans as routine spans", () => {
+    const ended: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          ended.push(span);
+        };
+        return span;
+      },
+    });
+    return Effect.gen(function* () {
+      const { register, change } = yield* setup();
+      yield* register();
+      yield* change({ title: "Updated title" });
+
+      const readSpans = ended.filter((span) => span.name === "PushNotifications.readThread");
+      const processSpans = ended.filter((span) => span.name === "PushNotifications.processThread");
+      assert.isAbove(readSpans.length, 0);
+      assert.isAbove(processSpans.length, 0);
+      assert.isTrue(
+        [...readSpans, ...processSpans].every(
+          (span) => span.attributes.get("onicode.trace.routine") === true,
+        ),
+      );
+    }).pipe(Effect.withTracer(tracer));
+  });
 });
 
 describe("pushGatewayOrigin", () => {

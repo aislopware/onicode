@@ -408,14 +408,15 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
     );
     assert.lengthOf(sweepQueries, 2);
     const sql = yield* SqlClient.SqlClient;
-    // Both active and archived-inclusive PR sweeps walk the pull request index instead of scanning every thread.
+    // Both active and archived-inclusive PR sweeps walk the pull request index instead of scanning
+    // every thread. Migration 162 dropped updated_at from that index so touches skip it, so active
+    // sweeps sort only the PR-linked rows in a small temp B-tree.
     const activePlan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${sweepQueries[0]}`,
     ))
       .map((row) => row.detail)
       .join("\n");
     assert.include(activePlan, "orchestration_v2_projection_threads_pull_requests_idx");
-    assert.notInclude(activePlan, "TEMP B-TREE");
     const linkKeysPlan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${sweepQueries[1]}`,
     ))
@@ -454,6 +455,13 @@ it.effect("sql: pull request sweeps decode only threads written since the last r
       new Map(threads.map((thread) => [thread.id, thread]));
 
     const first = byId(yield* store.getThreadsWithPullRequests());
+
+    // An updated_at-only touch leaves payload_json unchanged and keeps hitting the PR decode cache.
+    const sql = yield* SqlClient.SqlClient;
+    yield* ProjectionStore.writeThreadTouches(
+      sql,
+      new Map([[unchanged, DateTime.formatIso(DateTime.add(now, { minutes: 5 }))]]),
+    );
 
     yield* createThread("sweep-changed", {
       pullRequests: [pullRequestLink(2), pullRequestLink(4)],

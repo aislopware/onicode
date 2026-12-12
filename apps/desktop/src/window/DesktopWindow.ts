@@ -17,6 +17,7 @@ import {
   type DesktopSnapShotEvent,
   DEFAULT_CLIENT_SETTINGS,
 } from "@onicode/contracts";
+import { routineSpan } from "@onicode/shared/routineSpan";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -29,6 +30,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -151,6 +153,7 @@ export class DesktopWindow extends Context.Service<
     readonly dispatchSnapShotEvent: (
       event: DesktopSnapShotEvent,
     ) => Effect.Effect<void, DesktopWindowError>;
+    readonly dispatchLocalEnvironmentBootstrapsChanged: Effect.Effect<void>;
     // Electron zoom roles target focused guests; zoomMain must always target the app.
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
@@ -1336,7 +1339,13 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(window) || window.value.isDestroyed()) return;
     const targetWindow = window.value;
     const send = Effect.sync(() => {
-      if (!targetWindow.isDestroyed()) targetWindow.webContents.send(channel, payload);
+      if (!targetWindow.isDestroyed()) {
+        if (payload === undefined) {
+          targetWindow.webContents.send(channel);
+        } else {
+          targetWindow.webContents.send(channel, payload);
+        }
+      }
     });
     // Send before best-effort reveal; another process may refuse to yield foreground focus.
     const dispatch = reveal
@@ -1407,6 +1416,16 @@ export const make = Effect.gen(function* () {
         reveal: event.type === "started",
       });
     }),
+    dispatchLocalEnvironmentBootstrapsChanged: dispatchRendererEvent(
+      LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
+      undefined,
+      { reveal: false },
+    ).pipe(
+      Effect.ignore,
+      Effect.withSpan("desktop.window.dispatchLocalEnvironmentBootstrapsChanged", {
+        attributes: routineSpan,
+      }),
+    ),
     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
       yield* Effect.annotateCurrentSpan({ direction });
       const window = yield* electronWindow.main;

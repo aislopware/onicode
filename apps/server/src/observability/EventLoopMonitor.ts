@@ -15,6 +15,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import { hostCpuLoad } from "../resourceTelemetry/hostCpuLoad.ts";
+import * as HeapAttribution from "./HeapAttribution.ts";
 import * as Metrics from "./Metrics.ts";
 
 // Subtract the histogram's timer resolution; this can undercount stalls by up to RESOLUTION_MS.
@@ -26,6 +27,54 @@ const STALL_LOG_MAX_BYTES = 256 * 1024;
 const NOTICEABLE_STALL_MS = 5000;
 // Clients show what they get, so an old stall must not explain a new drop.
 const NOTICEABLE_STALL_MAX_AGE_MS = 5 * 60_000;
+
+const HIGH_INVOLUNTARY_SWITCHES = 5_000;
+const HIGH_INVOLUNTARY_SWITCHES_PER_SEC = 200;
+const HIGH_MAJOR_PAGE_FAULTS = 50;
+
+export type StallCause = "js_blocked" | "host_starved" | "blocked_off_cpu";
+
+export interface StallClassificationInput {
+  readonly stallMs: number;
+  readonly mainThreadCpuMs: number;
+  readonly loadAverage: number | undefined;
+  readonly cpuCount: number;
+  readonly involuntarySwitches: number;
+  readonly majorFaults: number;
+}
+
+const highSwitchesOrFaults = (s: {
+  readonly stallMs: number;
+  readonly involuntarySwitches: number;
+  readonly majorFaults: number;
+}): boolean =>
+  s.majorFaults >= HIGH_MAJOR_PAGE_FAULTS ||
+  s.involuntarySwitches >= HIGH_INVOLUNTARY_SWITCHES ||
+  (s.stallMs > 0 &&
+    s.involuntarySwitches / (s.stallMs / 1000) >= HIGH_INVOLUNTARY_SWITCHES_PER_SEC);
+
+/**
+ * Classifies an event-loop stall from main-thread CPU rather than event-loop utilization
+ * (which counts descheduled host-starved time as active) or process-wide CPU (which includes
+ * worker threads).
+ */
+export const classifyStall = (s: StallClassificationInput): StallCause =>
+  s.stallMs > 0 && s.mainThreadCpuMs >= s.stallMs * 0.5
+    ? "js_blocked"
+    : (s.loadAverage !== undefined && s.loadAverage >= s.cpuCount) || highSwitchesOrFaults(s)
+      ? "host_starved"
+      : "blocked_off_cpu";
+
+const readThreadCpuUsage = (): NodeJS.CpuUsage | undefined => {
+  const fn = (process as { readonly threadCpuUsage?: typeof process.threadCpuUsage })
+    .threadCpuUsage;
+  if (typeof fn !== "function") return undefined;
+  try {
+    return fn.call(process);
+  } catch {
+    return undefined;
+  }
+};
 
 export class EventLoopMonitor extends Context.Reference<{
   /**
@@ -50,6 +99,8 @@ export interface EventLoopReadings {
     | "minorPageFault"
     | "involuntaryContextSwitches"
   >;
+  /** Main-thread CPU (user + system) in µs when `process.threadCpuUsage` is available. */
+  readonly mainThreadCpuUs?: number | undefined;
   readonly rssBytes: number;
   readonly heapUsedBytes: number;
   /** Wall time the readings cover. */
@@ -72,16 +123,23 @@ export const makeNodeSampler = Effect.gen(function* () {
   );
   let elu = NodePerfHooks.performance.eventLoopUtilization();
   let usage = process.resourceUsage();
+  let threadCpu = readThreadCpuUsage();
   let sampledAt = NodePerfHooks.performance.now();
 
   return Effect.sync(() => {
     const nextElu = NodePerfHooks.performance.eventLoopUtilization();
     const nextUsage = process.resourceUsage();
+    const nextThreadCpu = readThreadCpuUsage();
     const nextSampledAt = NodePerfHooks.performance.now();
     const memory = process.memoryUsage();
     // Matches the CPU pressure clients show, so a freeze is not blamed on a load that reads calm.
     const hostLoad = hostCpuLoad();
     const loop = NodePerfHooks.performance.eventLoopUtilization(nextElu, elu);
+    const mainThreadCpuUs =
+      nextThreadCpu !== undefined && threadCpu !== undefined
+        ? Math.max(0, nextThreadCpu.user - threadCpu.user) +
+          Math.max(0, nextThreadCpu.system - threadCpu.system)
+        : undefined;
     const readings: EventLoopReadings = {
       delayMaxNs: histogram.max,
       activeMs: loop.active,
@@ -94,6 +152,7 @@ export const makeNodeSampler = Effect.gen(function* () {
         involuntaryContextSwitches:
           nextUsage.involuntaryContextSwitches - usage.involuntaryContextSwitches,
       },
+      mainThreadCpuUs,
       rssBytes: memory.rss,
       heapUsedBytes: memory.heapUsed,
       elapsedMs: nextSampledAt - sampledAt,
@@ -104,6 +163,7 @@ export const makeNodeSampler = Effect.gen(function* () {
     histogram.reset();
     elu = nextElu;
     usage = nextUsage;
+    threadCpu = nextThreadCpu;
     sampledAt = nextSampledAt;
     return readings;
   });
@@ -138,7 +198,7 @@ export interface StallLogOptions {
   readonly maxBytes: number;
 }
 
-const layerWith = (
+export const layerWith = (
   makeSampler: Effect.Effect<Effect.Effect<EventLoopReadings>, never, Scope.Scope>,
   stallLog: StallLogOptions,
 ) =>
@@ -146,6 +206,7 @@ const layerWith = (
     EventLoopMonitor,
     Effect.gen(function* () {
       const sample = yield* makeSampler;
+      const spanTracker = yield* HeapAttribution.ActiveSpanTracker;
       // Clients sample on connect as well as the timer, and the sampler resets shared state.
       const sampling = yield* Semaphore.make(1);
       const warmedUp = yield* Ref.make(false);
@@ -178,7 +239,23 @@ const layerWith = (
         yield* recordGauges(readings);
         const delayMaxMs = stallMs(readings);
         if (delayMaxMs === undefined) return;
-        const { utilization, usage, rssBytes, loadAverage, cpuCount } = readings;
+        const { utilization, usage, rssBytes, loadAverage, cpuCount, elapsedMs } = readings;
+        const cpuMs = (usage.userCPUTime + usage.systemCPUTime) / 1000;
+        const mainThreadCpuMs =
+          readings.mainThreadCpuUs === undefined ? undefined : readings.mainThreadCpuUs / 1000;
+        const roundedLoadAverage =
+          loadAverage === undefined ? undefined : Math.round(loadAverage * 10) / 10;
+        const cause = classifyStall({
+          stallMs: delayMaxMs,
+          mainThreadCpuMs: mainThreadCpuMs ?? cpuMs,
+          loadAverage,
+          cpuCount,
+          involuntarySwitches: usage.involuntaryContextSwitches,
+          majorFaults: usage.majorPageFault,
+        });
+        const suspectSpans = spanTracker
+          .takeStallSuspects(elapsedMs)
+          .map(({ name, durationMs, state }) => `${name} ${durationMs}ms (${state})`);
         const now = yield* DateTime.now;
         const detectedAt = DateTime.formatIso(now);
         if (delayMaxMs >= NOTICEABLE_STALL_MS) {
@@ -187,24 +264,30 @@ const layerWith = (
             stall: {
               detectedAt,
               durationMs: delayMaxMs,
-              ...(loadAverage === undefined
-                ? {}
-                : { loadAverage: Math.round(loadAverage * 10) / 10 }),
+              ...(roundedLoadAverage === undefined ? {} : { loadAverage: roundedLoadAverage }),
               cpuCount,
             },
           });
         }
         const attributes = {
+          cause,
           delayMaxMs,
           utilization: Math.round(utilization * 100) / 100,
+          cpuMs: Math.round(cpuMs),
+          ...(mainThreadCpuMs === undefined
+            ? {}
+            : { mainThreadCpuMs: Math.round(mainThreadCpuMs) }),
           cpuUserMs: Math.round(usage.userCPUTime / 1000),
           cpuSystemMs: Math.round(usage.systemCPUTime / 1000),
+          ...(roundedLoadAverage === undefined ? {} : { loadAverage: roundedLoadAverage }),
+          cpuCount,
           majorPageFaults: usage.majorPageFault,
           minorPageFaults: usage.minorPageFault,
           involuntaryContextSwitches: usage.involuntaryContextSwitches,
           rssMb: Math.round(rssBytes / 1024 / 1024),
+          suspectSpans,
         };
-        yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms`).pipe(
+        yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms (${cause})`).pipe(
           Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
         );
         if (stallSink !== undefined) {

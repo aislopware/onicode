@@ -11,6 +11,7 @@ import {
   type ThreadId,
   type ThreadPullRequestLink,
 } from "@onicode/contracts";
+import { routineSpan } from "@onicode/shared/routineSpan";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -612,7 +613,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     return receivedAuthoritativeSnapshot;
   });
 
-  const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
+  const applyItems = Effect.fn("EnvironmentShellState.applyItems", {
+    attributes: routineSpan,
+  })(function* (
     entries: ReadonlyArray<readonly [ShellSubscribeInput, OrchestrationV2ShellStreamItem]>,
   ) {
     // Buffer opening-session items until initialConfig validates environmentId and shell flags

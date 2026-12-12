@@ -281,18 +281,12 @@ export const make = Effect.gen(function* () {
   const folderScans = yield* Semaphore.make(1);
   const syncFolders = Effect.fn("ProjectService.syncFolders")(function* (
     row: ProjectStore.ProjectRow,
+    now: number,
   ) {
-    const now = yield* Clock.currentTimeMillis;
-    // A pending filesystem read can outlive the refresh interval and still hold a libuv worker.
-    if ((folderSyncDue.get(row.projectId) ?? 0) > now || scanningRoots.has(row.workspaceRoot))
-      return;
-    scanningRoots.add(row.workspaceRoot);
-    folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
     const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       folderScans.withPermits(1),
-      Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
     );
     // An unmounted or unreadable folder keeps what it tracks until it can be read again.
     if (discovered === null) return;
@@ -318,10 +312,29 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const maybeScheduleFolderSync = Effect.fnUntraced(function* (row: ProjectStore.ProjectRow) {
+    if (row.deletedAt !== null) return;
+    const now = yield* Clock.currentTimeMillis;
+    yield* Effect.uninterruptible(
+      Effect.suspend(() => {
+        // A pending filesystem read can outlive the refresh interval and still hold a libuv worker.
+        const dueAt = folderSyncDue.get(row.projectId);
+        if ((dueAt !== undefined && dueAt > now) || scanningRoots.has(row.workspaceRoot)) {
+          return Effect.void;
+        }
+        scanningRoots.add(row.workspaceRoot);
+        folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
+        return syncFolders(row, now).pipe(
+          Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
+          Effect.ignoreCause({ log: true }),
+          Effect.forkIn(scope),
+        );
+      }),
+    );
+  });
+
   const hydrate = Effect.fn("ProjectService.hydrate")(function* (row: ProjectStore.ProjectRow) {
-    if (row.deletedAt === null) {
-      yield* syncFolders(row).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
-    }
+    yield* maybeScheduleFolderSync(row);
     const enrichment =
       row.deletedAt === null
         ? yield* projectEnrichment.getAvailable(row.workspaceRoot)

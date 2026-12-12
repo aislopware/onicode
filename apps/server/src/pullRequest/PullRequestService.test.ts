@@ -8,6 +8,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -23,6 +24,7 @@ import * as ServerSettingsService from "../serverSettings.ts";
 import { ProjectId, PullRequestOperationError } from "@onicode/contracts";
 
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -4263,4 +4265,50 @@ it.effect(
       assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
+);
+
+it.effect(
+  "spawns no git processes across repeated sweeps for non-git and remote-less projects",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const realRunner = yield* ProcessRunner.ProcessRunner;
+      const nonGitDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "oni-pr-sweep-nongit-",
+      });
+      const noRemoteDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "oni-pr-sweep-noremote-",
+      });
+      yield* realRunner.run({ command: "git", args: ["-C", noRemoteDir, "init"] });
+
+      const spawns: Array<ReadonlyArray<string>> = [];
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.suspend(() => {
+              spawns.push(input.args);
+              return realRunner.run(input);
+            }),
+        }),
+      );
+
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p-nongit", title: "Scratch", workspaceRoot: nonGitDir }),
+          project({ id: "p-noremote", title: "LocalRepo", workspaceRoot: noRemoteDir }),
+        ],
+        providers: [],
+        resolveRepositoryIdentity: resolver.resolve,
+      });
+
+      yield* service.addressedProjects;
+      expect(spawns.length).toBeGreaterThan(0);
+
+      spawns.length = 0;
+      for (let sweep = 0; sweep < 5; sweep++) {
+        yield* TestClock.adjust("65 seconds");
+        yield* service.addressedProjects;
+      }
+      expect(spawns).toEqual([]);
+    }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
