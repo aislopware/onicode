@@ -33,6 +33,7 @@ import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -249,7 +250,10 @@ export class PullRequestWatchReactor extends Context.Service<
 >()("onicode/orchestration-v2/PullRequestWatchReactor") {}
 
 /** @public */
-/** A `gh`/`glab` close command, or Onicode's own merge or close tool, ends a watch without a wake. */
+/**
+ * A `gh`/`glab` close command, or Onicode's own merge or close tool, ends a watch without a wake.
+ * Some providers nest dynamic-tool arguments under `args`.
+ */
 function changeRequestsClosedByItem(
   item: OrchestrationV2TurnItem,
 ): ReadonlySet<number> | "any" | undefined {
@@ -258,15 +262,18 @@ function changeRequestsClosedByItem(
   }
   if (item.type !== "dynamic_tool") return undefined;
   const tool = resolveOniMcpToolId(item.toolName);
-  const input =
-    typeof item.input === "object" && item.input !== null
-      ? (item.input as Readonly<Record<string, unknown>>)
-      : {};
-  const closes =
-    (tool === "pull_request_merge" && input.auto !== true) ||
-    (tool === "pull_request_update" && input.state === "closed");
-  if (!closes) return undefined;
-  return typeof input.number === "number" ? new Set([input.number]) : "any";
+  const fields = Predicate.isObject(item.input)
+    ? Predicate.isObject(item.input.args)
+      ? item.input.args
+      : item.input
+    : undefined;
+  const isMerge = tool === "pull_request_merge" && fields?.auto !== true;
+  const isClose = tool === "pull_request_update" && fields?.state === "closed";
+  if (!isMerge && !isClose) return undefined;
+  // A stack merge also merges the layers below the one it names.
+  return typeof fields?.number === "number" && (!isMerge || fields.stack !== true)
+    ? new Set([fields.number])
+    : "any";
 }
 
 export const make = Effect.gen(function* () {
@@ -962,8 +969,16 @@ export const make = Effect.gen(function* () {
         }
         if (event.type !== "turn-item.updated") return Effect.void;
         const item = event.payload;
-        const closes = finished.has(item.id) ? undefined : changeRequestsClosedByItem(item);
-        if (closes === undefined) return Effect.void;
+        if (finished.has(item.id)) return Effect.void;
+        const closes = changeRequestsClosedByItem(item);
+        if (closes === undefined) {
+          // An update can reveal `auto` after an earlier one, without the input, counted it.
+          const commands = agentEnds.get(event.threadId);
+          if (commands?.delete(item.id) === true && commands.size === 0) {
+            agentEnds.delete(event.threadId);
+          }
+          return Effect.void;
+        }
         const commands = agentEnds.get(event.threadId) ?? new Map();
         agentEnds.set(event.threadId, commands);
         commands.set(item.id, closes);
@@ -981,7 +996,7 @@ export const make = Effect.gen(function* () {
             !(item.type === "command_execution"
               ? commandIndicatesFailure(item)
               : item.type === "dynamic_tool" &&
-                compactDynamicToolOutput(item.output)?.isError === true)
+                compactDynamicToolOutput(item.output, item.toolName)?.isError === true)
             ? Effect.void
             : done,
           FiberMap.run(

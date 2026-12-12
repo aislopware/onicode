@@ -6287,6 +6287,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       tool: "mcp__onicode__pull_request_merge",
       wakes: ["#20: closed, stopped watching"],
     },
+    // Some providers nest dynamic-tool arguments under `args`.
+    {
+      name: "merge-tool-nested-args",
+      status: "completed",
+      tool: "mcp__onicode__pull_request_merge",
+      toolInput: { args: { number: 19, method: "squash" } },
+      wakes: ["#20: closed, stopped watching"],
+    },
+    // A stack merge also merges layers below the named PR.
+    {
+      name: "merge-tool-stack",
+      status: "completed",
+      tool: "mcp__onicode__pull_request_merge",
+      toolInput: { number: 19, stack: true },
+      wakes: [],
+    },
     // Some providers report a tool call that returned an error as completed.
     {
       name: "merge-tool-error",
@@ -6315,7 +6331,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     },
   ] as const)(
     "ends a watch without a wake when the thread's own agent merged it ($name)",
-    ({ name: key, status: ended, wakes: expected, tool, toolOutput, ...result }) =>
+    ({ name: key, status: ended, wakes: expected, tool, toolInput, toolOutput, ...result }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const threadId = ThreadId.make(`runtime-pull-request-watch-own-merge-${key}`);
@@ -6445,7 +6461,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 : {
                     type: "dynamic_tool" as const,
                     toolName: tool,
-                    input: { number: 19, method: "squash" },
+                    input: toolInput ?? { number: 19, method: "squash" },
                     ...(status === "running" || toolOutput === undefined
                       ? {}
                       : { output: toolOutput }),
