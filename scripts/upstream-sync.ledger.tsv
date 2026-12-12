@@ -8816,3 +8816,4 @@ d770e1844e	take	set textDirection on IssueLinkPreview summary.title
 62de746ee0	take	port Claude fork background compaction and BackgroundCompactionService (omitted ProviderUsageAnalytics telemetry; preserved Onicode Code Mode, Windows job wrapping, locateClaudeTranscript signature, and SDK 0.3.346 forkSession entry handling)
 357270ad7b	take	remember last picked diff scope across web and classic RN mobile (omitted mobile-nitro, preserved isFailedGitSection fallback)
 ee6286e18d	take	forced-colors outline on highlighted empty right panel action preserving Onicode focus-visible:outline-ring-inset
+36697b5046	take	terminal Cmd+F FindBar (preserved ~/icons, onicode/no-unreasoned-state-sync, isImeKeyDown, and searchbox IME Escape fix; +1 web i18n key x11)
