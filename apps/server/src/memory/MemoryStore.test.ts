@@ -126,4 +126,98 @@ describe("MemoryStore sync hooks", () => {
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "keeps ensureScope lazy on reads and writes scope.json before the first note in write, writeMany, and applySyncedBatch",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const store = yield* make(dir);
+        const repoWrite = repoScope("github.com/acme/write-first");
+        const repoBatch = repoScope("github.com/acme/write-many");
+        const repoSynced = repoScope("github.com/acme/synced-first");
+
+        // Registering labels and reading empty scopes must not create repos/ or any scope.json.
+        yield* store.ensureScope({ scope: repoWrite, label: "acme/write-first" });
+        yield* store.ensureScope({ scope: repoBatch, label: "acme/write-many" });
+        assert.deepStrictEqual(yield* store.notes(repoWrite), []);
+        assert.isUndefined(yield* store.read(repoWrite, "missing"));
+        assert.deepStrictEqual(yield* store.deleted(repoWrite), []);
+        assert.strictEqual((yield* store.knownNames(repoWrite)).size, 0);
+        assert.deepStrictEqual(yield* store.usage(repoWrite), {});
+        assert.isFalse(yield* fs.exists(path.join(dir, "repos")));
+        assert.deepStrictEqual(
+          (yield* store.scopes).map((entry) => entry.scope),
+          [GLOBAL_SCOPE],
+        );
+
+        // First write persists scope.json with the registered desired label.
+        yield* store.write(repoWrite, sampleNote({ name: "first-note" }), "save");
+        const afterWrite = yield* store.scopes;
+        assert.deepStrictEqual(
+          afterWrite.find((entry) => entry.scope === repoWrite),
+          { scope: repoWrite, label: "acme/write-first" },
+        );
+
+        // First writeMany persists scope.json with the registered desired label.
+        const failed = yield* store.writeMany(
+          repoBatch,
+          [sampleNote({ name: "imported-note" })],
+          "import",
+        );
+        assert.deepStrictEqual(failed, []);
+        assert.deepStrictEqual(
+          (yield* store.scopes).find((entry) => entry.scope === repoBatch),
+          { scope: repoBatch, label: "acme/write-many" },
+        );
+
+        // First synced batch write persists scope.json so a fresh store instance discovers it.
+        const synced = yield* store.applySyncedBatch([
+          {
+            scope: repoSynced,
+            scopeLabel: "acme/synced-first",
+            name: "synced-note",
+            deleted: 0,
+            note: sampleNote({ name: "synced-note" }),
+          },
+        ]);
+        assert.deepStrictEqual(synced, { applied: 1, deleted: 0, purged: 0, skipped: 0 });
+        const reopened = yield* make(dir);
+        assert.deepStrictEqual(
+          (yield* reopened.scopes).find((entry) => entry.scope === repoSynced),
+          { scope: repoSynced, label: "acme/synced-first" },
+        );
+        assert.strictEqual(
+          (yield* reopened.exportSyncableNotes()).some((entry) => entry.scope === repoSynced),
+          true,
+        );
+
+        // Updating desired label does not touch disk until the next write, then updates scope.json.
+        yield* store.ensureScope({ scope: repoWrite, label: "acme/renamed" });
+        assert.strictEqual(
+          (yield* store.scopes).find((entry) => entry.scope === repoWrite)?.label,
+          "acme/write-first",
+        );
+        yield* store.write(repoWrite, sampleNote({ name: "second-note" }), "save");
+        assert.strictEqual(
+          (yield* store.scopes).find((entry) => entry.scope === repoWrite)?.label,
+          "acme/renamed",
+        );
+
+        // Local day-bucketed usage sidecar persists without modifying note frontmatter or sync exports.
+        yield* store.recordUsage(repoWrite, ["first-note", "first-note"], "2026-12-11");
+        assert.deepStrictEqual(yield* store.usage(repoWrite), {
+          "first-note": { "2026-12-11": 2 },
+        });
+        const repoDirs = yield* fs.readDirectory(path.join(dir, "repos"));
+        const writeDir = repoDirs.find((entry) => entry.includes("write-first"))!;
+        const noteContents = yield* fs.readFileString(
+          path.join(dir, "repos", writeDir, "first-note.md"),
+        );
+        assert.notInclude(noteContents, "2026-12-11");
+        assert.isTrue(yield* fs.exists(path.join(dir, "usage.json")));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

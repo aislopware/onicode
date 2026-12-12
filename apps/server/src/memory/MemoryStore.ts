@@ -28,12 +28,14 @@ import { parse as parseYaml } from "yaml";
 import * as ServerConfig from "../config.ts";
 import {
   byNewest,
+  type DailyNoteUsage,
   fitIndex,
   indexLine,
   isReservedNoteName,
   noteContentBytes,
   parseNote,
   parseRevisionMeta,
+  recordDailyUsage,
   serializeNote,
   serializeRevision,
 } from "./MemoryFiles.ts";
@@ -53,6 +55,10 @@ const PURGED_MARKER = ".purged";
 /** Left when a synced soft-delete tombstone arrives for a note with no local revisions. */
 const TOMBSTONE_MARKER = ".tombstone";
 const CONFIG_FILE = "config.json";
+/** Local, unsynced, day-bucketed note read counts for turn-index ranking. */
+const USAGE_FILE = "usage.json";
+/** Local gate marker directory checked by nightly consolidation `gateScript`. */
+const TIDY_GATES_DIR = ".tidy-gates";
 
 export const GLOBAL_SCOPE = MemoryScopeId.make("global");
 
@@ -161,16 +167,45 @@ const ScopeFile = Schema.Struct({ key: Schema.String, label: Schema.String });
 const decodeScopeFile = Schema.decodeUnknownOption(Schema.fromJsonString(ScopeFile));
 const encodeScopeFile = Schema.encodeSync(Schema.fromJsonString(ScopeFile));
 
+const MemoryTidyState = Schema.Struct({
+  lastRunAt: Schema.optional(Schema.String),
+  dismissedAt: Schema.optional(Schema.String),
+  lastShownAt: Schema.optional(Schema.String),
+  lastNoteChangeAt: Schema.optional(Schema.String),
+});
+export type MemoryTidyState = typeof MemoryTidyState.Type;
+
 const MemoryConfig = Schema.Struct({
   consolidation: Schema.optional(Schema.Record(Schema.String, ScheduledTaskId)),
   /** A `local:` key's last known repository scope, kept while its remote cannot be read. */
   roots: Schema.optional(
-    Schema.Record(Schema.String, Schema.Struct({ key: Schema.String, label: Schema.String })),
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        key: Schema.String,
+        label: Schema.String,
+        reason: Schema.optional(Schema.Literals(["bound", "standalone"])),
+      }),
+    ),
   ),
+  /** Per-repository tidy nudge and consolidation run timestamps (local, unsynced). */
+  tidy: Schema.optional(Schema.Record(Schema.String, MemoryTidyState)),
 });
 export type MemoryConfig = typeof MemoryConfig.Type;
 const decodeConfig = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryConfig));
 const encodeConfig = Schema.encodeSync(Schema.fromJsonString(MemoryConfig));
+
+const MemoryUsageFile = Schema.Struct({
+  scopes: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Number)),
+    ),
+  ),
+});
+type MemoryUsageFile = typeof MemoryUsageFile.Type;
+const decodeUsageFile = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryUsageFile));
+const encodeUsageFile = Schema.encodeSync(Schema.fromJsonString(MemoryUsageFile));
 
 export interface StoredScope {
   readonly scope: MemoryScopeId;
@@ -292,6 +327,16 @@ export class MemoryStore extends Context.Service<
     readonly updateConfig: (
       update: (config: MemoryConfig) => MemoryConfig,
     ) => Effect.Effect<MemoryConfig, MemoryStoreError>;
+    /** Day-bucketed local read counts for `scope` (never creates directories or syncs). */
+    readonly usage: (scope: MemoryScopeId) => Effect.Effect<DailyNoteUsage, MemoryStoreError>;
+    /** Increments today's local read bucket for `names` in `scope`. */
+    readonly recordUsage: (
+      scope: MemoryScopeId,
+      names: ReadonlyArray<string>,
+      today: string,
+    ) => Effect.Effect<void, MemoryStoreError>;
+    /** Path of the local gate marker file used by nightly consolidation for `scope`. */
+    readonly consolidationGateFile: (scope: MemoryScopeId) => string;
     readonly registerMutationListener?: (
       listener: ((event: MemoryStoreMutationEvent) => Effect.Effect<void>) | null,
     ) => Effect.Effect<void>;
@@ -320,7 +365,9 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     { readonly key: string; readonly notes: ReadonlyArray<MemoryNoteSummary> }
   >();
   const syncedTombstones = new Map<MemoryScopeId, Set<string>>();
-  const labels = new Map<MemoryScopeId, string>();
+  // Split labels into desired (in memory) vs persisted (written to `scope.json`) so reads stay lazy.
+  const desiredLabels = new Map<MemoryScopeId, string>();
+  const persistedLabels = new Map<MemoryScopeId, string>();
   const mutationListenerRef = yield* Ref.make<
     ((event: MemoryStoreMutationEvent) => Effect.Effect<void>) | null
   >(null);
@@ -346,6 +393,8 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     repoKeyOf(scope) === undefined
       ? path.join(directory, GLOBAL_DIR)
       : path.join(directory, REPOS_DIR, scopeDirectoryName(scope));
+  const consolidationGateFile = (scope: MemoryScopeId) =>
+    path.join(directory, TIDY_GATES_DIR, `${scopeDirectoryName(scope)}.ready`);
   const noteFile = (scope: MemoryScopeId, name: string) => path.join(scopeDir(scope), `${name}.md`);
   const historyDir = (scope: MemoryScopeId, name: string) =>
     path.join(scopeDir(scope), HISTORY_DIR, name);
@@ -412,6 +461,69 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
         return next;
       }),
     );
+  });
+
+  const usageFile = path.join(directory, USAGE_FILE);
+  let cachedUsage:
+    | { readonly stamp: string | undefined; readonly value: MemoryUsageFile }
+    | undefined;
+  const readUsageFile = Effect.gen(function* () {
+    const stamp = yield* stampOf(usageFile);
+    if (cachedUsage !== undefined && cachedUsage.stamp === stamp) {
+      return cachedUsage.value;
+    }
+    const contents = yield* readText(usageFile);
+    const value = Option.getOrElse(
+      Option.flatMap(contents, decodeUsageFile),
+      (): MemoryUsageFile => ({}),
+    );
+    cachedUsage = { stamp, value };
+    return value;
+  });
+  const usage = Effect.fn("MemoryStore.usage")(function* (scope: MemoryScopeId) {
+    const file = yield* readUsageFile;
+    return (file.scopes?.[scope] ?? {}) as DailyNoteUsage;
+  });
+  const recordUsage = Effect.fn("MemoryStore.recordUsage")(function* (
+    scope: MemoryScopeId,
+    names: ReadonlyArray<string>,
+    today: string,
+  ) {
+    if (names.length === 0) return;
+    yield* lockFor(USAGE_FILE).withPermits(1)(
+      Effect.gen(function* () {
+        cachedUsage = undefined;
+        const current = yield* readUsageFile;
+        const currentScope = (current.scopes?.[scope] ?? {}) as DailyNoteUsage;
+        const updatedScope = recordDailyUsage(currentScope, names, today);
+        const next: MemoryUsageFile = {
+          scopes: { ...current.scopes, [scope]: updatedScope },
+        };
+        yield* writeText(usageFile, encodeUsageFile(next));
+        cachedUsage = { stamp: yield* stampOf(usageFile), value: next };
+      }),
+    );
+  });
+
+  /** Persists `scope.json` before the first write in a repo scope so `scopes` discovers it on disk. */
+  const persistScopeFile = Effect.fn("MemoryStore.persistScopeFile")(function* (
+    scope: MemoryScopeId,
+    labelOverride?: string,
+  ) {
+    const key = repoKeyOf(scope);
+    if (key === undefined) return;
+    if (labelOverride !== undefined) desiredLabels.set(scope, labelOverride);
+    const label = desiredLabels.get(scope) ?? key;
+    if (persistedLabels.get(scope) === label) return;
+    const file = path.join(scopeDir(scope), SCOPE_FILE);
+    const current = Option.flatMap(yield* readText(file), decodeScopeFile);
+    // A folder renamed from a `local:` scope still holds that scope's key.
+    if (Option.isNone(current) || current.value.key !== key || current.value.label !== label) {
+      yield* writeText(file, encodeScopeFile({ key, label }));
+      rekeyed.delete(scope);
+    }
+    desiredLabels.set(scope, label);
+    persistedLabels.set(scope, label);
   });
 
   const parseNamed = (contents: string, name: string) => {
@@ -579,6 +691,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     if (isReservedNoteName(note.name)) {
       return yield* new MemoryStoreError({ message: `${note.name} is reserved for the index.` });
     }
+    yield* persistScopeFile(scope);
     const current = yield* readNote(scope, note.name);
     const revisionId = current === undefined ? undefined : yield* snapshot(scope, current, op);
     const serialized = serializeNoteWithOrigin(note);
@@ -607,7 +720,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
         const before = yield* loadNotes(scope);
         const written = yield* writeNote(scope, note, op);
         yield* commit(scope, withWritten(before, [written.note]));
-        const scopeLabel = labels.get(scope);
+        const scopeLabel = desiredLabels.get(scope) ?? persistedLabels.get(scope);
         yield* notifyMutation({
           kind: "write",
           scope,
@@ -628,6 +741,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     if (notes.length === 0) return [];
     return yield* lockFor(scope).withPermits(1)(
       Effect.gen(function* () {
+        yield* persistScopeFile(scope);
         const before = yield* loadNotes(scope);
         const written: Array<MemoryNote> = [];
         const failed: Array<{ readonly name: string; readonly error: MemoryStoreError }> = [];
@@ -638,7 +752,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
         }
         if (written.length > 0) {
           yield* commit(scope, withWritten(before, written));
-          const scopeLabel = labels.get(scope);
+          const scopeLabel = desiredLabels.get(scope) ?? persistedLabels.get(scope);
           for (const note of written) {
             yield* notifyMutation({
               kind: "write",
@@ -680,6 +794,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   const purge = Effect.fn("MemoryStore.purge")(function* (scope: MemoryScopeId, name: string) {
     yield* lockFor(scope).withPermits(1)(
       Effect.gen(function* () {
+        yield* persistScopeFile(scope);
         const before = yield* loadNotes(scope);
         for (const target of [noteFile(scope, name), historyDir(scope, name)]) {
           yield* fs
@@ -696,22 +811,14 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     );
   });
 
-  const ensureScope = Effect.fn("MemoryStore.ensureScope")(function* (stored: StoredScope) {
-    const key = repoKeyOf(stored.scope);
-    if (key === undefined || labels.get(stored.scope) === stored.label) return;
-    const file = path.join(scopeDir(stored.scope), SCOPE_FILE);
-    const current = Option.flatMap(yield* readText(file), decodeScopeFile);
-    // A folder renamed from a `local:` scope still holds that scope's key.
-    if (
-      Option.isNone(current) ||
-      current.value.key !== key ||
-      current.value.label !== stored.label
-    ) {
-      yield* writeText(file, encodeScopeFile({ key, label: stored.label }));
-      rekeyed.delete(stored.scope);
-    }
-    labels.set(stored.scope, stored.label);
-  });
+  /** Registers the scope's desired label in memory without touching disk until the first write. */
+  const ensureScope = Effect.fn("MemoryStore.ensureScope")((stored: StoredScope) =>
+    Effect.sync(() => {
+      const key = repoKeyOf(stored.scope);
+      if (key === undefined) return;
+      desiredLabels.set(stored.scope, stored.label);
+    }),
+  );
 
   const scopes = Effect.gen(function* () {
     const out: Array<StoredScope> = [{ scope: GLOBAL_SCOPE, label: "" }];
@@ -823,28 +930,87 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
             for (const scope of [from, to.scope]) {
               cache.delete(scope);
               deletedCache.delete(scope);
-              labels.delete(scope);
+              desiredLabels.delete(scope);
+              persistedLabels.delete(scope);
             }
-            yield* ensureScope(to);
+            yield* persistScopeFile(to.scope, to.label);
           }
           // The repository's consolidation task follows its notes, or could no longer write them;
           // when the target has its own, the moved one has nothing left to tidy.
           const fromKey = repoKeyOf(from);
           const toKey = repoKeyOf(to.scope);
           let displaced: ScheduledTaskId | undefined;
+          const currentConfig = yield* readConfig;
           if (
             fromKey !== undefined &&
             toKey !== undefined &&
-            (yield* readConfig).consolidation?.[fromKey] !== undefined
+            (currentConfig.consolidation?.[fromKey] !== undefined ||
+              currentConfig.tidy?.[fromKey] !== undefined)
           ) {
             yield* updateConfig((config) => {
-              const { [fromKey]: task, ...rest } = config.consolidation ?? {};
-              if (task === undefined) return config;
-              const kept = rest[toKey];
-              displaced = kept === undefined || kept === task ? undefined : task;
-              return { ...config, consolidation: { ...rest, [toKey]: kept ?? task } };
+              let next = config;
+              const { [fromKey]: task, ...rest } = next.consolidation ?? {};
+              if (task !== undefined) {
+                const kept = rest[toKey];
+                displaced = kept === undefined || kept === task ? undefined : task;
+                next = { ...next, consolidation: { ...rest, [toKey]: kept ?? task } };
+              }
+              const { [fromKey]: moved, ...restTidy } = next.tidy ?? {};
+              if (moved !== undefined) {
+                const existing = restTidy[toKey];
+                const newer = (a?: string, b?: string) =>
+                  a === undefined ? b : b === undefined ? a : a >= b ? a : b;
+                const lastRunAt = newer(existing?.lastRunAt, moved.lastRunAt);
+                const dismissedAt = newer(existing?.dismissedAt, moved.dismissedAt);
+                const lastShownAt = newer(existing?.lastShownAt, moved.lastShownAt);
+                const lastNoteChangeAt = newer(existing?.lastNoteChangeAt, moved.lastNoteChangeAt);
+                next = {
+                  ...next,
+                  tidy: {
+                    ...restTidy,
+                    [toKey]: {
+                      ...(lastRunAt === undefined ? {} : { lastRunAt }),
+                      ...(dismissedAt === undefined ? {} : { dismissedAt }),
+                      ...(lastShownAt === undefined ? {} : { lastShownAt }),
+                      ...(lastNoteChangeAt === undefined ? {} : { lastNoteChangeAt }),
+                    },
+                  },
+                };
+              }
+              return next;
             });
           }
+          // Move local day-bucketed usage counts alongside the rekeyed scope if any exist.
+          const currentUsage = yield* readUsageFile;
+          if (currentUsage.scopes?.[from] !== undefined) {
+            yield* lockFor(USAGE_FILE).withPermits(1)(
+              Effect.gen(function* () {
+                cachedUsage = undefined;
+                const fresh = yield* readUsageFile;
+                const { [from]: movedUsage, ...restScopes } = fresh.scopes ?? {};
+                if (movedUsage === undefined) return;
+                const merged: Record<string, Record<string, number>> = {};
+                for (const [name, buckets] of Object.entries(restScopes[to.scope] ?? {})) {
+                  merged[name] = { ...buckets };
+                }
+                for (const [name, buckets] of Object.entries(movedUsage)) {
+                  const targetBuckets = merged[name] ?? {};
+                  for (const [day, count] of Object.entries(buckets)) {
+                    targetBuckets[day] = (targetBuckets[day] ?? 0) + count;
+                  }
+                  merged[name] = targetBuckets;
+                }
+                const nextUsage: MemoryUsageFile = {
+                  scopes: { ...restScopes, [to.scope]: merged },
+                };
+                yield* writeText(usageFile, encodeUsageFile(nextUsage));
+                cachedUsage = { stamp: yield* stampOf(usageFile), value: nextUsage };
+              }),
+            );
+          }
+          yield* fs
+            .remove(consolidationGateFile(from), { force: true })
+            .pipe(Effect.orElseSucceed(() => undefined));
           rekeyed.add(from);
           return displaced;
         }),
@@ -895,10 +1061,10 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
         Effect.gen(function* () {
           const labelEntry = scopeEntries.find((item) => item.scopeLabel !== undefined);
           if (repoKeyOf(scope) !== undefined) {
-            yield* ensureScope({
-              scope,
-              label: labelEntry?.scopeLabel ?? repoKeyOf(scope) ?? "",
-            });
+            const label =
+              labelEntry?.scopeLabel ?? desiredLabels.get(scope) ?? repoKeyOf(scope) ?? "";
+            yield* ensureScope({ scope, label });
+            yield* persistScopeFile(scope, label);
           }
           yield* loadNotes(scope);
           const nextEntries = new Map(cache.get(scope)?.entries ?? []);
@@ -1030,6 +1196,9 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     exportSyncableNotes,
     config: readConfig,
     updateConfig,
+    usage,
+    recordUsage,
+    consolidationGateFile,
     registerMutationListener: Effect.fn("MemoryStore.registerMutationListener")((listener) =>
       Ref.set(mutationListenerRef, listener),
     ),

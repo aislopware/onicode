@@ -47,6 +47,7 @@ import {
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
 // When the user last wrote in the thread aliased `threads`, as the clients
@@ -474,6 +475,11 @@ export interface ThreadSearchHit {
   readonly messageCreatedAt?: string | null;
 }
 
+export type ThreadRecallKind = "main" | "archived" | "auxiliary";
+
+/** Transitive score multiplier for auxiliary (subagent, delegated, side-chat, workflow) threads. */
+const AUXILIARY_RECALL_SCORE_FACTOR = 0.85;
+
 /** A past thread that mentions what memory recall was asked for. */
 export interface ThreadRecallHit {
   readonly threadId: ThreadId;
@@ -484,6 +490,8 @@ export interface ThreadRecallHit {
   readonly messageCreatedAt: string | null;
   /** Archived, or a subagent, delegated, side-chat or workflow-step thread. */
   readonly hidden: boolean;
+  /** Classification used for recall ranking (`auxiliary` scaled by 0.85; `archived` unscaled). */
+  readonly kind?: ThreadRecallKind | undefined;
 }
 
 /** What recall reads per query, so a mirror of it can apply the same bounds. */
@@ -632,7 +640,11 @@ export interface RecallCandidate {
   readonly text: string;
   readonly messageCreatedAt: string | null;
   readonly hidden: boolean;
+  readonly kind?: ThreadRecallKind | undefined;
 }
+
+const recallKindOf = (candidate: Pick<RecallCandidate, "hidden" | "kind">): ThreadRecallKind =>
+  candidate.kind ?? (candidate.hidden ? "archived" : "main");
 
 /**
  * Threads ranked by the weight of the words their messages and title hold, each at its best match,
@@ -720,17 +732,19 @@ export const rankRecall = (input: {
   return [...threads.values()]
     .flatMap((thread) => {
       if (thread.qualities.filter((quality) => quality > 0).length < needed) return [];
-      const score = plan.exact
+      const rawScore = plan.exact
         ? thread.best.weight
         : thread.qualities.reduce((sum, quality, index) => sum + plan.weights[index]! * quality, 0);
-      return [{ thread, score }];
+      const kind = recallKindOf(thread.best.candidate);
+      const score = kind === "auxiliary" ? rawScore * AUXILIARY_RECALL_SCORE_FACTOR : rawScore;
+      return [{ thread, kind, score }];
     })
     .toSorted(
       (left, right) =>
         right.score - left.score || right.thread.newest.localeCompare(left.thread.newest),
     )
     .slice(0, input.limit)
-    .map(({ thread: { best } }) => ({
+    .map(({ thread: { best }, kind }) => ({
       threadId: best.candidate.threadId,
       projectId: best.candidate.projectId,
       title: best.candidate.title,
@@ -738,8 +752,11 @@ export const rankRecall = (input: {
       snippet: buildSearchSnippet(best.text, best.offset),
       messageCreatedAt: best.candidate.messageCreatedAt,
       hidden: best.candidate.hidden,
+      kind,
     }));
 };
+
+const HiddenRecallKind = Schema.Literals(["archived", "auxiliary"]);
 
 const RecallRow = Schema.Struct({
   threadId: ThreadId,
@@ -748,6 +765,7 @@ const RecallRow = Schema.Struct({
   source: OrchestrationThreadSearchSource,
   text: Schema.String,
   messageCreatedAt: Schema.NullOr(Schema.String),
+  kind: HiddenRecallKind,
 });
 
 export class ThreadSearch extends Context.Service<
@@ -965,22 +983,41 @@ export const make = Effect.gen(function* () {
     }),
     Result: RecallRow,
     execute: ({ projectIds, excludedThreadIds, substrings, every }) => sql`
-      -- Archived threads get their own window, so a day of subagent swarms cannot push them out.
-      WITH hidden AS MATERIALIZED (
-        SELECT thread_id, project_id, title
+      -- Archived user threads get their own window so subagent swarms cannot push them out.
+      WITH classified AS (
+        SELECT
+          threads.thread_id,
+          threads.project_id,
+          threads.title,
+          threads.updated_at,
+          CASE
+            WHEN json_valid(threads.payload_json) IS 1 AND (
+              json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+              OR json_extract(threads.payload_json, '$.lineage.sideChat') IS 1
+              OR json_extract(threads.payload_json, '$.lineage.workflowStep') IS 1
+              OR json_type(threads.payload_json, '$.delegatedFrom') IS 'object'
+            ) THEN 'auxiliary'
+            WHEN threads.archived_at IS NOT NULL THEN 'archived'
+            ELSE 'auxiliary'
+          END AS kind
+        FROM orchestration_v2_projection_threads AS threads
+        WHERE threads.project_id IN (SELECT value FROM json_each(${projectIds}))
+          AND ${hiddenThreadCondition(sql, "threads")}
+          AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+      ),
+      hidden AS MATERIALIZED (
+        SELECT thread_id, project_id, title, kind
         FROM (
           SELECT
-            threads.thread_id,
-            threads.project_id,
-            threads.title,
+            classified.thread_id,
+            classified.project_id,
+            classified.title,
+            classified.kind,
             ROW_NUMBER() OVER (
-              PARTITION BY threads.archived_at IS NOT NULL
-              ORDER BY threads.updated_at DESC
+              PARTITION BY classified.kind
+              ORDER BY classified.updated_at DESC
             ) AS position
-          FROM orchestration_v2_projection_threads AS threads
-          WHERE threads.project_id IN (SELECT value FROM json_each(${projectIds}))
-            AND ${hiddenThreadCondition(sql, "threads")}
-            AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+          FROM classified
         )
         WHERE position <= ${RECALL_LIMITS.hiddenThreads}
       ),
@@ -1051,7 +1088,8 @@ export const make = Effect.gen(function* () {
         hidden.title AS title,
         messages.role AS source,
         json_extract(messages.payload_json, '$.text') AS text,
-        messages.created_at AS "messageCreatedAt"
+        messages.created_at AS "messageCreatedAt",
+        hidden.kind AS kind
       FROM kept
       INNER JOIN orchestration_v2_projection_messages AS messages
         ON messages.message_id = kept.message_id
@@ -1532,13 +1570,26 @@ export const make = Effect.gen(function* () {
               text: row.text,
               messageCreatedAt: row.messageCreatedAt,
               hidden: false,
+              kind: "main" as const,
             })),
             ...hidden.map((row) => ({ ...row, hidden: true })),
           ];
           return { candidates, frequency };
         }),
       );
-      return rankRecall({ query: input.query, candidates, frequency, limit: input.limit });
+      const hits = rankRecall({ query: input.query, candidates, frequency, limit: input.limit });
+      if (hits.length > 0) {
+        const counts: Record<ThreadRecallKind, number> = { main: 0, archived: 0, auxiliary: 0 };
+        for (const hit of hits) {
+          counts[recallKindOf(hit)] += 1;
+        }
+        for (const kind of ["main", "archived", "auxiliary"] as const) {
+          if (counts[kind] > 0) {
+            yield* FeatureMetrics.count(FeatureMetrics.memoryRecallHit, { kind }, counts[kind]);
+          }
+        }
+      }
+      return hits;
     },
   );
 

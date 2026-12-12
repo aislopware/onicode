@@ -1,10 +1,15 @@
 import { DEFAULT_SERVER_SETTINGS, ProjectId, ProviderInstanceId } from "@onicode/contracts";
-import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@onicode/contracts/settings";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  type ClientSettings,
+  type LegacyClientSettings,
+  type StoredClientSettings,
+} from "@onicode/contracts/settings";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const persistenceMocks = vi.hoisted(() => ({
-  getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
-  setClientSettings: vi.fn<(settings: ClientSettings) => Promise<void>>(),
+  getClientSettings: vi.fn<() => Promise<StoredClientSettings | null>>(),
+  setClientSettings: vi.fn<(settings: StoredClientSettings) => Promise<void>>(),
 }));
 
 vi.mock("~/localApi", () => ({
@@ -14,8 +19,11 @@ vi.mock("~/localApi", () => ({
 import {
   __resetClientSettingsPersistenceForTests,
   __setClientSettingsForTests,
+  __setLegacyClientSettingsForTests,
+  clearLegacyClientSettingsKeys,
   ensureClientSettingsHydrated,
   getClientSettings,
+  getLegacyClientSettings,
   mergeEnvironmentSettings,
   persistClientSettingsPatch,
   persistClientSettingsUpdate,
@@ -35,17 +43,23 @@ afterEach(() => {
 });
 
 describe("client settings hydration", () => {
-  const savedSettings = {
+  const savedLegacyFavorites = [
+    { provider: ProviderInstanceId.make("codex_work"), model: "gpt-5.6" },
+  ];
+  const savedClientSettings: ClientSettings = {
     ...DEFAULT_CLIENT_SETTINGS,
-    timestampFormat: "12-hour" as const,
-    favorites: [{ provider: ProviderInstanceId.make("codex_work"), model: "gpt-5.6" }],
+    timestampFormat: "12-hour",
+  };
+  const savedSettings: StoredClientSettings = {
+    ...savedClientSettings,
+    favorites: savedLegacyFavorites,
   };
   const onboardingCompletedAt = "2026-09-05T12:00:00.000Z";
   const complete = (current: ClientSettings) => ({ ...current, onboardingCompletedAt });
 
   it("waits for saved model preferences before applying the first server edit", async () => {
     const provider = ProviderInstanceId.make("codex_work");
-    let finishRead!: (settings: ClientSettings) => void;
+    let finishRead!: (settings: StoredClientSettings) => void;
     persistenceMocks.getClientSettings.mockReturnValueOnce(
       new Promise((resolve) => {
         finishRead = resolve;
@@ -63,11 +77,13 @@ describe("client settings hydration", () => {
       },
     });
     const edited = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, await patch);
-    expect(edited.favorites).toEqual([...savedSettings.favorites, { provider, model: "new" }]);
+    expect(edited.favorites).toEqual([...savedLegacyFavorites, { provider, model: "new" }]);
     expect(edited.providerModelPreferences?.[provider]).toEqual({
       hiddenModels: ["saved-hidden", "new"],
       modelOrder: ["saved-order"],
     });
+    expect(Object.hasOwn(getClientSettings(), "favorites")).toBe(false);
+    expect(getLegacyClientSettings().favorites).toEqual(savedLegacyFavorites);
   });
 
   // regression: #16816 a failed read could overwrite synced model favorites with defaults
@@ -83,21 +99,24 @@ describe("client settings hydration", () => {
     expect(persistenceMocks.setClientSettings).not.toHaveBeenCalled();
     expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
 
-    const completedSettings = { ...savedSettings, onboardingCompletedAt };
-    await expect(persistClientSettingsUpdate(complete)).resolves.toEqual(completedSettings);
-    expect(persistenceMocks.setClientSettings).toHaveBeenCalledExactlyOnceWith(completedSettings);
+    const completedClientSettings = { ...savedClientSettings, onboardingCompletedAt };
+    await expect(persistClientSettingsUpdate(complete)).resolves.toEqual(completedClientSettings);
+    expect(persistenceMocks.setClientSettings).toHaveBeenCalledExactlyOnceWith({
+      ...savedSettings,
+      onboardingCompletedAt,
+    });
     expect(persistenceMocks.getClientSettings).toHaveBeenCalledTimes(2);
   });
 
   it("holds patches until a pending read supplies the saved preferences", async () => {
-    let finishRead!: (settings: ClientSettings) => void;
+    let finishRead!: (settings: StoredClientSettings) => void;
     persistenceMocks.getClientSettings.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           finishRead = resolve;
         }),
     );
-    const persisted = new Promise<ClientSettings>((resolve) => {
+    const persisted = new Promise<StoredClientSettings>((resolve) => {
       persistenceMocks.setClientSettings.mockImplementationOnce(async (settings) => {
         resolve(settings);
       });
@@ -112,6 +131,40 @@ describe("client settings hydration", () => {
     await hydration;
     await expect(persisted).resolves.toEqual({ ...savedSettings, wordWrap: false });
     expect(persistenceMocks.getClientSettings).toHaveBeenCalledOnce();
+  });
+
+  it("passes unmigrated legacy keys through saves and drops them once cleared", async () => {
+    const provider = ProviderInstanceId.make("codex_work");
+    const legacy: LegacyClientSettings = {
+      favorites: savedLegacyFavorites,
+      providerModelPreferences: { [provider]: { hiddenModels: ["old"], modelOrder: [] } },
+      githubStarPromptDismissed: true,
+    };
+    persistenceMocks.getClientSettings.mockResolvedValueOnce({
+      ...savedClientSettings,
+      ...legacy,
+    });
+
+    await ensureClientSettingsHydrated();
+    expect(getLegacyClientSettings()).toEqual(legacy);
+
+    await persistClientSettingsPatch({ wordWrap: false });
+    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
+      ...savedClientSettings,
+      wordWrap: false,
+      ...legacy,
+    });
+
+    await clearLegacyClientSettingsKeys([
+      "favorites",
+      "providerModelPreferences",
+      "githubStarPromptDismissed",
+    ]);
+    expect(getLegacyClientSettings()).toEqual({});
+    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
+      ...savedClientSettings,
+      wordWrap: false,
+    });
   });
 });
 
@@ -201,22 +254,23 @@ describe("onboarding completion persistence", () => {
   it("keeps onboarding incomplete after a failed save and preserves preferences on retry", async () => {
     const failure = new Error("disk full");
     const persist = vi
-      .fn<(settings: typeof DEFAULT_CLIENT_SETTINGS) => Promise<void>>()
+      .fn<(settings: StoredClientSettings) => Promise<void>>()
       .mockRejectedValueOnce(failure)
       .mockResolvedValue(undefined);
-    const existingSettings = {
+    const existingSettings: ClientSettings = {
       ...DEFAULT_CLIENT_SETTINGS,
-      timestampFormat: "12-hour" as const,
-      favorites: [
-        {
-          provider: ProviderInstanceId.make("codex_work"),
-          model: "gpt-5.6",
-        },
-      ],
+      timestampFormat: "12-hour",
     };
+    const legacyFavorites = [
+      {
+        provider: ProviderInstanceId.make("codex_work"),
+        model: "gpt-5.6",
+      },
+    ];
     __setClientSettingsForTests(existingSettings);
+    __setLegacyClientSettingsForTests({ favorites: legacyFavorites });
     const onboardingCompletedAt = "2026-09-01T12:00:00.000Z";
-    const complete = (current: typeof DEFAULT_CLIENT_SETTINGS) => ({
+    const complete = (current: ClientSettings) => ({
       ...current,
       onboardingCompletedAt,
     });
@@ -230,22 +284,26 @@ describe("onboarding completion persistence", () => {
       completedSettings,
     );
     expect(getClientSettings()).toEqual(completedSettings);
-    expect(persist).toHaveBeenLastCalledWith(completedSettings);
+    expect(persist).toHaveBeenLastCalledWith({
+      ...completedSettings,
+      favorites: legacyFavorites,
+    });
   });
 });
 
 it("uses the environment's model preferences after migration, including empty lists", () => {
-  const client = {
-    ...DEFAULT_CLIENT_SETTINGS,
-    favorites: [{ provider: ProviderInstanceId.make("codex_work"), model: "old" }],
-    providerModelPreferences: { codex_work: { hiddenModels: ["old"], modelOrder: [] } },
+  const provider = ProviderInstanceId.make("codex_work");
+  const legacy: LegacyClientSettings = {
+    favorites: [{ provider, model: "old" }],
+    providerModelPreferences: { [provider]: { hiddenModels: ["old"], modelOrder: [] } },
   };
-  expect(mergeEnvironmentSettings(DEFAULT_SERVER_SETTINGS, client).favorites).toEqual(
-    client.favorites,
-  );
+  expect(
+    mergeEnvironmentSettings(DEFAULT_SERVER_SETTINGS, DEFAULT_CLIENT_SETTINGS, legacy).favorites,
+  ).toEqual(legacy.favorites);
   const merged = mergeEnvironmentSettings(
     { ...DEFAULT_SERVER_SETTINGS, favorites: [], providerModelPreferences: {} },
-    client,
+    DEFAULT_CLIENT_SETTINGS,
+    legacy,
   );
   expect(merged.favorites).toEqual([]);
   expect(merged.providerModelPreferences).toEqual({});

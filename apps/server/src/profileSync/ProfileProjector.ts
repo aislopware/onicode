@@ -1668,6 +1668,28 @@ export interface SyncedRepoSettingsPayload {
   readonly issueTrackerBinding?: PortableIssueTrackerRepoBinding | null;
 }
 
+/**
+ * Splits a `repo-exec` key (`<repoScopeKey>/<itemKey>` or `<repoScopeKey>/mcp/<server>`) using the
+ * last separator so `github.com/o/r/item` parses repo key `github.com/o/r` and item `item`.
+ */
+export function parseRepoExecKey(
+  key: string,
+): { readonly repoScopeKey: string; readonly itemKey: string } | null {
+  const mcpIdx = key.lastIndexOf("/mcp/");
+  if (mcpIdx > 0 && mcpIdx + "/mcp/".length < key.length) {
+    return {
+      repoScopeKey: key.slice(0, mcpIdx),
+      itemKey: key.slice(mcpIdx + 1),
+    };
+  }
+  const sep = key.lastIndexOf("/");
+  if (sep <= 0 || sep >= key.length - 1) return null;
+  return {
+    repoScopeKey: key.slice(0, sep),
+    itemKey: key.slice(sep + 1),
+  };
+}
+
 export interface AppliedProjectionHashState {
   readonly entryId: string;
   readonly contentHash: string;
@@ -1692,13 +1714,13 @@ export interface ProjectorStoreHooks {
   readonly applyRepoSettings?: (
     repoScopeKey: string,
     payload: SyncedRepoSettingsPayload,
-  ) => Effect.Effect<void, ProfileSyncError>;
+  ) => Effect.Effect<void | { readonly matchedCount: number }, ProfileSyncError>;
   readonly applyRepoExec?: (input: {
     readonly repoScopeKey: string;
     readonly itemKey: string;
     readonly payload: unknown;
     readonly deleted: boolean;
-  }) => Effect.Effect<void, ProfileSyncError>;
+  }) => Effect.Effect<void | { readonly matchedCount: number }, ProfileSyncError>;
   readonly applyInstruction?: (input: {
     readonly scope: "shared" | "repo";
     readonly repoScopeKey?: string;
@@ -2882,8 +2904,17 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }),
           );
           if (applyRes._tag === "Success") {
-            markApplied(entry.ns);
-            yield* recordAppliedHash(hashRecord);
+            const matchedCount =
+              applyRes.success !== undefined &&
+              typeof applyRes.success === "object" &&
+              "matchedCount" in applyRes.success
+                ? applyRes.success.matchedCount
+                : 1;
+            // Never record an applied hash when zero bindings matched so a late bind projects it.
+            if (matchedCount > 0) {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            }
           } else {
             yield* Effect.logWarning("Failed to apply projected repo-settings; will retry", {
               key: entry.key,
@@ -2897,19 +2928,27 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       if (entry.ns === "repo-exec") {
         if (alreadyApplied) continue;
         if (hooks.applyRepoExec !== undefined) {
-          const sep = entry.key.indexOf("/");
-          if (sep > 0 && sep < entry.key.length - 1) {
+          const parsedExecKey = parseRepoExecKey(entry.key);
+          if (parsedExecKey !== null) {
             const applyRes = yield* Effect.result(
               hooks.applyRepoExec({
-                repoScopeKey: entry.key.slice(0, sep),
-                itemKey: entry.key.slice(sep + 1),
+                repoScopeKey: parsedExecKey.repoScopeKey,
+                itemKey: parsedExecKey.itemKey,
                 payload,
                 deleted: entry.deleted > 0,
               }),
             );
             if (applyRes._tag === "Success") {
-              markApplied(entry.ns);
-              yield* recordAppliedHash(hashRecord);
+              const matchedCount =
+                applyRes.success !== undefined &&
+                typeof applyRes.success === "object" &&
+                "matchedCount" in applyRes.success
+                  ? applyRes.success.matchedCount
+                  : 1;
+              if (matchedCount > 0) {
+                markApplied(entry.ns);
+                yield* recordAppliedHash(hashRecord);
+              }
             } else {
               yield* Effect.logWarning("Failed to apply projected repo-exec; will retry", {
                 key: entry.key,

@@ -24,7 +24,7 @@ export interface ProfileSyncHealthSummary {
 export function deriveProfileSyncHealth(
   status: Pick<
     ProfileSyncStatus,
-    "memberCount" | "connectedPeerCount" | "relay" | "lastReconciledAt"
+    "memberCount" | "connectedPeerCount" | "relay" | "relayUsable" | "lastReconciledAt"
   >,
   members: ReadonlyArray<ProfileSyncMemberSummary>,
   connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
@@ -42,7 +42,7 @@ export function deriveProfileSyncHealth(
       allPeersReachable: true,
     };
   }
-  const relayEnabled = status.relay?.enabled === true;
+  const relayEnabled = status.relay?.enabled === true && status.relayUsable !== false;
   let reachablePeerCount = 0;
   for (const peer of peers) {
     const recentlySynced =
@@ -68,6 +68,39 @@ export function deriveProfileSyncHealth(
     totalPeerCount,
     allPeersReachable: reachablePeerCount >= totalPeerCount,
   };
+}
+
+export type ProfileSyncBannerState = "none" | "disconnected_peers" | "relay_unusable";
+
+/**
+ * Classifies whether Synced Machines should surface a disconnected-peers warning or a separate
+ * "relay configured but unusable" warning (e.g. S3 enabled in ledger without local approval/creds).
+ */
+export function deriveProfileSyncBannerState(
+  status: Pick<
+    ProfileSyncStatus,
+    "memberCount" | "connectedPeerCount" | "relay" | "relayUsable" | "lastReconciledAt"
+  >,
+  members: ReadonlyArray<ProfileSyncMemberSummary>,
+  connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
+  nowMs: number = Date.now(),
+): ProfileSyncBannerState {
+  if (status.relay !== null && status.relay.enabled && status.relayUsable === false) {
+    return "relay_unusable";
+  }
+  if (status.memberCount > 1 && status.connectedPeerCount === 0 && status.relay === null) {
+    const peers = members.filter((member) => member.status === "active" && !member.isSelf);
+    const anyPeerConnectedOrRecent = peers.some((peer) => {
+      if (peer.connected || connectedEnvironmentIds.has(peer.environmentId)) return true;
+      if (peer.lastSyncedAt === null) return false;
+      const parsed = Date.parse(peer.lastSyncedAt);
+      return !Number.isNaN(parsed) && nowMs - parsed <= RECENT_SYNC_WINDOW_MS;
+    });
+    if (!anyPeerConnectedOrRecent) {
+      return "disconnected_peers";
+    }
+  }
+  return "none";
 }
 
 /** Formats an internal `(ns, key)` machine override pair into a clean human-readable label. */

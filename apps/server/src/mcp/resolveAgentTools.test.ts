@@ -25,7 +25,8 @@ const skill = (name: string, enabled = true) => ({ name, path: `/skills/${name}`
 const provider = (
   instanceId: ProviderInstanceId,
   skills: ReturnType<typeof skill>[],
-): ServerProvider => ({ instanceId, skills }) as unknown as ServerProvider;
+  enabled = true,
+): ServerProvider => ({ instanceId, enabled, skills }) as unknown as ServerProvider;
 
 const settings = {
   ...DEFAULT_SERVER_SETTINGS,
@@ -223,6 +224,43 @@ describe("listAgentTools", () => {
       ["deploy", undefined],
       ["lint", PLUGIN_SKILL_NATIVE_DRIVERS],
     ]);
+  });
+
+  it("skips disabled providers, honors plugin:skill switches, and preserves existing thread overrides", () => {
+    const offPluginSkill: StoredSkill = {
+      slug: "acme-off",
+      name: "off",
+      directory: "/state/off",
+      source: { _tag: "plugin", pluginId: "acme", pluginName: "Acme" },
+      installedAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      contentHash: "off",
+      nativeTo: PLUGIN_SKILL_NATIVE_DRIVERS,
+    };
+    const disabledSettings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["Acme:off"],
+    };
+    const overrides = { skills: { "codex-only": false } };
+    const listed = listAgentTools({
+      settings: disabledSettings,
+      projectId: null,
+      overrides,
+      providers: [
+        provider(claude, [skill("review")]),
+        provider(codex, [skill("codex-only"), skill("hidden-disabled")], false),
+      ],
+      stored: [offPluginSkill],
+    });
+
+    expect(listed.skills).toEqual([
+      { name: "codex-only", providers: [], settingsEnabled: true, enabled: false },
+      { name: "off", providers: [], settingsEnabled: false, enabled: false },
+      { name: "review", providers: [claude], settingsEnabled: true, enabled: true },
+    ]);
+    expect(withThreadToolSwitches(listed, overrides, { skills: { "codex-only": true } })).toEqual({
+      overrides: {},
+    });
   });
 });
 

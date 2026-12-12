@@ -1,4 +1,4 @@
-import { ClientSettingsSchema, type ClientSettings } from "@onicode/contracts";
+import { StoredClientSettingsSchema, type StoredClientSettings } from "@onicode/contracts";
 import { fromLenientJson } from "@onicode/shared/schemaJson";
 import { resolveSymlinkTarget } from "@onicode/shared/symlink";
 import * as Context from "effect/Context";
@@ -13,11 +13,11 @@ import * as Ref from "effect/Ref";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
-const ClientSettingsJson = fromLenientJson(ClientSettingsSchema);
+const ClientSettingsJson = fromLenientJson(StoredClientSettingsSchema);
 const decodeClientSettingsDocument = Schema.decodeEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
-const decodeClientSettingsValue = Schema.decodeUnknownEffect(ClientSettingsSchema);
+const decodeClientSettingsValue = Schema.decodeUnknownEffect(StoredClientSettingsSchema);
 const decodeClientSettingsJson = Effect.fnUntraced(function* (raw: string) {
   const document = yield* decodeClientSettingsDocument(raw);
   // Select the shape before validation so invalid legacy settings cannot become defaults.
@@ -65,9 +65,12 @@ export class DesktopClientSettingsWriteError extends Schema.TaggedError<DesktopC
 export class DesktopClientSettings extends Context.Service<
   DesktopClientSettings,
   {
-    readonly get: Effect.Effect<Option.Option<ClientSettings>, DesktopClientSettingsReadError>;
+    readonly get: Effect.Effect<
+      Option.Option<StoredClientSettings>,
+      DesktopClientSettingsReadError
+    >;
     readonly set: (
-      settings: ClientSettings,
+      settings: StoredClientSettings,
     ) => Effect.Effect<void, DesktopClientSettingsWriteError>;
   }
 >()("@onicode/desktop/settings/DesktopClientSettings") {}
@@ -75,7 +78,7 @@ export class DesktopClientSettings extends Context.Service<
 const readClientSettings = (
   fileSystem: FileSystem.FileSystem,
   settingsPath: string,
-): Effect.Effect<Option.Option<ClientSettings>, DesktopClientSettingsReadError> =>
+): Effect.Effect<Option.Option<StoredClientSettings>, DesktopClientSettingsReadError> =>
   fileSystem.readFileString(settingsPath).pipe(
     Effect.asSome,
     Effect.catchTags({
@@ -97,7 +100,7 @@ const readClientSettings = (
     }),
     Effect.flatMap(
       Option.match({
-        onNone: () => Effect.succeed(Option.none<ClientSettings>()),
+        onNone: () => Effect.succeed(Option.none<StoredClientSettings>()),
         onSome: (raw) =>
           decodeClientSettingsJson(raw).pipe(
             Effect.asSome,
@@ -125,7 +128,7 @@ const writeClientSettings = Effect.fnUntraced(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly settingsPath: string;
-  readonly settings: ClientSettings;
+  readonly settings: StoredClientSettings;
   readonly suffix: string;
 }): Effect.fn.Return<void, DesktopClientSettingsWriteError> {
   const targetPath = yield* resolveSymlinkTarget(input.settingsPath).pipe(
@@ -215,7 +218,7 @@ export const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(DesktopClientSettings, make);
 
-export const layerTest = (initialSettings: Option.Option<ClientSettings> = Option.none()) =>
+export const layerTest = (initialSettings: Option.Option<StoredClientSettings> = Option.none()) =>
   Layer.effect(
     DesktopClientSettings,
     Effect.gen(function* () {

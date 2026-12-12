@@ -9,6 +9,7 @@ import {
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
 } from "@onicode/contracts";
+import { normalizeGitRemoteUrl } from "@onicode/shared/git";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -40,6 +41,13 @@ function hasPersistedSyncProfile(stateDir: string): boolean {
   }
 }
 
+export type ProjectMemoryScopeReason =
+  | "bound"
+  | "standalone"
+  | "unlinked"
+  | "unbound"
+  | "unresolved";
+
 /** One project's memory scope: its repository's, shared by every worktree and clone of it. */
 export interface ProjectMemoryScope {
   readonly projectId: ProjectId;
@@ -48,11 +56,13 @@ export interface ProjectMemoryScope {
   readonly workspaceRoot: string;
   /** The `local:` scope the project used before its repository had a remote. */
   readonly localScope: MemoryScopeId;
+  /** Why this scope was selected; `lastKnownScope` fallback applies ONLY to `"unresolved"`. */
+  readonly reason: ProjectMemoryScopeReason;
   /** The folder is missing, so whether its repository has a remote cannot be told. */
   readonly unresolved?: boolean;
   /** Sticky bound repository scope key when bound via `repo_bindings`. */
   readonly repoScopeKey?: string;
-  /** True when git remote URL changed after the project was bound (never auto-rebound). */
+  /** True when git remote identity changed after the project was bound (never auto-rebound). */
   readonly remoteChanged?: boolean;
 }
 
@@ -134,15 +144,23 @@ export const layer = Layer.effect(
               label: project.title,
               workspaceRoot: project.workspaceRoot,
               localScope,
+              reason: "unlinked",
               ...(unresolved ? { unresolved } : {}),
             } satisfies ProjectMemoryScope;
           }
           if (binding.value.repoScopeKey !== null) {
             const boundKey = binding.value.repoScopeKey;
+            const baseBoundKey = (boundKey.split("::")[0] ?? boundKey).trim().toLowerCase();
+            const currentGroupingKey =
+              identity === null ? null : repositoryGroupingKeyOf(identity).trim().toLowerCase();
+            const boundRemoteKey =
+              binding.value.remoteUrlAtBind !== null
+                ? normalizeGitRemoteUrl(binding.value.remoteUrlAtBind).trim().toLowerCase()
+                : null;
             const remoteChanged =
-              binding.value.remoteUrlAtBind !== null &&
-              identity !== null &&
-              identity.locator.remoteUrl !== binding.value.remoteUrlAtBind;
+              currentGroupingKey !== null &&
+              currentGroupingKey !== baseBoundKey &&
+              (boundRemoteKey === null || currentGroupingKey !== boundRemoteKey);
             return {
               projectId: project.id,
               scope: repoScope(boundKey),
@@ -152,6 +170,7 @@ export const layer = Layer.effect(
                   : (repositoryGroupingDisplayNameOf(identity) ?? project.title),
               workspaceRoot: project.workspaceRoot,
               localScope,
+              reason: "bound",
               repoScopeKey: boundKey,
               ...(remoteChanged ? { remoteChanged } : {}),
               ...(unresolved ? { unresolved } : {}),
@@ -166,6 +185,7 @@ export const layer = Layer.effect(
             label: project.title,
             workspaceRoot: project.workspaceRoot,
             localScope,
+            reason: "unbound",
             ...(unresolved ? { unresolved } : {}),
           } satisfies ProjectMemoryScope;
         }
@@ -180,6 +200,7 @@ export const layer = Layer.effect(
             : (repositoryGroupingDisplayNameOf(identity) ?? project.title),
         workspaceRoot: project.workspaceRoot,
         localScope,
+        reason: identity === null ? "unresolved" : "standalone",
         ...(unresolved ? { unresolved } : {}),
       } satisfies ProjectMemoryScope;
     });

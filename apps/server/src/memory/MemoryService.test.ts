@@ -30,14 +30,17 @@ import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as InstructionsService from "../instructions/InstructionsService.ts";
-import { MemoryProjects } from "./MemoryProjects.ts";
+import { MemoryProjects, type ProjectMemoryScopeReason } from "./MemoryProjects.ts";
+import { MEMORY_INDEX_HEADER } from "./memoryPrompts.ts";
 import { type MemoryAgent, MemoryService } from "./MemoryService.ts";
 import {
+  evaluateTidySuggestion,
   make as makeMemoryService,
   memoryWriteRefusal,
   noteSearchTokens,
   scoreNote,
   screenNoteText,
+  shouldRunNightlyConsolidation,
   WRITES_PER_TURN,
 } from "./MemoryServiceLive.ts";
 import { GLOBAL_SCOPE, MemoryStore, make as makeStore, repoScope } from "./MemoryStore.ts";
@@ -57,6 +60,8 @@ interface Fixture {
   localScope: MemoryScopeId;
   /** The project's folder is missing. */
   unresolved: boolean;
+  /** Optional explicit scope reason; defaults to `"unresolved"` for local or `"standalone"` for repo. */
+  reason?: ProjectMemoryScopeReason | undefined;
   readonly promoted: Array<{ readonly scope: AgentInstructionsScope; readonly text: string }>;
   /** The store's next move of a file with this name fails, as an interrupted one would. */
   failMove?: string | undefined;
@@ -132,6 +137,9 @@ const withMemory = <A, E>(
       label: "acme/app",
       workspaceRoot: "/work/app",
       localScope: fixture.localScope,
+      reason:
+        fixture.reason ??
+        (fixture.unresolved || fixture.scope === fixture.localScope ? "unresolved" : "standalone"),
       ...(fixture.unresolved ? { unresolved: true } : {}),
     });
     const projects = MemoryProjects.of({
@@ -174,14 +182,18 @@ const withMemory = <A, E>(
 
 const recordingSink = () => {
   const counts: Array<Record<string, string | boolean>> = [];
+  const tidySuggestions: Array<Record<string, string | boolean>> = [];
   const samples: Array<readonly [string, number, Record<string, string | boolean>]> = [];
   const sink: FeatureMetrics.SentryMetricsApi = {
     count: (name, value, { attributes }) => {
       if (name === "memory.action") counts.push({ ...attributes, value: String(value) });
+      if (name === "memory.tidy_suggestion") {
+        tidySuggestions.push({ ...attributes, value: String(value) });
+      }
     },
     distribution: (name, value, { attributes }) => samples.push([name, value, attributes]),
   };
-  return { sink, counts, samples };
+  return { sink, counts, tidySuggestions, samples };
 };
 
 const writeFile = (file: string, contents: string) =>
@@ -445,9 +457,25 @@ describe("MemoryService", () => {
           { action: "delete", actor: "agent", outcome: "ok", scope: "global", value: "1" },
           { action: "undo", actor: "user", outcome: "ok", scope: "project", value: "1" },
         ]);
+        const expectedPrefLine =
+          "- [Run focused checks](run-focused-checks.md) (feedback): Run vp run check:changed, never repo-wide checks";
         assert.deepStrictEqual(
           metrics.samples.map(([name, bytes, attributes]) => [name, bytes, attributes]),
-          [["context.bytes", new TextEncoder().encode(index).byteLength, { part: "memory_index" }]],
+          [
+            ["context.bytes", new TextEncoder().encode(index).byteLength, { part: "memory_index" }],
+            [
+              "memory.index.bytes",
+              new TextEncoder().encode(MEMORY_INDEX_HEADER).byteLength,
+              { part: "header" },
+            ],
+            [
+              "memory.index.bytes",
+              new TextEncoder().encode(expectedPrefLine).byteLength,
+              { part: "preferences" },
+            ],
+            ["memory.index.bytes", 0, { part: "facts" }],
+            ["memory.index.bytes", 0, { part: "tail" }],
+          ],
         );
       }),
     ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
@@ -854,6 +882,7 @@ describe("MemoryService", () => {
                 return {} as never;
               }),
             list: () => Effect.sync(() => ({ tasks: listedTasks }) as never),
+            checkMemoryConsolidationDuplicates: () => Effect.succeed([]),
           });
           const settings = (defaultModelSelection: typeof model | null) =>
             Layer.mock(ServerSettingsService)({
@@ -1016,6 +1045,7 @@ describe("MemoryService", () => {
               activeRunId = scheduledRunId;
               return { task: { id: taskId }, threadId: ThreadId.make("sched-thread-1") } as never;
             }),
+          checkMemoryConsolidationDuplicates: () => Effect.succeed([]),
         });
         const schedLayers = Layer.mergeAll(tidyLayers, scheduled);
         yield* memory
@@ -1094,6 +1124,367 @@ describe("MemoryService", () => {
           assert.deepStrictEqual(noProject.foundInOtherScope, [
             { name: "global-only", scope: GLOBAL_SCOPE },
           ]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "keeps unlinked and fail-closed unbound projects local even when config.roots remembers a repo scope (B1)",
+    () =>
+      withMemory((fixture) =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          const store = yield* MemoryStore;
+
+          // First bind the project so config.roots remembers `github.com/acme/app`.
+          fixture.scope = repo;
+          fixture.reason = "bound";
+          const boundSave = yield* memory.agentSave(agent(), note({ name: "bound-note" }));
+          assert.strictEqual(boundSave.scope, repo);
+          const recordedRoot = (yield* store.config).roots?.["local:/work/app"];
+          assert.deepStrictEqual(recordedRoot, {
+            key: "github.com/acme/app",
+            label: "acme/app",
+            reason: "bound",
+          });
+
+          // Unlink: must stay local and must not rekey into `repo`, despite `config.roots`.
+          fixture.scope = localRepo;
+          fixture.reason = "unlinked";
+          const unlinkedSave = yield* memory.agentSave(agent(), note({ name: "unlinked-note" }));
+          assert.strictEqual(unlinkedSave.scope, localRepo);
+          const listedAfterUnlink = yield* memory.list;
+          assert.deepStrictEqual(
+            listedAfterUnlink.scopes
+              .find((entry) => entry.scope === localRepo)
+              ?.notes.map((entry) => entry.name),
+            ["unlinked-note"],
+          );
+          assert.deepStrictEqual(
+            listedAfterUnlink.scopes
+              .find((entry) => entry.scope === repo)
+              ?.notes.map((entry) => entry.name),
+            ["bound-note"],
+          );
+
+          // Fail-closed unbound in a Sync Profile: must also stay local despite `config.roots`.
+          fixture.scope = localRepo;
+          fixture.reason = "unbound";
+          const unboundSave = yield* memory.agentSave(agent(), note({ name: "unbound-note" }));
+          assert.strictEqual(unboundSave.scope, localRepo);
+
+          // Unresolved lookup (e.g. unmounted volume or transient git failure): falls back to remembered repo.
+          fixture.scope = localRepo;
+          fixture.reason = "unresolved";
+          const unresolvedSave = yield* memory.agentSave(agent(), note({ name: "recovered-note" }));
+          assert.strictEqual(unresolvedSave.scope, repo);
+        }),
+      ),
+  );
+
+  it.effect(
+    "computes tidySuggestion eligibility, cooldown, dismissal, acceptance, and remote-owner suppression",
+    () => {
+      const metrics = recordingSink();
+      return withMemory(() =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          const store = yield* MemoryStore;
+          const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
+          const settings = Layer.mock(ServerSettingsService)({
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              defaultModelSelection: model,
+            }),
+          });
+          const launcher = Layer.mock(ThreadLaunchService)({
+            launch: (input) =>
+              Effect.succeed({
+                threadId: input.threadId ?? ThreadId.make("tidy-thread-1"),
+                projection: { runs: [{ id: RunId.make("tidy-run-1") }] },
+              } as never),
+          });
+          const projections = Layer.mock(ProjectionStoreV2)({
+            getThreadShell: () => Effect.succeed({ activeRunId: null } as never),
+          });
+          const tidyLayers = Layer.mergeAll(settings, launcher, projections);
+
+          // Below threshold (< 25 notes and <= 16 facts): no nudge.
+          for (let i = 0; i < 5; i += 1) {
+            yield* memory.write({
+              scope: repo,
+              type: "project",
+              name: `fact-${i}`,
+              title: `Fact ${i}`,
+              description: `Repo fact number ${i}`,
+              body: `Body ${i}`,
+            });
+          }
+          const smallList = yield* memory.list;
+          assert.isUndefined(
+            smallList.scopes.find((entry) => entry.scope === repo)?.tidySuggestion,
+          );
+
+          // 18 facts (< 25 notes) compacts the turn index (top 16 full + 2 in name-only tail),
+          // triggering tidySuggestion with indexOmitted still 0.
+          for (let i = 5; i < 18; i += 1) {
+            yield* memory.write({
+              scope: repo,
+              type: "project",
+              name: `fact-${i}`,
+              title: `Fact ${i}`,
+              description: `Repo fact number ${i}`,
+              body: `Body ${i}`,
+            });
+          }
+          const compactedScope = (yield* memory.list).scopes.find((entry) => entry.scope === repo);
+          assert.strictEqual(compactedScope?.indexOmitted, 0);
+          assert.deepStrictEqual(compactedScope?.tidySuggestion, {
+            reason: "index_compacted",
+            noteCount: 18,
+          });
+          // Repeated list polls in the same window do not double-count `shown`.
+          yield* memory.list;
+          assert.deepStrictEqual(metrics.tidySuggestions, [{ action: "shown", value: "1" }]);
+
+          // A remote peer owning consolidation suppresses the nudge.
+          const remoteOwnedTasks = Layer.mock(ScheduledTaskService)({
+            list: () => Effect.succeed({ tasks: [] } as never),
+            checkMemoryConsolidationDuplicates: (repoKey) =>
+              Effect.succeed([
+                {
+                  ownerMemberId: "member-remote",
+                  ownerLabel: "Mac Studio",
+                  taskId: ScheduledTaskId.make("remote-task"),
+                  title: "Consolidate memory",
+                  repoScopeKey: repoKey,
+                  warning: `Memory consolidation for ${repoKey} is already enabled on Mac Studio.`,
+                },
+              ]),
+          });
+          const remoteSuppressed = yield* memory.list.pipe(Effect.provide(remoteOwnedTasks));
+          assert.isUndefined(
+            remoteSuppressed.scopes.find((entry) => entry.scope === repo)?.tidySuggestion,
+          );
+
+          // Dismiss persists dismissedAt in config.json and hides the nudge for 7 days.
+          const dismissed = yield* memory.tidy({ projectId, dismiss: true });
+          assert.deepStrictEqual(dismissed, { scope: repo, threadId: null });
+          assert.isDefined((yield* store.config).tidy?.["github.com/acme/app"]?.dismissedAt);
+          assert.isUndefined(
+            (yield* memory.list).scopes.find((entry) => entry.scope === repo)?.tidySuggestion,
+          );
+
+          yield* TestClock.adjust("6 days");
+          assert.isUndefined(
+            (yield* memory.list).scopes.find((entry) => entry.scope === repo)?.tidySuggestion,
+          );
+
+          yield* TestClock.adjust("1 day");
+          const afterCooldown = (yield* memory.list).scopes.find((entry) => entry.scope === repo);
+          assert.deepStrictEqual(afterCooldown?.tidySuggestion, {
+            reason: "index_compacted",
+            noteCount: 18,
+          });
+
+          // Accepting via tidy records lastRunAt and emits `accepted`.
+          yield* memory.tidy({ projectId }).pipe(Effect.provide(tidyLayers));
+          assert.isDefined((yield* store.config).tidy?.["github.com/acme/app"]?.lastRunAt);
+
+          // Even 8 days later, unchanged notes do not re-trigger the nudge.
+          yield* TestClock.adjust("8 days");
+          assert.isUndefined(
+            (yield* memory.list).scopes.find((entry) => entry.scope === repo)?.tidySuggestion,
+          );
+
+          // Changing a note after the 7-day cooldown re-enables the nudge.
+          yield* TestClock.adjust("1 second");
+          yield* memory.write({
+            scope: repo,
+            type: "project",
+            name: "fact-18",
+            title: "Fact 18",
+            description: "Fresh fact after cooldown",
+            body: "Updated.",
+          });
+          assert.deepStrictEqual(
+            (yield* memory.list).scopes.find((entry) => entry.scope === repo)?.tidySuggestion,
+            { reason: "index_compacted", noteCount: 19 },
+          );
+          assert.deepStrictEqual(
+            metrics.tidySuggestions.map((entry) => entry.action),
+            ["shown", "dismissed", "shown", "accepted", "shown"],
+          );
+        }),
+      ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+    },
+  );
+
+  it.effect(
+    "gates nightly automatic tidying below threshold and checks remote duplicate consolidation owners",
+    () =>
+      withMemory(() =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          const store = yield* MemoryStore;
+          const fs = yield* FileSystem.FileSystem;
+          const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
+          const upserts: Array<ScheduledTaskUpsertInput> = [];
+          const duplicateChecks: Array<string> = [];
+          const taskId = ScheduledTaskId.make("task-nightly-1");
+
+          const tasks = Layer.mock(ScheduledTaskService)({
+            upsert: (input) =>
+              Effect.sync(() => {
+                upserts.push(input);
+                return { task: { id: input.id ?? taskId } } as never;
+              }),
+            delete: () => Effect.succeed({} as never),
+            list: () =>
+              Effect.succeed({ tasks: [{ id: taskId, enabled: true, projectId }] } as never),
+            checkMemoryConsolidationDuplicates: (repoKey) =>
+              Effect.sync(() => {
+                duplicateChecks.push(repoKey);
+                return [
+                  {
+                    ownerMemberId: "member-studio",
+                    ownerLabel: "Mac Studio",
+                    taskId: ScheduledTaskId.make("remote-tidy"),
+                    title: "Consolidate memory",
+                    repoScopeKey: repoKey,
+                    warning: `Memory consolidation for ${repoKey} is already enabled on Mac Studio ("Consolidate memory").`,
+                  },
+                ];
+              }),
+          });
+          const settings = Layer.mock(ServerSettingsService)({
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              defaultModelSelection: model,
+            }),
+          });
+          const layers = Layer.merge(tasks, settings);
+
+          // Below threshold (3 preference notes): nightly gate file stays absent so 04:00 run skips.
+          for (let i = 0; i < 3; i += 1) {
+            yield* memory.write({
+              scope: repo,
+              type: "feedback",
+              name: `pref-${i}`,
+              title: `Pref ${i}`,
+              description: `Rule ${i}`,
+              body: `Body ${i}`,
+            });
+          }
+
+          const enabled = yield* memory
+            .setConsolidation({ projectId, enabled: true })
+            .pipe(Effect.provide(layers));
+          assert.deepStrictEqual(duplicateChecks, ["github.com/acme/app"]);
+          assert.strictEqual(enabled.duplicateWarnings?.length, 1);
+          assert.include(enabled.duplicateWarnings?.[0]?.warning ?? "", "Mac Studio");
+          assert.isString(upserts[0]?.gateScript);
+          const gateFile = store.consolidationGateFile(repo);
+          assert.isFalse(yield* fs.exists(gateFile));
+
+          // Crossing 25 notes creates the gate marker file so the nightly run executes.
+          for (let i = 3; i < 25; i += 1) {
+            yield* memory.write({
+              scope: repo,
+              type: "feedback",
+              name: `pref-${i}`,
+              title: `Pref ${i}`,
+              description: `Rule ${i}`,
+              body: `Body ${i}`,
+            });
+          }
+          assert.isTrue(yield* fs.exists(gateFile));
+
+          // A consolidation write records lastRunAt and clears the gate until notes change again.
+          yield* TestClock.adjust("1 second");
+          yield* memory.agentUpdate(agent({ scheduledTaskId: taskId, turnKey: "nightly:run-1" }), {
+            name: "pref-0",
+            body: "Consolidated.",
+          });
+          assert.isFalse(yield* fs.exists(gateFile));
+
+          // A later user/agent edit re-opens the gate.
+          yield* TestClock.adjust("1 second");
+          yield* memory.write({
+            scope: repo,
+            type: "feedback",
+            name: "pref-25",
+            title: "Pref 25",
+            description: "New rule",
+            body: "Body 25",
+          });
+          assert.isTrue(yield* fs.exists(gateFile));
+
+          // Disabling automatic tidying cleans up the gate marker.
+          yield* memory
+            .setConsolidation({ projectId, enabled: false })
+            .pipe(Effect.provide(layers));
+          assert.isFalse(yield* fs.exists(gateFile));
+
+          // Pure threshold & suggestion helpers agree on boundary conditions.
+          assert.isFalse(
+            shouldRunNightlyConsolidation({
+              noteCount: 24,
+              indexCompacted: false,
+              latestNoteAt: "2026-12-10T00:00:00.000Z",
+              lastConsolidationAt: undefined,
+            }),
+          );
+          assert.deepStrictEqual(
+            evaluateTidySuggestion({
+              noteCount: 25,
+              indexCompacted: false,
+              latestNoteAt: "2026-12-10T00:00:00.000Z",
+              lastConsolidationAt: undefined,
+              dismissedAt: undefined,
+              nowMs: Date.UTC(2026, 11, 10),
+              hasOwner: false,
+              hasActiveProject: true,
+            }),
+            { reason: "note_count", noteCount: 25 },
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "tracks agentRead usage in a day-bucketed local sidecar without busting same-day prompt cache",
+    () =>
+      withMemory(() =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          for (let i = 0; i < 18; i += 1) {
+            yield* TestClock.adjust("1 minute");
+            yield* memory.write({
+              scope: repo,
+              type: "project",
+              name: `repo-fact-${String(i).padStart(2, "0")}`,
+              title: `Repo fact ${i}`,
+              description: `Description for fact ${i}`,
+              body: `Body ${i}`,
+            });
+          }
+
+          // Before reading, oldest fact (repo-fact-00) sits in the compact name-only tail.
+          const beforeRead = yield* memory.indexFor(projectId);
+          assert.notInclude(beforeRead, "(repo-fact-00.md)");
+          assert.include(beforeRead, "repo-fact-00");
+
+          // Reading repo-fact-00 today records today's bucket but must NOT reorder today's index.
+          yield* memory.agentRead(agent(), { names: ["repo-fact-00"] });
+          yield* memory.agentRead(agent(), { names: ["repo-fact-00"] });
+          const sameDay = yield* memory.indexFor(projectId);
+          assert.strictEqual(sameDay, beforeRead);
+
+          // On the next UTC day, prior-day reads promote repo-fact-00 into the full fact lines.
+          yield* TestClock.adjust("1 day");
+          const nextDay = yield* memory.indexFor(projectId);
+          assert.include(nextDay, "(repo-fact-00.md)");
         }),
       ),
   );

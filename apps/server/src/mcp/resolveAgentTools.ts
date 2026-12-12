@@ -1,10 +1,8 @@
 import {
   type AgentToolsList,
   type AgentToolsMcpServer,
-  type AgentToolsSkill,
   mcpServerTransportSummary,
   type ProjectId,
-  type ProviderInstanceId,
   type ResolvedMcpServer,
   type ServerProvider,
   type ServerSettings,
@@ -13,7 +11,6 @@ import {
 import {
   applyThreadToolOverrides,
   isOniMcpServer,
-  isSkillDisabled,
   withThreadToolOverride,
 } from "@onicode/shared/agentTools";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
@@ -32,8 +29,13 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import type { LinkedNativeSkill } from "../skills/providerSkills.ts";
-import { skillSlugFor } from "../skills/skillTree.ts";
-import type { StoredSkill } from "../skills/SkillStore.ts";
+import {
+  applySkillOverrides,
+  pluginNamesBySkill,
+  resolveDeliveredSkills,
+  resolveSkillCatalog,
+} from "../skills/resolveSkills.ts";
+import { SkillStore, type StoredSkill } from "../skills/SkillStore.ts";
 import { EMPTY_PLUGIN_TOOLS, type PluginToolsSnapshot } from "../plugins/PluginMcpServers.ts";
 import { pluginSessionTools } from "../plugins/PluginService.ts";
 import { leftOutEnvironmentReferences } from "./mcpEnvironmentReferences.ts";
@@ -51,9 +53,12 @@ export function resolveAgentTools(
   plugins: PluginToolsSnapshot = EMPTY_PLUGIN_TOOLS,
 ): McpProviderSessionTools {
   const withPlugins = withPluginServers(settings, plugins);
-  const effective = applyThreadToolOverrides(
-    resolveProjectSettings(withPlugins, projectId).settings,
+  const project = resolveProjectSettings(withPlugins, projectId).settings;
+  const effective = applyThreadToolOverrides(project, threadOverrides);
+  const disabledSkills = applySkillOverrides(
+    project.disabledSkills,
     threadOverrides,
+    pluginNamesBySkill(undefined, plugins.plugins),
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
@@ -63,7 +68,7 @@ export function resolveAgentTools(
   const disabledAgentMcpServers = settings.disabledAgentMcpServers.filter(
     (name) => !isOniMcpServer(withPlugins, name),
   );
-  return agentTools(servers, effective.disabledSkills, [], {
+  return agentTools(servers, disabledSkills, [], {
     ...plugins,
     ...(disabledAgentMcpServers.length === 0 ? {} : { disabledAgentMcpServers }),
   });
@@ -149,48 +154,12 @@ export function withOnicodeSkills(
   stored: ReadonlyArray<StoredSkill>,
   linked: ReadonlyArray<LinkedNativeSkill> = [],
 ): McpProviderSessionTools {
-  const owned = stored.filter((skill) => skill.source._tag !== "native");
-  const names = new Set(owned.map((skill) => skill.name.toLowerCase()));
-  const slugs = new Set(owned.map((skill) => skill.slug));
-  const linkedSkills = linked
-    .filter((skill) => !names.has(skill.name.toLowerCase()))
-    .map((skill): OnicodeSessionSkill => {
-      const base = skillSlugFor(skill.name);
-      let slug = base;
-      for (let index = 2; slugs.has(slug); index++) slug = `${base.slice(0, 60)}-${index}`;
-      slugs.add(slug);
-      return {
-        slug,
-        name: skill.name,
-        ...(skill.description === undefined ? {} : { description: skill.description }),
-        directory: skill.directory,
-        contentHash: `native:${skill.path}`,
-        nativeTo: skill.nativeTo,
-      };
-    });
-  const onicodeSkills = [
-    ...owned
-      .filter(
-        (skill) =>
-          skill.source._tag !== "plugin" ||
-          !isSkillDisabled(tools.disabledSkills, `${skill.source.pluginName}:${skill.name}`),
-      )
-      .map((skill): OnicodeSessionSkill => ({
-        slug: skill.slug,
-        name: skill.name,
-        ...(skill.description === undefined ? {} : { description: skill.description }),
-        directory: skill.directory,
-        contentHash: skill.contentHash,
-        ...(skill.nativeTo === undefined ? {} : { nativeTo: skill.nativeTo }),
-      })),
-    ...linkedSkills,
-  ].filter((skill) => !isSkillDisabled(tools.disabledSkills, skill.name));
   return agentTools(
     tools.servers,
     tools.disabledSkills,
     tools.leftOut,
     agentToolExtras(tools),
-    onicodeSkills,
+    resolveDeliveredSkills({ disabledSkills: tools.disabledSkills, stored, linked }),
   );
 }
 
@@ -236,6 +205,7 @@ export function listAgentTools(input: {
   /** Trusted repository servers that run a workspace file: only Full access threads start them. */
   readonly fullAccessOnly?: ReadonlySet<string>;
   readonly plugins?: PluginToolsSnapshot;
+  readonly stored?: ReadonlyArray<StoredSkill>;
 }): AgentToolsList {
   const plugins = input.plugins ?? EMPTY_PLUGIN_TOOLS;
   const pluginOf = new Map(
@@ -270,33 +240,18 @@ export function listAgentTools(input: {
       };
     })
     .toSorted(byName);
-  const skills = new Map<
-    string,
-    { name: string; description?: string; providers: ProviderInstanceId[] }
-  >();
-  for (const provider of input.providers) {
-    const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
-    for (const skill of workspace?.skills ?? provider.skills) {
-      if (!skill.enabled) continue;
-      const key = skill.name.toLowerCase();
-      const entry = skills.get(key) ?? {
-        name: skill.name,
-        ...(skill.description === undefined ? {} : { description: skill.description }),
-        providers: [],
-      };
-      if (!entry.providers.includes(provider.instanceId)) entry.providers.push(provider.instanceId);
-      skills.set(key, entry);
-    }
-  }
+  const catalog = resolveSkillCatalog({
+    stored: input.stored,
+    providers: input.providers,
+    settings: input.settings,
+    projectId: input.projectId,
+    overrides: input.overrides,
+    cwd: input.cwd,
+    plugins: plugins.plugins,
+  });
   return {
     mcpServers,
-    skills: [...skills.values()]
-      .map((skill): AgentToolsSkill => ({
-        ...skill,
-        settingsEnabled: !isSkillDisabled(project.disabledSkills, skill.name),
-        enabled: !isSkillDisabled(effective.disabledSkills, skill.name),
-      }))
-      .toSorted(byName),
+    skills: catalog.agentToolsSkills,
   };
 }
 
@@ -390,6 +345,8 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
 }) {
   const { cwd, settings, providers } = yield* threadToolsContext(input);
   const plugins = yield* pluginSessionTools;
+  const skillStore = yield* Effect.serviceOption(SkillStore);
+  const stored = Option.isSome(skillStore) ? yield* skillStore.value.list : [];
   const overrides = input.thread?.toolOverrides;
   // Sessions read the login shell through the server's spawner; without one, only the environment.
   const leftOut = yield* leftOutEnvironmentReferences(
@@ -422,5 +379,6 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
     leftOut,
     fullAccessOnly,
     plugins,
+    stored,
   });
 });

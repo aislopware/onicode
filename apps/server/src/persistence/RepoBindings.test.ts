@@ -72,4 +72,40 @@ describe("RepoBindingRepository", () => {
       assert.strictEqual((yield* repo.list()).length, 1);
     }).pipe(Effect.provide(makeLayer())),
   );
+
+  it.effect(
+    "re-binding updates canonical scope key and remoteUrlAtBind cleanly without resurrecting unlinked rows",
+    () =>
+      Effect.gen(function* () {
+        const repo = yield* RepoBindings.RepoBindingRepository;
+        const p1 = ProjectId.make("project-rebind");
+
+        yield* repo.bind({
+          projectId: p1,
+          repoScopeKey: "github.com/acme/original",
+          boundVia: "grandfathered",
+          boundAt: "2026-12-09T00:00:00.000Z",
+          remoteUrlAtBind: "https://github.com/acme/original.git",
+        });
+
+        const rebound = yield* repo.bind({
+          projectId: p1,
+          repoScopeKey: "github.com/acme/renamed",
+          boundVia: "confirmed",
+          boundAt: "2026-12-09T01:00:00.000Z",
+          remoteUrlAtBind: "git@github.com:acme/renamed.git",
+        });
+        assert.strictEqual(rebound.repoScopeKey, "github.com/acme/renamed");
+        assert.strictEqual(rebound.boundVia, "confirmed");
+        assert.strictEqual(rebound.remoteUrlAtBind, "git@github.com:acme/renamed.git");
+        assert.deepStrictEqual(
+          (yield* repo.listByRepoScopeKey("github.com/acme/original")).map((b) => b.projectId),
+          [],
+        );
+        assert.deepStrictEqual(
+          (yield* repo.listByRepoScopeKey("github.com/acme/renamed")).map((b) => b.projectId),
+          [p1],
+        );
+      }).pipe(Effect.provide(makeLayer())),
+  );
 });

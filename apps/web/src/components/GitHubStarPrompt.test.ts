@@ -1,12 +1,11 @@
 import {
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
-  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type AuthEnvironmentScope,
   type AuthSessionState,
-  type ClientSettings,
+  type LegacyClientSettings,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@onicode/contracts";
@@ -77,7 +76,8 @@ const {
     envs: new Map<EnvironmentId, MockEnvState>(),
   },
   clientSettingsState: {
-    value: null as ClientSettings | null,
+    legacy: {} as LegacyClientSettings,
+    clearedLegacyKeys: [] as Array<keyof LegacyClientSettings>,
     hydrated: true,
     hydrateError: null as Error | null,
     listeners: new Set<() => void>(),
@@ -162,6 +162,17 @@ vi.mock("../state/session", async () => {
   };
 });
 vi.mock("../hooks/useSettings", () => ({
+  clearLegacyClientSettingsKeys: async (keys: ReadonlyArray<keyof LegacyClientSettings>) => {
+    const next: Record<string, unknown> = { ...clientSettingsState.legacy };
+    for (const key of keys) {
+      if (next[key] !== undefined) {
+        delete next[key];
+        clientSettingsState.clearedLegacyKeys.push(key);
+      }
+    }
+    clientSettingsState.legacy = next as LegacyClientSettings;
+    for (const listener of clientSettingsState.listeners) listener();
+  },
   ensureClientSettingsHydrated: async () => {
     if (clientSettingsState.hydrateError) throw clientSettingsState.hydrateError;
     if (!clientSettingsState.hydrated) {
@@ -169,19 +180,7 @@ vi.mock("../hooks/useSettings", () => ({
       for (const listener of clientSettingsState.hydrationListeners) listener();
     }
   },
-  getClientSettings: () => clientSettingsState.value!,
-  isClientSettingsHydrated: () => clientSettingsState.hydrated,
-  persistClientSettingsUpdate: async (updateFn: (current: ClientSettings) => ClientSettings) => {
-    if (clientSettingsState.hydrateError) throw clientSettingsState.hydrateError;
-    if (!clientSettingsState.hydrated) {
-      clientSettingsState.hydrated = true;
-      for (const listener of clientSettingsState.hydrationListeners) listener();
-    }
-    const next = updateFn(clientSettingsState.value!);
-    clientSettingsState.value = next;
-    for (const listener of clientSettingsState.listeners) listener();
-    return next;
-  },
+  getLegacyClientSettings: () => clientSettingsState.legacy,
   subscribeClientSettings: (listener: () => void) => {
     clientSettingsState.listeners.add(listener);
     return () => {
@@ -278,6 +277,7 @@ function setup({
   alreadyStarred = false,
   clientHydrated = true,
   clientHydrateError = null as Error | null,
+  legacyDismissed = false,
   serverSettings = DEFAULT_SERVER_SETTINGS as ServerSettings | null,
   localDismissed = false,
 } = {}) {
@@ -317,7 +317,8 @@ function setup({
   registryState.envs.clear();
   setEnvironment(environmentId, { settings: serverSettings });
 
-  clientSettingsState.value = DEFAULT_CLIENT_SETTINGS;
+  clientSettingsState.legacy = legacyDismissed ? { githubStarPromptDismissed: true } : {};
+  clientSettingsState.clearedLegacyKeys = [];
   clientSettingsState.hydrated = clientHydrated;
   clientSettingsState.hydrateError = clientHydrateError;
   clientSettingsState.listeners.clear();
@@ -383,15 +384,46 @@ describe("recordPromptSent", () => {
     add.mock.lastCall?.[0].onClose?.();
     await vi.advanceTimersByTimeAsync(0);
     expect(store.get(DISMISSED_KEY)).toBe("true");
-    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
     expect(serverDismissed(environmentId)).toBe(true);
 
-    // A reinstall or a new browser has empty client stores; the server still holds the dismissal.
+    // A reinstall or a new browser has empty localStorage; the server still holds the dismissal.
     store.delete(DISMISSED_KEY);
-    clientSettingsState.value = DEFAULT_CLIENT_SETTINGS;
     session = await startSession();
     for (let sent = 0; sent < 10; sent++) await session.send();
     expect(add).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+
+  it("uses localStorage as offline fallback and syncs to server on connect", async () => {
+    const store = setup({ sent: 5, localDismissed: true, serverSettings: null });
+    setEnvironment(environmentId, { phase: "disconnected", settings: null });
+    const session = await startSession();
+    const stop = session.startSync();
+    await session.send();
+    expect(add).not.toHaveBeenCalled();
+    expect(store.get(DISMISSED_KEY)).toBe("true");
+
+    setEnvironment(environmentId, { phase: "connected", settings: DEFAULT_SERVER_SETTINGS });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(serverDismissed(environmentId)).toBe(true);
+    stop();
+    vi.unstubAllGlobals();
+  });
+
+  it("migrates legacy client dismissal to server and localStorage, then clears the legacy key", async () => {
+    const store = setup({ sent: 5, legacyDismissed: true });
+    const session = await startSession();
+    const stop = session.startSync();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(store.get(DISMISSED_KEY)).toBe("true");
+    expect(serverDismissed(environmentId)).toBe(true);
+    expect(clientSettingsState.clearedLegacyKeys).toEqual(["githubStarPromptDismissed"]);
+    expect(clientSettingsState.legacy).toEqual({});
+
+    await session.send();
+    expect(add).not.toHaveBeenCalled();
+    stop();
     vi.unstubAllGlobals();
   });
 });

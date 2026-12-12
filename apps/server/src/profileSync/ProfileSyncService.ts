@@ -20,11 +20,14 @@ import {
   ProfileReplicaId,
   type ProfileSyncAttentionItem,
   type ProfileSyncAttentionKind,
+  type ProfileSyncCoverage,
   ProfileSyncError,
   type ProfileSyncMemberSummary,
   type ProfileSyncPendingApproval,
   type ProfileSyncStatus,
+  type ProjectId,
   type ProjectSettingsOverrides,
+  type RepositoryIdentity,
   type ScheduledTaskId,
   type ServerSettings,
   SkillsError,
@@ -33,6 +36,7 @@ import {
   managedSyncMaxPluginBundleBytes,
   PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
 } from "@onicode/contracts";
+import { withoutRemoteUrlCredentials } from "@onicode/shared/cloneUrl";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { extractPromotableRepoOverrides } from "@onicode/shared/projectSettings";
 import * as Cause from "effect/Cause";
@@ -43,8 +47,10 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -59,17 +65,30 @@ import * as InstructionsService from "../instructions/InstructionsService.ts";
 import * as Keybindings from "../keybindings.ts";
 import * as MemoryStore from "../memory/MemoryStore.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as RepoBindings from "../persistence/RepoBindings.ts";
 import * as PluginService from "../plugins/PluginService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { unmanagedSettings } from "../policy/managedSettings.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as SkillStore from "../skills/SkillStore.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as WorkflowTriggerControl from "../workflows/workflowTriggerControl.ts";
+import {
+  type BackfillMemoryScopeResult,
+  backfillCursorKey,
+  backfillMemoryScope,
+  backfillRepoInstructions,
+  backfillRepoSettings,
+  screenBackfillNote,
+  upgradeGrandfatherCursorKey,
+} from "./ProfileBackfill.ts";
 import { exportProfileBackup, importProfileBackup, ProfileBackupError } from "./ProfileBackup.ts";
 import { createClockStateTracker, isFutureClockEntry } from "./ProfileClock.ts";
 import {
@@ -135,6 +154,7 @@ import {
   isClassBApprovalTarget,
   type MassDeleteBreakerResult,
   type NativeShadowState,
+  parseRepoExecKey,
   policyPathsForEntry,
   projectEntriesToLocalStores,
   type ProjectorStoreHooks,
@@ -144,6 +164,19 @@ import {
   type SyncedRepoSettingsPayload,
   type SyncedSkillPayload,
 } from "./ProfileProjector.ts";
+import {
+  type ActiveRepoBindingVia,
+  canonicalRepoKeyFromIdentity,
+  canonicalRepoKeyFromUrl,
+  type CollectRepoBindingEvidenceInput,
+  collectRepoBindingEvidence,
+  decideRepoBinding,
+  detectRemoteIdentityChange,
+  type RepoBindingDecision,
+  type RepoBindingProofEvidence,
+  type RepoBindingTriggerSource,
+  shouldGrandfatherOnUpgrade,
+} from "./RepoBindingPolicy.ts";
 import {
   createFolderRelayStore,
   createProfileRelaySync,
@@ -421,6 +454,13 @@ export interface ProfileSyncHistoryResult {
   }>;
 }
 
+export interface ProfileSyncProjectSummary {
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly createdAt: string;
+}
+
 export interface ProfileSyncServiceOptions {
   readonly dbPath?: string;
   readonly stateDir?: string;
@@ -437,6 +477,14 @@ export interface ProfileSyncServiceOptions {
   }) => Effect.Effect<void>;
   readonly relayStore?: RelayObjectStore;
   readonly s3ValidationOptions?: ValidateS3EndpointOptions;
+  readonly backfillChunkSize?: number;
+  readonly listProjects?: () => Effect.Effect<ReadonlyArray<ProfileSyncProjectSummary>>;
+  readonly readRepositoryIdentity?: (
+    workspaceRoot: string,
+  ) => Effect.Effect<RepositoryIdentity | null>;
+  readonly collectRepoBindingEvidence?: (
+    input: CollectRepoBindingEvidenceInput,
+  ) => Effect.Effect<RepoBindingProofEvidence>;
 }
 
 export interface ProfileSyncServiceShape {
@@ -684,6 +732,39 @@ export interface ProfileSyncServiceShape {
     readonly repoScopeKey: string;
     readonly payload: SyncedRepoSettingsPayload;
   }) => Effect.Effect<{ readonly published: boolean }, ProfileSyncError>;
+
+  // Repo Binding Policy, Projection Hash Reset & Backfill
+  readonly clearRepoAppliedProjectionHashes: (
+    repoScopeKey: string,
+  ) => Effect.Effect<void, ProfileSyncError>;
+  readonly bindRepoProject: (input: {
+    readonly projectId: ProjectId;
+    readonly repoScopeKey?: string;
+    readonly boundVia?: ActiveRepoBindingVia;
+    readonly workspaceRoot?: string;
+    readonly explicitJoinOrBind?: boolean;
+  }) => Effect.Effect<RepoBindings.StoredRepoBinding, ProfileSyncError>;
+  readonly unlinkRepoProject: (input: {
+    readonly projectId: ProjectId;
+  }) => Effect.Effect<RepoBindings.StoredRepoBinding, ProfileSyncError>;
+  readonly evaluateProjectBinding: (input: {
+    readonly projectId: ProjectId;
+    readonly workspaceRoot: string;
+    readonly source: RepoBindingTriggerSource;
+    readonly requestedCloneUrl?: string;
+  }) => Effect.Effect<RepoBindingDecision, ProfileSyncError>;
+  readonly backfillNow: (options?: {
+    readonly force?: boolean;
+    readonly explicitJoinOrBind?: boolean;
+    readonly chunkSize?: number;
+  }) => Effect.Effect<
+    {
+      readonly memory: ReadonlyArray<BackfillMemoryScopeResult>;
+      readonly instructionsMoved: number;
+      readonly settingsAuthored: number;
+    },
+    ProfileSyncError
+  >;
 }
 
 export class ProfileSyncService extends Context.Service<
@@ -802,6 +883,16 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     IssueTrackerBindings.IssueTrackerBindingsRepository,
   );
   const repoBindingsOpt = yield* Effect.serviceOption(RepoBindings.RepoBindingRepository);
+  const projectStoreOpt = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+  const enrichmentOpt = yield* Effect.serviceOption(
+    ProjectEnrichmentService.ProjectEnrichmentService,
+  );
+  const agentInstructionsOpt = yield* Effect.serviceOption(
+    AgentInstructions.AgentInstructionsRepository,
+  );
+  const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const pathOpt = yield* Effect.serviceOption(Path.Path);
+  const processRunnerOpt = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
 
   const policySummary = Option.isSome(managedPolicyOpt)
     ? managedPolicyOpt.value.summary
@@ -1058,6 +1149,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     requireAccount: true,
                   });
                 }
+                return { matchedCount: matchedIds.length };
               },
               Effect.mapError(mapCauseToProfileSyncError("applyRepoSettings")),
             ),
@@ -2642,6 +2734,1071 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return Array.from(itemsById.values());
   });
 
+  const SETTINGS_COVERAGE_NAMESPACES: ReadonlySet<string> = new Set([
+    "settings",
+    "settings-exec",
+    "provider",
+    "provider-exec",
+    "model-favorite",
+    "model-pref",
+    "repo-settings",
+    "repo-exec",
+    "mcp",
+    "mcp-switch",
+    "theme",
+    "theme-css",
+    "theme-default",
+    "keybinding",
+    "text-generator",
+    "usage-source",
+    "secret-provider",
+    "source-control-exec",
+    "device-host",
+    "issue-tracker-account",
+  ]);
+
+  const repoBindPromptAttentionId = (projectId: ProjectId) => `repo_bind_prompt:${projectId}`;
+  const repoRemoteChangedAttentionId = (projectId: ProjectId) => `repo_remote_changed:${projectId}`;
+
+  const listActiveProjects = Effect.fn("ProfileSync.listActiveProjects")(function* () {
+    if (options.listProjects !== undefined) {
+      return yield* options.listProjects();
+    }
+    if (Option.isSome(projectStoreOpt)) {
+      const rows = yield* projectStoreOpt.value.list().pipe(Effect.orElseSucceed(() => []));
+      return rows.map((row) => ({
+        projectId: row.projectId,
+        title: row.title,
+        workspaceRoot: row.workspaceRoot,
+        createdAt: row.createdAt,
+      }));
+    }
+    return [] as ReadonlyArray<ProfileSyncProjectSummary>;
+  });
+
+  const readRepoIdentity = Effect.fn("ProfileSync.readRepoIdentity")(function* (
+    workspaceRoot: string,
+  ) {
+    if (options.readRepositoryIdentity !== undefined) {
+      return yield* options.readRepositoryIdentity(workspaceRoot);
+    }
+    if (Option.isSome(enrichmentOpt)) {
+      return yield* enrichmentOpt.value
+        .readRepositoryIdentity(workspaceRoot)
+        .pipe(Effect.orElseSucceed(() => null));
+    }
+    return null as RepositoryIdentity | null;
+  });
+
+  const realWorkspacePath = Effect.fn("ProfileSync.realWorkspacePath")(function* (
+    workspaceRoot: string,
+  ) {
+    if (Option.isSome(fsOpt)) {
+      const resolved = Option.isSome(pathOpt)
+        ? pathOpt.value.resolve(workspaceRoot)
+        : NodePath.resolve(workspaceRoot);
+      return yield* fsOpt.value.realPath(workspaceRoot).pipe(Effect.orElseSucceed(() => resolved));
+    }
+    return NodePath.resolve(workspaceRoot);
+  });
+
+  const localScopesForWorkspace = Effect.fn("ProfileSync.localScopesForWorkspace")(function* (
+    workspaceRoot: string,
+  ) {
+    const resolved = NodePath.resolve(workspaceRoot);
+    const real = yield* realWorkspacePath(workspaceRoot);
+    const keys = new Set<string>([`local:${real}`, `local:${resolved}`]);
+    return Array.from(keys).map((key) => MemoryStore.repoScope(key));
+  });
+
+  const clearRepoAppliedProjectionHashes = Effect.fn(
+    "ProfileSync.clearRepoAppliedProjectionHashes",
+  )(function* (repoScopeKey: string) {
+    const normalized = repoScopeKey.trim();
+    if (normalized.length === 0) return;
+    yield* ledger.deleteAppliedProjectionHash("repo-settings", normalized).pipe(Effect.ignore);
+    yield* ledger
+      .deleteAppliedProjectionHash("instructions", `repo/${normalized}`)
+      .pipe(Effect.ignore);
+    const hashes = yield* ledger.listAppliedProjectionHashes().pipe(Effect.orElseSucceed(() => []));
+    for (const row of hashes) {
+      if (row.ns !== "repo-exec") continue;
+      const parsed = parseRepoExecKey(row.key);
+      if (parsed !== null && parsed.repoScopeKey === normalized) {
+        yield* ledger.deleteAppliedProjectionHash("repo-exec", row.key).pipe(Effect.ignore);
+      }
+    }
+  });
+
+  const clearRepoAttentionForProject = Effect.fn("ProfileSync.clearRepoAttentionForProject")(
+    function* (projectId: ProjectId) {
+      yield* ledger.deleteAttention(repoBindPromptAttentionId(projectId)).pipe(Effect.ignore);
+      yield* ledger.deleteAttention(repoRemoteChangedAttentionId(projectId)).pipe(Effect.ignore);
+    },
+  );
+
+  const upsertRepoBindPromptAttention = Effect.fn("ProfileSync.upsertRepoBindPromptAttention")(
+    function* (input: {
+      readonly projectId: ProjectId;
+      readonly repoScopeKey: string;
+      readonly reason: string;
+    }) {
+      const wallNowMs = yield* Clock.currentTimeMillis;
+      yield* ledger
+        .upsertAttention({
+          id: repoBindPromptAttentionId(input.projectId),
+          ns: "repo-settings",
+          key: input.projectId,
+          kind: "repo_bind_prompt",
+          detailJson: encodeUnknownJsonSync({
+            title: `Link repository (${input.repoScopeKey})`,
+            projectId: input.projectId,
+            repoScopeKey: input.repoScopeKey,
+            reason: input.reason,
+          }),
+          createdAt: isoFromMs(wallNowMs),
+        })
+        .pipe(Effect.ignore);
+    },
+  );
+
+  const syncRemoteChangedAttention = Effect.fn("ProfileSync.syncRemoteChangedAttention")(
+    function* () {
+      if (Option.isNone(repoBindingsOpt)) return;
+      const projects = yield* listActiveProjects();
+      if (projects.length === 0) return;
+      const bindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
+      const byProject = new Map(bindings.map((b) => [b.projectId, b] as const));
+      const wallNowMs = yield* Clock.currentTimeMillis;
+      const nowIso = isoFromMs(wallNowMs);
+
+      for (const project of projects) {
+        const binding = byProject.get(project.projectId);
+        if (
+          binding === undefined ||
+          binding.boundVia === "unlinked" ||
+          binding.repoScopeKey === null
+        ) {
+          yield* ledger
+            .deleteAttention(repoRemoteChangedAttentionId(project.projectId))
+            .pipe(Effect.ignore);
+          continue;
+        }
+        const currentIdentity = yield* readRepoIdentity(project.workspaceRoot);
+        const check = detectRemoteIdentityChange({
+          boundRepoScopeKey: binding.repoScopeKey,
+          remoteUrlAtBind: binding.remoteUrlAtBind,
+          currentIdentity,
+        });
+        if (check.changed && check.currentGroupingKey !== null) {
+          yield* ledger
+            .upsertAttention({
+              id: repoRemoteChangedAttentionId(project.projectId),
+              ns: "repo-settings",
+              key: project.projectId,
+              kind: "repo_remote_changed",
+              detailJson: encodeUnknownJsonSync({
+                title: `Repository remote changed (${check.currentGroupingKey})`,
+                projectId: project.projectId,
+                repoScopeKey: check.currentGroupingKey,
+                previousRepoScopeKey: binding.repoScopeKey,
+              }),
+              createdAt: nowIso,
+            })
+            .pipe(Effect.ignore);
+        } else {
+          yield* ledger
+            .deleteAttention(repoRemoteChangedAttentionId(project.projectId))
+            .pipe(Effect.ignore);
+        }
+      }
+    },
+  );
+
+  const evaluateRelayUsability = Effect.fn("ProfileSync.evaluateRelayUsability")(function* (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+    relay: ProfileSyncStatus["relay"],
+  ) {
+    if (relay === null || !relay.enabled) {
+      return {} as { readonly relayUsable?: boolean; readonly relayUnusableReason?: string };
+    }
+    if (managedCapabilityDenial(policySummary, "profileSyncRelay") !== undefined) {
+      return { relayUsable: false, relayUnusableReason: "policy_denied" } as const;
+    }
+    if (relay.kind === "s3") {
+      const s3Entry = yield* ledger.getEntry("relay", "s3").pipe(Effect.orElseSucceed(() => null));
+      const s3Config = parseS3RelayEntryPayload(s3Entry);
+      if (s3Entry === null || s3Config === null || !s3Config.enabled) {
+        return { relayUsable: false, relayUnusableReason: "unconfigured" } as const;
+      }
+      const approval = yield* ledger
+        .getApproval("relay", "s3")
+        .pipe(Effect.orElseSucceed(() => null));
+      const execHash = computeExecHash("relay", "s3", s3Config, s3Entry.blobHashes);
+      if (approval === null || approval.execHash !== execHash) {
+        return { relayUsable: false, relayUnusableReason: "approval_required" } as const;
+      }
+      const creds = yield* readLocalRelayS3Creds();
+      if (creds === null) {
+        return { relayUsable: false, relayUnusableReason: "missing_credentials" } as const;
+      }
+      return { relayUsable: true } as const;
+    }
+    const active = yield* resolveActiveRelay(ctx).pipe(Effect.orElseSucceed(() => null));
+    return active !== null
+      ? ({ relayUsable: true } as const)
+      : ({ relayUsable: false, relayUnusableReason: "unconfigured" } as const);
+  });
+
+  const computeCoverage = Effect.fn("ProfileSync.computeCoverage")(function* (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+    state: Effect.Success<ReturnType<typeof buildProjectionInputs>>,
+    attention: ReadonlyArray<ProfileSyncAttentionItem>,
+  ) {
+    const projects = yield* listActiveProjects();
+    const bindings = Option.isSome(repoBindingsOpt)
+      ? yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []))
+      : [];
+    const bindingByProject = new Map(bindings.map((b) => [b.projectId, b] as const));
+    const remoteChangedAttentionIds = new Set(
+      attention.filter((item) => item.kind === "repo_remote_changed").map((item) => item.key),
+    );
+    const bindPromptAttentionIds = new Set(
+      attention.filter((item) => item.kind === "repo_bind_prompt").map((item) => item.key),
+    );
+
+    let reposBound = 0;
+    let reposUnbound = 0;
+    let reposRemoteChanged = 0;
+
+    if (projects.length > 0) {
+      for (const project of projects) {
+        const binding = bindingByProject.get(project.projectId);
+        if (
+          binding !== undefined &&
+          binding.boundVia !== "unlinked" &&
+          binding.repoScopeKey !== null
+        ) {
+          reposBound += 1;
+          if (remoteChangedAttentionIds.has(project.projectId)) {
+            reposRemoteChanged += 1;
+          } else {
+            const identity = yield* readRepoIdentity(project.workspaceRoot);
+            if (
+              detectRemoteIdentityChange({
+                boundRepoScopeKey: binding.repoScopeKey,
+                remoteUrlAtBind: binding.remoteUrlAtBind,
+                currentIdentity: identity,
+              }).changed
+            ) {
+              reposRemoteChanged += 1;
+            }
+          }
+        } else {
+          const identity = yield* readRepoIdentity(project.workspaceRoot);
+          if (
+            identity !== null ||
+            binding?.boundVia === "unlinked" ||
+            bindPromptAttentionIds.has(project.projectId)
+          ) {
+            reposUnbound += 1;
+          }
+        }
+      }
+    } else {
+      for (const binding of bindings) {
+        if (binding.boundVia !== "unlinked" && binding.repoScopeKey !== null) {
+          reposBound += 1;
+          if (remoteChangedAttentionIds.has(binding.projectId)) {
+            reposRemoteChanged += 1;
+          }
+        } else {
+          reposUnbound += 1;
+        }
+      }
+    }
+
+    let notesSynced = 0;
+    let notesLocal = 0;
+    let notesHeld = 0;
+    let instrSynced = 0;
+    let instrLocal = 0;
+    let instrHeld = 0;
+    let settingsSynced = 0;
+    let settingsLocal = 0;
+    let settingsHeld = 0;
+
+    const syncedMemoryKeys = new Set<string>();
+    const heldMemoryKeys = new Set<string>();
+
+    for (const entry of state.entries) {
+      if (entry.deleted > 0) continue;
+      if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) continue;
+
+      const evalDetail = evaluateProjectionDetailed({
+        entry,
+        wallNowMs: state.wallNowMs,
+        roster: ctx.roster,
+        duplicateReplicaIds,
+        duplicateMemberIds,
+        availableBlobs: state.availableBlobs,
+        blobSizes: state.blobSizes,
+        managedPolicySummary: policySummary,
+        shadowedNatives: state.shadowedNatives,
+        approvals: state.approvals,
+        skillAutoAccepts: state.skillAutoAccepts,
+        clockOrEquivocationAlarmMemberIds,
+        localClockState: ctx.profile.clockState,
+      });
+
+      if (entry.ns === "memory") {
+        if (evalDetail.held !== null) {
+          notesHeld += 1;
+          heldMemoryKeys.add(entry.key);
+        } else {
+          notesSynced += 1;
+          syncedMemoryKeys.add(entry.key);
+        }
+        continue;
+      }
+
+      if (entry.ns === "instructions") {
+        if (evalDetail.held !== null) {
+          instrHeld += 1;
+        } else {
+          instrSynced += 1;
+        }
+        continue;
+      }
+
+      if (SETTINGS_COVERAGE_NAMESPACES.has(entry.ns)) {
+        if (state.machineOverrideKeys.has(`${entry.ns}/${entry.key}`)) {
+          settingsLocal += 1;
+        } else if (entry.ns === "repo-exec" && hooks.applyRepoExec === undefined) {
+          // Unwired repo-exec entries stay held rather than being silently dropped or applied.
+          settingsHeld += 1;
+        } else if (evalDetail.held !== null) {
+          settingsHeld += 1;
+        } else {
+          settingsSynced += 1;
+        }
+      }
+    }
+
+    if (Option.isSome(memoryStoreOpt)) {
+      const storedScopes = yield* memoryStoreOpt.value.scopes.pipe(Effect.orElseSucceed(() => []));
+      for (const storedScope of storedScopes) {
+        const scopeNotes = yield* memoryStoreOpt.value
+          .notes(storedScope.scope)
+          .pipe(Effect.orElseSucceed(() => []));
+        for (const note of scopeNotes) {
+          if (storedScope.scope.startsWith("repo:local:")) {
+            notesLocal += 1;
+            continue;
+          }
+          const key = `${storedScope.scope}/${note.name}`;
+          if (syncedMemoryKeys.has(key) || heldMemoryKeys.has(key)) continue;
+          if (!screenBackfillNote(note).ok) {
+            notesHeld += 1;
+          } else {
+            notesLocal += 1;
+          }
+        }
+      }
+    }
+
+    if (Option.isSome(agentInstructionsOpt)) {
+      const envRow = yield* agentInstructionsOpt.value
+        .get("environment")
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(envRow) && envRow.value.text.trim().length > 0) {
+        instrLocal += 1;
+      }
+      for (const project of projects) {
+        const projRow = yield* agentInstructionsOpt.value
+          .get(AgentInstructions.projectScopeKey(project.projectId))
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(projRow) && projRow.value.text.trim().length > 0) {
+          instrLocal += 1;
+        }
+      }
+    }
+
+    return {
+      repos: {
+        bound: reposBound,
+        unbound: reposUnbound,
+        remoteChanged: reposRemoteChanged,
+      },
+      notes: {
+        local: notesLocal,
+        synced: notesSynced,
+        held: notesHeld,
+      },
+      instructions: {
+        local: instrLocal,
+        synced: instrSynced,
+        held: instrHeld,
+      },
+      settings: {
+        local: settingsLocal,
+        synced: settingsSynced,
+        held: settingsHeld,
+      },
+    } satisfies ProfileSyncCoverage;
+  });
+
+  const emitCoverageMetrics = Effect.fn("ProfileSync.emitCoverageMetrics")(function* (
+    coverage: ProfileSyncCoverage,
+  ) {
+    const emit = (
+      ns: "repos" | "notes" | "instructions" | "settings",
+      state: "bound" | "unbound" | "remote_changed" | "local" | "synced" | "held",
+      value: number,
+    ) =>
+      value > 0
+        ? FeatureMetrics.count(FeatureMetrics.profileSyncCoverage, { ns, state }, value)
+        : Effect.void;
+
+    yield* emit("repos", "bound", coverage.repos.bound);
+    yield* emit("repos", "unbound", coverage.repos.unbound);
+    yield* emit("repos", "remote_changed", coverage.repos.remoteChanged);
+    yield* emit("notes", "local", coverage.notes.local);
+    yield* emit("notes", "synced", coverage.notes.synced);
+    yield* emit("notes", "held", coverage.notes.held);
+    yield* emit("instructions", "local", coverage.instructions.local);
+    yield* emit("instructions", "synced", coverage.instructions.synced);
+    yield* emit("instructions", "held", coverage.instructions.held);
+    yield* emit("settings", "local", coverage.settings.local);
+    yield* emit("settings", "synced", coverage.settings.synced);
+    yield* emit("settings", "held", coverage.settings.held);
+  });
+
+  const runBackfillForRepo = Effect.fn("ProfileSync.runBackfillForRepo")(function* (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+    input: {
+      readonly repoScopeKey: string;
+      readonly boundProjects: ReadonlyArray<ProfileSyncProjectSummary>;
+      readonly explicitJoinOrBind: boolean;
+      readonly force?: boolean;
+      readonly chunkSize?: number;
+      readonly projectFirst?: boolean;
+    },
+  ) {
+    const boundProjectIds = input.boundProjects.map((project) => project.projectId);
+    let settingsAuthored = 0;
+    let instructionsMoved = 0;
+    let memoryResult: BackfillMemoryScopeResult | null = null;
+
+    if (hooks.getServerSettings !== undefined) {
+      const settingsRes = yield* backfillRepoSettings({
+        profileId: ctx.profile.profileId,
+        repoScopeKey: input.repoScopeKey,
+        boundProjectIds,
+        ...(input.force !== undefined ? { force: input.force } : {}),
+        ledger,
+        signPrivDer: ctx.keys.signPrivDer,
+        publishSemaphore,
+        getServerSettings: hooks.getServerSettings,
+        clearHashesAndReprojectFirst: Effect.fn("ProfileSync.clearHashesAndReprojectFirst")(
+          function* () {
+            yield* clearRepoAppliedProjectionHashes(input.repoScopeKey);
+            if (input.projectFirst !== false) {
+              yield* runProjection(ctx).pipe(Effect.asVoid);
+            }
+          },
+        ),
+      });
+      settingsAuthored = settingsRes.authored;
+    } else if (input.projectFirst !== false) {
+      yield* clearRepoAppliedProjectionHashes(input.repoScopeKey);
+      yield* runProjection(ctx).pipe(Effect.asVoid);
+    }
+
+    if (Option.isSome(memoryStoreOpt)) {
+      const localScopes: Array<MemoryScopeId> = [];
+      for (const project of input.boundProjects) {
+        localScopes.push(...(yield* localScopesForWorkspace(project.workspaceRoot)));
+      }
+      memoryResult = yield* backfillMemoryScope({
+        profileId: ctx.profile.profileId,
+        scope: MemoryStore.repoScope(input.repoScopeKey),
+        scopeLabel: input.repoScopeKey,
+        localScopesToRekey: localScopes,
+        ...(input.chunkSize !== undefined || options.backfillChunkSize !== undefined
+          ? { chunkSize: input.chunkSize ?? options.backfillChunkSize }
+          : {}),
+        ...(input.force !== undefined ? { force: input.force } : {}),
+        ledger,
+        signPrivDer: ctx.keys.signPrivDer,
+        memoryStore: memoryStoreOpt.value,
+        publishSemaphore,
+        onDisplacedConsolidationTask: (taskId) =>
+          Option.isSome(scheduledTasksOpt)
+            ? scheduledTasksOpt.value.delete({ id: taskId }).pipe(Effect.ignore)
+            : Effect.void,
+      });
+    }
+
+    if (Option.isSome(agentInstructionsOpt)) {
+      const instrRes = yield* backfillRepoInstructions({
+        profileId: ctx.profile.profileId,
+        repoScopeKey: input.repoScopeKey,
+        boundProjectIds,
+        explicitJoinOrBind: input.explicitJoinOrBind,
+        ...(input.force !== undefined ? { force: input.force } : {}),
+        ledger,
+        signPrivDer: ctx.keys.signPrivDer,
+        publishSemaphore,
+        readProjectInstruction: (projectId) =>
+          agentInstructionsOpt.value.get(AgentInstructions.projectScopeKey(projectId)).pipe(
+            Effect.map((opt) => (Option.isSome(opt) ? opt.value.text : "")),
+            Effect.orElseSucceed(() => ""),
+          ),
+        clearProjectInstruction: (projectId) =>
+          Option.isSome(instructionsOpt)
+            ? instructionsOpt.value
+                .write({ scope: { type: "project", projectId }, text: "" })
+                .pipe(Effect.asVoid, Effect.ignore)
+            : agentInstructionsOpt.value
+                .deleteScope(AgentInstructions.projectScopeKey(projectId))
+                .pipe(Effect.ignore),
+        readRepoInstruction: (key) =>
+          agentInstructionsOpt.value.get(AgentInstructions.repoInstructionsScopeKey(key)).pipe(
+            Effect.map((opt) => (Option.isSome(opt) ? opt.value.text : "")),
+            Effect.orElseSucceed(() => ""),
+          ),
+        applyRepoInstruction: (key, text) =>
+          Option.isSome(instructionsOpt)
+            ? instructionsOpt.value
+                .applySyncedInstruction({ scope: "repo", repoScopeKey: key, text })
+                .pipe(Effect.asVoid, Effect.ignore)
+            : Clock.currentTimeMillis.pipe(
+                Effect.flatMap((ms) =>
+                  agentInstructionsOpt.value
+                    .set({
+                      key: AgentInstructions.repoInstructionsScopeKey(key),
+                      text,
+                      updatedAt: isoFromMs(ms),
+                    })
+                    .pipe(Effect.asVoid, Effect.ignore),
+                ),
+              ),
+      });
+      instructionsMoved = instrRes.movedProjects;
+    }
+
+    return { memoryResult, instructionsMoved, settingsAuthored };
+  });
+
+  const runBackfillForProfile = Effect.fn("ProfileSync.runBackfillForProfile")(function* (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+    opts?: {
+      readonly force?: boolean;
+      readonly explicitJoinOrBind?: boolean;
+      readonly chunkSize?: number;
+    },
+  ) {
+    if (isSyncDisabledByPolicy()) {
+      return {
+        memory: [] as ReadonlyArray<BackfillMemoryScopeResult>,
+        instructionsMoved: 0,
+        settingsAuthored: 0,
+      };
+    }
+
+    const memoryResults: Array<BackfillMemoryScopeResult> = [];
+    let instructionsMoved = 0;
+    let settingsAuthored = 0;
+
+    // 1. Backfill global memory notes (absent-only, re-screened).
+    if (Option.isSome(memoryStoreOpt)) {
+      const globalRes = yield* backfillMemoryScope({
+        profileId: ctx.profile.profileId,
+        scope: MemoryStore.GLOBAL_SCOPE,
+        ...(opts?.chunkSize !== undefined || options.backfillChunkSize !== undefined
+          ? { chunkSize: opts?.chunkSize ?? options.backfillChunkSize }
+          : {}),
+        ...(opts?.force !== undefined ? { force: opts.force } : {}),
+        ledger,
+        signPrivDer: ctx.keys.signPrivDer,
+        memoryStore: memoryStoreOpt.value,
+        publishSemaphore,
+      });
+      memoryResults.push(globalRes);
+    }
+
+    // 2. Backfill pre-existing shared environment instructions if absent in ledger.
+    if (Option.isSome(agentInstructionsOpt)) {
+      const sharedCursor = backfillCursorKey(ctx.profile.profileId, "instructions:shared");
+      const sharedDone = yield* ledger.getCursor(sharedCursor).pipe(Effect.orElseSucceed(() => 0));
+      if (opts?.force === true || sharedDone === 0) {
+        const storedShared = yield* agentInstructionsOpt.value
+          .get("shared")
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(storedShared) && storedShared.value.text.trim().length > 0) {
+          yield* publishSemaphore.withPermits(1)(
+            Effect.gen(function* () {
+              const existing = yield* ledger
+                .getEntry("instructions", "shared")
+                .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSharedInstruction")));
+              if (existing === null) {
+                const wallNowMs = yield* Clock.currentTimeMillis;
+                yield* ledger
+                  .authorBatch({
+                    items: [
+                      {
+                        ns: "instructions",
+                        key: "shared",
+                        value: encodeEntryJsonPayload({ text: storedShared.value.text }),
+                      },
+                    ],
+                    wallNowMs,
+                    signPrivDer: ctx.keys.signPrivDer,
+                  })
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("authorSharedInstruction")));
+              }
+            }),
+          );
+        }
+        const doneAtMs = yield* Clock.currentTimeMillis;
+        yield* ledger.setCursor(sharedCursor, Math.max(1, doneAtMs)).pipe(Effect.ignore);
+      }
+    }
+
+    // 3. Backfill each actively bound repository scope.
+    if (Option.isSome(repoBindingsOpt)) {
+      const bindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
+      const projects = yield* listActiveProjects();
+      const projectById = new Map(projects.map((project) => [project.projectId, project] as const));
+      const groupedByRepo = new Map<string, Array<ProfileSyncProjectSummary>>();
+
+      for (const binding of bindings) {
+        if (binding.boundVia === "unlinked" || binding.repoScopeKey === null) continue;
+        const list = groupedByRepo.get(binding.repoScopeKey) ?? [];
+        const proj = projectById.get(binding.projectId);
+        if (proj !== undefined) {
+          list.push(proj);
+        }
+        groupedByRepo.set(binding.repoScopeKey, list);
+      }
+
+      for (const [repoScopeKey, boundProjects] of Array.from(groupedByRepo.entries())) {
+        const repoRes = yield* runBackfillForRepo(ctx, {
+          repoScopeKey,
+          boundProjects,
+          explicitJoinOrBind: opts?.explicitJoinOrBind ?? false,
+          ...(opts?.force !== undefined ? { force: opts.force } : {}),
+          ...(opts?.chunkSize !== undefined ? { chunkSize: opts.chunkSize } : {}),
+          projectFirst: false,
+        });
+        if (repoRes.memoryResult !== null) memoryResults.push(repoRes.memoryResult);
+        instructionsMoved += repoRes.instructionsMoved;
+        settingsAuthored += repoRes.settingsAuthored;
+      }
+    }
+
+    return { memory: memoryResults, instructionsMoved, settingsAuthored };
+  });
+
+  const grandfatherProjectsOnCreateOrJoin = Effect.fn(
+    "ProfileSync.grandfatherProjectsOnCreateOrJoin",
+  )(function* (ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>) {
+    const boundKeys: Array<string> = [];
+    if (Option.isSome(repoBindingsOpt)) {
+      const projects = yield* listActiveProjects();
+      const existingBindings = yield* repoBindingsOpt.value
+        .list()
+        .pipe(Effect.orElseSucceed(() => []));
+      const byProject = new Map(existingBindings.map((b) => [b.projectId, b] as const));
+      for (const project of projects) {
+        const existing = byProject.get(project.projectId);
+        if (existing !== undefined) continue;
+        const identity = yield* readRepoIdentity(project.workspaceRoot);
+        const decision = decideRepoBinding({
+          source: "create_or_join",
+          canonicalRepoKey: canonicalRepoKeyFromIdentity(identity),
+          remoteUrl: identity?.locator.remoteUrl ?? null,
+          existingBinding: null,
+        });
+        if (decision.action === "bind") {
+          yield* repoBindingsOpt.value
+            .bind({
+              projectId: project.projectId,
+              repoScopeKey: decision.repoScopeKey,
+              boundVia: decision.via,
+              remoteUrlAtBind: decision.remoteUrlAtBind,
+            })
+            .pipe(Effect.ignore);
+          yield* clearRepoAttentionForProject(project.projectId);
+          boundKeys.push(decision.repoScopeKey);
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
+            via: decision.via,
+            outcome: "bound",
+            reason: decision.reason,
+          });
+        }
+      }
+    }
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* ledger
+      .setCursor(upgradeGrandfatherCursorKey(ctx.profile.profileId), Math.max(1, nowMs))
+      .pipe(Effect.ignore);
+    return boundKeys;
+  });
+
+  const runUpgradeGrandfatherPassIfNeeded = Effect.fn(
+    "ProfileSync.runUpgradeGrandfatherPassIfNeeded",
+  )(function* (ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>) {
+    const cursorKey = upgradeGrandfatherCursorKey(ctx.profile.profileId);
+    const alreadyRan = yield* ledger.getCursor(cursorKey).pipe(Effect.orElseSucceed(() => 0));
+    if (alreadyRan > 0) return [] as ReadonlyArray<string>;
+
+    const nowMs = yield* Clock.currentTimeMillis;
+    const boundKeys: Array<string> = [];
+    if (Option.isSome(repoBindingsOpt)) {
+      const projects = yield* listActiveProjects();
+      const existingBindings = yield* repoBindingsOpt.value
+        .list()
+        .pipe(Effect.orElseSucceed(() => []));
+      const byProject = new Map(existingBindings.map((b) => [b.projectId, b] as const));
+      const memoryConfig = Option.isSome(memoryStoreOpt)
+        ? yield* memoryStoreOpt.value.config.pipe(
+            Effect.orElseSucceed((): MemoryStore.MemoryConfig => ({})),
+          )
+        : ({} as MemoryStore.MemoryConfig);
+
+      for (const project of projects) {
+        const existing = byProject.get(project.projectId) ?? null;
+        const identity = yield* readRepoIdentity(project.workspaceRoot);
+        const currentCanonicalKey = canonicalRepoKeyFromIdentity(identity);
+        const realRoot = yield* realWorkspacePath(project.workspaceRoot);
+        const createdMs = Option.match(DateTime.make(project.createdAt), {
+          onNone: () => nowMs + 1,
+          onSome: DateTime.toEpochMillis,
+        });
+        const decision = shouldGrandfatherOnUpgrade({
+          projectCreatedAtMs: createdMs,
+          upgradeRecordedAtMs: nowMs,
+          currentCanonicalKey,
+          workspaceRoot: NodePath.resolve(project.workspaceRoot),
+          realWorkspaceRoot: realRoot,
+          memoryConfigRoots: memoryConfig.roots,
+          existingBinding: existing,
+        });
+        if (decision.grandfather) {
+          yield* repoBindingsOpt.value
+            .bind({
+              projectId: project.projectId,
+              repoScopeKey: decision.repoScopeKey,
+              boundVia: "grandfathered",
+              remoteUrlAtBind: identity?.locator.remoteUrl ?? null,
+            })
+            .pipe(Effect.ignore);
+          yield* clearRepoAttentionForProject(project.projectId);
+          boundKeys.push(decision.repoScopeKey);
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
+            via: "grandfathered",
+            outcome: "bound",
+            reason: "upgrade_grandfathered",
+          });
+        } else if (existing === null && currentCanonicalKey !== null) {
+          yield* upsertRepoBindPromptAttention({
+            projectId: project.projectId,
+            repoScopeKey: currentCanonicalKey,
+            reason: decision.reason,
+          });
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
+            via: "none",
+            outcome: "prompted",
+            reason: decision.reason,
+          });
+        }
+      }
+    }
+
+    yield* ledger.setCursor(cursorKey, Math.max(1, nowMs)).pipe(Effect.ignore);
+    return boundKeys;
+  });
+
+  const bindRepoProject = Effect.fn("ProfileSync.bindRepoProject")(function* (input: {
+    readonly projectId: ProjectId;
+    readonly repoScopeKey?: string;
+    readonly boundVia?: ActiveRepoBindingVia;
+    readonly workspaceRoot?: string;
+    readonly explicitJoinOrBind?: boolean;
+  }) {
+    if (Option.isNone(repoBindingsOpt)) {
+      return yield* new ProfileSyncError({
+        reason: "storage_error",
+        detail: "Repository bindings storage is unavailable.",
+      });
+    }
+
+    const projects = yield* listActiveProjects();
+    const matchedProject = projects.find((p) => p.projectId === input.projectId);
+    const workspaceRoot = input.workspaceRoot ?? matchedProject?.workspaceRoot;
+    const identity = workspaceRoot !== undefined ? yield* readRepoIdentity(workspaceRoot) : null;
+    const boundVia: ActiveRepoBindingVia = input.boundVia ?? "manual";
+
+    // B5: always derive canonical key (`repositoryGroupingKeyOf`) and `remoteUrlAtBind` server-side.
+    const serverKey = canonicalRepoKeyFromIdentity(identity);
+    const fallbackKey = input.repoScopeKey?.trim() ?? "";
+    const resolvedKey =
+      boundVia === "manual"
+        ? fallbackKey.length > 0
+          ? fallbackKey
+          : (serverKey ?? "")
+        : (serverKey ?? fallbackKey);
+    if (resolvedKey.length === 0) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Could not derive a canonical repository scope key for this project.",
+      });
+    }
+    const remoteUrlAtBind = identity?.locator.remoteUrl ?? null;
+
+    const bound = yield* repoBindingsOpt.value
+      .bind({
+        projectId: input.projectId,
+        repoScopeKey: resolvedKey,
+        boundVia,
+        remoteUrlAtBind,
+      })
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("bindRepoProject")));
+
+    yield* clearRepoAttentionForProject(input.projectId);
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
+      via: boundVia,
+      outcome: "bound",
+      reason: boundVia,
+    });
+
+    const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
+    if (ctx !== null && bound.repoScopeKey !== null) {
+      const allBindings = yield* repoBindingsOpt.value
+        .listByRepoScopeKey(bound.repoScopeKey)
+        .pipe(Effect.orElseSucceed(() => [bound]));
+      const projectById = new Map(projects.map((p) => [p.projectId, p] as const));
+      const boundProjects: Array<ProfileSyncProjectSummary> = [];
+      for (const row of allBindings) {
+        const proj = projectById.get(row.projectId);
+        if (proj !== undefined) {
+          boundProjects.push(proj);
+        } else if (row.projectId === input.projectId && workspaceRoot !== undefined) {
+          boundProjects.push({
+            projectId: input.projectId,
+            title: resolvedKey,
+            workspaceRoot,
+            createdAt: bound.boundAt,
+          });
+        }
+      }
+      yield* runBackfillForRepo(ctx, {
+        repoScopeKey: bound.repoScopeKey,
+        boundProjects,
+        explicitJoinOrBind: input.explicitJoinOrBind ?? true,
+        force: true,
+        projectFirst: true,
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to backfill newly bound repository", {
+            repoScopeKey: bound.repoScopeKey,
+            error,
+          }),
+        ),
+      );
+    }
+
+    return bound;
+  });
+
+  const unlinkRepoProject = Effect.fn("ProfileSync.unlinkRepoProject")(function* (input: {
+    readonly projectId: ProjectId;
+  }) {
+    if (Option.isNone(repoBindingsOpt)) {
+      return yield* new ProfileSyncError({
+        reason: "storage_error",
+        detail: "Repository bindings storage is unavailable.",
+      });
+    }
+    const unlinked = yield* repoBindingsOpt.value
+      .unlink({ projectId: input.projectId })
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("unlinkRepoProject")));
+    yield* clearRepoAttentionForProject(input.projectId);
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
+      via: "unlinked",
+      outcome: "unlinked",
+      reason: "unlinked",
+    });
+    return unlinked;
+  });
+
+  const evaluateProjectBinding = Effect.fn("ProfileSync.evaluateProjectBinding")(function* (input: {
+    readonly projectId: ProjectId;
+    readonly workspaceRoot: string;
+    readonly source: RepoBindingTriggerSource;
+    readonly requestedCloneUrl?: string;
+  }) {
+    const ctx = yield* loadActiveContext();
+    if (ctx === null || Option.isNone(repoBindingsOpt)) {
+      return { action: "stay_local", reason: "no_remote" } satisfies RepoBindingDecision;
+    }
+
+    if (input.source === "workspace_root_changed") {
+      // Remove stale binding before re-evaluating so the new folder never inherits old repo scope.
+      yield* repoBindingsOpt.value.remove(input.projectId).pipe(Effect.ignore);
+      yield* clearRepoAttentionForProject(input.projectId);
+    }
+
+    const existingOpt = yield* repoBindingsOpt.value
+      .get(input.projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none<RepoBindings.StoredRepoBinding>()));
+    const existingBinding = Option.isSome(existingOpt) ? existingOpt.value : null;
+
+    let canonicalRepoKey: string | null = null;
+    let remoteUrl: string | null = null;
+    if (input.source === "clone" && input.requestedCloneUrl !== undefined) {
+      canonicalRepoKey = canonicalRepoKeyFromUrl(input.requestedCloneUrl);
+      remoteUrl = withoutRemoteUrlCredentials(input.requestedCloneUrl.trim()) || null;
+    } else {
+      const identity = yield* readRepoIdentity(input.workspaceRoot);
+      canonicalRepoKey = canonicalRepoKeyFromIdentity(identity);
+      remoteUrl = identity?.locator.remoteUrl ?? null;
+    }
+
+    let proof: RepoBindingProofEvidence | null = null;
+    if (
+      input.source === "worktree" ||
+      input.source === "user_add_folder" ||
+      input.source === "workspace_root_changed"
+    ) {
+      const projects = yield* listActiveProjects();
+      const allBindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
+      const bindingByProject = new Map(allBindings.map((b) => [b.projectId, b] as const));
+      const boundProjectRoots = new Map<string, string>();
+      for (const proj of projects) {
+        if (proj.projectId === input.projectId) continue;
+        const b = bindingByProject.get(proj.projectId);
+        if (b !== undefined && b.boundVia !== "unlinked" && b.repoScopeKey !== null) {
+          const realRoot = yield* realWorkspacePath(proj.workspaceRoot);
+          boundProjectRoots.set(realRoot, b.repoScopeKey);
+        }
+      }
+
+      const evidenceInput: CollectRepoBindingEvidenceInput = {
+        workspaceRoot: input.workspaceRoot,
+        remoteUrl,
+        boundProjectRoots,
+      };
+      if (options.collectRepoBindingEvidence !== undefined) {
+        proof = yield* options.collectRepoBindingEvidence(evidenceInput);
+      } else if (Option.isSome(fsOpt) && Option.isSome(pathOpt)) {
+        const baseEffect = collectRepoBindingEvidence(evidenceInput).pipe(
+          Effect.provideService(FileSystem.FileSystem, fsOpt.value),
+          Effect.provideService(Path.Path, pathOpt.value),
+        );
+        proof = Option.isSome(processRunnerOpt)
+          ? yield* baseEffect.pipe(
+              Effect.provideService(ProcessRunner.ProcessRunner, processRunnerOpt.value),
+            )
+          : yield* baseEffect;
+      }
+    }
+
+    const decision = decideRepoBinding({
+      source: input.source,
+      canonicalRepoKey,
+      remoteUrl,
+      existingBinding,
+      proof,
+    });
+
+    if (decision.action === "bind") {
+      yield* repoBindingsOpt.value
+        .bind({
+          projectId: input.projectId,
+          repoScopeKey: decision.repoScopeKey,
+          boundVia: decision.via,
+          remoteUrlAtBind: decision.remoteUrlAtBind,
+        })
+        .pipe(Effect.mapError(mapCauseToProfileSyncError("bindEvaluatedProject")));
+      yield* clearRepoAttentionForProject(input.projectId);
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
+        via: decision.via,
+        outcome: "bound",
+        reason: decision.reason,
+      });
+
+      const projects = yield* listActiveProjects();
+      const allBindings = yield* repoBindingsOpt.value
+        .listByRepoScopeKey(decision.repoScopeKey)
+        .pipe(Effect.orElseSucceed(() => []));
+      const projectById = new Map(projects.map((p) => [p.projectId, p] as const));
+      const boundProjects: Array<ProfileSyncProjectSummary> = [];
+      for (const row of allBindings) {
+        const proj = projectById.get(row.projectId);
+        if (proj !== undefined) {
+          boundProjects.push(proj);
+        } else if (row.projectId === input.projectId) {
+          boundProjects.push({
+            projectId: input.projectId,
+            title: decision.repoScopeKey,
+            workspaceRoot: input.workspaceRoot,
+            createdAt: row.boundAt,
+          });
+        }
+      }
+      yield* runBackfillForRepo(ctx, {
+        repoScopeKey: decision.repoScopeKey,
+        boundProjects,
+        explicitJoinOrBind: true,
+        force: true,
+        projectFirst: true,
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to backfill auto-bound repository", {
+            repoScopeKey: decision.repoScopeKey,
+            error,
+          }),
+        ),
+      );
+    } else if (decision.action === "prompt") {
+      yield* upsertRepoBindPromptAttention({
+        projectId: input.projectId,
+        repoScopeKey: decision.repoScopeKey,
+        reason: decision.reason,
+      });
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
+        via: "none",
+        outcome: "prompted",
+        reason: decision.reason,
+      });
+    } else {
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
+        via: "none",
+        outcome: "skipped",
+        reason: decision.reason,
+      });
+    }
+
+    return decision;
+  });
+
+  const backfillNow = Effect.fn("ProfileSync.backfillNow")(function* (backfillOpts?: {
+    readonly force?: boolean;
+    readonly explicitJoinOrBind?: boolean;
+    readonly chunkSize?: number;
+  }) {
+    const ctx = yield* requireActiveContext();
+    const result = yield* runBackfillForProfile(ctx, backfillOpts);
+    const state = yield* buildProjectionInputs(ctx);
+    const attention = yield* computeAttentionList(ctx);
+    const coverage = yield* computeCoverage(ctx, state, attention);
+    yield* emitCoverageMetrics(coverage);
+    return result;
+  });
+
   const status = Effect.fn("ProfileSync.status")(function* () {
     const policyDeniedReason = managedCapabilityDenial(policySummary, "profileSync");
     const ctx = yield* loadActiveContext();
@@ -2665,6 +3822,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       } satisfies ProfileSyncStatus;
     }
 
+    const projectionState = yield* buildProjectionInputs(ctx);
     const pending = yield* computePendingApprovalsList(ctx);
     const attention = yield* computeAttentionList(ctx);
     const tombstoneCount = yield* ledger
@@ -2674,6 +3832,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .getTotalBlobBytes()
       .pipe(Effect.mapError(mapCauseToProfileSyncError("getTotalBlobBytes")));
     const relay = yield* getRelayStatusSummary(ctx);
+    const relayUsability = yield* evaluateRelayUsability(ctx, relay);
+    const coverage = yield* computeCoverage(ctx, projectionState, attention);
     const lastReconciledAt = yield* Ref.get(lastReconciledAtRef);
     const syncCredentials = yield* isCredentialSyncEnabled();
     const syncedCredentialCount = yield* countLiveSyncedCredentials();
@@ -2702,6 +3862,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       syncedCredentialCount,
       machineOverrideCount: machineOverrides.length,
       hasRelayS3Credentials,
+      coverage,
+      ...(relayUsability.relayUsable !== undefined
+        ? { relayUsable: relayUsability.relayUsable }
+        : {}),
+      ...(relayUsability.relayUnusableReason !== undefined
+        ? { relayUnusableReason: relayUsability.relayUnusableReason }
+        : {}),
     } satisfies ProfileSyncStatus;
   });
 
@@ -2831,6 +3998,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(lastProjectedFeedSeqRef, -1);
 
     const ctx = yield* requireActiveContext();
+    yield* grandfatherProjectsOnCreateOrJoin(ctx).pipe(Effect.ignore);
     if (hooks.getServerSettings !== undefined) {
       const userSettings = yield* hooks.getServerSettings();
       yield* publishLocalSettingsItems(ctx, { userSettings, adoptFleetOnCollision: false });
@@ -2840,6 +4008,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         ),
       );
     }
+    yield* runBackfillForProfile(ctx, { explicitJoinOrBind: true }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Failed to backfill local data on createProfile", { error }),
+      ),
+    );
 
     return yield* status();
   });
@@ -3132,6 +4305,21 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
       yield* runProjection(ctx);
     }
+
+    const boundOnJoin = yield* grandfatherProjectsOnCreateOrJoin(ctx).pipe(
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+    );
+    if (boundOnJoin.length > 0) {
+      for (const repoKey of new Set(boundOnJoin)) {
+        yield* clearRepoAppliedProjectionHashes(repoKey);
+      }
+      yield* runProjection(ctx).pipe(Effect.ignore);
+    }
+    yield* runBackfillForProfile(ctx, { explicitJoinOrBind: true }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Failed to backfill local data after completeJoin", { error }),
+      ),
+    );
     return yield* status();
   });
 
@@ -3928,6 +5116,35 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       appliedCount = projection.appliedCount;
       pendingApprovalCount = projection.pendingApprovals.length;
     }
+
+    // One-time upgrade grandfather pass, remote-change check, and idempotent absent-only backfill.
+    const upgradeBoundKeys = yield* runUpgradeGrandfatherPassIfNeeded(refreshedCtx).pipe(
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+    );
+    if (upgradeBoundKeys.length > 0) {
+      for (const repoKey of new Set(upgradeBoundKeys)) {
+        yield* clearRepoAppliedProjectionHashes(repoKey);
+      }
+      const postUpgradeProjection = yield* runProjection(refreshedCtx).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (postUpgradeProjection !== null) {
+        appliedCount += postUpgradeProjection.appliedCount;
+        pendingApprovalCount = postUpgradeProjection.pendingApprovals.length;
+      }
+    }
+    yield* syncRemoteChangedAttention().pipe(Effect.ignore);
+    yield* runBackfillForProfile(refreshedCtx, { explicitJoinOrBind: false }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Failed to run idempotent profile backfill during reconcile", { error }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const covState = yield* buildProjectionInputs(refreshedCtx);
+      const covAttention = yield* computeAttentionList(refreshedCtx);
+      const cov = yield* computeCoverage(refreshedCtx, covState, covAttention);
+      yield* emitCoverageMetrics(cov);
+    }).pipe(Effect.ignore);
 
     const finishedAtMs = yield* Clock.currentTimeMillis;
     const totalAttempts = outcomes.length + (relayAttempted ? 1 : 0);
@@ -5451,6 +6668,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     publishLocalThemeChange,
     publishLocalKeybindingDeltas,
     publishLocalRepoSettings,
+    clearRepoAppliedProjectionHashes,
+    bindRepoProject,
+    unlinkRepoProject,
+    evaluateProjectBinding,
+    backfillNow,
   });
 });
 

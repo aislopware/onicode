@@ -170,6 +170,7 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
+  repositoryGroupingKeyOf,
 } from "@onicode/contracts";
 import {
   HttpRouter,
@@ -4860,16 +4861,15 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.repoBindingsBind]: (input) =>
-          requireRepoBindings.pipe(
-            Effect.flatMap((repoBindings) =>
-              repoBindings
-                .bind({
+          // B5: keep accepting `remoteUrlAtBind` on the wire for compat, but ignore it;
+          // derive canonical repo key (`repositoryGroupingKeyOf`) and remote URL server-side.
+          Option.isSome(profileSyncOpt)
+            ? profileSyncOpt.value
+                .bindRepoProject({
                   projectId: input.projectId,
                   repoScopeKey: input.repoScopeKey,
                   boundVia: input.boundVia ?? "manual",
-                  ...(input.remoteUrlAtBind !== undefined
-                    ? { remoteUrlAtBind: input.remoteUrlAtBind }
-                    : {}),
+                  explicitJoinOrBind: true,
                 })
                 .pipe(
                   Effect.map(({ projectId, repoScopeKey, boundVia, boundAt }) => ({
@@ -4879,13 +4879,48 @@ export const layerWsRpc = (
                     boundAt,
                   })),
                   Effect.mapError((error) => new RepoBindingError({ message: error.message })),
+                )
+            : requireRepoBindings.pipe(
+                Effect.flatMap(
+                  Effect.fnUntraced(function* (repoBindings) {
+                    const projectOpt = yield* projectService
+                      .getById(input.projectId)
+                      .pipe(Effect.orElseSucceed(() => Option.none()));
+                    const identity = Option.isSome(projectOpt)
+                      ? yield* repositoryIdentityResolver
+                          .resolve(projectOpt.value.workspaceRoot, { refresh: true })
+                          .pipe(Effect.orElseSucceed(() => null))
+                      : null;
+                    const boundVia = input.boundVia ?? "manual";
+                    const serverKey = identity !== null ? repositoryGroupingKeyOf(identity) : null;
+                    const resolvedKey =
+                      boundVia === "manual"
+                        ? input.repoScopeKey.trim() || (serverKey ?? "")
+                        : (serverKey ?? input.repoScopeKey.trim());
+                    return yield* repoBindings
+                      .bind({
+                        projectId: input.projectId,
+                        repoScopeKey: resolvedKey,
+                        boundVia,
+                        remoteUrlAtBind: identity?.locator.remoteUrl ?? null,
+                      })
+                      .pipe(
+                        Effect.map(({ projectId, repoScopeKey, boundVia: via, boundAt }) => ({
+                          projectId,
+                          repoScopeKey,
+                          boundVia: via,
+                          boundAt,
+                        })),
+                        Effect.mapError(
+                          (error) => new RepoBindingError({ message: error.message }),
+                        ),
+                      );
+                  }),
                 ),
-            ),
-          ),
+              ),
         [WS_METHODS.repoBindingsUnlink]: (input) =>
-          requireRepoBindings.pipe(
-            Effect.flatMap((repoBindings) =>
-              repoBindings.unlink({ projectId: input.projectId }).pipe(
+          Option.isSome(profileSyncOpt)
+            ? profileSyncOpt.value.unlinkRepoProject({ projectId: input.projectId }).pipe(
                 Effect.map(({ projectId, repoScopeKey, boundVia, boundAt }) => ({
                   projectId,
                   repoScopeKey,
@@ -4893,9 +4928,20 @@ export const layerWsRpc = (
                   boundAt,
                 })),
                 Effect.mapError((error) => new RepoBindingError({ message: error.message })),
+              )
+            : requireRepoBindings.pipe(
+                Effect.flatMap((repoBindings) =>
+                  repoBindings.unlink({ projectId: input.projectId }).pipe(
+                    Effect.map(({ projectId, repoScopeKey, boundVia, boundAt }) => ({
+                      projectId,
+                      repoScopeKey,
+                      boundVia,
+                      boundAt,
+                    })),
+                    Effect.mapError((error) => new RepoBindingError({ message: error.message })),
+                  ),
+                ),
               ),
-            ),
-          ),
         [WS_METHODS.secretProvidersStatus]: (input) =>
           secretResolver.status !== undefined
             ? secretResolver
@@ -5159,6 +5205,20 @@ export const layerWsRpc = (
                 Effect.tap((project) =>
                   refreshGitStatus(project.workspaceRoot).pipe(Effect.ignoreCause({ log: true })),
                 ),
+                Effect.tap((project) =>
+                  Option.isSome(profileSyncOpt)
+                    ? profileSyncOpt.value
+                        .evaluateProjectBinding({
+                          projectId: project.id,
+                          workspaceRoot: project.workspaceRoot,
+                          source: "clone",
+                          ...(input.remoteUrl !== undefined
+                            ? { requestedCloneUrl: input.remoteUrl }
+                            : {}),
+                        })
+                        .pipe(Effect.ignoreCause({ log: true }))
+                    : Effect.void,
+                ),
                 Effect.map((project) => project.workspaceRoot),
                 Effect.catchCause((cause) =>
                   Effect.logWarning("Failed to settle cloned project", cause).pipe(
@@ -5282,8 +5342,20 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [WS_METHODS.projectsMutate]: (mutation) =>
-          startup.enqueueCommand(mutateProject(mutation)).pipe(
+        [WS_METHODS.projectsMutate]: Effect.fn("ws.projectsMutate")(function* (mutation) {
+          const previousWorkspaceRoot =
+            mutation.type === "project.update" && mutation.workspaceRoot !== undefined
+              ? Option.match(
+                  yield* projectService
+                    .getById(mutation.projectId)
+                    .pipe(Effect.orElseSucceed(() => Option.none())),
+                  {
+                    onNone: () => undefined,
+                    onSome: (proj) => proj.workspaceRoot,
+                  },
+                )
+              : undefined;
+          const result = yield* startup.enqueueCommand(mutateProject(mutation)).pipe(
             Effect.mapError(
               (cause) =>
                 new ProjectMutationError({
@@ -5295,7 +5367,32 @@ export const layerWsRpc = (
                   cause,
                 }),
             ),
-          ),
+          );
+          if (Option.isSome(profileSyncOpt) && result !== undefined) {
+            if (mutation.type === "project.create") {
+              yield* profileSyncOpt.value
+                .evaluateProjectBinding({
+                  projectId: result.id,
+                  workspaceRoot: result.workspaceRoot,
+                  source: "user_add_folder",
+                })
+                .pipe(Effect.ignoreCause({ log: true }));
+            } else if (
+              mutation.type === "project.update" &&
+              mutation.workspaceRoot !== undefined &&
+              previousWorkspaceRoot !== result.workspaceRoot
+            ) {
+              yield* profileSyncOpt.value
+                .evaluateProjectBinding({
+                  projectId: result.id,
+                  workspaceRoot: result.workspaceRoot,
+                  source: "workspace_root_changed",
+                })
+                .pipe(Effect.ignoreCause({ log: true }));
+            }
+          }
+          return result;
+        }),
         [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemFindDirectories]: (input) => directorySearch.find(input),

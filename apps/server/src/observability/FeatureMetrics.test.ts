@@ -194,7 +194,8 @@ describe("FeatureMetrics", () => {
   });
 
   it("forbids Sentry-scrubbed words in profile_sync.* and vault_provider.* names, attributes, and enum values", () => {
-    const forbidden = /auth|secret|token|key|password/i;
+    // Allow "authored" (design-doc backfill outcome) while rejecting auth/oauth credential words.
+    const forbidden = /(?:^|[_.-])(?:auth(?![a-z])|authorization|oauth)|secret|token|key|password/i;
     const syncAndVault = FeatureMetrics.FEATURE_METRICS.filter(
       (metric) =>
         metric.name.startsWith("profile_sync.") || metric.name.startsWith("vault_provider."),
@@ -210,6 +211,9 @@ describe("FeatureMetrics", () => {
         "profile_sync.approval",
         "profile_sync.relay",
         "profile_sync.mass_delete_blocked",
+        "profile_sync.repo_bind",
+        "profile_sync.backfill",
+        "profile_sync.coverage",
         "vault_provider.locked_reads",
       ],
     );
@@ -290,5 +294,80 @@ describe("FeatureMetrics", () => {
           { provider: "antigravity", spilled: "true" },
         );
       }),
+  );
+
+  it.effect("records PR 4B memory and profile sync metrics with enum-only attributes", () =>
+    Effect.gen(function* () {
+      const { api, sent } = fakeSentry();
+      yield* Effect.all([
+        FeatureMetrics.sample(FeatureMetrics.memoryIndexBytes, 1950, { part: "header" }),
+        FeatureMetrics.count(FeatureMetrics.memoryRecallHit, { kind: "auxiliary" }, 2),
+        FeatureMetrics.count(FeatureMetrics.memoryTidySuggestion, { action: "shown" }),
+        FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
+          via: "clone",
+          outcome: "bind",
+          reason: "onicode_clone",
+        }),
+        FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+          ns: "memory",
+          outcome: "authored",
+        }),
+        FeatureMetrics.count(FeatureMetrics.profileSyncCoverage, {
+          ns: "notes",
+          state: "synced",
+        }),
+      ]).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, api));
+      assert.deepStrictEqual(sent, [
+        {
+          type: "distribution",
+          name: "memory.index.bytes",
+          value: 1950,
+          unit: "byte",
+          attributes: { part: "header" },
+        },
+        {
+          type: "count",
+          name: "memory.recall.hit",
+          value: 2,
+          attributes: { kind: "auxiliary" },
+        },
+        {
+          type: "count",
+          name: "memory.tidy_suggestion",
+          value: 1,
+          attributes: { action: "shown" },
+        },
+        {
+          type: "count",
+          name: "profile_sync.repo_bind",
+          value: 1,
+          attributes: { via: "clone", outcome: "bind", reason: "onicode_clone" },
+        },
+        {
+          type: "count",
+          name: "profile_sync.backfill",
+          value: 1,
+          attributes: { ns: "memory", outcome: "authored" },
+        },
+        {
+          type: "count",
+          name: "profile_sync.coverage",
+          value: 1,
+          attributes: { ns: "notes", state: "synced" },
+        },
+      ]);
+      // Uncatalogued high-cardinality attributes are stripped by beforeSendMetric.
+      assert.deepStrictEqual(
+        FeatureMetrics.sentryMetricBeforeSend({
+          name: "memory.index.bytes",
+          attributes: {
+            part: "facts",
+            repoKey: "github.com/acme/private",
+            noteName: "secret",
+          } as Record<string, unknown>,
+        })?.attributes,
+        { part: "facts" },
+      );
+    }),
   );
 });

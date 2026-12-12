@@ -16,9 +16,17 @@ import {
   PluginNativeProvider,
   PluginSource,
   PluginSummary,
+  ProfileId,
+  ProfileMemberId,
+  ProfileReplicaId,
+  ProfileSyncClockState,
+  ProfileSyncStatus,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RepoBindingBindInput,
+  RepoBindingVia,
+  type RepositoryIdentity,
   SecretProviderId,
   ServerFeatureFlags,
   ServerSettings,
@@ -29,6 +37,7 @@ import {
 } from "@onicode/contracts";
 import * as BitwardenDriver from "@onicode/secret-provider-bitwarden/server/driver";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { HttpServerRequest } from "effect/http";
@@ -193,6 +202,40 @@ const LegacyEnvironmentTheme = Schema.Struct({
   css: Schema.optional(Schema.String.check(Schema.isMaxLength(20_000))),
 });
 
+// Frozen pre-PR4B mobile schemas: strict RepoBindingVia literals and ProfileSyncStatus without coverage/relayUsable.
+const LegacyRepoBindingVia = Schema.Literals([
+  "clone",
+  "worktree",
+  "grandfathered",
+  "confirmed",
+  "manual",
+  "unlinked",
+]);
+
+const LegacyProfileSyncStatus = Schema.Struct({
+  enabled: Schema.Boolean,
+  policyDeniedReason: Schema.optionalKey(Schema.String),
+  profileId: Schema.NullOr(ProfileId),
+  profileName: Schema.NullOr(TrimmedNonEmptyString),
+  memberId: Schema.NullOr(ProfileMemberId),
+  replicaId: Schema.NullOr(ProfileReplicaId),
+  clockState: ProfileSyncClockState,
+  memberCount: NonNegativeInt,
+  connectedPeerCount: NonNegativeInt,
+  pendingApprovalCount: NonNegativeInt,
+  attentionCount: NonNegativeInt,
+  tombstoneCount: NonNegativeInt,
+  blobBytes: NonNegativeInt,
+  relay: Schema.NullOr(
+    Schema.Struct({
+      kind: Schema.Literals(["folder", "s3"]),
+      enabled: Schema.Boolean,
+      lastSyncedAt: Schema.NullOr(IsoDateTime),
+    }),
+  ),
+  lastReconciledAt: Schema.NullOr(IsoDateTime),
+});
+
 const FIXED_ISO = "2026-12-09T00:00:00.000Z";
 const personalVault = SecretProviderId.make("personal");
 const claudeId = ProviderInstanceId.make("claudeAgent");
@@ -305,6 +348,10 @@ const decodeLegacyMemoryRevisionStrict = Schema.decodeUnknownSync(LegacyMemoryRe
 const decodeServerFeatureFlags = Schema.decodeUnknownSync(ServerFeatureFlags);
 const decodeLegacyServerFeatureFlags = Schema.decodeUnknownSync(LegacyServerFeatureFlags);
 const decodeLegacyEnvironmentTheme = Schema.decodeUnknownSync(LegacyEnvironmentTheme);
+const decodeLegacyRepoBindingVia = Schema.decodeEffect(LegacyRepoBindingVia);
+const encodeProfileSyncStatus = Schema.encodeEffect(ProfileSyncStatus);
+const decodeLegacyProfileSyncStatus = Schema.decodeEffect(LegacyProfileSyncStatus);
+const decodeRepoBindingBindInput = Schema.decodeEffect(RepoBindingBindInput);
 
 describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
   it.effect(
@@ -1020,6 +1067,85 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
         });
         const poolEntry = yield* nodeA.ledger.getEntry("settings", "providerPools");
         assert.isNotNull(poolEntry);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "12. keeps ProfileSyncStatus coverage/relayUsable optional, RepoBindingVia strict, and ignores client remoteUrlAtBind",
+    () =>
+      Effect.gen(function* () {
+        // Every current RepoBindingVia literal still decodes on old mobile.
+        for (const literal of RepoBindingVia.literals) {
+          assert.strictEqual(yield* decodeLegacyRepoBindingVia(literal), literal);
+        }
+
+        // Server status with coverage + relayUsable decodes cleanly on old mobile (ignoring unknown optional keys).
+        const nodeA = yield* makeProfileSyncNode({
+          environmentId: "env-compat-status",
+          label: "Compat Node",
+        });
+        const liveStatus = yield* nodeA.sync.createProfile({ profileName: "Compat Fleet" });
+        const encodedStatus = yield* encodeProfileSyncStatus(liveStatus);
+        const decodedByOldMobile = yield* decodeLegacyProfileSyncStatus(encodedStatus);
+        assert.strictEqual(decodedByOldMobile.profileName, "Compat Fleet");
+        assert.isDefined(liveStatus.coverage);
+
+        // Old mobile still sends optional `remoteUrlAtBind` on `repoBindings.bind`; wire schema accepts it,
+        // while server `bindRepoProject` derives canonical key & remote URL strictly server-side.
+        const decodedBindInput = yield* decodeRepoBindingBindInput({
+          projectId: sampleProjectId,
+          repoScopeKey: "github.com/spoofed/client::subpath",
+          boundVia: "confirmed",
+          remoteUrlAtBind: "https://evil.example/spoofed.git",
+        });
+        assert.strictEqual(decodedBindInput.remoteUrlAtBind, "https://evil.example/spoofed.git");
+
+        const repoBindingsCtx = yield* Layer.build(
+          RepoBindings.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        );
+        const repoBindings = Context.get(repoBindingsCtx, RepoBindings.RepoBindingRepository);
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const policy = yield* ManagedPolicy.fromDocument("/test/managed-policy.json", undefined);
+        const syncWithRepo = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-b5"),
+          label: "B5 Server",
+          platform: { os: "darwin", arch: "arm64" },
+          listProjects: () =>
+            Effect.succeed([
+              {
+                projectId: sampleProjectId,
+                title: "Wire Compat",
+                workspaceRoot: "/work/onicode",
+                createdAt: FIXED_ISO,
+              },
+            ]),
+          readRepositoryIdentity: () =>
+            Effect.succeed({
+              canonicalKey: "github.com/aislopware/onicode",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "git@github.com:aislopware/onicode.git",
+              },
+            } as unknown as RepositoryIdentity),
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, policy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+            ),
+          ),
+        );
+        const bound = yield* syncWithRepo.bindRepoProject({
+          projectId: sampleProjectId,
+          repoScopeKey: decodedBindInput.repoScopeKey,
+          boundVia: "confirmed",
+        });
+        assert.strictEqual(bound.repoScopeKey, "github.com/aislopware/onicode");
+        assert.strictEqual(bound.remoteUrlAtBind, "git@github.com:aislopware/onicode.git");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
