@@ -208,13 +208,12 @@ async function composerImageAttachmentDataUrl(
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
 
-const LOCAL_FILE_UPLOAD_ERROR =
-  /\b(?:ENOENT|EACCES|EPERM|NSCocoaErrorDomain|FileNotFoundException|SecurityException|No such file)\b/i;
+const MISSING_LOCAL_FILE_UPLOAD_ERROR = /\b(?:ENOENT|FileNotFoundException|No such file)\b/i;
 
-function isLocalFileUploadError(fileExists: boolean, cause: unknown): boolean {
+function isMissingLocalFileUploadError(fileExists: boolean, cause: unknown): boolean {
   if (!fileExists) return true;
   const message = cause instanceof Error ? cause.message : String(cause);
-  return LOCAL_FILE_UPLOAD_ERROR.test(message);
+  return MISSING_LOCAL_FILE_UPLOAD_ERROR.test(message);
 }
 
 async function uploadFileBytes(
@@ -272,7 +271,7 @@ async function uploadFileBytes(
       });
     } catch (cause) {
       if (signal.aborted) throw cause;
-      if (isLocalFileUploadError(file.exists, cause)) {
+      if (isMissingLocalFileUploadError(file.exists, cause)) {
         throw new Error(m(msg("This attachment is no longer available. Attach the file again.")), {
           cause,
         });

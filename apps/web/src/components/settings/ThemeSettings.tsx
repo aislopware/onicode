@@ -707,7 +707,7 @@ export function ThemeLibrary({
             className={cn(
               "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-ring-inset",
               isActive
-                ? "border-primary bg-accent forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-color-adjust-none"
+                ? "border-primary bg-accent forced-colors:border-[HighlightText] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:outline-[HighlightText] forced-color-adjust-none"
                 : "border-border hover:bg-accent/60",
             )}
             key={mode}

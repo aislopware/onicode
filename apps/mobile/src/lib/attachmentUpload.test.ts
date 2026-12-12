@@ -585,4 +585,27 @@ describe("prepareTurnAttachments", () => {
         }
       }),
   );
+
+  it.effect(
+    "treats Android EPERM/EACCES socket rejections on an existing file as connection failures",
+    () =>
+      Effect.gen(function* () {
+        const socketError = new Error(
+          "java.net.SocketException: socket failed: EPERM (Operation not permitted)",
+        );
+        mocks.fileExists = true;
+        mocks.upload.mockRejectedValue(socketError);
+
+        const err = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+        expect(err.message).toBe("Could not upload 'report.pdf'. Check the connection and retry.");
+        expect((err.cause as Error).cause).toBe(socketError);
+        expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+          expect.anything(),
+          mocks.checkHttpOrigin,
+          expect.anything(),
+          expect.anything(),
+        );
+        expect(removeCallsFor(MINTED_ID)).toBe(1);
+      }),
+  );
 });

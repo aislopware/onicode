@@ -932,14 +932,17 @@ it.each(["ready", "error"] as const)(
         }),
     );
 
-    const view = (ownerKey: string) => <Probe ownerKey={ownerKey} inlineSetup />;
-    await using screen = await render(view("thread-a"));
+    const view = (ownerKey: string, key = "same") => (
+      <Probe key={key} ownerKey={ownerKey} inlineSetup />
+    );
+    await using screen = await render(view("draft-a", "draft-a"));
     const starting = mocks.voice.start();
     await vi.waitFor(() => expect(mocks.voice.download).toBeDefined());
 
-    await screen.rerender(view("thread-b"));
+    // Switching from a new-thread draft to a server thread remounts ChatComposer.
+    await screen.rerender(view("thread-b", "thread-b"));
     expect(mocks.voice.download).toBeDefined();
-    // Pressing the mic on the other thread must not restart the active download.
+    // Pressing the mic on the remounted thread composer must not restart the active download.
     await act(() => mocks.voice.start());
     expect(mocks.download).toHaveBeenCalledOnce();
 

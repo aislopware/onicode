@@ -208,6 +208,18 @@ describe("serializeRenderedMarkdownFragment", () => {
     }
   });
 
+  it("escapes literal dollar signs adjacent to rendered inline math spans", () => {
+    const formula = new FakeElement("SPAN", [], {
+      "data-markdown-math": "inline",
+      "data-markdown-copy": "$x$",
+    }).append(new FakeElement("SPAN").append(new FakeText("x")));
+    const container = new FakeElement("DIV").append(
+      new FakeElement("P").append(new FakeText("$5 and "), formula),
+    );
+    const markdown = serializeRenderedMarkdownFragment(asNode(container));
+    expect(markdown).toBe(String.raw`\$5 and $x$`);
+  });
+
   it.each([
     ["H1", [new FakeText("one\ntwo")], "# one two", "one two"],
     ["H2", [new FakeText("a"), new FakeElement("BR"), new FakeText("b")], "## a b", "a b"],

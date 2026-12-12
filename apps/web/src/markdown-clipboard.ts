@@ -435,7 +435,17 @@ function paragraphAround(text: Node): ProseParagraph {
       else if (child.nodeType === Node.TEXT_NODE) {
         if (found) after += child.textContent ?? "";
         else before += child.textContent ?? "";
-      } else visit(child);
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const element = child as Element;
+        if (isSkippedElement(element)) continue;
+        const markdownCopy = element.getAttribute("data-markdown-copy");
+        if (markdownCopy !== null) {
+          if (found) after += markdownCopy;
+          else before += markdownCopy;
+        } else {
+          visit(child);
+        }
+      }
     }
   };
   if (block) visit(block);
