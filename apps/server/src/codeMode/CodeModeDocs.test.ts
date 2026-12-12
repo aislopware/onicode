@@ -316,10 +316,11 @@ describe("CodeModeDocs", () => {
         const now = 1_800_000_000_000;
         yield* TestClock.setTime(now);
         const docsRoot = `${config.stateDir}/code-mode-docs`;
+        const { buildHash } = CodeModeDocs.buildDocFiles();
         const expiredBuild = `${docsRoot}/0000000000000000`;
         const recentBuild = `${docsRoot}/aaaaaaaaaaaaaaaa`;
-        const expiredStaging = `${docsRoot}/1111111111111111.staging-1`;
-        const freshStaging = `${docsRoot}/2222222222222222.staging-2`;
+        const expiredStaging = `${docsRoot}/${buildHash}.staging-999999`;
+        const freshStaging = `${docsRoot}/${buildHash}.staging-999998`;
         const recentDate = DateTime.toDateUtc(DateTime.makeUnsafe(now - 60_000));
         for (const dir of [expiredBuild, recentBuild, expiredStaging, freshStaging]) {
           yield* fs.makeDirectory(`${dir}/oni.threads`, { recursive: true });
@@ -329,7 +330,10 @@ describe("CodeModeDocs", () => {
           yield* fs.chmod(`${dir}/oni.threads/read.d.ts`, 0o444);
           yield* fs.utimes(dir, recentDate, recentDate);
         }
+        // Nested 0555 subdirectory exercises recursive makeTreeWritable on Unix and Windows alike.
+        yield* fs.chmod(`${expiredBuild}/oni.threads`, 0o555);
         yield* fs.chmod(expiredBuild, 0o555);
+        yield* fs.writeFileString(`${docsRoot}/.DS_Store`, "");
         const expiredBuildDate = DateTime.toDateUtc(
           DateTime.makeUnsafe(now - CodeModeDocs.STALE_DOCS_MAX_AGE_MS - 60_000),
         );
@@ -342,9 +346,10 @@ describe("CodeModeDocs", () => {
         const first = yield* docs.ensure();
         assert.isFalse(yield* fs.exists(expiredBuild));
         assert.isFalse(yield* fs.exists(expiredStaging));
-        // Recent builds stay intact so snapshotted transcripts and concurrent servers keep reading them.
+        // Recent builds, fresh stagings, and stray non-dir files stay intact.
         assert.isTrue(yield* fs.exists(recentBuild));
         assert.isTrue(yield* fs.exists(freshStaging));
+        assert.isTrue(yield* fs.exists(`${docsRoot}/.DS_Store`));
 
         const again = yield* docs.ensure();
         assert.strictEqual(first.dir, again.dir);
@@ -358,8 +363,19 @@ describe("CodeModeDocs", () => {
         );
         assert.strictEqual(filteredA.signatures, filteredB.signatures);
         assert.strictEqual(filteredA.coreSignatures, first.coreSignatures);
-        assert.strictEqual(filteredA.surfaceSignatures, filteredB.surfaceSignatures);
         assert.notStrictEqual(filteredA.signatures, first.signatures);
+        assert.strictEqual(
+          CodeModeDocs.cachedSurfaceSignatures(new Set(["device", "computer", "code-mode"])),
+          CodeModeDocs.buildSurfaceSignatures(new Set(["device", "computer", "code-mode"])),
+        );
+        assert.include(
+          CodeModeDocs.cachedSurfaceSignatures(new Set(["device", "computer", "code-mode"])),
+          "device:",
+        );
+        assert.include(
+          CodeModeDocs.cachedSurfaceSignatures(new Set(["device", "computer", "code-mode"])),
+          "computer:",
+        );
         const stat = yield* fs.stat(`${first.dir}/core.d.ts`);
         assert.strictEqual(stat.mode & 0o777, 0o444);
         assert.isTrue(yield* fs.exists(`${first.dir}/index.d.ts`));

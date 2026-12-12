@@ -2167,7 +2167,6 @@ it.effect(
                     index: "Run TypeScript.",
                     signatures: "",
                     coreSignatures: "",
-                    surfaceSignatures: "",
                   }),
               }),
               Layer.mock(CodeModeService.CodeModeService)({

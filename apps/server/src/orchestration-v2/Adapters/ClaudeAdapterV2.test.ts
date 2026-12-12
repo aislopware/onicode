@@ -434,7 +434,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       readonly excludeDynamicSections?: boolean;
     };
     assert.isTrue(resumedPrompt.snapshot);
-    assert.isUndefined(resumedPrompt.excludeDynamicSections);
+    assert.isTrue(resumedPrompt.excludeDynamicSections);
     assert.deepEqual(options.plugins, [
       { type: "local", path: "./a" },
       { type: "local", path: "./b.zip" },
@@ -6191,7 +6191,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               index: "",
               signatures: "# Onicode script functions",
               coreSignatures: "# Onicode script functions",
-              surfaceSignatures: "",
             }),
           cleanupThread: () => Effect.void,
         },

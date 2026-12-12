@@ -225,7 +225,7 @@ import {
   claudeEditDenyRules,
   claudeRunCodeVerdict,
 } from "./ClaudeCodeMode.ts";
-import { buildSurfaceSignatures } from "../../codeMode/CodeModeDocs.ts";
+import { cachedSurfaceSignatures } from "../../codeMode/CodeModeDocs.ts";
 import {
   hasClaudeSkillMention,
   planClaudeSkillDispatch,
@@ -2947,6 +2947,29 @@ const claudeHookContextParts = (
       ];
 };
 
+/** Onicode-authored turn-context keys rendered verbatim (not wrapped in `<external_...>`). */
+const CLAUDE_TRUSTED_APP_CONTEXT_KEYS = new Set(["workspace_folders", "code_mode_surfaces"]);
+
+const renderClaudeAppContextBlocks = (appContext: ClaudeAppContext): ReadonlyArray<string> => {
+  const blocks: Array<string> = [];
+  const external: Array<ClaudeAppContext[number]> = [];
+  const flushExternal = () => {
+    if (external.length === 0) return;
+    blocks.push(...renderExternalContextBlocks(external));
+    external.length = 0;
+  };
+  for (const entry of appContext) {
+    if (CLAUDE_TRUSTED_APP_CONTEXT_KEYS.has(entry.key)) {
+      flushExternal();
+      blocks.push(entry.text);
+    } else {
+      external.push(entry);
+    }
+  }
+  flushExternal();
+  return blocks;
+};
+
 const standingInstructionsContext = (
   hookEventName: "SubagentStart" | "SessionStart",
   userInstructions: () => string | undefined,
@@ -2957,7 +2980,7 @@ const standingInstructionsContext = (
     (input.hook_event_name === "SessionStart" && input.source === "compact")
       ? claudeHookContextParts([
           userInstructions() ?? "",
-          ...renderExternalContextBlocks(appContext?.() ?? []),
+          ...renderClaudeAppContextBlocks(appContext?.() ?? []),
         ])
       : [];
   return [
@@ -3025,10 +3048,12 @@ export const claudeDynamicAppContext = (input: {
     | undefined;
   readonly capabilities?: ReadonlySet<string> | undefined;
 }): ClaudeAppContext => {
-  const entries = [...(input.base ?? [])];
+  const entries = (input.base ?? []).filter(
+    (entry) => !CLAUDE_TRUSTED_APP_CONTEXT_KEYS.has(entry.key),
+  );
   if (input.runtimePolicy !== undefined) {
     const workspace = buildWorkspaceInstructions(input.runtimePolicy);
-    if (workspace.length > 0 && !entries.some((entry) => entry.key === "workspace_folders")) {
+    if (workspace.length > 0) {
       entries.push({ key: "workspace_folders", text: workspace });
     }
   }
@@ -3036,10 +3061,10 @@ export const claudeDynamicAppContext = (input: {
     const parts = [
       ...(hasDeviceAccess(input.capabilities) ? [ONICODE_DEVICE_RULE] : []),
       ...(input.capabilities.has("code-mode")
-        ? [buildSurfaceSignatures(input.capabilities)].filter((text) => text.length > 0)
+        ? [cachedSurfaceSignatures(input.capabilities)].filter((text) => text.length > 0)
         : []),
     ];
-    if (parts.length > 0 && !entries.some((entry) => entry.key === "code_mode_surfaces")) {
+    if (parts.length > 0) {
       entries.push({ key: "code_mode_surfaces", text: parts.join("\n\n") });
     }
   }
@@ -3054,7 +3079,7 @@ export function makeClaudeQueryOptions(input: {
   readonly resume: boolean;
   readonly resumeSessionAt?: string;
   readonly cwd: string | null;
-  /** The thread's other folders: listed in the system prompt and granted as directories. */
+  /** The thread's other folders: granted as directories and listed in Turn-1 appContext. */
   readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
@@ -3062,8 +3087,6 @@ export function makeClaudeQueryOptions(input: {
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
-  /** The session may drive simulators and emulators (`device.*`). */
-  readonly deviceToolsAvailable?: boolean;
   readonly strictMcpConfig?: true;
   /** The user turned the servers of their claude.ai account off. */
   readonly claudeAiMcpServers?: false;
@@ -3269,7 +3292,7 @@ export function makeClaudeQueryOptions(input: {
       type: "preset" as const,
       preset: "claude_code" as const,
       append: [claudeOnicodeSystemAppend(input), ...launchAppendSystemPrompt].join("\n\n"),
-      ...(input.resume ? {} : { excludeDynamicSections: true }),
+      excludeDynamicSections: true,
       snapshot: true,
     },
     ...(input.standingUserInstructions !== undefined ||
@@ -4126,7 +4149,7 @@ const withClaudeAppContext = (
   ) {
     return message;
   }
-  const contextBlocks = renderExternalContextBlocks(appContext).map((text) => ({
+  const contextBlocks = renderClaudeAppContextBlocks(appContext).map((text) => ({
     type: "text" as const,
     text,
   }));
@@ -7656,6 +7679,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const restatedInstructions = () =>
           compactingByCommand ? undefined : standingUserInstructions;
         // The latest turn's or steer's notes, whole; the compaction hook gives them back like the block.
+        let standingBaseAppContext: ClaudeAppContext | undefined;
         let standingAppContext: ClaudeAppContext | undefined;
         const restatedAppContext = () => (compactingByCommand ? undefined : standingAppContext);
         // The history lost the notes pending steers sent, so a drop has none to take back.
@@ -16216,9 +16240,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const claudeCodeModeLaunch = Effect.fnUntraced(function* (
           codeMode: ClaudeCodeMode,
           threadId: ThreadId,
-          capabilities?: ReadonlySet<string>,
         ) {
-          const dirs = yield* codeMode.dirs.forThread(threadId, capabilities).pipe(
+          const dirs = yield* codeMode.dirs.forThread(threadId).pipe(
             Effect.tapError((error) =>
               Effect.logWarning("Code mode could not create its directories.", { threadId, error }),
             ),
@@ -16372,11 +16395,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const codeModeLaunch =
             mcpSession === undefined
               ? undefined
-              : yield* claudeCodeModeLaunch(
-                  adapterOptions.codeMode,
-                  turnInput.threadId,
-                  mcpSession.capabilities,
-                );
+              : yield* claudeCodeModeLaunch(adapterOptions.codeMode, turnInput.threadId);
           // The deny rules ride in the thread's settings, so they also feed the policy key.
           const extraDeny = [...(codeModeLaunch?.deny ?? []), ...(skillsLaunch?.deny ?? [])];
           const mcpOverrides =
@@ -16698,7 +16717,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
-            deviceToolsAvailable: hasDeviceAccess(mcpSession?.capabilities),
             ...(mcpOverrides.strictMcpConfig === undefined
               ? {}
               : { strictMcpConfig: mcpOverrides.strictMcpConfig }),
@@ -17062,7 +17080,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (turnInput.userInstructions !== undefined) {
               standingUserInstructions = turnInput.userInstructions || undefined;
             }
-            if (turnInput.appContext !== undefined) standingAppContext = turnInput.appContext;
             compactingByCommand = claudeCompactsSession(turnInput.message);
             const nativeTurnId = `turn:${turnInput.attemptId}`;
             // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
@@ -17177,14 +17194,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.message.text,
               compileClaudeModelSelection(turnInput.modelSelection, modelCatalog).promptEffort,
             );
+            if (turnInput.appContext !== undefined) standingBaseAppContext = turnInput.appContext;
             const effectiveAppContext = claudeDynamicAppContext({
-              base: turnInput.appContext,
+              base: standingBaseAppContext,
               runtimePolicy: turnInput.runtimePolicy,
               capabilities: turnMcpSession?.capabilities,
             });
-            if (effectiveAppContext.length > 0 || turnInput.appContext !== undefined) {
-              standingAppContext = effectiveAppContext;
-            }
+            standingAppContext = effectiveAppContext.length > 0 ? effectiveAppContext : undefined;
             const seenAppContext = deliveredAppContext.get(nativeThreadId);
             const unsentAppContext = unseenClaudeAppContext(effectiveAppContext, seenAppContext);
             const offeredAppContext = appContextToOffer(
@@ -17901,15 +17917,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (!automatic) yield* backgroundForegroundSubagents(existing);
             // Picked against the history as it stands now: compaction may have finished while
             // the steer waited above. Notes the prompt or an earlier steer carried are not resent.
+            if (turnInput.appContext !== undefined) standingBaseAppContext = turnInput.appContext;
             const steerMcpSession = yield* mcpSessions.read(currentTurn.input.threadId);
             const effectiveSteerAppContext = claudeDynamicAppContext({
-              base: turnInput.appContext,
+              base: standingBaseAppContext,
               runtimePolicy: currentTurn.input.runtimePolicy,
               capabilities: steerMcpSession?.capabilities,
             });
-            if (effectiveSteerAppContext.length > 0 || turnInput.appContext !== undefined) {
-              standingAppContext = effectiveSteerAppContext;
-            }
+            standingAppContext =
+              effectiveSteerAppContext.length > 0 ? effectiveSteerAppContext : undefined;
             const seenAppContext =
               currentTurn.appContextOffered ?? deliveredAppContext.get(currentTurn.nativeThreadId);
             const unsentAppContext = unseenClaudeAppContext(

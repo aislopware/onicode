@@ -7,10 +7,12 @@ import type { PlatformError } from "effect/PlatformError";
 
 import * as ServerConfig from "../config.ts";
 import * as CodeModeDocs from "./CodeModeDocs.ts";
-import { codeModeThreadDirs, legacyCodeModeThreadDirs } from "./codeModePaths.ts";
+import { codeModeRoots, codeModeThreadDirs, legacyCodeModeThreadDirs } from "./codeModePaths.ts";
 
 export interface CodeModeThreadDirs {
   readonly docs: string;
+  /** Parent `code-mode-docs` directory holding retained build trees for snapshotted resumes. */
+  readonly docsRoot?: string;
   readonly spills: string;
   readonly media: string;
   /** The typings of the user's MCP servers the thread's scripts call. */
@@ -20,8 +22,6 @@ export interface CodeModeThreadDirs {
   readonly signatures: string;
   /** Build-static core `oni.*` signatures (for snapshotted Claude system prompts). */
   readonly coreSignatures: string;
-  /** Capability-dependent UI surface signatures for turn-context delivery. */
-  readonly surfaceSignatures: string;
 }
 
 /**
@@ -49,9 +49,9 @@ const make = Effect.gen(function* () {
       threadId: ThreadId,
       capabilities?: ReadonlySet<string>,
     ) {
-      const { dir, index, signatures, coreSignatures, surfaceSignatures } =
-        yield* docs.ensure(capabilities);
+      const { dir, index, signatures, coreSignatures } = yield* docs.ensure(capabilities);
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
+      const docsRoot = codeModeRoots(config.stateDir).docs;
       yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
         fs.makeDirectory(path, { recursive: true }),
       ).pipe(
@@ -62,7 +62,7 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-      return { docs: dir, ...dirs, index, signatures, coreSignatures, surfaceSignatures };
+      return { docs: dir, docsRoot, ...dirs, index, signatures, coreSignatures };
     }),
     cleanupThread: Effect.fn("CodeMode.cleanupThreadDirs")(function* (threadId: ThreadId) {
       const dirs = codeModeThreadDirs(config.stateDir, threadId);

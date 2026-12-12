@@ -151,7 +151,6 @@ const claudeSystemAppend = (overrides?: {
     }>;
     readonly extraRoots: ReadonlyArray<string>;
   };
-  readonly deviceToolsAvailable?: boolean;
   readonly codeMode?: {
     readonly hooks: Record<string, never>;
     readonly directories: ReadonlyArray<string>;
@@ -167,9 +166,6 @@ const claudeSystemAppend = (overrides?: {
     resume: false,
     cwd: overrides?.cwd ?? null,
     ...(overrides?.workspace === undefined ? {} : { workspace: overrides.workspace }),
-    ...(overrides?.deviceToolsAvailable === undefined
-      ? {}
-      : { deviceToolsAvailable: overrides.deviceToolsAvailable }),
     ...(overrides?.codeMode === undefined ? {} : { codeMode: overrides.codeMode }),
     mcpServers: { onicode: { type: "http", url: "http://127.0.0.1/mcp" } },
   });
@@ -243,12 +239,11 @@ it.effect("agent context matches the committed budget", () =>
     const mcp = yield* McpServer.McpServer;
     const { files } = CodeModeDocs.buildDocFiles();
     const coreSignatures = CodeModeDocs.buildCoreSignatureSection(FIXED_CODE_MODE_DOCS_DIR);
-    const fullSignatures = CodeModeDocs.buildSignatureSection(FIXED_CODE_MODE_DOCS_DIR);
     const measured = {
       claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
       codeModeSignaturesBytes: utf8Bytes(coreSignatures),
       runCodeIndexBytes: utf8Bytes(CodeModeDocs.buildIndex(FIXED_CODE_MODE_DOCS_DIR, files)),
-      antigravitySystemAppendBytes: utf8Bytes(antigravityCodeModeSystemPrompt(fullSignatures)),
+      antigravitySystemAppendBytes: utf8Bytes(antigravityCodeModeSystemPrompt(coreSignatures)),
       codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
       // The model sees these fields. outputSchema and annotations are protocol metadata.
       mcpToolListJsonBytes: utf8Bytes(
@@ -278,27 +273,45 @@ it.effect("agent context matches the committed budget", () =>
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
-it("keeps Claude systemPrompt.append byte-identical across cwd, workspace folders, and device toggles", () => {
-  const coreSignatures = CodeModeDocs.buildCoreSignatureSection(FIXED_CODE_MODE_DOCS_DIR);
-  const baseline = claudeSystemAppend({
-    cwd: "/work/repo-a",
-    deviceToolsAvailable: false,
-    codeMode: { hooks: {}, directories: [], systemAppend: coreSignatures },
-  });
-  const multiFolderWithDevice = claudeSystemAppend({
-    cwd: "/work/repo-b",
-    workspace: {
-      folders: [
-        { name: "web", path: "/work/repo-b", isGitRepository: true },
-        { name: "api", path: "/work/api", isGitRepository: true },
-      ],
-      extraRoots: ["/work/api"],
-    },
-    deviceToolsAvailable: true,
-    codeMode: { hooks: {}, directories: [], systemAppend: coreSignatures },
-  });
-  expect(multiFolderWithDevice).toBe(baseline);
-});
+it.effect(
+  "keeps Claude systemPrompt.append byte-identical across cwd, workspace folders, and capability sets",
+  () =>
+    Effect.gen(function* () {
+      const docs = yield* CodeModeDocs.CodeModeDocs;
+      const minimal = yield* docs.ensure(new Set(["code-mode"]));
+      const full = yield* docs.ensure(
+        new Set(["code-mode", "preview-driver", "browser-use", "device", "computer"]),
+      );
+      expect(full.coreSignatures).toBe(minimal.coreSignatures);
+      const baseline = claudeSystemAppend({
+        cwd: "/work/repo-a",
+        codeMode: { hooks: {}, directories: [], systemAppend: minimal.coreSignatures },
+      });
+      const multiFolderWithSurfaces = claudeSystemAppend({
+        cwd: "/work/repo-b",
+        workspace: {
+          folders: [
+            { name: "web", path: "/work/repo-b", isGitRepository: true },
+            { name: "api", path: "/work/api", isGitRepository: true },
+          ],
+          extraRoots: ["/work/api"],
+        },
+        codeMode: { hooks: {}, directories: [], systemAppend: full.coreSignatures },
+      });
+      expect(multiFolderWithSurfaces).toBe(baseline);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        CodeModeDocs.layer.pipe(
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "oni-budget-docs-" }).pipe(
+              Layer.provideMerge(NodeServices.layer),
+            ),
+          ),
+        ),
+      ),
+    ),
+);
 
 it.effect("keeps code-mode advertised direct tool list identical across capability toggles", () =>
   Effect.gen(function* () {

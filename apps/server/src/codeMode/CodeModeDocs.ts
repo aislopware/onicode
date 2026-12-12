@@ -313,11 +313,7 @@ const SURFACE_CAPABILITY: Readonly<Record<(typeof UI_SURFACES)[number]["root"], 
   computer: "computer",
 };
 
-/**
- * Every script op, one line each under its namespace: `fn(input) → result`, by top-level keys.
- * Enough to write most calls without opening the typings, which hold docs, limits and nested types.
- */
-export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
+const buildOpLines = (capabilities?: ReadonlySet<string>): Array<string> => {
   const lines: Array<string> = [];
   for (const allOps of typingOps().values()) {
     const ops =
@@ -348,10 +344,13 @@ export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
       lines.push(`  ${name}(${compactInput(op.input, omit)}) → ${output}`);
     }
   }
-  const surfaces =
-    capabilities === undefined
-      ? UI_SURFACES
-      : UI_SURFACES.filter((surface) => capabilities.has(SURFACE_CAPABILITY[surface.root]));
+  return lines;
+};
+
+const buildSurfaceLines = (
+  surfaces: ReadonlyArray<(typeof UI_SURFACES)[number]>,
+): Array<string> => {
+  const lines: Array<string> = [];
   for (const surface of surfaces) lines.push(...surfaceSignatures(surface));
   const methodsOf = (surface: (typeof UI_SURFACES)[number], suffix: string) =>
     new Set(
@@ -379,7 +378,19 @@ export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
       `expect(locator): ${shared("Expect").join(", ")}${extras("Expect")}`,
     );
   }
-  return lines.join("\n");
+  return lines;
+};
+
+/**
+ * Every script op, one line each under its namespace: `fn(input) → result`, by top-level keys.
+ * Enough to write most calls without opening the typings, which hold docs, limits and nested types.
+ */
+export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
+  const surfaces =
+    capabilities === undefined
+      ? UI_SURFACES
+      : UI_SURFACES.filter((surface) => capabilities.has(SURFACE_CAPABILITY[surface.root]));
+  return [...buildOpLines(capabilities), ...buildSurfaceLines(surfaces)].join("\n");
 };
 
 /**
@@ -387,32 +398,7 @@ export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
  * omissions. Session-invariant per build so Claude's snapshotted system prompt stays static across
  * threads, worktrees, and capability toggles.
  */
-export const buildCoreSignatures = (): string => {
-  const lines: Array<string> = [];
-  for (const allOps of typingOps().values()) {
-    if (allOps.length === 0) continue;
-    const namespace = allOps[0]!.op.split(".").slice(0, 2).join(".");
-    const allTakeEnv = allOps.every((op) => LINKED_ENV_OPS.has(op.op));
-    lines.push(allTakeEnv ? `${namespace} (environmentId?):` : `${namespace}:`);
-    for (const op of allOps) {
-      const name = op.op.slice(namespace.length + 1);
-      if (op.declaration !== undefined) {
-        const fn = /function \w+(\([^)]*\)): Promise<(.*)>;/.exec(op.declaration);
-        lines.push(fn === null ? `  ${name}(…)` : `  ${name}${fn[1]} → ${fn[2]}`);
-        continue;
-      }
-      const output =
-        op.output === undefined
-          ? "unknown"
-          : typeof op.output.ts === "string"
-            ? op.output.ts
-            : compactResult(op.output as JsonObject);
-      const omit = allTakeEnv || !LINKED_ENV_OPS.has(op.op) ? CONTEXT_KEYS : RETRY_ONLY_KEYS;
-      lines.push(`  ${name}(${compactInput(op.input, omit)}) → ${output}`);
-    }
-  }
-  return lines.join("\n");
-};
+export const buildCoreSignatures = (): string => buildOpLines(undefined).join("\n");
 
 /**
  * Capability-dependent UI surfaces (`browser`, `device`, `computer`) plus shared Locator/expect
@@ -420,42 +406,33 @@ export const buildCoreSignatures = (): string => {
  * toggles reach resumed threads even when the system prompt is snapshotted.
  */
 export const buildSurfaceSignatures = (capabilities: ReadonlySet<string>): string => {
-  const lines: Array<string> = [];
   const surfaces = UI_SURFACES.filter((surface) =>
     capabilities.has(SURFACE_CAPABILITY[surface.root]),
   );
-  for (const surface of surfaces) lines.push(...surfaceSignatures(surface));
-  const methodsOf = (surface: (typeof UI_SURFACES)[number], suffix: string) =>
-    new Set(
-      surface.handles
-        .filter((handle) => handle.name.endsWith(suffix))
-        .flatMap((handle) => handle.methods.map((method) => method.name)),
-    );
-  const shared = (suffix: string) => {
-    const [first, ...rest] = surfaces.map((surface) => methodsOf(surface, suffix));
-    return [...(first ?? [])].filter((name) => rest.every((methods) => methods.has(name)));
-  };
-  const extras = (suffix: string) => {
-    const common = new Set(shared(suffix));
-    return surfaces
-      .flatMap((surface) => {
-        const own = [...methodsOf(surface, suffix)].filter((name) => !common.has(name));
-        return own.length === 0 ? [] : [`; ${surface.root} also ${own.join(", ")}`];
-      })
-      .join("");
-  };
-  if (surfaces.length > 0) {
-    lines.push(
-      `Locator (every surface, as in Playwright): ${shared("Locator").join(", ")}${extras("Locator")}`,
-      `expect(locator): ${shared("Expect").join(", ")}${extras("Expect")}`,
-    );
-  }
+  const lines = buildSurfaceLines(surfaces);
   if (capabilities.has("preview-driver")) {
     lines.push(
       "Browser panel page driving: use `browser.*` (`browser.page()`, `browser.obu`) instead of `oni.preview.{navigate,snapshot,saveSnapshot,act,evaluate,waitFor}`.",
     );
   }
   return lines.join("\n");
+};
+
+const surfaceSignaturesCache = new Map<string, string>();
+
+/** Memoized wrapper around `buildSurfaceSignatures` keyed by sorted UI capability flags. */
+export const cachedSurfaceSignatures = (capabilities: ReadonlySet<string>): string => {
+  const relevant = ["browser-use", "computer", "device", "preview-driver"].filter((cap) =>
+    capabilities.has(cap),
+  );
+  if (relevant.length === 0) return "";
+  const key = relevant.join("\0");
+  let cached = surfaceSignaturesCache.get(key);
+  if (cached === undefined) {
+    cached = buildSurfaceSignatures(capabilities);
+    surfaceSignaturesCache.set(key, cached);
+  }
+  return cached;
 };
 
 /**
@@ -504,26 +481,24 @@ const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
   ];
 };
 
+const formatSignatureSection = (dir: string, body: string) =>
+  [
+    "# Onicode script functions",
+    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
+    "",
+    body,
+  ].join("\n");
+
 /**
  * The system-prompt section listing every script function: a model writes most calls from it
  * without opening the typings. `dir` is where the typings are.
  */
 export const buildSignatureSection = (dir: string, capabilities?: ReadonlySet<string>) =>
-  [
-    "# Onicode script functions",
-    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
-    "",
-    buildSignatures(capabilities),
-  ].join("\n");
+  formatSignatureSection(dir, buildSignatures(capabilities));
 
 /** Build-static signature section without capability-dependent UI surfaces. */
 export const buildCoreSignatureSection = (dir: string) =>
-  [
-    "# Onicode script functions",
-    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
-    "",
-    buildCoreSignatures(),
-  ].join("\n");
+  formatSignatureSection(dir, buildCoreSignatures());
 
 export interface CodeModeDocFiles {
   readonly files: Readonly<Record<string, string>>;
@@ -683,8 +658,6 @@ export class CodeModeDocs extends Context.Service<
         readonly signatures: string;
         /** Build-static core `oni.*` signatures (no capability-dependent UI surfaces). */
         readonly coreSignatures: string;
-        /** Capability-dependent UI surface signatures for turn-context delivery. */
-        readonly surfaceSignatures: string;
       },
       OniError
     >;
@@ -702,7 +675,6 @@ const make = Effect.gen(function* () {
   const fullSignatures = buildSignatureSection(dir);
   const coreSignatures = buildCoreSignatureSection(dir);
   const signaturesCache = new Map<string, string>();
-  const surfaceCache = new Map<string, string>();
   const signaturesFor = (capabilities?: ReadonlySet<string>) => {
     if (capabilities === undefined) return fullSignatures;
     const key = [...capabilities].toSorted().join("\0");
@@ -710,16 +682,6 @@ const make = Effect.gen(function* () {
     if (cached === undefined) {
       cached = buildSignatureSection(dir, capabilities);
       signaturesCache.set(key, cached);
-    }
-    return cached;
-  };
-  const surfacesFor = (capabilities?: ReadonlySet<string>) => {
-    if (capabilities === undefined) return "";
-    const key = [...capabilities].toSorted().join("\0");
-    let cached = surfaceCache.get(key);
-    if (cached === undefined) {
-      cached = buildSurfaceSignatures(capabilities);
-      surfaceCache.set(key, cached);
     }
     return cached;
   };
@@ -732,8 +694,10 @@ const make = Effect.gen(function* () {
       data: { message: String(error) },
     });
 
-  /** Windows refuses to delete 0444 files; walk subdirectories before removing a stale tree. */
+  /** Windows refuses to delete 0444 files; walk real subdirectories (never symlinks) before removing. */
   const makeTreeWritable = Effect.fnUntraced(function* (root: string): Effect.fn.Return<void> {
+    const linkTarget = yield* fs.readLink(root).pipe(Effect.option);
+    if (Option.isSome(linkTarget)) return;
     const info = yield* fs.stat(root).pipe(Effect.option);
     if (Option.isNone(info)) return;
     if (info.value.type === "Directory") {
@@ -742,20 +706,30 @@ const make = Effect.gen(function* () {
       for (const entry of entries) {
         yield* makeTreeWritable(path.join(root, entry));
       }
-    } else {
+    } else if (info.value.type === "File") {
       yield* fs.chmod(root, 0o644).pipe(Effect.ignore);
     }
   });
 
-  const entryMtimeMs = (entryPath: string) =>
+  const directoryMtimeMs = (entryPath: string) =>
     fs.stat(entryPath).pipe(
       Effect.map((info) =>
-        Option.match(info.mtime, {
-          onNone: () => 0,
-          onSome: (date) => date.getTime(),
+        info.type === "Directory"
+          ? Option.map(info.mtime, (date) => date.getTime())
+          : Option.none<number>(),
+      ),
+      Effect.orElseSucceed(() => Option.none<number>()),
+    );
+
+  const removeStaleTree = (targetPath: string) =>
+    makeTreeWritable(targetPath).pipe(
+      Effect.andThen(fs.remove(targetPath, { recursive: true, force: true })),
+      Effect.catch((error) =>
+        Effect.logWarning("Old code mode typings directory was not removed.", {
+          path: targetPath,
+          error,
         }),
       ),
-      Effect.orElseSucceed(() => 0),
     );
 
   /**
@@ -773,23 +747,22 @@ const make = Effect.gen(function* () {
       for (const entry of yield* fs.readDirectory(parent)) {
         if (entry === keep || entry === `${keep}.staging-${process.pid}`) continue;
         const fullPath = path.join(parent, entry);
-        const mtimeMs = yield* entryMtimeMs(fullPath);
+        const mtime = yield* directoryMtimeMs(fullPath);
+        if (Option.isNone(mtime)) continue;
         if (entry.includes(".staging-")) {
-          if (now - mtimeMs >= STALE_STAGING_MAX_AGE_MS) {
-            yield* makeTreeWritable(fullPath);
-            yield* fs.remove(fullPath, { recursive: true, force: true });
+          if (now - mtime.value >= STALE_STAGING_MAX_AGE_MS) {
+            yield* removeStaleTree(fullPath);
           }
           continue;
         }
-        buildEntries.push({ fullPath, mtimeMs });
+        buildEntries.push({ fullPath, mtimeMs: mtime.value });
       }
       buildEntries.sort((left, right) => right.mtimeMs - left.mtimeMs);
       const keepOthers = Math.max(0, STALE_DOCS_KEEP_MAX - 1);
       for (let i = 0; i < buildEntries.length; i++) {
         const candidate = buildEntries[i]!;
         if (i < keepOthers && now - candidate.mtimeMs < STALE_DOCS_MAX_AGE_MS) continue;
-        yield* makeTreeWritable(candidate.fullPath);
-        yield* fs.remove(candidate.fullPath, { recursive: true, force: true });
+        yield* removeStaleTree(candidate.fullPath);
       }
     },
     Effect.catch((error) => Effect.logWarning("Old code mode typings were not removed.", error)),
@@ -838,7 +811,6 @@ const make = Effect.gen(function* () {
         index,
         signatures: signaturesFor(capabilities),
         coreSignatures,
-        surfaceSignatures: surfacesFor(capabilities),
       };
     }),
   });

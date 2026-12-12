@@ -102,10 +102,18 @@ const absoluteRulePath = (path: string) => {
 export const claudeEditDenyRules = (paths: ReadonlyArray<string>) =>
   [...new Set(paths.map(absoluteRulePath))].map((path) => `Edit(${path}/**)`);
 
-type ClaudeCodeModeDirs = Pick<CodeModeThreadDirs, "docs" | "spills" | "media" | "mcpDocs">;
+type ClaudeCodeModeDirs = Pick<
+  CodeModeThreadDirs,
+  "docs" | "docsRoot" | "spills" | "media" | "mcpDocs"
+>;
 
-/** The thread's code-mode directories Claude's own tools read: `additionalDirectories`. */
+/**
+ * The thread's code-mode directories Claude's own tools read: `additionalDirectories`.
+ * Includes `docsRoot` when distinct from `docs` so snapshotted resumed sessions can still read
+ * retained older build typings without permission prompts.
+ */
 export const claudeCodeModeDirectories = (dirs: ClaudeCodeModeDirs) => [
+  ...(dirs.docsRoot !== undefined && dirs.docsRoot !== dirs.docs ? [dirs.docsRoot] : []),
   dirs.docs,
   dirs.spills,
   dirs.media,

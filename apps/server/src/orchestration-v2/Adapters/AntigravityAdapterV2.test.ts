@@ -640,7 +640,6 @@ describe("AntigravityAdapterV2 run_code", () => {
               index,
               signatures,
               coreSignatures: signatures,
-              surfaceSignatures: "",
             };
           }),
       });
