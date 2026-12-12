@@ -207,21 +207,33 @@ describe("CodeModeDocs", () => {
     }
   });
 
-  it("lists every script op once under its namespace, with literal types and required keys", () => {
+  it("lists every script op once under its namespace, with two-tier signatures, literal types, and required keys", () => {
     const signatures = CodeModeDocs.buildSignatures();
-    const listed = new Set<string>();
+    const listed: Array<string> = [];
+    const withResult = new Set<string>();
     let namespace = "";
     for (const line of signatures.split("\n")) {
       if (!line.startsWith(" ")) {
         namespace = line.slice(0, -1).replace(/ \(environmentId\?\)$/, "");
       } else if (namespace.startsWith("oni.")) {
-        listed.add(`${namespace}.${/^\s+([\w.]+)\(/.exec(line)?.[1]}`);
+        const op = `${namespace}.${/^\s+([\w.]+)\(/.exec(line)?.[1]}`;
+        listed.push(op);
+        if (line.includes(" → ")) withResult.add(op);
       }
     }
     const scriptOps = CODE_MODE_OP_CATALOGUE.filter(
       (op) => op.op.startsWith("oni.") && !op.directOnly,
     ).map((op) => op.op);
-    assert.sameMembers([...listed], scriptOps);
+    assert.lengthOf(listed, scriptOps.length);
+    assert.sameMembers(listed, scriptOps);
+    for (const op of CodeModeDocs.FULL_SIGNATURE_OPS) {
+      assert.include(scriptOps, op, `FULL_SIGNATURE_OPS entry ${op} missing from catalogue`);
+    }
+    assert.sameMembers([...withResult], [...CodeModeDocs.FULL_SIGNATURE_OPS]);
+    assert.include(
+      CodeModeDocs.buildCoreSignatureSection("/state/code-mode-docs/0123456789abcdef"),
+      "A line without `→` has its return type in the typings folder.",
+    );
     assert.include(signatures, "\noni.pullRequests (environmentId?):\n");
     assert.include(signatures, "\noni.threads:\n");
     assert.include(signatures, "environmentId?");
@@ -235,7 +247,7 @@ describe("CodeModeDocs", () => {
       '\noni.memory:\n  read({ names: string[], scope?: "project" | "global" }) → {notes: {scope, name, type, title, description, writer, originThreadId?, updatedAt?, body}[], missing, foundInOtherScope?: {name, scope}[]}',
     );
     assert.notInclude(signatures, "clientRequestId");
-    assert.include(signatures, "  unlink({ environmentId }) →");
+    assert.include(signatures, "\n  unlink({ environmentId })\n");
     assert.match(
       signatures,
       /\nbrowser: for browser work, in place of starting a browser of your own/,

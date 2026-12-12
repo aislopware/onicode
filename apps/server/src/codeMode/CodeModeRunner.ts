@@ -27,7 +27,7 @@ import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { type BunBinary, makeBunBinary } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
-import { type ExecContext, ScriptCallAbort } from "./CodeModeContext.ts";
+import { type ExecContext, ScriptCallAbort, ScriptCallNote } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import { codeModeExecTag, codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
 import { registerCodeModePid, unregisterCodeModePid } from "./codeModeProcesses.ts";
@@ -56,7 +56,7 @@ export interface GateMessage {
 }
 
 export type GateReply =
-  | { readonly _tag: "Json"; readonly value: unknown }
+  | { readonly _tag: "Json"; readonly value: unknown; readonly note?: string | undefined }
   | { readonly _tag: "Bytes"; readonly value: Uint8Array };
 
 export interface ExecInput {
@@ -259,11 +259,19 @@ const scriptExitFailure = (code: number, logTail: string, returned?: { readonly 
     },
   );
 
-const replyMessage = (seq: number, exit: Exit.Exit<GateReply, OniError>) => {
+const replyMessage = (seq: number, exit: Exit.Exit<GateReply, OniError>, callNote?: string) => {
   if (Exit.isSuccess(exit)) {
-    return exit.value._tag === "Bytes"
-      ? { t: "reply", seq, ok: true, b64: Buffer.from(exit.value.value).toString("base64") }
-      : { t: "reply", seq, ok: true, value: exit.value.value ?? null };
+    if (exit.value._tag === "Bytes") {
+      return { t: "reply", seq, ok: true, b64: Buffer.from(exit.value.value).toString("base64") };
+    }
+    const note = exit.value.note ?? callNote;
+    return {
+      t: "reply",
+      seq,
+      ok: true,
+      value: exit.value.value ?? null,
+      ...(typeof note === "string" && note.length > 0 ? { note } : {}),
+    };
   }
   const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
   const error =
@@ -804,16 +812,18 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
                   ? message.argsValue
                   : Option.getOrNull(decodeJsonOption(message.args));
               const abort = { aborted: false };
+              const noteCell: { note?: string } = {};
               aborts.set(message.seq, abort);
               yield* input
                 .gate({ execId: input.execId, seq: message.seq, op: message.op, args })
                 .pipe(
                   Effect.exit,
                   Effect.flatMap((exit) =>
-                    Effect.sync(() => child.send(replyMessage(message.seq, exit))),
+                    Effect.sync(() => child.send(replyMessage(message.seq, exit, noteCell.note))),
                   ),
                   Effect.ensuring(Effect.sync(() => aborts.delete(message.seq))),
                   Effect.provideService(ScriptCallAbort, abort),
+                  Effect.provideService(ScriptCallNote, noteCell),
                   FiberMap.run(calls, message.seq),
                 );
               break;

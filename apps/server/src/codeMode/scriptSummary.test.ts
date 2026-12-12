@@ -380,4 +380,52 @@ describe("scriptSummary", () => {
     const hugeBlockComment = `/*\nCompare lockfiles\n*/\nconst pad = "${"y".repeat(140_000)}";`;
     expect(summarizeRunCodeInput({ code: hugeBlockComment })?.title).toBe("Compare lockfiles");
   });
+
+  it("unwraps .$raw calls on MCP tools in both static AST and runtime summaries", () => {
+    const astSummary = summarizeRunCodeInput({
+      code: `
+        await mcp.linear.list_issues.$raw({ team: "eng" });
+        const jm = mcp["jm360-mcp"];
+        await jm.call.$raw({ name: "sentry_issues" });
+        const fn = mcp.linear.create_issue;
+        await fn.$raw({ title: "bug" });
+      `,
+    });
+    expect(astSummary?.actions).toEqual([
+      {
+        kind: "mcp",
+        op: "mcp.linear.list_issues",
+        server: "linear",
+        target: "list_issues",
+      },
+      {
+        kind: "mcp",
+        op: "mcp.jm360-mcp.call",
+        server: "jm360-mcp",
+        target: "sentry_issues",
+      },
+      {
+        kind: "mcp",
+        op: "mcp.linear.create_issue",
+        server: "linear",
+        target: "create_issue",
+      },
+    ]);
+
+    expect(classifyRuntimeCodeModeOp("mcp.linear.$raw.list_issues", {})).toEqual({
+      kind: "mcp",
+      op: "mcp.linear.list_issues",
+      server: "linear",
+      target: "list_issues",
+    });
+
+    expect(
+      classifyRuntimeCodeModeOp("mcp.jm360-mcp.$raw.call", { name: "cf_workers_list" }),
+    ).toEqual({
+      kind: "mcp",
+      op: "mcp.jm360-mcp.call",
+      server: "jm360-mcp",
+      target: "cf_workers_list",
+    });
+  });
 });

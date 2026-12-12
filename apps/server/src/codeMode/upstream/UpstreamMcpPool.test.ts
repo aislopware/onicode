@@ -382,7 +382,7 @@ it.effect("lists, calls and reads through the newest version a server speaks", (
     const file = path.join(typings.dir(thread), "mcp-linear.d.ts");
     assert.include(
       yield* fs.readFileString(file),
-      "echo(args: {\n      readonly text: string;\n    })",
+      "readonly echo: McpTool<{\n      readonly text: string;\n    },",
     );
     yield* pool.forgetThread(thread);
     assert.isFalse(yield* fs.exists(typings.dir(thread)));

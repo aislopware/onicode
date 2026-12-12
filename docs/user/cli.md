@@ -36,11 +36,11 @@ irm https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.ps
 
 ## Threads, projects, and workflows
 
-| Command            | Description                                                                                                                                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `onicode thread`   | Script threads on the host (`start`, `send`, `show`, `list`; with `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Scripts on the host](./outside-agents.md#scripts-on-the-host). |
-| `onicode project`  | Manage projects on the host (`add`, `remove`, `rename`; for example `onicode project add <path> --track <folder>`).                                                                                           |
-| `onicode workflow` | Start and steer workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                |
+| Command            | Description                                                                                                                                                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onicode thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; with `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Scripts on the host](./outside-agents.md#scripts-on-the-host). |
+| `onicode project`  | Manage projects on the host (`add`, `remove`, `rename`; for example `onicode project add <path> --track <folder>`).                                                                                                        |
+| `onicode workflow` | Start and steer workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                             |
 
 ## Environments, access, themes, and policy
 

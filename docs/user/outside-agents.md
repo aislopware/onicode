@@ -138,6 +138,7 @@ without a sign-in:
 id=$(onicode thread start . "Find why the tests are slow")
 onicode thread send "$id" "Now fix it" --wait
 onicode thread show "$id"
+onicode thread configure "$id" --provider codex --model gpt-5.5
 onicode thread list
 ```
 
@@ -146,6 +147,11 @@ works. A new thread uses the project's default model and permission mode, and
 runs in the project folder unless you pass `--worktree <base-branch>`. `send`
 never interrupts: a busy thread gets the message as its next turn. Pass `-` as
 the message to read it from stdin.
+
+`onicode thread configure` prints a thread's provider and model. With
+`--provider` and `--model` (and `--option`), it saves them right away, as the
+`oni_thread_configure` tool does. A running turn keeps its model, and the next
+turn uses the new one. A running turn blocks a provider change.
 
 `--wait` prints the agent's reply. It exits 1 when the run fails or stops, and
 2 when the agent waits for user input. Add `--json` for a result that always

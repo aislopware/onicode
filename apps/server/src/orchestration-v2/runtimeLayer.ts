@@ -22,6 +22,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointRefCleanup from "./CheckpointRefCleanup.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -200,6 +201,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
   Layer.provide(
     Layer.mergeAll(
       layerInstructionsService,
+      BackgroundCompactionService.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,
@@ -448,6 +450,7 @@ export const layerCore = Layer.mergeAll(
   layerHubApprovalRegistryProvided,
   layerInstructionsService,
   layerInstructionsProposalsProvided,
+  BackgroundCompactionService.layer,
   layerOrchestratorProvided,
   layerCheckpointRollbackServiceProvided,
   layerMcpAppRequestsProvided,

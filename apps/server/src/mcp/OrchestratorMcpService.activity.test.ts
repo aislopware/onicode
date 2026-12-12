@@ -202,6 +202,7 @@ it("readThread preserves caller access errors and matches shell status and lates
     updatedAt: now,
   } as unknown as OrchestrationV2ThreadProjection;
 
+  const requestedRunLimits: Array<number | undefined> = [];
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -234,10 +235,14 @@ it("readThread preserves caller access errors and matches shell status and lates
                       } as unknown as OrchestrationV2ThreadShell)
                     : null,
                 ),
-          getProjectThreadRecords: (input) =>
-            input.threadId === parentThreadId
+          getProjectThreadRecords: (input, fields, filter) => {
+            if (fields.some((field) => field === "runs")) {
+              requestedRunLimits.push(filter?.latestRunLimit);
+            }
+            return input.threadId === parentThreadId
               ? Effect.succeed(projection)
-              : Effect.die(`unexpected thread ${input.threadId}`),
+              : Effect.die(`unexpected thread ${input.threadId}`);
+          },
           getRunCount: () => Effect.succeed(projection.runs.length),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         ServerSettings.layerTest(),
@@ -264,6 +269,7 @@ it("readThread preserves caller access errors and matches shell status and lates
     expect(result.thread.status).toBe("running");
     expect(result.thread.latestRunId).toBe(activeRunId);
     expect(result.thread.activeRunId).toBe(activeRunId);
+    expect(result.recentRuns.map((run) => run.ordinal)).toEqual([2]);
     expect(result.thread.pinned).toBe(true);
     expect(result.thread.blockedOnThreadWait).toBe(true);
     expect(result.thread.pendingRequestCount).toBe(0);
@@ -285,12 +291,14 @@ it("readThread preserves caller access errors and matches shell status and lates
     });
     expect(laterPage.thread.pullRequests).toBeUndefined();
     expect(laterPage.thread.pullRequestCount).toBe(8);
+    expect(requestedRunLimits.at(-1)).toBe(0);
     // A read from the start, as a linked environment's CLI read is forwarded, is the first page.
     const fromStart = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
       afterPosition: -1,
     });
     expect(fromStart.thread.pullRequests?.map((link) => link.number)).toEqual([2, 8, 7, 6, 5]);
+    expect(requestedRunLimits.at(-1)).toBe(1);
     // A read from past the tail is the newest page, which a linked environment asks for.
     const newestPage = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
@@ -390,7 +398,7 @@ it("readThread preserves caller access errors and matches shell status and lates
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
-it("readThread pages cut-off text without splitting an emoji across pages", async () => {
+it("readThread keeps pages compact without splitting an emoji across pages", async () => {
   const text = "a😀bc";
   const itemId = TurnItemId.make("turn-item-mcp-reasoning");
   const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
@@ -402,7 +410,16 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
       instanceId: parentInstanceId,
       model: "gpt-5.4",
     }),
-    runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+    runs: [
+      ...Array.from({ length: 5 }, (_, index) =>
+        makeRun({
+          id: RunId.make(`run-mcp-compact-${index + 1}`),
+          ordinal: index + 1,
+          status: "completed",
+        }),
+      ),
+      makeRun({ id: activeRunId, ordinal: 6, status: "running" }),
+    ],
     visibleTurnItems: [],
     providerTurns: [],
     runtimeRequests: [],
@@ -465,6 +482,7 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
             const remaining = rows.filter(
               (candidate) =>
                 candidate.position > (options.afterPosition ?? -1) &&
+                candidate.position < (options.beforePosition ?? Infinity) &&
                 (options.itemId === undefined || candidate.sourceItemId === options.itemId),
             );
             return Effect.succeed({
@@ -520,13 +538,15 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         expect(result.items[0]).toMatchObject({
           text,
           textTruncated: index < expected.length - 1,
-          nextTextOffset: index < expected.length - 1 ? textOffset : null,
         });
+        expect(result.items[0]?.nextTextOffset).toBe(
+          index < expected.length - 1 ? textOffset : undefined,
+        );
       }
     }
     for (const [maxCharsPerItem, expected] of [
       [1, { text: "😀", textTruncated: true, nextTextOffset: 3 }],
-      [5, { text: "😀bc", textTruncated: false, nextTextOffset: null }],
+      [5, { text: "😀bc", textTruncated: false }],
     ] as const) {
       const midPair = yield* service.readThread(makeScope(), {
         threadId: parentThreadId,
@@ -536,6 +556,9 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         maxCharsPerItem,
       });
       expect(midPair.items[0]).toMatchObject(expected);
+      if (!expected.textTruncated) {
+        expect(midPair.items[0]?.nextTextOffset).toBeUndefined();
+      }
     }
     const first = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
@@ -553,6 +576,32 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     expect(firstHint).toContain("maxCharsPerItem");
     expect(firstHint).toContain("textOffset");
 
+    expect(first.recentRuns.map((run) => run.ordinal)).toEqual([6]);
+    expect("executedModel" in first.recentRuns[0]!).toBe(false);
+    expect("pullRequests" in first.thread).toBe(false);
+    expect("pullRequestCount" in first.thread).toBe(false);
+    expect("openPullRequestCount" in first.thread).toBe(false);
+    expect("lastTitleRegeneration" in first.thread).toBe(false);
+    expect("pinned" in first.thread).toBe(false);
+    expect("blockedOnThreadWait" in first.thread).toBe(false);
+    expect("pendingBackgroundTasks" in first.thread).toBe(false);
+    expect("earlierPosition" in first).toBe(false);
+    expect("nextTextOffset" in first.items[0]!).toBe(false);
+
+    const paged = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      view: "activity",
+      beforePosition: 1,
+    });
+    expect(paged.recentRuns).toEqual([]);
+
+    const explicit = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      view: "activity",
+      runLimit: 4,
+    });
+    expect(explicit.recentRuns.map((run) => run.ordinal)).toEqual([6, 5, 4, 3]);
+
     const webhookTool = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
       view: "activity",
@@ -561,12 +610,15 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     });
     const webhookToolText = webhookTool.items[0]?.text ?? "";
     expect(webhookToolText).toContain("https://box.example.ts.net/api/hooks/task-1/[withheld]");
-    expect(webhookToolText).toContain('"path": "/api/hooks/task-1/[withheld]"');
+    expect(webhookToolText).toContain('"path":"/api/hooks/task-1/[withheld]"');
     expect(webhookToolText).not.toContain(webhookToken);
     expect(webhookToolText).not.toContain('"s3"');
     expect(webhookTool.items[0]?.title).toBe(
       "Scheduled /api/hooks/task-1/[withheld] from src/api/hooks/users/useUsers.ts",
     );
+    expect(webhookToolText).not.toContain('\n  "');
+    expect(webhookTool.recentRuns).toEqual([]);
+    expect(webhookTool.earlierPosition).toBeUndefined();
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 

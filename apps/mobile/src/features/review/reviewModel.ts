@@ -677,12 +677,19 @@ function isFailedGitSection(section: ReviewSectionItem): boolean {
   return section.kind !== "turn" && section.source === undefined && !section.isLoading;
 }
 
+/** The section kind picked last; a thread without its own pick opens on it. */
+export type ReviewDefaultSection = "branch-range" | "working-tree" | "latest-turn";
+
 export function getDefaultReviewSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
+  preferred: ReviewDefaultSection = "branch-range",
 ): string | null {
+  const kind = preferred === "latest-turn" ? "turn" : preferred;
+  const usable = sections.filter((section) => !isFailedGitSection(section));
+  const preferredMatch = usable.find((section) => section.kind === kind);
+  if (preferredMatch) return preferredMatch.id;
   const changes = sections.find((section) => section.id === CHANGES_SECTION_ID);
   if (changes && !isFailedGitSection(changes)) return changes.id;
-  const usable = sections.filter((section) => !isFailedGitSection(section));
   // A failed comparison opens on Uncommitted, the git section still showing this branch's work.
   return (
     (
@@ -693,6 +700,18 @@ export function getDefaultReviewSectionId(
   );
 }
 
+/** Sections are newest turn first, so the first turn is the latest one. */
+export function reviewDefaultSectionFor(
+  sections: ReadonlyArray<ReviewSectionItem>,
+  sectionId: string,
+): ReviewDefaultSection | null {
+  const section = sections.find((item) => item.id === sectionId);
+  if (section?.kind === "branch-range" || section?.kind === "working-tree") return section.kind;
+  return section !== undefined && section === sections.find((item) => item.kind === "turn")
+    ? "latest-turn"
+    : null;
+}
+
 /**
  * The store holds only the user's pick. While that section is missing (still loading, or the
  * working tree went clean) the default shows, and the pick returns once the section does: the
@@ -701,10 +720,11 @@ export function getDefaultReviewSectionId(
 export function resolveReviewSelectedSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
   storedSectionId: string | null,
+  preferred?: ReviewDefaultSection,
 ): string | null {
   return storedSectionId !== null && sections.some((section) => section.id === storedSectionId)
     ? storedSectionId
-    : getDefaultReviewSectionId(sections);
+    : getDefaultReviewSectionId(sections, preferred);
 }
 
 export function buildReviewParsedDiff(

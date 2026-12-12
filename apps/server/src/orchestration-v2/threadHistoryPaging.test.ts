@@ -273,6 +273,36 @@ describe("threadHistoryPaging", () => {
       },
     };
     expect(deferWorkHistoryRows([...work, failed])).toHaveLength(152);
+
+    // Failed and interrupted run_code dynamic_tool items stay un-deferred, while completed ones fold.
+    const makeRunCodeRow = (id: string, status: "completed" | "failed" | "interrupted") => ({
+      ...work[0]!,
+      sourceItemId: TurnItemId.make(id),
+      item: {
+        ...work[0]!.item,
+        id: TurnItemId.make(id),
+        type: "dynamic_tool" as const,
+        status,
+        toolName: "mcp__onicode__run_code",
+        input: { code: "throw new Error('boom');" },
+      },
+    });
+    const failedRunCode = makeRunCodeRow("run-code-failed", "failed");
+    const stoppedRunCode = makeRunCodeRow("run-code-stopped", "interrupted");
+    const okRunCode = makeRunCodeRow("run-code-ok", "completed");
+    const withRunCode = deferWorkHistoryRows([
+      ...work.slice(0, 80),
+      failedRunCode,
+      stoppedRunCode,
+      okRunCode,
+      ...work.slice(80),
+    ]);
+    expect(withRunCode.map((row) => row.sourceItemId)).toEqual([
+      "item-0",
+      "run-code-failed",
+      "run-code-stopped",
+    ]);
+    expect(withRunCode[0]?.item.deferredWork?.itemCount).toBe(152);
   });
 
   it("keeps a human turn whole up to the turn row budget and pages a longer one from inside", () => {

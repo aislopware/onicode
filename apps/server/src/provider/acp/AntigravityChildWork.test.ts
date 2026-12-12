@@ -2,6 +2,8 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { extractMcpToolCallIdentity } from "@onicode/provider-acp/server/runtimeModel";
+import { runCodeItemStatus } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -1879,6 +1881,113 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       status: "completed",
       data: { rawOutput: "export const a = 1;" },
     });
+  });
+
+  it("emits structured onicode/run_code identity and preserves failure headers in child transcripts", () => {
+    const longOutput = `[exit 1 · 0.35 s · exec-child-long]\n${"log line\n".repeat(1_200)}Error: tail`;
+    const transcript = [
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        tool_calls: [
+          {
+            name: "mcp_onicode_onicode_run_code",
+            args: { code: JSON.stringify("throw new Error('boom');") },
+          },
+          {
+            name: "mcp_onicode_run_code",
+            args: { code: JSON.stringify("await new Promise(() => {});") },
+          },
+          {
+            name: "call_mcp_tool",
+            args: {
+              ServerName: JSON.stringify("onicode_onicode"),
+              ToolName: JSON.stringify("run_code"),
+              Arguments: JSON.stringify({ code: "return 1;" }),
+            },
+          },
+          {
+            name: "mcp_onicode_onicode_run_code",
+            args: { code: JSON.stringify("console.log('big'); throw new Error('tail');") },
+          },
+          {
+            name: "mcp_github_get_issue",
+            args: { number: "1" },
+          },
+        ],
+      },
+      {
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content:
+          "Created At: 2026-12-12T00:00:00Z\nCompleted At: 2026-12-12T00:00:01Z\n[exit 1 · 0.20 s · exec-child-1]\nError: boom",
+      },
+      {
+        step_index: 3,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: "[stopped · 0.10 s · exec-child-2]\nOniError unavailable (stopped): Stopped.",
+      },
+      {
+        step_index: 4,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: "[running · exec-child-3 · detached]\nThe script runs on in the background.",
+      },
+      {
+        step_index: 5,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: longOutput,
+      },
+      {
+        step_index: 6,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: "issue #1",
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n");
+
+    const entries = transcriptToSubagentEntries(transcript, { prompt: "Check scripts" });
+    expect(entries).toHaveLength(5);
+    const tools = entries.map((entry) => {
+      if (entry.kind !== "tool") throw new Error("expected tool entry");
+      return entry.toolCall;
+    });
+
+    expect(extractMcpToolCallIdentity(tools[0]!)).toEqual({ server: "onicode", tool: "run_code" });
+    expect(extractMcpToolCallIdentity(tools[0]!, { strict: true })).toEqual({
+      server: "onicode",
+      tool: "run_code",
+    });
+    expect(runCodeItemStatus(tools[0]!.data.rawOutput)).toBe("failed");
+
+    expect(extractMcpToolCallIdentity(tools[1]!)).toEqual({ server: "onicode", tool: "run_code" });
+    expect(runCodeItemStatus(tools[1]!.data.rawOutput)).toBe("interrupted");
+
+    expect(extractMcpToolCallIdentity(tools[2]!, { strict: true })).toEqual({
+      server: "onicode_onicode",
+      tool: "run_code",
+      input: { code: "return 1;" },
+    });
+    expect(runCodeItemStatus(tools[2]!.data.rawOutput)).toBe("completed");
+
+    // Long failed output keeps its run_code header when bounded so status still resolves to failed.
+    expect(extractMcpToolCallIdentity(tools[3]!)).toEqual({ server: "onicode", tool: "run_code" });
+    expect(runCodeItemStatus(tools[3]!.data.rawOutput)).toBe("failed");
+
+    // Foreign MCP tools are not misclassified as Onicode tools.
+    expect(extractMcpToolCallIdentity(tools[4]!)).toBeUndefined();
   });
 
   it.effect(

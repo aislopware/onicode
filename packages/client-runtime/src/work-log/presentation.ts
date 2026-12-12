@@ -316,8 +316,11 @@ export function resolveWorkEntryToolPresentation(
   const input = workEntryToolInput(entry);
   const definition = resolveOniMcpToolDefinition(workEntryToolName(entry), input);
   const output = workEntryToolOutput(entry);
-  const failed = definition !== null && oniToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
+  const failed =
+    definition !== null &&
+    status !== "stopped" &&
+    oniToolResultIndicatesFailure(output, definition.summaryAction);
   if (definition?.summaryAction === "run-code") {
     const codeModePresentation = resolveCodeModeWorkPresentation(
       entry.structuredPayload,
@@ -358,7 +361,9 @@ export function threadReadStatus(
 ): ThreadReadStatus | null {
   const payload = entry.structuredPayload;
   if (payload?.type !== "dynamic_tool") return null;
-  if (oniToolResultIndicatesFailure(payload.output)) return "failed";
+  if (entry.toolLifecycleStatus !== "stopped" && oniToolResultIndicatesFailure(payload.output)) {
+    return "failed";
+  }
   for (const resolver of [resolve, undefined]) {
     for (const status of THREAD_READ_STATUSES) {
       const presentation = resolveWorkEntryToolPresentation(
@@ -402,13 +407,18 @@ function workEntryIndicatesToolFailureFromOutput(
   ) {
     return true;
   }
+  if (entry.toolLifecycleStatus === "stopped") return false;
   // Reasoning detail is the model's own prose (often tens of KB), not tool
   // output: scanning it is slow on long threads and misreads phrases like
   // "that exit code 2 is expected" as a failed tool.
   if (!workLogEntryIsToolLike(entry) || entry.itemType === "reasoning") return false;
+  const definition = resolveOniMcpToolDefinition(
+    workEntryToolName(entry),
+    workEntryToolInput(entry),
+  );
   if (
-    resolveOniMcpToolDefinition(workEntryToolName(entry)) &&
-    oniToolResultIndicatesFailure(workEntryToolOutput(entry))
+    definition !== null &&
+    oniToolResultIndicatesFailure(workEntryToolOutput(entry), definition.summaryAction)
   ) {
     return true;
   }

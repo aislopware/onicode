@@ -5,9 +5,10 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
-import type {
-  OrchestrationV2NativeChildStep,
-  OrchestrationV2NativeChildWork,
+import {
+  parseRunCodeHeader,
+  type OrchestrationV2NativeChildStep,
+  type OrchestrationV2NativeChildWork,
 } from "@onicode/contracts";
 import type {
   AcpPromptBackgroundActivity,
@@ -21,7 +22,8 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
-import { graphemeFloor } from "@onicode/shared/String";
+import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import {
   boundAntigravityToolText,
   comparableAntigravityToolText,
@@ -531,6 +533,22 @@ function transcriptStepToolStatus(
   return { status: "completed" };
 }
 
+function boundTranscriptToolOutput(outputText: string): string {
+  if (outputText.length <= TOOL_OUTPUT_CAP) return outputText;
+  if (parseRunCodeHeader(outputText) !== undefined) {
+    const headerEnd = outputText.indexOf("\n");
+    if (headerEnd > 0) {
+      const header = outputText.slice(0, headerEnd);
+      const marker = "\n[Earlier output truncated]\n\n";
+      const available = TOOL_OUTPUT_CAP - header.length - marker.length;
+      if (available > 64) {
+        return `${header}${marker}${outputText.slice(graphemeCeil(outputText, outputText.length - available))}`;
+      }
+    }
+  }
+  return boundAntigravityToolText(outputText, TOOL_OUTPUT_CAP);
+}
+
 function transcriptToolCallToAcpState(input: {
   readonly toolCallId: string;
   readonly call: NonNullable<TranscriptStep["tool_calls"]>[number];
@@ -550,7 +568,7 @@ function transcriptToolCallToAcpState(input: {
   const outputText =
     status === "failed" ? errorText || contentText : (contentText ?? (errorText || undefined));
   const boundedOutput =
-    outputText === undefined ? undefined : boundAntigravityToolText(outputText, TOOL_OUTPUT_CAP);
+    outputText === undefined ? undefined : boundTranscriptToolOutput(outputText);
   const sanitizedInput = sanitizeAntigravityToolPayload(rawInput ?? decodedArgs);
   const sanitizedInputRecord = Predicate.isObject(sanitizedInput)
     ? (sanitizedInput as Record<string, unknown>)
@@ -734,7 +752,20 @@ function transcriptToolCallToAcpState(input: {
     };
   }
 
-  const title = name.startsWith("mcp_") ? `Run ${name}` : (toolSummary ?? name);
+  const proxiedServer =
+    lower === "call_mcp_tool" ? stringField(rawInput, ["ServerName"]) : undefined;
+  const proxiedTool = lower === "call_mcp_tool" ? stringField(rawInput, ["ToolName"]) : undefined;
+  const resolvedOniTool = name.startsWith("mcp_")
+    ? resolveOniMcpToolId(name)
+    : proxiedServer !== undefined && proxiedTool !== undefined
+      ? resolveOniMcpToolId(`${proxiedServer}.${proxiedTool}`)
+      : null;
+  const title =
+    proxiedServer !== undefined && proxiedTool !== undefined
+      ? `MCP Tool ${proxiedTool}`
+      : name.startsWith("mcp_")
+        ? `Run ${name}`
+        : (toolSummary ?? name);
   return {
     projectedStatus,
     toolCall: {
@@ -743,6 +774,11 @@ function transcriptToolCallToAcpState(input: {
       status,
       title,
       data: {
+        title,
+        ...(name.startsWith("mcp_") ? { name } : {}),
+        ...(resolvedOniTool === null
+          ? {}
+          : { meta: { serverId: "onicode", toolName: resolvedOniTool } }),
         ...(sanitizedInput === undefined ? {} : { rawInput: sanitizedInput }),
         ...(boundedOutput === undefined ? {} : { rawOutput: boundedOutput }),
       },

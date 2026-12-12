@@ -6,16 +6,24 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { McpClientError, McpSchema } from "effect/ai";
 
 import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
-import type { ExecContext } from "../CodeModeContext.ts";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
+import { type ExecContext, ScriptCallNote } from "../CodeModeContext.ts";
 import { CodeModeMcpApps, type McpAppCall } from "../CodeModeMcpApps.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
 import { testExecContext, testThreadId } from "../codeModeTestkit.ts";
 import { HubApprovalRegistry, type HubInputAsk } from "../HubApprovalRegistry.ts";
 import { HubExecControl } from "../HubExecControl.ts";
-import { UpstreamMcpAdapter, layer as adapterLayer } from "./UpstreamMcpAdapter.ts";
+import {
+  matchesResourcePrefix,
+  RESOURCE_READ_MAX_BYTES,
+  shouldTriggerResourceLinkFollow,
+  UpstreamMcpAdapter,
+  layer as adapterLayer,
+} from "./UpstreamMcpAdapter.ts";
 import { type UpstreamCallInput, UpstreamMcpPool } from "./UpstreamMcpPool.ts";
 
 const isMcpClientError = Schema.is(McpClientError.McpClientError);
@@ -85,6 +93,7 @@ const inputRequired = (requestState: string) =>
 
 interface Harness {
   readonly calls: Array<UpstreamCallInput>;
+  readonly resourceReads: Array<{ readonly server: string; readonly uri: string }>;
   readonly asked: Array<HubInputAsk>;
   readonly announced: Array<string>;
   readonly detached: Array<unknown>;
@@ -93,7 +102,23 @@ interface Harness {
   readonly apps: Array<McpAppCall>;
 }
 
+const fakeMetrics = () => {
+  const counts: Array<{
+    readonly name: string;
+    readonly value: number;
+    readonly attributes: Record<string, string>;
+  }> = [];
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (name, value, { attributes }) => {
+      counts.push({ name, value, attributes });
+    },
+    distribution: () => undefined,
+  };
+  return { counts, sink };
+};
+
 const makeLayer = (options: {
+  readonly listed?: ReadonlyMap<string, UpstreamListing>;
   readonly call?: (
     input: UpstreamCallInput,
     attempt: number,
@@ -102,17 +127,21 @@ const makeLayer = (options: {
     ReadonlyArray<McpSchema.Resource>,
     McpClientError.McpClientError
   >;
-  readonly readResource?: Effect.Effect<
-    McpSchema.ReadResourceResult,
-    McpClientError.McpClientError
-  >;
+  readonly readResource?:
+    | Effect.Effect<McpSchema.ReadResourceResult, McpClientError.McpClientError>
+    | ((
+        uri: string,
+        server: string,
+      ) => Effect.Effect<McpSchema.ReadResourceResult, McpClientError.McpClientError>);
   /** The pool's background half is full. */
   readonly backgroundFull?: boolean;
   /** A detach under way: the hub's detach returns once this opens. */
   readonly detachGate?: Deferred.Deferred<void>;
 }) => {
+  const listed = options.listed ?? LISTED;
   const harness: Harness = {
     calls: [],
+    resourceReads: [],
     asked: [],
     announced: [],
     detached: [],
@@ -124,8 +153,8 @@ const makeLayer = (options: {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(UpstreamMcpPool)({
-          listed: () => LISTED,
-          serversForThread: () => Effect.succeed([...LISTED.keys()]),
+          listed: () => listed,
+          serversForThread: () => Effect.succeed([...listed.keys()]),
           call: (input) =>
             Effect.suspend(() => {
               harness.calls.push(input);
@@ -135,9 +164,17 @@ const makeLayer = (options: {
               );
             }),
           listResources: () => options.listResources ?? Effect.succeed([]),
-          readResource: () =>
-            options.readResource ??
-            Effect.succeed({ contents: [] } as McpSchema.ReadResourceResult),
+          readResource: (_threadId, server, uri) =>
+            Effect.suspend(() => {
+              harness.resourceReads.push({ server, uri });
+              if (typeof options.readResource === "function") {
+                return options.readResource(uri, server);
+              }
+              return (
+                options.readResource ??
+                Effect.succeed({ contents: [] } as McpSchema.ReadResourceResult)
+              );
+            }),
         }),
         Layer.mock(CodeModeMedia)({
           ingestBytes: (_ctx, _bytes, mimeType) =>
@@ -206,6 +243,13 @@ const run = (name: string, args: unknown, ctx: ExecContext = background()) =>
     const spec = adapter.op(testThreadId, name);
     if (spec === undefined) return yield* Effect.die(`no op ${name}`);
     return yield* spec.run(ctx, args);
+  });
+
+const runWithNote = (name: string, args: unknown, ctx: ExecContext = background()) =>
+  Effect.gen(function* () {
+    const noteCell: { note?: string } = {};
+    const value = yield* run(name, args, ctx).pipe(Effect.provideService(ScriptCallNote, noteCell));
+    return { value, note: noteCell.note };
   });
 
 const failureOf = (exit: Exit.Exit<unknown, OniError>) => {
@@ -314,7 +358,7 @@ describe("UpstreamMcpAdapter ops", () => {
       value: "42\nsecond paragraph",
     },
     {
-      case: "an image among other blocks",
+      case: "an image among other blocks returns unwrapped value without { content }",
       result: new McpSchema.CallToolResult({
         content: [
           { type: "text", text: "see" },
@@ -322,20 +366,87 @@ describe("UpstreamMcpAdapter ops", () => {
           { type: "image", data: new Uint8Array([1]), mimeType: "image/x-raw" },
         ],
       }),
-      value: {
+      value: "see",
+      noteIncludes: ["2 images", "mcp.linear.list_issues.$raw(args)"],
+    },
+    {
+      case: "single lossless integer parses as number",
+      result: new McpSchema.CallToolResult({ content: [{ type: "text", text: "42" }] }),
+      value: 42,
+    },
+    {
+      case: "large snowflake ID stays string (number precision guard)",
+      result: new McpSchema.CallToolResult({
+        content: [{ type: "text", text: "1234567890123456789" }],
+      }),
+      value: "1234567890123456789",
+    },
+    {
+      case: "Slack timestamp with trailing zeros stays string (number precision guard)",
+      result: new McpSchema.CallToolResult({
+        content: [{ type: "text", text: "1712345678.000100" }],
+      }),
+      value: "1712345678.000100",
+    },
+    {
+      case: "rung 3: embedded resource with JSON text",
+      result: new McpSchema.CallToolResult({
         content: [
-          { type: "text", text: "see" },
-          IMAGE,
-          { type: "image", data: "AQ==", mimeType: "image/x-raw" },
+          {
+            type: "resource",
+            resource: { uri: "doc://item", mimeType: "application/json", text: '{"ok":true}' },
+          },
         ],
-      },
+      }),
+      value: { ok: true },
+    },
+    {
+      case: "rung 4: single image returns ImageRef[] array",
+      result: new McpSchema.CallToolResult({
+        content: [{ type: "image", data: new Uint8Array([1, 2, 3]), mimeType: "image/png" }],
+      }),
+      value: [IMAGE],
+    },
+    {
+      case: "rung 4: supported + unsupported image returns supported ImageRef[] and notes dropped",
+      result: new McpSchema.CallToolResult({
+        content: [
+          { type: "image", data: new Uint8Array([1, 2, 3]), mimeType: "image/png" },
+          { type: "image", data: new Uint8Array([1]), mimeType: "image/x-raw" },
+        ],
+      }),
+      value: [IMAGE],
+      noteIncludes: ["1 image", "mcp.linear.list_issues.$raw(args)"],
+    },
+    {
+      case: "rung 5: only unsupported image falls back to null without leaking base64",
+      result: new McpSchema.CallToolResult({
+        content: [{ type: "image", data: new Uint8Array([1]), mimeType: "image/x-raw" }],
+      }),
+      value: null,
+      noteIncludes: ["1 image", "mcp.linear.list_issues.$raw(args)"],
+    },
+    {
+      case: "rung 5: empty content returns null",
+      result: new McpSchema.CallToolResult({ content: [] }),
+      value: null,
     },
   ] as const)("maps a call result: $case", (testCase) => {
     const { layer } = makeLayer({ call: () => Effect.succeed(testCase.result) });
     return Effect.gen(function* () {
-      const exit = yield* run("mcp.linear.list_issues", {}).pipe(Effect.exit);
+      const exit = yield* runWithNote("mcp.linear.list_issues", {}).pipe(Effect.exit);
       if ("value" in testCase) {
-        assert.deepEqual(exit, Exit.succeed(testCase.value));
+        assert.isTrue(Exit.isSuccess(exit));
+        if (Exit.isSuccess(exit)) {
+          assert.deepEqual(exit.value.value, testCase.value);
+          if ("noteIncludes" in testCase) {
+            for (const part of testCase.noteIncludes) {
+              assert.include(exit.value.note ?? "", part);
+            }
+          } else {
+            assert.isUndefined(exit.value.note);
+          }
+        }
       } else {
         const error = failureOf(exit);
         assert.strictEqual(error?.code, testCase.expected.code);
@@ -343,6 +454,120 @@ describe("UpstreamMcpAdapter ops", () => {
       }
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "warns when a write tool drops non-text blocks and exposes full content + images on .$raw",
+    () => {
+      const result = new McpSchema.CallToolResult({
+        content: [
+          { type: "text", text: "see" },
+          { type: "image", data: new Uint8Array([1, 2, 3]), mimeType: "image/png" },
+          { type: "image", data: new Uint8Array([1]), mimeType: "image/x-raw" },
+          { type: "audio", data: new Uint8Array([9]), mimeType: "audio/wav" },
+          {
+            type: "resource",
+            resource: {
+              uri: "doc://bin",
+              mimeType: "application/octet-stream",
+              blob: new Uint8Array([4]),
+            },
+          },
+          { type: "resource_link", uri: "https://example.com/a", name: "a" },
+        ],
+        _meta: { traceId: "t-1" },
+      });
+      const metrics = fakeMetrics();
+      const { layer } = makeLayer({ call: () => Effect.succeed(result) });
+      return Effect.gen(function* () {
+        const normal = yield* runWithNote("mcp.linear.create_issue", { title: "x" });
+        assert.strictEqual(normal.value, "see");
+        assert.include(normal.note ?? "", "2 images");
+        assert.include(normal.note ?? "", "1 link");
+        assert.include(normal.note ?? "", "1 embedded resource");
+        assert.include(normal.note ?? "", "1 audio block");
+        assert.include(normal.note ?? "", "re-runs the tool");
+        assert.include(normal.note ?? "", "mcp.linear.create_issue.$raw(args)");
+
+        const raw = yield* runWithNote("mcp.linear.$raw.create_issue", { title: "x" });
+        assert.isUndefined(raw.note);
+        assert.deepEqual(raw.value, {
+          value: "see",
+          content: [
+            { type: "text", text: "see" },
+            IMAGE,
+            { type: "image", data: "AQ==", mimeType: "image/x-raw" },
+            { type: "audio", data: "CQ==", mimeType: "audio/wav" },
+            {
+              type: "resource",
+              resource: { uri: "doc://bin", mimeType: "application/octet-stream", blob: "BA==" },
+            },
+            { type: "resource_link", uri: "https://example.com/a", name: "a" },
+          ],
+          links: [{ uri: "https://example.com/a", name: "a" }],
+          images: [IMAGE],
+          _meta: { traceId: "t-1" },
+        });
+        assert.isTrue(metrics.counts.some((entry) => entry.name === "code_mode.mcp_raw_call"));
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_dropped_blocks")
+            .map((entry) => [entry.attributes.kind, entry.value]),
+          [
+            ["image", 2],
+            ["link", 1],
+            ["resource", 1],
+            ["audio", 1],
+          ],
+        );
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
+
+  it.effect(
+    "$raw inherits exact write/read access metadata, rejects $ tools, and still throws on isError",
+    () => {
+      const { layer } = makeLayer({
+        call: () =>
+          Effect.succeed(
+            new McpSchema.CallToolResult({
+              content: [{ type: "text", text: "bad raw" }],
+              isError: true,
+            }),
+          ),
+      });
+      return Effect.gen(function* () {
+        const adapter = yield* UpstreamMcpAdapter;
+        const rawWrite = adapter.op(testThreadId, "mcp.linear.$raw.create_issue");
+        assert.strictEqual(rawWrite?.access, "write");
+        assert.strictEqual(rawWrite?.directEquivalent, "mcp__linear__create_issue");
+        assert.strictEqual(rawWrite?.tool, "create_issue");
+
+        const rawRead = adapter.op(testThreadId, "mcp.linear.$raw.list_issues");
+        assert.strictEqual(rawRead?.access, "read");
+        assert.strictEqual(rawRead?.directEquivalent, "mcp__linear__list_issues");
+        assert.strictEqual(rawRead?.tool, "list_issues");
+
+        assert.isUndefined(adapter.op(testThreadId, "mcp.linear.$raw.$secret"));
+        assert.isUndefined(adapter.op(testThreadId, "mcp.docs.$raw.$resources.read"));
+        assert.isUndefined(adapter.op(testThreadId, "mcp.linear.$raw.$raw.list_issues"));
+
+        const missingRaw = yield* adapter.describeMissing!(
+          testThreadId,
+          "linear",
+          "$raw.list_issue",
+        );
+        assert.strictEqual(missingRaw?.code, "not_found");
+        assert.include(missingRaw?.hint ?? "", "list_issues");
+
+        const error = failureOf(yield* run("mcp.linear.$raw.list_issues", {}).pipe(Effect.exit));
+        assert.strictEqual(error?.code, "upstream_error");
+        assert.deepEqual(error?.data, { server: "linear", tool: "list_issues", text: "bad raw" });
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("a call to a tool that declares an MCP App hands the app its document and call", () => {
     const html = "<p>hits</p>";
@@ -693,6 +918,12 @@ describe("UpstreamMcpAdapter.resolve", () => {
       seen.length = 0;
       assert.isUndefined(yield* adapter.resolve(testThreadId, "mcp.github.search"));
       assert.deepEqual(seen, []);
+
+      // `$raw.<tool>` resolves through cold/cached listings and preserves the tool's access.
+      const rawCold = yield* adapter.resolve(testThreadId, "mcp.cold.$raw.ping");
+      assert.strictEqual(rawCold?.op, "mcp.cold.$raw.ping");
+      assert.strictEqual(rawCold?.access, "write");
+      assert.strictEqual(rawCold?.directEquivalent, "mcp__cold__ping");
     }).pipe(Effect.provide(layer));
   });
 
@@ -724,4 +955,655 @@ describe("UpstreamMcpAdapter.resolve", () => {
       assert.deepEqual(announced, testCase.reason === "sign_in_required" ? ["linear"] : []);
     }).pipe(Effect.provide(layer));
   });
+});
+
+const FOLLOW_LISTED = new Map<string, UpstreamListing>([
+  ...LISTED,
+  [
+    "jm",
+    {
+      tools: [tool("query", { readOnlyHint: true }), tool("mutate")],
+      resources: true,
+    },
+  ],
+]);
+
+describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
+  it.effect(
+    "adopts a whitespace-matching compact resource for a pretty-printed preview, depth-1 only, and keeps captureApp on the original result",
+    () => {
+      const preview = '{\n  "items": [\n    { "id": 1 },\n    { "id": 2... [truncated]';
+      const fullBody = '{"items":[{"id":1},{"id":2,"nextLink":"jm://nested/should-not-follow"}]}';
+      const callResult = new McpSchema.CallToolResult({
+        content: [
+          { type: "text", text: preview },
+          {
+            type: "resource_link",
+            uri: "doc://full-results",
+            name: "full-results",
+            mimeType: "application/json",
+          },
+        ],
+      });
+      const metrics = fakeMetrics();
+      const { layer, harness } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () => Effect.succeed(callResult),
+        readResource: (uri) =>
+          uri === "ui://docs/results"
+            ? Effect.succeed({
+                contents: [{ uri, mimeType: "text/html", text: "<p>app</p>" }],
+              } as McpSchema.ReadResourceResult)
+            : Effect.succeed({
+                contents: [{ uri, mimeType: "application/json", text: fullBody }],
+              } as McpSchema.ReadResourceResult),
+      });
+      return Effect.gen(function* () {
+        const res = yield* runWithNote("mcp.docs.search", { q: "x" });
+        assert.deepEqual(res.value, {
+          items: [{ id: 1 }, { id: 2, nextLink: "jm://nested/should-not-follow" }],
+        });
+        assert.isUndefined(res.note);
+        // Exactly one resource read for auto-follow (plus one for the MCP app ui:// URI); never recursive.
+        assert.deepEqual(
+          harness.resourceReads.map((entry) => entry.uri),
+          ["doc://full-results", "ui://docs/results"],
+        );
+        // captureApp still receives the original tool result (preview + link).
+        assert.lengthOf(harness.apps, 1);
+        assert.deepEqual(harness.apps[0]?.result, {
+          content: [
+            { type: "text", text: preview },
+            {
+              type: "resource_link",
+              uri: "doc://full-results",
+              name: "full-results",
+              mimeType: "application/json",
+            },
+          ],
+        });
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+            .map((entry) => entry.attributes.outcome),
+          ["adopted"],
+        );
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
+
+  it.effect("adopts a >= 4096-char plain text preview and skips auto-follow on .$raw", () => {
+    const preview = "A".repeat(4_096);
+    const fullText = `${"A".repeat(4_096)} tail`;
+    const { layer, harness } = makeLayer({
+      listed: FOLLOW_LISTED,
+      call: () =>
+        Effect.succeed(
+          new McpSchema.CallToolResult({
+            content: [
+              { type: "text", text: preview },
+              { type: "resource_link", uri: "jm://log/1", name: "log", mimeType: "text/plain" },
+            ],
+          }),
+        ),
+      readResource: () =>
+        Effect.succeed({
+          contents: [{ uri: "jm://log/1", mimeType: "text/plain", text: fullText }],
+        } as McpSchema.ReadResourceResult),
+    });
+    return Effect.gen(function* () {
+      const normal = yield* runWithNote("mcp.jm.query", {});
+      assert.strictEqual(normal.value, fullText);
+      assert.isUndefined(normal.note);
+      assert.lengthOf(harness.resourceReads, 1);
+
+      harness.resourceReads.length = 0;
+      const raw = yield* runWithNote("mcp.jm.$raw.query", {});
+      assert.strictEqual(harness.resourceReads.length, 0);
+      assert.deepEqual(raw.value, {
+        value: preview,
+        content: [
+          { type: "text", text: preview },
+          { type: "resource_link", uri: "jm://log/1", name: "log", mimeType: "text/plain" },
+        ],
+        links: [{ uri: "jm://log/1", name: "log", mimeType: "text/plain" }],
+        images: [],
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "falls back without throwing on prefix_mismatch (unrelated text or binary resource)",
+    () => {
+      const preview = '{"items":[{"id":1';
+      const metrics = fakeMetrics();
+      let mode: "unrelated" | "binary" = "unrelated";
+      const { layer } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(
+            new McpSchema.CallToolResult({
+              content: [
+                { type: "text", text: preview },
+                {
+                  type: "resource_link",
+                  uri: "jm://res/1",
+                  name: "res",
+                  mimeType: "application/json",
+                },
+              ],
+            }),
+          ),
+        readResource: () =>
+          Effect.succeed(
+            mode === "unrelated"
+              ? ({
+                  contents: [
+                    { uri: "jm://res/1", mimeType: "application/json", text: '{"other":true}' },
+                  ],
+                } as McpSchema.ReadResourceResult)
+              : ({
+                  contents: [
+                    {
+                      uri: "jm://res/1",
+                      mimeType: "application/octet-stream",
+                      blob: new Uint8Array([1, 2]),
+                    },
+                  ],
+                } as McpSchema.ReadResourceResult),
+          ),
+      });
+      return Effect.gen(function* () {
+        const first = yield* runWithNote("mcp.jm.query", {});
+        assert.strictEqual(first.value, preview);
+        assert.include(first.note ?? "", "jm://res/1");
+        assert.include(first.note ?? "", 'mcp.jm.$resources.read({ uri: "jm://res/1" })');
+        assert.include(first.note ?? "", "prefix_mismatch");
+
+        mode = "binary";
+        const second = yield* runWithNote("mcp.jm.query", {});
+        assert.strictEqual(second.value, preview);
+        assert.include(second.note ?? "", "prefix_mismatch");
+
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+            .map((entry) => entry.attributes.outcome),
+          ["prefix_mismatch", "prefix_mismatch"],
+        );
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
+
+  it.effect("never throws when a write tool's auto-follow fails (read_failed)", () => {
+    const preview = '{"created":[{"id":1';
+    const metrics = fakeMetrics();
+    const { layer } = makeLayer({
+      listed: FOLLOW_LISTED,
+      call: () =>
+        Effect.succeed(
+          new McpSchema.CallToolResult({
+            content: [
+              { type: "text", text: preview },
+              {
+                type: "resource_link",
+                uri: "jm://write/42",
+                name: "write",
+                mimeType: "application/json",
+              },
+            ],
+          }),
+        ),
+      readResource: Effect.fail(
+        clientError(new McpClientError.TransportError({ description: "gone" })),
+      ),
+    });
+    return Effect.gen(function* () {
+      const res = yield* runWithNote("mcp.jm.mutate", { x: 1 });
+      assert.strictEqual(res.value, preview);
+      assert.include(res.note ?? "", "read_failed");
+      assert.include(res.note ?? "", 'mcp.jm.$resources.read({ uri: "jm://write/42" })');
+      assert.deepEqual(
+        metrics.counts
+          .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+          .map((entry) => entry.attributes.outcome),
+        ["read_failed"],
+      );
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+    );
+  });
+
+  it.effect("falls back on 20s timeout without throwing", () => {
+    const preview = '{"rows":[{"id":1';
+    const metrics = fakeMetrics();
+    const { layer } = makeLayer({
+      listed: FOLLOW_LISTED,
+      call: () =>
+        Effect.succeed(
+          new McpSchema.CallToolResult({
+            content: [
+              { type: "text", text: preview },
+              {
+                type: "resource_link",
+                uri: "jm://slow/1",
+                name: "slow",
+                mimeType: "application/json",
+              },
+            ],
+          }),
+        ),
+      readResource: Effect.never,
+    });
+    return Effect.gen(function* () {
+      const fiber = yield* runWithNote("mcp.jm.query", {}).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("20 seconds");
+      const res = yield* Fiber.join(fiber);
+      assert.strictEqual(res.value, preview);
+      assert.include(res.note ?? "", "timeout");
+      assert.include(res.note ?? "", 'mcp.jm.$resources.read({ uri: "jm://slow/1" })');
+      assert.deepEqual(
+        metrics.counts
+          .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+          .map((entry) => entry.attributes.outcome),
+        ["timeout"],
+      );
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+    );
+  });
+
+  it.effect(
+    "enforces the 8 MiB cap on auto-follow (too_large fallback) while explicit $resources.read still succeeds on a 9 MiB resource",
+    () => {
+      const preview = '{"blob":"';
+      const oversized = `${preview}${"x".repeat(9 * 1024 * 1024)}"}`;
+      assert.isAbove(oversized.length, RESOURCE_READ_MAX_BYTES);
+      const metrics = fakeMetrics();
+      const { layer } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(
+            new McpSchema.CallToolResult({
+              content: [
+                { type: "text", text: preview },
+                {
+                  type: "resource_link",
+                  uri: "jm://huge/1",
+                  name: "huge",
+                  mimeType: "application/json",
+                },
+              ],
+            }),
+          ),
+        readResource: () =>
+          Effect.succeed({
+            contents: [{ uri: "jm://huge/1", mimeType: "application/json", text: oversized }],
+          } as McpSchema.ReadResourceResult),
+      });
+      return Effect.gen(function* () {
+        const res = yield* runWithNote("mcp.jm.mutate", {});
+        assert.strictEqual(res.value, preview);
+        assert.include(res.note ?? "", "too_large");
+        assert.include(res.note ?? "", 'mcp.jm.$resources.read({ uri: "jm://huge/1" })');
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+            .map((entry) => entry.attributes.outcome),
+          ["too_large"],
+        );
+
+        // Explicit `$resources.read` is not capped at 8 MiB so the fallback hint actually succeeds.
+        const direct = (yield* run("mcp.jm.$resources.read", {
+          uri: "jm://huge/1",
+        })) as ReadonlyArray<{ readonly uri: string; readonly text?: string }>;
+        assert.lengthOf(direct, 1);
+        assert.strictEqual(direct[0]?.uri, "jm://huge/1");
+        assert.strictEqual(direct[0]?.text, oversized);
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
+
+  it.effect(
+    "falls back with too_large instead of throwing when a < 8 MiB escaped resource exceeds the 12 MiB JSON reply cap",
+    () => {
+      const preview = "A".repeat(4_096);
+      // 2.5M ESC chars: ~2.4 MiB UTF-8 (< 8 MiB), but JSON-escaped to ~15 MiB (> 12 MiB reply cap).
+      const escapedBody = `${preview}${"\u001b".repeat(2_500_000)}`;
+      assert.isBelow(escapedBody.length, RESOURCE_READ_MAX_BYTES);
+      const metrics = fakeMetrics();
+      const { layer } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(
+            new McpSchema.CallToolResult({
+              content: [
+                { type: "text", text: preview },
+                {
+                  type: "resource_link",
+                  uri: "jm://ansi/1",
+                  name: "ansi",
+                  mimeType: "text/plain",
+                },
+              ],
+            }),
+          ),
+        readResource: () =>
+          Effect.succeed({
+            contents: [{ uri: "jm://ansi/1", mimeType: "text/plain", text: escapedBody }],
+          } as McpSchema.ReadResourceResult),
+      });
+      return Effect.gen(function* () {
+        const res = yield* runWithNote("mcp.jm.mutate", {});
+        assert.strictEqual(res.value, preview);
+        assert.include(res.note ?? "", "too_large");
+        assert.include(res.note ?? "", 'mcp.jm.$resources.read({ uri: "jm://ansi/1" })');
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+            .map((entry) => entry.attributes.outcome),
+          ["too_large"],
+        );
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
+
+  it.effect(
+    "requires whole-preview prefix match: rejects trailing nextCursor footer, shorter resource, and divergence past 2000 chars",
+    () => {
+      const base = "X".repeat(2_500);
+      const scenarios: ReadonlyArray<{
+        readonly preview: string;
+        readonly resource: string;
+      }> = [
+        // 6 KB preview with trailing nextCursor footer not present in resource
+        {
+          preview: `${"A".repeat(6_000)}\nnextCursor: "cur-2"`,
+          resource: `${"A".repeat(6_000)}\nmore rows without cursor`,
+        },
+        // Shorter 3 KB resource vs 6 KB preview
+        {
+          preview: "B".repeat(6_000),
+          resource: "B".repeat(3_000),
+        },
+        // Matches past 2,000 chars then diverges at char 2,501
+        {
+          preview: `${base}PREVIEW_TAIL${"C".repeat(1_600)}`,
+          resource: `${base}DIFFERENT_TAIL${"C".repeat(2_000)}`,
+        },
+      ];
+      let index = 0;
+      const metrics = fakeMetrics();
+      const { layer } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(
+            new McpSchema.CallToolResult({
+              content: [
+                { type: "text", text: scenarios[index]!.preview },
+                {
+                  type: "resource_link",
+                  uri: `jm://check/${index}`,
+                  name: "check",
+                  mimeType: "text/plain",
+                },
+              ],
+            }),
+          ),
+        readResource: () =>
+          Effect.succeed({
+            contents: [
+              {
+                uri: `jm://check/${index}`,
+                mimeType: "text/plain",
+                text: scenarios[index]!.resource,
+              },
+            ],
+          } as McpSchema.ReadResourceResult),
+      });
+      return Effect.gen(function* () {
+        for (let i = 0; i < scenarios.length; i += 1) {
+          index = i;
+          const res = yield* runWithNote("mcp.jm.query", {});
+          assert.strictEqual(res.value, scenarios[i]!.preview);
+          assert.include(res.note ?? "", "prefix_mismatch");
+        }
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+            .map((entry) => entry.attributes.outcome),
+          ["prefix_mismatch", "prefix_mismatch", "prefix_mismatch"],
+        );
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
+
+  it.effect("adopts a short plain-text preview with an explicit trailing truncation marker", () => {
+    const preview = "row1\nrow2\n[truncated]";
+    const fullText = "row1\nrow2\nrow3\nrow4";
+    const { layer, harness } = makeLayer({
+      listed: FOLLOW_LISTED,
+      call: () =>
+        Effect.succeed(
+          new McpSchema.CallToolResult({
+            content: [
+              { type: "text", text: preview },
+              { type: "resource_link", uri: "jm://rows/1", name: "rows", mimeType: "text/plain" },
+            ],
+          }),
+        ),
+      readResource: () =>
+        Effect.succeed({
+          contents: [{ uri: "jm://rows/1", mimeType: "text/plain", text: fullText }],
+        } as McpSchema.ReadResourceResult),
+    });
+    return Effect.gen(function* () {
+      const res = yield* runWithNote("mcp.jm.query", {});
+      assert.strictEqual(res.value, fullText);
+      assert.isUndefined(res.note);
+      assert.lengthOf(harness.resourceReads, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "truncates very long display URIs in stderr notes and does not repeat rawHint when resources are unavailable",
+    () => {
+      const longUri = `data:application/json;base64,${"A".repeat(400)}`;
+      let mode: "long" | "no_resources_with_image" = "long";
+      const { layer } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(
+            mode === "long"
+              ? new McpSchema.CallToolResult({
+                  content: [
+                    { type: "text", text: '{"items":[{"id":1' },
+                    {
+                      type: "resource_link",
+                      uri: longUri,
+                      name: "inline",
+                      mimeType: "application/json",
+                    },
+                  ],
+                })
+              : new McpSchema.CallToolResult({
+                  content: [
+                    { type: "text", text: '{"items":[{"id":1' },
+                    {
+                      type: "resource_link",
+                      uri: "linear://full",
+                      name: "full",
+                      mimeType: "application/json",
+                    },
+                    { type: "image", data: new Uint8Array([1, 2, 3]), mimeType: "image/png" },
+                  ],
+                }),
+          ),
+        readResource: Effect.fail(
+          clientError(new McpClientError.TransportError({ description: "nope" })),
+        ),
+      });
+      return Effect.gen(function* () {
+        const longRes = yield* runWithNote("mcp.jm.query", {});
+        assert.isString(longRes.note);
+        assert.include(longRes.note!, "…");
+        assert.notInclude(longRes.note!, longUri);
+        assert.isBelow(longRes.note!.length, 400);
+
+        mode = "no_resources_with_image";
+        const noRes = yield* runWithNote("mcp.linear.list_issues", {});
+        assert.isString(noRes.note);
+        assert.include(noRes.note!, "1 image");
+        // rawHint appears exactly once even when canReadResource is false and other blocks dropped.
+        assert.strictEqual(noRes.note!.split("mcp.linear.list_issues.$raw(args)").length - 1, 1);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it("handles 100 KB whitespace previews linearly without ReDoS", () => {
+    const spacesBracket = `{"x": "${" ".repeat(100_000)}[not a marker]`;
+    const newlinesTail = `{"x": "${"\n".repeat(100_000)}tail`;
+    const spacesMarked = `{"x": "${" ".repeat(100_000)}... [truncated]`;
+    assert.isTrue(shouldTriggerResourceLinkFollow([spacesBracket]));
+    assert.isFalse(matchesResourcePrefix(spacesBracket, '{"x":"different"}'));
+    assert.isTrue(shouldTriggerResourceLinkFollow([newlinesTail]));
+    assert.isFalse(matchesResourcePrefix(newlinesTail, '{"x":"different"}'));
+    assert.isTrue(matchesResourcePrefix(spacesMarked, '{"x":"full-value"}'));
+  });
+
+  it.effect(
+    "records skipped without reading for http(s) URIs, leading-whitespace http(s) URIs, valid >= 4 KB JSON, short prose with json mimeType, servers without resources, multiple links, and non-truncated previews",
+    () => {
+      const valid6KbJson = JSON.stringify({ data: "v".repeat(6_000) });
+      const scenarios: ReadonlyArray<{
+        readonly op: string;
+        readonly content: McpSchema.CallToolResult["content"];
+        readonly expectedValue?: unknown;
+      }> = [
+        {
+          op: "mcp.jm.query",
+          content: [
+            { type: "text", text: '{"items":[{"id":1' },
+            {
+              type: "resource_link",
+              uri: "https://example.com/full.json",
+              name: "ext",
+              mimeType: "application/json",
+            },
+          ],
+        },
+        {
+          op: "mcp.jm.query",
+          content: [
+            { type: "text", text: '{"items":[{"id":1' },
+            {
+              type: "resource_link",
+              uri: " https://example.com/leading-space.json",
+              name: "ext-space",
+              mimeType: "application/json",
+            },
+          ],
+        },
+        {
+          op: "mcp.jm.query",
+          content: [
+            { type: "text", text: valid6KbJson },
+            {
+              type: "resource_link",
+              uri: "jm://complete/6kb",
+              name: "complete",
+              mimeType: "application/json",
+            },
+          ],
+          expectedValue: { data: "v".repeat(6_000) },
+        },
+        {
+          op: "mcp.jm.query",
+          content: [
+            { type: "text", text: "Created report." },
+            {
+              type: "resource_link",
+              uri: "jm://report/1",
+              name: "report",
+              mimeType: "application/json",
+            },
+          ],
+          expectedValue: "Created report.",
+        },
+        {
+          op: "mcp.linear.list_issues",
+          content: [
+            { type: "text", text: '{"items":[{"id":1' },
+            {
+              type: "resource_link",
+              uri: "linear://full",
+              name: "full",
+              mimeType: "application/json",
+            },
+          ],
+        },
+        {
+          op: "mcp.jm.query",
+          content: [
+            { type: "text", text: '{"items":[{"id":1' },
+            { type: "resource_link", uri: "jm://a", name: "a", mimeType: "application/json" },
+            { type: "resource_link", uri: "jm://b", name: "b", mimeType: "application/json" },
+          ],
+        },
+        {
+          op: "mcp.jm.query",
+          content: [
+            { type: "text", text: "Created file /tmp/out.txt" },
+            { type: "resource_link", uri: "file:///tmp/out.txt", name: "out.txt" },
+          ],
+        },
+      ];
+      let index = 0;
+      const metrics = fakeMetrics();
+      const { layer, harness } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(new McpSchema.CallToolResult({ content: scenarios[index]!.content })),
+      });
+      return Effect.gen(function* () {
+        for (let i = 0; i < scenarios.length; i += 1) {
+          index = i;
+          const res = yield* runWithNote(scenarios[i]!.op, {});
+          assert.isString(res.note);
+          if ("expectedValue" in scenarios[i]!) {
+            assert.deepEqual(res.value, scenarios[i]!.expectedValue);
+          }
+        }
+        assert.deepEqual(harness.resourceReads, []);
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+            .map((entry) => entry.attributes.outcome),
+          scenarios.map(() => "skipped"),
+        );
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
 });

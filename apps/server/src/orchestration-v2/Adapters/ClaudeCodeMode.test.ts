@@ -3,6 +3,7 @@ import { OniError } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { isWithheld } from "../../mcp/McpToolExposure.ts";
 import * as ClaudeCodeMode from "./ClaudeCodeMode.ts";
 
 const READ = "return await oni.threads.read({ threadId: 't' });";
@@ -57,12 +58,43 @@ describe("claudeRunCodeVerdict", () => {
 });
 
 describe("Claude code-mode launch options", () => {
-  it("never allow-lists run_code, so the CLI judges it as it judges Bash", () => {
+  it("allow-lists only the 7 direct tools and 2 read-only tools, never run_code, wildcards, or covered tools", () => {
+    assert.sameMembers(
+      [...ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS],
+      [
+        "mcp__onicode__oni_background_wait",
+        "mcp__onicode__request_secret",
+        "mcp__onicode__oni_thread_handoff",
+        "mcp__onicode__oni_environment_link",
+        "mcp__onicode__oni_worktree_handoff",
+        "mcp__onicode__send_to_user",
+        "mcp__onicode__oni_thread_group",
+      ],
+    );
+    assert.sameMembers(
+      [...ClaudeCodeMode.CLAUDE_CODE_MODE_READ_ONLY_ALLOWED_TOOLS],
+      ["mcp__onicode__oni_background_wait", "mcp__onicode__send_to_user"],
+    );
     assert.notInclude(
       ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS,
       ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
     );
-    assert.include(ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS, "mcp__onicode__oni_thread_read");
+    assert.notInclude(ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS, "mcp__onicode__*");
+    assert.notInclude(
+      ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS,
+      "mcp__onicode__oni_thread_read",
+    );
+    assert.notInclude(
+      ClaudeCodeMode.CLAUDE_CODE_MODE_READ_ONLY_ALLOWED_TOOLS,
+      ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+    );
+    assert.notInclude(ClaudeCodeMode.CLAUDE_CODE_MODE_READ_ONLY_ALLOWED_TOOLS, "mcp__onicode__*");
+    // Every allow-listed direct tool stays exposed under code-mode, while covered tools are withheld.
+    const codeMode = new Set(["code-mode"]);
+    for (const rule of ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS) {
+      assert.isFalse(isWithheld(codeMode, rule.replace(/^mcp__onicode__/, "")), rule);
+    }
+    assert.isTrue(isWithheld(codeMode, "oni_thread_read"));
   });
 
   it.each([

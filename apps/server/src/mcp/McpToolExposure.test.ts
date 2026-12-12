@@ -7,6 +7,8 @@ import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-c
 
 import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "../codeMode/codeModeCatalogue.ts";
 import {
+  CODE_MODE_DIRECT_TOOL_NAMES,
+  CODE_MODE_READ_ONLY_DIRECT_TOOL_NAMES,
   hiddenOpHint,
   isOpWithheld,
   isWithheld,
@@ -33,6 +35,26 @@ describe("code mode withholding", () => {
   ])("%s withheld from a code-mode thread: %s", (tool, withheld) => {
     expect(isWithheldForCodeMode(CODE_MODE, tool)).toBe(withheld);
     expect(isWithheldForCodeMode(new Set(["orchestration"]), tool)).toBe(false);
+  });
+
+  it("exports the exact 7 direct tools and 2 read-only direct tools for code mode", () => {
+    expect([...CODE_MODE_DIRECT_TOOL_NAMES].toSorted()).toEqual([
+      "oni_background_wait",
+      "oni_environment_link",
+      "oni_thread_group",
+      "oni_thread_handoff",
+      "oni_worktree_handoff",
+      "request_secret",
+      "send_to_user",
+    ]);
+    expect([...CODE_MODE_READ_ONLY_DIRECT_TOOL_NAMES].toSorted()).toEqual([
+      "oni_background_wait",
+      "send_to_user",
+    ]);
+    expect(CODE_MODE_DIRECT_TOOL_NAMES).not.toContain("run_code");
+    for (const tool of CODE_MODE_DIRECT_TOOL_NAMES) {
+      expect(isWithheld(CODE_MODE, tool), tool).toBe(false);
+    }
   });
 
   it("never withholds an op for being covered; only the thread's own rules do", () => {

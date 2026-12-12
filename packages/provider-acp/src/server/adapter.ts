@@ -61,6 +61,8 @@ import {
   omitToolOutputImageData,
   readRunCodeEnvelope,
   runCodeItemOutput,
+  runCodeItemStatus,
+  type RunCodeItemStatus,
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -1147,6 +1149,8 @@ export interface AcpAdapterV2Flavor {
   readonly sessionCarriesPullRequestLinking?: (
     initializeResult: EffectAcpSchema.InitializeResponse,
   ) => boolean;
+  /** Fires once per `run_code` tool call when it reaches a terminal projected item status. */
+  readonly onRunCodeItemSettled?: (status: RunCodeItemStatus) => Effect.Effect<void>;
 }
 
 /**
@@ -2156,6 +2160,20 @@ function stoppedToolStatus(
   return turn.interrupted && tool.status === "failed" ? "interrupted" : undefined;
 }
 
+function resolveProjectedRunCodeToolStatus(input: {
+  readonly baseStatus: ProjectedToolStatus;
+  readonly explicitStoppedStatus?: "interrupted" | undefined;
+  readonly runCodeStopped?: boolean;
+  readonly runCodeStatus?: RunCodeItemStatus | undefined;
+}): ProjectedToolStatus {
+  if (input.explicitStoppedStatus !== undefined) return input.explicitStoppedStatus;
+  if (input.runCodeStopped) return "interrupted";
+  if (input.baseStatus === "failed") {
+    return input.runCodeStatus === "interrupted" ? "interrupted" : "failed";
+  }
+  return input.runCodeStatus ?? input.baseStatus;
+}
+
 function nodeStatus(status: ProjectedToolStatus): OrchestrationV2ExecutionNode["status"] {
   return status === "pending" ? "running" : status;
 }
@@ -2686,6 +2704,10 @@ interface ActiveAcpTurn {
   } | null;
   /** The images each run_code call's script attached, by tool call, taken once from the server. */
   readonly runCodeResults: Map<string, McpProviderSessions.RunCodeItemEnvelope>;
+  /** Resolved terminal item status per run_code call so repeated completions preserve failures. */
+  readonly runCodeStatuses: Map<string, RunCodeItemStatus>;
+  /** Tool call ids whose settled run_code item status has already been reported via `onRunCodeItemSettled`. */
+  readonly recordedRunCodeItemStatuses: Set<string>;
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -2870,6 +2892,9 @@ interface ActiveAcpSubagent {
   readonly toolState: Pick<ActiveAcpTurn, "tools" | "toolUpdatesSkipped" | "toolStartedAt">;
   // ACP has no interrupted tool status; keep forced interruption across late updates.
   readonly interruptedToolIds: Set<string>;
+  readonly runCodeStatuses: Map<string, RunCodeItemStatus>;
+  /** Subagent tool keys whose settled run_code item status has already been reported via `onRunCodeItemSettled`. */
+  readonly recordedRunCodeItemStatuses: Set<string>;
   readonly toolSessionIds: Map<string, string>;
   readonly transcriptEntryFingerprints: Map<string, string>;
   readonly transcriptStartedAt: Map<string, DateTime.Utc>;
@@ -6151,14 +6176,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             };
           }
           const merged = mergeToolCallState(previous, toolCall);
-          projectedStatus ??= owner === undefined ? undefined : stoppedToolStatus(owner, merged);
+          const effectiveProjectedStatus =
+            projectedStatus ?? (owner === undefined ? undefined : stoppedToolStatus(owner, merged));
+          const wasInterrupted = subagent.interruptedToolIds.has(key);
           if (merged.status !== "failed") subagent.interruptedToolIds.delete(key);
-          if (projectedStatus === "interrupted") subagent.interruptedToolIds.add(key);
-          if (merged.status === "failed" && subagent.interruptedToolIds.has(key))
-            projectedStatus = "interrupted";
+          if (effectiveProjectedStatus === "interrupted") subagent.interruptedToolIds.add(key);
+          const explicitStoppedStatus: "interrupted" | undefined =
+            effectiveProjectedStatus === "interrupted" ||
+            (merged.status === "failed" && subagent.interruptedToolIds.has(key))
+              ? "interrupted"
+              : undefined;
           context.tools.set(key, merged);
           if (
-            projectedStatus === undefined &&
+            effectiveProjectedStatus === undefined &&
+            explicitStoppedStatus === undefined &&
             !shouldPersistToolUpdate(context, key, previous, merged, merged.status)
           )
             return;
@@ -6171,7 +6202,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ],
           });
           const now = yield* DateTime.now;
-          const status = projectedStatus ?? toolStatus(merged.status);
+          const rawOutput = merged.data.rawOutput ?? merged.data.content;
+          const mcpToolName =
+            mcpIdentity === undefined ? undefined : `${mcpIdentity.server}.${mcpIdentity.tool}`;
+          const isRunCode =
+            mcpToolName !== undefined && resolveOniMcpToolId(mcpToolName) === RUN_CODE_TOOL_NAME;
+          const rawToolStatus = toolStatus(merged.status);
+          const baseStatus: ProjectedToolStatus = effectiveProjectedStatus ?? rawToolStatus;
+          let runCodeStatus: RunCodeItemStatus | undefined;
+          if (isRunCode && (baseStatus === "completed" || baseStatus === "failed")) {
+            runCodeStatus =
+              runCodeItemStatus(
+                rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput),
+              ) ?? subagent.runCodeStatuses.get(key);
+            if (runCodeStatus !== undefined) {
+              subagent.runCodeStatuses.set(key, runCodeStatus);
+            }
+          }
+          const runCodeStopped =
+            runCodeStatus === "failed" &&
+            (wasInterrupted ||
+              (owner !== undefined &&
+                owner.interrupted &&
+                flavor.isCancelledToolCall === undefined));
+          if (runCodeStopped) subagent.interruptedToolIds.add(key);
+          const status = resolveProjectedRunCodeToolStatus({
+            baseStatus,
+            explicitStoppedStatus,
+            runCodeStopped,
+            runCodeStatus,
+          });
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
@@ -6208,13 +6268,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ownServers: yield* ownMcpServerNames(subagent.task.threadId),
                   })),
               toolName:
-                mcpIdentity === undefined
-                  ? (merged.title ?? merged.kind ?? "Tool")
-                  : `${mcpIdentity.server}.${mcpIdentity.tool}`,
+                mcpToolName === undefined ? (merged.title ?? merged.kind ?? "Tool") : mcpToolName,
               input: merged.data.rawInput ?? null,
-              output: merged.data.rawOutput ?? merged.data.content ?? null,
+              output: rawOutput ?? null,
             },
           });
+          if (
+            isRunCode &&
+            (status === "completed" || status === "failed" || status === "interrupted") &&
+            !subagent.recordedRunCodeItemStatuses.has(key)
+          ) {
+            subagent.recordedRunCodeItemStatuses.add(key);
+            if (flavor.onRunCodeItemSettled !== undefined) {
+              yield* flavor.onRunCodeItemSettled(status);
+            }
+          }
         });
 
         const terminalizeSubagentTools = Effect.fnUntraced(function* (subagent: ActiveAcpSubagent) {
@@ -6375,7 +6443,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             case "tool": {
               const toolCall = entry.toolCall;
-              const status = entry.projectedStatus ?? toolStatus(toolCall.status);
+              const rawInput = toolCall.data.rawInput;
+              const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
+              const rawInputRecord = unknownRecord(rawInput);
+              const rawOutputRecord = unknownRecord(rawOutput);
+              const mcpIdentity = extractMcpToolCallIdentity(toolCall);
+              const mcpToolName =
+                mcpIdentity === undefined ? undefined : `${mcpIdentity.server}.${mcpIdentity.tool}`;
+              const mcpOutput =
+                mcpIdentity !== undefined && rawOutput !== undefined
+                  ? acpMcpToolCallOutput(rawOutput)
+                  : undefined;
+              const isRunCode =
+                mcpToolName !== undefined &&
+                resolveOniMcpToolId(mcpToolName) === RUN_CODE_TOOL_NAME;
+              const rawToolStatus = toolStatus(toolCall.status);
+              const baseStatus: ProjectedToolStatus = entry.projectedStatus ?? rawToolStatus;
+              const explicitStoppedStatus: "interrupted" | undefined =
+                entry.projectedStatus === "interrupted" ? "interrupted" : undefined;
+              let runCodeStatus: RunCodeItemStatus | undefined;
+              if (isRunCode && (baseStatus === "completed" || baseStatus === "failed")) {
+                runCodeStatus =
+                  runCodeItemStatus(mcpOutput) ?? subagent.runCodeStatuses.get(nativeItemId);
+                if (runCodeStatus !== undefined) {
+                  subagent.runCodeStatuses.set(nativeItemId, runCodeStatus);
+                }
+              }
+              const status = resolveProjectedRunCodeToolStatus({
+                baseStatus,
+                explicitStoppedStatus,
+                runCodeStatus,
+              });
               if (status === "running" || status === "pending" || status === "waiting") {
                 subagent.transcriptOpenEntries.set(entry.itemId, entry);
               } else {
@@ -6399,18 +6497,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 completedAt,
                 updatedAt: now,
               } as const;
-              const rawInput = toolCall.data.rawInput;
-              const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
               const changes = structuredFileChanges(toolCall);
               const path = changes[0]?.path ?? pathFromToolCall(toolCall);
               const diffText =
                 acpToolCallDiffPatch(toolCall.data.content) ?? textFromUnknown(rawOutput);
-              const rawInputRecord = unknownRecord(rawInput);
               const inputVariant =
                 typeof rawInputRecord?.variant === "string"
                   ? rawInputRecord.variant.trim().toLowerCase()
                   : "";
-              const rawOutputRecord = unknownRecord(rawOutput);
               const outputCommand =
                 typeof rawOutputRecord?.command === "string" &&
                 rawOutputRecord.command.trim().length > 0
@@ -6426,7 +6520,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 rawOutputRecord.type.trim().toLowerCase() === "bash" &&
                 commandExitCode(rawOutput) !== undefined;
               const projectAsCommandExecution = inputVariant === "monitor" || outputIsBashResult;
-              const mcpIdentity = extractMcpToolCallIdentity(toolCall);
               const turnItem: OrchestrationV2TurnItem =
                 mcpIdentity !== undefined
                   ? {
@@ -6440,15 +6533,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ownServers: yield* ownMcpServerNames(subagent.task.threadId),
                       }),
                       type: "dynamic_tool",
-                      toolName: `${mcpIdentity.server}.${mcpIdentity.tool}`,
+                      toolName: mcpToolName!,
                       input:
                         mcpIdentity.input ??
                         unknownRecord(rawInputRecord?.arguments) ??
                         rawInputRecord ??
                         {},
-                      ...(rawOutput === undefined
-                        ? {}
-                        : { output: acpMcpToolCallOutput(rawOutput) }),
+                      ...(mcpOutput === undefined ? {} : { output: mcpOutput }),
                     }
                   : buildAcpStandardToolTurnItem({
                       base,
@@ -6469,6 +6560,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       completionWake: false,
                     });
               yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+              if (
+                isRunCode &&
+                (status === "completed" || status === "failed" || status === "interrupted") &&
+                !subagent.recordedRunCodeItemStatuses.has(nativeItemId)
+              ) {
+                subagent.recordedRunCodeItemStatuses.add(nativeItemId);
+                if (flavor.onRunCodeItemSettled !== undefined) {
+                  yield* flavor.onRunCodeItemSettled(status);
+                }
+              }
               return true;
             }
           }
@@ -6858,6 +6959,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               toolStartedAt: new Map(),
             },
             interruptedToolIds: new Set(),
+            runCodeStatuses: new Map(),
+            recordedRunCodeItemStatuses: new Set(),
             toolSessionIds: new Map(),
             transcriptEntryFingerprints: new Map(),
             transcriptStartedAt: new Map(),
@@ -7939,13 +8042,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             context.stoppedToolCallIds.add(toolCall.toolCallId);
           }
-          const stoppedStatus =
-            projectedStatus ??
-            (toolCall.status === "failed" && context.stoppedToolCallIds.has(toolCall.toolCallId)
+          const stoppedStatus: "interrupted" | undefined =
+            projectedStatus === "interrupted" ||
+            (toolCall.status === "failed" && context.stoppedToolCallIds.has(toolCall.toolCallId))
               ? "interrupted"
-              : undefined);
+              : undefined;
           if (flavor.extractSubagentWait !== undefined) {
-            const callStatus = stoppedStatus ?? toolStatus(toolCall.status);
+            const callStatus = stoppedStatus ?? projectedStatus ?? toolStatus(toolCall.status);
             yield* updateSubagentWaits(
               context,
               toolCall.toolCallId,
@@ -8086,6 +8189,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           if (
+            projectedStatus === undefined &&
             stoppedStatus === undefined &&
             !shouldPersistToolUpdate(
               context,
@@ -8098,12 +8202,61 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* rearmDeferredFinalize(context);
             return;
           }
-          const status =
+          const rawInput = toolCall.data.rawInput;
+          const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
+          const mcpIdentity = extractMcpToolCallIdentity(toolCall, {
+            embeddedTerminalCommands: embeddedTerminalCommands(
+              context.nativeThreadId,
+              toolCall.toolCallId,
+            ),
+          });
+          const isCompactionTool = toolCall.toolCallId.startsWith("acp-compaction:");
+          const mcpToolName =
+            !isCompactionTool && mcpIdentity !== undefined
+              ? `${mcpIdentity.server}.${mcpIdentity.tool}`
+              : undefined;
+          const resolvedOniTool =
+            mcpToolName === undefined ? null : resolveOniMcpToolId(mcpToolName);
+          const rawToolStatus = toolStatus(toolCall.status);
+          const baseStatus: ProjectedToolStatus = projectedStatus ?? rawToolStatus;
+          const explicitStoppedStatus: "interrupted" | undefined =
             stoppedStatus ??
             (flavor.isCancelledToolCall === undefined
               ? stoppedToolStatus(context, toolCall)
-              : undefined) ??
-            toolStatus(toolCall.status);
+              : undefined);
+          let resolvedMcpOutput =
+            mcpToolName !== undefined && rawOutput !== undefined
+              ? acpMcpToolCallOutput(rawOutput)
+              : undefined;
+          let runCodeStatus: RunCodeItemStatus | undefined;
+          if (
+            resolvedOniTool === RUN_CODE_TOOL_NAME &&
+            (baseStatus === "completed" || baseStatus === "failed")
+          ) {
+            const resolvedRunCode = yield* resolveRunCodeResult(
+              context,
+              toolCall.toolCallId,
+              resolvedMcpOutput,
+            );
+            resolvedMcpOutput = resolvedRunCode.output;
+            runCodeStatus =
+              runCodeItemStatus(resolvedRunCode.output) ??
+              runCodeItemStatus(resolvedRunCode.envelope) ??
+              context.runCodeStatuses.get(toolCall.toolCallId);
+            if (runCodeStatus !== undefined) {
+              context.runCodeStatuses.set(toolCall.toolCallId, runCodeStatus);
+            }
+          }
+          const runCodeStopped =
+            runCodeStatus === "failed" &&
+            (context.stoppedToolCallIds.has(toolCall.toolCallId) ||
+              (flavor.isCancelledToolCall === undefined && context.interrupted));
+          const status = resolveProjectedRunCodeToolStatus({
+            baseStatus,
+            explicitStoppedStatus,
+            runCodeStopped,
+            runCodeStatus,
+          });
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
@@ -8160,8 +8313,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             completedAt,
             updatedAt: now,
           } as const;
-          const rawInput = toolCall.data.rawInput;
-          const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const changes = structuredFileChanges(toolCall);
           const path = changes[0]?.path ?? pathFromToolCall(toolCall);
           const diffText =
@@ -8186,14 +8337,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             rawOutputRecord.type.trim().toLowerCase() === "bash" &&
             commandExitCode(rawOutput) !== undefined;
           const projectAsCommandExecution = inputVariant === "monitor" || outputIsBashResult;
-          const mcpIdentity = extractMcpToolCallIdentity(toolCall, {
-            embeddedTerminalCommands: embeddedTerminalCommands(
-              context.nativeThreadId,
-              toolCall.toolCallId,
-            ),
-          });
           let turnItem: OrchestrationV2TurnItem;
-          if (toolCall.toolCallId.startsWith("acp-compaction:")) {
+          if (isCompactionTool) {
             const summary =
               (status === "failed" ? textFromUnknown(toolCall.data.compactionError) : undefined) ||
               textFromUnknown(rawOutput);
@@ -8229,11 +8374,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
             }
           } else if (mcpIdentity !== undefined) {
-            const toolName = `${mcpIdentity.server}.${mcpIdentity.tool}`;
+            const toolName = mcpToolName!;
             const input =
               mcpIdentity.input ?? unknownRecord(rawInputRecord?.arguments) ?? rawInputRecord ?? {};
-            let output = rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput);
-            const resolvedOniTool = resolveOniMcpToolId(toolName);
+            let output = resolvedMcpOutput;
             const isHtmlRender = resolvedOniTool === HTML_RENDER_TOOL_NAME;
             const isError =
               compactDynamicToolOutput(output)?.isError === true ||
@@ -8370,12 +8514,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
             }
-            if (
-              resolvedOniTool === RUN_CODE_TOOL_NAME &&
-              (status === "completed" || status === "failed")
-            ) {
-              output = yield* withRunCodeResult(context, toolCall.toolCallId, output);
-            }
             turnItem = {
               ...base,
               title: null,
@@ -8398,6 +8536,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ...(context.terminalEmitted ? { sessionScoped: true } : {}),
               turnItem,
             });
+            if (
+              resolvedOniTool === RUN_CODE_TOOL_NAME &&
+              (status === "completed" || status === "failed" || status === "interrupted") &&
+              !context.recordedRunCodeItemStatuses.has(toolCall.toolCallId)
+            ) {
+              context.recordedRunCodeItemStatuses.add(toolCall.toolCallId);
+              if (flavor.onRunCodeItemSettled !== undefined) {
+                yield* flavor.onRunCodeItemSettled(status);
+              }
+            }
             yield* rearmDeferredFinalize(context);
             return;
           } else {
@@ -8445,21 +8593,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
          * §3.11: a run_code item shows every image its script attached, which the agent drops from
          * the result it reports, and the envelope its text's header names.
          */
-        const withRunCodeResult = Effect.fnUntraced(function* (
+        const resolveRunCodeResult = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           toolCallId: string,
           output: unknown,
         ) {
           const taken = context.runCodeResults.get(toolCallId);
-          if (taken !== undefined) return runCodeItemOutput(output, taken);
+          if (taken !== undefined) {
+            return { output: runCodeItemOutput(output, taken), envelope: taken };
+          }
           const execId = readRunCodeEnvelope(output)?.execId;
-          if (typeof execId !== "string") return output;
+          if (typeof execId !== "string") return { output, envelope: undefined };
           const envelope = yield* mcpSessions.takeRunCodeResult(context.input.threadId, {
             execId: ExecId.make(execId),
           });
-          if (envelope === undefined) return output;
+          if (envelope === undefined) return { output, envelope: undefined };
           context.runCodeResults.set(toolCallId, envelope);
-          return runCodeItemOutput(output, envelope);
+          return { output: runCodeItemOutput(output, envelope), envelope };
         });
 
         /**
@@ -15415,6 +15565,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               steerNowCancelDrain: null,
               supersededHealthySettlement: null,
               runCodeResults: new Map(),
+              runCodeStatuses: new Map(),
+              recordedRunCodeItemStatuses: new Set(),
             };
             const publishActiveTurn = Effect.gen(function* () {
               const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
