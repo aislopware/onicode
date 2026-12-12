@@ -179,6 +179,10 @@ export interface AntigravityAdapterV2Options {
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
   readonly onSessionEvent?: AcpAdapterV2Flavor["onSessionEvent"];
+  readonly onQuotaExhausted?: (input: {
+    readonly model?: string | undefined;
+    readonly resetAt?: string | null | undefined;
+  }) => Effect.Effect<void>;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
@@ -1173,8 +1177,42 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          watchPromptOutcome: (() => {
+            type AntigravityOutcomeCheck = Effect.Success<
+              ReturnType<typeof watchAntigravityPromptOutcome>
+            >;
+            // Preserve the inner check identity so `AntigravityTurnOutcome`'s `promptBaselines`
+            // WeakMap still finds the original baseline when `turnStart` is passed back on steers.
+            const innerChecks = new WeakMap<object, AntigravityOutcomeCheck>();
+            return (sessionId, turnStart, model) =>
+              watchAntigravityPromptOutcome(
+                profileDirectory,
+                sessionId,
+                turnStart === undefined ? undefined : (innerChecks.get(turnStart) ?? turnStart),
+              ).pipe(
+                Effect.map((check) => {
+                  const wrapped: AntigravityOutcomeCheck = (result, checkOptions) =>
+                    check(result, checkOptions).pipe(
+                      Effect.tap((outcome) =>
+                        outcome !== undefined &&
+                        outcome !== "completed" &&
+                        outcome.failure.class === "usage_limit" &&
+                        outcome.failure.limitKind === "quota" &&
+                        options.onQuotaExhausted !== undefined
+                          ? options
+                              .onQuotaExhausted({
+                                model,
+                                resetAt: outcome.failure.resetAt ?? undefined,
+                              })
+                              .pipe(Effect.ignore)
+                          : Effect.void,
+                      ),
+                    );
+                  innerChecks.set(wrapped, check);
+                  return wrapped;
+                }),
+              );
+          })(),
           watchPromptSteerDelivery: ({ sessionId, isContinuationTurn }) =>
             watchAntigravitySteerDelivery({
               profileDirectory,

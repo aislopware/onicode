@@ -262,6 +262,8 @@ interface AntigravityProviderOptions {
   readonly clearUsage?: Effect.Effect<void>;
   /** The signed-in Google account's email, read only with usage access. */
   readonly readAccountEmail?: Effect.Effect<string | undefined>;
+  /** True when the instance currently relies on the shared OS keyring (no isolated profile token file). */
+  readonly readUsesSharedKeyring?: Effect.Effect<boolean>;
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
@@ -484,6 +486,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
     const email = yield* readAccountEmail;
+    const usesSharedKeyring =
+      options.readUsesSharedKeyring !== undefined ? yield* options.readUsesSharedKeyring : false;
     const accountChanged = isOtherAccount(before.draft.auth.email, email);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
@@ -491,7 +495,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
-      const { email: _previousEmail, ...auth } = draft.auth;
+      const { email: _previousEmail, usesSharedKeyring: _previousKeyring, ...auth } = draft.auth;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -512,6 +516,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...(email && auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
               ? { email }
               : {}),
+            ...(authenticated && usesSharedKeyring ? { usesSharedKeyring: true } : {}),
           },
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
@@ -599,6 +604,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const email = yield* readAccountEmail;
+    const usesSharedKeyring = yield* options.readUsesSharedKeyring ?? Effect.succeed(false);
     const accountChanged = isOtherAccount(before.draft.auth.email, email);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
@@ -624,6 +630,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
+            ...(usesSharedKeyring ? { usesSharedKeyring: true } : {}),
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
@@ -816,6 +823,119 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     return { ...snapshot, slashCommands, skills: resolvedSkills };
   });
 
+  /**
+   * Immediately records a hard `QUOTA_EXHAUSTED` failure on the affected model family's window
+   * (`gemini` vs `3p`) in both the metadata draft and published snapshot so routers and pickers
+   * do not keep sending traffic to an exhausted account until the next 5-minute usage poll.
+   */
+  const onQuotaExhausted = Effect.fn("AntigravityProvider.onQuotaExhausted")(function* (input: {
+    readonly model?: string | undefined;
+    readonly resetAt?: string | null | undefined;
+  }) {
+    if (!settings.enabled || usesCredentials) return;
+    const now = yield* DateTime.now;
+    const nowMs = DateTime.toEpochMillis(now);
+    const checkedAt = DateTime.formatIso(now);
+    const normalizedResetAt =
+      input.resetAt != null &&
+      Number.isFinite(Date.parse(input.resetAt)) &&
+      Date.parse(input.resetAt) > nowMs
+        ? DateTime.formatIso(DateTime.makeUnsafe(input.resetAt))
+        : undefined;
+    // Cancel any in-flight `agy usage --json` probe and bump the cooldown so an older probe
+    // cannot overwrite the 100% exhaustion seconds later.
+    yield* FiberHandle.clear(usageRead);
+    lastUsageReadAt = nowMs;
+    const result = yield* SubscriptionRef.modify(metadata, (state) => {
+      const currentLimits = state.draft.usageLimits;
+      if (state.draft.auth.status !== "authenticated" || currentLimits?.needsUsageAccess) {
+        return [undefined, state] as const;
+      }
+      const resolvedSlug =
+        input.model === undefined
+          ? undefined
+          : (state.draft.models.find((entry) => entry.aliases?.includes(input.model!))?.slug ??
+            input.model);
+      const family = resolvedSlug?.match(/^(gemini|claude|gpt)-/u)?.[1];
+      const poolPrefix =
+        family === "gemini" ? "gemini" : family === "claude" || family === "gpt" ? "3p" : undefined;
+      const existingWindows = currentLimits?.windows ?? [];
+      let matched = false;
+      const updatedWindows = existingWindows.map((window) => {
+        const windowPool = window.id.match(/^(gemini|3p)-/u)?.[1];
+        const applies =
+          poolPrefix === undefined || windowPool === undefined || windowPool === poolPrefix;
+        if (!applies || window.kind !== "session") return window;
+        matched = true;
+        const { resetsAt: existingResetsAt, ...windowRest } = window;
+        const validExistingResetsAt =
+          existingResetsAt !== undefined &&
+          Number.isFinite(Date.parse(existingResetsAt)) &&
+          Date.parse(existingResetsAt) > nowMs
+            ? existingResetsAt
+            : undefined;
+        const resetsAt = normalizedResetAt ?? validExistingResetsAt;
+        return {
+          ...windowRest,
+          usedPercent: 100,
+          ...(resetsAt !== undefined ? { resetsAt } : {}),
+        };
+      });
+      if (!matched) {
+        const syntheticId =
+          poolPrefix === "3p" ? "3p-5h" : poolPrefix === "gemini" ? "gemini-5h" : "antigravity-5h";
+        const syntheticLabel =
+          poolPrefix === "3p"
+            ? "Claude and GPT models · 5-hour"
+            : poolPrefix === "gemini"
+              ? "Gemini Models · 5-hour"
+              : "Antigravity · 5-hour";
+        updatedWindows.push({
+          id: syntheticId,
+          kind: "session",
+          label: syntheticLabel,
+          usedPercent: 100,
+          windowDurationMins: 5 * 60,
+          ...(normalizedResetAt ? { resetsAt: normalizedResetAt } : {}),
+        });
+      }
+      const next = {
+        ...(currentLimits?.zeroSpendCap !== undefined
+          ? { zeroSpendCap: currentLimits.zeroSpendCap }
+          : {}),
+        ...(currentLimits?.credentialFingerprint !== undefined
+          ? { credentialFingerprint: currentLimits.credentialFingerprint }
+          : {}),
+        ...(currentLimits?.resetCredits !== undefined
+          ? { resetCredits: currentLimits.resetCredits }
+          : {}),
+        ...(currentLimits?.externalUsage !== undefined
+          ? { externalUsage: currentLimits.externalUsage }
+          : {}),
+        checkedAt,
+        windows: updatedWindows,
+      };
+      return [
+        { next, authRevision: state.authRevision },
+        { ...state, draft: { ...state.draft, usageLimits: next } },
+      ] as const;
+    });
+    if (result !== undefined) {
+      const latest = yield* SubscriptionRef.get(metadata);
+      if (
+        latest.authRevision === result.authRevision &&
+        latest.draft.auth.status === "authenticated" &&
+        !latest.draft.usageLimits?.needsUsageAccess
+      ) {
+        yield* (yield* Deferred.await(applyUsageLimits))({
+          ...result.next,
+          complete: true,
+          ...(latest.draft.auth.label ? { authLabel: latest.draft.auth.label } : {}),
+        });
+      }
+    }
+  });
+
   return {
     snapshot: {
       ...managed,
@@ -855,6 +975,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
     onSignedOut: clearAccountMetadata(),
     onAuthRequired: clearAccountMetadata(),
+    onQuotaExhausted,
     snapshotForCwd,
   };
 });

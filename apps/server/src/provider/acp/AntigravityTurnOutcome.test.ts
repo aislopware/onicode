@@ -222,6 +222,7 @@ describe("watchAntigravityPromptOutcome", () => {
           code: "RESOURCE_EXHAUSTED",
           retryable: true,
           resetAt: "1970-01-01T01:00:00.000Z",
+          limitKind: "quota",
         }),
       );
       assert.deepInclude(
@@ -229,7 +230,7 @@ describe("watchAntigravityPromptOutcome", () => {
           [USER_INPUT, input],
           [ERROR_MESSAGE, STATUS_QUOTA_ERROR],
         ]))?.failure,
-        { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
+        { class: "usage_limit", limitKind: "quota", resetAt: "1970-01-01T00:04:42.000Z" },
       );
       for (const compact of [false, true]) {
         assert.deepEqual(
@@ -249,6 +250,7 @@ describe("watchAntigravityPromptOutcome", () => {
             code: "RESOURCE_EXHAUSTED",
             retryable: true,
             resetAt: "2026-11-09T01:05:00.000Z",
+            limitKind: "quota",
           }),
         );
         // The quota reset delay outranks the retry delay here too.
@@ -291,6 +293,7 @@ describe("watchAntigravityPromptOutcome", () => {
           code: "RESOURCE_EXHAUSTED",
           retryable: true,
           resetAt: "1970-01-01T00:00:42.000Z",
+          limitKind: "throttle",
         }),
       );
       // Capacity and overload errors retry as provider errors rather than usage limits.
@@ -617,6 +620,7 @@ describe("watchAntigravityPromptOutcome", () => {
           message: "You have reached your Antigravity quota for this period.",
           code: "QUOTA_EXHAUSTED",
           retryable: true,
+          limitKind: "quota",
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer)),

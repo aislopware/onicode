@@ -118,6 +118,8 @@ export interface ProviderInstance {
 export interface ProviderContinuationIdentity {
   readonly driverKind: ProviderDriverKind;
   readonly continuationKey: string;
+  /** True when the real key could not be determined (e.g. offline managed first boot). */
+  readonly continuationKeyUnknown?: true;
 }
 
 export function defaultProviderContinuationIdentity(input: {

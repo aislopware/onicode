@@ -1454,6 +1454,11 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /**
+   * Continuation key the provider instance held when this provider thread was created.
+   * Stored so mutating an instance's pool/home/endpoint never resumes across incompatible history.
+   */
+  continuationKey: Schema.optional(Schema.String),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   /**
@@ -1989,6 +1994,9 @@ export const GoogleAccountVerificationUrl = TrimmedNonEmptyString.check(
   ),
 );
 
+export const OrchestrationV2ProviderLimitKind = Schema.Literals(["quota", "throttle", "unknown"]);
+export type OrchestrationV2ProviderLimitKind = typeof OrchestrationV2ProviderLimitKind.Type;
+
 /** Producers must redact credentials from diagnostic text before construction. */
 export const OrchestrationV2ProviderFailure = Schema.Struct({
   class: OrchestrationV2ProviderFailureClass,
@@ -1996,6 +2004,7 @@ export const OrchestrationV2ProviderFailure = Schema.Struct({
   code: Schema.NullOr(OrchestrationV2ProviderFailureCode),
   retryable: Schema.NullOr(Schema.Boolean),
   resetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  limitKind: Schema.optionalKey(OrchestrationV2ProviderLimitKind),
   verificationUrl: Schema.optionalKey(GoogleAccountVerificationUrl),
 });
 export type OrchestrationV2ProviderFailure = typeof OrchestrationV2ProviderFailure.Type;

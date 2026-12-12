@@ -543,6 +543,9 @@ export const layer: Layer.Layer<
                 ...snapshot.providerThread,
                 // Usage measured before the rewind counts discarded turns; the kept turns' reports remain.
                 contextUsage: null,
+                ...(providerThread.continuationKey === undefined
+                  ? {}
+                  : { continuationKey: providerThread.continuationKey }),
                 ...(intermediateBaseline
                   ? { firstRunOrdinal: providerThread.firstRunOrdinal }
                   : {}),
