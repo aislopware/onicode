@@ -504,8 +504,11 @@ it.effect(
       const worktreesDir = path.join(parent, "worktrees");
       const worktreePath = path.join(worktreesDir, "repo", "feature");
       yield* fs.makeDirectory(worktreePath, { recursive: true });
-      // The removal that stopped partway took `.git`; the ignored file is still there.
+      // The removal that stopped partway took `.git`; ignored files and stale entries at symlink paths remain.
       yield* fs.writeFileString(path.join(worktreePath, ".env.local"), "SECRET=1\n");
+      yield* fs.writeFileString(path.join(worktreePath, "broken-file-link"), "STALE\n");
+      yield* fs.makeDirectory(path.join(worktreePath, "broken-dir-link"), { recursive: true });
+      yield* fs.writeFileString(path.join(worktreePath, "broken-dir-link", "stale.txt"), "STALE\n");
       const threadId = ThreadId.make("restore-leftover");
       const projectId = ProjectId.make("restore-project");
       const providerThreadId = ProviderThreadId.make("restore-provider");
@@ -565,6 +568,12 @@ it.effect(
                     Effect.andThen(
                       fs.writeFileString(path.join(input.path, ".git"), "gitdir: x\n"),
                     ),
+                    Effect.andThen(
+                      fs.symlink("missing-target", path.join(input.path, "broken-file-link")),
+                    ),
+                    Effect.andThen(
+                      fs.symlink("missing-target", path.join(input.path, "broken-dir-link")),
+                    ),
                     Effect.orDie,
                     Effect.as({} as never),
                   ),
@@ -620,6 +629,22 @@ it.effect(
       });
       assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
       assert.equal(yield* fs.readFileString(path.join(worktreePath, ".env.local")), "SECRET=1\n");
+      assert.equal(
+        (yield* fs.lstat(path.join(worktreePath, "broken-file-link"))).type,
+        "SymbolicLink",
+      );
+      assert.equal(
+        yield* fs.readLink(path.join(worktreePath, "broken-file-link")),
+        "missing-target",
+      );
+      assert.equal(
+        (yield* fs.lstat(path.join(worktreePath, "broken-dir-link"))).type,
+        "SymbolicLink",
+      );
+      assert.equal(
+        yield* fs.readLink(path.join(worktreePath, "broken-dir-link")),
+        "missing-target",
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),

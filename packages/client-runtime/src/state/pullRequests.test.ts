@@ -1451,6 +1451,74 @@ it.effect.each([
   ),
 );
 
+it.effect("clears stale mergeQueue when an action reply keeps autoMergeEnabled true", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const before = {
+        ...actionReference,
+        provider: "github",
+        title: "Ship it",
+        url: actionReply.url,
+        author: null,
+        headBranch: "feature",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+        autoMergeEnabled: true,
+        autoMergeMethod: "squash",
+        mergeQueue: { position: 1, state: "queued" },
+        createdAt: "2026-10-27T08:00:00Z",
+        updatedAt: "2026-10-27T09:00:00Z",
+        observedAt: 100,
+      };
+      const dequeuedReply = {
+        ...actionReference,
+        provider: "github",
+        title: "Ship it",
+        url: actionReply.url,
+        author: null,
+        headBranch: "feature",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+        autoMergeEnabled: true,
+        autoMergeMethod: "squash",
+        createdAt: "2026-10-27T08:00:00Z",
+        updatedAt: "2026-10-27T10:00:00Z",
+        observedAt: 200,
+      };
+      const client = actionReplyClient({
+        [WS_METHODS.pullRequestsDetail]: () => Effect.succeed(before),
+        [WS_METHODS.pullRequestsSummary]: () => Effect.succeed(before),
+        [WS_METHODS.pullRequestsRunAction]: () => Effect.succeed(dequeuedReply),
+      });
+      const { atoms, registry, runtime } = yield* makeTestRuntime(client);
+      const target = { environmentId: TARGET.environmentId, input: actionReference };
+      const detailAtom = atoms.detail(target);
+      const summaryAtom = createLinkedPullRequestSummaryAtomFamily(
+        runtime,
+        atoms.refreshes,
+      )(target);
+      for (const atom of [detailAtom, summaryAtom]) {
+        registry.mount(atom);
+        yield* Effect.promise(() => executeAtomQuery(registry, atom));
+      }
+
+      yield* atoms.runAction.run(registry, {
+        ...target,
+        input: { ...actionReference, action: "disable-auto-merge" },
+      });
+
+      const detail = Option.getOrThrow(AsyncResult.value(registry.get(detailAtom)));
+      const summary = Option.getOrThrow(AsyncResult.value(registry.get(summaryAtom)));
+      expect(detail).toMatchObject({ autoMergeEnabled: true, autoMergeMethod: "squash" });
+      expect(detail).not.toHaveProperty("mergeQueue");
+      expect(summary).toMatchObject({ autoMergeEnabled: true, autoMergeMethod: "squash" });
+      expect(summary).not.toHaveProperty("mergeQueue");
+    }),
+  ),
+);
+
 it.effect("puts readers back when the host refuses an action, and saves nothing it guessed", () =>
   Effect.scoped(
     Effect.gen(function* () {

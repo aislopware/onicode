@@ -19,8 +19,10 @@ describe("Onicode harness instructions", () => {
         onicodeOrchestrationInstructions(device).trim(),
         /^## Onicode\n\nThe user's current message and project instruction files override[\s\S]*\nOrdinary coding needs no Onicode tools\./,
       );
-      for (const section of onicodeOrchestrationSections(true, device)) {
-        assert.isBelow(new TextEncoder().encode(section).length, 4_000);
+      for (const themeRouting of [false, true]) {
+        for (const section of onicodeOrchestrationSections(true, device, { themeRouting })) {
+          assert.isBelow(new TextEncoder().encode(section).length, 4_000);
+        }
       }
     }
   });

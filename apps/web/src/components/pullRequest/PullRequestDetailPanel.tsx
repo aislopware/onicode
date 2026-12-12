@@ -1547,7 +1547,11 @@ export function PullRequestDetailPanel({
     detail?.state === "open" &&
     ((autoMergeArmed &&
       can("disable-auto-merge") &&
-      allowsSinglePullRequestAutoMergeCancel({ stackAutoMerge, canMergeSinglePullRequest })) ||
+      allowsSinglePullRequestAutoMergeCancel({
+        stackAutoMerge,
+        canMergeSinglePullRequest,
+        inMergeQueue: queue !== undefined,
+      })) ||
       (canMergeSinglePullRequest &&
         !autoMergeArmed &&
         primaryAction !== "enable-auto-merge" &&

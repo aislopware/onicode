@@ -294,12 +294,23 @@ function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unk
   );
 }
 
-function clearDisabledAutoMerge<
+function reconcileAutoMergeFields<
   T extends Pick<PullRequestSummary, "autoMergeEnabled" | "autoMergeMethod" | "mergeQueue">,
->(value: T) {
-  if (value.autoMergeEnabled !== false) return value;
-  const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...rest } = value;
-  return rest;
+>(
+  value: T,
+  reply: Pick<PullRequestSummary, "autoMergeEnabled" | "autoMergeMethod" | "mergeQueue">,
+): T {
+  if (reply.autoMergeEnabled === undefined) return value;
+  let next: T = value;
+  if (reply.autoMergeEnabled === false || reply.autoMergeMethod === undefined) {
+    const { autoMergeMethod: _disarmed, ...rest } = next;
+    next = rest as T;
+  }
+  if (reply.autoMergeEnabled === false || reply.mergeQueue === undefined) {
+    const { mergeQueue: _dequeued, ...rest } = next;
+    next = rest as T;
+  }
+  return next;
 }
 
 function withEdit<T extends object>(
@@ -1508,14 +1519,17 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       patch: (_input, value, _reference, reply) =>
         isStalePullRequestReply(value, reply)
           ? value
-          : clearDisabledAutoMerge({
-              ...value,
-              ...reply,
-              projectId: value.projectId,
-              repository: value.repository,
-              number: value.number,
-              ...(value.observedAt === undefined ? {} : { observedAt: value.observedAt }),
-            }),
+          : reconcileAutoMergeFields(
+              {
+                ...value,
+                ...reply,
+                projectId: value.projectId,
+                repository: value.repository,
+                number: value.number,
+                ...(value.observedAt === undefined ? {} : { observedAt: value.observedAt }),
+              },
+              reply,
+            ),
       edit: (_input, value, edits) =>
         edits.reduce(
           (current, edit) =>
@@ -1727,7 +1741,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               "mergeQueue",
             ]),
           };
-          return clearDisabledAutoMerge(patched);
+          return reconcileAutoMergeFields(patched, reply);
         },
         edit: (_input, value, edits) =>
           edits.reduce(

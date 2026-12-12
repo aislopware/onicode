@@ -160,11 +160,15 @@ export const layer: Layer.Layer<
           for (const name of yield* fileSystem.readDirectory(next.from)) {
             const source = path.join(next.from, name);
             const target = path.join(next.to, name);
-            if (!(yield* fileSystem.exists(target))) {
+            const targetInfo = yield* fileSystem.lstat(target).pipe(
+              Effect.asSome,
+              Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
+            );
+            if (Option.isNone(targetInfo)) {
               yield* fileSystem.rename(source, target);
             } else if (
-              (yield* fileSystem.lstat(source)).type === "Directory" &&
-              (yield* fileSystem.lstat(target)).type === "Directory"
+              targetInfo.value.type === "Directory" &&
+              (yield* fileSystem.lstat(source)).type === "Directory"
             ) {
               pending.push({ from: source, to: target });
             }

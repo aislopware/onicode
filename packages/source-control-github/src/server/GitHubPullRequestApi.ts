@@ -2866,20 +2866,9 @@ export const make = Effect.gen(function* () {
             .pipe(graphql(target));
         });
       }
-      if (input.stackNumber !== undefined) {
+      if (input.stackNumber !== undefined && input.action !== "disable-auto-merge") {
         const stackNumber = input.stackNumber;
         const target = { ...input, operation: "runPullRequestAction" };
-        // A stack auto-merge request sits on the layer it was armed on and covers those below.
-        if (input.action === "disable-auto-merge")
-          return pullRequestNodeId(target).pipe(
-            Effect.flatMap((pullRequestId) =>
-              actionSummary(
-                client
-                  .DisableStackAutoMerge({ pullRequestId })
-                  .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
-              ).pipe(graphql(target)),
-            ),
-          );
         const stackAction = (action: typeof input.action) =>
           runGitHubStackAction({ ...input, action, stackNumber }).pipe(
             Effect.provideService(GitHubRest.GitHubRest, api),
@@ -3044,9 +3033,14 @@ export const make = Effect.gen(function* () {
                   .pipe(
                     Effect.map((result) => result.dequeuePullRequest?.mergeQueueEntry?.pullRequest),
                   )
-              : client
-                  .DisablePullRequestAutoMerge({ pullRequestId: state.id })
-                  .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
+              : input.stackNumber !== undefined
+                ? // A stack auto-merge request sits on the layer it was armed on and covers those below.
+                  client
+                    .DisableStackAutoMerge({ pullRequestId: state.id })
+                    .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest))
+                : client
+                    .DisablePullRequestAutoMerge({ pullRequestId: state.id })
+                    .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
           ).pipe(graphql(target));
         }
         if (action === "update-branch") {
@@ -3062,6 +3056,12 @@ export const make = Effect.gen(function* () {
               actionSummary,
               graphql(target),
             );
+        }
+        if (
+          state.isInMergeQueue &&
+          (input.expectedHeadSha === undefined || input.expectedHeadSha === state.headRefOid)
+        ) {
+          return;
         }
         const ready = IMMEDIATELY_MERGEABLE.has(state.mergeStateStatus);
         if (state.isMergeQueueEnabled && (ready || !repository.autoMergeAllowed)) {

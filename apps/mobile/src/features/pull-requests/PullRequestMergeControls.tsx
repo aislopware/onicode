@@ -183,6 +183,7 @@ export function PullRequestMergeControls(props: {
         allowsSinglePullRequestAutoMergeCancel({
           stackAutoMerge: hostStackAutoMerge,
           canMergeSinglePullRequest: canMergeSingle,
+          inMergeQueue: pr.mergeQueue !== undefined,
         })
       : stack.stack
         ? stackAutoMerge && scope !== null && !scope.reason

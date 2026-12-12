@@ -2750,20 +2750,44 @@ layer("GitHubPullRequestApi.layer", (it) => {
   );
 
   it.effect.each([
-    { isInMergeQueue: true, field: "dequeuePullRequest" },
-    { isInMergeQueue: false, field: "disablePullRequestAutoMerge" },
+    { isInMergeQueue: true, stackNumber: undefined, field: "dequeuePullRequest" },
+    { isInMergeQueue: false, stackNumber: undefined, field: "disablePullRequestAutoMerge" },
+    { isInMergeQueue: true, stackNumber: 3, field: "dequeuePullRequest" },
   ] as const)(
-    "turns off auto-merge with $field when isInMergeQueue is $isInMergeQueue",
-    ({ isInMergeQueue, field }) =>
+    "turns off auto-merge with $field when isInMergeQueue is $isInMergeQueue (stackNumber=$stackNumber)",
+    ({ isInMergeQueue, stackNumber, field }) =>
       Effect.gen(function* () {
         route(
           ["query PullRequestActionState", actionState({ isInMergeQueue })],
           [field + "(", { data: { [field]: null } }],
         );
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-        yield* cli.runPullRequestAction({ ...pullRequestInput, action: "disable-auto-merge" });
+        yield* cli.runPullRequestAction({
+          ...pullRequestInput,
+          action: "disable-auto-merge",
+          ...(stackNumber === undefined ? {} : { stackNumber }),
+        });
         expect(queryAt(1)).toContain(`${field}(input:`);
       }),
+  );
+
+  it.effect("treats merge on an already-queued pull request at the same head as a no-op", () =>
+    Effect.gen(function* () {
+      route([
+        "query PullRequestActionState",
+        actionState({ isMergeQueueEnabled: true, isInMergeQueue: true, mergeStateStatus: "CLEAN" }),
+      ]);
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const summary = yield* cli.runPullRequestAction({
+        ...pullRequestInput,
+        action: "merge",
+        mergeMethod: "squash",
+        expectedHeadSha: "abc123",
+      });
+      expect(summary).toBeUndefined();
+      expect(variablesOf("enqueuePullRequest(")).toEqual([]);
+      expect(variablesOf("mergePullRequest(")).toEqual([]);
+    }),
   );
   const branchToDelete = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
     data: {
@@ -2937,6 +2961,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           ],
         ],
         ["PullRequestNodeId", { data: { repository: { pullRequest: { id: "PR_7" } } } }],
+        ["query PullRequestActionState", actionState()],
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const target = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
