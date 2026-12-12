@@ -43,6 +43,7 @@ import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -58,6 +59,7 @@ import {
   makeProviderFailureTurnItem,
 } from "@onicode/provider-core/server/failure";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+import { isCrashContinuationEligibleFailure } from "./RestartBackgroundNote.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -912,9 +914,36 @@ export const layer: Layer.Layer<
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
         // Stopped runs capture rollback points for the next message; enqueue before later starts on this effect lane.
+        // Mid-turn unexpected CLI crashes enqueue a separate crash-continuation effect (capped at 1
+        // per chain via `restartContinuationOfRunId === undefined`) atomically with the failed run.
+        const eligibleMidTurnCrash =
+          input.terminal.status === "failed" &&
+          input.terminal.promptDropped !== true &&
+          isCrashContinuationEligibleFailure(input.terminal.failure);
+        if (eligibleMidTurnCrash && input.run.restartContinuationOfRunId !== undefined) {
+          yield* FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
+            provider: FeatureMetrics.providerKind(input.providerThread.driver),
+            outcome: "capped",
+          });
+        }
+        const crashContinuationEffect =
+          eligibleMidTurnCrash && input.run.restartContinuationOfRunId === undefined
+            ? [
+                {
+                  id: `effect:crash-continuation:${input.run.id}`,
+                  commandId: CommandId.make(`command:crash-continuation:${input.run.id}`),
+                  threadId: input.run.threadId,
+                  request: {
+                    type: "provider-runtime.continue" as const,
+                    sourceRunId: input.run.id,
+                    cause: "provider_exit" as const,
+                  },
+                },
+              ]
+            : [];
         const finalization = {
-          effects:
-            input.terminal.status === "completed" ||
+          effects: [
+            ...(input.terminal.status === "completed" ||
             input.terminal.status === "interrupted" ||
             input.terminal.status === "cancelled"
               ? [
@@ -929,7 +958,9 @@ export const layer: Layer.Layer<
                     },
                   },
                 ]
-              : [],
+              : []),
+            ...crashContinuationEffect,
+          ],
           events: [
             ...cascadedSubagentEvents,
             ...(yield* interruptLostToolCalls({

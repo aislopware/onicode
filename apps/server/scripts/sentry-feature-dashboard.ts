@@ -173,6 +173,15 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     "categorical_bar",
   ),
   widget(
+    "Provider crash auto-continuations",
+    FeatureMetrics.providerCrashContinue,
+    ["provider", "outcome"],
+    "categorical_bar",
+  ),
+  widget("Provider uptime before mid-turn crash", FeatureMetrics.providerCrashContinueUptime, [
+    "provider",
+  ]),
+  widget(
     "Profile sync sessions",
     FeatureMetrics.profileSyncSessions,
     ["transport", "outcome"],

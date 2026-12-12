@@ -1087,18 +1087,20 @@ export const make = Effect.gen(function* () {
         continuationRun.status !== "completed" &&
         continuationRun.status !== "waiting"
       ) {
-        const previous = yield* outbox
+        const mapReconcileError = (cause: EffectOutbox.EffectOutboxError) =>
+          new ProviderRuntimeRecoveryError({
+            operation: "reconcile",
+            threadId: projection.thread.id,
+            cause,
+          });
+        const restartPrevious = yield* outbox
           .get(`effect:restart-continuation:${continuationRun.restartContinuationOfRunId}`)
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "reconcile",
-                  threadId: projection.thread.id,
-                  cause,
-                }),
-            ),
-          );
+          .pipe(Effect.mapError(mapReconcileError));
+        const previous = Option.isSome(restartPrevious)
+          ? restartPrevious
+          : yield* outbox
+              .get(`effect:crash-continuation:${continuationRun.restartContinuationOfRunId}`)
+              .pipe(Effect.mapError(mapReconcileError));
         if (Option.isSome(previous) && previous.value.request.type === "provider-runtime.continue")
           processLossCount += previous.value.request.processLossCount ?? 0;
       }
