@@ -577,6 +577,7 @@ export const makeRuns = Effect.gen(function* () {
         clientCall(ctx, session, "write", (client, signal) =>
           client.apps.open({
             app: appId,
+            snapshot: false,
             ...defined({ relaunch: options?.relaunch, url: options?.url }),
             ...(options?.metroPort === undefined
               ? {}

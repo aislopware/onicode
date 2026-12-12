@@ -3197,6 +3197,7 @@ export function makeClaudeQueryOptions(input: {
     ...(requestThinkingSummaries
       ? {
           thinking: { type: "adaptive" as const, display: "summarized" as const },
+          settingsDelivery: "argv" as const,
           settings:
             typeof memoryOffSettings === "string"
               ? memoryOffSettings
@@ -3205,7 +3206,7 @@ export function makeClaudeQueryOptions(input: {
                   showThinkingSummaries: true,
                 },
         }
-      : { settings: memoryOffSettings }),
+      : { settingsDelivery: "argv" as const, settings: memoryOffSettings }),
     ...(input.onUserDialog === undefined ? {} : { onUserDialog: input.onUserDialog }),
     ...(input.onElicitation === undefined ? {} : { onElicitation: input.onElicitation }),
     ...(input.supportedDialogKinds === undefined
@@ -5810,6 +5811,8 @@ function terminalResultError(
       return "Claude gave up after repeated malformed tool calls.";
     case "budget_exhausted":
       return "Claude stopped: the turn's token budget was exhausted.";
+    case "five_hour_line_reached":
+      return failureHint ?? "Claude stopped: the 5-hour usage limit was reached.";
     case "structured_output_retry_exhausted":
       return "Claude could not produce the requested structured output.";
     case "tool_deferred_unavailable":

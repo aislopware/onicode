@@ -5,7 +5,7 @@ import {
   type OniError,
   type ThreadId,
 } from "@onicode/contracts";
-import type { AgentDeviceClient, NormalizedError } from "agent-device";
+import type { AgentDeviceClient } from "agent-device";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,7 +15,11 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import { DeviceService } from "../../device/DeviceService.ts";
-import { AgentDeviceSdk, type AgentDeviceModule } from "./AgentDeviceSdk.ts";
+import {
+  AgentDeviceSdk,
+  type AgentDeviceModule,
+  type AgentDeviceNormalizedError,
+} from "./AgentDeviceSdk.ts";
 
 export interface AgentDeviceTarget {
   readonly threadId: ThreadId;
@@ -95,7 +99,7 @@ const refusedConnection = (value: unknown, depth = 0): boolean => {
 
 // A 401 is a token the daemon no longer accepts: the local daemon restarted, or an SSH forward
 // now reaches another one.
-const daemonLost = (error: unknown, normalized: NormalizedError) =>
+const daemonLost = (error: unknown, normalized: AgentDeviceNormalizedError) =>
   normalized.details?.["reason"] === "remote_daemon_unavailable" ||
   normalized.code === "UNAUTHORIZED" ||
   refusedConnection(error);

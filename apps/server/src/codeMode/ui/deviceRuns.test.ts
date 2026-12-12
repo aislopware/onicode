@@ -11,7 +11,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as LocatorEngine from "@onicode/locator-engine/engine";
 import * as AgentDevice from "agent-device";
-import type { AgentDeviceDaemonTransport } from "agent-device";
+import type { AgentDeviceDaemonTransport } from "./AgentDeviceSdk.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -495,7 +495,10 @@ describe("deviceRuns", () => {
     withRuns(({ runs, harness }) =>
       Effect.gen(function* () {
         yield* run(runs, "device.launch", ["com.onicode.dev"]).pipe(Effect.exit);
-        expect(harness.calls[0]).toEqual(["apps.open", { app: "com.onicode.dev" }]);
+        expect(harness.calls[0]).toEqual([
+          "apps.open",
+          { app: "com.onicode.dev", snapshot: false },
+        ]);
         expect(harness.lanes).toEqual([`device:${hostId}:${deviceId}`]);
       }),
     ),
@@ -736,6 +739,7 @@ describe("deviceRuns", () => {
           "apps.open",
           {
             app: "com.onicode.dev",
+            snapshot: false,
             relaunch: true,
             url: "onicode-dev://home",
             runtime: { metroPort: 8081 },
