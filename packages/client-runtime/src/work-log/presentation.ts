@@ -1184,11 +1184,28 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
+function findMatchingParens(text: string): Map<number, number> {
+  const matches = new Map<number, number>();
+  const stack: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push(i);
+    } else if (ch === ")" && stack.length > 0) {
+      matches.set(stack.pop()!, i);
+    }
+  }
+  return matches;
+}
+
 function stripInlineMarkdownLinks(text: string): string {
   if (!text.includes("](")) return text;
-  const lastCloseParen = text.lastIndexOf(")");
-  if (lastCloseParen === -1) return text;
-  const unclosedParens = new Set<number>();
+  const matchingParens = findMatchingParens(text);
+  if (matchingParens.size === 0) return text;
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -1197,30 +1214,13 @@ function stripInlineMarkdownLinks(text: string): string {
       const labelStart = bang ? i + 2 : i + 1;
       const closeBracket = text.indexOf("]", labelStart);
       const parenPos = closeBracket + 1;
-      if (
-        closeBracket !== -1 &&
-        parenPos < lastCloseParen &&
-        text[parenPos] === "(" &&
-        !unclosedParens.has(parenPos)
-      ) {
-        let j = parenPos + 1;
-        let depth = 1;
-        while (j <= lastCloseParen && depth > 0) {
-          const ch = text[j];
-          if (ch === "\\" && j + 1 < text.length) {
-            j += 2;
-            continue;
-          }
-          if (ch === "(") depth += 1;
-          else if (ch === ")") depth -= 1;
-          j += 1;
-        }
-        if (depth === 0) {
+      if (closeBracket !== -1 && text[parenPos] === "(") {
+        const closeParen = matchingParens.get(parenPos);
+        if (closeParen !== undefined) {
           out += text.slice(labelStart, closeBracket);
-          i = j;
+          i = closeParen + 1;
           continue;
         }
-        unclosedParens.add(parenPos);
       }
     }
     out += text[i];

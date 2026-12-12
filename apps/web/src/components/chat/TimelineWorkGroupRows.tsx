@@ -824,6 +824,7 @@ function LiveRecentStepsRail({
         fromHeight = shellEl.getBoundingClientRect().height;
         shellAnimRef.current.cancel();
         shellAnimRef.current = null;
+        shellEl.style.overflow = "";
       }
       const nextHeight = shellEl.offsetHeight;
       if (fromHeight === null && alreadyRevealed) {

@@ -383,8 +383,8 @@ function computeCopyableReasoningText(
     if (needsFetch && resolved === undefined) {
       return null;
     }
-    const text = (resolved ?? (needsFetch ? "" : (entry.detail ?? ""))).trim();
-    if (text.length > 0) resolvedParts.push(text);
+    const rawText = resolved ?? (needsFetch ? "" : (entry.detail ?? ""));
+    if (rawText.trim().length > 0) resolvedParts.push(rawText);
   }
   const joined = resolvedParts.join("\n\n");
   return joined.length > 0 ? joined : null;
