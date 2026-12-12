@@ -44,6 +44,7 @@ export default Effect.gen(function* () {
         payload_json LIKE '%outputIndicatesFailure%'
         OR payload_json LIKE '%exit%'
         OR payload_json LIKE '%not found%'
+        OR payload_json LIKE '%commandnotfound%'
         OR payload_json LIKE '%no such%'
         OR payload_json LIKE '%enoent%'
         OR payload_json LIKE '%no files found%'

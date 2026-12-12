@@ -224,6 +224,12 @@ describe("runMigrations", () => {
         status: "completed",
         output: "cat: missing.txt: No such file or directory",
       };
+      const failedCommandNotFoundException = {
+        id: "cmd-fail-ps",
+        type: "command_execution",
+        status: "completed",
+        output: "System.Management.Automation.CommandNotFoundException: missing-tool",
+      };
       const okCmd = {
         id: "cmd-ok",
         type: "command_execution",
@@ -235,7 +241,8 @@ describe("runMigrations", () => {
         ["cmd-fail-exit", 1, failedExitCode],
         ["cmd-fail-output", 2, failedOutput],
         ["cmd-fail-nosuch", 3, failedNoSuchFile],
-        ["cmd-ok", 4, okCmd],
+        ["cmd-fail-ps", 4, failedCommandNotFoundException],
+        ["cmd-ok", 5, okCmd],
       ] as const) {
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
@@ -265,6 +272,7 @@ describe("runMigrations", () => {
           ["cmd-fail-exit", 2],
           ["cmd-fail-output", 2],
           ["cmd-fail-nosuch", 2],
+          ["cmd-fail-ps", 2],
           ["cmd-ok", 0],
         ],
       );
