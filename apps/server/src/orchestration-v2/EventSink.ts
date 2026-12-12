@@ -785,7 +785,7 @@ const layerBase: Layer.Layer<
     // Some agents report usage after their turn settles. The adapter publishes that report
     // session-scoped, so it is stored while the run's own older snapshots of the thread are
     // still queued. A run's snapshot never replaces usage stored from a newer report.
-    const decodeStoredContextUsage = Schema.decodeUnknownEffect(
+    const decodeStoredContextUsage = Schema.decodeUnknownOption(
       Schema.fromJsonString(ThreadTokenUsageSnapshot),
     );
     // The enclosing write span already traces this projection bookkeeping.
@@ -797,28 +797,34 @@ const layerBase: Layer.Layer<
         return event;
       }
       const rows = yield* sql<{
+        readonly payload_valid: number | null;
         readonly context_usage: string | null;
         readonly updated_at: string | null;
       }>`
         SELECT
-          json_extract(payload_json, '$.contextUsage') AS context_usage,
-          json_extract(payload_json, '$.updatedAt') AS updated_at
+          json_valid(payload_json) AS payload_valid,
+          CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.contextUsage') END AS context_usage,
+          CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.updatedAt') END AS updated_at
         FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = ${event.payload.id}
         LIMIT 1
       `;
       const stored = rows[0];
-      if (stored === undefined) return event;
+      if (stored === undefined || stored.payload_valid !== 1) return event;
       const storedUpdatedAt =
-        stored.updated_at === null ? null : DateTime.makeUnsafe(stored.updated_at);
+        stored.updated_at === null ? null : Option.getOrNull(DateTime.make(stored.updated_at));
       const olderSnapshot =
         storedUpdatedAt !== null &&
         DateTime.isGreaterThan(storedUpdatedAt, event.payload.updatedAt);
       if (!keepStored && !olderSnapshot) return event;
-      const contextUsage =
-        stored.context_usage === null
-          ? null
-          : yield* decodeStoredContextUsage(stored.context_usage);
+      let contextUsage: OrchestrationV2ProviderThread["contextUsage"] = null;
+      if (stored.context_usage !== null) {
+        const decoded = decodeStoredContextUsage(stored.context_usage);
+        if (Option.isNone(decoded)) return event;
+        contextUsage = decoded.value;
+      }
       return {
         ...event,
         payload: {

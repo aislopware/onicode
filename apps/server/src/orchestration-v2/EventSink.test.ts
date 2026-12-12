@@ -659,6 +659,134 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("tolerates malformed or schema-drifted stored rows when preserving context usage", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("corrupt-usage-thread");
+    const providerInstanceId = ProviderInstanceId.make("acp");
+    const driver = ProviderDriverKind.make("acp");
+    const runId = RunId.make("corrupt-usage-run");
+    const makeProviderThread = (id: string, usedTokens: number): OrchestrationV2ProviderThread => ({
+      id: ProviderThreadId.make(id),
+      driver,
+      providerInstanceId,
+      providerSessionId: null,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      contextUsage: { usedTokens },
+      nativeMetadata: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    yield* sink.write({ events: [threadCreated(threadId, now)] });
+
+    // Case 1: malformed JSON in stored provider-thread payload_json must not fail writes or wipe usage.
+    const malformedId = "corrupt-usage-malformed";
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("corrupt-usage-seed-1"),
+          type: "provider-thread.updated",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: makeProviderThread(malformedId, 100),
+        },
+      ],
+    });
+    yield* sql`
+      UPDATE orchestration_v2_projection_provider_threads
+      SET payload_json = '{broken'
+      WHERE provider_thread_id = ${malformedId}
+    `;
+    yield* sink.writeWithEffects({
+      keepStoredContextUsage: true,
+      effects: [],
+      events: [
+        {
+          id: EventId.make("corrupt-usage-heal-1"),
+          type: "provider-thread.updated",
+          threadId,
+          runId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: makeProviderThread(malformedId, 456),
+        },
+      ],
+    });
+    const healedMalformed = yield* projections
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(
+        Effect.map(
+          ({ providerThreads }) =>
+            providerThreads.find((candidate) => candidate.id === ProviderThreadId.make(malformedId))
+              ?.contextUsage?.usedTokens,
+        ),
+      );
+    assert.equal(healedMalformed, 456);
+
+    // Case 2: valid JSON with invalid updatedAt / schema-drifted contextUsage falls back to incoming event.
+    const driftedId = "corrupt-usage-drifted";
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("corrupt-usage-seed-2"),
+          type: "provider-thread.updated",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: makeProviderThread(driftedId, 200),
+        },
+      ],
+    });
+    yield* sql`
+      UPDATE orchestration_v2_projection_provider_threads
+      SET payload_json = '{"contextUsage":{"usedTokens":"bad"},"updatedAt":"not-a-date"}'
+      WHERE provider_thread_id = ${driftedId}
+    `;
+    yield* sink.writeWithEffects({
+      keepStoredContextUsage: true,
+      effects: [],
+      events: [
+        {
+          id: EventId.make("corrupt-usage-heal-2"),
+          type: "provider-thread.updated",
+          threadId,
+          runId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: makeProviderThread(driftedId, 789),
+        },
+      ],
+    });
+    const healedDrifted = yield* projections
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(
+        Effect.map(
+          ({ providerThreads }) =>
+            providerThreads.find((candidate) => candidate.id === ProviderThreadId.make(driftedId))
+              ?.contextUsage?.usedTokens,
+        ),
+      );
+    assert.equal(healedDrifted, 789);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("skips a project command's pre-commit write when a thread command owns its id", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
