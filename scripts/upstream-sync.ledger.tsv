@@ -8614,3 +8614,4 @@ d06407a42c	take	Enable type-aware Oxlint typeCheck, drop per-package typecheck a
 aebbc37bc2	take	Scheduled task destination search matches any word
 63be812bd6	take	RTL direction on SidebarThreadGroup name
 c6fb47dd76	take	Link rejected secret reference error to input via aria-describedby
+7e21e54ba3	take	RTL direction on SidebarDraftBlock project name
