@@ -834,6 +834,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   }) {
     if (!settings.enabled || usesCredentials) return;
     const now = yield* DateTime.now;
+    const nowMs = DateTime.toEpochMillis(now);
     const checkedAt = DateTime.formatIso(now);
     const normalizedResetAt =
       input.resetAt != null && Number.isFinite(Date.parse(input.resetAt))
@@ -842,7 +843,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     // Cancel any in-flight `agy usage --json` probe and bump the cooldown so an older probe
     // cannot overwrite the 100% exhaustion seconds later.
     yield* FiberHandle.clear(usageRead);
-    lastUsageReadAt = DateTime.toEpochMillis(now);
+    lastUsageReadAt = nowMs;
     const result = yield* SubscriptionRef.modify(metadata, (state) => {
       const currentLimits = state.draft.usageLimits;
       if (state.draft.auth.status !== "authenticated" || currentLimits?.needsUsageAccess) {
@@ -864,10 +865,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           poolPrefix === undefined || windowPool === undefined || windowPool === poolPrefix;
         if (!applies || window.kind !== "session") return window;
         matched = true;
+        const { resetsAt: existingResetsAt, ...windowRest } = window;
+        const validExistingResetsAt =
+          existingResetsAt !== undefined &&
+          Number.isFinite(Date.parse(existingResetsAt)) &&
+          Date.parse(existingResetsAt) > nowMs
+            ? existingResetsAt
+            : undefined;
+        const resetsAt = normalizedResetAt ?? validExistingResetsAt;
         return {
-          ...window,
+          ...windowRest,
           usedPercent: 100,
-          ...(normalizedResetAt ? { resetsAt: normalizedResetAt } : {}),
+          ...(resetsAt !== undefined ? { resetsAt } : {}),
         };
       });
       if (!matched) {
@@ -916,7 +925,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         latest.draft.auth.status === "authenticated" &&
         !latest.draft.usageLimits?.needsUsageAccess
       ) {
-        yield* (yield* Deferred.await(applyUsageLimits))(result.next);
+        yield* (yield* Deferred.await(applyUsageLimits))({
+          ...result.next,
+          complete: true,
+        });
       }
     }
   });

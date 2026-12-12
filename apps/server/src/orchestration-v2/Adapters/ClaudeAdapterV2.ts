@@ -15037,8 +15037,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (assistantLimit.type === "five_hour" ||
                   assistantLimit.type === "seven_day" ||
                   assistantLimit.type.startsWith("seven_day_")));
+            const rawResultErrorText =
+              message.subtype === "success" ? message.result : message.errors.join("\n");
             const isNotYourUsageLimit =
-              resultFailure !== null && /\bnot your usage limit\b/iu.test(resultFailure.message);
+              resultFailure !== null &&
+              (/\bnot your usage limit\b/iu.test(rawResultErrorText) ||
+                /\bnot your usage limit\b/iu.test(resultFailure.message));
             const limitKind = isNotYourUsageLimit
               ? ("throttle" as const)
               : isQuotaLimit

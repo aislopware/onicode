@@ -1177,28 +1177,42 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
-          watchPromptOutcome: (sessionId, turnStart, model) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart).pipe(
-              Effect.map(
-                (check) => (result, checkOptions) =>
-                  check(result, checkOptions).pipe(
-                    Effect.tap((outcome) =>
-                      outcome !== undefined &&
-                      outcome !== "completed" &&
-                      outcome.failure.class === "usage_limit" &&
-                      outcome.failure.limitKind === "quota" &&
-                      options.onQuotaExhausted !== undefined
-                        ? options
-                            .onQuotaExhausted({
-                              model,
-                              resetAt: outcome.failure.resetAt ?? undefined,
-                            })
-                            .pipe(Effect.ignore)
-                        : Effect.void,
-                    ),
-                  ),
-              ),
-            ),
+          watchPromptOutcome: (() => {
+            type AntigravityOutcomeCheck = Effect.Success<
+              ReturnType<typeof watchAntigravityPromptOutcome>
+            >;
+            // Preserve the inner check identity so `AntigravityTurnOutcome`'s `promptBaselines`
+            // WeakMap still finds the original baseline when `turnStart` is passed back on steers.
+            const innerChecks = new WeakMap<object, AntigravityOutcomeCheck>();
+            return (sessionId, turnStart, model) =>
+              watchAntigravityPromptOutcome(
+                profileDirectory,
+                sessionId,
+                turnStart === undefined ? undefined : (innerChecks.get(turnStart) ?? turnStart),
+              ).pipe(
+                Effect.map((check) => {
+                  const wrapped: AntigravityOutcomeCheck = (result, checkOptions) =>
+                    check(result, checkOptions).pipe(
+                      Effect.tap((outcome) =>
+                        outcome !== undefined &&
+                        outcome !== "completed" &&
+                        outcome.failure.class === "usage_limit" &&
+                        outcome.failure.limitKind === "quota" &&
+                        options.onQuotaExhausted !== undefined
+                          ? options
+                              .onQuotaExhausted({
+                                model,
+                                resetAt: outcome.failure.resetAt ?? undefined,
+                              })
+                              .pipe(Effect.ignore)
+                          : Effect.void,
+                      ),
+                    );
+                  innerChecks.set(wrapped, check);
+                  return wrapped;
+                }),
+              );
+          })(),
           watchPromptSteerDelivery: ({ sessionId, isContinuationTurn }) =>
             watchAntigravitySteerDelivery({
               profileDirectory,

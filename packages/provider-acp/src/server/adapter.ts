@@ -15126,13 +15126,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   modelSelectionApplied = true;
                 }
                 const generation = yield* Ref.get(runtimeCallbackGeneration);
+                const appliedModel =
+                  (yield* Ref.get(activeSelection))?.model ?? context.input.modelSelection.model;
                 const checkPromptOutcome =
                   watchPromptOutcome === undefined
                     ? undefined
                     : yield* watchPromptOutcome(
                         context.nativeThreadId,
                         context.turnOutcomeCheck,
-                        turnInput.modelSelection?.model ?? context.input.modelSelection.model,
+                        appliedModel,
                       );
                 const dispatched = yield* Deferred.make<void, never>();
                 const steerSettled = yield* Deferred.make<void, never>();
@@ -16060,13 +16062,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 readonly bypassSteerNowGate: Deferred.Deferred<void, never>;
                               },
                             ) {
+                              const appliedModel =
+                                (yield* Ref.get(activeSelection))?.model ??
+                                current.input.modelSelection.model;
                               const checkPromptOutcome =
                                 watchPromptOutcome === undefined
                                   ? undefined
                                   : yield* watchPromptOutcome(
                                       current.nativeThreadId,
                                       current.turnOutcomeCheck,
-                                      current.input.modelSelection.model,
+                                      appliedModel,
                                     );
                               const resendDispatched = yield* Deferred.make<void, never>();
                               const resendFinished = yield* Deferred.make<void, never>();
