@@ -8804,3 +8804,4 @@ e93ea8fe31	take	count slash-separated words in text direction (kept extra Onicod
 2f1355926e	take	fix(web): collapsed comment preview keeps a raw HTML image between words (#53926)
 7e7c96cb8f	take	handle array entries from npm outdated while preserving Onicode per-package readOutdated fallback
 dab467e8c5	take	focus-visible:outline-hidden in settings tooltip/device buttons (kept Onicode text-muted-foreground)
+f0b0b976f4	take	fix(server): one-line setup scripts complete in zsh with line-editor plugins (#53951)
