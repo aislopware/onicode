@@ -8761,3 +8761,4 @@ be97dbc73d	take	moveMissingEntries in CheckpointRollbackService; added settleInd
 7b8f7bb9a3	take	fix(web): a right-to-left pull request title in the checkout dialog keeps its opening words (#53851)
 91bb25cd19	take	fix(web): Files panel collapse-all icon matches its label when expand-all is active (#53849)
 bf3d21f6fd	take	Pi standalone bun-binary maintenance resolver; isolated HostProcess.Environment in driver.test.ts from host brew/mise
+5bc75c8e44	take	fix(provider-core): Codex permission-profile rejections say Full access is blocked by policy (#53854)
