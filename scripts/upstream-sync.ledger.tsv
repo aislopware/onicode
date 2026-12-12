@@ -8634,3 +8634,4 @@ ecc3ba7277	take	added settingsScopeNavigation.test.ts for redirectSettingsEntry
 d5a08b2247	take	preserved Onicode line-clamp-3 wrap-break-word; added dir={textDirection(title)}
 08e24a0db2	take	fix(web): clarify when voice dictation updates the draft (#53482)
 339dcb7e05	take	kept AuthFilesystemReadScope, useContext, requestContextMenuOnMenuKey, ~/icons, ./onicode.ts
+6fbb5829a2	take	fix(shared): preview .dockerignore, .npmignore and other ignore files as text (#53495)
