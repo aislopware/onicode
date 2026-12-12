@@ -45,7 +45,11 @@ class OniAgentNotificationsModule : Module() {
 
     Function("activeAlerts") {
       val context = appContext.reactContext
-      if (context == null) emptyList<Map<String, Any>>() else AgentNotifications.activeAlerts(context)
+      if (context == null) {
+        emptyList<Map<String, Any>>()
+      } else {
+        AgentNotifications.activeAlerts(context)
+      }
     }
 
     Function("openLiveUpdateSettings") {
