@@ -8533,3 +8533,4 @@ f0d2300131	take	fix(web): copying a file chip right after an exclamation mark no
 219d1aa88f	take	fix(ssh): a failed lock write no longer blocks later SSH launches (#53292)
 61f0c1898d	take	adapted dollar-sign math escaping into shared escapeMarkdownProse in packages/shared/src/pastedMarkdownLinks.ts using markdownMathRanges
 989c1ff08a	skip	kept Onicode PR #1079 (5c06c88d21b) SettingsSidebarNav Escape fix: uses isImeKeyDown and tests both compact and desktop layouts
+20a23fa00a	take	fix(shared): preview JSON5 attachments as text (#53289)
