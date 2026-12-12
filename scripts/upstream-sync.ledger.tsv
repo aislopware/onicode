@@ -8548,3 +8548,4 @@ f68849c4a4	take	fix(web): keep fenced math blocks as code blocks in the composer
 352bab1a00	skip	kept Onicode's composerInlineTokens.ts: already uses [mMbBtT][nN]? supporting uppercase MN/BN/TN with 7 tests
 59713472c2	take	fix(web): terminal links drop nested closing brackets around sentence punctuation (#53315)
 77f3fe8131	take	fix(web): Copy as Markdown keeps a table column's left alignment (#53316)
+c38e044a32	skip	removed apps/mobile-nitro surface; classic RN NewTaskDraftScreen + pending-thread-feed already hold optimistic messages
