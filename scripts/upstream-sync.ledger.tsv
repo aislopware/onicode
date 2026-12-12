@@ -8784,3 +8784,4 @@ e25eecb6d1	take	selected provider row forced-colors outline; kept Capy bg-row-se
 4c2c6e9ed1	take	active sidebar row forced-colors outline; kept Onicode flat wash without light:ring-1
 53b686f213	take	fix(shared): the Browser opens a default-port .localhost address with spaces (#53865)
 5a898edb2d	take	trimCommentBody preserving rendersEmptyMarkdown in pullRequestDetail.logic.ts
+cb752a60bd	take	restore workspaceStrategy on project switch-back in web and classic RN mobile; omitted removed apps/mobile-nitro
