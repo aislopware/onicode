@@ -174,6 +174,17 @@ export type SyncedMemoryBatchEntry =
       readonly note: SyncedMemoryNote;
       /** LWW loser preserved as an `op: "update"` revision (safe for older mobile builds). */
       readonly loserNote?: SyncedMemoryNote;
+      /**
+       * When set, overwrite the live file on disk ONLY if the current on-disk note still matches
+       * this snapshot (checked under the scope lock). Otherwise, archive `loserNote` (or this
+       * snapshot) in revision history without clobbering a newer projected winner.
+       */
+      readonly onlyOverwriteIfCurrentMatches?: SyncedMemoryNote;
+      /**
+       * When true, never touch the live file on disk — only archive `loserNote` as a revision
+       * snapshot (used when a backfill clash entry became tombstoned/superseded concurrently).
+       */
+      readonly archiveLoserOnly?: boolean;
     }
   | {
       readonly scope: MemoryScopeId;
@@ -1413,12 +1424,34 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
             };
             const current =
               nextEntries.get(entry.name)?.note ?? (yield* readNote(scope, entry.name));
+            if (entry.archiveLoserOnly === true) {
+              const loser = entry.loserNote ?? entry.onlyOverwriteIfCurrentMatches;
+              if (loser !== undefined) {
+                yield* snapshot(scope, loser, "update");
+                scopeSnapshotted = true;
+              }
+              continue;
+            }
+            if (entry.onlyOverwriteIfCurrentMatches !== undefined) {
+              const expectedSerialized = serializeNote(entry.onlyOverwriteIfCurrentMatches);
+              const currentMatchesExpected =
+                current !== undefined && serializeNote(current) === expectedSerialized;
+              if (!currentMatchesExpected) {
+                const loser = entry.loserNote ?? entry.onlyOverwriteIfCurrentMatches;
+                yield* snapshot(scope, loser, "update");
+                scopeSnapshotted = true;
+                continue;
+              }
+            }
             const serialized = serializeNoteWithOrigin(sanitizedNote);
             const parsed = parseNamed(serialized, entry.name);
             if (current !== undefined && serializeNote(current) !== serializeNote(parsed)) {
               yield* snapshot(scope, current, "update");
             }
-            if (entry.loserNote !== undefined) {
+            if (
+              entry.loserNote !== undefined &&
+              (current === undefined || serializeNote(current) !== serializeNote(entry.loserNote))
+            ) {
               yield* snapshot(scope, entry.loserNote, "update");
             }
             yield* writeText(noteFile(scope, entry.name), serialized);

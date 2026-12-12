@@ -4060,7 +4060,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         yield* runBackfillForRepo(ctx, {
           repoScopeKey: decision.repoScopeKey,
           boundProjects,
-          explicitJoinOrBind: true,
+          explicitJoinOrBind: false,
           force: true,
           projectFirst: true,
         }).pipe(
@@ -4632,6 +4632,19 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     // (default for updated desktop/mobile clients); omitted or true preserves legacy adopt behavior
     // for older lagging mobile store builds.
     const promoteLocalRepoSettings = opts?.keepLocalOverrides !== false;
+    // Persist the deferred join-backfill decision durably BEFORE applying projection or reporting
+    // join success so a failed write or restart never drops the user's clean-join choice on reconcile.
+    yield* ledger
+      .setLocalDecision({
+        kind: PENDING_JOIN_BACKFILL_DECISION_KIND,
+        targetId: ctx.profile.profileId,
+        decision: encodeUnknownJsonSync({
+          explicitJoinOrBind: true,
+          promoteLocalRepoSettings,
+        }),
+        decidedAt: nowIso,
+      })
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("setPendingJoinBackfill")));
     if (opts?.keepLocalOverrides === false) {
       yield* ledger
         .clearAllMachineOverrideKeys()
@@ -4654,19 +4667,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
       yield* runProjection(ctx).pipe(Effect.ignore);
     }
-    // Defer initial join backfill until after first peer/relay reconcile completes so entries and
-    // tombstones omitted from the 2 MiB join bundle are merged first and never clobbered.
-    yield* ledger
-      .setLocalDecision({
-        kind: PENDING_JOIN_BACKFILL_DECISION_KIND,
-        targetId: ctx.profile.profileId,
-        decision: encodeUnknownJsonSync({
-          explicitJoinOrBind: true,
-          promoteLocalRepoSettings,
-        }),
-        decidedAt: nowIso,
-      })
-      .pipe(Effect.ignore);
     return yield* status();
   });
 

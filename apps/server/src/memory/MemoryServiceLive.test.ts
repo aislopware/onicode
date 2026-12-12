@@ -764,4 +764,88 @@ describe("MemoryServiceLive", () => {
         }),
       ),
   );
+
+  it.effect(
+    "CR M7DVnCS: installs gateScript on pre-existing consolidation tasks that lack one while preserving manual runs",
+    () =>
+      withMemoryLive(() =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const store = yield* MemoryStore;
+          const memory = yield* MemoryService;
+          const taskId = ScheduledTaskId.make("task:legacy-consolidation");
+          const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
+
+          let taskState: ScheduledTask = {
+            id: taskId,
+            title: "Consolidate memory",
+            prompt: "Tidy notes",
+            enabled: true,
+            schedule: { type: "fixed_time", timeOfDay: "04:00" },
+            projectId,
+            threadId: null,
+            threadMode: "new_thread",
+            workspaceStrategy: { type: "root" },
+            modelSelection: model,
+            runtimeMode: "auto",
+            interactionMode: "default",
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+            nextRunAt: "2026-12-11T04:00:00.000Z",
+            lastRunAt: null,
+            lastRunStatus: "never",
+            lastRunError: null,
+            runCount: 0,
+          };
+          let upsertCount = 0;
+
+          const tasksLayer = Layer.succeed(ScheduledTaskService, {
+            list: () => Effect.sync(() => ({ tasks: [taskState] })),
+            upsert: (input: ScheduledTaskUpsertInput) =>
+              Effect.sync(() => {
+                upsertCount += 1;
+                taskState = {
+                  ...taskState,
+                  ...(input.gateScript == null ? {} : { gateScript: input.gateScript }),
+                };
+                return { task: taskState };
+              }),
+            delete: () => Effect.succeed({ deleted: true, id: taskId }),
+            runNow: () => Effect.sync(() => ({ task: taskState, threadId: null })),
+            checkMemoryConsolidationDuplicates: () => Effect.succeed([]),
+          } as unknown as ScheduledTaskService["Service"]);
+          const settingsLayer = ServerSettingsService.layerTest({
+            defaultModelSelection: model,
+          });
+          const envLayer = Layer.merge(tasksLayer, settingsLayer);
+
+          // Pre-upgrade state: consolidation task is configured in store.config without gateScript.
+          yield* store.updateConfig((config) => ({
+            ...config,
+            consolidation: { ...config.consolidation, "github.com/acme/live-app": taskId },
+          }));
+          yield* memory.write({
+            scope: repo,
+            type: "project",
+            name: "single-note",
+            title: "Only one note",
+            description: "Below threshold",
+            body: "Still below threshold",
+          });
+
+          // Reconciling via list() installs gateScript on the pre-existing task and keeps gate absent (1 note).
+          yield* memory.list.pipe(Effect.provide(envLayer));
+          assert.strictEqual(upsertCount, 1);
+          assert.isDefined(taskState.gateScript);
+          assert.isTrue(taskState.gateScript!.includes(store.consolidationGateFile(repo)));
+          assert.isFalse(yield* fs.exists(store.consolidationGateFile(repo)));
+
+          // Second pass does not re-upsert once gateScript is installed.
+          yield* memory.list.pipe(Effect.provide(envLayer));
+          assert.strictEqual(upsertCount, 1);
+        }),
+      ),
+  );
 });

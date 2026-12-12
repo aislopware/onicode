@@ -418,29 +418,53 @@ export const backfillMemoryScope = Effect.fn("ProfileBackfill.backfillMemoryScop
   }
 
   // Archive local clash losers as LWW revision snapshots outside publishSemaphore so lock order
-  // (`MemoryStore -> publishSemaphore`) is preserved and peer winners replace stale local bodies.
+  // (`MemoryStore -> publishSemaphore`) is preserved. Re-read the current ledger entry and guard
+  // the disk write with `onlyOverwriteIfCurrentMatches` under MemoryStore's scope lock so a newer
+  // concurrently projected peer winner is never overwritten by a stale captured value.
   if (clashEntries.length > 0) {
     const batchEntries: Array<MemoryStore.SyncedMemoryBatchEntry> = [];
     for (const clash of clashEntries) {
-      const currentOnDisk = yield* input.memoryStore
-        .read(clash.scope, clash.name)
-        .pipe(Effect.orElseSucceed(() => undefined));
-      const diskAlreadyMatchesWinner =
-        currentOnDisk !== undefined && memoryNoteContentEqual(currentOnDisk, clash.winnerNote);
+      const latest = yield* input.ledger
+        .getEntry("memory", `${clash.scope}/${clash.name}`)
+        .pipe(Effect.mapError(toStorageError("rereadClashMemoryEntry")));
+      if (latest === null || latest.deleted > 0) {
+        batchEntries.push({
+          scope: clash.scope,
+          ...(clash.scopeLabel !== undefined ? { scopeLabel: clash.scopeLabel } : {}),
+          name: clash.name,
+          deleted: 0,
+          note: clash.winnerNote,
+          loserNote: clash.localLoserNote,
+          archiveLoserOnly: true,
+        });
+        continue;
+      }
+      const latestPayload = decodeEntryJsonPayload(latest.value);
+      const latestExtracted = extractLedgerMemoryNote(latestPayload);
+      const winnerNote: MemoryStore.SyncedMemoryNote =
+        latestExtracted !== null
+          ? { ...latestExtracted.note, originMemberId: latest.originMemberId }
+          : clash.winnerNote;
+      const scopeLabel = latestExtracted?.scopeLabel ?? clash.scopeLabel;
+      if (memoryNoteContentEqual(winnerNote, clash.localLoserNote)) {
+        // Ledger converged to the same content as our local copy; no loser to archive.
+        continue;
+      }
       batchEntries.push({
         scope: clash.scope,
-        ...(clash.scopeLabel !== undefined ? { scopeLabel: clash.scopeLabel } : {}),
+        ...(scopeLabel !== undefined ? { scopeLabel } : {}),
         name: clash.name,
         deleted: 0,
-        note: clash.winnerNote,
-        ...(diskAlreadyMatchesWinner || currentOnDisk === undefined
-          ? { loserNote: clash.localLoserNote }
-          : {}),
+        note: winnerNote,
+        loserNote: clash.localLoserNote,
+        onlyOverwriteIfCurrentMatches: clash.localLoserNote,
       });
     }
-    yield* input.memoryStore
-      .applySyncedBatch(batchEntries)
-      .pipe(Effect.mapError(toStorageError("archiveMemoryBackfillClashes")));
+    if (batchEntries.length > 0) {
+      yield* input.memoryStore
+        .applySyncedBatch(batchEntries)
+        .pipe(Effect.mapError(toStorageError("archiveMemoryBackfillClashes")));
+    }
   }
 
   // 5. Persist completion cursor only after the final chunk commits and when no entry was tombstoned

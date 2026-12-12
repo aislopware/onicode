@@ -627,4 +627,127 @@ describe("ProfileBackfill", () => {
       expect(exportCalls).toBe(0);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "CR M7DVnCW: backfillMemoryScope never overwrites a newer projected winner B with captured winner A",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "profile-backfill-clash-race-" });
+        const rawStore = yield* MemoryStore.make(path.join(tmp, "memory"));
+        const { ledger, keys, profileId } = yield* makeInitializedLedger();
+        const publishSemaphore = yield* Semaphore.make(1);
+        const scope = MemoryStore.GLOBAL_SCOPE;
+        const nowMs = Date.UTC(2026, 11, 12, 12, 0, 0);
+
+        // Local disk holds loser L; ledger initially holds winner A.
+        yield* rawStore.write(
+          scope,
+          {
+            name: "race-note",
+            type: "project",
+            title: "Local L",
+            description: "Local version L",
+            body: "Local body L",
+            writer: "user",
+            updatedAt: "2026-12-12T10:00:00.000Z",
+          },
+          "save",
+        );
+        yield* ledger.authorBatch({
+          items: [
+            {
+              ns: "memory",
+              key: `${scope}/race-note`,
+              value: encodeEntryJsonPayload({
+                scope,
+                name: "race-note",
+                note: {
+                  name: "race-note",
+                  type: "project",
+                  title: "Peer A",
+                  description: "Peer version A",
+                  body: "Peer body A",
+                  writer: "user",
+                  updatedAt: "2026-12-12T11:00:00.000Z",
+                },
+              }),
+            },
+          ],
+          wallNowMs: nowMs,
+          signPrivDer: keys.signPrivDer,
+        });
+
+        // Simulate peer winner B arriving and getting projected right before backfill applies clashes.
+        let injectedB = false;
+        const racingStore: MemoryStore.MemoryStore["Service"] = {
+          ...rawStore,
+          applySyncedBatch: (entries) =>
+            Effect.gen(function* () {
+              if (!injectedB) {
+                injectedB = true;
+                yield* ledger
+                  .authorBatch({
+                    items: [
+                      {
+                        ns: "memory",
+                        key: `${scope}/race-note`,
+                        value: encodeEntryJsonPayload({
+                          scope,
+                          name: "race-note",
+                          note: {
+                            name: "race-note",
+                            type: "project",
+                            title: "Peer B",
+                            description: "Newer peer version B",
+                            body: "Newer peer body B",
+                            writer: "user",
+                            updatedAt: "2026-12-12T11:30:00.000Z",
+                          },
+                        }),
+                      },
+                    ],
+                    wallNowMs: nowMs + 1000,
+                    signPrivDer: keys.signPrivDer,
+                  })
+                  .pipe(Effect.orDie);
+                yield* rawStore.applySyncedBatch([
+                  {
+                    scope,
+                    name: "race-note",
+                    deleted: 0,
+                    note: {
+                      name: "race-note",
+                      type: "project",
+                      title: "Peer B",
+                      description: "Newer peer version B",
+                      body: "Newer peer body B",
+                      writer: "user",
+                      updatedAt: "2026-12-12T11:30:00.000Z",
+                    },
+                  },
+                ]);
+              }
+              return yield* rawStore.applySyncedBatch(entries);
+            }),
+        };
+
+        const res = yield* backfillMemoryScope({
+          profileId,
+          scope,
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          memoryStore: racingStore,
+          publishSemaphore,
+        });
+        expect(res.clashes).toBe(1);
+
+        // Live disk must still hold newer winner B (NOT stale A!), while local loser L is archived.
+        const finalLive = yield* rawStore.read(scope, "race-note");
+        expect(finalLive?.body).toBe("Newer peer body B");
+        const revisions = yield* rawStore.revisions(scope, "race-note");
+        expect(revisions.some((rev) => rev.title === "Local L")).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

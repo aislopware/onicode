@@ -546,18 +546,31 @@ export const make = Effect.gen(function* () {
     const tasks = tasksOpt.value;
     const listed = yield* tasks.list().pipe(Effect.option);
     if (Option.isNone(listed)) {
-      return { tasks, enabled: undefined, lastRunById: new Map<string, string>() };
+      return {
+        tasks,
+        enabled: undefined,
+        lastRunById: new Map<string, string>(),
+        missingGateIds: new Set<string>(),
+      };
     }
     const enabled = new Set<string>();
     const lastRunById = new Map<string, string>();
+    const missingGateIds = new Set<string>();
     for (const task of listed.value.tasks) {
       if (task.enabled) enabled.add(task.id);
       const succeededAt = succeededTaskLastRunAt(task);
       if (succeededAt !== undefined) {
         lastRunById.set(task.id, succeededAt);
       }
+      if (
+        task.schedule !== undefined &&
+        task.schedule.type !== "webhook" &&
+        (task.gateScript === undefined || task.gateScript.trim().length === 0)
+      ) {
+        missingGateIds.add(task.id);
+      }
     }
-    return { tasks, enabled, lastRunById };
+    return { tasks, enabled, lastRunById, missingGateIds };
   });
 
   const updateTidyState = (
@@ -855,22 +868,27 @@ export const make = Effect.gen(function* () {
     to: MemoryScopeId,
     taskId: ScheduledTaskId,
     label?: string,
+    options?: { readonly onlyWhenMissing?: boolean },
   ) {
     const tasksOpt = yield* scheduledTaskService;
     if (Option.isNone(tasksOpt)) {
-      pendingGateScriptRekeys.set(to, {
-        taskId,
-        ...(label === undefined ? {} : { label }),
-      });
+      if (options?.onlyWhenMissing !== true) {
+        pendingGateScriptRekeys.set(to, {
+          taskId,
+          ...(label === undefined ? {} : { label }),
+        });
+      }
       return;
     }
     const tasks = tasksOpt.value;
     const listed = yield* tasks.list().pipe(Effect.option);
     if (Option.isNone(listed)) {
-      pendingGateScriptRekeys.set(to, {
-        taskId,
-        ...(label === undefined ? {} : { label }),
-      });
+      if (options?.onlyWhenMissing !== true) {
+        pendingGateScriptRekeys.set(to, {
+          taskId,
+          ...(label === undefined ? {} : { label }),
+        });
+      }
       return;
     }
     const existing = listed.value.tasks.find((task) => task.id === taskId);
@@ -882,7 +900,13 @@ export const make = Effect.gen(function* () {
       store.consolidationGateFile(to),
       yield* HostProcess.isWindows,
     );
-    if (existing.schedule.type !== "webhook" && existing.gateScript !== nextGateScript) {
+    const needsUpdate =
+      existing.schedule !== undefined &&
+      existing.schedule.type !== "webhook" &&
+      (options?.onlyWhenMissing === true
+        ? existing.gateScript === undefined || existing.gateScript.trim().length === 0
+        : existing.gateScript !== nextGateScript);
+    if (needsUpdate) {
       const updated = yield* tasks
         .upsert(
           {
@@ -907,7 +931,7 @@ export const make = Effect.gen(function* () {
         .pipe(
           Effect.as(true),
           Effect.catch((error) =>
-            Effect.logError("memory could not update rekeyed consolidation gateScript", {
+            Effect.logError("memory could not update consolidation gateScript", {
               taskId: existing.id,
               scope: to,
               error,
@@ -915,10 +939,12 @@ export const make = Effect.gen(function* () {
           ),
         );
       if (!updated) {
-        pendingGateScriptRekeys.set(to, {
-          taskId,
-          ...(label === undefined ? {} : { label }),
-        });
+        if (options?.onlyWhenMissing !== true) {
+          pendingGateScriptRekeys.set(to, {
+            taskId,
+            ...(label === undefined ? {} : { label }),
+          });
+        }
         return;
       }
     }
@@ -1158,24 +1184,32 @@ export const make = Effect.gen(function* () {
             notes: repoNotes,
             globalNotes,
           });
-        } else if (
-          yield* fs
-            .exists(store.consolidationGateFile(resolved.scope))
-            .pipe(Effect.orElseSucceed(() => false))
-        ) {
+        } else {
           const taskOverview = yield* scheduledTaskOverview;
-          const taskLastRunAt = taskOverview?.lastRunById.get(configured);
-          const recordedLastRunAt = key === undefined ? undefined : config?.tidy?.[key]?.lastRunAt;
-          if (
-            taskLastRunAt !== undefined &&
-            (recordedLastRunAt === undefined || taskLastRunAt > recordedLastRunAt)
-          ) {
-            yield* markConsolidationRunObserved(resolved.scope, {
-              label: resolved.label,
-              notes: repoNotes,
-              globalNotes,
-              runAt: taskLastRunAt,
+          if (taskOverview?.missingGateIds.has(configured)) {
+            yield* syncRekeyedConsolidationTask(resolved.scope, configured, resolved.label, {
+              onlyWhenMissing: true,
             });
+          }
+          if (
+            yield* fs
+              .exists(store.consolidationGateFile(resolved.scope))
+              .pipe(Effect.orElseSucceed(() => false))
+          ) {
+            const taskLastRunAt = taskOverview?.lastRunById.get(configured);
+            const recordedLastRunAt =
+              key === undefined ? undefined : config?.tidy?.[key]?.lastRunAt;
+            if (
+              taskLastRunAt !== undefined &&
+              (recordedLastRunAt === undefined || taskLastRunAt > recordedLastRunAt)
+            ) {
+              yield* markConsolidationRunObserved(resolved.scope, {
+                label: resolved.label,
+                notes: repoNotes,
+                globalNotes,
+                runAt: taskLastRunAt,
+              });
+            }
           }
         }
       }
@@ -1811,6 +1845,11 @@ export const make = Effect.gen(function* () {
             const lastConsolidationAt = maxIso(tidyState?.lastRunAt, taskLastRunAt);
             const latestNoteAt = latestNoteTimestamp(notes, tidyState?.lastNoteChangeAt);
             if (consolidationTaskId !== undefined) {
+              if (taskOverview?.missingGateIds.has(consolidationTaskId)) {
+                yield* syncRekeyedConsolidationTask(scope, consolidationTaskId, entry.label, {
+                  onlyWhenMissing: true,
+                });
+              }
               let gateConfig = config;
               if (
                 taskLastRunAt !== undefined &&
