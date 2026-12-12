@@ -9069,3 +9069,5 @@ ddba40bc44	take	clean port
 780715e38c	take	clean port
 a5de0f7ca4	take	combined Onicode's pending-sweep/raced-launch assertions with upstream's late-answer/deleted-thread rejection checks
 e3fa84f516	take	preserved resetCachedWorkHistory beside onlyOpenStatsChanged
+06ae492725	skip	kept Onicode's @onicode/client-runtime/terminal-input-writer-backed terminalPaste.ts (shared with desktop, supports TerminalInputTarget/allowInterrupt/not-dispatched) and omitted removed mobile-nitro surface
+08440a3209	skip	kept Onicode's PR #1112 pollFiberRef + retentionSemaphore + clearIdleCaches in PortScanner.ts: tears down idle poll fiber and clears stale PID/socket caches, strictly stronger than upstream Latch loop
