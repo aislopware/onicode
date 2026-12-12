@@ -117,7 +117,6 @@ import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
 import {
-  isSameOrInsideProjectPath,
   isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
 } from "@onicode/shared/path";
@@ -625,8 +624,6 @@ export interface ShellSnapshotOptions {
    */
   readonly familyOf?: ThreadId;
   readonly worktreePath?: string;
-  /** Also the threads in folders inside `worktreePath`. */
-  readonly insideWorktreePath?: boolean;
   readonly threadIds?: ReadonlyArray<ThreadId>;
 }
 
@@ -11163,7 +11160,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         unsettledOnly = false,
         familyOf,
         worktreePath,
-        insideWorktreePath = false,
         threadIds,
         listedOnly = false,
         includeDeleted = false,
@@ -11355,7 +11351,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t${
               // Without statistics SQLite prefers scanning another index to this range.
-              worktreePath !== undefined && (insideWorktreePath || windowsPrefix !== undefined)
+              worktreePath !== undefined && windowsPrefix !== undefined
                 ? sql` INDEXED BY orchestration_v2_projection_threads_worktree_path_key_idx`
                 : sql``
             }
@@ -11421,13 +11417,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ? sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
                   END BETWEEN ${windowsPrefix} AND ${`${windowsPrefix}\u{10ffff}`}`
-                  : insideWorktreePath
-                    ? // '0' follows '/', so the range holds the path and every key under it.
-                      sql` AND CASE WHEN json_valid(t.payload_json)
-                    THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
-                  END BETWEEN lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))
-                    AND lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/')) || '0'`
-                    : sql` AND CASE WHEN json_valid(t.payload_json)
+                  : sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
@@ -12218,9 +12208,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         (row) =>
           worktreePath === undefined ||
           (row.worktree_path !== null &&
-            (options?.insideWorktreePath === true
-              ? isSameOrInsideProjectPath(worktreePath, row.worktree_path)
-              : normalizeProjectPathForComparison(row.worktree_path) === worktreeKey)),
+            normalizeProjectPathForComparison(row.worktree_path) === worktreeKey),
       );
       const targetThreadIds = new Set(targetThreadRows.map((row) => ThreadId.make(row.thread_id)));
       const rowsByThreadId = new Map(
