@@ -8685,3 +8685,4 @@ e0147e09d7	take	kept graphemeFloor & TestArchive (0 JSZip)
 6672ab9806	take	clean
 854b50d608	take	preserved warnUnlessInterrupted & Onicode doc voice
 1d7095f79a	take	adapted intakeInput & removed stale addComposerImage in test
+5050fa229e	skip	motion-reduce:transition-none already present in apps/web/src/components/ui/tooltip.tsx
