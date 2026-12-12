@@ -1,6 +1,7 @@
 // @effect-diagnostics globalDate:off - The reporter runs in input handlers, outside an Effect runtime.
 import {
   type EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
   type ScopedThreadRef,
   type ThreadId,
   WS_METHODS,
@@ -17,6 +18,8 @@ import { clearMcpSignedIn, markMcpSignedIn } from "./threadCommands.ts";
 
 // Claude Code asks for the first key and then about every 10 seconds; silence means typing stopped.
 export const DRAFT_ACTIVITY_REPORT_INTERVAL_MS = 10_000;
+// Prewarm holds a 60s server-side slot; throttle client hints so focus + first keystroke coalesce.
+export const PREWARM_THREAD_REPORT_INTERVAL_MS = 15_000;
 
 /** Reports at once and then stays quiet for the interval, per thread. It never reports later. */
 export function createDraftActivityReporter(
@@ -29,6 +32,22 @@ export function createDraftActivityReporter(
     const at = now();
     const last = lastReportedAt.get(key);
     if (last !== undefined && at - last < DRAFT_ACTIVITY_REPORT_INTERVAL_MS) return;
+    lastReportedAt.set(key, at);
+    report(ref);
+  };
+}
+
+/** Reports a speculative prewarm hint at once and throttles repeat focus/keystroke hints per thread. */
+export function createPrewarmThreadReporter(
+  report: (ref: ScopedThreadRef) => void,
+  now: () => number = Date.now,
+) {
+  const lastReportedAt = new Map<string, number>();
+  return (ref: ScopedThreadRef) => {
+    const key = threadKey(ref);
+    const at = now();
+    const last = lastReportedAt.get(key);
+    if (last !== undefined && at - last < PREWARM_THREAD_REPORT_INTERVAL_MS) return;
     lastReportedAt.set(key, at);
     report(ref);
   };
@@ -100,6 +119,10 @@ export function createProviderSessionEnvironmentAtoms<R, E>(
     draftActivity: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:provider-session:draft-activity",
       tag: WS_METHODS.providerSessionDraftActivity,
+    }),
+    prewarmThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:orchestration-v2:prewarm-thread",
+      tag: ORCHESTRATION_V2_WS_METHODS.prewarmThread,
     }),
     info: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:provider-session:info",

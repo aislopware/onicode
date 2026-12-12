@@ -5953,10 +5953,13 @@ function isClaudeActiveSteeringAbortResult(message: SDKResultMessage): boolean {
   );
 }
 
-function isClaudeProviderContinuationTurn(
-  input: ProviderAdapter.ProviderAdapterV2TurnInput,
-): boolean {
-  return input.message.createdBy === "agent" && input.message.creationSource === "provider";
+function isClaudeProviderContinuationTurn(input: {
+  readonly message?: Pick<
+    ProviderAdapter.ProviderAdapterV2TurnInput["message"],
+    "createdBy" | "creationSource"
+  >;
+}): boolean {
+  return input.message?.createdBy === "agent" && input.message?.creationSource === "provider";
 }
 
 function isClaudePromptEchoGatedFrame(message: SDKMessage): boolean {
@@ -7279,6 +7282,45 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       ];
     },
   );
+  const MAX_SETTINGS_FILE_CACHE = 64;
+  const settingsFileCache = new Map<
+    string,
+    { readonly mtimeMs: number; readonly size: number; readonly raw: string }
+  >();
+  // Stat-guarded read: skips reading and re-parsing unchanged settings files without a stale TTL.
+  const readCachedSettingsFile = Effect.fnUntraced(function* (filePath: string) {
+    const stat = yield* fileSystem.stat(filePath).pipe(Effect.option);
+    if (Option.isNone(stat)) {
+      settingsFileCache.delete(filePath);
+      return undefined;
+    }
+    const mtimeMs = Option.isSome(stat.value.mtime) ? stat.value.mtime.value.getTime() : -1;
+    const size = Number(stat.value.size);
+    const cached = settingsFileCache.get(filePath);
+    if (
+      cached !== undefined &&
+      mtimeMs >= 0 &&
+      cached.mtimeMs === mtimeMs &&
+      cached.size === size
+    ) {
+      return cached.raw;
+    }
+    const raw = yield* fileSystem
+      .readFileString(filePath)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (raw === undefined) {
+      settingsFileCache.delete(filePath);
+      return undefined;
+    }
+    if (mtimeMs >= 0) {
+      if (settingsFileCache.size >= MAX_SETTINGS_FILE_CACHE && !settingsFileCache.has(filePath)) {
+        const oldest = settingsFileCache.keys().next().value;
+        if (oldest !== undefined) settingsFileCache.delete(oldest);
+      }
+      settingsFileCache.set(filePath, { mtimeMs, size, raw });
+    }
+    return raw;
+  });
   // Read a fresh snapshot per turn; settings can change while the SDK process stays alive.
   // Precedence: --settings > root local > cwd local > project > user > process environment.
   const readSettingsSnapshot = Effect.fn("ClaudeAdapterV2.readSettingsSnapshot")(function* (
@@ -7287,7 +7329,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   ) {
     const rawFiles = yield* Effect.forEach(
       yield* settingsFilesByPrecedence(cwd),
-      (filePath) => fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined)),
+      (filePath) => readCachedSettingsFile(filePath),
       { concurrency: "unbounded" },
     );
     const contents = rawFiles.filter((raw): raw is string => raw !== undefined);
@@ -7546,7 +7588,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         let bypassCache: { cwd: string | null; availability: ClaudeBypassAvailability } | null =
           null;
         const queryPolicyForTurn = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turnInput: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "runtimePolicy">,
         ) {
           if (
             permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) !== "bypassPermissions"
@@ -16237,6 +16279,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
 
         /** §3.1: the directories, deny rules and compaction hooks of a code-mode process. */
+        const codeModeLaunchCache = new Map<
+          ThreadId,
+          {
+            readonly docsDir: string;
+            readonly value: {
+              readonly directories: ReadonlyArray<string>;
+              readonly deny: ReadonlyArray<string>;
+              readonly hooks: ReturnType<typeof claudeCodeModeCompactionHooks>;
+              readonly systemAppend: string | undefined;
+            };
+          }
+        >();
         const claudeCodeModeLaunch = Effect.fnUntraced(function* (
           codeMode: ClaudeCodeMode,
           threadId: ThreadId,
@@ -16248,18 +16302,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Effect.option,
           );
           if (Option.isNone(dirs)) {
+            codeModeLaunchCache.delete(threadId);
             return { directories: [], deny: [], hooks: {}, systemAppend: undefined };
+          }
+          const cached = codeModeLaunchCache.get(threadId);
+          if (cached !== undefined && cached.docsDir === dirs.value.docs) {
+            return cached.value;
           }
           const realPaths = yield* Effect.forEach(claudeCodeModeDirectories(dirs.value), (dir) =>
             fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)),
           );
-          return {
+          const value = {
             ...claudeCodeModeDirectoryRules(dirs.value, realPaths),
             hooks: claudeCodeModeCompactionHooks(dirs.value),
             // Static core `oni.*` signatures stay in the snapshotted system prompt; capability-
             // dependent UI surfaces travel in `appContext` so mid-thread toggles take effect.
             systemAppend: dirs.value.coreSignatures,
           };
+          codeModeLaunchCache.set(threadId, { docsDir: dirs.value.docs, value });
+          return value;
         });
 
         /**
@@ -16289,7 +16350,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
          * for the folder, and the listing budget raised when every description would not fit.
          */
         const claudeSkillsLaunch = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turnInput: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "runtimePolicy">,
           mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
         ) {
           const delivery = adapterOptions.skillDelivery;
@@ -16347,11 +16408,28 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           };
         });
 
+        type ClaudeOpenQueryInput = Pick<
+          ProviderAdapter.ProviderAdapterV2TurnInput,
+          | "threadId"
+          | "appThread"
+          | "providerThread"
+          | "modelSelection"
+          | "runtimePolicy"
+          | "providerTurnOrdinal"
+          | "nativeThreadHasTurns"
+          | "resume"
+        > & {
+          readonly message?: Pick<
+            ProviderAdapter.ProviderAdapterV2TurnInput["message"],
+            "createdBy" | "creationSource"
+          >;
+        };
         const openQuery = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turnInput: ClaudeOpenQueryInput,
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
           skillsLaunch: Effect.Success<ReturnType<typeof claudeSkillsLaunch>>,
+          openOptions?: { readonly silentStartupPhase?: boolean },
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           const cliVersion = yield* adapterOptions.codeMode.cliVersion;
@@ -16752,18 +16830,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             standingAppContext: restatedAppContext,
             ...(pluginViews.length === 0 ? {} : { pluginViews }),
           });
-          yield* FeatureMetrics.sample(
-            FeatureMetrics.contextBytes,
-            FeatureMetrics.utf8Bytes(
-              claudeOnicodeSystemAppend({
-                mcpServers: mcpOverrides.mcpServers,
-                ...(codeModeLaunch?.systemAppend === undefined
-                  ? {}
-                  : { codeMode: { systemAppend: codeModeLaunch.systemAppend } }),
-              }),
-            ),
-            { provider: "claudeAgent", part: "system_append" },
-          );
+          if (openOptions?.silentStartupPhase !== true) {
+            yield* FeatureMetrics.sample(
+              FeatureMetrics.contextBytes,
+              FeatureMetrics.utf8Bytes(
+                claudeOnicodeSystemAppend({
+                  mcpServers: mcpOverrides.mcpServers,
+                  ...(codeModeLaunch?.systemAppend === undefined
+                    ? {}
+                    : { codeMode: { systemAppend: codeModeLaunch.systemAppend } }),
+                }),
+              ),
+              { provider: "claudeAgent", part: "system_append" },
+            );
+          }
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,
@@ -16783,8 +16863,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // The file read here, inside the installation gate, is the one this process runs: an
           // update landing before its first `init` frame must still count as newer. Resolved per
           // open, so a Windows `claude.exe` put earlier on PATH runs from the next process.
+          const reportPhaseIfVisible = (phase: string | undefined) =>
+            openOptions?.silentStartupPhase === true ? Effect.void : reportStartupPhase(phase);
           const openQueryRuntime = Effect.gen(function* () {
-            yield* reportStartupPhase(openPhase);
+            yield* reportPhaseIfVisible(openPhase);
             const installedAtOpen = yield* readInstalledBuild;
             const binaryPath = queryOptions.pathToClaudeCodeExecutable;
             const session = yield* queryRunner
@@ -16802,9 +16884,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         ),
                       },
                 ...(turnInput.resume ? { resume: true } : {}),
-                onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
+                onStartupPhase: (phase) => reportPhaseIfVisible(phase ?? openPhase),
               })
-              .pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(openPhase))));
+              .pipe(Effect.ensuring(Effect.suspend(() => reportPhaseIfVisible(openPhase))));
             return { session, installedAtOpen };
           });
           // The SDK spawns the CLI when a query opens, so only the open waits for a provider update.
@@ -18717,6 +18799,67 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // A busy process is not a refusal; the next keystroke asks again.
               Effect.timeout("10 seconds"),
               Effect.ignore,
+            );
+          }),
+          prewarm: Effect.fn("ClaudeAdapterV2.prewarm")(function* (prewarmInput) {
+            const nativeThreadId = prewarmInput.providerThread.nativeThreadRef?.nativeId;
+            if (
+              nativeThreadId === undefined ||
+              nativeThreadId === null ||
+              prewarmInput.providerThread.status === "error"
+            ) {
+              return;
+            }
+            if ((yield* Ref.get(activeTurn)) !== null) return;
+            const existing = yield* Ref.get(queryContext);
+            if (existing !== null && !existing.stopping) return;
+            if (missingNativeThreads.has(nativeThreadId)) return;
+            const transcript = yield* claudeTranscriptState(nativeThreadId, session.cwd).pipe(
+              Effect.orElseSucceed(() => "missing" as const),
+            );
+            if (transcript !== "conversation") return;
+            yield* Ref.update(openedNativeThreads, (current) =>
+              current.has(nativeThreadId) ? current : new Set(current).add(nativeThreadId),
+            );
+            const recordedTitle = prewarmInput.providerThread.nativeMetadata?.title;
+            if (recordedTitle !== undefined && recordedTitle !== null) {
+              appliedSessionTitles.set(nativeThreadId, recordedTitle);
+            }
+            yield* rememberProviderThread({
+              ...prewarmInput.providerThread,
+              providerSessionId: input.providerSessionId,
+              status: "idle" as const,
+            });
+            modelCatalog = yield* loadModelCatalog;
+            const mcpSession = yield* mcpSessions.read(prewarmInput.threadId);
+            const [skillsLaunch, queryPolicy] = yield* Effect.all(
+              [claudeSkillsLaunch(prewarmInput, mcpSession), queryPolicyForTurn(prewarmInput)],
+              { concurrency: "unbounded" },
+            );
+            yield* openQuery(
+              {
+                threadId: prewarmInput.threadId,
+                appThread: prewarmInput.appThread,
+                providerThread: prewarmInput.providerThread,
+                modelSelection: prewarmInput.modelSelection,
+                runtimePolicy: prewarmInput.runtimePolicy,
+                providerTurnOrdinal: 2,
+                nativeThreadHasTurns: true,
+              },
+              nativeThreadId,
+              queryPolicy,
+              skillsLaunch,
+              { silentStartupPhase: true },
+            ).pipe(
+              Effect.asVoid,
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterOpenSessionError({
+                    driver: CLAUDE_PROVIDER,
+                    providerSessionId: input.providerSessionId,
+                    cause,
+                  }),
+              ),
             );
           }),
           mcpSignIn: {

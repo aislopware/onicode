@@ -998,6 +998,17 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly draftActivity?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderAdapterV2Error>;
+  /**
+   * Prewarms an existing native conversation ahead of the next user turn (e.g. spawning the
+   * resumed CLI process on composer focus). Must not send a user prompt or mutate thread history.
+   */
+  readonly prewarm?: (input: {
+    readonly threadId: ThreadId;
+    readonly appThread: OrchestrationV2AppThread;
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly modelSelection: ModelSelection;
+    readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
+  }) => Effect.Effect<void, ProviderAdapterV2Error>;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterV2McpSignIn;
   readonly rollbackThread: (

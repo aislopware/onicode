@@ -39,10 +39,13 @@ export class CodeModeDirs extends Context.Service<
   }
 >()("onicode/codeMode/CodeModeDirs") {}
 
+const MAX_ENSURED_THREAD_DIRS = 512;
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const docs = yield* CodeModeDocs.CodeModeDocs;
+  const ensured = new Set<string>();
 
   return CodeModeDirs.of({
     forThread: Effect.fn("CodeMode.ensureThreadDirs")(function* (
@@ -52,19 +55,31 @@ const make = Effect.gen(function* () {
       const { dir, index, signatures, coreSignatures } = yield* docs.ensure(capabilities);
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
       const docsRoot = codeModeRoots(config.stateDir).docs;
-      yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
-        fs.makeDirectory(path, { recursive: true }),
-      ).pipe(
-        Effect.mapError((error) =>
-          oniError("internal", "The code mode directories could not be created.", {
-            reason: "io_failed",
-            data: { message: error.message },
-          }),
-        ),
-      );
+      const cacheKey = `${threadId}\0${dir}`;
+      if (!ensured.has(cacheKey)) {
+        yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
+          fs.makeDirectory(path, { recursive: true }),
+        ).pipe(
+          Effect.mapError((error) =>
+            oniError("internal", "The code mode directories could not be created.", {
+              reason: "io_failed",
+              data: { message: error.message },
+            }),
+          ),
+        );
+        if (ensured.size >= MAX_ENSURED_THREAD_DIRS) {
+          const oldest = ensured.values().next().value;
+          if (oldest !== undefined) ensured.delete(oldest);
+        }
+        ensured.add(cacheKey);
+      }
       return { docs: dir, docsRoot, ...dirs, index, signatures, coreSignatures };
     }),
     cleanupThread: Effect.fn("CodeMode.cleanupThreadDirs")(function* (threadId: ThreadId) {
+      const prefix = `${threadId}\0`;
+      for (const key of ensured) {
+        if (key.startsWith(prefix)) ensured.delete(key);
+      }
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
       const legacy = legacyCodeModeThreadDirs(config.stateDir, threadId);
       yield* Effect.forEach(
