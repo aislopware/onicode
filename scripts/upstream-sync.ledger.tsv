@@ -8577,3 +8577,4 @@ a7e6e4cc77	take	fix(web): offline banner buttons no longer shift under the curso
 5413302cfd	take	combined Onicode combining-mark lookbehind with upstream ,&! quoted path characters in terminal-links.ts
 6dbfe45717	take	fix(web): sidebar thread titles and rename fields use the full row width (#53388)
 7babbde307	take	preserved ~/icons and @onicode/contracts; verified i18n:check across all 11 locales
+2dbb7d083d	take	preserved Onicode uppercase [mMbBtT][nN]? and safer SKILL_TRAILING_BOUNDARY escaping alongside upstream price-range support

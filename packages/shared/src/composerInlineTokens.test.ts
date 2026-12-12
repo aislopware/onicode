@@ -51,10 +51,18 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Cost is $100M total")).toEqual([]);
     expect(collectComposerInlineTokens("Limit is $1e6 here")).toEqual([]);
     expect(collectComposerInlineTokens("Raised $40mn yesterday")).toEqual([]);
+    expect(collectComposerInlineTokens("Raised $40mn and €40mn, then £1bn and $3tn now")).toEqual(
+      [],
+    );
     expect(collectComposerInlineTokens("Valued at £1.2bn today")).toEqual([]);
     expect(collectComposerInlineTokens("Target is $12bn.")).toEqual([]);
     expect(collectComposerInlineTokens("Worth $3tn, roughly")).toEqual([]);
     expect(collectComposerInlineTokens("Raised $40MN and $3TN total")).toEqual([]);
+    expect(collectComposerInlineTokens("Budget is $50-100k, or $5k-10k now")).toEqual([]);
+    // A stashed or recalled prompt ending in a price range comes back without a stray space.
+    expect(restoreTrailingTokenSpace("Budget is $50-100k", collectComposerInlineTokens)).toBe(
+      "Budget is $50-100k",
+    );
     // Non-currency skill names that start with digits + bn/mn still tokenize as skills.
     expect(collectComposerInlineTokens("Use $12bna and $100mn-foo now")).toEqual([
       { type: "skill", value: "12bna", source: "$12bna", start: 4, end: 10 },
