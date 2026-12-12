@@ -9050,3 +9050,4 @@ e14f1c2dbd	take	adapted for Onicode payloadField, t.updated_at, windowsNonAsciiW
 fe8c68b7e4	take	clean port
 a8121c16bf	take	clean port
 12b85feed0	take	adapted BinaryViewer translatableError/Error error state and kept 320px/1280px SQLite test without JSZip
+a8c16f1c88	take	adapted Onicode's two retained backup-drop tests (slowRm/failRm -> NodeFSP.rename spies)
