@@ -1538,8 +1538,16 @@ const make = Effect.gen(function* () {
             ? Effect.gen(function* () {
                 const detail = failureDetail(Cause.squash(cause));
                 const shouldRecord = (
-                  shell: { readonly deletedAt: unknown; readonly worktreePath: unknown } | null,
-                ) => shell !== null && shell.deletedAt === null && shell.worktreePath === null;
+                  shell: {
+                    readonly projectId: ProjectId;
+                    readonly deletedAt: unknown;
+                    readonly worktreePath: unknown;
+                  } | null,
+                ) =>
+                  shell !== null &&
+                  shell.projectId === input.projectId &&
+                  shell.deletedAt === null &&
+                  shell.worktreePath === null;
                 const before = yield* threads.getThreadShell(threadId).pipe(
                   Effect.map(shouldRecord),
                   Effect.catchCause(() => Effect.succeed(true)),
