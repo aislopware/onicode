@@ -186,7 +186,7 @@ const approve = (authorizationUrl: string) => {
 const layer = McpClientOAuth.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-oauth-test-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 
 it.effect("signs a server in, hands sessions its token and refreshes it before it expires", () => {

@@ -366,7 +366,7 @@ function makeHarness(options: HarnessOptions = {}) {
       layerOutbox,
       layerDatabase,
       layerExternalServices,
-    ),
+    ).pipe(Layer.provideMerge(NodeCrypto.layer)),
     createWorktree,
     removeWorktree,
     deleteLocalBranch,

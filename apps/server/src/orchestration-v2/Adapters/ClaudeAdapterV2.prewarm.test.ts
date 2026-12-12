@@ -129,11 +129,8 @@ const makeTurnInput = (input: {
   runtimePolicy: input.runtimePolicy,
 });
 
-const testLayer = Layer.mergeAll(
-  IdAllocator.layer,
-  McpProviderSessions.layer,
-  NodeServices.layer,
-  NodeCrypto.layer,
+const testLayer = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
 const makeAdapterHarness = Effect.fn("ClaudeAdapterV2.prewarm.test.makeAdapterHarness")(

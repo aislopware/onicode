@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@onicode/contracts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -28,7 +29,7 @@ it.effect(
       distribution: () => undefined,
     };
     const layer = McpSignInNotices.layer.pipe(
-      Layer.provide(IdAllocator.layer),
+      Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
       Layer.provide(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadRecords: () => Effect.succeed({ runs: [run], turnItems } as never),

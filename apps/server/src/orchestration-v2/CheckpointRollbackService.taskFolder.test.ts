@@ -68,7 +68,7 @@ interface State extends TaskFoldersTestState {
 }
 
 const layerFor = (state: State, options: Options) => {
-  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerNode = NodeServices.layer;
   const layerConfig = Layer.effect(
     ServerConfig.ServerConfig,
     Effect.gen(function* () {
@@ -139,7 +139,6 @@ const layerFor = (state: State, options: Options) => {
   );
   const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(Layer.provide(layerGit));
   const layerProjections = ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
   );
   const layerProjects = Layer.mock(ProjectStore.ProjectStoreV2)({
@@ -234,7 +233,7 @@ const layerFor = (state: State, options: Options) => {
         ),
       ),
     ),
-  );
+  ).pipe(Layer.provideMerge(NodeCrypto.layer));
 };
 
 /**
