@@ -36,6 +36,7 @@ import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as ForgeRetryKeys from "../../../codeMode/ForgeRetryKeys.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as PullRequestWatchReactor from "../../../orchestration-v2/PullRequestWatchReactor.ts";
 import {
   type PullRequestTestThread,
   v2PullRequestThread,
@@ -166,6 +167,7 @@ interface HarnessOptions {
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
+  readonly watchReactor?: PullRequestWatchReactor.PullRequestWatchReactor["Service"];
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -251,6 +253,9 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     NodeServices.layer,
     ServerSettings.layerTest({}, options.managedPolicy),
     McpToolAccessTestkit.liveThreadsLayer,
+    ...(options.watchReactor === undefined
+      ? []
+      : [Layer.succeed(PullRequestWatchReactor.PullRequestWatchReactor, options.watchReactor)]),
   );
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
@@ -2268,5 +2273,77 @@ describe("source control tools", () => {
         .pipe(Effect.flip);
       expect(unknown.message).toContain("No reviewer named nobody");
     }),
+  );
+
+  it.effect(
+    "reports pull_request_merge and pull_request_update(close) directly to PullRequestWatchReactor",
+    () =>
+      Effect.gen(function* () {
+        const tracked: Array<{
+          readonly threadId: ThreadId;
+          readonly targets: ReadonlyArray<PullRequestWatchReactor.PullRequestWatchAgentCloseTarget>;
+        }> = [];
+        const watchReactor: PullRequestWatchReactor.PullRequestWatchReactor["Service"] = {
+          start: () => Effect.void,
+          sweep: Effect.void,
+          trackAgentClose: (threadId, targets, effect) => {
+            tracked.push({ threadId, targets });
+            return effect;
+          },
+        };
+        const harness = yield* makeHarness({
+          thread: {
+            ...makeThread([]),
+            branchPullRequest: {
+              projectId: PROJECT_ID,
+              repository: "onicode/onicode",
+              number: 19,
+              url: "https://github.com/onicode/onicode/pull/19",
+            },
+          },
+          watchReactor,
+          pullRequests: {
+            update: () => Effect.void,
+            runAction: () => Effect.undefined,
+            summary: () => Effect.succeed({ state: "merged" } as never),
+            stack: () =>
+              Effect.succeed({
+                number: 20,
+                layers: [
+                  { number: 19, state: "open", headSha: "1111111" },
+                  { number: 20, state: "open", headSha: "2222222" },
+                ],
+              } as never),
+          },
+        });
+
+        // Title-only update, reopen, and auto-merge must not suppress end-of-watch wakes.
+        yield* harness.call("pull_request_update", { title: "Renamed" });
+        yield* harness.call("pull_request_update", { state: "open" });
+        yield* harness.call("pull_request_merge", { expectedHeadSha: "1111111", auto: true });
+        expect(tracked).toEqual([]);
+
+        // Closing reports the exact resolved PR target.
+        yield* harness.call("pull_request_update", { state: "closed" });
+        // Immediate merge reports the exact resolved PR target.
+        yield* harness.call("pull_request_merge", { expectedHeadSha: "1111111" });
+        // Stack merge reports the named PR and every non-merged layer below it.
+        yield* harness.call("pull_request_merge", {
+          number: 20,
+          expectedHeadSha: "2222222",
+          stack: true,
+        });
+
+        expect(
+          tracked.map((entry) => ({
+            threadId: entry.threadId,
+            numbers: entry.targets.map((target) => target.number),
+          })),
+        ).toEqual([
+          { threadId: THREAD_ID, numbers: [19] },
+          { threadId: THREAD_ID, numbers: [19] },
+          { threadId: THREAD_ID, numbers: [20, 19] },
+        ]);
+      }),
   );
 });

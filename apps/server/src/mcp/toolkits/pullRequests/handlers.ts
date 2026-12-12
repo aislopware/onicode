@@ -31,6 +31,7 @@ import * as Schema from "effect/Schema";
 import { ForgeRetryKeys, withCallerForgeRetryKey } from "../../../codeMode/ForgeRetryKeys.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as PullRequestWatchReactor from "../../../orchestration-v2/PullRequestWatchReactor.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -334,6 +335,15 @@ const pushHooksRequestOf = (state: string) => {
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
+  const watchReactor = yield* Effect.serviceOption(PullRequestWatchReactor.PullRequestWatchReactor);
+  const trackAgentClose = <A, E, R>(
+    threadId: ThreadId,
+    targets: ReadonlyArray<PullRequestWatchReactor.PullRequestWatchAgentCloseTarget>,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Option.isSome(watchReactor)
+      ? watchReactor.value.trackAgentClose(threadId, targets, effect)
+      : effect;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
   const watches = yield* PullRequestWatchService.PullRequestWatchService;
   const pullRequests = yield* PullRequestService.PullRequestService;
@@ -1348,7 +1358,7 @@ const make = Effect.gen(function* () {
             detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
           });
         }
-        const { target, ref } = yield* locate(input);
+        const { thread, target, ref } = yield* locate(input);
         if (input.title !== undefined || input.body !== undefined) {
           yield* pullRequests
             .update({
@@ -1382,9 +1392,12 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(forgeFailure));
         }
         if (input.state !== undefined) {
-          yield* pullRequests
+          const stateAction = pullRequests
             .runAction({ ...ref, action: input.state === "closed" ? "close" : "reopen" })
             .pipe(Effect.mapError(forgeFailure));
+          yield* input.state === "closed"
+            ? trackAgentClose(thread.id, [target], stateAction)
+            : stateAction;
         }
         return identityOf(target);
       }).pipe(oneProjectRead),
@@ -1471,9 +1484,9 @@ const make = Effect.gen(function* () {
     ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
-        const stack = input.stack === true ? yield* stackMergeScope(ref, input) : {};
-        yield* pullRequests
+        const { thread, target, ref } = yield* locate(input);
+        const stack = input.stack === true ? yield* stackMergeScope(ref, input) : undefined;
+        const mergeAction = pullRequests
           .runAction({
             ...ref,
             action: input.auto === true ? "enable-auto-merge" : "merge",
@@ -1482,6 +1495,24 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
+        yield* input.auto === true
+          ? mergeAction
+          : trackAgentClose(
+              thread.id,
+              stack !== undefined
+                ? [
+                    target,
+                    ...stack.expectedStackHeads
+                      .filter((layer) => layer.number !== target.number)
+                      .map((layer) => ({
+                        host: target.host,
+                        repository: target.repository,
+                        number: layer.number,
+                      })),
+                  ]
+                : [target],
+              mergeAction,
+            );
         // The host has acted by now, so a failed read is not a failed merge: an error here
         // would invite a second merge.
         return yield* pullRequests.summary({ ...ref, allowStale: false }).pipe(
