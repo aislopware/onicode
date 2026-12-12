@@ -3385,7 +3385,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
           if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
+          const session = yield* mcpSessions.read(threadId);
+          const ownServers = new Set([
+            CODEX_ONI_MCP_SERVER,
+            ...McpProviderSession.ownMcpServerNames(session),
+          ]);
           for (const [name, needsAuth] of failures) {
+            if (ownServers.has(name)) continue;
             if (needsAuth === null) {
               yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null);
               continue;

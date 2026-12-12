@@ -651,7 +651,7 @@ export function applyServerSettingsPatch(
         )
       : undefined;
   const next = deepMerge(current, patchForMerge);
-  const disabled = next.disabledAgentMcpServers;
+  const disabled = disabledAgentMcpServers ?? next.disabledAgentMcpServers;
   const nextWithReplacementsBase = {
     ...next,
     disabledAgentMcpServers:
@@ -664,7 +664,6 @@ export function applyServerSettingsPatch(
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(dismissedMcpSignIns === undefined ? {} : { dismissedMcpSignIns }),
-    ...(disabledAgentMcpServers === undefined ? {} : { disabledAgentMcpServers }),
     ...(worktreeCleanupPatch === undefined
       ? {}
       : {

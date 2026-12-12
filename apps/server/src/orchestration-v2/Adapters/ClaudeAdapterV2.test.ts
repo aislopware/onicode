@@ -8587,6 +8587,71 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ]),
           { signIns: [], statusCalls: 0 },
         );
+
+        // Onicode's own `computer` stdio driver is neither reported as a removable agent server
+        // nor added to `deniedMcpServers` when mounted on the session.
+        const computerSession: McpProviderSession.McpProviderSessionConfig = {
+          environmentId: EnvironmentId.make("environment-claude-computer-mcp"),
+          threadId: ThreadId.make("thread-claude-computer-mcp"),
+          providerSessionId: "mcp-session-claude-computer",
+          providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-computer-token",
+          browserToolsAvailable: true,
+          computerMcpServer: { command: "cua-driver", args: [], env: {} },
+          tools: {
+            servers: [],
+            disabledSkills: [],
+            disabledAgentMcpServers: ["computer", "linear"],
+            fingerprint: "computer-test",
+          },
+        };
+        const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+          mcpSession: computerSession,
+          readOnlySandbox: false,
+        });
+        assert.deepEqual(overrides.sdkSettings?.deniedMcpServers, [{ serverName: "linear" }]);
+
+        const computerHarness = yield* makeWakeHarnessWithOptions({
+          mcp: {
+            mcpServerStatus: Effect.succeed([
+              { name: "computer", status: "failed" },
+              { name: "onicode", status: "needs-auth" },
+            ]),
+          },
+        });
+        yield* sessions.set({
+          ...computerSession,
+          threadId: computerHarness.threadId,
+        });
+        yield* computerHarness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: computerHarness.threadId,
+            providerThread: computerHarness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("mcp-computer-own-driver"),
+            text: "Open app",
+            attachments: [],
+          }),
+        );
+        yield* computerHarness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "init",
+            uuid: "mcp-computer-own-driver-init",
+            session_id: WAKE_NATIVE_SESSION,
+            mcp_servers: [{ name: "computer", status: "failed" }],
+          }),
+        );
+        yield* Queue.offer(
+          computerHarness.sdkMessages,
+          makeResultFrame({ uuid: "mcp-computer-own-driver-result", result: "Done" }),
+        );
+        yield* Queue.take(computerHarness.terminalReceipts);
+        const computerFailures = (yield* sessions.startupFailures).filter(
+          (entry) => entry.name === "computer",
+        );
+        assert.deepEqual(computerFailures, []);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

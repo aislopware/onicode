@@ -3549,6 +3549,10 @@ export function claudeMcpQueryOverrides(input: {
   const repositoryServers = tools.repositoryMcpServerNames ?? [];
   const nativePluginsOff = tools.nativePluginsOff?.claude ?? [];
   const stdioServers = McpProviderSession.stdioMcpServers(session);
+  const ownStdioNames = new Set(stdioServers.map(([name]) => name));
+  const deniedAgentMcpServers = (tools.disabledAgentMcpServers ?? []).filter(
+    (serverName) => serverName !== CLAUDE_ONI_MCP_SERVER && !ownStdioNames.has(serverName),
+  );
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS
     : [
@@ -3593,10 +3597,10 @@ export function claudeMcpQueryOverrides(input: {
           }),
       // Claude merges this list from every settings source, so a server from `.claude.json`, a
       // repository's `.mcp.json` or a plugin stays out without editing that file.
-      ...((tools.disabledAgentMcpServers ?? []).length === 0
+      ...(deniedAgentMcpServers.length === 0
         ? {}
         : {
-            deniedMcpServers: (tools.disabledAgentMcpServers ?? []).map((serverName) => ({
+            deniedMcpServers: deniedAgentMcpServers.map((serverName) => ({
               serverName,
             })),
           }),
@@ -11463,10 +11467,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }),
               Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
             );
-            // Onicode's own server answers 401 when its credential expires; Onicode renews it.
-            const userStatuses = statuses.filter(
-              (status) => status.name !== ONICODE_CLAUDE_MCP_SERVER,
-            );
+            // Onicode's own servers (main HTTP server and active stdio drivers like `computer`) are
+            // managed by Onicode, not removable agent servers.
+            const session = yield* mcpSessions.read(context.input.threadId);
+            const ownServers = new Set([
+              ONICODE_CLAUDE_MCP_SERVER,
+              ...McpProviderSession.ownMcpServerNames(session),
+            ]);
+            const userStatuses = statuses.filter((status) => !ownServers.has(status.name));
             liveQuery.checkMcpStartup = userStatuses.some((status) => status.status === "pending");
             for (const status of userStatuses) {
               if (status.scope === "claudeai") continue;
@@ -17687,9 +17695,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       }
                     }
                     // Recorded frames from older CLIs can omit the list.
+                    const session = yield* mcpSessions.read(turnInput.threadId);
+                    const ownServers = new Set([
+                      ONICODE_CLAUDE_MCP_SERVER,
+                      ...McpProviderSession.ownMcpServerNames(session),
+                    ]);
                     context.checkMcpStartup = (message.mcp_servers ?? []).some(
                       (server) =>
-                        server.name !== ONICODE_CLAUDE_MCP_SERVER &&
+                        !ownServers.has(server.name) &&
                         // claude.ai connectors the user never connected need a sign-in too.
                         !server.name.startsWith("claude.ai ") &&
                         (server.status === "pending" ||

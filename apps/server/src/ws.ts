@@ -5081,6 +5081,9 @@ export const layerWsRpc = (
                 .pipe(Effect.orElseSucceed(() => false));
               if (!deferPublish) {
                 const explicitlyChangedKeys = new Set<string>(Object.keys(nextPatch));
+                if (nextPatch.removeProjectMcpServer !== undefined) {
+                  explicitlyChangedKeys.add("projectSettingsOverrides");
+                }
                 if (providerInstanceMutation !== undefined) {
                   explicitlyChangedKeys.add("providerInstances");
                   if (providerInstanceMutation.operation === "remove") {

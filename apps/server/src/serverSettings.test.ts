@@ -2911,6 +2911,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         defaultAutoPull: false,
         mcpServers: {},
       });
+
+      // Combining setDisabledAgentMcpServers and setAgentMcpServerOff applies both in order.
+      const combinedOff = yield* serverSettings.updateSettings({
+        setDisabledAgentMcpServers: [{ server: "alpha", disabled: true }],
+        setAgentMcpServerOff: { name: "beta", off: true },
+      });
+      assert.deepStrictEqual(combinedOff.disabledAgentMcpServers, ["alpha", "beta"]);
+      const combinedToggle = yield* serverSettings.updateSettings({
+        setDisabledAgentMcpServers: [{ server: "gamma", disabled: true }],
+        setAgentMcpServerOff: { name: "alpha", off: false },
+      });
+      assert.deepStrictEqual(combinedToggle.disabledAgentMcpServers, ["beta", "gamma"]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
