@@ -9049,3 +9049,4 @@ e14f1c2dbd	take	adapted for Onicode payloadField, t.updated_at, windowsNonAsciiW
 1668edd358	take	adapted payloadField in openLocalTimeline hidden-runs query and aligned paged-scrollback test hunk
 fe8c68b7e4	take	clean port
 a8121c16bf	take	clean port
+12b85feed0	take	adapted BinaryViewer translatableError/Error error state and kept 320px/1280px SQLite test without JSZip
