@@ -8621,3 +8621,4 @@ ce9b29ddf8	take	Ctrl+Shift+[ and ] thread switching on JIS and Brazilian keyboar
 bcafd50746	take	Recognize ACP MCP calls by toolCall.data.name (dropped upstream tool_call deferred-proxy test; Onicode uses Code Mode)
 82df4493e3	take	added CheckCheckIcon via Hugeicons TickDouble02Icon; preserved fallback project icons
 6539ccb2bc	take	kept Onicode ImportThreadsRow instead of removed /welcome Link
+0c662b3e5f	take	fix(web): settings pick rows fit on one line (#53142)
