@@ -61,12 +61,10 @@ export function buildCodexAdditionalContext(
     ...Object.fromEntries(
       onicodeOrchestrationSections(options.nativeSubagents, options.device, {
         themeRouting: true,
-      }).map(
-        (section, index) => [
-          `oni_code_orchestration_${String(index + 1).padStart(2, "0")}`,
-          { kind: "application" as const, value: section },
-        ],
-      ),
+      }).map((section, index) => [
+        `oni_code_orchestration_${String(index + 1).padStart(2, "0")}`,
+        { kind: "application" as const, value: section },
+      ]),
     ),
     oni_code_runtime: {
       kind: "application",
