@@ -8476,3 +8476,4 @@ af5c9b09c4	skip	removed apps/mobile-nitro surface; classic RN mobile uses its ow
 d98975fba0	skip	removed apps/mobile-nitro surface; classic RN apps/mobile thread-outbox already persists to disk and defers subscription
 594284c9a6	take	clean port
 105fd9ad42	take	clean port
+9b4f3fb3c6	take	preserved REJECTED_TOOL_DECLARATION check alongside mid-turn network transport recovery
