@@ -13,9 +13,12 @@ import {
   resolveCommandPath,
   resolveSpawnCommand,
 } from "@onicode/shared/shell";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -23,12 +26,15 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
 import { resolveClaudeSdkExecutablePath } from "./ClaudeExecutable.ts";
 
 const MANAGED_LAUNCHER_MARKER = ".claude-managed";
 const MANAGED_ZONES_SEGMENTS = [".config", "claude-managed", "zones"] as const;
+export const MANAGED_STATUS_CACHE_FILENAME = "claude-managed-status.json";
 const MANAGED_STATUS_TIMEOUT_MS = 10_000;
 const MANAGED_STATUS_CACHE_TTL_MS = 60_000;
+const MAX_SERVER_URL_LENGTH = 2_048;
 const SESSION_MINS = 5 * 60;
 const WEEK_MINS = 7 * 24 * 60;
 
@@ -110,14 +116,15 @@ export function isManagedZoneConfigDir(
 ): boolean {
   const trimmed = candidate?.trim() ?? "";
   if (trimmed.length === 0) return false;
-  const root = path.resolve(managedZonesRoot(homeDirectory, path));
+  const rawRoot = managedZonesRoot(homeDirectory, path);
   if (platform === "win32") {
     const normalize = (value: string) =>
       value.replaceAll("/", "\\").replace(/\\+$/u, "").toLowerCase();
-    const rootNorm = normalize(root);
+    const rootNorm = normalize(rawRoot);
     const candNorm = normalize(trimmed);
     return candNorm === rootNorm || candNorm.startsWith(`${rootNorm}\\`);
   }
+  const root = path.resolve(rawRoot);
   const candResolved = path.resolve(trimmed);
   return candResolved === root || candResolved.startsWith(`${root}/`);
 }
@@ -139,12 +146,15 @@ export function stripManagedHostVariables(
   path: Pick<Path.Path, "join" | "resolve">,
 ): void {
   for (const key of Object.keys(environment)) {
-    if (key.toUpperCase().startsWith("SCC_")) {
+    const upper = key.toUpperCase();
+    if (upper.startsWith("SCC_")) {
+      environment[key] = undefined;
+    } else if (
+      upper === "CLAUDE_CONFIG_DIR" &&
+      isManagedZoneConfigDir(environment[key], homeDirectory, platform, path)
+    ) {
       environment[key] = undefined;
     }
-  }
-  if (isManagedZoneConfigDir(environment.CLAUDE_CONFIG_DIR, homeDirectory, platform, path)) {
-    environment.CLAUDE_CONFIG_DIR = undefined;
   }
 }
 
@@ -192,20 +202,61 @@ export const detectManagedClaudeBinary = Effect.fn("ClaudeManaged.detectBinary")
 
 interface CachedStatusEntry {
   readonly expiresAt: number;
-  readonly value: ClaudeManagedStatus | undefined;
+  readonly value: ClaudeManagedStatus;
 }
 
+type ManagedStatusWaitOutcome =
+  | { readonly _tag: "resolved"; readonly value: ClaudeManagedStatus | undefined }
+  | { readonly _tag: "interrupted" };
+
 const managedStatusCache = new Map<string, CachedStatusEntry>();
-const managedStatusInFlight = new Map<string, Promise<ClaudeManagedStatus | undefined>>();
+const managedStatusInFlight = new Map<string, Deferred.Deferred<ManagedStatusWaitOutcome>>();
+
+/** Reads the last persisted good `claude managed status` snapshot from disk (read-only, 0 spawns). */
+export const readPersistedClaudeManagedStatus = Effect.fn("ClaudeManaged.readPersistedStatus")(
+  function* (
+    cacheFilePath: string,
+  ): Effect.fn.Return<ClaudeManagedStatus | undefined, never, FileSystem.FileSystem> {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const raw = yield* fileSystem
+      .readFileString(cacheFilePath)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (raw === undefined) return undefined;
+    return Option.getOrUndefined(decodeManagedStatus(raw.trim()));
+  },
+);
+
+const encodeManagedStatusJson = Schema.encodeSync(Schema.fromJsonString(ClaudeManagedStatus));
+
+const persistClaudeManagedStatus = Effect.fn("ClaudeManaged.persistStatus")(function* (
+  cacheFilePath: string,
+  status: ClaudeManagedStatus,
+): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fileSystem.makeDirectory(path.dirname(cacheFilePath), { recursive: true }).pipe(
+    Effect.andThen(
+      writeFileStringAtomically({
+        filePath: cacheFilePath,
+        contents: encodeManagedStatusJson(status),
+      }),
+    ),
+    Effect.ignore,
+  );
+});
 
 /**
- * Queries `claude managed status` with 60s caching + singleflight deduplication.
+ * Queries `claude managed status` with 60s caching + interruptible singleflight deduplication +
+ * persisted last-good fallback. Never overwrites a good cache entry with a failure.
  * Uses `BootstrapIntent::Reach` inside the launcher (0 placement reservations, 0 Anthropic calls).
  */
 export const readClaudeManagedStatus = Effect.fn("ClaudeManaged.readStatus")(function* (
   binaryPath: string,
   environment: NodeJS.ProcessEnv,
-  options?: { readonly bypassCache?: boolean },
+  options?: {
+    readonly bypassCache?: boolean;
+    readonly cacheFilePath?: string | undefined;
+  },
 ): Effect.fn.Return<
   ClaudeManagedStatus | undefined,
   never,
@@ -214,81 +265,101 @@ export const readClaudeManagedStatus = Effect.fn("ClaudeManaged.readStatus")(fun
   const { isManaged, resolvedPath } = yield* detectManagedClaudeBinary(binaryPath, environment);
   if (!isManaged || resolvedPath === undefined) return undefined;
 
-  const now = yield* Clock.currentTimeMillis;
-  if (!options?.bypassCache) {
-    const cached = managedStatusCache.get(resolvedPath);
-    if (cached !== undefined && cached.expiresAt > now) {
-      return cached.value;
+  const fallbackFromCacheOrDisk = Effect.gen(function* () {
+    const previous = managedStatusCache.get(resolvedPath);
+    if (previous !== undefined) return previous.value;
+    if (options?.cacheFilePath !== undefined) {
+      return yield* readPersistedClaudeManagedStatus(options.cacheFilePath);
     }
-    const existing = managedStatusInFlight.get(resolvedPath);
-    if (existing !== undefined) {
-      return yield* Effect.promise(() => existing);
-    }
-  }
-
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const path = yield* Path.Path;
-  const homeDirectory = yield* HostProcess.HomeDirectory;
-  const platform = yield* HostProcess.Platform;
-
-  const cleanEnv: NodeJS.ProcessEnv = { ...environment };
-  stripManagedHostVariables(cleanEnv, homeDirectory, platform, path);
-
-  const runProbe = Effect.gen(function* () {
-    const command = yield* resolveSpawnCommand(resolvedPath, ["managed", "status"], {
-      env: cleanEnv,
-    });
-    const child = yield* spawner.spawn(
-      ChildProcess.make(command.command, command.args, {
-        env: cleanEnv,
-        extendEnv: false,
-        shell: command.shell,
-        stdin: "ignore",
-        forceKillAfter: "2 seconds",
-      }),
-    );
-    const [stdout, exitCode] = yield* Effect.all(
-      [collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }), child.exitCode],
-      { concurrency: "unbounded" },
-    );
-    if (Number(exitCode) !== 0) return undefined;
-    return Option.getOrUndefined(decodeManagedStatus(stdout.text.trim()));
-  }).pipe(
-    Effect.scoped,
-    Effect.timeoutOption(MANAGED_STATUS_TIMEOUT_MS),
-    Effect.map(Option.getOrUndefined),
-    Effect.orElseSucceed(() => undefined),
-  );
-
-  let resolveWaiter!: (value: ClaudeManagedStatus | undefined) => void;
-  const waiter = new Promise<ClaudeManagedStatus | undefined>((resolve) => {
-    resolveWaiter = resolve;
+    return undefined;
   });
-  managedStatusInFlight.set(resolvedPath, waiter);
 
-  return yield* runProbe.pipe(
-    Effect.tap((value) =>
-      Clock.currentTimeMillis.pipe(
-        Effect.tap((completedAt) =>
-          Effect.sync(() => {
+  while (true) {
+    const now = yield* Clock.currentTimeMillis;
+    if (!options?.bypassCache) {
+      const cached = managedStatusCache.get(resolvedPath);
+      if (cached !== undefined && cached.expiresAt > now) {
+        return cached.value;
+      }
+      const existing = managedStatusInFlight.get(resolvedPath);
+      if (existing !== undefined) {
+        const outcome = yield* Deferred.await(existing);
+        if (outcome._tag === "interrupted") continue;
+        return outcome.value ?? (yield* fallbackFromCacheOrDisk);
+      }
+    }
+
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const path = yield* Path.Path;
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const platform = yield* HostProcess.Platform;
+
+    const cleanEnv: NodeJS.ProcessEnv = { ...environment };
+    stripManagedHostVariables(cleanEnv, homeDirectory, platform, path);
+
+    const runProbe = Effect.gen(function* () {
+      const command = yield* resolveSpawnCommand(resolvedPath, ["managed", "status"], {
+        env: cleanEnv,
+      });
+      const child = yield* spawner.spawn(
+        ChildProcess.make(command.command, command.args, {
+          env: cleanEnv,
+          extendEnv: false,
+          shell: command.shell,
+          stdin: "ignore",
+          stderr: "ignore",
+          forceKillAfter: "2 seconds",
+        }),
+      );
+      const [stdout, exitCode] = yield* Effect.all(
+        [collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }), child.exitCode],
+        { concurrency: "unbounded" },
+      );
+      if (Number(exitCode) !== 0) return undefined;
+      return Option.getOrUndefined(decodeManagedStatus(stdout.text.trim()));
+    }).pipe(
+      Effect.scoped,
+      Effect.timeoutOption(MANAGED_STATUS_TIMEOUT_MS),
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+
+    const waiter = yield* Deferred.make<ManagedStatusWaitOutcome>();
+    managedStatusInFlight.set(resolvedPath, waiter);
+
+    return yield* runProbe.pipe(
+      Effect.flatMap((value) =>
+        Effect.gen(function* () {
+          if (value !== undefined) {
+            const completedAt = yield* Clock.currentTimeMillis;
             managedStatusCache.set(resolvedPath, {
               expiresAt: completedAt + MANAGED_STATUS_CACHE_TTL_MS,
               value,
             });
-          }),
-        ),
+            if (options?.cacheFilePath !== undefined) {
+              yield* persistClaudeManagedStatus(options.cacheFilePath, value);
+            }
+            return value;
+          }
+          // Never overwrite a good cache entry with a transient failure.
+          return yield* fallbackFromCacheOrDisk;
+        }),
       ),
-    ),
-    Effect.ensuring(
-      Effect.sync(() => {
-        if (managedStatusInFlight.get(resolvedPath) === waiter) {
-          managedStatusInFlight.delete(resolvedPath);
-        }
-      }),
-    ),
-    Effect.tap((value) => Effect.sync(() => resolveWaiter(value))),
-    Effect.onInterrupt(() => Effect.sync(() => resolveWaiter(undefined))),
-  );
+      Effect.onExit((exit) =>
+        Effect.gen(function* () {
+          if (managedStatusInFlight.get(resolvedPath) === waiter) {
+            managedStatusInFlight.delete(resolvedPath);
+          }
+          const outcome: ManagedStatusWaitOutcome = Exit.isSuccess(exit)
+            ? { _tag: "resolved", value: exit.value }
+            : Cause.hasInterruptsOnly(exit.cause)
+              ? { _tag: "interrupted" }
+              : { _tag: "resolved", value: undefined };
+          yield* Deferred.succeed(waiter, outcome).pipe(Effect.ignore);
+        }),
+      ),
+    );
+  }
 });
 
 /** Read-only discovery of existing regional zone directories under `~/.config/claude-managed/zones/`. */
@@ -384,14 +455,19 @@ export function buildServerProviderManagedPool(input: {
   readonly poolName: string;
   readonly poolInfo: ClaudeManagedPoolStatus | undefined;
   readonly egressZone: string | undefined;
-}): ServerProviderManagedPool {
-  const serverUrl = input.status?.serverUrl?.trim();
+}): ServerProviderManagedPool | undefined {
+  const pool = input.poolName.trim();
+  if (pool.length === 0) return undefined;
+  const rawServerUrl = input.status?.serverUrl?.trim();
+  const serverUrl =
+    rawServerUrl && rawServerUrl.length <= MAX_SERVER_URL_LENGTH ? rawServerUrl : undefined;
+  const egressZone = input.egressZone?.trim();
   const launcherVersion = input.status?.launcherVersion?.trim();
   const countryCode = input.poolInfo?.countryCode?.trim();
   return {
     ...(serverUrl ? { serverUrl } : {}),
-    pool: input.poolName,
-    ...(input.egressZone ? { egressZone: input.egressZone } : {}),
+    pool,
+    ...(egressZone ? { egressZone } : {}),
     ...(countryCode ? { countryCode } : {}),
     ...(input.poolInfo?.kind ? { kind: input.poolInfo.kind } : {}),
     ...(typeof input.poolInfo?.activeAccounts === "number" &&

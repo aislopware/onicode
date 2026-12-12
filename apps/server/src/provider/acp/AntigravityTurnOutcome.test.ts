@@ -230,7 +230,7 @@ describe("watchAntigravityPromptOutcome", () => {
           [USER_INPUT, input],
           [ERROR_MESSAGE, STATUS_QUOTA_ERROR],
         ]))?.failure,
-        { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
+        { class: "usage_limit", limitKind: "quota", resetAt: "1970-01-01T00:04:42.000Z" },
       );
       for (const compact of [false, true]) {
         assert.deepEqual(

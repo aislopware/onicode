@@ -281,7 +281,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return antigravityUsageOutputToLimits(result.stdout, checkedAt);
     }
     if (/please sign in/i.test(result.stderr)) {
-      if (hasProfileToken) {
+      if (hasProfileToken && !fellBackToKeyring) {
         staleProfileToken = yield* fs
           .readFileString(usageTokenPath)
           .pipe(Effect.orElseSucceed(() => undefined));

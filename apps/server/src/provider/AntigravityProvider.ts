@@ -604,6 +604,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const email = yield* readAccountEmail;
+    const usesSharedKeyring = yield* options.readUsesSharedKeyring ?? Effect.succeed(false);
     const accountChanged = isOtherAccount(before.draft.auth.email, email);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
@@ -629,6 +630,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
+            ...(usesSharedKeyring ? { usesSharedKeyring: true } : {}),
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
@@ -830,15 +832,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     readonly model?: string | undefined;
     readonly resetAt?: string | null | undefined;
   }) {
+    if (!settings.enabled || usesCredentials) return;
     const now = yield* DateTime.now;
     const checkedAt = DateTime.formatIso(now);
     const normalizedResetAt =
       input.resetAt != null && Number.isFinite(Date.parse(input.resetAt))
         ? DateTime.formatIso(DateTime.makeUnsafe(input.resetAt))
         : undefined;
-    const nextLimits = yield* SubscriptionRef.modify(metadata, (state) => {
+    // Cancel any in-flight `agy usage --json` probe and bump the cooldown so an older probe
+    // cannot overwrite the 100% exhaustion seconds later.
+    yield* FiberHandle.clear(usageRead);
+    lastUsageReadAt = DateTime.toEpochMillis(now);
+    const result = yield* SubscriptionRef.modify(metadata, (state) => {
       const currentLimits = state.draft.usageLimits;
-      if (currentLimits?.needsUsageAccess) return [undefined, state] as const;
+      if (state.draft.auth.status !== "authenticated" || currentLimits?.needsUsageAccess) {
+        return [undefined, state] as const;
+      }
       const resolvedSlug =
         input.model === undefined
           ? undefined
@@ -862,9 +871,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         };
       });
       if (!matched) {
-        const syntheticId = poolPrefix === "3p" ? "3p-5h" : "gemini-5h";
+        const syntheticId =
+          poolPrefix === "3p" ? "3p-5h" : poolPrefix === "gemini" ? "gemini-5h" : "antigravity-5h";
         const syntheticLabel =
-          poolPrefix === "3p" ? "Claude and GPT models · 5-hour" : "Gemini Models · 5-hour";
+          poolPrefix === "3p"
+            ? "Claude and GPT models · 5-hour"
+            : poolPrefix === "gemini"
+              ? "Gemini Models · 5-hour"
+              : "Antigravity · 5-hour";
         updatedWindows.push({
           id: syntheticId,
           kind: "session",
@@ -890,10 +904,20 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         checkedAt,
         windows: updatedWindows,
       };
-      return [next, { ...state, draft: { ...state.draft, usageLimits: next } }] as const;
+      return [
+        { next, authRevision: state.authRevision },
+        { ...state, draft: { ...state.draft, usageLimits: next } },
+      ] as const;
     });
-    if (nextLimits !== undefined) {
-      yield* (yield* Deferred.await(applyUsageLimits))(nextLimits);
+    if (result !== undefined) {
+      const latest = yield* SubscriptionRef.get(metadata);
+      if (
+        latest.authRevision === result.authRevision &&
+        latest.draft.auth.status === "authenticated" &&
+        !latest.draft.usageLimits?.needsUsageAccess
+      ) {
+        yield* (yield* Deferred.await(applyUsageLimits))(result.next);
+      }
     }
   });
 

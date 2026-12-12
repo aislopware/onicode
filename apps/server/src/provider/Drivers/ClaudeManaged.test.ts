@@ -14,6 +14,7 @@ import {
   mergeClaudeProcessEnvironment,
 } from "./ClaudeHome.ts";
 import {
+  buildServerProviderManagedPool,
   hasManagedPoolLaunchArg,
   isManagedZoneConfigDir,
   managedFleetUsageToServerLimits,
@@ -59,6 +60,29 @@ describe("ClaudeManaged hardening & isolation", () => {
         };
         stripManagedHostVariables(customDirEnv, home, "darwin", pathApi);
         expect(customDirEnv.CLAUDE_CONFIG_DIR).toBe("/Users/tester/.claude-personal");
+
+        // Windows mixed-case CLAUDE_CONFIG_DIR inside managed zones is also stripped.
+        const winEnv: NodeJS.ProcessEnv = {
+          claude_config_dir: "C:\\Users\\tester\\.config\\claude-managed\\zones\\au",
+          scc_pool: "au",
+        };
+        stripManagedHostVariables(winEnv, "C:\\Users\\tester", "win32", pathApi);
+        expect(winEnv.claude_config_dir).toBeUndefined();
+        expect(winEnv.scc_pool).toBeUndefined();
+
+        // buildServerProviderManagedPool trims fields and drops oversized serverUrl values.
+        const poolMeta = buildServerProviderManagedPool({
+          status: { serverUrl: `  https://example.test/${"a".repeat(2100)}  ` },
+          poolName: "  au  ",
+          poolInfo: { name: "au", egressZone: "au", countryCode: " AU ", activeAccounts: 1 },
+          egressZone: "  au  ",
+        });
+        expect(poolMeta).toEqual({
+          pool: "au",
+          egressZone: "au",
+          countryCode: "AU",
+          activeAccounts: 1,
+        });
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -225,7 +249,8 @@ describe("ClaudeManaged hardening & isolation", () => {
           );
           expect(managedEnv.CLAUDE_CONFIG_DIR).toBeUndefined();
 
-          // claudeUsageReader discovers regional zone projects directory read-only
+          // claudeUsageReader ignores an inherited managed zone CLAUDE_CONFIG_DIR and scans both
+          // ~/.claude/projects and regional zone directories read-only.
           expect(claudeUsageReader.kind).toBe("transcripts");
           if (claudeUsageReader.kind !== "transcripts") return;
           const dirs = yield* claudeUsageReader.directories(
@@ -241,10 +266,11 @@ describe("ClaudeManaged hardening & isolation", () => {
                 autoCompactWindow: "",
                 idleCompaction: "default",
               },
-              environment: {},
+              environment: { CLAUDE_CONFIG_DIR: auZone },
             },
             { awaitRefresh: false },
           );
+          expect(dirs.map((entry) => entry.dir)).toContain(path.resolve(defaultHome, "projects"));
           expect(dirs.map((entry) => entry.dir)).toContain(path.resolve(auZone, "projects"));
         }).pipe(Effect.provide(hostLayer));
       }).pipe(Effect.provide(NodeServices.layer)),

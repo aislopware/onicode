@@ -900,6 +900,8 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 export interface ClaudeAgentSdkQueryOpenInput {
   readonly resume?: true;
   readonly options: ClaudeAgentSdkQueryOptions;
+  /** Regional transcript home for read-only history workers; never passed to the CLI spawn. */
+  readonly transcriptHome?: string;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
@@ -1958,11 +1960,15 @@ export const layerQueryRunner: Layer.Layer<
       // Jobs the agent starts inherit the thread, so port discovery can attribute their servers.
       let resumeSessionAt = sdkOptions.resumeSessionAt;
       if (input.resume && sdkOptions.resume !== undefined) {
+        const workerEnvironment =
+          input.transcriptHome === undefined
+            ? (sdkOptions.env ?? hostEnvironment)
+            : { ...(sdkOptions.env ?? hostEnvironment), CLAUDE_CONFIG_DIR: input.transcriptHome };
         const messages = yield* runClaudeWorker({
           method: "getSessionMessages",
           sessionId: sdkOptions.resume,
           options: sdkOptions.cwd === undefined ? {} : { dir: sdkOptions.cwd },
-          environment: sdkOptions.env ?? hostEnvironment,
+          environment: workerEnvironment,
         }).pipe(
           Effect.flatMap(decodeClaudeHistoryMessages),
           Effect.mapError((cause) => queryRunnerError(cause, "getSessionMessages")),
@@ -7050,6 +7056,7 @@ const readClaudeTaskList = Effect.fnUntraced(
     readonly environment: NodeJS.ProcessEnv;
     readonly cwd: string | null | undefined;
     readonly threadId: ThreadId;
+    readonly transcriptHome?: string;
   }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -7057,6 +7064,7 @@ const readClaudeTaskList = Effect.fnUntraced(
       input.environment,
       input.cwd,
       claudeTaskListId(input.environment, input.threadId),
+      input.transcriptHome,
     );
     const tasks = new Map<string, Omit<OrchestrationV2PlanStep, "id">>();
     const names = (yield* fileSystem.readDirectory(directory))
@@ -10091,7 +10099,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const cwd = context.input.runtimePolicy.cwd;
           if (cwd === null) return undefined;
           const configured = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim();
-          const configDir = configured ? path.resolve(cwd, configured) : undefined;
+          const configDir = configured
+            ? path.resolve(cwd, configured)
+            : adapterOptions.transcriptHome;
           const projectsDir = path.join(
             configDir ?? path.join(yield* HostProcess.HomeDirectory, ".claude"),
             "projects",
@@ -14682,6 +14692,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       environment: adapterOptions.environment,
                       cwd: context.input.runtimePolicy.cwd,
                       threadId: context.input.threadId,
+                      ...(adapterOptions.transcriptHome === undefined
+                        ? {}
+                        : { transcriptHome: adapterOptions.transcriptHome }),
                     }).pipe(
                       Effect.provideService(FileSystem.FileSystem, fileSystem),
                       Effect.provideService(Path.Path, path),
@@ -16830,6 +16843,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               .open({
                 threadId: turnInput.threadId,
                 providerSessionId: input.providerSessionId,
+                ...(adapterOptions.transcriptHome === undefined
+                  ? {}
+                  : { transcriptHome: adapterOptions.transcriptHome }),
                 options:
                   binaryPath === undefined
                     ? queryOptions

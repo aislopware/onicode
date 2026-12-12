@@ -1395,6 +1395,7 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
         });
         const initial = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started);
         expect((yield* initial)?.usageLimits?.windows.map((w) => w.usedPercent)).toEqual([30, 20]);
 
         yield* harness.provider.onQuotaExhausted({
@@ -1430,6 +1431,14 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
         expect(
           afterHealthCheck.usageLimits?.windows.find((w) => w.id === "3p-5h")?.usedPercent,
         ).toBe(20);
+
+        // Signing out makes onQuotaExhausted a no-op so signed-out drafts never regain stale windows.
+        yield* harness.provider.onSignedOut;
+        yield* harness.provider.onQuotaExhausted({
+          model: "gemini-4-neon",
+          resetAt: "2026-10-09T18:00:00.000Z",
+        });
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
       }),
   );
 });

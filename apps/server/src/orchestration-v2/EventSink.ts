@@ -646,6 +646,7 @@ const layerBase: Layer.Layer<
           readonly threadId: ThreadId | null;
           readonly firstRunOrdinal: number | null;
           readonly scheduledSession: boolean;
+          readonly continuationKey: string | undefined;
         } | null
       >();
       const stamped: Array<OrchestrationV2DomainEvent> = [];
@@ -661,10 +662,13 @@ const layerBase: Layer.Layer<
             readonly thread_id: ThreadId | null;
             readonly first_run_ordinal: number | null;
             readonly scheduled_session: number | null;
+            readonly continuation_key: string | null;
           }>`
             SELECT thread_id, first_run_ordinal,
               CASE WHEN json_valid(payload_json)
-                THEN json_extract(payload_json, '$.scheduledSession') END AS scheduled_session
+                THEN json_extract(payload_json, '$.scheduledSession') END AS scheduled_session,
+              CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.continuationKey') END AS continuation_key
             FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${payload.id}
           `;
@@ -675,6 +679,10 @@ const layerBase: Layer.Layer<
                   threadId: row.thread_id,
                   firstRunOrdinal: row.first_run_ordinal,
                   scheduledSession: row.scheduled_session === 1,
+                  continuationKey:
+                    typeof row.continuation_key === "string" && row.continuation_key.length > 0
+                      ? row.continuation_key
+                      : undefined,
                 };
           stored.set(payload.id, current);
         }
@@ -691,6 +699,7 @@ const layerBase: Layer.Layer<
           continue;
         }
         const appThreadId = payload.appThreadId ?? owner;
+        const continuationKey = payload.continuationKey ?? current?.continuationKey;
         // Re-check stored `scheduledSession: true` so schedule-owned threads clear stale marks
         // without needing a migration.
         const scheduledSession =
@@ -705,8 +714,13 @@ const layerBase: Layer.Layer<
           threadId: appThreadId,
           firstRunOrdinal: payload.firstRunOrdinal,
           scheduledSession,
+          continuationKey,
         });
-        const owned = { ...payload, appThreadId };
+        const owned = {
+          ...payload,
+          appThreadId,
+          ...(continuationKey === undefined ? {} : { continuationKey }),
+        };
         stamped.push({
           ...event,
           payload: scheduledSession ? { ...owned, scheduledSession } : owned,

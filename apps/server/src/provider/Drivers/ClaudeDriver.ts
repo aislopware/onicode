@@ -78,6 +78,7 @@ import {
   buildServerProviderManagedPool,
   detectManagedClaudeBinary,
   hasManagedPoolLaunchArg,
+  MANAGED_STATUS_CACHE_FILENAME,
   managedFleetUsageToServerLimits,
   managedPoolSlug,
   managedZoneConfigDir,
@@ -161,9 +162,15 @@ export const ClaudeDriver: ProviderDriver<
       binaryPath: expandHomePath(config.binaryPath, homeDirectory),
     } satisfies ClaudeSettings;
     const { isManaged } = yield* detectManagedClaudeBinary(effectiveConfig.binaryPath, processEnv);
+    const managedStatusCachePath = path.join(
+      host.paths.providerStatusCacheDir,
+      MANAGED_STATUS_CACHE_FILENAME,
+    );
     const managedStatus =
       isManaged && enabled
-        ? yield* readClaudeManagedStatus(effectiveConfig.binaryPath, processEnv).pipe(
+        ? yield* readClaudeManagedStatus(effectiveConfig.binaryPath, processEnv, {
+            cacheFilePath: managedStatusCachePath,
+          }).pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),
@@ -178,13 +185,20 @@ export const ClaudeDriver: ProviderDriver<
       ? undefined
       : hasManagedPoolLaunchArg(effectiveConfig.launchArgs)
         ? "Remove --pool from Launch arguments; configure SCC_POOL in Environment variables so pool isolation stays enforced."
-        : !isDefaultClaudeInstance &&
-            !configuredPool &&
-            effectiveConfig.homePath.trim().length === 0
+        : !isDefaultClaudeInstance && !configuredPool
           ? "Managed Claude pool (SCC_POOL) is missing or awaiting sync approval."
           : undefined;
+    // Hard-block misconfigured enabled managed instances at creation so turns, queued runs,
+    // schedules, and text generation can never bypass pool isolation.
+    if (enabled && managedPoolConfigError !== undefined) {
+      return yield* new ProviderDriverError({
+        driver: DRIVER_KIND,
+        instanceId,
+        detail: managedPoolConfigError,
+      });
+    }
     const effectivePool = isManaged
-      ? configuredPool || defaultPoolFromStatus || (isDefaultClaudeInstance ? "main" : undefined)
+      ? configuredPool || (isDefaultClaudeInstance ? defaultPoolFromStatus : undefined)
       : undefined;
     const managedPoolInfo =
       isManaged && effectivePool
@@ -192,7 +206,7 @@ export const ClaudeDriver: ProviderDriver<
             (pool) => pool.name.toLowerCase() === effectivePool.toLowerCase(),
           )
         : undefined;
-    let managedZone: string | undefined = managedPoolInfo?.egressZone;
+    let managedZone: string | undefined = managedPoolInfo?.egressZone?.trim() || undefined;
     if (isManaged && managedZone === undefined && effectivePool !== undefined) {
       const slug = managedPoolSlug(effectivePool);
       const diskZoneDir = slug ? managedZoneConfigDir(homeDirectory, slug, path) : undefined;
@@ -201,8 +215,6 @@ export const ClaudeDriver: ProviderDriver<
         (yield* fileSystem.exists(diskZoneDir).pipe(Effect.orElseSucceed(() => false)))
       ) {
         managedZone = slug;
-      } else if (effectivePool.toLowerCase() === "main") {
-        managedZone = "default";
       }
     }
     const regionalTranscriptHome =
@@ -233,20 +245,22 @@ export const ClaudeDriver: ProviderDriver<
       Effect.provideService(Path.Path, path),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
-    const continuationGroupKey = yield* makeClaudeContinuationGroupKey(
-      spawnConfig,
-      spawnProcessEnv,
-      isManaged
-        ? {
+    // When managed status (live and persisted cache) is completely unavailable on an offline
+    // first boot, treat the continuation key as unknown so threads neither compare nor flip
+    // between `local` and the real server URL once online.
+    const managedServerUrl = managedStatus?.serverUrl?.trim();
+    const continuationGroupKey = isManaged
+      ? managedServerUrl
+        ? yield* makeClaudeContinuationGroupKey(spawnConfig, spawnProcessEnv, {
             managed: {
-              serverUrl: managedStatus?.serverUrl,
+              serverUrl: managedServerUrl,
               pool: effectivePool,
               egressZone: managedZone,
               transcriptHome,
             },
-          }
-        : undefined,
-    );
+          })
+        : undefined
+      : yield* makeClaudeContinuationGroupKey(spawnConfig, spawnProcessEnv);
     const credentialKey = isManaged
       ? undefined
       : yield* makeClaudeCredentialKey(effectiveConfig, processEnv);
@@ -451,7 +465,7 @@ export const ClaudeDriver: ProviderDriver<
         const latestManagedStatus = yield* readClaudeManagedStatus(
           spawnConfig.binaryPath,
           spawnProcessEnv,
-          { bypassCache: true },
+          { bypassCache: true, cacheFilePath: managedStatusCachePath },
         );
         const latestPool = latestManagedStatus?.pools?.find(
           (pool) => pool.name.toLowerCase() === effectivePool.toLowerCase(),
@@ -564,10 +578,16 @@ export const ClaudeDriver: ProviderDriver<
     return {
       instanceId,
       driverKind: DRIVER_KIND,
-      continuationIdentity: {
-        ...fallbackContinuationIdentity,
-        continuationKey: continuationGroupKey,
-      },
+      continuationIdentity:
+        continuationGroupKey === undefined
+          ? {
+              ...fallbackContinuationIdentity,
+              continuationKeyUnknown: true,
+            }
+          : {
+              ...fallbackContinuationIdentity,
+              continuationKey: continuationGroupKey,
+            },
       displayName,
       accentColor,
       enabled,

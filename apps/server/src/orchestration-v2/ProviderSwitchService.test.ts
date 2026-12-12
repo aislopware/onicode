@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { sessionProviderThreadForProvider } from "./ConversationRouting.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { acpSelectionTransition } from "@onicode/provider-core/server/selectionTransition";
 import * as ProviderSwitch from "./ProviderSwitchService.ts";
@@ -373,4 +374,52 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "reuses the matching thread on A→B→A continuationKey round-trips for the same instance",
+  () =>
+    Effect.sync(() => {
+      const base = projection();
+      const keyA = "claude:managed:https://cc.jmango360.dev:zone:default:/home/.claude";
+      const keyB =
+        "claude:managed:https://cc.jmango360.dev:zone:au:/home/.config/claude-managed/zones/au";
+      const threadAId = ProviderThreadId.make("provider-thread-a");
+      const threadBId = ProviderThreadId.make("provider-thread-b");
+      const makeThread = (id: ProviderThreadId, lastRunOrdinal: number, continuationKey: string) =>
+        ({
+          id,
+          driver,
+          providerInstanceId: currentInstanceId,
+          providerSessionId: currentSessionId,
+          appThreadId: base.thread.id,
+          ownerNodeId: null,
+          nativeThreadRef: { driver, nativeId: id, strength: "strong" },
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: lastRunOrdinal,
+          lastRunOrdinal,
+          handoffIds: [],
+          forkedFrom: null,
+          continuationKey,
+          createdAt: now,
+          updatedAt: now,
+        }) as unknown as OrchestrationV2ThreadProjection["providerThreads"][number];
+      const roundTripProjection: OrchestrationV2ThreadProjection = {
+        ...base,
+        runs: [],
+        turnItems: [],
+        providerThreads: [makeThread(threadAId, 1, keyA), makeThread(threadBId, 2, keyB)],
+      };
+      assert.equal(
+        sessionProviderThreadForProvider(roundTripProjection, currentInstanceId, undefined, 0, keyA)
+          ?.id,
+        threadAId,
+      );
+      assert.equal(
+        sessionProviderThreadForProvider(roundTripProjection, currentInstanceId, undefined, 0, keyB)
+          ?.id,
+        threadBId,
+      );
+    }),
 );

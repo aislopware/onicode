@@ -43,8 +43,10 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import {
   isManagedZoneConfigDir,
+  MANAGED_STATUS_CACHE_FILENAME,
   managedPoolSlug,
   managedZoneConfigDir,
+  readPersistedClaudeManagedStatus,
 } from "../provider/Drivers/ClaudeManaged.ts";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
@@ -2045,6 +2047,12 @@ export const make = Effect.gen(function* () {
       });
       const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
       const seenHomes = new Set<string>();
+      const persistedManagedStatus =
+        source === "claudeAgent"
+          ? yield* readPersistedClaudeManagedStatus(
+              path.join(serverConfig.providerStatusCacheDir, MANAGED_STATUS_CACHE_FILENAME),
+            ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
+          : undefined;
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
           const configured = instance.environment?.findLast(
@@ -2067,26 +2075,45 @@ export const make = Effect.gen(function* () {
         } else if (source === "claudeAgent") {
           const config = decodeClaudeSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
-          const configuredEnvDir = instance.environment?.findLast(
+          const rawEnvDir = instance.environment?.findLast(
             (variable) => variable.name === "CLAUDE_CONFIG_DIR",
           )?.value;
+          const configuredEnvDir = typeof rawEnvDir === "string" ? rawEnvDir.trim() : undefined;
           const explicitEnvDir =
-            typeof configuredEnvDir === "string" ? configuredEnvDir : undefined;
+            configuredEnvDir && configuredEnvDir.length > 0 ? configuredEnvDir : undefined;
+          const hostDir = hostEnvironment.CLAUDE_CONFIG_DIR?.trim();
           const safeHostDir =
-            hostEnvironment.CLAUDE_CONFIG_DIR &&
-            !isManagedZoneConfigDir(hostEnvironment.CLAUDE_CONFIG_DIR, homeDir, platform, path)
-              ? hostEnvironment.CLAUDE_CONFIG_DIR
+            hostDir && !isManagedZoneConfigDir(hostDir, homeDir, platform, path)
+              ? hostDir
               : undefined;
-          const configuredPool = instance.environment?.findLast(
+          const rawPool = instance.environment?.findLast(
             (variable) => variable.name === "SCC_POOL",
           )?.value;
-          const poolSlug =
-            typeof configuredPool === "string" ? managedPoolSlug(configuredPool) : undefined;
+          const configuredPool = typeof rawPool === "string" ? rawPool.trim() : undefined;
+          const effectivePool =
+            configuredPool ||
+            (instanceId === source
+              ? persistedManagedStatus?.pools?.find((pool) => pool.isDefault)?.name
+              : undefined);
+          const statusZone =
+            effectivePool !== undefined
+              ? persistedManagedStatus?.pools
+                  ?.find((pool) => pool.name.toLowerCase() === effectivePool.toLowerCase())
+                  ?.egressZone?.trim()
+              : undefined;
+          const zoneCandidate =
+            statusZone && statusZone !== "default"
+              ? statusZone
+              : statusZone === undefined && effectivePool !== undefined
+                ? managedPoolSlug(effectivePool)
+                : undefined;
+          const isManagedPoolInstance =
+            Boolean(configuredPool) || persistedManagedStatus !== undefined;
           const zoneDir =
-            config.value.homePath.trim().length === 0 &&
             explicitEnvDir === undefined &&
-            poolSlug !== undefined
-              ? managedZoneConfigDir(homeDir, poolSlug, path)
+            zoneCandidate !== undefined &&
+            (isManagedPoolInstance || config.value.homePath.trim().length === 0)
+              ? managedZoneConfigDir(homeDir, zoneCandidate, path)
               : undefined;
           const hasZoneDir =
             zoneDir !== undefined &&

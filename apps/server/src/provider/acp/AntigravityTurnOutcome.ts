@@ -452,7 +452,8 @@ function turnFailure(
     !capacityOverloaded && (httpStatus === "429" || status === "RESOURCE_EXHAUSTED");
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
-  const hasQuotaResetHint = RESET_TIMESTAMP.test(text) || RESET_DELAY.test(text);
+  const hasQuotaResetHint =
+    RESET_TIMESTAMP.test(text) || RESET_DELAY.test(text) || RESETS_IN.test(text);
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),

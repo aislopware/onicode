@@ -120,6 +120,21 @@ export const layer: Layer.Layer<
           // workspace of whichever thread opened it, not a move of this thread.
           const workspace =
             projection.thread.worktreePath ?? currentSession?.cwd ?? "<unresolved-workspace>";
+          const currentContinuationKey =
+            activeProviderThread?.continuationKey ??
+            (Option.isSome(currentInstance) ? currentInstance.value.continuationKey : undefined);
+          const targetContinuationKey = Option.isSome(targetInstance)
+            ? targetInstance.value.continuationKey
+            : undefined;
+          const sameInstanceUnknownKey =
+            current.instanceId === targetModelSelection.instanceId &&
+            (currentContinuationKey === undefined || targetContinuationKey === undefined);
+          const resolvedCurrentKey = sameInstanceUnknownKey
+            ? `${current.instanceId}:unknown`
+            : (currentContinuationKey ?? `${current.instanceId}:unknown`);
+          const resolvedTargetKey = sameInstanceUnknownKey
+            ? `${current.instanceId}:unknown`
+            : (targetContinuationKey ?? `${targetModelSelection.instanceId}:unknown`);
           const transition =
             Option.isNone(targetInstance) || Option.isNone(targetAdapter)
               ? ({
@@ -135,9 +150,7 @@ export const layer: Layer.Layer<
                           driver: currentInstance.value.driver,
                           continuationIdentity: {
                             driverKind: currentInstance.value.driver,
-                            continuationKey:
-                              activeProviderThread?.continuationKey ??
-                              currentInstance.value.continuationKey,
+                            continuationKey: resolvedCurrentKey,
                           },
                           modelSelection: current,
                           runtimeMode: projection.thread.runtimeMode,
@@ -148,7 +161,7 @@ export const layer: Layer.Layer<
                     driver: targetInstance.value.driver,
                     continuationIdentity: {
                       driverKind: targetInstance.value.driver,
-                      continuationKey: targetInstance.value.continuationKey,
+                      continuationKey: resolvedTargetKey,
                     },
                     modelSelection: targetModelSelection,
                     runtimeMode: projection.thread.runtimeMode,

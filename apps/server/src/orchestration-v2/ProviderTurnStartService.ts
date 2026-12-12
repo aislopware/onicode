@@ -2803,6 +2803,9 @@ export const layer: Layer.Layer<
             ? providerThread.handoffIds
             : [...providerThread.handoffIds, portableForkFallback.id],
         forkedFrom: portableForkFallback === undefined ? providerThread.forkedFrom : null,
+        ...(providerThread.continuationKey === undefined
+          ? {}
+          : { continuationKey: providerThread.continuationKey }),
         status: "active",
         createdAt: providerThread.createdAt,
         updatedAt: now,

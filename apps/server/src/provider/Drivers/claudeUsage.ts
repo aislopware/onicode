@@ -13,7 +13,7 @@ import {
 } from "@onicode/provider-core/server/usage";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
-import { listExistingManagedZoneHomes } from "./ClaudeManaged.ts";
+import { isManagedZoneConfigDir, listExistingManagedZoneHomes } from "./ClaudeManaged.ts";
 
 // Claude Code uses this model for local placeholders that never reached the API.
 export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
@@ -146,8 +146,14 @@ export const claudeUsageReader: ProviderUsageReader<
     if (config === undefined) return [];
     const path = yield* Path.Path;
     const homeDirectory = yield* HostProcess.HomeDirectory;
+    const platform = yield* HostProcess.Platform;
     const configured = config.homePath.trim();
-    const explicitConfigDir = environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
+    const rawEnvConfigDir = environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
+    // Ignore inherited managed zone CLAUDE_CONFIG_DIR (e.g. when Onicode started from an AU shell)
+    // so usage scanning still covers ~/.claude and every regional zone.
+    const explicitConfigDir = isManagedZoneConfigDir(rawEnvConfigDir, homeDirectory, platform, path)
+      ? ""
+      : rawEnvConfigDir;
     const home = configured
       ? expandHomePath(configured, homeDirectory)
       : explicitConfigDir || path.join(homeDirectory, ".claude");

@@ -52,7 +52,7 @@ export interface ProviderAdapterRegistryV2Shape {
   readonly getMetadata?: (instanceId: ProviderInstanceId) => Effect.Effect<
     {
       readonly driver: ProviderAdapter.ProviderAdapterV2["Service"]["driver"];
-      readonly continuationKey: string;
+      readonly continuationKey: string | undefined;
       readonly enabled: boolean;
       readonly capabilities: OrchestrationV2ProviderCapabilities;
     },
@@ -172,7 +172,9 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
           );
         return {
           driver: instance.driverKind,
-          continuationKey: instance.continuationIdentity.continuationKey,
+          continuationKey: instance.continuationIdentity.continuationKeyUnknown
+            ? undefined
+            : instance.continuationIdentity.continuationKey,
           enabled: instance.enabled,
           capabilities,
         };
