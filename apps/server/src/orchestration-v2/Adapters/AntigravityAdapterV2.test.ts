@@ -639,6 +639,8 @@ describe("AntigravityAdapterV2 run_code", () => {
               mcpDocs: "/state/mcp-docs",
               index,
               signatures,
+              coreSignatures: signatures,
+              surfaceSignatures: "",
             };
           }),
       });

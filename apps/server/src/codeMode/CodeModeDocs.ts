@@ -1,8 +1,11 @@
 import { oniError, type OniError } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import { Tool } from "effect/ai";
@@ -380,6 +383,82 @@ export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
 };
 
 /**
+ * All always-on `oni.*` signatures without capability-dependent UI surfaces or `preview-driver`
+ * omissions. Session-invariant per build so Claude's snapshotted system prompt stays static across
+ * threads, worktrees, and capability toggles.
+ */
+export const buildCoreSignatures = (): string => {
+  const lines: Array<string> = [];
+  for (const allOps of typingOps().values()) {
+    if (allOps.length === 0) continue;
+    const namespace = allOps[0]!.op.split(".").slice(0, 2).join(".");
+    const allTakeEnv = allOps.every((op) => LINKED_ENV_OPS.has(op.op));
+    lines.push(allTakeEnv ? `${namespace} (environmentId?):` : `${namespace}:`);
+    for (const op of allOps) {
+      const name = op.op.slice(namespace.length + 1);
+      if (op.declaration !== undefined) {
+        const fn = /function \w+(\([^)]*\)): Promise<(.*)>;/.exec(op.declaration);
+        lines.push(fn === null ? `  ${name}(…)` : `  ${name}${fn[1]} → ${fn[2]}`);
+        continue;
+      }
+      const output =
+        op.output === undefined
+          ? "unknown"
+          : typeof op.output.ts === "string"
+            ? op.output.ts
+            : compactResult(op.output as JsonObject);
+      const omit = allTakeEnv || !LINKED_ENV_OPS.has(op.op) ? CONTEXT_KEYS : RETRY_ONLY_KEYS;
+      lines.push(`  ${name}(${compactInput(op.input, omit)}) → ${output}`);
+    }
+  }
+  return lines.join("\n");
+};
+
+/**
+ * Capability-dependent UI surfaces (`browser`, `device`, `computer`) plus shared Locator/expect
+ * lines and the `preview-driver` precedence note. Delivered in turn context so mid-conversation
+ * toggles reach resumed threads even when the system prompt is snapshotted.
+ */
+export const buildSurfaceSignatures = (capabilities: ReadonlySet<string>): string => {
+  const lines: Array<string> = [];
+  const surfaces = UI_SURFACES.filter((surface) =>
+    capabilities.has(SURFACE_CAPABILITY[surface.root]),
+  );
+  for (const surface of surfaces) lines.push(...surfaceSignatures(surface));
+  const methodsOf = (surface: (typeof UI_SURFACES)[number], suffix: string) =>
+    new Set(
+      surface.handles
+        .filter((handle) => handle.name.endsWith(suffix))
+        .flatMap((handle) => handle.methods.map((method) => method.name)),
+    );
+  const shared = (suffix: string) => {
+    const [first, ...rest] = surfaces.map((surface) => methodsOf(surface, suffix));
+    return [...(first ?? [])].filter((name) => rest.every((methods) => methods.has(name)));
+  };
+  const extras = (suffix: string) => {
+    const common = new Set(shared(suffix));
+    return surfaces
+      .flatMap((surface) => {
+        const own = [...methodsOf(surface, suffix)].filter((name) => !common.has(name));
+        return own.length === 0 ? [] : [`; ${surface.root} also ${own.join(", ")}`];
+      })
+      .join("");
+  };
+  if (surfaces.length > 0) {
+    lines.push(
+      `Locator (every surface, as in Playwright): ${shared("Locator").join(", ")}${extras("Locator")}`,
+      `expect(locator): ${shared("Expect").join(", ")}${extras("Expect")}`,
+    );
+  }
+  if (capabilities.has("preview-driver")) {
+    lines.push(
+      "Browser panel page driving: use `browser.*` (`browser.page()`, `browser.obu`) instead of `oni.preview.{navigate,snapshot,saveSnapshot,act,evaluate,waitFor}`.",
+    );
+  }
+  return lines.join("\n");
+};
+
+/**
  * What a surface stands in for. Code mode drops the browser and device servers' own instructions,
  * which say this, so a script would otherwise launch Playwright or drive simctl itself.
  */
@@ -435,6 +514,15 @@ export const buildSignatureSection = (dir: string, capabilities?: ReadonlySet<st
     `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
     "",
     buildSignatures(capabilities),
+  ].join("\n");
+
+/** Build-static signature section without capability-dependent UI surfaces. */
+export const buildCoreSignatureSection = (dir: string) =>
+  [
+    "# Onicode script functions",
+    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
+    "",
+    buildCoreSignatures(),
   ].join("\n");
 
 export interface CodeModeDocFiles {
@@ -579,14 +667,25 @@ export const buildIndex = (dir: string, files: Readonly<Record<string, string>>)
     : `${index.slice(0, CODE_MODE_INDEX_MAX_CHARS - 1)}…`;
 };
 
+/** Resumed conversations whose system prompt was snapshotted still read older builds' typings. */
+export const STALE_DOCS_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const STALE_DOCS_KEEP_MAX = 20;
+export const STALE_STAGING_MAX_AGE_MS = 60 * 60 * 1000;
+
 export class CodeModeDocs extends Context.Service<
   CodeModeDocs,
   {
     /** Writes the typings once per build, read-only; idempotent. */
-    readonly ensure: (
-      capabilities?: ReadonlySet<string>,
-    ) => Effect.Effect<
-      { readonly dir: string; readonly index: string; readonly signatures: string },
+    readonly ensure: (capabilities?: ReadonlySet<string>) => Effect.Effect<
+      {
+        readonly dir: string;
+        readonly index: string;
+        readonly signatures: string;
+        /** Build-static core `oni.*` signatures (no capability-dependent UI surfaces). */
+        readonly coreSignatures: string;
+        /** Capability-dependent UI surface signatures for turn-context delivery. */
+        readonly surfaceSignatures: string;
+      },
       OniError
     >;
   }
@@ -601,7 +700,9 @@ const make = Effect.gen(function* () {
   const dir = path.join(roots.docs, buildHash);
   const index = buildIndex(dir, files);
   const fullSignatures = buildSignatureSection(dir);
+  const coreSignatures = buildCoreSignatureSection(dir);
   const signaturesCache = new Map<string, string>();
+  const surfaceCache = new Map<string, string>();
   const signaturesFor = (capabilities?: ReadonlySet<string>) => {
     if (capabilities === undefined) return fullSignatures;
     const key = [...capabilities].toSorted().join("\0");
@@ -609,6 +710,16 @@ const make = Effect.gen(function* () {
     if (cached === undefined) {
       cached = buildSignatureSection(dir, capabilities);
       signaturesCache.set(key, cached);
+    }
+    return cached;
+  };
+  const surfacesFor = (capabilities?: ReadonlySet<string>) => {
+    if (capabilities === undefined) return "";
+    const key = [...capabilities].toSorted().join("\0");
+    let cached = surfaceCache.get(key);
+    if (cached === undefined) {
+      cached = buildSurfaceSignatures(capabilities);
+      surfaceCache.set(key, cached);
     }
     return cached;
   };
@@ -621,17 +732,64 @@ const make = Effect.gen(function* () {
       data: { message: String(error) },
     });
 
-  /** Removes other builds' trees and crashed staging; releases before this one made those dirs 0555. */
+  /** Windows refuses to delete 0444 files; walk subdirectories before removing a stale tree. */
+  const makeTreeWritable = Effect.fnUntraced(function* (root: string): Effect.fn.Return<void> {
+    const info = yield* fs.stat(root).pipe(Effect.option);
+    if (Option.isNone(info)) return;
+    if (info.value.type === "Directory") {
+      yield* fs.chmod(root, 0o755).pipe(Effect.ignore);
+      const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
+      for (const entry of entries) {
+        yield* makeTreeWritable(path.join(root, entry));
+      }
+    } else {
+      yield* fs.chmod(root, 0o644).pipe(Effect.ignore);
+    }
+  });
+
+  const entryMtimeMs = (entryPath: string) =>
+    fs.stat(entryPath).pipe(
+      Effect.map((info) =>
+        Option.match(info.mtime, {
+          onNone: () => 0,
+          onSome: (date) => date.getTime(),
+        }),
+      ),
+      Effect.orElseSucceed(() => 0),
+    );
+
+  /**
+   * Prunes orphaned staging dirs (>1 h) and old build trees untouched for >=30 d (keeping at most
+   * the 20 newest including `keep`), so snapshotted transcripts and concurrent servers keep their
+   * typings intact across daily upgrades.
+   */
   const sweepStale = Effect.fn("CodeModeDocs.sweepStale")(
     function* (target: string) {
       const parent = path.dirname(target);
       const keep = path.basename(target);
       if (!(yield* fs.exists(parent))) return;
+      const now = yield* Clock.currentTimeMillis;
+      const buildEntries: Array<{ readonly fullPath: string; readonly mtimeMs: number }> = [];
       for (const entry of yield* fs.readDirectory(parent)) {
-        if (entry === keep || entry.startsWith(`${keep}.staging-`)) continue;
-        const stale = path.join(parent, entry);
-        yield* fs.chmod(stale, 0o755).pipe(Effect.ignore);
-        yield* fs.remove(stale, { recursive: true, force: true });
+        if (entry === keep || entry === `${keep}.staging-${process.pid}`) continue;
+        const fullPath = path.join(parent, entry);
+        const mtimeMs = yield* entryMtimeMs(fullPath);
+        if (entry.includes(".staging-")) {
+          if (now - mtimeMs >= STALE_STAGING_MAX_AGE_MS) {
+            yield* makeTreeWritable(fullPath);
+            yield* fs.remove(fullPath, { recursive: true, force: true });
+          }
+          continue;
+        }
+        buildEntries.push({ fullPath, mtimeMs });
+      }
+      buildEntries.sort((left, right) => right.mtimeMs - left.mtimeMs);
+      const keepOthers = Math.max(0, STALE_DOCS_KEEP_MAX - 1);
+      for (let i = 0; i < buildEntries.length; i++) {
+        const candidate = buildEntries[i]!;
+        if (i < keepOthers && now - candidate.mtimeMs < STALE_DOCS_MAX_AGE_MS) continue;
+        yield* makeTreeWritable(candidate.fullPath);
+        yield* fs.remove(candidate.fullPath, { recursive: true, force: true });
       }
     },
     Effect.catch((error) => Effect.logWarning("Old code mode typings were not removed.", error)),
@@ -640,8 +798,13 @@ const make = Effect.gen(function* () {
   /** Writes every file into a fresh directory beside `target`, then renames it into place. */
   const writeTree = Effect.fn("CodeModeDocs.writeTree")(function* (target: string) {
     yield* sweepStale(target);
-    if (yield* fs.exists(target)) return;
+    if (yield* fs.exists(target)) {
+      const now = DateTime.toDateUtc(yield* DateTime.now);
+      yield* fs.utimes(target, now, now).pipe(Effect.ignore);
+      return;
+    }
     const staging = `${target}.staging-${process.pid}`;
+    yield* makeTreeWritable(staging);
     yield* fs.remove(staging, { recursive: true, force: true });
     yield* fs.makeDirectory(staging, { recursive: true });
     for (const [file, text] of Object.entries(files)) {
@@ -670,7 +833,13 @@ const make = Effect.gen(function* () {
             : writeTree(dir).pipe(Effect.tap(() => Effect.sync(() => (docsReady = true)))),
         );
       }
-      return { dir, index, signatures: signaturesFor(capabilities) };
+      return {
+        dir,
+        index,
+        signatures: signaturesFor(capabilities),
+        coreSignatures,
+        surfaceSignatures: surfacesFor(capabilities),
+      };
     }),
   });
 });

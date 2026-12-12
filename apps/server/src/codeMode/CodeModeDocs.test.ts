@@ -1,8 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import { TestClock } from "effect/testing";
 
 import * as ServerConfig from "../config.ts";
 import { BUN_VERSION } from "./bunBinary.ts";
@@ -285,33 +287,116 @@ describe("CodeModeDocs", () => {
     assert.include(noUi, "  snapshot(");
   });
 
-  it.effect("writes the files read-only once per build and removes older builds", () =>
+  it("separates build-static core signatures from capability-dependent UI surfaces", () => {
+    const core = CodeModeDocs.buildCoreSignatures();
+    assert.include(core, "oni.threads:");
+    assert.include(core, "oni.preview:");
+    assert.include(core, "  navigate(");
+    assert.notMatch(core, /\nbrowser:/);
+    assert.notMatch(core, /\ndevice:/);
+    assert.notMatch(core, /\ncomputer:/);
+
+    assert.strictEqual(CodeModeDocs.buildSurfaceSignatures(new Set(["code-mode"])), "");
+    const browserSurfaces = CodeModeDocs.buildSurfaceSignatures(
+      new Set(["code-mode", "browser-use", "preview-driver"]),
+    );
+    assert.include(browserSurfaces, "browser: for browser work");
+    assert.include(browserSurfaces, "Locator (every surface, as in Playwright):");
+    assert.include(browserSurfaces, "use `browser.*` (`browser.page()`, `browser.obu`)");
+    assert.notInclude(browserSurfaces, "device:");
+  });
+
+  it.effect(
+    "writes read-only typings once per build, retains recent builds for snapshotted resumes, and sweeps >30d builds and >1h stagings",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        const docs = yield* CodeModeDocs.CodeModeDocs;
+        const now = 1_800_000_000_000;
+        yield* TestClock.setTime(now);
+        const docsRoot = `${config.stateDir}/code-mode-docs`;
+        const expiredBuild = `${docsRoot}/0000000000000000`;
+        const recentBuild = `${docsRoot}/aaaaaaaaaaaaaaaa`;
+        const expiredStaging = `${docsRoot}/1111111111111111.staging-1`;
+        const freshStaging = `${docsRoot}/2222222222222222.staging-2`;
+        const recentDate = DateTime.toDateUtc(DateTime.makeUnsafe(now - 60_000));
+        for (const dir of [expiredBuild, recentBuild, expiredStaging, freshStaging]) {
+          yield* fs.makeDirectory(`${dir}/oni.threads`, { recursive: true });
+          yield* fs.writeFileString(`${dir}/core.d.ts`, "");
+          yield* fs.writeFileString(`${dir}/oni.threads/read.d.ts`, "");
+          yield* fs.chmod(`${dir}/core.d.ts`, 0o444);
+          yield* fs.chmod(`${dir}/oni.threads/read.d.ts`, 0o444);
+          yield* fs.utimes(dir, recentDate, recentDate);
+        }
+        yield* fs.chmod(expiredBuild, 0o555);
+        const expiredBuildDate = DateTime.toDateUtc(
+          DateTime.makeUnsafe(now - CodeModeDocs.STALE_DOCS_MAX_AGE_MS - 60_000),
+        );
+        const expiredStagingDate = DateTime.toDateUtc(
+          DateTime.makeUnsafe(now - CodeModeDocs.STALE_STAGING_MAX_AGE_MS - 60_000),
+        );
+        yield* fs.utimes(expiredBuild, expiredBuildDate, expiredBuildDate);
+        yield* fs.utimes(expiredStaging, expiredStagingDate, expiredStagingDate);
+
+        const first = yield* docs.ensure();
+        assert.isFalse(yield* fs.exists(expiredBuild));
+        assert.isFalse(yield* fs.exists(expiredStaging));
+        // Recent builds stay intact so snapshotted transcripts and concurrent servers keep reading them.
+        assert.isTrue(yield* fs.exists(recentBuild));
+        assert.isTrue(yield* fs.exists(freshStaging));
+
+        const again = yield* docs.ensure();
+        assert.strictEqual(first.dir, again.dir);
+        assert.strictEqual(first.signatures, again.signatures);
+        assert.strictEqual(first.coreSignatures, again.coreSignatures);
+        const filteredA = yield* docs.ensure(
+          new Set(["browser-use", "preview-driver", "code-mode"]),
+        );
+        const filteredB = yield* docs.ensure(
+          new Set(["code-mode", "preview-driver", "browser-use"]),
+        );
+        assert.strictEqual(filteredA.signatures, filteredB.signatures);
+        assert.strictEqual(filteredA.coreSignatures, first.coreSignatures);
+        assert.strictEqual(filteredA.surfaceSignatures, filteredB.surfaceSignatures);
+        assert.notStrictEqual(filteredA.signatures, first.signatures);
+        const stat = yield* fs.stat(`${first.dir}/core.d.ts`);
+        assert.strictEqual(stat.mode & 0o777, 0o444);
+        assert.isTrue(yield* fs.exists(`${first.dir}/index.d.ts`));
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("caps retained recent build directories at STALE_DOCS_KEEP_MAX", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const config = yield* ServerConfig.ServerConfig;
       const docs = yield* CodeModeDocs.CodeModeDocs;
-      // An older build's tree, as earlier releases left it, and a crashed write's staging.
-      const oldBuild = `${config.stateDir}/code-mode-docs/0000000000000000`;
-      const oldStaging = `${config.stateDir}/code-mode-docs/1111111111111111.staging-1`;
-      for (const dir of [oldBuild, oldStaging]) {
+      const docsRoot = `${config.stateDir}/code-mode-docs`;
+      const now = 1_800_000_000_000;
+      yield* TestClock.setTime(now);
+      const totalExtra = CodeModeDocs.STALE_DOCS_KEEP_MAX + 3;
+      const dirs: Array<string> = [];
+      for (let i = 0; i < totalExtra; i++) {
+        const dir = `${docsRoot}/${String(i).padStart(16, "0")}`;
+        dirs.push(dir);
         yield* fs.makeDirectory(dir, { recursive: true });
         yield* fs.writeFileString(`${dir}/core.d.ts`, "");
         yield* fs.chmod(`${dir}/core.d.ts`, 0o444);
+        // Increasing mtime so lower indices are older and pruned first.
+        const stamp = DateTime.toDateUtc(DateTime.makeUnsafe(now - (totalExtra - i) * 60_000));
+        yield* fs.utimes(dir, stamp, stamp);
       }
-      yield* fs.chmod(oldBuild, 0o555);
-      const first = yield* docs.ensure();
-      assert.isFalse(yield* fs.exists(oldBuild));
-      assert.isFalse(yield* fs.exists(oldStaging));
-      const again = yield* docs.ensure();
-      assert.strictEqual(first.dir, again.dir);
-      assert.strictEqual(first.signatures, again.signatures);
-      const filteredA = yield* docs.ensure(new Set(["browser-use", "preview-driver", "code-mode"]));
-      const filteredB = yield* docs.ensure(new Set(["code-mode", "preview-driver", "browser-use"]));
-      assert.strictEqual(filteredA.signatures, filteredB.signatures);
-      assert.notStrictEqual(filteredA.signatures, first.signatures);
-      const stat = yield* fs.stat(`${first.dir}/core.d.ts`);
-      assert.strictEqual(stat.mode & 0o777, 0o444);
-      assert.isTrue(yield* fs.exists(`${first.dir}/index.d.ts`));
+      const ensured = yield* docs.ensure();
+      assert.isTrue(yield* fs.exists(ensured.dir));
+      const remaining = yield* fs.readDirectory(docsRoot);
+      assert.strictEqual(remaining.length, CodeModeDocs.STALE_DOCS_KEEP_MAX);
+      // Oldest 4 extra dirs were pruned (19 newest extra + 1 current = 20).
+      for (const pruned of dirs.slice(0, 4)) {
+        assert.isFalse(yield* fs.exists(pruned));
+      }
+      for (const kept of dirs.slice(4)) {
+        assert.isTrue(yield* fs.exists(kept));
+      }
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 

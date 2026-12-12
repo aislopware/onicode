@@ -18,6 +18,10 @@ export interface CodeModeThreadDirs {
   readonly index: string;
   /** The system-prompt section listing every script function. */
   readonly signatures: string;
+  /** Build-static core `oni.*` signatures (for snapshotted Claude system prompts). */
+  readonly coreSignatures: string;
+  /** Capability-dependent UI surface signatures for turn-context delivery. */
+  readonly surfaceSignatures: string;
 }
 
 /**
@@ -45,7 +49,8 @@ const make = Effect.gen(function* () {
       threadId: ThreadId,
       capabilities?: ReadonlySet<string>,
     ) {
-      const { dir, index, signatures } = yield* docs.ensure(capabilities);
+      const { dir, index, signatures, coreSignatures, surfaceSignatures } =
+        yield* docs.ensure(capabilities);
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
       yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
         fs.makeDirectory(path, { recursive: true }),
@@ -57,7 +62,7 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-      return { docs: dir, ...dirs, index, signatures };
+      return { docs: dir, ...dirs, index, signatures, coreSignatures, surfaceSignatures };
     }),
     cleanupThread: Effect.fn("CodeMode.cleanupThreadDirs")(function* (threadId: ThreadId) {
       const dirs = codeModeThreadDirs(config.stateDir, threadId);

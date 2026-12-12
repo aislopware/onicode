@@ -389,14 +389,52 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       "/shared",
     ]);
     assert.isUndefined(options.extraArgs?.["add-dir"]);
+    // Workspace folders move to Turn-1 appContext so snapshotted system prompts stay static.
+    const systemPrompt = options.systemPrompt as {
+      readonly append?: string;
+      readonly snapshot?: boolean;
+      readonly excludeDynamicSections?: boolean;
+    };
+    assert.notInclude(systemPrompt.append ?? "", "<workspace_folders>");
+    assert.isTrue(systemPrompt.snapshot);
+    assert.isTrue(systemPrompt.excludeDynamicSections);
+    const dynamicContext = ClaudeAdapterV2.claudeDynamicAppContext({
+      runtimePolicy: {
+        cwd: "/workspace",
+        workspace: {
+          folders: [
+            { name: "web", path: "/workspace", isGitRepository: true },
+            { name: "api", path: "/repos/api", isGitRepository: true },
+          ],
+          extraRoots: ["/repos/api"],
+        },
+      },
+      capabilities: new Set(["code-mode", "device", "browser-use", "preview-driver"]),
+    });
+    const workspaceEntry = dynamicContext.find((entry) => entry.key === "workspace_folders");
     assert.include(
-      (options.systemPrompt as { readonly append?: string }).append,
+      workspaceEntry?.text ?? "",
       "<workspace_folders>\nThis project spans several folders.",
     );
     assert.include(
-      (options.systemPrompt as { readonly append?: string }).append,
+      workspaceEntry?.text ?? "",
       "- api (Git repository): /repos/api\n</workspace_folders>",
     );
+    const surfacesEntry = dynamicContext.find((entry) => entry.key === "code_mode_surfaces");
+    assert.include(surfacesEntry?.text ?? "", "`device.*`");
+    assert.include(surfacesEntry?.text ?? "", "browser: for browser work");
+    const resumed = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-resumed-static",
+      resume: true,
+      cwd: "/other-workspace",
+    });
+    const resumedPrompt = resumed.systemPrompt as {
+      readonly snapshot?: boolean;
+      readonly excludeDynamicSections?: boolean;
+    };
+    assert.isTrue(resumedPrompt.snapshot);
+    assert.isUndefined(resumedPrompt.excludeDynamicSections);
     assert.deepEqual(options.plugins, [
       { type: "local", path: "./a" },
       { type: "local", path: "./b.zip" },
@@ -6152,6 +6190,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               mcpDocs: `${root}/mcp-docs`,
               index: "",
               signatures: "# Onicode script functions",
+              coreSignatures: "# Onicode script functions",
+              surfaceSignatures: "",
             }),
           cleanupThread: () => Effect.void,
         },

@@ -225,6 +225,7 @@ import {
   claudeEditDenyRules,
   claudeRunCodeVerdict,
 } from "./ClaudeCodeMode.ts";
+import { buildSurfaceSignatures } from "../../codeMode/CodeModeDocs.ts";
 import {
   hasClaudeSkillMention,
   planClaudeSkillDispatch,
@@ -290,10 +291,14 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@onicode/provider-core/server/snapshot";
 import {
+  ONICODE_DEVICE_RULE,
   hasDeviceAccess,
   onicodeOrchestrationInstructions,
 } from "@onicode/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  buildWorkspaceInstructions,
+} from "@onicode/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
   normalizeMcpText,
@@ -2986,27 +2991,59 @@ const mergeHooks = (sets: ReadonlyArray<ClaudeHooks>) => {
   return Object.fromEntries(merged);
 };
 
-/** What Onicode appends to Claude Code's system prompt, before the user's own append text. */
+/**
+ * What Onicode appends to Claude Code's system prompt, before the user's own append text.
+ * Kept 100% static across cwd, workspace folders, and capability toggles so SDK 0.3.346's
+ * snapshotted system prompt never freezes dynamic state and sibling threads share KV cache.
+ */
 const claudeOnicodeSystemAppend = (input: {
-  readonly cwd: string | null;
-  readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
-  /** The session may drive simulators and emulators (`device.*`). */
-  readonly deviceToolsAvailable?: boolean;
   readonly codeMode?: { readonly systemAppend?: string };
 }): string => {
   const runtime = buildRuntimeInstructions({
     harness: "Claude Code",
-    runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
   });
   return input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
     ? runtime
     : [
-        onicodeOrchestrationInstructions(input.deviceToolsAvailable === true).trim(),
+        onicodeOrchestrationInstructions(false).trim(),
         runtime,
         `${CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS}\n${CLAUDE_SEND_TO_USER_INSTRUCTIONS}`,
         ...(input.codeMode?.systemAppend === undefined ? [] : [input.codeMode.systemAppend]),
       ].join("\n\n");
+};
+
+/**
+ * Dynamic per-thread / per-capability context delivered via `appContext` (Turn 1 + delta on
+ * change + restated after compaction) instead of `systemPrompt.append`, so `snapshot: true`
+ * never freezes out mid-conversation capability toggles and sibling threads share a static prefix.
+ */
+export const claudeDynamicAppContext = (input: {
+  readonly base?: ClaudeAppContext | undefined;
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "cwd" | "workspace">
+    | undefined;
+  readonly capabilities?: ReadonlySet<string> | undefined;
+}): ClaudeAppContext => {
+  const entries = [...(input.base ?? [])];
+  if (input.runtimePolicy !== undefined) {
+    const workspace = buildWorkspaceInstructions(input.runtimePolicy);
+    if (workspace.length > 0 && !entries.some((entry) => entry.key === "workspace_folders")) {
+      entries.push({ key: "workspace_folders", text: workspace });
+    }
+  }
+  if (input.capabilities !== undefined) {
+    const parts = [
+      ...(hasDeviceAccess(input.capabilities) ? [ONICODE_DEVICE_RULE] : []),
+      ...(input.capabilities.has("code-mode")
+        ? [buildSurfaceSignatures(input.capabilities)].filter((text) => text.length > 0)
+        : []),
+    ];
+    if (parts.length > 0 && !entries.some((entry) => entry.key === "code_mode_surfaces")) {
+      entries.push({ key: "code_mode_surfaces", text: parts.join("\n\n") });
+    }
+  }
+  return entries;
 };
 
 export function makeClaudeQueryOptions(input: {
@@ -3232,6 +3269,8 @@ export function makeClaudeQueryOptions(input: {
       type: "preset" as const,
       preset: "claude_code" as const,
       append: [claudeOnicodeSystemAppend(input), ...launchAppendSystemPrompt].join("\n\n"),
+      ...(input.resume ? {} : { excludeDynamicSections: true }),
+      snapshot: true,
     },
     ...(input.standingUserInstructions !== undefined ||
     input.onStop !== undefined ||
@@ -16194,7 +16233,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return {
             ...claudeCodeModeDirectoryRules(dirs.value, realPaths),
             hooks: claudeCodeModeCompactionHooks(dirs.value),
-            systemAppend: dirs.value.signatures,
+            // Static core `oni.*` signatures stay in the snapshotted system prompt; capability-
+            // dependent UI surfaces travel in `appContext` so mid-thread toggles take effect.
+            systemAppend: dirs.value.coreSignatures,
           };
         });
 
@@ -16697,10 +16738,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             FeatureMetrics.contextBytes,
             FeatureMetrics.utf8Bytes(
               claudeOnicodeSystemAppend({
-                cwd: turnInput.runtimePolicy.cwd,
-                workspace: turnInput.runtimePolicy.workspace,
                 mcpServers: mcpOverrides.mcpServers,
-                deviceToolsAvailable: hasDeviceAccess(mcpSession?.capabilities),
                 ...(codeModeLaunch?.systemAppend === undefined
                   ? {}
                   : { codeMode: { systemAppend: codeModeLaunch.systemAppend } }),
@@ -17102,10 +17140,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
             }
             // Before the skills are read: `$name` dispatch must see this turn's Onicode skills.
-            const skillsLaunch = yield* claudeSkillsLaunch(
-              turnInput,
-              yield* mcpSessions.read(turnInput.threadId),
-            );
+            const turnMcpSession = yield* mcpSessions.read(turnInput.threadId);
+            const skillsLaunch = yield* claudeSkillsLaunch(turnInput, turnMcpSession);
             // Plain prompts can launch Claude while skill discovery runs; promotion still needs the
             // installed names cached before the turn begins accepting steers.
             const loadTurnSkills = userInvocableSkills(
@@ -17141,11 +17177,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.message.text,
               compileClaudeModelSelection(turnInput.modelSelection, modelCatalog).promptEffort,
             );
+            const effectiveAppContext = claudeDynamicAppContext({
+              base: turnInput.appContext,
+              runtimePolicy: turnInput.runtimePolicy,
+              capabilities: turnMcpSession?.capabilities,
+            });
+            if (effectiveAppContext.length > 0 || turnInput.appContext !== undefined) {
+              standingAppContext = effectiveAppContext;
+            }
             const seenAppContext = deliveredAppContext.get(nativeThreadId);
-            const unsentAppContext = unseenClaudeAppContext(
-              turnInput.appContext ?? [],
-              seenAppContext,
-            );
+            const unsentAppContext = unseenClaudeAppContext(effectiveAppContext, seenAppContext);
             const offeredAppContext = appContextToOffer(
               unsentAppContext,
               seenAppContext,
@@ -17860,11 +17901,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (!automatic) yield* backgroundForegroundSubagents(existing);
             // Picked against the history as it stands now: compaction may have finished while
             // the steer waited above. Notes the prompt or an earlier steer carried are not resent.
-            if (turnInput.appContext !== undefined) standingAppContext = turnInput.appContext;
+            const steerMcpSession = yield* mcpSessions.read(currentTurn.input.threadId);
+            const effectiveSteerAppContext = claudeDynamicAppContext({
+              base: turnInput.appContext,
+              runtimePolicy: currentTurn.input.runtimePolicy,
+              capabilities: steerMcpSession?.capabilities,
+            });
+            if (effectiveSteerAppContext.length > 0 || turnInput.appContext !== undefined) {
+              standingAppContext = effectiveSteerAppContext;
+            }
             const seenAppContext =
               currentTurn.appContextOffered ?? deliveredAppContext.get(currentTurn.nativeThreadId);
             const unsentAppContext = unseenClaudeAppContext(
-              turnInput.appContext ?? [],
+              effectiveSteerAppContext,
               seenAppContext,
             );
             const userMessage = withClaudeAppContext(
