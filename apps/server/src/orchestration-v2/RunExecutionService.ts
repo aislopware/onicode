@@ -1,4 +1,5 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { latestRootProviderFailure } from "@onicode/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import {
   isDelegatedAppThread,
@@ -686,6 +687,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
+  readonly remainingNetworkRetries?: number | undefined;
   readonly resume?: boolean;
   readonly loadInheritedBackgroundTurnItems?: () => Effect.Effect<
     ReadonlyArray<InheritedBackgroundTurnItemRoute>,
@@ -799,41 +801,66 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
 
-    const loadPriorInTurnNetworkRetries = (
+    const loadPriorRecoveryHints = (
       threadId: ThreadId,
-      chainRunIds: ReadonlyArray<RunId>,
-    ): Effect.Effect<ReadonlyMap<RunId, number>> => {
-      if (chainRunIds.length <= 1) return Effect.succeed(new Map());
+      priorRuns: ReadonlyArray<OrchestrationV2Run>,
+      turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+    ) => {
+      if (priorRuns.length === 0) {
+        return Effect.succeed({
+          priorInTurnRetriesByRunId: new Map<RunId, number>(),
+          priorProgressByRunId: new Map<RunId, boolean>(),
+        });
+      }
+      const priorRunsById = new Map(priorRuns.map((run) => [run.id, run]));
+      const effectIds = priorRuns.flatMap((run) => [
+        `effect:crash-continuation:${run.id}`,
+        `effect:restart-continuation:${run.id}`,
+      ]);
       return sql<{
+        readonly effect_id: string;
         readonly source_run_id: string | null;
         readonly prior_in_turn_attempts: number | null;
+        readonly progress_before_failure: number | boolean | null;
       }>`
         SELECT
+          effect_id,
           json_extract(payload_json, '$.sourceRunId') AS source_run_id,
-          json_extract(payload_json, '$.recovery.priorInTurnAttempts') AS prior_in_turn_attempts
+          json_extract(payload_json, '$.recovery.priorInTurnAttempts') AS prior_in_turn_attempts,
+          json_extract(payload_json, '$.recovery.progressBeforeFailure') AS progress_before_failure
         FROM orchestration_v2_effect_outbox
         WHERE thread_id = ${threadId}
-          AND effect_type = 'provider-runtime.continue'
-          AND json_extract(payload_json, '$.recovery.priorInTurnAttempts') IS NOT NULL
+          AND effect_id IN ${sql.in(effectIds)}
+          AND json_extract(payload_json, '$.recovery') IS NOT NULL
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.map((rows) => {
-          const chainSet = new Set<string>(chainRunIds);
-          const map = new Map<RunId, number>();
+          const priorInTurnRetriesByRunId = new Map<RunId, number>();
+          const priorProgressByRunId = new Map<RunId, boolean>();
           for (const row of rows) {
+            if (typeof row.source_run_id !== "string") continue;
+            const run = priorRunsById.get(row.source_run_id as RunId);
+            if (run === undefined) continue;
+            const isCrashEffect = row.effect_id === `effect:crash-continuation:${run.id}`;
+            // Only read recovery hints from the run's own recovery failure, not carried-forward start retries.
             if (
-              typeof row.source_run_id === "string" &&
-              chainSet.has(row.source_run_id) &&
-              typeof row.prior_in_turn_attempts === "number" &&
-              row.prior_in_turn_attempts > 0
+              !isCrashEffect &&
+              classifyRecoveryFailure(latestRootProviderFailure(run, turnItems)) === undefined
             ) {
-              const runId = row.source_run_id as RunId;
-              map.set(runId, Math.max(map.get(runId) ?? 0, row.prior_in_turn_attempts));
+              continue;
+            }
+            if (typeof row.prior_in_turn_attempts === "number" && row.prior_in_turn_attempts > 0) {
+              priorInTurnRetriesByRunId.set(
+                run.id,
+                Math.max(priorInTurnRetriesByRunId.get(run.id) ?? 0, row.prior_in_turn_attempts),
+              );
+            }
+            if (row.progress_before_failure === 1 || row.progress_before_failure === true) {
+              priorProgressByRunId.set(run.id, true);
             }
           }
-          return map;
+          return { priorInTurnRetriesByRunId, priorProgressByRunId };
         }),
-        Effect.catchCause(() => Effect.succeed(new Map<RunId, number>())),
       );
     };
 
@@ -989,7 +1016,7 @@ export const layer: Layer.Layer<
         // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
         // Eligible mid-turn transport failures consult RecoveryBudget atomically with the failed run.
         const recoveryKind =
-          input.terminal.status === "failed"
+          input.terminal.status === "failed" && input.terminal.recoveryBlocked !== true
             ? classifyRecoveryFailure(input.terminal.failure)
             : undefined;
         let recoveryOutcome:
@@ -1003,71 +1030,92 @@ export const layer: Layer.Layer<
           | undefined;
         let crashContinuationEffect: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2> = [];
         if (recoveryKind !== undefined && input.terminal.status === "failed") {
-          const { runs } = yield* projectionStore.getThreadRecords(input.run.threadId, ["runs"]);
-          const chainRunIds = recoveryChainRunIds(finalizedRun, runs);
-          const { turnItems } = yield* projectionStore.getThreadRecords(
-            input.run.threadId,
-            ["turnItems"],
-            {
-              turnItemRunIds: chainRunIds,
-              turnItemTypes: RECOVERY_PROGRESS_TURN_ITEM_TYPES,
-            },
-          );
-          const priorInTurnRetriesByRunId =
-            recoveryKind === "network"
-              ? yield* loadPriorInTurnNetworkRetries(input.run.threadId, chainRunIds)
-              : undefined;
-          const priorNetworkRetries = input.terminal.priorNetworkRetries ?? 0;
-          const decision = evaluateRecoveryBudget({
-            sourceRun: finalizedRun,
-            failure: input.terminal.failure,
-            runs,
-            turnItems,
-            now: completedAt,
-            ...(input.currentRunMadeProgress === true ? { currentRunMadeProgress: true } : {}),
-            priorNetworkRetries,
-            ...(priorInTurnRetriesByRunId === undefined ? {} : { priorInTurnRetriesByRunId }),
-          });
-          if (decision.allow) {
-            const recovery: EffectOutbox.OrchestrationEffectRecoveryV2 = {
-              kind: decision.kind,
-              attempt: decision.attempt,
-              ...(decision.kind === "network" && priorNetworkRetries > 0
-                ? { priorInTurnAttempts: priorNetworkRetries }
-                : {}),
-              ...(input.terminal.promptDropped === true ? { promptDropped: true as const } : {}),
-              progressBeforeFailure: decision.progressBeforeFailure,
-            };
-            crashContinuationEffect = [
+          const recoveryHistory = yield* Effect.gen(function* () {
+            const { runs } = yield* projectionStore.getThreadRecords(input.run.threadId, ["runs"]);
+            const chainRunIds = recoveryChainRunIds(finalizedRun, runs);
+            const { turnItems } = yield* projectionStore.getThreadRecords(
+              input.run.threadId,
+              ["turnItems"],
               {
-                id: `effect:crash-continuation:${input.run.id}`,
-                commandId: CommandId.make(`command:crash-continuation:${input.run.id}`),
-                threadId: input.run.threadId,
-                request: {
-                  type: "provider-runtime.continue" as const,
-                  sourceRunId: input.run.id,
-                  cause: "provider_exit" as const,
-                  recovery,
-                },
-                ...(decision.delayMs > 0
-                  ? { availableAt: DateTime.add(completedAt, { milliseconds: decision.delayMs }) }
-                  : {}),
+                turnItemRunIds: chainRunIds,
+                turnItemTypes: RECOVERY_PROGRESS_TURN_ITEM_TYPES,
               },
-            ];
-            recoveryOutcome = {
-              kind: decision.kind,
-              attempt: decision.attempt,
-              progressBeforeFailure: decision.progressBeforeFailure,
-              outcome: "scheduled",
-            };
-          } else if (decision.kind !== undefined) {
-            recoveryOutcome = {
-              kind: decision.kind,
-              attempt: decision.attempt,
-              progressBeforeFailure: decision.progressBeforeFailure,
-              outcome: decision.reason === "exhausted" ? "exhausted" : "capped",
-              episodeDurationMs: recoveryEpisodeDurationMs(finalizedRun, runs, completedAt),
-            };
+            );
+            const priorRunIdSet = new Set(chainRunIds.filter((id) => id !== finalizedRun.id));
+            const priorRuns = runs.filter((run) => priorRunIdSet.has(run.id));
+            const { priorInTurnRetriesByRunId, priorProgressByRunId } =
+              yield* loadPriorRecoveryHints(input.run.threadId, priorRuns, turnItems);
+            return { runs, turnItems, priorInTurnRetriesByRunId, priorProgressByRunId };
+          }).pipe(
+            Effect.retry({
+              times: 2,
+              schedule: Schedule.exponential("50 millis"),
+            }),
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logWarning(
+                  "orchestration V2 failed to read recovery history; finalizing with original provider failure",
+                  { threadId: input.run.threadId, runId: input.run.id, cause },
+                ).pipe(Effect.as(undefined)),
+            ),
+          );
+          if (recoveryHistory !== undefined) {
+            const { runs, turnItems, priorInTurnRetriesByRunId, priorProgressByRunId } =
+              recoveryHistory;
+            const priorNetworkRetries = input.terminal.priorNetworkRetries ?? 0;
+            const decision = evaluateRecoveryBudget({
+              sourceRun: finalizedRun,
+              failure: input.terminal.failure,
+              runs,
+              turnItems,
+              now: completedAt,
+              ...(input.currentRunMadeProgress === true ? { currentRunMadeProgress: true } : {}),
+              priorNetworkRetries,
+              ...(priorInTurnRetriesByRunId.size === 0 ? {} : { priorInTurnRetriesByRunId }),
+              ...(priorProgressByRunId.size === 0 ? {} : { priorProgressByRunId }),
+            });
+            if (decision.allow) {
+              const recovery: EffectOutbox.OrchestrationEffectRecoveryV2 = {
+                kind: decision.kind,
+                attempt: decision.attempt,
+                ...(decision.kind === "network" && priorNetworkRetries > 0
+                  ? { priorInTurnAttempts: priorNetworkRetries }
+                  : {}),
+                ...(input.terminal.promptDropped === true ? { promptDropped: true as const } : {}),
+                progressBeforeFailure: decision.progressBeforeFailure,
+              };
+              crashContinuationEffect = [
+                {
+                  id: `effect:crash-continuation:${input.run.id}`,
+                  commandId: CommandId.make(`command:crash-continuation:${input.run.id}`),
+                  threadId: input.run.threadId,
+                  request: {
+                    type: "provider-runtime.continue" as const,
+                    sourceRunId: input.run.id,
+                    cause: "provider_exit" as const,
+                    recovery,
+                  },
+                  ...(decision.delayMs > 0
+                    ? { availableAt: DateTime.add(completedAt, { milliseconds: decision.delayMs }) }
+                    : {}),
+                },
+              ];
+              recoveryOutcome = {
+                kind: decision.kind,
+                attempt: decision.attempt,
+                progressBeforeFailure: decision.progressBeforeFailure,
+                outcome: "scheduled",
+              };
+            } else if (decision.kind !== undefined) {
+              recoveryOutcome = {
+                kind: decision.kind,
+                attempt: decision.attempt,
+                progressBeforeFailure: decision.progressBeforeFailure,
+                outcome: decision.reason === "exhausted" ? "exhausted" : "capped",
+                episodeDurationMs: recoveryEpisodeDurationMs(finalizedRun, runs, completedAt),
+              };
+            }
           }
         }
         const finalization = {
@@ -2531,6 +2579,9 @@ export const layer: Layer.Layer<
             : {
                 restartContinuationOfRunId: input.run.restartContinuationOfRunId,
               }),
+          ...(input.remainingNetworkRetries === undefined
+            ? {}
+            : { remainingNetworkRetries: input.remainingNetworkRetries }),
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,

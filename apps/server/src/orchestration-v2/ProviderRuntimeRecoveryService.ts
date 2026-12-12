@@ -6,6 +6,7 @@ import {
   type ProviderThreadId,
   type RunAttemptId,
   type OrchestrationV2RestartCancelledBackgroundWork,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   isOrchestrationV2WorkActive,
@@ -181,6 +182,68 @@ export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const hasPendingRollback = (
+    thread: Pick<
+      ProjectionStore.ProjectionRuntimeRecoveryState["thread"],
+      "id" | "rollbackRequestId"
+    >,
+  ) =>
+    thread.rollbackRequestId === undefined
+      ? Effect.succeed(false)
+      : outbox.listByCommandId(thread.rollbackRequestId).pipe(
+          Effect.map((effects) =>
+            effects.some(
+              (effect) =>
+                effect.request.type === "provider-thread.rollback" &&
+                (effect.status === "pending" || effect.status === "running"),
+            ),
+          ),
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "reconcile",
+                threadId: thread.id,
+                cause,
+              }),
+          ),
+        );
+  const loadPreviousContinuationMeta = Effect.fn(
+    "ProviderRuntimeRecoveryService.loadPreviousContinuationMeta",
+  )(function* (threadId: ThreadId, continuationRun: OrchestrationV2Run) {
+    if (
+      continuationRun.restartContinuationOfRunId === undefined ||
+      continuationRun.status === "completed" ||
+      continuationRun.status === "waiting"
+    ) {
+      return { previousProcessLossCount: 0, preservedRecovery: undefined } as const;
+    }
+    const mapReconcileError = (cause: EffectOutbox.EffectOutboxError) =>
+      new ProviderRuntimeRecoveryError({
+        operation: "reconcile",
+        threadId,
+        cause,
+      });
+    const restartPrevious = yield* outbox
+      .get(`effect:restart-continuation:${continuationRun.restartContinuationOfRunId}`)
+      .pipe(Effect.mapError(mapReconcileError));
+    const previous = Option.isSome(restartPrevious)
+      ? restartPrevious
+      : yield* outbox
+          .get(`effect:crash-continuation:${continuationRun.restartContinuationOfRunId}`)
+          .pipe(Effect.mapError(mapReconcileError));
+    if (Option.isNone(previous) || previous.value.request.type !== "provider-runtime.continue") {
+      return { previousProcessLossCount: 0, preservedRecovery: undefined } as const;
+    }
+    // Preserve recovery metadata when restart cuts an unaccepted recovery continuation before delivery.
+    const preservedRecovery =
+      continuationRun.status === "starting" && previous.value.request.recovery !== undefined
+        ? previous.value.request.recovery
+        : undefined;
+    return {
+      previousProcessLossCount: previous.value.request.processLossCount ?? 0,
+      preservedRecovery,
+    } as const;
+  });
   type RecoverySession = ProjectionStore.ProjectionRuntimeRecoveryState["providerSessions"][number];
   /** Shared sessions stop on their first recovered thread; later threads still decide wakes from pre-recovery liveness. */
   const sessionsLiveAtStart = (
@@ -456,11 +519,12 @@ export const make = Effect.gen(function* () {
             ),
           )
         : [];
+      const rollbackPending = yield* hasPendingRollback(projection.thread);
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of unattendedRuns) {
         if (
-          restartContinuationBlocked(projection, run, now, false) ||
+          restartContinuationBlocked(projection, run, now, false, rollbackPending) ||
           (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
             Effect.mapError(
               (cause) =>
@@ -1074,48 +1138,18 @@ export const make = Effect.gen(function* () {
         });
       }
       const continuationRun =
-        continueAfterRestart && trigger === "startup"
+        continueAfterRestart && trigger === "startup" && !rollbackPending
           ? restartContinuationRun(
               { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
               now,
             )
           : undefined;
-      let processLossCount = 1;
-      let preservedRecovery: EffectOutbox.OrchestrationEffectRecoveryV2 | undefined;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
-      if (
-        continuationRun?.restartContinuationOfRunId !== undefined &&
-        continuationRun.status !== "completed" &&
-        continuationRun.status !== "waiting"
-      ) {
-        const mapReconcileError = (cause: EffectOutbox.EffectOutboxError) =>
-          new ProviderRuntimeRecoveryError({
-            operation: "reconcile",
-            threadId: projection.thread.id,
-            cause,
-          });
-        const restartPrevious = yield* outbox
-          .get(`effect:restart-continuation:${continuationRun.restartContinuationOfRunId}`)
-          .pipe(Effect.mapError(mapReconcileError));
-        const previous = Option.isSome(restartPrevious)
-          ? restartPrevious
-          : yield* outbox
-              .get(`effect:crash-continuation:${continuationRun.restartContinuationOfRunId}`)
-              .pipe(Effect.mapError(mapReconcileError));
-        if (
-          Option.isSome(previous) &&
-          previous.value.request.type === "provider-runtime.continue"
-        ) {
-          processLossCount += previous.value.request.processLossCount ?? 0;
-          // Preserve promptDropped if the restart cut an unaccepted recovery resend before delivery.
-          if (
-            continuationRun.status === "starting" &&
-            previous.value.request.recovery?.promptDropped === true
-          ) {
-            preservedRecovery = previous.value.request.recovery;
-          }
-        }
-      }
+      const { previousProcessLossCount, preservedRecovery } =
+        continuationRun === undefined
+          ? { previousProcessLossCount: 0, preservedRecovery: undefined }
+          : yield* loadPreviousContinuationMeta(projection.thread.id, continuationRun);
+      const processLossCount = 1 + previousProcessLossCount;
       const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = continuationRun
         ? [
             {
@@ -1307,11 +1341,13 @@ export const make = Effect.gen(function* () {
               .continueThreadsAfterServerUpdate
           )
             return;
+          if (yield* hasPendingRollback(projection.thread)) return;
           const run = restartContinuationRun(
             yield* rewindUnacceptedRuns(projection),
             yield* DateTime.now,
           );
           if (!run) return;
+          const { preservedRecovery } = yield* loadPreviousContinuationMeta(threadId, run);
           const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
           yield* eventSink.writeWithEffects({
             commandId,
@@ -1325,6 +1361,7 @@ export const make = Effect.gen(function* () {
                   type: "provider-runtime.continue",
                   sourceRunId: run.id,
                   processLossCount: 0,
+                  ...(preservedRecovery === undefined ? {} : { recovery: preservedRecovery }),
                 },
               },
             ],

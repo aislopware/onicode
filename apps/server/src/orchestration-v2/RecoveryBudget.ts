@@ -221,6 +221,8 @@ export interface EvaluateRecoveryBudgetInput {
   readonly priorNetworkRetries?: number;
   /** In-turn network retries previously recorded on earlier runs in the chain. */
   readonly priorInTurnRetriesByRunId?: ReadonlyMap<RunId, number>;
+  /** Saved progress-before-failure hints for earlier runs (e.g. streaming-only progress). */
+  readonly priorProgressByRunId?: ReadonlyMap<RunId, boolean>;
 }
 
 export function evaluateRecoveryBudget(input: EvaluateRecoveryBudgetInput): RecoveryBudgetDecision {
@@ -243,7 +245,8 @@ export function evaluateRecoveryBudget(input: EvaluateRecoveryBudgetInput): Reco
     const madeProgress =
       run.id === input.sourceRun.id
         ? progressBeforeFailure
-        : runMadeProgress(run.id, input.turnItems);
+        : runMadeProgress(run.id, input.turnItems) ||
+          input.priorProgressByRunId?.get(run.id) === true;
     if (madeProgress) {
       consecutiveOfKind = 0;
     }
@@ -261,18 +264,23 @@ export function evaluateRecoveryBudget(input: EvaluateRecoveryBudgetInput): Reco
   }
   const attempt = consecutiveOfKind + 1;
 
-  // Hard daily ceiling across all recovery continuations on this thread in the trailing 24h.
+  // Hard daily ceiling across recovery continuations on this thread in the trailing 24h;
+  // pure server-restart continuations (from cancelled/settled runs) do not count toward it.
   const nowMs = DateTime.toEpochMillis(input.now);
   const dailyWindowStart = nowMs - DAILY_RECOVERY_WINDOW_MS;
+  const runsById = new Map<RunId, OrchestrationV2Run>();
+  for (const run of input.runs) runsById.set(run.id, run);
+  runsById.set(input.sourceRun.id, input.sourceRun);
   const seenRunIds = new Set<RunId>();
   let dailyRecoveries = 0;
   for (const run of [input.sourceRun, ...input.runs]) {
     if (seenRunIds.has(run.id)) continue;
     seenRunIds.add(run.id);
     if (run.restartContinuationOfRunId === undefined) continue;
-    if (DateTime.toEpochMillis(run.requestedAt) >= dailyWindowStart) {
-      dailyRecoveries += 1;
-    }
+    if (DateTime.toEpochMillis(run.requestedAt) < dailyWindowStart) continue;
+    const parent = runsById.get(run.restartContinuationOfRunId);
+    if (parent?.status !== "failed") continue;
+    dailyRecoveries += 1;
   }
   if (dailyRecoveries >= MAX_DAILY_RECOVERIES_PER_THREAD) {
     return {

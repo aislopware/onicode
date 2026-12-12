@@ -46,6 +46,7 @@ const turnFailed = (
     readonly retryable?: boolean;
     readonly promptDropped?: true;
     readonly priorNetworkRetries?: number;
+    readonly recoveryBlocked?: boolean;
     readonly threadDisposition?: "reusable" | "broken";
     readonly resetInMs?: number;
     readonly childTurnsContinue?: boolean;
@@ -82,6 +83,9 @@ const turnFailed = (
           ...(input.priorNetworkRetries === undefined
             ? {}
             : { priorNetworkRetries: NonNegativeInt.make(input.priorNetworkRetries) }),
+          ...(input.recoveryBlocked === undefined
+            ? {}
+            : { recoveryBlocked: input.recoveryBlocked }),
           ...(input.childTurnsContinue === true ? { childTurnsContinue: true as const } : {}),
         },
       ],
@@ -735,6 +739,122 @@ describe("Spec: Unattended Crash, Network & Hang Recovery (C4/C5)", () => {
         Story.runs(parent, ["completed", "completed"]),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.status, "completed");
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect.each(PROVIDERS)(
+    "[$label] recoveryBlocked suppresses automatic continuation even on allowlisted transport failures",
+    (provider) => {
+      const story = makeRecoveryStory(provider, "recovery-blocked");
+      const t1 = Thread.ref(`recovery-blocked-${provider.label}`);
+      return story(
+        Story.runningTurn(t1, "ambiguous prompt delivery"),
+        Story.emit(
+          turnFailed(t1, {
+            class: "transport_error",
+            code: "NETWORK_ERROR",
+            message: "Prompt delivery state unknown after transport drop.",
+            recoveryBlocked: true,
+          }),
+        ),
+        Story.advance("300 seconds"),
+        Story.runs(t1, ["failed"]),
+      );
+    },
+  );
+
+  it.effect.each(PROVIDERS)(
+    "[$label] checkpoint.rollback and thread.archive during backoff cancel recovery immediately without head-of-line blocking",
+    (provider) => {
+      const story = makeRecoveryStory(provider, "rollback-and-archive-during-backoff");
+      const tRollback = Thread.ref(`rollback-backoff-${provider.label}`);
+      const tArchive = Thread.ref(`archive-backoff-${provider.label}`);
+      return story(
+        // Part 1: checkpoint.rollback during network backoff executes immediately without waiting for backoff.
+        Story.runningTurn(tRollback, "step 1"),
+        Story.emit(Provider.assistantMessage(tRollback, "Step 1 complete.")),
+        Story.emit(Provider.turnCompleted(tRollback)),
+
+        Story.when(Thread.send(tRollback, "step 2")),
+        Story.turnStarts(tRollback, "step 2"),
+        Story.emit(
+          turnFailed(tRollback, {
+            class: "transport_error",
+            code: "NETWORK_ERROR",
+            message: "Network dropped on step 2.",
+          }),
+        ),
+        Story.runs(tRollback, ["completed", "failed"]),
+
+        // Roll back immediately (0ms into backoff): must cancel pending continuation and call rollbackThread right away.
+        Story.when(Thread.rollback(tRollback, 1, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: tRollback }),
+        Story.succeed(Provider.rollbackThread),
+        Story.runs(tRollback, ["completed", "rolled_back"]),
+        Story.advance("300 seconds"),
+        Story.runs(tRollback, ["completed", "rolled_back"]),
+
+        // Part 2: thread.archive during network backoff detaches immediately without waiting for backoff.
+        Story.runningTurn(tArchive, "archive during backoff"),
+        Story.emit(
+          turnFailed(tArchive, {
+            class: "transport_error",
+            code: "NETWORK_ERROR",
+            message: "Network dropped before archive.",
+          }),
+        ),
+        Story.runs(tArchive, ["failed"]),
+
+        Story.when(Thread.archive(tArchive)),
+        Story.call(Provider.unloadThread, { threadId: tArchive }),
+        Story.succeed(Provider.unloadThread),
+        Story.projection(tArchive, (p) => {
+          assert.isNotNull(p.thread.archivedAt);
+        }),
+        Story.advance("300 seconds"),
+        Story.runs(tArchive, ["failed"]),
+      );
+    },
+  );
+
+  it.effect.each(PROVIDERS)(
+    "[$label] stopping a delegated child during recovery backoff settles the parent task immediately",
+    (provider) => {
+      const story = makeRecoveryStory(provider, "stop-delegated-child-during-backoff");
+      const parent = Thread.ref(`stop-deleg-parent-${provider.label}`);
+      const child = Thread.ref(`stop-deleg-child-${provider.label}`);
+      return story(
+        Story.runningTurn(parent, "delegate investigation"),
+        Story.when(
+          Thread.delegate(parent, "investigate failure", { as: child, completionWake: "always" }),
+        ),
+        Story.turnStarts(child, /investigate failure/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // Child hits a network drop and enters backoff; parent stays idle waiting for recovery.
+        Story.emit(
+          turnFailed(child, {
+            class: "transport_error",
+            code: "NETWORK_ERROR",
+            message: "Child network dropped.",
+          }),
+        ),
+        Story.advance("2 seconds"),
+        Story.runs(child, ["failed"]),
+        Story.runs(parent, ["completed"]),
+
+        // Stopping the child during backoff cancels recovery and settles/wakes the parent task.
+        Story.when(Thread.stop(child)),
+        Story.turnStarts(parent),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.advance("60 seconds"),
+        Story.runs(child, ["failed"]),
+        Story.runs(parent, ["completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "failed");
           assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
         }),
       );

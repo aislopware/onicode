@@ -447,6 +447,7 @@ const isInitialPromptDropped = (context: {
 
 const ACP_EOF_EXIT_STATUS_WAIT_MS = 200;
 const ACP_INACTIVITY_TEARDOWN_TIMEOUT_MS = 10_000;
+export const ACP_MAX_TOTAL_NETWORK_RESUMES_PER_TURN = 6;
 // OS exit-status waits and process teardown timeouts must use wall time even under TestClock.
 const wallClock = Clock.Clock.defaultValue();
 
@@ -636,12 +637,16 @@ export interface AcpPromptBackgroundActivity {
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   readonly threadDisposition: "reusable" | "broken";
-  /** Sends this prompt to carry on, or resends the original prompt parts when set to `"resend"`. */
+  /** Sends this prompt to carry on, or resends the failed prompt blocks when set to `"resend"`. */
   readonly resumeWith?: string;
   /** Maximum automatic resumes on this turn before failing (defaults to 1). */
   readonly maxResumes?: number;
   /** Delay before resuming; `null` resumes immediately without exponential backoff. */
   readonly retryDelayMs?: number | null;
+  /** True when the model produced a planner response within this prompt's window. */
+  readonly sawModelProgress?: boolean;
+  /** True when prompt delivery could neither be confirmed nor ruled out (vetoes recovery). */
+  readonly unknownPromptDelivery?: boolean;
 }
 
 export const ACP_PERMISSION_DENIED_TURN_ABORT_CODE = "PERMISSION_DENIED_TURN_ABORT";
@@ -1335,6 +1340,7 @@ export interface AcpAdapterV2Options {
     readonly onPromptInactivityCheck?: (
       outcome: "done" | "rearm" | "retired",
     ) => Effect.Effect<void>;
+    readonly inactivityTeardownTimeoutMillis?: number;
     /** `cancelAfterPromptStarts`: Stop is holding `session/cancel` until the prompt starts. */
     readonly onCancelHeld?: () => Effect.Effect<void>;
     readonly afterPromptWireSettled?: () => Effect.Effect<void>;
@@ -2683,10 +2689,14 @@ interface ActiveAcpTurn {
   recordPromptDelivery: Effect.Effect<void>;
   /** Number of automatic resumes sent after resumable outcome failures on this turn. */
   outcomeResumes: number;
-  /** Consecutive network resumes since the last assistant text or completed tool progress. */
+  /** Consecutive network resumes since the last verified model or completed tool progress. */
   networkResumes: number;
   /** Total automatic network resumes spent across this turn. */
   networkResumesSpentTotal: number;
+  /** Whether verified progress has lifted the turn's initial `remainingNetworkRetries` cap. */
+  networkProgressReset: boolean;
+  /** Prompt sequence in which a non-compaction tool call most recently reached `completed`. */
+  promptCompletedToolSequence: number;
   /** Automatic resumes sent after permission-denial turn aborts on this turn. */
   permissionDenyResumes: number;
   /** Set after a `reject_once` response until subsequent planner output arrives in the same prompt. */
@@ -8297,7 +8307,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 previousStatus !== "completed" &&
                 toolStatus(toolCall.status) === "completed"
               ) {
-                context.networkResumes = 0;
+                context.promptCompletedToolSequence = context.promptSequence;
               }
               yield* rearmDeferredFinalize(context);
               return;
@@ -8379,7 +8389,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             previousStatus !== "completed" &&
             status === "completed"
           ) {
-            context.networkResumes = 0;
+            context.promptCompletedToolSequence = context.promptSequence;
           }
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
@@ -9996,9 +10006,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (text.length > 0) {
                   context.deniedPermissionInPrompt = null;
                 }
-                if (text.trim().length > 0) {
-                  context.networkResumes = 0;
-                }
                 const startsNewAssistantSegment = context.assistant.current === null;
                 if (context.pendingInjectedReport.size > 0) {
                   const reportedTaskIds = [...context.pendingInjectedReport];
@@ -10037,15 +10044,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 .join("\n");
               if (update.sessionUpdate !== "user_message" && text.length > 0) {
                 context.deniedPermissionInPrompt = null;
-              }
-              if (update.sessionUpdate === "agent_message" && text.trim().length > 0) {
-                const previousText =
-                  context.assistant.current?.sourceMessageId === update.messageId
-                    ? context.assistant.current.text
-                    : undefined;
-                if (text !== previousText) {
-                  context.networkResumes = 0;
-                }
               }
               yield* replaceText(
                 context,
@@ -13031,6 +13029,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly threadDisposition?: "reusable" | "broken";
           readonly promptDropped?: boolean;
           readonly priorNetworkRetries?: typeof NonNegativeInt.Type;
+          readonly recoveryBlocked?: boolean;
         }
         // Synchronous, so a timer can claim the turn under the callback permit and finish it
         // outside: updates landing in the finalization window take that permit too.
@@ -13244,6 +13243,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ...(options?.priorNetworkRetries === undefined
                     ? {}
                     : { priorNetworkRetries: options.priorNetworkRetries }),
+                  ...(options?.recoveryBlocked === true ? { recoveryBlocked: true as const } : {}),
                   failure: failure ?? makeProviderFailure({ class: "provider_error" }),
                   ...(context.providerRetry === undefined
                     ? {}
@@ -14001,39 +14001,99 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             timeoutMillis,
           });
           // Confirm the hung child process is dead before emitting `provider_unresponsive`.
-          let processConfirmedDead = true;
-          if (runtime.terminateProcessGroup !== undefined) {
-            const teardownExit = yield* runtime.terminateProcessGroup.pipe(
-              Effect.timeoutOption(Duration.millis(ACP_INACTIVITY_TEARDOWN_TIMEOUT_MS)),
-              Effect.provideService(Clock.Clock, wallClock),
+          // Run teardown in detached fibers so stalled uninterruptible finalizers cannot
+          // outlast the timeout and pin `runtimeTransitionPermit`.
+          const nowWallMillis = Clock.currentTimeMillis.pipe(
+            Effect.provideService(Clock.Clock, wallClock),
+          );
+          const teardownTimeoutMs =
+            options.testHooks?.inactivityTeardownTimeoutMillis ??
+            ACP_INACTIVITY_TEARDOWN_TIMEOUT_MS;
+          const teardownDeadline = (yield* nowWallMillis) + teardownTimeoutMs;
+          const awaitBoundedTeardown = Effect.fn("AcpAdapter.awaitBoundedTeardown")(function* <
+            A,
+            E,
+          >(effect: Effect.Effect<A, E>, remainingMillis: number) {
+            const settled = yield* Deferred.make<Exit.Exit<A, E>>();
+            const fiber = yield* effect.pipe(
               Effect.exit,
+              Effect.flatMap((exit) => Deferred.succeed(settled, exit)),
+              Effect.asVoid,
+              Effect.forkDetach({ startImmediately: true }),
             );
-            if (Exit.isFailure(teardownExit) || Option.isNone(teardownExit.value)) {
+            if (yield* Deferred.isDone(settled)) {
+              return Option.some(yield* Deferred.await(settled));
+            }
+            if (remainingMillis <= 0) {
+              yield* Fiber.interrupt(fiber).pipe(Effect.forkDetach, Effect.asVoid);
+              return Option.none<Exit.Exit<A, E>>();
+            }
+            const result = yield* Deferred.await(settled).pipe(
+              Effect.timeoutOption(Duration.millis(remainingMillis)),
+              Effect.provideService(Clock.Clock, wallClock),
+            );
+            if (Option.isNone(result)) {
+              yield* Fiber.interrupt(fiber).pipe(Effect.forkDetach, Effect.asVoid);
+            }
+            return result;
+          });
+          let processConfirmedDead = true;
+          let teardownTimedOut = false;
+          if (runtime.terminateProcessGroup !== undefined) {
+            const teardownResult = yield* awaitBoundedTeardown(
+              runtime.terminateProcessGroup,
+              teardownDeadline - (yield* nowWallMillis),
+            );
+            if (Option.isNone(teardownResult)) {
+              processConfirmedDead = false;
+              teardownTimedOut = true;
+              yield* Effect.logWarning("orchestration-v2.acp-inactivity-teardown-failed", {
+                driver,
+                providerSessionId: input.providerSessionId,
+                providerTurnId: context.providerTurnId,
+                cause: "timeout",
+              });
+            } else if (Exit.isFailure(teardownResult.value)) {
               processConfirmedDead = false;
               yield* Effect.logWarning("orchestration-v2.acp-inactivity-teardown-failed", {
                 driver,
                 providerSessionId: input.providerSessionId,
                 providerTurnId: context.providerTurnId,
-                cause: Exit.isFailure(teardownExit) ? Cause.squash(teardownExit.cause) : "timeout",
+                cause: Cause.squash(teardownResult.value.cause),
               });
             }
           }
           const scopeToClose = runtimeScope;
           if (scopeToClose !== undefined) {
             runtimeScope = undefined;
-            const closeExit = yield* Scope.close(scopeToClose, Exit.void).pipe(
-              Effect.timeoutOption(Duration.millis(ACP_INACTIVITY_TEARDOWN_TIMEOUT_MS)),
-              Effect.provideService(Clock.Clock, wallClock),
-              Effect.exit,
-            );
-            if (Exit.isFailure(closeExit) || Option.isNone(closeExit.value)) {
-              processConfirmedDead = false;
-              yield* Effect.logWarning("orchestration-v2.acp-inactivity-scope-close-failed", {
-                driver,
-                providerSessionId: input.providerSessionId,
-                providerTurnId: context.providerTurnId,
-                cause: Exit.isFailure(closeExit) ? Cause.squash(closeExit.cause) : "timeout",
-              });
+            if (teardownTimedOut) {
+              yield* Scope.close(scopeToClose, Exit.void).pipe(
+                Effect.ignore,
+                Effect.forkDetach,
+                Effect.asVoid,
+              );
+            } else {
+              const closeResult = yield* awaitBoundedTeardown(
+                Scope.close(scopeToClose, Exit.void),
+                teardownDeadline - (yield* nowWallMillis),
+              );
+              if (Option.isNone(closeResult)) {
+                processConfirmedDead = false;
+                yield* Effect.logWarning("orchestration-v2.acp-inactivity-scope-close-failed", {
+                  driver,
+                  providerSessionId: input.providerSessionId,
+                  providerTurnId: context.providerTurnId,
+                  cause: "timeout",
+                });
+              } else if (Exit.isFailure(closeResult.value)) {
+                processConfirmedDead = false;
+                yield* Effect.logWarning("orchestration-v2.acp-inactivity-scope-close-failed", {
+                  driver,
+                  providerSessionId: input.providerSessionId,
+                  providerTurnId: context.providerTurnId,
+                  cause: Cause.squash(closeResult.value.cause),
+                });
+              }
             }
           } else if (runtime.terminateProcessGroup === undefined) {
             processConfirmedDead = false;
@@ -14042,23 +14102,40 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const { failed } = retired.value;
             const minutes = Math.max(1, Math.round(timeoutMillis / 60_000));
             const inactivityMessage = `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so Onicode stopped the turn and restarted the agent. Send a message to continue.`;
-            yield* finalizeTurn(
-              context,
-              "failed",
-              failed?.failure ??
-                (processConfirmedDead
-                  ? makeProviderFailure({
-                      class: "transport_error",
-                      code: "provider_unresponsive",
-                      retryable: true,
-                      message: inactivityMessage,
-                    })
-                  : makeProviderFailure({
-                      class: "provider_error",
-                      message: inactivityMessage,
-                    })),
-              failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
-            );
+            const teardownBlockedFailure = makeProviderFailure({
+              class: "provider_error",
+              code: "acp_teardown_failed",
+              retryable: false,
+              message: inactivityMessage,
+            });
+            const terminalFailure = !processConfirmedDead
+              ? failed !== undefined &&
+                !isAcpNetworkOutcomeFailure(failed.failure) &&
+                failed.failure.retryable !== true
+                ? failed.failure
+                : teardownBlockedFailure
+              : (failed?.failure ??
+                makeProviderFailure({
+                  class: "transport_error",
+                  code: "provider_unresponsive",
+                  retryable: true,
+                  message: inactivityMessage,
+                }));
+            const reportedNetworkRetries =
+              processConfirmedDead && isAcpNetworkOutcomeFailure(failed?.failure)
+                ? Math.max(context.networkResumes, context.networkResumesSpentTotal)
+                : 0;
+            const recoveryBlocked = !processConfirmedDead || failed?.unknownPromptDelivery === true;
+            yield* finalizeTurn(context, "failed", terminalFailure, {
+              ...(failed === undefined ? {} : { threadDisposition: failed.threadDisposition }),
+              ...(processConfirmedDead && failed?.resumeWith === "resend"
+                ? { promptDropped: true as const }
+                : {}),
+              ...(reportedNetworkRetries > 0
+                ? { priorNetworkRetries: NonNegativeInt.make(reportedNetworkRetries) }
+                : {}),
+              ...(recoveryBlocked ? { recoveryBlocked: true } : {}),
+            });
           }
           return "retired" as const;
         });
@@ -14903,6 +14980,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readonly generation: number;
             readonly checkPromptOutcome: AcpPromptOutcomeCheck | undefined;
             readonly promptParts: Effect.Success<ReturnType<typeof resolvePromptParts>> | null;
+            readonly promptBlocks: ReadonlyArray<EffectAcpSchema.ContentBlock> | null;
             readonly appContext?: AcpPromptAppContext | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
             readonly ownsSteers?: () => boolean;
@@ -15095,6 +15173,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         const isNetworkOutcome =
                           !isPermissionDeniedAbort &&
                           isAcpNetworkOutcomeFailure(hiddenFailure?.failure);
+                        if (
+                          isNetworkOutcome &&
+                          (hiddenFailure?.sawModelProgress === true ||
+                            context.promptCompletedToolSequence === sequence)
+                        ) {
+                          context.networkResumes = 0;
+                          context.networkProgressReset = true;
+                        }
+                        const initialNetworkBudget =
+                          !context.networkProgressReset &&
+                          context.input.remainingNetworkRetries !== undefined
+                            ? Math.min(
+                                maxResumes,
+                                Math.max(0, Math.floor(context.input.remainingNetworkRetries)),
+                              )
+                            : maxResumes;
+                        const remainingTurnNetworkBudget = Math.max(
+                          0,
+                          ACP_MAX_TOTAL_NETWORK_RESUMES_PER_TURN - context.networkResumesSpentTotal,
+                        );
+                        const effectiveMaxResumes = isNetworkOutcome
+                          ? Math.min(
+                              initialNetworkBudget,
+                              context.networkResumes + remainingTurnNetworkBudget,
+                            )
+                          : maxResumes;
                         const usedResumes = isPermissionDeniedAbort
                           ? context.permissionDenyResumes
                           : isNetworkOutcome
@@ -15104,7 +15208,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           hiddenFailure !== undefined &&
                           resumeWith !== undefined &&
                           steersWithPrompt &&
-                          usedResumes < maxResumes
+                          usedResumes < effectiveMaxResumes
                         ) {
                           const attempt = usedResumes + 1;
                           if (isPermissionDeniedAbort) {
@@ -15125,7 +15229,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             sessionId: context.nativeThreadId,
                             failure: hiddenFailure.failure,
                             attempt,
-                            maxAttempts: maxResumes,
+                            maxAttempts: effectiveMaxResumes,
                             retryDelayMs,
                           });
                           const watchdog = context.inactivityWatchdog;
@@ -15135,7 +15239,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           }
                           yield* cancelOutcomeResume(context);
                           const isResend = resumeWith === "resend";
-                          const resendPromptParts = isResend ? settle.promptParts : null;
+                          const resendOverride =
+                            isResend && settle.promptBlocks !== null
+                              ? {
+                                  promptParts: settle.promptParts,
+                                  promptBlocks: settle.promptBlocks,
+                                }
+                              : null;
                           context.outcomeResumeFiber = yield* Effect.gen(function* () {
                             if (retryDelayMs !== null && retryDelayMs > 0) {
                               yield* Effect.sleep(retryDelayMs);
@@ -15169,7 +15279,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               },
                               false,
                               sequence,
-                              resendPromptParts,
+                              resendOverride,
                             ).pipe(
                               Effect.catchCause(() =>
                                 runRuntimeCallbackAtGeneration(
@@ -15180,15 +15290,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                     context.outcomeResumeFiber = undefined;
                                     yield* requireRuntimeRestart;
                                     yield* terminalizeOpenForegroundTools(context, "failed");
+                                    const reportedNetworkRetries = isNetworkOutcome
+                                      ? Math.max(
+                                          context.networkResumes,
+                                          context.networkResumesSpentTotal,
+                                        )
+                                      : 0;
                                     yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
                                       childTurnsContinue: hasSurvivingBackgroundWork(context),
                                       threadDisposition: hiddenFailure.threadDisposition,
-                                      ...(isNetworkOutcome && context.networkResumes > 0
+                                      ...(hiddenFailure.resumeWith === "resend"
+                                        ? { promptDropped: true as const }
+                                        : {}),
+                                      ...(reportedNetworkRetries > 0
                                         ? {
-                                            priorNetworkRetries: NonNegativeInt.make(
-                                              context.networkResumes,
-                                            ),
+                                            priorNetworkRetries:
+                                              NonNegativeInt.make(reportedNetworkRetries),
                                           }
+                                        : {}),
+                                      ...(hiddenFailure.unknownPromptDelivery === true
+                                        ? { recoveryBlocked: true }
                                         : {}),
                                     });
                                   }),
@@ -15226,19 +15347,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         }
                         if (failure !== undefined) {
                           yield* terminalizeOpenForegroundTools(context, "failed");
+                          const reportedNetworkRetries = isNetworkOutcome
+                            ? Math.max(context.networkResumes, context.networkResumesSpentTotal)
+                            : 0;
                           // Unlike an RPC failure, the agent survives an idle error, so its
                           // background tools and subagents keep reporting to this run.
                           yield* finalizeTurn(context, "failed", failure, {
                             childTurnsContinue: hasSurvivingBackgroundWork(context),
-                            ...(result.stopReason === "refusal" ? { promptDropped: true } : {}),
+                            ...(result.stopReason === "refusal" ||
+                            hiddenFailure?.resumeWith === "resend"
+                              ? { promptDropped: true as const }
+                              : {}),
                             ...(hiddenFailure === undefined
                               ? {}
                               : { threadDisposition: hiddenFailure.threadDisposition }),
-                            ...(isNetworkOutcome && usedResumes > 0
-                              ? { priorNetworkRetries: NonNegativeInt.make(usedResumes) }
+                            ...(reportedNetworkRetries > 0
+                              ? { priorNetworkRetries: NonNegativeInt.make(reportedNetworkRetries) }
+                              : {}),
+                            ...(hiddenFailure?.unknownPromptDelivery === true
+                              ? { recoveryBlocked: true }
                               : {}),
                           });
                           return;
+                        }
+                        if (status === "completed") {
+                          context.networkResumes = 0;
+                          context.networkProgressReset = true;
                         }
                         yield* reconcileOutlivingSubagents(context);
                         if (context.finalized) return;
@@ -15459,6 +15593,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             : rawPromptError;
                         const promptDropped =
                           !interrupted && (yield* isInitialPromptDropped(context));
+                        const reportedNetworkRetries =
+                          !interrupted && isAcpNetworkOutcomeFailure(promptError)
+                            ? Math.max(context.networkResumes, context.networkResumesSpentTotal)
+                            : 0;
                         yield* finalizeTurn(
                           context,
                           interrupted ? "interrupted" : "failed",
@@ -15471,11 +15609,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             ...(promptError.code === "CORRUPTED_MEDIA"
                               ? { threadDisposition: "broken" as const }
                               : {}),
-                            ...(!interrupted &&
-                            isAcpNetworkOutcomeFailure(promptError) &&
-                            context.networkResumes > 0
+                            ...(reportedNetworkRetries > 0
                               ? {
-                                  priorNetworkRetries: NonNegativeInt.make(context.networkResumes),
+                                  priorNetworkRetries: NonNegativeInt.make(reportedNetworkRetries),
                                 }
                               : {}),
                           },
@@ -15784,6 +15920,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               outcomeResumes: 0,
               networkResumes: 0,
               networkResumesSpentTotal: 0,
+              networkProgressReset: false,
+              promptCompletedToolSequence: 0,
               permissionDenyResumes: 0,
               deniedPermissionInPrompt: null,
               cancelledPermissionInPrompt: null,
@@ -16092,6 +16230,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 generation: promptGeneration,
                 checkPromptOutcome,
                 promptParts,
+                promptBlocks: promptParts?.prompt ?? null,
                 appContext: initialAppContext,
                 compactSession,
               },
@@ -16125,13 +16264,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
           trackSteer = true,
           expectedPromptSequence?: number,
-          overridePromptParts?: Effect.Success<ReturnType<typeof resolvePromptParts>> | null,
+          overridePrompt?: {
+            readonly promptParts: Effect.Success<ReturnType<typeof resolvePromptParts>> | null;
+            readonly promptBlocks: ReadonlyArray<EffectAcpSchema.ContentBlock>;
+          } | null,
         ) {
           const isNativeSlashCommand = ProviderAdapter.opensWithSlashCommand(
             turnInput.message.text,
           );
           const text =
-            overridePromptParts != null
+            overridePrompt != null
               ? ""
               : yield* providerMessageTextWithAttachmentPaths({
                   text: turnInput.message.text,
@@ -16140,7 +16282,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   resolveExtractedTextPath: host.resolveExtractedTextPath,
                 });
           const attachmentBlocks =
-            overridePromptParts != null
+            overridePrompt != null
               ? []
               : yield* promptAttachmentBlocks(text, turnInput.message.attachments);
           let modelSelectionApplied = false;
@@ -16279,8 +16421,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context.appContextOffered = appContextOffered;
                     }
                     const steerPrompt: Array<EffectAcpSchema.ContentBlock> =
-                      overridePromptParts != null
-                        ? [...overridePromptParts.prompt]
+                      overridePrompt != null
+                        ? [...overridePrompt.promptBlocks]
                         : [
                             ...renderAcpAppContext(
                               appContextEntries,
@@ -16505,7 +16647,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       {
                         generation,
                         checkPromptOutcome,
-                        promptParts: overridePromptParts ?? null,
+                        promptParts: overridePrompt?.promptParts ?? null,
+                        promptBlocks: steerPrompt,
                         appContext: steerAppContext,
                         compactSession: undefined,
                         ownsSteers: runner.isStillOwned,
@@ -17348,6 +17491,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       generation,
                                       checkPromptOutcome,
                                       promptParts: null,
+                                      promptBlocks: combinedPrompt,
                                       appContext: combinedAppContext,
                                       compactSession: undefined,
                                       ownsSteers: runner.isStillOwned,
@@ -18204,7 +18348,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         const wireSettled = yield* Deferred.isDone(
                           interruptContext.promptWireSettled,
                         );
-                        settledSoftInterrupt = promptSettledUnderPermit || wireSettled;
+                        settledSoftInterrupt =
+                          (promptSettledUnderPermit || wireSettled) &&
+                          !(
+                            interruptContext.outcomeResumeFiber !== undefined &&
+                            interruptContext.activeNativePromptSequences.size > 0
+                          );
                       }
                       const restartRuntime =
                         !settledSoftInterrupt &&
@@ -18383,6 +18532,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     });
                     const runTransition = Effect.gen(function* () {
                       const waitingOnOutcomeResume = context.outcomeResumeFiber !== undefined;
+                      const hasOpenNativePrompt = context.activeNativePromptSequences.size > 0;
                       context.interrupted = true;
                       yield* cancelOutcomeResume(context);
                       for (const gate of context.pendingSteerRetryGates.values()) {
@@ -18423,13 +18573,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         yield* Ref.set(runtimeTeardownState, { _tag: "Idle" });
                         yield* Deferred.succeed(teardownBarrier!, undefined).pipe(Effect.ignore);
                       } else {
-                        // Settled soft interrupts and outcome-backoff waits have no live prompt to cancel.
-                        if (
-                          !settledSoftInterrupt &&
-                          !waitingOnOutcomeResume &&
-                          (yield* promptStillRunsAfterHold(context))
-                        ) {
-                          yield* runtime.cancel;
+                        // Settled soft interrupts and outcome-backoff waits with no open prompt have nothing to cancel.
+                        if (!settledSoftInterrupt) {
+                          if (waitingOnOutcomeResume) {
+                            if (hasOpenNativePrompt) {
+                              yield* runtime.cancel;
+                            }
+                          } else if (yield* promptStillRunsAfterHold(context)) {
+                            yield* runtime.cancel;
+                          }
                         }
                         if (restartRuntime && flavor.restartRuntimeAfterInterrupt === true) {
                           yield* requireRuntimeRestart;

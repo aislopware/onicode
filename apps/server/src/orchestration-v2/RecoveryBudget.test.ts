@@ -555,6 +555,95 @@ describe("RecoveryBudget", () => {
     assert.isTrue(nextDayDecision.allow);
   });
 
+  it("resets the consecutive no-progress counter from saved streaming-only priorProgressByRunId hints", () => {
+    const r1 = makeRun(1);
+    const r2 = makeRun(2, { restartContinuationOfRunId: r1.id });
+    const r3 = makeRun(3, { restartContinuationOfRunId: r2.id });
+    const r4 = makeRun(4, { restartContinuationOfRunId: r3.id });
+    const r5 = makeRun(5, { restartContinuationOfRunId: r4.id });
+    // No persisted assistant/tool turnItems on r4 — only an outbox progressBeforeFailure hint.
+    const items: Array<OrchestrationV2TurnItem> = [
+      makeErrorItem(r1, crashFailure()),
+      makeErrorItem(r2, crashFailure()),
+      makeErrorItem(r3, crashFailure()),
+      makeErrorItem(r4, crashFailure()),
+      makeErrorItem(r5, crashFailure()),
+    ];
+    const withoutHint = evaluateRecoveryBudget({
+      sourceRun: r5,
+      failure: crashFailure(),
+      runs: [r1, r2, r3, r4, r5],
+      turnItems: items,
+      now: r5.completedAt!,
+    });
+    assert.isFalse(withoutHint.allow);
+    if (!withoutHint.allow) {
+      assert.equal(withoutHint.reason, "exhausted");
+    }
+
+    const withHint = evaluateRecoveryBudget({
+      sourceRun: r5,
+      failure: crashFailure(),
+      runs: [r1, r2, r3, r4, r5],
+      turnItems: items,
+      now: r5.completedAt!,
+      priorProgressByRunId: new Map([[r4.id, true]]),
+    });
+    assert.deepEqual(withHint, {
+      allow: true,
+      kind: "crash",
+      attempt: 2,
+      delayMs: CRASH_DELAYS_MS[1]!,
+      progressBeforeFailure: false,
+    });
+  });
+
+  it("excludes pure server-restart continuations from the 24h daily recovery cap", () => {
+    const stepMs = 15 * 60 * 1_000;
+    const runs: Array<OrchestrationV2Run> = [];
+    const items: Array<OrchestrationV2TurnItem> = [];
+    // 14 server-restart continuations (parent status === "cancelled") inside 24h must not trip daily_cap.
+    let index = 1;
+    for (let restart = 0; restart < MAX_DAILY_RECOVERIES_PER_THREAD + 2; restart += 1) {
+      const cutByRestart = makeRun(index, {
+        status: "cancelled",
+        requestedAt: atOffset(index * stepMs),
+        completedAt: atOffset(index * stepMs + 5_000),
+      });
+      index += 1;
+      const resumed = makeRun(index, {
+        status: "completed",
+        restartContinuationOfRunId: cutByRestart.id,
+        requestedAt: atOffset(index * stepMs),
+        completedAt: atOffset(index * stepMs + 5_000),
+      });
+      index += 1;
+      runs.push(cutByRestart, resumed);
+    }
+    const failingRun = makeRun(index, {
+      status: "failed",
+      requestedAt: atOffset(index * stepMs),
+      completedAt: atOffset(index * stepMs + 5_000),
+    });
+    runs.push(failingRun);
+    items.push(makeErrorItem(failingRun, crashFailure()));
+
+    const decision = evaluateRecoveryBudget({
+      sourceRun: failingRun,
+      failure: crashFailure(),
+      runs,
+      turnItems: items,
+      now: failingRun.completedAt!,
+    });
+    assert.deepEqual(decision, {
+      allow: true,
+      kind: "crash",
+      attempt: 1,
+      delayMs: CRASH_DELAYS_MS[0]!,
+      progressBeforeFailure: false,
+    });
+  });
+
   it("computes recovery episode duration from the earliest failed run in the chain", () => {
     const r1 = makeRun(1, { requestedAt: atOffset(0), completedAt: atOffset(10_000) });
     const r2 = makeRun(2, {

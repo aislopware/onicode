@@ -5,11 +5,16 @@ import { assert, it } from "@effect/vitest";
 import {
   type ChatAttachment,
   CommandId,
+  ComposerContextId,
   MessageId,
   NodeId,
+  type OrchestrationMessageContext,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -23,19 +28,26 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
+import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
+import { continueRestartedRun } from "./RestartContinuation.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   continuationStartRetryDelayMs,
   isProviderExitContinuationSource,
@@ -56,6 +68,7 @@ interface ScriptedTurn {
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly runOrdinal: number;
+  readonly remainingNetworkRetries?: number | undefined;
   readonly providerTurn: {
     readonly id: ProviderTurnId;
     readonly providerThreadId: ProviderThreadId;
@@ -172,6 +185,7 @@ function makeCrashHarness(input: {
                   providerThreadId: turnInput.providerThread.id,
                   providerTurnId,
                   runOrdinal: turnInput.runOrdinal,
+                  remainingNetworkRetries: turnInput.remainingNetworkRetries,
                   providerTurn,
                 };
                 startedTurns.push(scripted);
@@ -293,6 +307,7 @@ const emitFailure = (
     readonly message: string;
     readonly promptDropped?: true;
     readonly priorNetworkRetries?: number;
+    readonly recoveryBlocked?: boolean;
   },
 ) =>
   Effect.gen(function* () {
@@ -319,6 +334,9 @@ const emitFailure = (
       ...(options.priorNetworkRetries === undefined
         ? {}
         : { priorNetworkRetries: options.priorNetworkRetries }),
+      ...(options.recoveryBlocked === undefined
+        ? {}
+        : { recoveryBlocked: options.recoveryBlocked }),
       failure: makeProviderFailure({
         class: "transport_error",
         code: options.code,
@@ -1791,3 +1809,581 @@ it("evaluates recovery-continuation eligibility, ACP exit codes, and start-retry
     60_000,
   );
 });
+
+it.effect(
+  "passes remainingNetworkRetries across network continuations, resets after progress, and honors recoveryBlocked",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(TEST_START_MS);
+      const blockedThreadId = ThreadId.make("thread:recovery-blocked-veto");
+      const netThreadId = ThreadId.make("thread:remaining-network-retries");
+      const harness = yield* makeCrashHarness({
+        name: "recovery-remaining-network-retries-and-veto",
+        onTurn: (turn, events) =>
+          Effect.gen(function* () {
+            if (turn.threadId === blockedThreadId) {
+              yield* emitFailure(turn, events, {
+                code: "NETWORK_ERROR",
+                message: "Ambiguous prompt delivery.",
+                recoveryBlocked: true,
+              });
+              return;
+            }
+            if (turn.runOrdinal === 1) {
+              yield* emitFailure(turn, events, {
+                code: "NETWORK_ERROR",
+                message: "Initial network drop.",
+              });
+              return;
+            }
+            if (turn.runOrdinal === 2) {
+              yield* emitFailure(turn, events, {
+                code: "NETWORK_ERROR",
+                message: "Dropped after 2 in-turn retries.",
+                priorNetworkRetries: 2,
+              });
+              return;
+            }
+            if (turn.runOrdinal === 3) {
+              const now = yield* DateTime.now;
+              yield* Queue.offer(events, {
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: TurnItemId.make(`item:assistant:net:${turn.runId}`),
+                  threadId: turn.threadId,
+                  runId: turn.runId,
+                  nodeId: turn.rootNodeId,
+                  providerThreadId: turn.providerThreadId,
+                  providerTurnId: turn.providerTurnId,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "completed",
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "assistant_message",
+                  messageId: MessageId.make(`assistant:net:${turn.runId}`),
+                  text: "Made progress before network drop.",
+                  streaming: false,
+                },
+              });
+              yield* emitFailure(turn, events, {
+                code: "NETWORK_ERROR",
+                message: "Dropped after progress.",
+              });
+              return;
+            }
+            yield* emitCompleted(turn, events);
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
+        // 1. recoveryBlocked: true suppresses automatic continuation on allowlisted NETWORK_ERROR.
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:create-blocked"),
+          threadId: blockedThreadId,
+          projectId: ProjectId.make("project:remaining-net"),
+          title: "Recovery blocked veto",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: harness.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const blockedFirst = yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m1-blocked"),
+          threadId: blockedThreadId,
+          messageId: MessageId.make("msg:m1-blocked"),
+          text: "Do not auto-retry",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const blockedRun1 = blockedFirst.storedEvents.find((e) => e.event.type === "run.created");
+        if (blockedRun1?.event.type !== "run.created") assert.fail("expected run.created");
+        const blockedRun1Id = blockedRun1.event.payload.id;
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, blockedThreadId, (p) =>
+            p.runs.some((r) => r.id === blockedRun1Id && r.status === "failed") ? true : undefined,
+          ),
+        );
+        assert.equal(
+          (yield* outbox.get(`effect:crash-continuation:${blockedRun1Id}`))._tag,
+          "None",
+        );
+
+        // 2. Network continuations pass remainingNetworkRetries = max(0, 5 - attempt) and reset after progress.
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:create-net-rem"),
+          threadId: netThreadId,
+          projectId: ProjectId.make("project:remaining-net"),
+          title: "Remaining network retries",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: harness.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m1-net-rem"),
+          threadId: netThreadId,
+          messageId: MessageId.make("msg:m1-net-rem"),
+          text: "Sync across unstable network",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, netThreadId, (p) =>
+            p.runs.filter((r) => r.status === "failed").length === 1 ? true : undefined,
+          ),
+        );
+        // Attempt 1 (<= 5.75s) -> turn 2 sees remainingNetworkRetries = 4, fails with priorNetworkRetries = 2 -> attempt 4.
+        yield* advanceClockAndWake(worker, 6_000);
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, netThreadId, (p) =>
+            p.runs.filter((r) => r.status === "failed").length === 2 ? true : undefined,
+          ),
+        );
+        // Attempt 4 (<= 69s) -> turn 3 sees remainingNetworkRetries = 1, makes progress, fails -> resets to attempt 1 with progressBeforeFailure = true.
+        yield* advanceClockAndWake(worker, 70_000);
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, netThreadId, (p) =>
+            p.runs.filter((r) => r.status === "failed").length === 3 ? true : undefined,
+          ),
+        );
+        // Attempt 1 after progress (<= 5.75s) -> turn 4 sees remainingNetworkRetries = undefined (full allowance) and completes.
+        yield* advanceClockAndWake(worker, 6_000);
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, netThreadId, (p) =>
+            p.runs.length === 4 && p.runs[3]?.status === "completed" ? true : undefined,
+          ),
+        );
+
+        const netTurns = harness.startedTurns.filter((t) => t.threadId === netThreadId);
+        assert.deepEqual(
+          netTurns.map((t) => t.remainingNetworkRetries),
+          [undefined, 4, 1, undefined],
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect(
+  "preserves composer context on promptDropped resend and keeps cancelled-background-work notes on root promptDropped resends",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(TEST_START_MS);
+      const composerContext: OrchestrationMessageContext = {
+        version: 1,
+        records: [
+          {
+            version: 1,
+            contextId: ComposerContextId.make("ctx-term-1"),
+            label: "Terminal output",
+            kind: "terminal",
+            terminalId: "term-1",
+            terminalLabel: "zsh",
+            lineStart: 1,
+            lineEnd: 3,
+            text: "error: build failed",
+          },
+        ],
+      };
+
+      // Part 1: end-to-end promptDropped resend preserves composer context on the dispatched continuation message.
+      const harness = yield* makeCrashHarness({
+        name: "recovery-prompt-dropped-composer-context",
+        onTurn: (turn, events) =>
+          turn.runOrdinal === 1
+            ? emitFailure(turn, events, {
+                code: "NETWORK_ERROR",
+                message: "Socket reset before request persisted.",
+                promptDropped: true,
+              })
+            : emitCompleted(turn, events),
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:prompt-dropped-context");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:create-pd-ctx"),
+          threadId,
+          projectId: ProjectId.make("project:pd-ctx"),
+          title: "Prompt dropped context",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: harness.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const first = yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:m1-pd-ctx"),
+          threadId,
+          messageId: MessageId.make("msg:m1-pd-ctx"),
+          text: "Fix the failing terminal build",
+          context: composerContext,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const run1Created = first.storedEvents.find((e) => e.event.type === "run.created");
+        if (run1Created?.event.type !== "run.created") assert.fail("expected run.created");
+        const run1Id = run1Created.event.payload.id;
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) =>
+            p.runs.some((r) => r.id === run1Id && r.status === "failed") ? true : undefined,
+          ),
+        );
+        yield* advanceClockAndWake(worker, 6_000);
+        yield* withLiveTimeout(
+          awaitCondition(orchestrator, threadId, (p) => {
+            const cont = p.runs.find((r) => r.restartContinuationOfRunId === run1Id);
+            return cont?.status === "completed" ? cont : undefined;
+          }),
+        );
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const contMessage = projection.messages.find(
+          (m) => m.id === MessageId.make(`message:restart-continuation:${run1Id}`),
+        );
+        assert.deepEqual(contMessage?.context, composerContext);
+      }).pipe(Effect.provide(harness.layer));
+
+      // Part 2: root promptDropped resend prepends cancelled-background-work note; chained resend does not duplicate it.
+      const now = DateTime.makeUnsafe("2026-12-12T12:00:00.000Z");
+      const threadId = ThreadId.make("thread:root-note-dropped");
+      const providerThreadId = ProviderThreadId.make("provider-thread:root-note-dropped");
+      const rootRunId = RunId.make("run:root-note-1");
+      const chainedRunId = RunId.make("run:root-note-2");
+      const rootAttemptId = RunAttemptId.make("attempt:root-note-1");
+      const chainedAttemptId = RunAttemptId.make("attempt:root-note-2");
+      const rootMsgId = MessageId.make("msg:root-note-1");
+      const chainedMsgId = MessageId.make("msg:root-note-2");
+      const rootNodeId = NodeId.make("node:root-note-1");
+      const dispatchedCommands: Array<OrchestrationV2ServerCommand> = [];
+
+      const runContinuation = (
+        sourceRun: OrchestrationV2Run,
+        sourceText: string,
+        runs: ReadonlyArray<OrchestrationV2Run>,
+      ) =>
+        continueRestartedRun({
+          threadId,
+          sourceRunId: sourceRun.id,
+          cause: "provider_exit",
+          recovery: { kind: "network", attempt: 1, promptDropped: true },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ServerSettings.layerTest({ continueThreadsAfterServerUpdate: false }),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, {
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    thread: {
+                      id: threadId,
+                      projectId: ProjectId.make("project:root-note"),
+                      providerInstanceId: instanceId,
+                      archivedAt: null,
+                      deletedAt: null,
+                      settledOverride: null,
+                      snoozedUntil: null,
+                      lineage: { relationshipToParent: "root", parentThreadId: null },
+                      forkedFrom: null,
+                    },
+                    messages: [
+                      {
+                        id: sourceRun.userMessageId,
+                        threadId,
+                        runId: sourceRun.id,
+                        nodeId: rootNodeId,
+                        role: "user" as const,
+                        text: sourceText,
+                        context: composerContext,
+                        attachments: [],
+                        streaming: false,
+                        createdBy: "user" as const,
+                        creationSource: "web" as const,
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                    ],
+                    runs,
+                    providerThreads: [
+                      {
+                        id: providerThreadId,
+                        driver,
+                        providerInstanceId: instanceId,
+                      },
+                    ],
+                    providerTurns: [
+                      {
+                        id: ProviderTurnId.make(`pt:${sourceRun.id}`),
+                        providerThreadId,
+                        nodeId: rootNodeId,
+                        runAttemptId: sourceRun.activeAttemptId,
+                        nativeTurnRef: null,
+                        ordinal: 1,
+                        status: "failed" as const,
+                        promptDropped: true as const,
+                        startedAt: now,
+                        completedAt: now,
+                      },
+                    ],
+                    attempts: [],
+                    runtimeRequests: [],
+                    turnItems: [
+                      {
+                        id: TurnItemId.make(`err:${sourceRun.id}`),
+                        threadId,
+                        runId: sourceRun.id,
+                        nodeId: rootNodeId,
+                        providerThreadId,
+                        providerTurnId: null,
+                        nativeItemRef: null,
+                        parentItemId: null,
+                        ordinal: 1,
+                        status: "failed" as const,
+                        title: null,
+                        startedAt: now,
+                        completedAt: now,
+                        updatedAt: now,
+                        type: "error" as const,
+                        failure: makeProviderFailure({
+                          class: "transport_error",
+                          code: "NETWORK_ERROR",
+                          message: "Network reset.",
+                          retryable: true,
+                        }),
+                      },
+                    ],
+                  } as never),
+                dispatch: (command: OrchestrationV2ServerCommand) =>
+                  Effect.sync(() => {
+                    dispatchedCommands.push(command);
+                    return { sequence: dispatchedCommands.length, storedEvents: [] };
+                  }),
+                recoverDelegatedTask: () => Effect.void,
+              } as unknown as ThreadManagementService.ThreadManagementServiceShape),
+            ),
+          ),
+        );
+
+      const rootRun: OrchestrationV2Run = {
+        id: rootRunId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: instanceId,
+        modelSelection,
+        providerThreadId,
+        userMessageId: rootMsgId,
+        rootNodeId,
+        activeAttemptId: rootAttemptId,
+        status: "failed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+        restartCancelledBackgroundWork: [{ kind: "shell", label: "pnpm dev", id: "bg-1" }],
+      };
+      yield* runContinuation(rootRun, "Run the dev server check", [rootRun]);
+      assert.lengthOf(dispatchedCommands, 1);
+      const firstCmd = dispatchedCommands[0]!;
+      assert.equal(firstCmd.type, "message.dispatch");
+      if (firstCmd.type === "message.dispatch") {
+        assert.include(firstCmd.text, "Note: the network connection was interrupted");
+        assert.include(firstCmd.text, "- shell: pnpm dev");
+        assert.isTrue(firstCmd.text.endsWith("\n\nRun the dev server check"));
+        assert.deepEqual(firstCmd.context, composerContext);
+      }
+
+      // Chained continuation resend already carries the note in its text and must not prepend it twice.
+      const { restartCancelledBackgroundWork: _rootWork, ...rootRunWithoutWork } = rootRun;
+      const chainedRun: OrchestrationV2Run = {
+        ...rootRunWithoutWork,
+        id: chainedRunId,
+        ordinal: 2,
+        userMessageId: chainedMsgId,
+        activeAttemptId: chainedAttemptId,
+        restartContinuationOfRunId: rootRunId,
+      };
+      const carriedText = firstCmd.type === "message.dispatch" ? firstCmd.text : "";
+      yield* runContinuation(chainedRun, carriedText, [rootRun, chainedRun]);
+      assert.lengthOf(dispatchedCommands, 2);
+      const secondCmd = dispatchedCommands[1]!;
+      assert.equal(secondCmd.type, "message.dispatch");
+      if (secondCmd.type === "message.dispatch") {
+        assert.equal(secondCmd.text, carriedText);
+      }
+    }),
+);
+
+it.effect(
+  "prepareForShutdown preserves recovery metadata on unaccepted recovery continuations",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(TEST_START_MS);
+      const layer = ProviderReplayHarness.layerWithRegistry(
+        { name: "prepare-for-shutdown-preserves-recovery" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { runEffectWorker: false },
+      );
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:prepare-shutdown-recovery");
+        const providerThreadId = ProviderThreadId.make("provider-thread:prepare-shutdown-recovery");
+        const sessionId = ProviderSessionId.make("provider-session:prepare-shutdown-recovery");
+        const run1Id = RunId.make("run:prepare-shutdown-1");
+        const run2Id = RunId.make("run:prepare-shutdown-2");
+        const attempt2Id = RunAttemptId.make("attempt:prepare-shutdown-2");
+        const savedRecovery: EffectOutbox.OrchestrationEffectRecoveryV2 = {
+          kind: "network",
+          attempt: 2,
+          promptDropped: true,
+          progressBeforeFailure: false,
+        };
+        yield* outbox.enqueue([
+          {
+            id: `effect:crash-continuation:${run1Id}`,
+            commandId: CommandId.make(`command:crash-continuation:${run1Id}`),
+            threadId,
+            request: {
+              type: "provider-runtime.continue",
+              sourceRunId: run1Id,
+              cause: "provider_exit",
+              recovery: savedRecovery,
+            },
+          },
+        ]);
+
+        const projection = {
+          thread: {
+            id: threadId,
+            projectId: ProjectId.make("project:prepare-shutdown"),
+            providerInstanceId: instanceId,
+            archivedAt: null,
+            deletedAt: null,
+            settledOverride: null,
+            snoozedUntil: null,
+          },
+          runs: [
+            {
+              id: run1Id,
+              threadId,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId,
+              userMessageId: MessageId.make("msg:prepare-shutdown-1"),
+              rootNodeId: NodeId.make("node:prepare-shutdown-1"),
+              activeAttemptId: RunAttemptId.make("attempt:prepare-shutdown-1"),
+              status: "failed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+            {
+              id: run2Id,
+              threadId,
+              ordinal: 2,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId,
+              userMessageId: MessageId.make("msg:prepare-shutdown-2"),
+              rootNodeId: NodeId.make("node:prepare-shutdown-2"),
+              activeAttemptId: attempt2Id,
+              status: "starting",
+              restartContinuationOfRunId: run1Id,
+              requestedAt: now,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+          attempts: [],
+          providerThreads: [
+            {
+              id: providerThreadId,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: sessionId,
+              status: "idle",
+              nativeThreadRef: {
+                driver,
+                nativeId: "native:prepare-shutdown",
+                strength: "strong",
+              },
+            },
+          ],
+          providerSessions: [
+            {
+              id: sessionId,
+              driver,
+              providerInstanceId: instanceId,
+              status: "ready",
+            },
+          ],
+          providerTurns: [],
+          runtimeRequests: [],
+          turnItems: [],
+        } as unknown as OrchestrationV2ThreadProjection;
+
+        const recoveryService = yield* ProviderRuntimeRecoveryService.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+              Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+                getRecoveryThreadIds: () => Effect.succeed([threadId]),
+                getRuntimeRecoveryProjection: () => Effect.succeed(projection),
+              } as unknown as ProjectionStore.ProjectionStoreV2Shape),
+              Layer.succeed(IdAllocator.IdAllocatorV2, {} as never),
+            ),
+          ),
+        );
+
+        yield* recoveryService.prepareForShutdown;
+        const prepared = yield* outbox.get(`effect:restart-continuation:${run2Id}`);
+        assert.isTrue(Option.isSome(prepared));
+        if (Option.isSome(prepared)) {
+          assert.deepEqual(prepared.value.request, {
+            type: "provider-runtime.continue",
+            sourceRunId: run2Id,
+            processLossCount: 0,
+            recovery: savedRecovery,
+          });
+        }
+      }).pipe(Effect.provide(layer));
+    }),
+);

@@ -421,6 +421,7 @@ describe("watchAntigravityPromptOutcome", () => {
             }),
             resumeWith: "continue",
             maxResumes: 5,
+            sawModelProgress: true,
           },
         );
       }
@@ -458,12 +459,15 @@ describe("watchAntigravityPromptOutcome", () => {
           [TOOL, reply],
           [ERROR_MESSAGE, REQUEST_EOF_ERROR],
         ]),
-        reusable({
-          class: "transport_error",
-          message: "There was a network issue connecting to Antigravity. Retry this turn.",
-          code: "NETWORK_ERROR",
-          retryable: true,
-        }),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          unknownPromptDelivery: true,
+        },
       );
       assert.deepEqual(
         yield* turn([
@@ -481,6 +485,7 @@ describe("watchAntigravityPromptOutcome", () => {
           }),
           resumeWith: "continue",
           maxResumes: 5,
+          sawModelProgress: true,
         },
       );
       assert.deepEqual(yield* turn([[ERROR_MESSAGE, STREAM_IDLE_TIMEOUT_ERROR]]), {
@@ -597,6 +602,93 @@ describe("watchAntigravityPromptOutcome", () => {
           }),
           resumeWith: "continue",
           maxResumes: 5,
+        },
+      );
+      // Prompt receipt and model progress are scoped to the failed steer, not prompt A's baseline.
+      assert.deepEqual(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [[ERROR_MESSAGE, REQUEST_EOF_ERROR]],
+        ),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "resend",
+          maxResumes: 5,
+        },
+      );
+      assert.deepEqual(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [
+            [TOOL, reply],
+            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+          ],
+        ),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          unknownPromptDelivery: true,
+        },
+      );
+      assert.deepEqual(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+          ],
+        ),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          maxResumes: 5,
+        },
+      );
+      assert.deepEqual(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+          ],
+        ),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "There was a network issue connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          maxResumes: 5,
+          sawModelProgress: true,
         },
       );
       // Google account verification errors surface the verified continuation link on both

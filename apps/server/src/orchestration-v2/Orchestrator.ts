@@ -20580,6 +20580,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
+        const archivedThreadIds: Array<ThreadId> =
+          command.type === "thread.archive" ? [command.threadId] : [];
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
           const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
@@ -20607,12 +20609,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             events,
             effects,
           );
+          if (command.type === "thread.archive") {
+            archivedThreadIds.push(threadId);
+          }
+        }
+        if (command.type === "thread.archive") {
+          cancelUnsettledEffects = {
+            threadIds: archivedThreadIds,
+            effectTypes: ["provider-runtime.continue"],
+            reason: `Thread ${command.threadId} was archived.`,
+          };
         }
         break;
       }
       case "thread.settle":
-      case "thread.unsettle":
       case "thread.snooze":
+      case "provider.switch":
+        yield* dispatchThreadMutation(command, events, effects);
+        cancelUnsettledEffects = {
+          effectTypes: ["provider-runtime.continue"],
+          reason:
+            command.type === "thread.settle"
+              ? `Thread ${command.threadId} was settled.`
+              : command.type === "thread.snooze"
+                ? `Thread ${command.threadId} was snoozed.`
+                : `Provider switched on thread ${command.threadId}.`,
+        };
+        break;
+      case "thread.model-selection.set":
+        yield* dispatchThreadMutation(command, events, effects);
+        if ((yield* Ref.get(events)).some((event) => event.type === "thread.provider-switched")) {
+          cancelUnsettledEffects = {
+            effectTypes: ["provider-runtime.continue"],
+            reason: `Provider switched on thread ${command.threadId}.`,
+          };
+        }
+        break;
+      case "thread.unsettle":
       case "thread.unsnooze":
       case "thread.auto-settle.set":
       case "thread.pin":
@@ -20635,8 +20668,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.workspace.move":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
-      case "thread.model-selection.set":
-      case "provider.switch":
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.metadata.update": {
@@ -20937,6 +20968,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "checkpoint.rollback":
         yield* dispatchCheckpointRollback(command, events, effects);
+        cancelUnsettledEffects = {
+          effectTypes: ["provider-runtime.continue"],
+          reason: `Superseded by rollback ${command.commandId}.`,
+        };
         break;
       case "checkpoint.rollback.fail":
         yield* dispatchCheckpointRollbackFail(command, events);
@@ -21314,35 +21349,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // A replay plans nothing, so an interrupt between the commit and its starts would strand them.
     // The starts run interruptible: one cut short hands over to its background retry.
-    const pendingCrashContinuationToCancel =
+    const pendingCrashContinuationsToCancel =
       plan.cancelUnsettledEffects?.effectTypes.includes("provider-runtime.continue") === true &&
       (command.type === "thread.stop" ||
         command.type === "run.interrupt" ||
         command.type === "message.dispatch" ||
         command.type === "queue.resume" ||
-        command.type === "queued-run.start")
-        ? yield* Effect.gen(function* () {
-            const targetThreadId = commandThreadId(command);
-            const pending = (yield* effectOutbox.listUnsettledContinuations(targetThreadId)).find(
-              (candidate) =>
-                candidate.status === "pending" &&
-                candidate.request.type === "provider-runtime.continue" &&
-                (candidate.id.startsWith("effect:crash-continuation:") ||
-                  candidate.request.cause === "provider_exit"),
-            );
-            if (pending === undefined || pending.request.type !== "provider-runtime.continue") {
-              return undefined;
-            }
-            const { sourceRunId } = pending.request;
-            const { runs, providerThreads } = yield* projectionStore.getThreadRecords(
-              targetThreadId,
-              ["runs", "providerThreads"],
-            );
-            const run = runs.find((candidate) => candidate.id === sourceRunId);
-            if (run === undefined) return undefined;
-            return { run, runs, providerThreads, effect: pending } as const;
-          }).pipe(Effect.orElseSucceed(() => undefined))
-        : undefined;
+        command.type === "queued-run.start" ||
+        command.type === "checkpoint.rollback" ||
+        command.type === "thread.archive" ||
+        command.type === "provider.switch" ||
+        command.type === "thread.model-selection.set" ||
+        command.type === "thread.settle" ||
+        command.type === "thread.snooze")
+        ? yield* Effect.forEach(
+            Array.from(
+              new Set(plan.cancelUnsettledEffects.threadIds ?? [commandThreadId(command)]),
+            ),
+            (targetThreadId) =>
+              Effect.gen(function* () {
+                const unsettled = (yield* effectOutbox.listUnsettledContinuations(
+                  targetThreadId,
+                )).find(
+                  (candidate) =>
+                    (candidate.status === "pending" || candidate.status === "running") &&
+                    candidate.request.type === "provider-runtime.continue" &&
+                    (candidate.id.startsWith("effect:crash-continuation:") ||
+                      candidate.request.cause === "provider_exit"),
+                );
+                if (
+                  unsettled === undefined ||
+                  unsettled.request.type !== "provider-runtime.continue"
+                ) {
+                  return undefined;
+                }
+                const { sourceRunId } = unsettled.request;
+                const { runs, providerThreads } = yield* projectionStore.getThreadRecords(
+                  targetThreadId,
+                  ["runs", "providerThreads"],
+                );
+                const run = runs.find((candidate) => candidate.id === sourceRunId);
+                if (run === undefined) return undefined;
+                return {
+                  threadId: targetThreadId,
+                  run,
+                  runs,
+                  providerThreads,
+                  effect: unsettled,
+                } as const;
+              }).pipe(Effect.orElseSucceed(() => undefined)),
+          ).pipe(Effect.map((items) => items.filter((item) => item !== undefined)))
+        : [];
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
@@ -21405,65 +21462,89 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           committed.committed &&
           committed.cancelledEffectCount > 0 &&
-          pendingCrashContinuationToCancel !== undefined
+          pendingCrashContinuationsToCancel.length > 0
         ) {
           const cancelledOutcome =
             command.type === "thread.stop" || command.type === "run.interrupt"
               ? ("stopped" as const)
               : ("superseded" as const);
-          const cancelledReq = pendingCrashContinuationToCancel.effect.request;
-          const cancelledRecovery =
-            cancelledReq.type === "provider-runtime.continue" ? cancelledReq.recovery : undefined;
-          const cancelledProviderThread = pendingCrashContinuationToCancel.providerThreads.find(
-            (candidate) => candidate.id === pendingCrashContinuationToCancel.run.providerThreadId,
-          );
-          const cancelledProvider = FeatureMetrics.providerKind(
-            cancelledProviderThread?.driver ??
-              pendingCrashContinuationToCancel.run.providerInstanceId,
-          );
-          const cancelledKind = cancelledRecovery?.kind ?? "crash";
-          yield* FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
-            provider: cancelledProvider,
-            outcome: cancelledOutcome,
-            kind: cancelledKind,
-            ...(cancelledRecovery === undefined
-              ? {}
-              : { attempt: recoveryAttemptBucket(cancelledRecovery.attempt) }),
-            ...(cancelledRecovery?.progressBeforeFailure === undefined
-              ? {}
-              : { progress: cancelledRecovery.progressBeforeFailure ? "true" : "false" }),
-          });
-          yield* FeatureMetrics.sample(
-            FeatureMetrics.providerRecoveryDuration,
-            recoveryEpisodeDurationMs(
-              pendingCrashContinuationToCancel.run,
-              pendingCrashContinuationToCancel.runs,
-              acceptedAt,
-            ),
-            {
+          for (const cancelled of pendingCrashContinuationsToCancel) {
+            const refreshed = yield* effectOutbox
+              .get(cancelled.effect.id)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isSome(refreshed) && refreshed.value.status !== "cancelled") {
+              continue;
+            }
+            const cancelledReq = cancelled.effect.request;
+            const cancelledRecovery =
+              cancelledReq.type === "provider-runtime.continue" ? cancelledReq.recovery : undefined;
+            const cancelledProviderThread = cancelled.providerThreads.find(
+              (candidate) => candidate.id === cancelled.run.providerThreadId,
+            );
+            const cancelledProvider = FeatureMetrics.providerKind(
+              cancelledProviderThread?.driver ?? cancelled.run.providerInstanceId,
+            );
+            const cancelledKind = cancelledRecovery?.kind ?? "crash";
+            yield* FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
               provider: cancelledProvider,
-              kind: cancelledKind,
               outcome: cancelledOutcome,
-            },
-          );
-          const cancelledThreadId = commandThreadId(command);
-          yield* threadReactions.run(
-            cancelledThreadId,
-            threadDispatch
-              .withLock(
-                cancelledThreadId,
-                requeueUnreadSteers(cancelledThreadId, [pendingCrashContinuationToCancel.run.id]),
-              )
-              .pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Failed to requeue unread steers after cancelled recovery", {
-                    threadId: cancelledThreadId,
-                    runId: pendingCrashContinuationToCancel.run.id,
-                    cause,
-                  }),
+              kind: cancelledKind,
+              ...(cancelledRecovery === undefined
+                ? {}
+                : { attempt: recoveryAttemptBucket(cancelledRecovery.attempt) }),
+              ...(cancelledRecovery?.progressBeforeFailure === undefined
+                ? {}
+                : { progress: cancelledRecovery.progressBeforeFailure ? "true" : "false" }),
+            });
+            yield* FeatureMetrics.sample(
+              FeatureMetrics.providerRecoveryDuration,
+              recoveryEpisodeDurationMs(cancelled.run, cancelled.runs, acceptedAt),
+              {
+                provider: cancelledProvider,
+                kind: cancelledKind,
+                outcome: cancelledOutcome,
+              },
+            );
+            if (cancelledOutcome === "stopped") {
+              yield* threadReactions.run(
+                cancelled.threadId,
+                recoverDelegatedTask(cancelled.threadId, { sourceRunId: cancelled.run.id }).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to recover delegated task after cancelled recovery", {
+                      threadId: cancelled.threadId,
+                      runId: cancelled.run.id,
+                      cause,
+                    }),
+                  ),
                 ),
-              ),
-          );
+              );
+            } else if (
+              command.type !== "checkpoint.rollback" &&
+              command.type !== "thread.archive" &&
+              command.type !== "thread.settle"
+            ) {
+              yield* threadReactions.run(
+                cancelled.threadId,
+                threadDispatch
+                  .withLock(
+                    cancelled.threadId,
+                    requeueUnreadSteers(cancelled.threadId, [cancelled.run.id]),
+                  )
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning(
+                        "Failed to requeue unread steers after cancelled recovery",
+                        {
+                          threadId: cancelled.threadId,
+                          runId: cancelled.run.id,
+                          cause,
+                        },
+                      ),
+                    ),
+                  ),
+              );
+            }
+          }
         }
         // No run update follows a Stop that reaches a failed restart continuation before its retry.
         if (command.type === "thread.stop" || command.type === "run.interrupt") {

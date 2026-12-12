@@ -126,6 +126,7 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
+  NonNegativeInt,
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
   isCompactionCommandMessage,
@@ -6247,6 +6248,7 @@ interface ClaudeNetworkRetryEvidence {
   lastRetryErrorStatus: number | null;
   modelOutputAfterLastRetry: boolean;
   recordedNonNetworkFailure: boolean;
+  networkRetryCount: number;
 }
 
 const CLAUDE_NON_NETWORK_ASSISTANT_ERRORS: ReadonlySet<string> = new Set([
@@ -6256,6 +6258,7 @@ const CLAUDE_NON_NETWORK_ASSISTANT_ERRORS: ReadonlySet<string> = new Set([
   "verification_required",
   "billing_error",
   "rate_limit",
+  "overloaded",
   "invalid_request",
   "model_not_found",
   "max_output_tokens",
@@ -6307,6 +6310,23 @@ function isNonNetworkClaudeResultText(text: string): boolean {
       trimmed,
     )
   );
+}
+
+function isClaudeSyntheticApiErrorAssistantMessage(message: SDKMessage): boolean {
+  if (message.type !== "assistant" || message.message.model !== "<synthetic>") {
+    return false;
+  }
+  if (message.error !== undefined) {
+    return true;
+  }
+  if ("local_command_source" in message) {
+    return false;
+  }
+  const text = textFromClaudeContent(message.message.content).trim();
+  if (text.length === 0) {
+    return false;
+  }
+  return /^API Error:/iu.test(text) || isNonNetworkClaudeResultText(text);
 }
 
 function providerFailureFromResult(
@@ -8861,6 +8881,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const isTurnLegitimatelyBusy = Effect.fn("ClaudeAdapterV2.isTurnLegitimatelyBusy")(
           function* (context: ActiveClaudeTurnContext) {
+            if ((yield* Ref.get(activeTurn)) !== context) return false;
             if (context.toolCalls.size > 0) return true;
             if (context.compaction?.status === "running") return true;
             if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return true;
@@ -8934,6 +8955,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (retry?.lastAttemptAt !== attemptAt) return;
             const unresponsiveFailure =
               retry.failure.class === "usage_limit" ||
+              retry.failure.code === "api_error_529" ||
+              retry.failure.code === "overloaded" ||
               context.networkRetryEvidence.recordedNonNetworkFailure
                 ? undefined
                 : makeProviderFailure({
@@ -12261,6 +12284,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const releaseHeldResult = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
           const heldResult = context.heldResult;
           if (context.pendingSteers.size > 0 || heldResult === undefined) return;
+          if ((yield* Ref.get(queryContext))?.stalledShutdown === true) return;
           // Stop cancels the steers Claude still holds.
           const interrupted = (yield* Ref.get(interruptedTurns)).has(context.providerTurnId);
           yield* finalizeActiveTurn({
@@ -12559,6 +12583,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         retry: providerRetry.retry,
                         retryStartedAt: providerRetry.startedAt,
                       }),
+                  ...(input.failure?.class === "transport_error" &&
+                  input.failure.code === "NETWORK_ERROR" &&
+                  input.context.networkRetryEvidence.networkRetryCount > 0
+                    ? {
+                        priorNetworkRetries: NonNegativeInt.make(
+                          input.context.networkRetryEvidence.networkRetryCount,
+                        ),
+                      }
+                    : {}),
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 }
@@ -13900,7 +13933,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
           }
           const focusedPlugin = claudeFocusRequestedPanePlugin(message);
-          if (focusedPlugin !== null && context === (yield* Ref.get(activeTurn))) {
+          if (
+            focusedPlugin !== null &&
+            !liveQuery.stalledShutdown &&
+            context === (yield* Ref.get(activeTurn))
+          ) {
             yield* Effect.logWarning("orchestration-v2.claude-mod-pane-focus-unsupported", {
               providerTurnId: context.providerTurnId,
               plugin: focusedPlugin,
@@ -14075,6 +14112,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   (event.delta.type === "input_json_delta" && event.delta.partial_json.length > 0)))
             ) {
               context.networkRetryEvidence.modelOutputAfterLastRetry = true;
+              context.networkRetryEvidence.networkRetryCount = 0;
             }
             const reasoning = context.reasoning;
             if (event.type === "message_start") {
@@ -14276,6 +14314,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               if (hasClaudeModelOutput(message)) {
                 context.networkRetryEvidence.modelOutputAfterLastRetry = true;
+                context.networkRetryEvidence.networkRetryCount = 0;
               }
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
               if (message.message.model && message.message.model !== "<synthetic>") {
@@ -14286,7 +14325,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 );
               }
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
-              context.nativeMessageCursor = message.uuid;
+              // Synthetic CLI API error placeholders are not real assistant turns either.
+              if (!isClaudeSyntheticApiErrorAssistantMessage(message)) {
+                context.nativeMessageCursor = message.uuid;
+              }
               context.latestAssistantRateLimit =
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
@@ -14544,21 +14586,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           if (message.type === "system" && message.subtype === "api_retry") {
             const updatedAt = yield* DateTime.now;
+            const attempt = Math.max(1, Math.trunc(message.attempt));
             context.networkRetryEvidence.lastRetryError = message.error;
             context.networkRetryEvidence.lastRetryErrorStatus = message.error_status;
             context.networkRetryEvidence.modelOutputAfterLastRetry = false;
+            if (
+              message.error_status === null &&
+              (message.error === "unknown" || message.error === "server_error")
+            ) {
+              context.networkRetryEvidence.networkRetryCount = Math.max(
+                context.networkRetryEvidence.networkRetryCount + 1,
+                attempt,
+              );
+            }
             if (
               isClaudeNonNetworkAssistantError(message.error) ||
               message.error_status === 401 ||
               message.error_status === 402 ||
               message.error_status === 403 ||
-              message.error_status === 429
+              message.error_status === 429 ||
+              message.error_status === 529
             ) {
               context.networkRetryEvidence.recordedNonNetworkFailure = true;
             }
             const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
             const retry: OrchestrationV2ProviderRetry = {
-              attempt: Math.max(1, Math.trunc(message.attempt)),
+              attempt,
               maxAttempts: Math.max(1, Math.trunc(message.max_retries)),
               retryDelayMs: Math.max(0, Math.trunc(message.retry_delay_ms)),
             };
@@ -15233,7 +15286,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
           }
           const assistantText = assistantTextFromSdkMessage(message);
-          if (message.type === "assistant" && assistantParentToolUseId === null) {
+          if (
+            message.type === "assistant" &&
+            assistantParentToolUseId === null &&
+            !isClaudeSyntheticApiErrorAssistantMessage(message)
+          ) {
             context.assistant.lastReply = streamedSnapshotReply;
           }
           if (
@@ -15283,6 +15340,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           ) {
             return;
           }
+          // Synthetic CLI API error frames precede a failed result and must not emit assistant progress.
+          if (isClaudeSyntheticApiErrorAssistantMessage(message)) {
+            if (assistantText !== null && assistantText.text.length > 0) {
+              context.assistant.noticeTexts.add(normalizeClaudeResultText(assistantText.text));
+            }
+            return;
+          }
           if (assistantText !== null && assistantText.text.length > 0) {
             const text =
               streamedSnapshotReply === null ? assistantText.text : unstreamedSnapshotText.join("");
@@ -15299,6 +15363,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 startedAt,
               };
             }
+            return;
+          }
+
+          // Once failStalledTurn claims shutdown, keep terminal settlement with the watchdog
+          // until child exit is confirmed so an interrupt result cannot finalize early.
+          if (message.type === "result" && liveQuery.stalledShutdown) {
             return;
           }
 
@@ -15578,6 +15648,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               return;
             }
+            if (liveQuery.stalledShutdown) {
+              return;
+            }
             const preInitFailure =
               status === "failed" && message.num_turns === 0 && claudeQueryLeftNoSession(liveQuery);
             const corruptedMedia =
@@ -15775,7 +15848,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               context.promptStarted = true;
             }
             // Previously recorded prompt uuids complete without starting a turn.
-            if (lifecycle.state === "completed" && !context.promptStarted) {
+            if (
+              lifecycle.state === "completed" &&
+              !context.promptStarted &&
+              !liveQuery.stalledShutdown
+            ) {
               yield* Effect.logWarning("orchestration-v2.claude-prompt-completed-without-turn", {
                 providerTurnId: context.providerTurnId,
                 promptUuid: context.promptUuid,
@@ -17975,6 +18052,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 lastRetryErrorStatus: null,
                 modelOutputAfterLastRetry: false,
                 recordedNonNetworkFailure: false,
+                networkRetryCount: 0,
               },
               compactionFailure: null,
               nativeSessionTitle: null,

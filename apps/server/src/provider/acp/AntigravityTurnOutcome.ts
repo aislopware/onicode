@@ -118,6 +118,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly sawModelProgress: boolean;
   readonly promptReceived: boolean;
   readonly promptAbsent: boolean;
   readonly permissionDeniedAbort: boolean;
@@ -209,20 +210,26 @@ const lastStepAfter =
           antigravityPlannerStepHasToolCalls(full.payload) === false;
       }
     }
+    // Turn-wide: a 404 after the model answered earlier in the turn is transient, not an unknown model.
     const reachedModel =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    // Prompt-scoped: receipt and model progress are checked only in this prompt's trajectory window.
+    const sawModelProgress =
+      database
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+        .get(index, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     const hasUserInput =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-        .get(turnStartIndex, USER_INPUT_STEP_TYPE) !== undefined;
-    const promptReceived = reachedModel || hasUserInput;
+        .get(index, USER_INPUT_STEP_TYPE) !== undefined;
+    const promptReceived = sawModelProgress || hasUserInput;
     const hasNonErrorStep =
       promptReceived ||
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type != ? LIMIT 1")
-        .get(turnStartIndex, ERROR_STEP_TYPE) !== undefined;
+        .get(index, ERROR_STEP_TYPE) !== undefined;
     const promptAbsent = !hasNonErrorStep;
     let permissionDeniedAbort = false;
     if (hasStatus && row.type !== ERROR_STEP_TYPE && row.type !== PLANNER_RESPONSE_STEP_TYPE) {
@@ -259,6 +266,7 @@ const lastStepAfter =
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
+      sawModelProgress,
       promptReceived,
       promptAbsent,
       permissionDeniedAbort,
@@ -339,6 +347,8 @@ function turnFailure(
       readonly resumeWith?: string;
       readonly maxResumes?: number;
       readonly retryDelayMs?: number | null;
+      readonly sawModelProgress?: boolean;
+      readonly unknownPromptDelivery?: boolean;
     }
   | undefined {
   const errorText =
@@ -459,12 +469,13 @@ function turnFailure(
         code: streamIdleTimeout ? "STREAM_IDLE_TIMEOUT" : "NETWORK_ERROR",
         retryable: true,
       });
-      if (step?.reachedModel === true || step?.promptReceived === true) {
+      if (step?.promptReceived === true) {
         return {
           failure,
           threadDisposition: "reusable",
           resumeWith: "continue",
           maxResumes: ANTIGRAVITY_NETWORK_MAX_RETRIES,
+          ...(step.sawModelProgress ? { sawModelProgress: true } : {}),
         };
       }
       if (step?.promptAbsent === true) {
@@ -475,7 +486,10 @@ function turnFailure(
           maxResumes: ANTIGRAVITY_NETWORK_MAX_RETRIES,
         };
       }
-      return reusable(failure);
+      return {
+        ...reusable(failure),
+        unknownPromptDelivery: true,
+      };
     }
   }
   const capacityReason = CAPACITY_REASON.exec(text)?.[1];

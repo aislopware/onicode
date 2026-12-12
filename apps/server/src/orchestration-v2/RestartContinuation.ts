@@ -9,10 +9,14 @@ import {
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
+import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
-import type { OrchestrationEffectRecoveryV2 } from "./EffectOutbox.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import type {
   ProjectionRecordField,
   ProjectionRecordFilter,
@@ -69,9 +73,12 @@ export function restartContinuationBlocked(
   source: OrchestrationV2Run,
   now: DateTime.Utc,
   settled: boolean,
+  rollbackPending = false,
 ): boolean {
   const { thread } = projection;
   if (
+    rollbackPending ||
+    source.status === "rolled_back" ||
     thread.archivedAt !== null ||
     thread.deletedAt !== null ||
     thread.settledOverride === "settled" ||
@@ -265,7 +272,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     readonly sourceRunId: RunId;
     readonly processLossCount?: number;
     readonly cause?: BackgroundWorkLossCause;
-    readonly recovery?: OrchestrationEffectRecoveryV2;
+    readonly recovery?: EffectOutbox.OrchestrationEffectRecoveryV2;
+    readonly priorInTurnRetriesByRunId?: ReadonlyMap<RunId, number>;
+    readonly priorProgressByRunId?: ReadonlyMap<RunId, boolean>;
   }) {
     const settings = yield* ServerSettings.ServerSettingsService;
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -307,12 +316,154 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       sourceProviderThread?.driver ?? source.providerInstanceId,
     );
     const now = yield* DateTime.now;
+    const outboxOption = yield* Effect.serviceOption(EffectOutbox.EffectOutboxV2);
+    const sqlOption = Option.isSome(outboxOption)
+      ? Option.none<SqlClient.SqlClient>()
+      : yield* Effect.serviceOption(SqlClient.SqlClient);
+    const rollbackPending =
+      projection.thread.rollbackRequestId === undefined
+        ? false
+        : Option.isSome(outboxOption)
+          ? yield* outboxOption.value.listByCommandId(projection.thread.rollbackRequestId).pipe(
+              Effect.map((effects) =>
+                effects.some(
+                  (effect) =>
+                    effect.request.type === "provider-thread.rollback" &&
+                    (effect.status === "pending" || effect.status === "running"),
+                ),
+              ),
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                () => Effect.succeed(false),
+              ),
+            )
+          : Option.isSome(sqlOption)
+            ? yield* sqlOption.value`
+                SELECT 1
+                FROM orchestration_v2_effect_outbox
+                WHERE command_id = ${projection.thread.rollbackRequestId}
+                  AND effect_type = 'provider-thread.rollback'
+                  AND status IN ('pending', 'running')
+                LIMIT 1
+              `.pipe(
+                NodeSqliteClient.readOnly,
+                Effect.map((rows) => rows.length > 0),
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  () => Effect.succeed(false),
+                ),
+              )
+            : false;
+    const chainRunIds = providerCrash ? recoveryChainRunIds(source, projection.runs) : [];
     const chainTurnItems = providerCrash
       ? (yield* threads.getThreadRecords(input.threadId, ["turnItems"], {
-          turnItemRunIds: recoveryChainRunIds(source, projection.runs),
+          turnItemRunIds: chainRunIds,
           turnItemTypes: RECOVERY_PROGRESS_TURN_ITEM_TYPES,
         })).turnItems
       : projection.turnItems;
+    let loadedPriorInTurn: Map<RunId, number> | undefined;
+    let loadedPriorProgress: Map<RunId, boolean> | undefined;
+    if (
+      providerCrash &&
+      chainRunIds.length > 1 &&
+      (input.priorInTurnRetriesByRunId === undefined || input.priorProgressByRunId === undefined)
+    ) {
+      const priorRunIdSet = new Set(chainRunIds.filter((id) => id !== source.id));
+      const priorRuns = projection.runs.filter((run) => priorRunIdSet.has(run.id));
+      const priorInTurn = new Map<RunId, number>();
+      const priorProgress = new Map<RunId, boolean>();
+      if (priorRuns.length > 0 && Option.isSome(outboxOption)) {
+        const outbox = outboxOption.value;
+        for (const run of priorRuns) {
+          const isOwnFailure =
+            classifyRecoveryFailure(latestRootProviderFailure(run, chainTurnItems)) !== undefined;
+          const candidates = yield* Effect.forEach(
+            [`effect:crash-continuation:${run.id}`, `effect:restart-continuation:${run.id}`],
+            (effectId) =>
+              outbox.get(effectId).pipe(
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  () => Effect.succeedNone,
+                ),
+              ),
+          );
+          for (const opt of candidates) {
+            if (Option.isNone(opt)) continue;
+            const effect = opt.value;
+            if (
+              effect.request.type !== "provider-runtime.continue" ||
+              effect.request.sourceRunId !== run.id ||
+              effect.request.recovery === undefined
+            ) {
+              continue;
+            }
+            const isCrashEffect = effect.id === `effect:crash-continuation:${run.id}`;
+            if (!isCrashEffect && !isOwnFailure) continue;
+            const attempts = effect.request.recovery.priorInTurnAttempts;
+            if (attempts !== undefined && attempts > 0) {
+              priorInTurn.set(run.id, Math.max(priorInTurn.get(run.id) ?? 0, attempts));
+            }
+            if (effect.request.recovery.progressBeforeFailure === true) {
+              priorProgress.set(run.id, true);
+            }
+          }
+        }
+      } else if (priorRuns.length > 0 && Option.isSome(sqlOption)) {
+        const sql = sqlOption.value;
+        const priorRunsById = new Map(priorRuns.map((run) => [run.id, run]));
+        const effectIds = priorRuns.flatMap((run) => [
+          `effect:crash-continuation:${run.id}`,
+          `effect:restart-continuation:${run.id}`,
+        ]);
+        const rows = yield* sql<{
+          readonly effect_id: string;
+          readonly source_run_id: string | null;
+          readonly prior_in_turn_attempts: number | null;
+          readonly progress_before_failure: number | boolean | null;
+        }>`
+          SELECT
+            effect_id,
+            json_extract(payload_json, '$.sourceRunId') AS source_run_id,
+            json_extract(payload_json, '$.recovery.priorInTurnAttempts') AS prior_in_turn_attempts,
+            json_extract(payload_json, '$.recovery.progressBeforeFailure') AS progress_before_failure
+          FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${input.threadId}
+            AND effect_id IN ${sql.in(effectIds)}
+            AND json_extract(payload_json, '$.recovery') IS NOT NULL
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            () => Effect.succeed([]),
+          ),
+        );
+        for (const row of rows) {
+          if (typeof row.source_run_id !== "string") continue;
+          const run = priorRunsById.get(row.source_run_id as RunId);
+          if (run === undefined) continue;
+          const isCrashEffect = row.effect_id === `effect:crash-continuation:${run.id}`;
+          if (
+            !isCrashEffect &&
+            classifyRecoveryFailure(latestRootProviderFailure(run, chainTurnItems)) === undefined
+          ) {
+            continue;
+          }
+          if (typeof row.prior_in_turn_attempts === "number" && row.prior_in_turn_attempts > 0) {
+            priorInTurn.set(
+              run.id,
+              Math.max(priorInTurn.get(run.id) ?? 0, row.prior_in_turn_attempts),
+            );
+          }
+          if (row.progress_before_failure === 1 || row.progress_before_failure === true) {
+            priorProgress.set(run.id, true);
+          }
+        }
+      }
+      loadedPriorInTurn = priorInTurn;
+      loadedPriorProgress = priorProgress;
+    }
+    const priorInTurnRetriesByRunId = input.priorInTurnRetriesByRunId ?? loadedPriorInTurn;
+    const priorProgressByRunId = input.priorProgressByRunId ?? loadedPriorProgress;
     const recoveryDecision = providerCrash
       ? evaluateRecoveryBudget({
           sourceRun: source,
@@ -324,6 +475,12 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
             ? { currentRunMadeProgress: true }
             : {}),
           priorNetworkRetries: input.recovery?.priorInTurnAttempts ?? 0,
+          ...(priorInTurnRetriesByRunId !== undefined && priorInTurnRetriesByRunId.size > 0
+            ? { priorInTurnRetriesByRunId }
+            : {}),
+          ...(priorProgressByRunId !== undefined && priorProgressByRunId.size > 0
+            ? { priorProgressByRunId }
+            : {}),
         })
       : undefined;
     const effectiveKind: RecoveryKind | undefined =
@@ -384,6 +541,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           source,
           now,
           isProviderRecovery || isRestartNoteSource(source, projection.providerTurns),
+          rollbackPending,
         )
       ) {
         yield* recordRecoveryOutcome("blocked");
@@ -486,7 +644,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           : CONTINUE_PROMPT;
       const text =
         promptDropped && sourceMessage !== undefined
-          ? sourceMessage.text
+          ? noteText !== undefined && source.restartContinuationOfRunId === undefined
+            ? `${noteText}\n\n${sourceMessage.text}`
+            : sourceMessage.text
           : noteText === undefined
             ? baseContinuePrompt
             : note.settled
@@ -523,6 +683,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           threadId: input.threadId,
           messageId,
           text,
+          ...(promptDropped && sourceMessage?.context !== undefined
+            ? { context: sourceMessage.context }
+            : {}),
           notification: {
             source: { kind: "system" },
             outcome: "updated",

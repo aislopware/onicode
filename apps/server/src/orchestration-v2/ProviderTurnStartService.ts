@@ -33,6 +33,7 @@ import {
   NodeId,
   ThreadId,
 } from "@onicode/contracts";
+import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -44,6 +45,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
@@ -112,6 +114,7 @@ import {
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@onicode/provider-core/server/failure";
+import { MAX_NO_PROGRESS_ATTEMPTS } from "./RecoveryBudget.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -571,6 +574,7 @@ export const layer: Layer.Layer<
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | TaskFolders.TaskFolders
   | ThreadWorktreeRestore
+  | SqlClient.SqlClient
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
@@ -592,6 +596,49 @@ export const layer: Layer.Layer<
     const instructions = yield* InstructionsService;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const sql = yield* SqlClient.SqlClient;
+
+    const loadRemainingNetworkRetries = (
+      threadId: ThreadId,
+      sourceRunId: RunId | undefined,
+    ): Effect.Effect<number | undefined> => {
+      if (sourceRunId === undefined) return Effect.undefined;
+      const crashEffectId = `effect:crash-continuation:${sourceRunId}`;
+      const restartEffectId = `effect:restart-continuation:${sourceRunId}`;
+      return sql<{
+        readonly effect_id: string;
+        readonly kind: string | null;
+        readonly attempt: number | null;
+        readonly progress_before_failure: number | boolean | null;
+      }>`
+        SELECT
+          effect_id,
+          json_extract(payload_json, '$.recovery.kind') AS kind,
+          json_extract(payload_json, '$.recovery.attempt') AS attempt,
+          json_extract(payload_json, '$.recovery.progressBeforeFailure') AS progress_before_failure
+        FROM orchestration_v2_effect_outbox
+        WHERE thread_id = ${threadId}
+          AND effect_id IN (${crashEffectId}, ${restartEffectId})
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => {
+          const row =
+            rows.find((candidate) => candidate.effect_id === crashEffectId) ??
+            rows.find((candidate) => candidate.effect_id === restartEffectId);
+          if (
+            row === undefined ||
+            row.kind !== "network" ||
+            typeof row.attempt !== "number" ||
+            row.progress_before_failure === 1 ||
+            row.progress_before_failure === true
+          ) {
+            return undefined;
+          }
+          return Math.max(0, MAX_NO_PROGRESS_ATTEMPTS.network - row.attempt);
+        }),
+        Effect.orElseSucceed(() => undefined),
+      );
+    };
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2012,17 +2059,34 @@ export const layer: Layer.Layer<
         const ids = new Set<RunId>();
         if (run.restartContinuationOfRunId === undefined) return ids;
         const runsById = new Map(projection.runs.map((candidate) => [candidate.id, candidate]));
+        const visited = new Set<RunId>();
+        const pendingUnprompted: Array<RunId> = [];
         let cursor: RunId | undefined = run.restartContinuationOfRunId;
-        while (cursor !== undefined && !ids.has(cursor)) {
+        while (cursor !== undefined && !visited.has(cursor)) {
+          visited.add(cursor);
           const source = runsById.get(cursor);
           if (source === undefined || source.providerThreadId !== providerThread.id) break;
           const sourceTurn = latestProviderTurnForAttempt(
             projection.providerTurns,
             source.activeAttemptId,
           );
-          if (sourceTurn?.promptDropped !== true) break;
-          ids.add(source.id);
-          cursor = source.restartContinuationOfRunId;
+          if (sourceTurn?.promptDropped === true) {
+            for (const buffered of pendingUnprompted) ids.add(buffered);
+            pendingUnprompted.length = 0;
+            ids.add(source.id);
+            cursor = source.restartContinuationOfRunId;
+            continue;
+          }
+          if (
+            sourceTurn === undefined &&
+            source.restartContinuationOfRunId !== undefined &&
+            (source.status === "failed" || source.status === "cancelled")
+          ) {
+            pendingUnprompted.push(source.id);
+            cursor = source.restartContinuationOfRunId;
+            continue;
+          }
+          break;
         }
         return ids;
       })();
@@ -2336,6 +2400,22 @@ export const layer: Layer.Layer<
             run,
           );
           const from = Math.max(1, conversation.boundary);
+          const runsWithDeliveredAttempt = new Set(
+            projection.attempts
+              .filter((candidate) => deliveredAttemptIds.has(candidate.id))
+              .map((candidate) => candidate.runId),
+          );
+          // A steering_restart whose later attempt dropped still has accepted earlier output;
+          // keep that run in coveredRuns and exclude only its copied user message item.
+          const omittedResentUserMessageIds = new Map<RunId, MessageId>();
+          for (const source of projection.runs) {
+            if (
+              resentDroppedContinuationRunIds.has(source.id) &&
+              runsWithDeliveredAttempt.has(source.id)
+            ) {
+              omittedResentUserMessageIds.set(source.id, source.userMessageId);
+            }
+          }
           // One kept-run predicate feeds both the stored range and the item filter below, so
           // coverage cannot claim a run the filter excludes. Seeding at `from` preserves
           // `to >= from` when no kept run exists.
@@ -2343,7 +2423,8 @@ export const layer: Layer.Layer<
             conversation.runIds.has(source.id) &&
             source.ordinal < run.ordinal &&
             source.status !== "rolled_back" &&
-            !resentDroppedContinuationRunIds.has(source.id);
+            (!resentDroppedContinuationRunIds.has(source.id) ||
+              omittedResentUserMessageIds.has(source.id));
           const coveredRuns = projection.runs.filter(isIncludedRun);
           const coveredRunIds = new Set(coveredRuns.map((source) => source.id));
           // A steering restart's earlier attempt received the run's own prompt; only the steer is new.
@@ -2378,14 +2459,21 @@ export const layer: Layer.Layer<
                     projection.thread,
                   )).items
                 : []),
-              ...history.filter((item) =>
-                item.runId === null
-                  ? conversation.boundary === 0
-                  : item.runId === run.id
-                    ? restarted &&
-                      !(item.type === "user_message" && item.messageId === run.userMessageId)
-                    : coveredRunIds.has(item.runId),
-              ),
+              ...history.filter((item) => {
+                if (item.runId === null) return conversation.boundary === 0;
+                if (item.runId === run.id) {
+                  return (
+                    restarted &&
+                    !(item.type === "user_message" && item.messageId === run.userMessageId)
+                  );
+                }
+                if (!coveredRunIds.has(item.runId)) return false;
+                const omittedUserMessageId = omittedResentUserMessageIds.get(item.runId);
+                return (
+                  omittedUserMessageId === undefined ||
+                  !(item.type === "user_message" && item.messageId === omittedUserMessageId)
+                );
+              }),
             ],
             createdAt,
           });
@@ -3776,6 +3864,10 @@ export const layer: Layer.Layer<
           oversize: false,
         });
       }
+      const remainingNetworkRetries = yield* loadRemainingNetworkRetries(
+        projection.thread.id,
+        run.restartContinuationOfRunId,
+      );
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -3787,6 +3879,7 @@ export const layer: Layer.Layer<
         providerThread: runningProviderThread,
         attempt: runningAttempt,
         attemptId: attempt.id,
+        ...(remainingNetworkRetries === undefined ? {} : { remainingNetworkRetries }),
         baseline: providerSessions.holdForTurnStart(
           {
             providerSessionId,
