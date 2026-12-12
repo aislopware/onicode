@@ -8606,3 +8606,4 @@ af524659ee	take	resolved ProviderSessionManager.ts requiresAttachment conflict; 
 18961c2b0b	take	fix(web): a right-to-left pull request title in the condensed crumbs keeps its opening words (#53441)
 2daf5fe406	take	applied combined checksQueuedRun || gateScript updatedAt re-read guard and appended new test; verified Manager.test.ts and ScheduledTaskService.test.ts
 8308bf4e07	take	preserved windowsPrefix !== undefined in ProjectionStore INDEXED BY and WHERE BETWEEN while removing insideWorktreePath; updated ProjectionStore.test.ts to test c:/répo/wt/ Unicode folding; verified ProjectionStore, TaskFolders, and ws symlink tests
+d24be88f9f	take	fix(web): terminal links under a spaced folder end at a full-width mark (#53440)
