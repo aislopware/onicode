@@ -5,7 +5,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m as resolveMessage } from "~/i18n/messages";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveXIcon as ArchiveX, Trash2Icon } from "~/icons";
+import { ArchiveIcon, ArchiveXIcon as ArchiveX, CheckCheckIcon, Trash2Icon } from "~/icons";
 import { scopeThreadRef, scopedThreadKey } from "@onicode/client-runtime/environment";
 import { presentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
@@ -23,6 +23,7 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import {
   NO_PROJECT_ICON_FALLBACKS,
@@ -335,9 +336,37 @@ export function ArchivedThreadsPanel() {
     );
   };
 
+  const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
   return (
-    <SettingsPageContainer>
-      {archivedGroups.length === 0 ? (
+    <SettingsPageContainer className={empty ? "min-h-full" : ""}>
+      {empty ? (
+        <SettingsSection
+          id={searchableSetting("archive").id}
+          title={searchableSetting("archive").title}
+          hideTitle
+          variant="plain"
+          className="flex flex-1 flex-col justify-center pt-20"
+        >
+          <PageEmptyState
+            icon={<ArchiveIcon />}
+            title={gt`No archived threads`}
+            description={gt`Threads you archive stay here and can be restored at any time.`}
+          >
+            <PageEmptyTiles>
+              <PageEmptyTile
+                icon={<ArchiveIcon />}
+                title={gt`Archive a thread`}
+                description={gt`From its menu in the sidebar.`}
+              />
+              <PageEmptyTile
+                icon={<CheckCheckIcon />}
+                title={gt`Settled threads`}
+                description={gt`Cleared from Settled.`}
+              />
+            </PageEmptyTiles>
+          </PageEmptyState>
+        </SettingsSection>
+      ) : archivedGroups.length === 0 ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
           title={searchableSetting("archive").title}
@@ -352,16 +381,10 @@ export function ArchivedThreadsPanel() {
                 )}
                 {isLoadingArchive
                   ? gt`Loading archived threads`
-                  : archiveError
-                    ? gt`Could not load archived threads`
-                    : gt`No archived threads`}
+                  : gt`Could not load archived threads`}
               </span>
             }
-            description={
-              isLoadingArchive
-                ? gt`Checking connected environments.`
-                : (archiveError ?? gt`Archived threads will appear here.`)
-            }
+            description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
           />
         </SettingsSection>
       ) : (

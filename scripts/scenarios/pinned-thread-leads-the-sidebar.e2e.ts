@@ -15,12 +15,12 @@ test(
     const older = rows.filter({ hasText: "Older work" });
     await expect(rows.first()).toContainText("Newer work");
 
-    await desktop.chooseFromContextMenu(older, "Pin thread");
+    await desktop.chooseFromContextMenu(older, "Pin");
     await expect(older.getByRole("button", "Unpin thread")).toBeVisible();
     await expect(rows.first()).toContainText("Older work");
     await app.screenshot("pinned");
 
-    await desktop.chooseFromContextMenu(older, "Unpin thread");
+    await desktop.chooseFromContextMenu(older, "Unpin");
     await expect(rows.first()).toContainText("Newer work");
     await expect(older.getByRole("button", "Unpin thread")).toBeHidden();
   },

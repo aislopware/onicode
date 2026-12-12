@@ -8619,3 +8619,48 @@ ce9b29ddf8	take	Ctrl+Shift+[ and ] thread switching on JIS and Brazilian keyboar
 5c88445e86	take	RTL direction on SidebarProjectScopeMenu project name
 4d71cffd00	take	Unify runtimeLayer.ts and ProviderReplayHarness.ts via layerCore preserving Onicode Code Mode/UsageLimitRecoveryWorker/PeerLinks/WorkflowRuntime/NativeMcpImport services
 bcafd50746	take	Recognize ACP MCP calls by toolCall.data.name (dropped upstream tool_call deferred-proxy test; Onicode uses Code Mode)
+82df4493e3	take	added CheckCheckIcon via Hugeicons TickDouble02Icon; preserved fallback project icons
+6539ccb2bc	take	kept Onicode ImportThreadsRow instead of removed /welcome Link
+0c662b3e5f	take	fix(web): settings pick rows fit on one line (#53142)
+ed27d43421	take	kept canEditScripts, onicode.json, settingFieldPaths, wholeScopedKeyManaged, useManagedPolicy
+447c084656	take	kept ArrowRightLeftIcon, SCOPE_SUMMARY_TEMPLATES string call, divide-border
+ce4877b74a	take	kept syncEnvironments & ~/icons; fixed prompt: messages(template.description)
+8a580490aa	take	fix(web): an empty thread shows an icon and a title over its prompt to start (#53226)
+0244187c6c	take	preserved CodeMode, InstructionsProposal, PushHooksByCwd, canManageProviders inside single-card layout
+efa3785f19	take	fix(web): an issue's description comes before its labels and assignees (#53312)
+7d2a45de74	take	fix(web): palette settings results name only their section (#53311)
+ecc3ba7277	take	added settingsScopeNavigation.test.ts for redirectSettingsEntry
+5256a1ceb7	take	kept DisplayedPlan type import alongside foldSearchText
+d5a08b2247	take	preserved Onicode line-clamp-3 wrap-break-word; added dir={textDirection(title)}
+08e24a0db2	take	fix(web): clarify when voice dictation updates the draft (#53482)
+339dcb7e05	take	kept AuthFilesystemReadScope, useContext, requestContextMenuOnMenuKey, ~/icons, ./onicode.ts
+6fbb5829a2	take	fix(shared): preview .dockerignore, .npmignore and other ignore files as text (#53495)
+31680436a1	take	clean with oni-read-aloud-* and aislopware/onicode
+e806f9c5ba	take	dropped removed HostedPromptLinkLanding and unused useRawLocationHref
+ef6c597456	skip	kept Onicode's toast.tsx motion-reduce:[transition:opacity_.2s]: already disables transform/height sliding while preserving gentle opacity fade and shadow-popup
+1a4545a1b6	take	kept fallbackProjects and text-foreground/80; added dir={textDirection(...)}
+8248858ea4	skip	kept Onicode's AudioPreview.logic.ts canPlayAudioWith: already handles audio/wave and unknown aliases plus extensionless aliases, misnamed AIFF refusal, and query/hash paths
+5c322d7832	take	kept Onicode cross-thread focus tests alongside upstream mid-save table
+30283a6791	take	Ported Antigravity post-reply background command detach, preserving Onicode endReleasedTools/background_work.lost, delivery metadata, and runtimeCallbackPermit wake drain
+cf112b9e9e	take	Ported trailing-slash /usage/ close fix
+6e58f91bce	take	Ported scheduled task destination picker trim across client-runtime, web, and classic RN mobile; updated rebase test after moveDraftToThread removal
+d1d555af3a	take	Ported Legal search term on open-source-licenses; dropped removed privacy-policy item
+221c0da518	take	Ported notifyOnCompletion wake caller for oni_thread_launch; updated Onicode agentContextBudget.json measured byte counts
+7997e19e0a	take	Ported detached handoff when branch checked out on destination
+dca7dca53b	take	Ported embedded EPUB clip mediaFragment preservation on OfficeArchive
+563a6821b7	take	Ported atomic worktree removal with moveTree rollback, preserving Onicode removeFolder timeout/forceKillAfter/collectStderrTail and removeEmptyDirectory.ts
+9bbcfe1b92	take	fix(web): Copy as PNG keeps punctuation beside its word in mixed-direction cells (#53506)
+dca0a88f02	take	fix(web): thread context chip lays an RTL title out right to left (#53505)
+1af53402f4	take	Ported trimmed sidebar thread menu (17->11), dropped removed share-guest/hand-off submenu, preserved Sidebar React Compiler hook order and 11-locale i18n parity
+7a2f70e263	take	Adapted Windows forced-colors chosen provider indicator to Onicode ModelPickerProviderTabs Tabs.Indicator
+038f19cc93	take	Ported 15-min watchdog swarm background activity tracking; seeded lastBackgroundProgressTokens at all 3 watchPromptInactivity sites and preserved Onicode replacementScope/steer guards
+512f458beb	take	fix(shared): preview structured YAML suffix attachments as text (#53516)
+5ae735d02d	take	fix(web): play EPUB WAV sources labeled audio/wave (#53518)
+7f20d8ac4e	take	Ported RTL PR title layout in ThreadDetailsPrRow and kept live-title + issue-row tests
+e67464b51d	take	Ported same-origin thread link handling across shared, web, and classic RN mobile; dropped mobile-nitro and hosted-app surfaces, using exact: true and preserving remote-desktop in NON_THREAD_SEGMENTS
+3b7cae88d8	take	Ported container-mounted I/O pressure preference and test
+e82f9db23f	take	fix(shared): writer replies notify the checkpoint worker once per 50 ms (#45709)
+20c78f75a3	take	Ported trailing-slash sidebar utility page matching while preserving /remote-desktop/ route
+2dac00371b	take	fix(web): keep line breaks in secret request reasons (#53535)
+44e42d7925	take	Ported Antigravity steer answer visibility after wakeup tool call; handled finalize_reply before pendingPromptSteers early return
+12ef4bc393	take	Ported Claude failed web_search error text preservation

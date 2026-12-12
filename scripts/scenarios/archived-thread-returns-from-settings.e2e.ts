@@ -12,7 +12,7 @@ test(
     const sidebar = screen.getByRole("navigation", "Threads");
     const row = sidebar.getByTestId("sidebar-row-card").filter({ hasText: "Archive me" });
 
-    await desktop.chooseFromContextMenu(row, "Archive thread");
+    await desktop.chooseFromContextMenu(row, "Archive");
     await expect(row).toBeHidden();
 
     await sidebar.getByRole("button", "Settings").tap();
