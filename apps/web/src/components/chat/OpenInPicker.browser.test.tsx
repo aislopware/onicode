@@ -248,10 +248,6 @@ describe("no detected editor", () => {
 
 describe("pop-out window favorite editor shortcut", () => {
   it("clicks the pop-out file-preview button, honors unavailable, and beats focused terminals without affecting the main window", async () => {
-    await using fixture = await setup();
-    const { screen, FavoriteEditorFallback } = fixture;
-    state.allowed.add(selected);
-
     const frame = document.createElement("iframe");
     document.body.append(frame);
     const popout = frame.contentWindow as Window & typeof globalThis;
@@ -260,6 +256,10 @@ describe("pop-out window favorite editor shortcut", () => {
     using stack = new DisposableStack();
     stack.defer(() => frame.remove());
     stack.defer(registerOpenFavoriteEditorCommand(popout));
+
+    await using fixture = await setup();
+    const { screen, FavoriteEditorFallback } = fixture;
+    state.allowed.add(selected);
 
     const terminalKeys: string[] = [];
     const renderBoth = async ({

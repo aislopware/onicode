@@ -291,6 +291,115 @@ describe("command dispatcher", () => {
     expect(runMainWindowCommand("commandPalette.toggle", event)).toBe(false);
   });
 
+  it("recognizes pop-out-realm confirmation dialogs, keybinding capture, terminal focus, and preview focus", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    using stack = new DisposableStack();
+    stack.defer(() => frame.remove());
+
+    const ran = vi.fn();
+    const captureRan = vi.fn((event: KeyboardEvent) => {
+      event.preventDefault();
+    });
+    const terminalRule = compileResolvedKeybindingRule({
+      key: "t",
+      command: "chat.new",
+      when: "terminalFocus",
+    })!;
+    const previewRule = compileResolvedKeybindingRule({
+      key: "p",
+      command: "chat.newLocal",
+      when: "previewFocus",
+    })!;
+    stack.defer(
+      registerCommands(
+        { "chat.new": ran, "chat.newLocal": ran },
+        { keybindings: () => [terminalRule, previewRule], view: popout },
+      ),
+    );
+    stack.defer(
+      registerCommands(
+        { "chat.new": captureRan },
+        { keybindings: () => bindings([["k", "chat.new"]]), capture: true, view: popout },
+      ),
+    );
+
+    // 1. Pop-out-realm terminal element sets terminalFocus=true.
+    const terminalOwner = popout.document.createElement("div");
+    terminalOwner.setAttribute("data-terminal-owner", "drawer");
+    const terminalInput = popout.document.createElement("textarea");
+    terminalOwner.append(terminalInput);
+    popout.document.body.append(terminalOwner);
+    terminalInput.focus();
+    terminalInput.dispatchEvent(
+      new popout.KeyboardEvent("keydown", { key: "t", cancelable: true, bubbles: true }),
+    );
+    expect(ran).toHaveBeenCalledTimes(1);
+
+    // 2. Pop-out-realm preview element sets previewFocus=true.
+    const previewHost = popout.document.createElement("div");
+    previewHost.setAttribute("data-preview-panel-mode", "inline");
+    const previewNode = popout.document.createElement("div");
+    previewNode.tabIndex = 0;
+    previewHost.append(previewNode);
+    popout.document.body.append(previewHost);
+    previewNode.focus();
+    previewNode.dispatchEvent(
+      new popout.KeyboardEvent("keydown", { key: "p", cancelable: true, bubbles: true }),
+    );
+    expect(ran).toHaveBeenCalledTimes(2);
+
+    // 3. Pop-out-realm [data-keybinding-capture] prevents capture commands from consuming keys.
+    const recorder = popout.document.createElement("div");
+    recorder.setAttribute("data-keybinding-capture", "");
+    const recorderInput = popout.document.createElement("button");
+    recorder.append(recorderInput);
+    popout.document.body.append(recorder);
+    recorderInput.focus();
+    const captureEvent = new popout.KeyboardEvent("keydown", {
+      key: "k",
+      cancelable: true,
+      bubbles: true,
+    });
+    recorderInput.dispatchEvent(captureEvent);
+    expect(captureRan).not.toHaveBeenCalled();
+    expect(captureEvent.defaultPrevented).toBe(false);
+
+    // 4. Pop-out-realm [role="alertdialog"] blocks capture commands, while allowing Enter on its button.
+    const dialog = popout.document.createElement("div");
+    dialog.setAttribute("role", "alertdialog");
+    const confirmButton = popout.document.createElement("button");
+    dialog.append(confirmButton);
+    popout.document.body.append(dialog);
+    confirmButton.focus();
+    const blockedEvent = new popout.KeyboardEvent("keydown", {
+      key: "k",
+      cancelable: true,
+      bubbles: true,
+    });
+    confirmButton.dispatchEvent(blockedEvent);
+    expect(captureRan).not.toHaveBeenCalled();
+    expect(blockedEvent.defaultPrevented).toBe(true);
+
+    const enterRule = bindings([["enter", "chat.new"]]);
+    const enterRan = vi.fn();
+    stack.defer(
+      registerCommands(
+        { "chat.new": enterRan },
+        { keybindings: () => enterRule, capture: true, view: popout },
+      ),
+    );
+    const enterEvent = new popout.KeyboardEvent("keydown", {
+      key: "Enter",
+      cancelable: true,
+      bubbles: true,
+    });
+    confirmButton.dispatchEvent(enterEvent);
+    expect(enterRan).not.toHaveBeenCalled();
+    expect(enterEvent.defaultPrevented).toBe(false);
+  });
+
   it("routes a menu action to its newest handler", () => {
     const older = vi.fn();
     const newer = vi.fn();
