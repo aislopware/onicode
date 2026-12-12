@@ -8566,3 +8566,4 @@ ac2fe75c4d	take	fix(web): project action shortcuts record the layout's key, like
 5470ecc5fc	take	Validate inputs in the server (#53376)
 997b50ac58	take	resolved Orchestrator.ts adjacent comment conflict; kept both ensureLaunchWorktree and Onicode steer comment
 cfdceea152	take	resolved ServerBrowser.ts keeping TITLE_REPORT_INTERVAL_MS throttle and HostedBrowserWebview.tsx keeping useViewportValue/noteUserInput; brand-adapted oni-preview-page and __oniPreviewTitleChanged
+af5a0aa288	take	fix(mobile): disabled secondary buttons no longer look enabled (#35362)
