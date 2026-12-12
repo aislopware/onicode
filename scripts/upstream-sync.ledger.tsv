@@ -8781,3 +8781,4 @@ e25eecb6d1	take	selected provider row forced-colors outline; kept Capy bg-row-se
 15a75a3aab	skip	removed surface: T3 Connect / RelayEnvironmentDiscovery / hasRelayRoute absent in Onicode connection/layer.ts
 1f84700a80	take	worker-based decode in isDecodableImage + updated all bad-CRC PNG fixtures in SnapShotCoordinator.browser.test.ts
 945f7001ef	take	drop thread on project folder to move; kept guest links removed and adapted thread-sidebar.md to desktop-only; Sidebar.browser.test.tsx 37/37 pass
+4c2c6e9ed1	take	active sidebar row forced-colors outline; kept Onicode flat wash without light:ring-1
