@@ -648,7 +648,7 @@ it.effect.each([
         const metadataQueries = spawnedArgs.filter((args) => args.includes("--git-common-dir"));
         assert.deepStrictEqual(
           metadataQueries,
-          Array.from({ length: commonDirFailure === "none" ? 1 : 2 }, () => [
+          Array.from({ length: commonDirFailure === "none" ? 1 : 3 }, () => [
             "rev-parse",
             "--git-common-dir",
           ]),

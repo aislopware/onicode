@@ -4,7 +4,6 @@ import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   type ContextMenuItem,
-  type KeybindingCommand,
   type ScopedThreadRef,
 } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
@@ -43,7 +42,7 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
-import type { ThreadActionMenuId } from "./threadActionMenu.logic";
+import { THREAD_ACTION_SHORTCUTS, type ThreadActionMenuId } from "./threadActionMenu.logic";
 
 const ICONS: Record<string, IconComponent> = {
   "list-tree": ListTreeIcon,
@@ -70,14 +69,6 @@ const ICONS: Record<string, IconComponent> = {
 // The palette has its own rows for these, and no inline title editor for rename.
 const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set(["rename", "project-settings"]);
 
-const SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
-  settle: "thread.settle",
-  unsettle: "thread.settle",
-  pin: "thread.pin",
-  unpin: "thread.pin",
-  "regenerate-title": "thread.regenerateTitle",
-};
-
 const FALSE_ATOM = Atom.make(false);
 
 const isConfigLoaded = (config: EnvironmentServerConfig | undefined) => config !== undefined;
@@ -87,7 +78,6 @@ const supportsProjectFromScratch = (config: EnvironmentServerConfig | undefined)
   config?.environment.capabilities.threadProjectFromScratch === true;
 const selectScratchWorkspaceRoot = (config: EnvironmentServerConfig | undefined) =>
   config?.scratchWorkspaceRoot ?? null;
-
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -152,7 +142,7 @@ export function useCommandPaletteThreadActions(input: {
         groups: [{ value: shared.value, label: item.label, items: children }],
       };
     }
-    const shortcutCommand = SHORTCUTS[item.id];
+    const shortcutCommand = THREAD_ACTION_SHORTCUTS[item.id];
     return {
       ...shared,
       kind: "action",

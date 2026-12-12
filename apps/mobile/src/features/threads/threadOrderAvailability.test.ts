@@ -147,4 +147,39 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
     });
     expect(batch.size).toBe(0);
   });
+
+  it("blocks active-section moves across the grouped/ungrouped boundary", () => {
+    const groupA = {
+      id: "group-a",
+      name: "Group A",
+      color: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const rows: OrderRow[] = [
+      { ...makeRow("g1", "env-w", "a", false), group: groupA },
+      { ...makeRow("g2", "env-w", "b", false), group: groupA },
+      makeRow("u1", "env-w", "c", false),
+      makeRow("u2", "env-w", "d", false),
+    ];
+    const planner = createThreadMovePlanner({
+      ordered: rows,
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+    const availability = computeThreadMoveAvailability({
+      ordered: rows,
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+    expect(planner("env-w:g2", "down")).toBeNull();
+    expect(planner("env-w:u1", "up")).toBeNull();
+    expect(planner("env-w:u1", { targetId: "env-w:g1", placement: "before" })).toBeNull();
+    expect(planner("env-w:g1", { targetId: "env-w:u1", placement: "after" })).toBeNull();
+    expect(planner("env-w:u1", { targetId: null, placement: "before" })).toBeNull();
+    expect(planner("env-w:g1", { targetId: null, placement: "after" })).toBeNull();
+    expect(availability.get("env-w:g1")).toEqual({ canMoveUp: false, canMoveDown: true });
+    expect(availability.get("env-w:g2")).toEqual({ canMoveUp: true, canMoveDown: false });
+    expect(availability.get("env-w:u1")).toEqual({ canMoveUp: false, canMoveDown: true });
+    expect(availability.get("env-w:u2")).toEqual({ canMoveUp: true, canMoveDown: false });
+  });
 });

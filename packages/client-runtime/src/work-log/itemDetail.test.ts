@@ -182,14 +182,67 @@ describe("fileReadExcerpt", () => {
     ).toEqual({ path, startLine: null, lines: excerpt.lines });
   });
 
-  it("keeps a Pi continuation note separate from the numbered file content", () => {
-    const note = "[Showing lines 21-23 of 100. Use offset=24 to continue.]";
-    const item = {
-      ...toolItem(body + "\n\n" + note),
-      toolName: "read",
+  const openCodeRef = {
+    driver: ProviderDriverKind.make("opencode"),
+    nativeId: "read",
+    strength: "strong",
+  } as const;
+  it.each([
+    {
+      text: body,
+      note: "[Showing lines 21-23 of 100. Use offset=24 to continue.]",
       input: { path, offset: 21 },
+      nativeItemRef: null,
+      startLine: 21,
+    },
+    {
+      text: "1:   const rows = [\n2:\n3: \t];",
+      note: "(Output capped at 50 KB. Showing lines 1-3. Use offset=4 to continue.)",
+      input: { filePath: path },
+      nativeItemRef: null,
+      startLine: 1,
+    },
+    {
+      text: "21:   const rows = [\n22:\n23: \t];",
+      note: "(Showing lines 21-23 of 100. Use offset=24 to continue.)\n\n<system-reminder>\nProject instructions\n</system-reminder>",
+      input: { filePath: path, offset: 21 },
+      nativeItemRef: openCodeRef,
+      startLine: 21,
+    },
+  ])(
+    "keeps the continuation note $note separate from the file content",
+    ({ text, note, input, nativeItemRef, startLine }) => {
+      const item = { ...toolItem(text + "\n\n" + note), toolName: "read", input, nativeItemRef };
+      expect(fileReadExcerpt(item)).toEqual({ ...excerpt, startLine, note });
+    },
+  );
+
+  it("handles repeated unclosed system-reminder continuation patterns in linear time", () => {
+    const repeated =
+      "\n\n(Output capped at (. Showing lines 0-0 of 0. Use offset=0 to continue.)\n\n<system-reminder>".repeat(
+        200,
+      );
+    const item = {
+      ...toolItem("1: ok" + repeated),
+      toolName: "read",
+      input: { filePath: path },
+      nativeItemRef: openCodeRef,
     };
-    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, note });
+    const result = fileReadExcerpt(item);
+    expect(result?.note).toBeUndefined();
+    expect(result?.path).toBe(path);
+  });
+
+  it("parses CRLF continuation notes with trailing newline and nested system-reminder text", () => {
+    const note =
+      "(Showing lines 21-23 of 100. Use offset=24 to continue.)\r\n\r\n<system-reminder>\r\nSee\r\n\r\n<system-reminder>nested</system-reminder>";
+    const item = {
+      ...toolItem("21:   const rows = [\r\n22:\r\n23: \t];\r\n\r\n" + note + "\r\n"),
+      toolName: "read",
+      input: { filePath: path, offset: 21 },
+      nativeItemRef: openCodeRef,
+    };
+    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, startLine: 21, note });
   });
 
   it("shows the available lines from an fx preview clipped before the closing tag", () => {
@@ -224,16 +277,11 @@ describe("fileReadExcerpt", () => {
       toolName: "read",
       input: { filePath: path },
     };
-    expect(
-      fileReadExcerpt({
-        ...item,
-        nativeItemRef: {
-          driver: ProviderDriverKind.make("opencode"),
-          nativeId: "read",
-          strength: "strong",
-        },
-      }),
-    ).toEqual({ path, startLine: null, lines: ["hello", "</content> literal", "world"] });
+    expect(fileReadExcerpt({ ...item, nativeItemRef: openCodeRef })).toEqual({
+      path,
+      startLine: null,
+      lines: ["hello", "</content> literal", "world"],
+    });
     expect(fileReadExcerpt(item)?.lines).toEqual(["1: hello", "2: </content> literal", "3: world"]);
   });
 

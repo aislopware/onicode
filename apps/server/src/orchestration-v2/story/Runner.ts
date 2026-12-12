@@ -123,6 +123,42 @@ const run = Effect.fn("Story.run")(function* (
       if (pending !== undefined) {
         pendingEventAcks.delete(event);
         Deferred.doneUnsafe(pending.done, Exit.void);
+        return;
+      }
+      // Middleware such as ProviderSessionManager's stalled-retry rewrite can replace the event
+      // object while keeping the turn's type/thread/turn identity (rewriting interrupted -> failed).
+      if (event.type === "turn.terminal" || event.type === "provider_turn.updated") {
+        const turnId =
+          event.type === "turn.terminal" ? event.providerTurnId : event.providerTurn.id;
+        const threadId =
+          event.type === "turn.terminal"
+            ? event.providerThreadId
+            : event.providerTurn.providerThreadId;
+        for (const [queued, entry] of pendingEventAcks) {
+          if (queued.type !== event.type) continue;
+          const queuedTurnId =
+            queued.type === "turn.terminal" ? queued.providerTurnId : queued.providerTurn.id;
+          const queuedThreadId =
+            queued.type === "turn.terminal"
+              ? queued.providerThreadId
+              : queued.providerTurn.providerThreadId;
+          const statusMatches =
+            event.type === "turn.terminal" && queued.type === "turn.terminal"
+              ? queued.status === event.status ||
+                ((queued.status === "interrupted" || queued.status === "cancelled") &&
+                  event.status === "failed")
+              : event.type === "provider_turn.updated" && queued.type === "provider_turn.updated"
+                ? queued.providerTurn.status === event.providerTurn.status ||
+                  ((queued.providerTurn.status === "interrupted" ||
+                    queued.providerTurn.status === "cancelled") &&
+                    event.providerTurn.status === "failed")
+                : false;
+          if (queuedTurnId === turnId && queuedThreadId === threadId && statusMatches) {
+            pendingEventAcks.delete(queued);
+            Deferred.doneUnsafe(entry.done, Exit.void);
+            return;
+          }
+        }
       }
     },
     ...(onBaselineCapture === undefined
@@ -136,6 +172,13 @@ const run = Effect.fn("Story.run")(function* (
   const adapters = providers.map(([key, config]) =>
     StubAdapter.make({ key, config, calls, turns }),
   );
+  const continuationKeys = providers.some(([, config]) => config.continuationKey !== undefined)
+    ? Object.fromEntries(
+        providers.flatMap(([key, config]) =>
+          config.continuationKey === undefined ? [] : [[key, config.continuationKey]],
+        ),
+      )
+    : undefined;
 
   const layerDatabase = SqlitePersistence.layerMemory;
   const runtime = yield* Layer.build(
@@ -143,7 +186,10 @@ const run = Effect.fn("Story.run")(function* (
       layerDatabase,
       ProviderReplayHarness.layerWithRegistry(
         { name: storyName },
-        ProviderAdapterRegistry.layerFromAdapters(adapters),
+        ProviderAdapterRegistry.layerFromAdapters(
+          adapters,
+          continuationKeys === undefined ? undefined : { continuationKeys },
+        ),
         // Stories drive the effect worker one claim at a time instead of running its daemon.
         {
           ...harnessOptions,

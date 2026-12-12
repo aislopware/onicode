@@ -8665,3 +8665,52 @@ e82f9db23f	take	fix(shared): writer replies notify the checkpoint worker once pe
 44e42d7925	take	Ported Antigravity steer answer visibility after wakeup tool call; handled finalize_reply before pendingPromptSteers early return
 12ef4bc393	take	Ported Claude failed web_search error text preservation
 67f96926f1	take	Effect rules in Oxlint (effecttsgo/*), unified oxlint-disable syntax across Onicode files, preserved brandedSchemaClasses + schema-class-missing-brand and mobile e2e nodeBuiltinImport override, dropped removed marketing/docs/mobile-nitro surfaces
+ab2e87531d	take	clean
+4872593493	take	clean
+6d884423ee	take	clean
+1bf12166c3	take	clean
+35d6cb6146	take	clean
+4c770c40c9	take	clean
+8394121945	take	preserved Onicode 0.5px --contrast-border-2
+9e5f65ec7c	take	adapted pendingWirePrompts onto Onicode pendingBackgroundWork & recordPromptDelivery
+9449e1443b	take	clean
+080eef3a5f	take	clean
+3be79cbadd	take	clean
+0a766f6b32	take	clean
+ff4f95d0f4	take	clean
+54bf99c63c	take	merged 11-locale i18n key 079c938b15263152
+a150860758	take	preserved panel-tab-label className
+c1ce18597c	take	adapted docs to desktop-only
+e0147e09d7	take	kept graphemeFloor & TestArchive (0 JSZip)
+6672ab9806	take	clean
+854b50d608	take	preserved warnUnlessInterrupted & Onicode doc voice
+1d7095f79a	take	adapted intakeInput & removed stale addComposerImage in test
+5050fa229e	skip	motion-reduce:transition-none already present in apps/web/src/components/ui/tooltip.tsx
+e974ff50ba	take	applied to classic RN threadListV2, omitted absent client-runtime threadListV2, preserved (desktop) in docs
+52bd693577	take	kept array-based ONICODE_FAKE_CLAUDE_STDIN_MUST_NOT_CONTAIN
+46e43d3fec	take	clean
+4cba472ed2	take	preserved mergeAppImageFreeEnv & oni-homebrew-curl- prefix
+1020b3e05f	take	clean
+106a59ce7d	take	omitted removed pendingGuestMessageCount & preserved canFastSettleDelegated
+98a435d242	take	clean
+d46bf4d428	take	preserved tailscaleServeProblem, !promptedResume, & oni-create- lockReason
+00788552c8	take	applied to classic RN threadListV2, omitted mobile-nitro & share-guest, merged mobile 11-locale i18n
+048060a11a	take	preserved snapshot parameter in readMenu & omitted canShareWithGuest
+1afc29bef5	take	clean
+9f49fdc79b	take	migrated Areas 1-3 to stories, preserved Onicode CodeMode/DeviceFarm/PR-close/hub-exec/title-push tests & SharedCheckoutGuard.layerAllowAll
+7f4700b224	take	clean
+994feb8fb8	skip	kept Onicode ModelPickerProviderTabs.tsx which already has motion-reduce:transition-none
+a090b306af	take	clean
+84305c916b	take	clean
+364e80e55f	take	preserved Onicode __root.tsx without hosted-static
+8d0fa0c029	take	clean
+337ed197c3	take	preserved request destructuring for async-answer runId
+e2ecc68504	take	clean
+6f4faae79b	take	preserved normalizeProjectPathForDispatch
+107a69e1c2	take	clean
+adaa9aa871	take	omitted absent hasClaudeSyntheticReply block
+54dce92b45	take	preserved EMOJI_SHORTCODE_PROVIDERS & openSibling
+97878097f8	take	exported hasRightToLeftLetter from textDirection.ts
+11b4e3e09e	take	clean
+0546d8a700	take	preserved locateClaudeTranscript options, claudeProjectsDir(session.cwd), & rollback.*
+1d9b67f30f	take	clean

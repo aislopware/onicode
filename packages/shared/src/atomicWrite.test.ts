@@ -326,12 +326,13 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
-  // EIO means the rename may not survive a crash; ENOTSUP means directories cannot sync at all.
+  // Directory sync happens after rename has replaced the target, so fsync errors log and succeed
+  // instead of making callers roll back other changes against a file that is already on disk.
   it.effect.each(
     HostProcess.Platform.defaultValue() === "win32"
       ? []
       : [
-          { code: "EIO", fails: true },
+          { code: "EIO", fails: false },
           { code: "ENOTSUP", fails: false },
         ],
   )("handles a directory sync failing with $code after the rename", ({ code, fails }) =>

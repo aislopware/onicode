@@ -7,7 +7,7 @@ Control how much background checking Onicode does, keep your computer awake whil
 These live under **Settings → Maintenance**, per environment:
 
 - **Background activity**: Choose **Balanced**, **Performance**, or **Battery saver**, or open **Advanced** to choose when checks pause (host locked, low power mode, on battery) and set the **Git fetch interval** and provider check intervals.
-- **Keep awake while agents work**: Keeps the host from sleeping while an agent turn runs.
+- **Keep awake while agents work**: Keeps the host from sleeping while an agent turn runs, or while a pull request watch waits on running checks to resume its thread.
 - **Continue threads after restarts**: Resumes running threads after an update, a crash, or a reboot. See [Before you update](./updating.md#before-you-update).
 - **Provider update checks**: Looks for newer provider CLIs and model lists.
 - **Artifacts and logs** and **Delete now**: Clean up disk space ([Storage cleanup](./project-settings.md#storage-cleanup)) and compact the database ([Reclaim database space](./background-service.md#reclaim-database-space)).

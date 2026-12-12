@@ -39,6 +39,8 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly continuationKey?: string;
+  readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
 }
 
@@ -96,7 +98,9 @@ export const make = (input: {
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
-    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    planSelectionTransition:
+      input.config.planSelectionTransition ??
+      (() => Effect.succeed({ type: "apply_on_next_turn" })),
     ...(input.config.needsOwnTurn === undefined ? {} : { needsOwnTurn: input.config.needsOwnTurn }),
     openSession: Effect.fn("Story.StubAdapter.openSession")(function* (session) {
       const base = { instanceId, driver };
@@ -105,6 +109,8 @@ export const make = (input: {
           ...base,
           threadId: session.threadId,
           providerSessionId: session.providerSessionId,
+          model: session.modelSelection.model,
+          cwd: session.runtimePolicy.cwd,
         });
       }
       const now = yield* DateTime.now;
@@ -217,6 +223,7 @@ export const make = (input: {
             messageId: turn.message.messageId,
             text: turn.message.text,
             model: turn.modelSelection.model,
+            cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });

@@ -265,7 +265,14 @@ export class PullRequestWatchReactor extends Context.Service<
   }
 >()("onicode/orchestration-v2/PullRequestWatchReactor") {}
 
-/** @public */
+export class PullRequestWatchSource extends Context.Service<
+  PullRequestWatchSource,
+  Pick<
+    PullRequestService.PullRequestService["Service"],
+    "detail" | "activity" | "threadComments" | "watchFingerprint" | "invalidate" | "changes"
+  >
+>()("onicode/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
+
 /**
  * A `gh`/`glab` close command, or Onicode's own merge or close tool, ends a watch without a wake.
  * Some providers nest dynamic-tool arguments under `args`.
@@ -292,10 +299,12 @@ function changeRequestsClosedByItem(
     : "any";
 }
 
-export const make = Effect.gen(function* () {
+/** @public */
+export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource")(function* (
+  pullRequests: PullRequestWatchSource["Service"],
+) {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const pullRequests = yield* PullRequestService.PullRequestService;
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
@@ -1131,5 +1140,11 @@ export const make = Effect.gen(function* () {
 
   return { start, sweep, trackAgentClose } satisfies PullRequestWatchReactor["Service"];
 });
+
+/** @public */
+export const makeFromSource = Effect.flatMap(PullRequestWatchSource, makeWithSource);
+
+/** @public */
+export const make = Effect.flatMap(PullRequestService.PullRequestService, makeWithSource);
 
 export const layer = Layer.effect(PullRequestWatchReactor, make);
