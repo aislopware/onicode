@@ -7006,6 +7006,7 @@
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Ticket",
   "419f0d628cf40808": "Branche",
   "bbb46141e6b2842e": "ID ou lien",
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
@@ -7179,6 +7180,7 @@
   "ecba5df38e97ffdd": "Projets",
   "fabf341453338782": "Clavier",
   "c9fdb65e43b1029c": "Voix",
+  "caba0d2991f8a230": "Avancé",
   "16da8b4d8924a6a2": "Discussion",
   "c1d65ff684515b18": "Tâches planifiées",
   "9a7160012020a576": "Mémoire",
@@ -7371,6 +7373,11 @@
   "9767cd85f2cdc1fd": "Impossible de préparer la pièce jointe pour le partage.",
   "58bba35acd5e6ed1": ["Type d’image non pris en charge pour « ", ["name"], " »."],
   "351268d8c7a203d7": "Cette connexion ne peut pas envoyer de pièces jointes.",
+  "875130258f1dc96e": [
+    "Impossible d’envoyer « ",
+    ["name"],
+    " ». Vérifiez la connexion et réessayez."
+  ],
   "8f4c4946ba647529": ["Échec de l’envoi de « ", ["name"], " » (", ["status"], ")."],
   "6d25f6996ff2f18f": ["Échec de l’envoi de « ", ["name"], " »."],
   "35325225704f953e": "Réessayez ou supprimez la pièce jointe en échec",
@@ -10971,6 +10978,7 @@
   "200b118f02777c45": "Ajouter",
   "7fd64dbb5d3ef423": "Fournisseur cloud",
   "bd9f90b23eb90dc2": "Utiliser votre propre clé d’API",
+  "f48e45a740513248": ["L’audio est envoyé via ", ["environment"], " avec sa clé d’API."],
   "c64ab020a8d1c210": "Modèle",
   "9eb02ae37e08e478": [
     ["provider"],
@@ -10997,7 +11005,6 @@
   "6584426816280685": "Environnement non connecté",
   "70db8b135e278033": "Impossible de charger les clés · Réessayer",
   "6c91097864a2f81e": "Vérification des clés d’API…",
-  "f48e45a740513248": ["L’audio est envoyé via ", ["environment"], " avec sa clé d’API."],
   "e4b437458f47d6e7": "Mettez à jour l’environnement pour utiliser ce fournisseur",
   "eda17bb5374ff774": "Touchez pour gérer la clé",
   "820c3ac983ea2d1f": "Clé d’API enregistrée",
@@ -12666,20 +12673,25 @@
     " pour transcription. Vous pouvez revenir à Cet appareil à tout moment."
   ],
   "1409add0e5c69e07": "Utiliser l’environnement",
-  "4c038f36c3acf7ca": ["Méthode sur ", ["environment"]],
+  "245c4473a9c5c88f": "Modèles",
+  "bc80ec6e30170e5f": "Transcription sur l’appareil",
+  "b4239818d2052662": "Non disponible sur cet appareil",
+  "5d91deb6e6c5cb88": "Prêt",
   "f524249a7d244eac": "Transcrire sur",
   "b9ae8ebd3b9b0fa2": "L’audio reste sur cet appareil et y est transcrit.",
   "c632156df451dfc8": "Environnement sélectionné précédemment",
   "cf7b299d62d7e728": "Plus appairé",
   "52b49895273b823e": "Accès au microphone",
-  "71ed2e273170fb9a": "Autoriser l’accès au microphone",
   "73e8f5b4ef64f915": "Autorisez l’accès au microphone pour enregistrer et voir vos microphones.",
   "1af77ca9175754fc": [
     "Activez l’accès au microphone pour ",
     ["product"],
     " dans les Réglages pour utiliser la saisie vocale."
   ],
-  "8826d571202a4a94": "Ordre de préférence",
+  "71ed2e273170fb9a": "Autoriser l’accès au microphone",
+  "19263db00cd9f2e1": "Modèles, fournisseurs cloud, micros et lecture à voix haute",
+  "514df1d43762b1f4": "Choisissez un environnement sous Transcrire sur pour gérer ses modèles et son fournisseur cloud.",
+  "5e35e364facce359": "Micros",
   "e24e7413a7f190ff": "La saisie vocale utilise le premier microphone connecté de cette liste. Un microphone filaire ou Bluetooth est ajouté par son nom la première fois que vous dictez avec lui ; d’ici là, il est classé dans Autre. Balayez vers la gauche sur un microphone nommé pour l’oublier. Android peut quand même utiliser un autre microphone si le microphone préféré ne peut pas être sélectionné.",
   "a8d3f1c412a28aa6": "La saisie vocale utilise le premier microphone connecté de cette liste. Un microphone filaire ou Bluetooth est ajouté par son nom la première fois que vous dictez avec lui ; d’ici là, il est classé dans Autre. Balayez vers la gauche sur un microphone nommé pour l’oublier.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " sur ", ["count"]],
@@ -12843,6 +12855,9 @@
     " sur ",
     ["environment"]
   ],
+  "9915f362476c5c3d": ["Prêt sur ", ["environment"]],
+  "488fc9e2bd5323f0": ["Télécharger ", ["model"]],
+  "44393bcb4395f090": ["Recommandé pour ", ["language"], " · ", ["size"]],
   "9a31254219130c6a": [
     {
       "i": 1,
@@ -14005,6 +14020,7 @@
   "fe3bfcfb45f5b2b3": "Choisissez comment envoyer ce message",
   "67fcf7c0cfe9aba4": "Limites d’utilisation indisponibles",
   "0d005f86cce397b6": "Ce fournisseur ne signale pas de limites actuellement.",
+  "771962ef67527f6f": "Espace pour utiliser",
   "a4e5eb542d6e1711": "Ajout du texte collé",
   "bb6f80192b9f2ca1": [
     "Un message en file d’attente ne peut pas démarrer une nouvelle session. Retire ",
@@ -14025,7 +14041,6 @@
   "13f7bdd4cffdd47c": "Modèle indisponible. Ouvrez les paramètres du modèle.",
   "7761fa9716fb211b": "Le texte collé est trop long pour ce message",
   "9b670a4e1fb62e4a": "Retirez du texte ou une pièce jointe, puis collez à nouveau.",
-  "771962ef67527f6f": "Espace pour utiliser",
   "3731005840e1f431": "Arrêter l’agent",
   "80391d61ed9e0839": "Reprendre le fil",
   "c19358bac32e58e8": "Cette connexion ne peut pas contrôler cette tâche. Vous pouvez toujours modifier votre brouillon.",
@@ -15284,6 +15299,7 @@
   "e530f384a0d19632": "Annuler la dictée",
   "f03e8cc5b9869a42": "Terminer la dictée",
   "27462e1470f4846e": "Préparation de la saisie vocale",
+  "af3f008d527296eb": "Arrêter la saisie vocale",
   "90a904efa41ed1d8": "Ouvrir les paramètres du microphone",
   "7b24d6356be51736": "Démarrer la dictée",
   "acceb71163899fef": "Brouillon",
@@ -15938,8 +15954,5 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "c58b93a7d1fc5b54": "Ticket",
-  "af3f008d527296eb": "Arrêter la saisie vocale",
-  "875130258f1dc96e": ["Impossible d’envoyer « ",["name"]," ». Vérifiez la connexion et réessayez."]
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

@@ -8480,3 +8480,4 @@ d98975fba0	skip	removed apps/mobile-nitro surface; classic RN apps/mobile thread
 8afa46bc3a	take	preserved Onicode Capy appearance tile classes and added forced-colors:bg-[Highlight]
 9c6d6f124d	take	fix(shared): Read Aloud reads Codex citations and follow-ups as the chip and label they show (#53171)
 d93ad2704d	take	fix(shared): extract JSON after a quoted brace in prose (#53152)
+1efd5421a8	take	omitted 4 mobile-nitro files, kept SettingsNotificationsRouteScreen in Stack.tsx, wired formatBytes(size, formattingLocale, resolve), updated 11 mobile i18n catalogs

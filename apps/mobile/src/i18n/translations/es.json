@@ -6982,6 +6982,7 @@
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Issue",
   "419f0d628cf40808": "Rama",
   "bbb46141e6b2842e": "ID o enlace",
   "b6696b946a92478c": [["name"], " (configuración, al resolver)"],
@@ -7157,6 +7158,7 @@
   "ecba5df38e97ffdd": "Proyectos",
   "fabf341453338782": "Teclado",
   "c9fdb65e43b1029c": "Voz",
+  "caba0d2991f8a230": "Avanzado",
   "16da8b4d8924a6a2": "Chat",
   "c1d65ff684515b18": "Tareas programadas",
   "9a7160012020a576": "Memoria",
@@ -7349,6 +7351,11 @@
   "9767cd85f2cdc1fd": "No se pudo preparar el adjunto para compartirlo.",
   "58bba35acd5e6ed1": ["Tipo de imagen no compatible para '", ["name"], "'."],
   "351268d8c7a203d7": "Esta conexión no puede subir adjuntos.",
+  "875130258f1dc96e": [
+    "No se pudo subir '",
+    ["name"],
+    "'. Comprueba la conexión y vuelve a intentarlo."
+  ],
   "8f4c4946ba647529": ["Falló la subida de «", ["name"], "» (", ["status"], ")."],
   "6d25f6996ff2f18f": ["Falló la subida de «", ["name"], "»."],
   "35325225704f953e": "Reintenta o quita el adjunto fallido",
@@ -10944,6 +10951,7 @@
   "200b118f02777c45": "Añadir",
   "7fd64dbb5d3ef423": "Proveedor en la nube",
   "bd9f90b23eb90dc2": "Usar tu propia clave de API",
+  "f48e45a740513248": ["El audio se envía a través de ", ["environment"], " con su clave de API."],
   "c64ab020a8d1c210": "Modelo",
   "9eb02ae37e08e478": [
     ["provider"],
@@ -10970,7 +10978,6 @@
   "6584426816280685": "Entorno no conectado",
   "70db8b135e278033": "No se pudieron cargar las claves · Reintentar",
   "6c91097864a2f81e": "Comprobando claves de API…",
-  "f48e45a740513248": ["El audio se envía a través de ", ["environment"], " con su clave de API."],
   "e4b437458f47d6e7": "Actualiza el entorno para usar este proveedor",
   "eda17bb5374ff774": "Toca para gestionar la clave",
   "820c3ac983ea2d1f": "Clave de API guardada",
@@ -12636,20 +12643,25 @@
     " para su transcripción. Puedes volver a Este dispositivo en cualquier momento."
   ],
   "1409add0e5c69e07": "Usar entorno",
-  "4c038f36c3acf7ca": ["Método en ", ["environment"]],
+  "245c4473a9c5c88f": "Modelos",
+  "bc80ec6e30170e5f": "Transcripción en el dispositivo",
+  "b4239818d2052662": "No disponible en este dispositivo",
+  "5d91deb6e6c5cb88": "Listo",
   "f524249a7d244eac": "Transcribir en",
   "b9ae8ebd3b9b0fa2": "El audio se queda en este dispositivo y se transcribe aquí.",
   "c632156df451dfc8": "Entorno seleccionado anteriormente",
   "cf7b299d62d7e728": "Ya no está emparejado",
   "52b49895273b823e": "Acceso al micrófono",
-  "71ed2e273170fb9a": "Permitir acceso al micrófono",
   "73e8f5b4ef64f915": "Permite el acceso al micrófono para grabar y ver tus micrófonos.",
   "1af77ca9175754fc": [
     "Activa el acceso al micrófono para ",
     ["product"],
     " en Ajustes para usar la entrada de voz."
   ],
-  "8826d571202a4a94": "Orden preferido",
+  "71ed2e273170fb9a": "Permitir acceso al micrófono",
+  "19263db00cd9f2e1": "Modelos, proveedores en la nube, micrófonos y lectura en voz alta",
+  "514df1d43762b1f4": "Elige un entorno en Transcribir en para gestionar sus modelos y su proveedor en la nube.",
+  "5e35e364facce359": "Micrófonos",
   "e24e7413a7f190ff": "La entrada de voz usa el primer micrófono conectado de esta lista. Un micrófono con cable o Bluetooth se añade por su nombre la primera vez que dictas con él conectado; hasta entonces aparece en Otros. Desliza hacia la izquierda sobre un micrófono con nombre para olvidarlo. Android puede usar otro micrófono si no puede enrutar el preferido.",
   "a8d3f1c412a28aa6": "La entrada de voz usa el primer micrófono conectado de esta lista. Un micrófono con cable o Bluetooth se añade por su nombre la primera vez que dictas con él conectado; hasta entonces aparece en Otros. Desliza hacia la izquierda sobre un micrófono con nombre para olvidarlo.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " de ", ["count"]],
@@ -12810,6 +12822,9 @@
     " en ",
     ["environment"]
   ],
+  "9915f362476c5c3d": ["Listo en ", ["environment"]],
+  "488fc9e2bd5323f0": ["Descargar ", ["model"]],
+  "44393bcb4395f090": ["Recomendado para ", ["language"], " · ", ["size"]],
   "9a31254219130c6a": [
     {
       "i": 1,
@@ -13971,6 +13986,7 @@
   "fe3bfcfb45f5b2b3": "Elige cómo enviar este mensaje",
   "67fcf7c0cfe9aba4": "Límites de uso no disponibles",
   "0d005f86cce397b6": "Este proveedor no informa de límites actualmente.",
+  "771962ef67527f6f": "Espacio para usar",
   "a4e5eb542d6e1711": "Adjuntando texto pegado",
   "bb6f80192b9f2ca1": [
     "Un mensaje en cola no puede iniciar una sesión nueva. Quita ",
@@ -13991,7 +14007,6 @@
   "13f7bdd4cffdd47c": "Modelo no disponible. Abre los ajustes del modelo.",
   "7761fa9716fb211b": "El texto pegado es demasiado grande para este mensaje",
   "9b670a4e1fb62e4a": "Quita algo de texto o un adjunto y vuelve a pegar.",
-  "771962ef67527f6f": "Espacio para usar",
   "3731005840e1f431": "Detener agente",
   "80391d61ed9e0839": "Reanudar hilo",
   "c19358bac32e58e8": "Esta conexión no puede controlar esta tarea. Aún puedes editar tu borrador.",
@@ -15255,6 +15270,7 @@
   "e530f384a0d19632": "Cancelar dictado",
   "f03e8cc5b9869a42": "Terminar dictado",
   "27462e1470f4846e": "Preparando la entrada de voz",
+  "af3f008d527296eb": "Detener la entrada de voz",
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
   "7b24d6356be51736": "Iniciar dictado",
   "acceb71163899fef": "Borrador",
@@ -15905,8 +15921,5 @@
   "729aee320c60dae6": "Ocultar todo",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "c58b93a7d1fc5b54": "Issue",
-  "af3f008d527296eb": "Detener la entrada de voz",
-  "875130258f1dc96e": ["No se pudo subir '",["name"],"'. Comprueba la conexión y vuelve a intentarlo."]
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }
