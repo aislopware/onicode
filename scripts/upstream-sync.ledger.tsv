@@ -8632,3 +8632,4 @@ efa3785f19	take	fix(web): an issue's description comes before its labels and ass
 ecc3ba7277	take	added settingsScopeNavigation.test.ts for redirectSettingsEntry
 5256a1ceb7	take	kept DisplayedPlan type import alongside foldSearchText
 d5a08b2247	take	preserved Onicode line-clamp-3 wrap-break-word; added dir={textDirection(title)}
+08e24a0db2	take	fix(web): clarify when voice dictation updates the draft (#53482)
