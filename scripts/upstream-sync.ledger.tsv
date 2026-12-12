@@ -8842,3 +8842,4 @@ b202ad0b2a	take	Port dev app single-instance cleanup & backoff (remapped Desktop
 f301016c74	take	Port thread pop-outs full workspace (retargeted @pierre/diffs@1.7.3 shadow-root sheet patch + vp i; added SquareArrowDownLeftIcon to ~/icons; omitted GuestShareControls/guestShareDialogState/docs/internals; preserved onicode.json, ONICODE_FILE_ICON_SPRITE, oni-thread-popout, fallbackProjects, per-document bundled terminal fonts, and 11-locale i18n)
 59f7df5494	take	fix(web): provider accent colours show in high contrast mode (#54008)
 7c0420f297	take	fix(pi): whitespace-only text blocks no longer show as "(empty response)" (#54022)
+7fb43516ad	take	fix(shared): licence and copying file attachments preview as text (#54028)
