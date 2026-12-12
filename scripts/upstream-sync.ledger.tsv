@@ -8498,3 +8498,4 @@ af94bda8a8	skip	removed Relay surface (infra/relay & docs/operations/05_relay-ob
 9468890d55	take	kept Onicode's @onicode/shared/String graphemeFloor over local snapToGraphemeStart/Intl.Segmenter in measureSlack
 704ca544b8	take	fix(web): wide notebook HTML outputs no longer show a stray vertical scrollbar (#53178)
 0a682725da	take	preserved useIssueSummary, size=icon-sm, and <Plus /> in RightPanelTabs.tsx
+1736be94ab	skip	removed apps/mobile-nitro surface; classic RN apps/mobile already shimmers working rows and sets tintColorClassName
