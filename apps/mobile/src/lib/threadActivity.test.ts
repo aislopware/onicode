@@ -3638,3 +3638,96 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+it("extracts rolling live thoughtSteps with stable monotonic keys and Thought for Xs duration", () => {
+  const runId = RunId.make("run-mobile-thinking");
+  const t0 = "2026-12-12T04:00:00.000Z";
+  const t14 = "2026-12-12T04:00:14.000Z";
+  const makeReasoning = (
+    text: string,
+    streaming: boolean,
+  ): Extract<OrchestrationV2TurnItem, { type: "reasoning" }> => ({
+    id: TurnItemId.make("reason-mobile-1"),
+    threadId: ThreadId.make("thread-1"),
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: streaming ? "running" : "completed",
+    title: null,
+    startedAt: DateTime.makeUnsafe(t0),
+    completedAt: streaming ? null : DateTime.makeUnsafe(t14),
+    updatedAt: DateTime.makeUnsafe(streaming ? t0 : t14),
+    type: "reasoning",
+    text,
+    streaming,
+  });
+
+  const threeParagraphs = [
+    "Step one explores the mobile feed.",
+    "",
+    "Step two checks native animation timing.",
+    "",
+    "Step three aligns the vertical hairline.",
+  ].join("\n");
+  const fourParagraphs = `${threeParagraphs}\n\nStep four evicts the oldest beat.`;
+
+  const live3 = deriveThreadFeedPresentation(
+    buildThreadFeed([projected(makeReasoning(threeParagraphs, true), 0)]),
+    { runId, status: "running", startedAt: t0, completedAt: null },
+    new Set(),
+    new Set(),
+    t0,
+  ).find((row) => row.type === "work-toggle");
+  const live4 = deriveThreadFeedPresentation(
+    buildThreadFeed([projected(makeReasoning(fourParagraphs, true), 0)]),
+    { runId, status: "running", startedAt: t0, completedAt: null },
+    new Set(),
+    new Set(),
+    t0,
+  ).find((row) => row.type === "work-toggle");
+
+  expect(live3?.type).toBe("work-toggle");
+  expect(live4?.type).toBe("work-toggle");
+  if (live3?.type !== "work-toggle" || live4?.type !== "work-toggle") return;
+
+  expect(live3.thoughtSteps?.map((s) => s.text)).toEqual([
+    "Step one explores the mobile feed.",
+    "Step two checks native animation timing.",
+    "Step three aligns the vertical hairline.",
+  ]);
+  expect(live4.hiddenThoughtSteps).toBe(1);
+  expect(live4.thoughtSteps?.map((s) => s.text)).toEqual([
+    "Step two checks native animation timing.",
+    "Step three aligns the vertical hairline.",
+    "Step four evicts the oldest beat.",
+  ]);
+  // Surviving steps keep their exact keys for Reanimated layout glide-up.
+  expect(live4.thoughtSteps?.[0]?.key).toBe(live3.thoughtSteps?.[1]?.key);
+  expect(live4.thoughtSteps?.[1]?.key).toBe(live3.thoughtSteps?.[2]?.key);
+
+  const settledFeed = buildThreadFeed([projected(makeReasoning(fourParagraphs, false), 0)]);
+  const settledCollapsed = deriveThreadFeedPresentation(
+    settledFeed,
+    { runId, status: "completed", startedAt: t0, completedAt: t14 },
+    new Set([runId]),
+    new Set(),
+    null,
+  ).find((row) => row.type === "work-toggle");
+  expect(settledCollapsed?.type).toBe("work-toggle");
+  if (settledCollapsed?.type !== "work-toggle") return;
+  const settledExpanded = deriveThreadFeedPresentation(
+    settledFeed,
+    { runId, status: "completed", startedAt: t0, completedAt: t14 },
+    new Set([runId]),
+    new Set([settledCollapsed.groupId]),
+    null,
+  ).find((row) => row.type === "work-toggle");
+  expect(settledExpanded).toMatchObject({
+    type: "work-toggle",
+    summary: "Thought for 14s",
+  });
+});

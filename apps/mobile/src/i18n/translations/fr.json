@@ -7945,6 +7945,7 @@
   "73155b553496a866": "La vidéo n’est plus disponible.",
   "42cf32f7bd7d6027": "L’image n’a pas pu être enregistrée dans Images.",
   "a4c85958aeddf08c": "La vidéo n’a pas pu être enregistrée dans Films.",
+  "cd25d2883864d845": ["A réfléchi pendant ", ["duration"]],
   "946012c2d263ccd3": "Réflexion",
   "e9425ec49c42b470": "Réflexion",
   "7e2c9d593ebbeb07": [["path"], " et ", ["count"], " de plus"],
@@ -13193,7 +13194,6 @@
   "245c4473a9c5c88f": "Modèles",
   "bc80ec6e30170e5f": "Transcription sur l’appareil",
   "b4239818d2052662": "Non disponible sur cet appareil",
-  "5d91deb6e6c5cb88": "Prêt",
   "f524249a7d244eac": "Transcrire sur",
   "b9ae8ebd3b9b0fa2": "L’audio reste sur cet appareil et y est transcrit.",
   "c632156df451dfc8": "Environnement sélectionné précédemment",
@@ -15267,6 +15267,16 @@
       {
         "one": ["Touchez deux fois pour afficher ", ["count"], " appel d’outil."],
         "other": ["Touchez deux fois pour afficher ", ["count"], " appels d’outils."]
+      }
+    ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " étape précédente"],
+        "other": [["count"], " étapes précédentes"]
       }
     ]
   ],

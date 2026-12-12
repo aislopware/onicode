@@ -32,7 +32,7 @@ import {
 import { activeCodeExecOfTurnItem } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { claudeSkillInvocation } from "@onicode/shared/toolActivity";
 import { T, useGT, useMessages, Var, plural, part as gtPart } from "gt-react";
-import { memo, use, useState, type KeyboardEvent } from "react";
+import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -50,7 +50,21 @@ import { resolveWorkEntryToolPresentation } from "@onicode/client-runtime/work-l
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
 import * as DateTime from "effect/DateTime";
-import { ChevronRightIcon, CircleAlertIcon, ExternalLinkIcon, XIcon, RotateCcwIcon } from "~/icons";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  XIcon,
+  RotateCcwIcon,
+} from "~/icons";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import {
+  computeReasoningDurationMs,
+  formatThoughtDurationLabel,
+} from "./TimelineWorkGroupRows.logic";
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -264,7 +278,7 @@ function ReasoningTraceEntry({
     <>
       {text ? (
         <ChatMarkdown
-          className="text-foreground"
+          className="text-ui leading-relaxed text-secondary-label [&_p]:my-1.5 [&_strong]:font-medium [&_strong]:text-foreground/85"
           text={text}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
@@ -284,16 +298,94 @@ function ReasoningTraceEntry({
   );
 }
 
+const THOUGHT_CLIPBOARD_TARGET = namedClipboardTarget("thought");
+
 export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+  const gt = useGT();
+  const traceRef = useRef<HTMLDivElement>(null);
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
+  const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
+    target: THOUGHT_CLIPBOARD_TARGET,
+  });
+  const hasOmittedText = entries.some(
+    (entry) =>
+      entry.projectedItem?.item.type === "reasoning" &&
+      entry.projectedItem.item.textOmitted === true,
+  );
+  const copyableText = hasOmittedText
+    ? ""
+    : entries
+        .map((entry) => entry.detail?.trim() ?? "")
+        .filter((text) => text.length > 0)
+        .join("\n\n");
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smoothly unfolds expanded trace height on mount to avoid 1-frame layout snap
+  useLayoutEffect(() => {
+    const el = traceRef.current;
+    if (!el || typeof HTMLElement === "undefined" || typeof el.animate !== "function") return;
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+    const targetHeight = el.offsetHeight;
+    if (targetHeight <= 0) return;
+    el.style.overflow = "hidden";
+    const anim = el.animate(
+      [
+        { height: "0px", opacity: 0 },
+        { height: `${targetHeight}px`, opacity: 1 },
+      ],
+      { duration: 240, easing: "cubic-bezier(0.19, 1, 0.22, 1)" },
+    );
+    const cleanup = () => {
+      el.style.overflow = "";
+    };
+    anim.onfinish = cleanup;
+    anim.oncancel = cleanup;
+    return () => {
+      anim.cancel();
+      cleanup();
+    };
+  }, []);
+
   return (
-    <WorkLogDetails followLive={entries.some(isStreaming)}>
-      {entries.map((entry) => (
-        <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
-      ))}
-    </WorkLogDetails>
+    <div
+      ref={traceRef}
+      data-reasoning-trace=""
+      className="group/reasoning-trace relative ms-3 mt-1 mb-1.5 border-s border-border/75 ps-3.5"
+    >
+      {copyableText ? (
+        <div className="pointer-events-none absolute top-0.5 right-1 z-10 rounded-md bg-background/85 opacity-0 backdrop-blur-xs transition-opacity duration-150 group-hover/reasoning-trace:pointer-events-auto group-hover/reasoning-trace:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={isCopied ? gt`Copied thought` : gt`Copy thought`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  copyToClipboard(copyableText, undefined);
+                }}
+              />
+            }
+            label={isCopied ? gt`Copied` : gt`Copy thought`}
+          >
+            {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+          </SharedTooltipTrigger>
+        </div>
+      ) : null}
+      <WorkLogDetails followLive={entries.some(isStreaming)} kind="reasoning">
+        {entries.map((entry) => (
+          <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
+        ))}
+      </WorkLogDetails>
+    </div>
   );
 }
 
@@ -414,6 +506,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
+  const reasoningDurationMs = isReasoning ? computeReasoningDurationMs([workEntry]) : null;
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
@@ -421,7 +514,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     isReasoning && expanded
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? gt`Thinking`
-        : gt`Thought`
+        : reasoningDurationMs !== null
+          ? formatThoughtDurationLabel(reasoningDurationMs, m)
+          : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
   // A notice is its message: it wraps, and a long one opens in place instead of in a panel.

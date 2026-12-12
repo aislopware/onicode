@@ -2687,3 +2687,127 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     expect(row?.textContent).toContain("git status");
   });
 });
+
+it("shows rolling recent thinking steps live and clean left-railed trace when expanded", async () => {
+  setup();
+  const threadId = ThreadId.make("thinking-rail-thread");
+  const runId = RunId.make("thinking-rail-run");
+  const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 12, 0, 0, seconds));
+  const reasoningText = [
+    "**Inspecting sidebar layout**",
+    "Checking header geometry.",
+    "",
+    "**Auditing liveThoughtLine**",
+    "Found it locks on the first sentence.",
+    "",
+    "**Checking WireProjection**",
+    "Live streaming keeps full reasoning text.",
+    "",
+    "**Designing recent steps rail**",
+    "Showing last 3 milestones while live.",
+    "",
+    "**Verifying dark mode contrast**",
+    "Keeping native Onicode semantic tokens.",
+  ].join("\n");
+
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      {
+        item: {
+          id: TurnItemId.make("user-1"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed",
+          title: null,
+          startedAt: at(0),
+          completedAt: at(0),
+          updatedAt: at(0),
+          type: "user_message",
+          messageId: MessageId.make("user-1"),
+          createdBy: "user",
+          creationSource: "web",
+          inputIntent: "turn_start",
+          text: "Improve thinking UX",
+          attachments: [],
+        },
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("user-1"),
+        position: 0,
+        visibility: "local",
+      },
+      {
+        item: {
+          id: TurnItemId.make("reasoning-live"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "running",
+          title: null,
+          startedAt: at(1),
+          completedAt: null,
+          updatedAt: at(25),
+          type: "reasoning",
+          text: reasoningText,
+          streaming: true,
+        },
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("reasoning-live"),
+        position: 1,
+        visibility: "local",
+      },
+    ],
+    optimisticMessages: [],
+  });
+
+  await using screen = await renderElement(
+    <MessagesTimeline
+      {...baseProps()}
+      routeThreadKey="thinking-rail-test"
+      timelineEntries={entries}
+      latestRun={{
+        runId,
+        status: "running",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: null,
+      }}
+      runningRunId={runId}
+      activeTurnStartedAt={DateTime.formatIso(at(0))}
+      isWorking
+    />,
+  );
+
+  await vi.waitFor(() => {
+    const rail = screen.container.querySelector("[data-live-thinking-rail]");
+    expect(rail).not.toBeNull();
+    expect(rail?.textContent).toContain("2 earlier steps");
+    expect(rail?.textContent).toContain("Checking WireProjection");
+    expect(rail?.textContent).toContain("Designing recent steps rail");
+    expect(rail?.textContent).toContain("Verifying dark mode contrast");
+    expect(rail?.textContent).not.toContain("Inspecting sidebar layout");
+  });
+
+  // Clicking expands the live thinking header into the left-railed reasoning trace with Copy button.
+  const toggleButton = screen.container.querySelector<HTMLButtonElement>(
+    '[data-timeline-row-kind="work-live"] button',
+  );
+  expect(toggleButton).not.toBeNull();
+  await click(toggleButton!);
+
+  await vi.waitFor(() => {
+    const trace = screen.container.querySelector("[data-reasoning-trace]");
+    expect(trace).not.toBeNull();
+    expect(trace?.textContent).toContain("Inspecting sidebar layout");
+    expect(trace?.querySelector('button[aria-label="Copy thought"]')).not.toBeNull();
+  });
+});

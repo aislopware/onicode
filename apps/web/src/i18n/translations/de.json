@@ -11768,6 +11768,7 @@
   "01d648b9b0fedad7": "Weitergearbeitet",
   "571efb12978c1c17": ["Kontext nach ", ["age"], " Inaktivität komprimiert"],
   "42b5d2e261922d73": "Ersetzter Versuch",
+  "cd25d2883864d845": ["Hat ", ["duration"], " nachgedacht"],
   "c2cd1abeed1da46d": "Kontextkomprimierung",
   "96596a9c1cf43dcc": "Vorlesen fehlgeschlagen",
   "b155a9a21242207e": "Kontext aus",
@@ -12748,6 +12749,8 @@
   "31c5a7eb89641aba": "Ab hier bearbeiten",
   "918cd5477d0c0e9b": "Vollständige Nachricht anzeigen",
   "b11d48e47593e6a3": ["Tool-Eingabe\n", ["input"]],
+  "6b9fcbb764cf7f64": "Gedankengang kopiert",
+  "9fe5d463353fda2c": "Gedankengang kopieren",
   "6c7a46304d5a10a9": ["Nutzungslimit erreicht. Versuche es nach ", ["resetTime"], " erneut."],
   "1879b8ed43369156": "Nutzungslimit erreicht.",
   "f6d3932712b66fe8": [["label"], ", Tool-Aufruf fehlgeschlagen"],
@@ -12857,6 +12860,16 @@
     "Die Einrichtung im Hintergrund läuft noch: ",
     ["scriptName"],
     ". Fortschritt anzeigen."
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " früherer Schritt"],
+        "other": [["count"], " frühere Schritte"]
+      }
+    ]
   ],
   "ff6edf13509031be": "Worktree wird eingerichtet…",
   "eb06160a98c4dd18": [

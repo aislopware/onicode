@@ -11569,6 +11569,7 @@
   "01d648b9b0fedad7": "Continued",
   "571efb12978c1c17": ["Context compacted after ", ["age"], " idle"],
   "42b5d2e261922d73": "Superseded attempt",
+  "cd25d2883864d845": ["Thought for ", ["duration"]],
   "c2cd1abeed1da46d": "Context compaction",
   "96596a9c1cf43dcc": "Could not read aloud",
   "b155a9a21242207e": "Context from",
@@ -12498,6 +12499,8 @@
   "31c5a7eb89641aba": "Edit from here",
   "918cd5477d0c0e9b": "Show full message",
   "b11d48e47593e6a3": ["Tool input\n", ["input"]],
+  "6b9fcbb764cf7f64": "Copied thought",
+  "9fe5d463353fda2c": "Copy thought",
   "6c7a46304d5a10a9": ["Usage limit reached. Retry after ", ["resetTime"], "."],
   "1879b8ed43369156": "Usage limit reached.",
   "f6d3932712b66fe8": [["label"], ", tool call failed"],
@@ -12607,6 +12610,16 @@
     "Background setup is still running: ",
     ["scriptName"],
     ". Show setup progress."
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " earlier step"],
+        "other": [["count"], " earlier steps"]
+      }
+    ]
   ],
   "ff6edf13509031be": "Setting up worktree…",
   "eb06160a98c4dd18": [

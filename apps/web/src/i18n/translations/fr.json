@@ -11772,6 +11772,7 @@
   "01d648b9b0fedad7": "A continué",
   "571efb12978c1c17": ["Contexte compacté après ", ["age"], " d’inactivité"],
   "42b5d2e261922d73": "Tentative remplacée",
+  "cd25d2883864d845": ["A réfléchi pendant ", ["duration"]],
   "c2cd1abeed1da46d": "Compactage du contexte",
   "96596a9c1cf43dcc": "Impossible de lire à voix haute",
   "b155a9a21242207e": "Contexte de",
@@ -12724,6 +12725,8 @@
   "31c5a7eb89641aba": "Modifier à partir d’ici",
   "918cd5477d0c0e9b": "Afficher le message complet",
   "b11d48e47593e6a3": ["Entrée de l’outil\n", ["input"]],
+  "6b9fcbb764cf7f64": "Réflexion copiée",
+  "9fe5d463353fda2c": "Copier la réflexion",
   "6c7a46304d5a10a9": ["Limite d’utilisation atteinte. Réessayez après ", ["resetTime"], "."],
   "1879b8ed43369156": "Limite d’utilisation atteinte.",
   "f6d3932712b66fe8": [["label"], ", échec de l’appel d’outil"],
@@ -12833,6 +12836,16 @@
     "La configuration en arrière-plan est toujours en cours : ",
     ["scriptName"],
     ". Afficher la progression."
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " étape précédente"],
+        "other": [["count"], " étapes précédentes"]
+      }
+    ]
   ],
   "ff6edf13509031be": "Configuration du worktree…",
   "eb06160a98c4dd18": [

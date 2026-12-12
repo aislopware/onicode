@@ -12908,6 +12908,7 @@
   "01d648b9b0fedad7": "Kontynuował",
   "571efb12978c1c17": ["Kontekst skompaktowany po ", ["age"], " bezczynności"],
   "42b5d2e261922d73": "Zastąpiona próba",
+  "cd25d2883864d845": ["Myślał przez ", ["duration"]],
   "c2cd1abeed1da46d": "Kompaktowanie kontekstu",
   "96596a9c1cf43dcc": "Nie udało się przeczytać na głos",
   "b155a9a21242207e": "Kontekst z",
@@ -13863,6 +13864,8 @@
   "31c5a7eb89641aba": "Edytuj od tego miejsca",
   "918cd5477d0c0e9b": "Pokaż pełną wiadomość",
   "b11d48e47593e6a3": ["Wejście narzędzia\n", ["input"]],
+  "6b9fcbb764cf7f64": "Skopiowano tok myślenia",
+  "9fe5d463353fda2c": "Kopiuj tok myślenia",
   "6c7a46304d5a10a9": ["Osiągnięto limit użycia. Ponów po ", ["resetTime"], "."],
   "1879b8ed43369156": "Osiągnięto limit użycia.",
   "f6d3932712b66fe8": [["label"], ", wywołanie narzędzia nie powiodło się"],
@@ -13974,6 +13977,18 @@
     "Konfiguracja w tle nadal działa: ",
     ["scriptName"],
     ". Pokaż postęp konfiguracji."
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wcześniejszy krok"],
+        "few": [["count"], " wcześniejsze kroki"],
+        "many": [["count"], " wcześniejszych kroków"],
+        "other": [["count"], " wcześniejszych kroków"]
+      }
+    ]
   ],
   "ff6edf13509031be": "Konfigurowanie worktree…",
   "eb06160a98c4dd18": [

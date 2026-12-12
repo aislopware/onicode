@@ -10,6 +10,7 @@ import {
 
 import {
   liveThoughtLine,
+  liveThoughtSteps,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   threadReadSentence,
@@ -478,5 +479,94 @@ describe("summarizeToolGroup follow-on clauses", () => {
     expect(summarizeToolGroup(entries, resolve).summary).toBe(
       "1 Befehl ausgeführt and code 1-mal durchsucht",
     );
+  });
+});
+
+describe("liveThoughtSteps", () => {
+  it("tracks rolling bold headings across a long Antigravity-style thought trace", () => {
+    const markdown = [
+      "**Inspecting timeline architecture**",
+      "Let me inspect how active work groups render in the timeline.",
+      "",
+      "**Auditing liveThoughtLine**",
+      "It locks onto the first heading and never updates afterward.",
+      "",
+      "**Checking WireProjection streaming**",
+      "Streaming reasoning items keep their full text on the wire.",
+      "",
+      "**Designing recent-steps rail**",
+      "Keep the last 3 steps visible and fold earlier ones.",
+      "",
+      "**Verifying dark mode contrast**",
+      "Use native Onicode semantic tokens so both themes stay balanced.",
+    ].join("\n");
+
+    expect(liveThoughtSteps(markdown, 3)).toEqual({
+      steps: [
+        "Checking WireProjection streaming",
+        "Designing recent-steps rail",
+        "Verifying dark mode contrast",
+      ],
+      hiddenCount: 2,
+      startIndex: 2,
+    });
+  });
+
+  it("extracts recent paragraph summaries when reasoning has no headings", () => {
+    const markdown = [
+      "First I will check the component structure. There are several rows.",
+      "",
+      "Next I noticed that active tool entries are collapsed into one row. That hides earlier progress.",
+      "",
+      "Finally I will build a 3-step live rail so users see continuous motion.",
+    ].join("\n");
+
+    expect(liveThoughtSteps(markdown, 2)).toEqual({
+      steps: [
+        "Next I noticed that active tool entries are collapsed into one row.",
+        "Finally I will build a 3-step live rail so users see continuous motion.",
+      ],
+      hiddenCount: 1,
+      startIndex: 1,
+    });
+  });
+
+  it("splits a single long unheaded paragraph into recent sentences", () => {
+    const markdown =
+      "Checking the sidebar layout. Comparing light and dark contrast. Updating the thinking rail now.";
+    expect(liveThoughtSteps(markdown, 2)).toEqual({
+      steps: ["Comparing light and dark contrast.", "Updating the thinking rail now."],
+      hiddenCount: 1,
+      startIndex: 1,
+    });
+  });
+
+  it("ignores fenced code blocks (including unclosed streaming fences)", () => {
+    const markdown = [
+      "**Reading presentation.ts**",
+      "```ts",
+      "**Not a heading inside code**",
+      "const x = 1;",
+      "```",
+      "",
+      "**Updating liveThoughtSteps**",
+      "```ts",
+      "**Still streaming inside unclosed fence**",
+    ].join("\n");
+
+    expect(liveThoughtSteps(markdown, 3)).toEqual({
+      steps: ["Reading presentation.ts", "Updating liveThoughtSteps"],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+  });
+
+  it("handles empty input and CJK punctuation", () => {
+    expect(liveThoughtSteps("   \n\t  ")).toEqual({ steps: [], hiddenCount: 0, startIndex: 0 });
+    expect(liveThoughtSteps("先检查布局。再优化思考展示。最后运行测试。")).toEqual({
+      steps: ["先检查布局。", "再优化思考展示。", "最后运行测试。"],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
   });
 });

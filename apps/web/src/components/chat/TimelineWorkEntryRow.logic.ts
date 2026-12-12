@@ -211,6 +211,7 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
 // This is bounded lookahead, not document-wide Markdown parity: a closing delimiter
 // or reference definition beyond this prefix remains unresolved by the parser.
 const THOUGHT_PREVIEW_SOURCE_MAX_LENGTH = 8_192;
+const THOUGHT_TAIL_SOURCE_MAX_LENGTH = 16_384;
 export const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
 
 export function sliceThoughtPreviewSource(text: string): string {
@@ -220,6 +221,18 @@ export function sliceThoughtPreviewSource(text: string): string {
       ? THOUGHT_PREVIEW_SOURCE_MAX_LENGTH - 1
       : THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
   );
+}
+
+/** Keeps the trailing window of a long streaming thought, aligned to a line boundary. */
+export function sliceThoughtTailSource(text: string): string {
+  if (text.length <= THOUGHT_TAIL_SOURCE_MAX_LENGTH) return text;
+  let start = text.length - THOUGHT_TAIL_SOURCE_MAX_LENGTH;
+  if (splitsSurrogatePair(text, start)) start += 1;
+  const newline = text.indexOf("\n", start);
+  if (newline !== -1 && newline + 1 < text.length) {
+    start = newline + 1;
+  }
+  return text.slice(start);
 }
 
 const thoughtPreviews = new Map<string, MarkdownExtensions>();

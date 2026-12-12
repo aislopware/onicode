@@ -44,6 +44,7 @@ import {
 import {
   Animated as NativeAnimated,
   type ColorValue,
+  Easing as NativeEasing,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -89,6 +90,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
 import {
   formatItemFullDetail,
+  type LiveThoughtStep,
   type ThreadFeedActivity,
   type WorkRowCopyRequest,
   workEntryRowLabel,
@@ -124,6 +126,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { hourCycleOption } from "./messageTimestamp";
 import { useSystem24HourClock } from "./useMessageTimeFormatter";
 import Animated, {
+  Easing as ReanimatedEasing,
   FadeIn,
   FadeOut,
   LinearTransition,
@@ -141,15 +144,35 @@ import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { startShimmerSteps } from "./work-shimmer-steps";
+import { SHIMMER_PAUSE_MS, SHIMMER_SWEEP_MS } from "./work-shimmer-steps";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
-const SHIMMER_WIDTH = 72;
+const SHIMMER_WIDTH = 88;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
 export const THREAD_DISCLOSURE_TRANSITION_MS = 180;
 const WORK_LOG_LAYOUT_TRANSITION = LinearTransition.duration(THREAD_DISCLOSURE_TRANSITION_MS);
 const WORK_LOG_DETAIL_ENTER_TRANSITION = FadeIn.duration(140);
 const WORK_LOG_DETAIL_EXIT_TRANSITION = FadeOut.duration(120);
+const LIVE_STEP_GLIDE_EASING = ReanimatedEasing.bezier(0.19, 1, 0.22, 1);
+const LIVE_STEP_EXIT_EASING = ReanimatedEasing.bezier(0.22, 1, 0.36, 1);
+const LIVE_STEP_OLDER_SLOT_HEIGHT = 24;
+const LIVE_STEP_ACTIVE_SLOT_HEIGHT = 40;
+const LIVE_STEP_EARLIER_HEIGHT = 20;
+const REASONING_GROUP_MAX_HEIGHT = 384;
+
+function liveStepEntering() {
+  "worklet";
+  return {
+    initialValues: {
+      opacity: 0,
+      transform: [{ translateY: 7 }],
+    },
+    animations: {
+      opacity: withTiming(1, { duration: 240, easing: LIVE_STEP_GLIDE_EASING }),
+      transform: [{ translateY: withTiming(0, { duration: 260, easing: LIVE_STEP_GLIDE_EASING }) }],
+    },
+  };
+}
 type WorkContentIcon =
   | AppSymbolName
   | "browser"
@@ -300,33 +323,60 @@ export function ShimmeringWorkContent(props: {
   readonly themeAppearance?: "light" | "dark";
   readonly toolIcon?: ToolActivityIcon;
 }) {
-  // Refs, so measuring a new row or a changed label neither renders it again nor restarts the sweep.
   const rowWidth = useRef(0);
   const textWidth = useRef(0);
+  const [sweepSpan, setSweepSpan] = useState(0);
   const appIsActive = useAppActive();
   const reducedMotion = useReduceMotionEnabled();
   const screenIsFocused = useIsFocused();
-  // Native from creation, so each setValue updates the view without a React render.
-  const sweepTranslateX = useAnimatedValue(-SHIMMER_WIDTH, { useNativeDriver: true });
+  // Pure native-driver Animated value so CoreAnimation / RenderThread runs the
+  // sweep at 60/120fps with zero JS timers and zero Reanimated commit contention.
+  const sweepProgress = useAnimatedValue(0, { useNativeDriver: true });
   const gradientId = `work-shimmer-${useId().replaceAll(":", "")}`;
   const iconWidth = props.showIcon ? SHIMMER_ICON_AND_GAP_WIDTH : 0;
   const shimmering = !reducedMotion && appIsActive && screenIsFocused;
 
-  // Uses a native Animated value instead of Reanimated, whose per-frame commits
-  // starve React's while commit pausing is disabled (package.json).
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- steps the native shimmer value on timers while visible and active, and stops them on cleanup
-  useEffect(() => {
-    sweepTranslateX.setValue(-SHIMMER_WIDTH);
-    if (!shimmering) return;
-    return startShimmerSteps({
-      setValue(progress) {
-        const contentWidth = Math.min(rowWidth.current, iconWidth + Math.ceil(textWidth.current));
-        sweepTranslateX.setValue(progress * (contentWidth + SHIMMER_WIDTH) - SHIMMER_WIDTH);
-      },
-    });
-  }, [iconWidth, shimmering, sweepTranslateX]);
+  const updateSweepSpan = () => {
+    if (rowWidth.current <= 0) return;
+    const measured =
+      textWidth.current > 0
+        ? Math.min(rowWidth.current, iconWidth + Math.ceil(textWidth.current))
+        : rowWidth.current;
+    if (measured > 0) {
+      setSweepSpan((prev) => (Math.abs(prev - measured) > 4 ? measured : prev));
+    }
+  };
 
-  // The React Compiler memoizes this, so re-renders don't rebuild the native animation node.
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- starts and stops the native-driver shimmer loop while visible and active
+  useEffect(() => {
+    sweepProgress.setValue(0);
+    if (!shimmering || sweepSpan <= 0) return;
+    const loop = NativeAnimated.loop(
+      NativeAnimated.sequence([
+        NativeAnimated.timing(sweepProgress, {
+          toValue: 1,
+          duration: SHIMMER_SWEEP_MS,
+          easing: NativeEasing.linear,
+          useNativeDriver: true,
+        }),
+        NativeAnimated.timing(sweepProgress, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: true,
+        }),
+        NativeAnimated.delay(SHIMMER_PAUSE_MS),
+      ]),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
+  }, [shimmering, sweepSpan, sweepProgress]);
+
+  const sweepTranslateX = sweepProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-SHIMMER_WIDTH, Math.max(SHIMMER_WIDTH, sweepSpan)],
+  });
   const counterSweepTranslateX = NativeAnimated.multiply(sweepTranslateX, -1);
 
   return (
@@ -334,6 +384,7 @@ export function ShimmeringWorkContent(props: {
       className={cn("min-w-0 flex-1 overflow-hidden", props.className)}
       onLayout={(event) => {
         rowWidth.current = event.nativeEvent.layout.width;
+        updateSweepSpan();
       }}
     >
       <ShimmerWorkContent
@@ -350,9 +401,10 @@ export function ShimmeringWorkContent(props: {
         toolIcon={props.toolIcon}
         onTextLayout={(event) => {
           textWidth.current = event.nativeEvent.lines[0]?.width ?? 0;
+          updateSweepSpan();
         }}
       />
-      {shimmering ? (
+      {shimmering && sweepSpan > 0 ? (
         // As wide as the row, so the highlighted copy lays out like the row without a measured
         // width. The mask is the SHIMMER_WIDTH window at its left edge.
         <NativeAnimated.View
@@ -622,7 +674,7 @@ function ThreadReasoningGroupEntry(props: {
           ? gt`Output is no longer available.`
           : gt`Loading output…`;
   return (
-    <View>
+    <View style={{ opacity: 0.72 }}>
       {text ? props.renderReasoning(text) : null}
       {status ? (
         <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
@@ -639,12 +691,25 @@ function ThreadReasoningGroup(props: {
   readonly edgeFadeColor: string;
   readonly renderReasoning: (text: string) => ReactNode;
 }) {
+  const reducedMotion = useReduceMotionEnabled();
   const scrollOffset = useSharedValue(0);
   const contentHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
+  const revealHeight = useSharedValue(reducedMotion ? REASONING_GROUP_MAX_HEIGHT : 0);
+  const revealOpacity = useSharedValue(reducedMotion ? 1 : 0);
+  const revealedRef = useRef(reducedMotion);
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollOffset.set(event.contentOffset.y);
   });
+  const revealStyle = useAnimatedStyle(() =>
+    reducedMotion
+      ? { opacity: 1 }
+      : {
+          maxHeight: revealHeight.value,
+          opacity: revealOpacity.value,
+          overflow: "hidden",
+        },
+  );
   const bottomFadeStyle = useAnimatedStyle(() => ({
     opacity: Math.min(
       1,
@@ -653,38 +718,68 @@ function ThreadReasoningGroup(props: {
     ),
   }));
 
+  const handleContentHeight = (height: number) => {
+    contentHeight.set(height);
+    if (reducedMotion || height <= 0) return;
+    const clamped = Math.min(height + 8, REASONING_GROUP_MAX_HEIGHT);
+    if (!revealedRef.current) {
+      revealedRef.current = true;
+      revealHeight.set(
+        withTiming(clamped, {
+          duration: 240,
+          easing: LIVE_STEP_GLIDE_EASING,
+        }),
+      );
+      revealOpacity.set(
+        withTiming(1, {
+          duration: 180,
+          easing: LIVE_STEP_EXIT_EASING,
+        }),
+      );
+    } else {
+      revealHeight.set(
+        withTiming(clamped, {
+          duration: 200,
+          easing: LIVE_STEP_GLIDE_EASING,
+        }),
+      );
+    }
+  };
+
   return (
-    <View className="ml-7">
-      <Animated.ScrollView
-        nestedScrollEnabled
-        className="max-h-96"
-        contentContainerClassName="py-1"
-        scrollEventThrottle={16}
-        onScroll={onScroll}
-        onLayout={(event) => {
-          viewportHeight.set(event.nativeEvent.layout.height);
-        }}
-        onContentSizeChange={(_width, height) => {
-          contentHeight.set(height);
-        }}
-      >
-        {props.activities.map((row) => (
-          <ThreadReasoningGroupEntry
-            key={row.id}
-            row={row}
-            environmentId={props.environmentId}
-            renderReasoning={props.renderReasoning}
-          />
-        ))}
-      </Animated.ScrollView>
-      <Animated.View
-        pointerEvents="none"
-        className="absolute inset-x-0 bottom-0"
-        style={[{ height: WORK_GROUP_EDGE_FADE_HEIGHT }, bottomFadeStyle]}
-      >
-        <EdgeFade color={props.edgeFadeColor} direction="up" />
-      </Animated.View>
-    </View>
+    <Animated.View style={revealStyle}>
+      <View className="ml-3.5 mt-0.5 mb-1.5 border-l border-border pl-4">
+        <Animated.ScrollView
+          nestedScrollEnabled
+          className="max-h-96"
+          contentContainerClassName="py-1"
+          scrollEventThrottle={16}
+          onScroll={onScroll}
+          onLayout={(event) => {
+            viewportHeight.set(event.nativeEvent.layout.height);
+          }}
+          onContentSizeChange={(_width, height) => {
+            handleContentHeight(height);
+          }}
+        >
+          {props.activities.map((row) => (
+            <ThreadReasoningGroupEntry
+              key={row.id}
+              row={row}
+              environmentId={props.environmentId}
+              renderReasoning={props.renderReasoning}
+            />
+          ))}
+        </Animated.ScrollView>
+        <Animated.View
+          pointerEvents="none"
+          className="absolute inset-x-0 bottom-0"
+          style={[{ height: WORK_GROUP_EDGE_FADE_HEIGHT }, bottomFadeStyle]}
+        >
+          <EdgeFade color={props.edgeFadeColor} direction="up" />
+        </Animated.View>
+      </View>
+    </Animated.View>
   );
 }
 
@@ -1539,154 +1634,166 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
           exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
           layout={WORK_LOG_LAYOUT_TRANSITION}
-          className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
         >
-          {row.workEntry.questionAnswer ? (
-            <QuestionAnswerHistory
-              environmentId={props.environmentId}
-              answer={row.workEntry.questionAnswer}
-              questions={userInputRequestQuestions(row.projectedItem.item)}
-            />
-          ) : null}
-          {viewedImagePath ? (
-            <View className="pb-1.5">
-              {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
-            </View>
-          ) : null}
-          <FilePreviewGallery
-            value={outputImages.map((resource) => ({
-              kind: "image",
-              environmentId: props.environmentId,
-              resource,
-            }))}
+          <View
+            className={
+              reasoning ? "ml-3.5 mt-1 mb-1.5 border-l border-border pl-4 py-0.5" : "pb-1 pt-0.5"
+            }
           >
-            {outputImages.map((resource) => (
-              <View key={resource.index} className="pb-1.5">
-                <ThreadMarkdownImage
-                  environmentId={props.environmentId}
-                  resource={resource}
-                  alt={null}
-                  onPressPreview={props.onPressPreview}
-                />
+            {row.workEntry.questionAnswer ? (
+              <QuestionAnswerHistory
+                environmentId={props.environmentId}
+                answer={row.workEntry.questionAnswer}
+                questions={userInputRequestQuestions(row.projectedItem.item)}
+              />
+            ) : null}
+            {viewedImagePath ? (
+              <View className="pb-1.5">
+                {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
               </View>
-            ))}
-          </FilePreviewGallery>
-          <ScrollView
-            nestedScrollEnabled
-            directionalLockEnabled
-            showsVerticalScrollIndicator
-            className="max-h-60"
-            contentContainerStyle={{ paddingRight: 8 }}
-          >
-            {reasoningText !== null ? (
-              <>
-                {reasoningText ? props.renderReasoning(reasoningText) : null}
-                {reasoningStatus ? (
-                  <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
-                    {reasoningStatus}
-                  </Text>
-                ) : null}
-              </>
-            ) : call ? (
-              [
-                call.command ? (
-                  <CommandCodeText
-                    key="command"
-                    command={call.command}
-                    theme={props.themeAppearance}
+            ) : null}
+            <FilePreviewGallery
+              value={outputImages.map((resource) => ({
+                kind: "image",
+                environmentId: props.environmentId,
+                resource,
+              }))}
+            >
+              {outputImages.map((resource) => (
+                <View key={resource.index} className="pb-1.5">
+                  <ThreadMarkdownImage
+                    environmentId={props.environmentId}
+                    resource={resource}
+                    alt={null}
+                    onPressPreview={props.onPressPreview}
                   />
-                ) : null,
-                ...(call.args ?? []).map((argument) => {
-                  const { key, text, inlineJson } = argument;
-                  const language = toolArgumentLanguage(
-                    argument,
-                    shownItem.type === "dynamic_tool" ? shownItem : undefined,
-                  );
-                  const value = language ? (
-                    <ToolCodeText code={text} language={language} theme={props.themeAppearance} />
-                  ) : (
-                    text
-                  );
-                  return language && !inlineJson ? (
-                    <View key={key}>
-                      <Text className="font-mono text-2xs leading-normal text-foreground-muted">
-                        {key}
-                      </Text>
-                      {value}
-                    </View>
-                  ) : (
-                    <Text
-                      key={key}
-                      selectable
-                      className="font-mono text-2xs leading-normal text-foreground"
-                    >
-                      {key} {value}
+                </View>
+              ))}
+            </FilePreviewGallery>
+            <ScrollView
+              nestedScrollEnabled
+              directionalLockEnabled
+              showsVerticalScrollIndicator
+              className="max-h-60"
+              contentContainerStyle={{ paddingRight: 8 }}
+            >
+              {reasoningText !== null ? (
+                <View style={{ opacity: 0.72 }}>
+                  {reasoningText ? props.renderReasoning(reasoningText) : null}
+                  {reasoningStatus ? (
+                    <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+                      {reasoningStatus}
                     </Text>
-                  );
-                }),
-                call.argsText,
-              ]
-                .filter((line) => Boolean(line))
-                .map(
-                  (line, index) =>
-                    /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
-                    "string" ? (
+                  ) : null}
+                </View>
+              ) : call ? (
+                [
+                  call.command ? (
+                    <CommandCodeText
+                      key="command"
+                      command={call.command}
+                      theme={props.themeAppearance}
+                    />
+                  ) : null,
+                  ...(call.args ?? []).map((argument) => {
+                    const { key, text, inlineJson } = argument;
+                    const language = toolArgumentLanguage(
+                      argument,
+                      shownItem.type === "dynamic_tool" ? shownItem : undefined,
+                    );
+                    const value = language ? (
+                      <ToolCodeText code={text} language={language} theme={props.themeAppearance} />
+                    ) : (
+                      text
+                    );
+                    return language && !inlineJson ? (
+                      <View key={key}>
+                        <Text className="font-mono text-2xs leading-normal text-foreground-muted">
+                          {key}
+                        </Text>
+                        {value}
+                      </View>
+                    ) : (
                       <Text
-                        key={`${index}:${line}`}
+                        key={key}
                         selectable
                         className="font-mono text-2xs leading-normal text-foreground"
                       >
-                        {isJsonToolText(line) ? (
-                          <ToolCodeText code={line} language="json" theme={props.themeAppearance} />
-                        ) : (
-                          line
-                        )}
+                        {key} {value}
                       </Text>
-                    ) : (
-                      line
-                    ) /* oxlint-enable react/no-array-index-key */,
-                )
-            ) : fullDetail ? (
-              <Text selectable className="font-mono text-2xs leading-normal text-foreground-muted">
-                {isJsonToolText(fullDetail) ? (
-                  <ToolCodeText code={fullDetail} language="json" theme={props.themeAppearance} />
-                ) : (
-                  fullDetail
-                )}
-              </Text>
+                    );
+                  }),
+                  call.argsText,
+                ]
+                  .filter((line) => Boolean(line))
+                  .map(
+                    (line, index) =>
+                      /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
+                      "string" ? (
+                        <Text
+                          key={`${index}:${line}`}
+                          selectable
+                          className="font-mono text-2xs leading-normal text-foreground"
+                        >
+                          {isJsonToolText(line) ? (
+                            <ToolCodeText
+                              code={line}
+                              language="json"
+                              theme={props.themeAppearance}
+                            />
+                          ) : (
+                            line
+                          )}
+                        </Text>
+                      ) : (
+                        line
+                      ) /* oxlint-enable react/no-array-index-key */,
+                  )
+              ) : fullDetail ? (
+                <Text
+                  selectable
+                  className="font-mono text-2xs leading-normal text-foreground-muted"
+                >
+                  {isJsonToolText(fullDetail) ? (
+                    <ToolCodeText code={fullDetail} language="json" theme={props.themeAppearance} />
+                  ) : (
+                    fullDetail
+                  )}
+                </Text>
+              ) : null}
+              {fetchedOutput ? (
+                <Text
+                  selectable
+                  className={cn(
+                    "font-mono text-2xs leading-normal text-foreground-muted",
+                    (!call || call.command || call.args || call.argsText) && "mt-1.5",
+                  )}
+                >
+                  {isJsonToolText(fetchedOutput) ? (
+                    <ToolCodeText
+                      code={fetchedOutput}
+                      language="json"
+                      theme={props.themeAppearance}
+                    />
+                  ) : (
+                    fetchedOutput
+                  )}
+                </Text>
+              ) : null}
+              {streamsOutput ? null : exitLine}
+            </ScrollView>
+            {streamsOutput ? (
+              <>
+                <ThreadCommandOutput
+                  environmentId={props.environmentId}
+                  threadId={row.projectedItem.sourceThreadId}
+                  itemId={row.projectedItem.sourceItemId}
+                  themeAppearance={props.themeAppearance}
+                />
+                {exitLine}
+              </>
             ) : null}
-            {fetchedOutput ? (
-              <Text
-                selectable
-                className={cn(
-                  "font-mono text-2xs leading-normal text-foreground-muted",
-                  (!call || call.command || call.args || call.argsText) && "mt-1.5",
-                )}
-              >
-                {isJsonToolText(fetchedOutput) ? (
-                  <ToolCodeText
-                    code={fetchedOutput}
-                    language="json"
-                    theme={props.themeAppearance}
-                  />
-                ) : (
-                  fetchedOutput
-                )}
-              </Text>
-            ) : null}
-            {streamsOutput ? null : exitLine}
-          </ScrollView>
-          {streamsOutput ? (
-            <>
-              <ThreadCommandOutput
-                environmentId={props.environmentId}
-                threadId={row.projectedItem.sourceThreadId}
-                itemId={row.projectedItem.sourceItemId}
-                themeAppearance={props.themeAppearance}
-              />
-              {exitLine}
-            </>
-          ) : null}
+          </View>
         </Animated.View>
       ) : null}
     </Animated.View>
@@ -1716,42 +1823,29 @@ export function ThreadWorkGroupToggle(props: {
   readonly hasFailure: boolean;
   readonly shimmer: boolean;
   readonly thought?: string | undefined;
+  readonly thoughtSteps?: ReadonlyArray<LiveThoughtStep> | undefined;
+  readonly hiddenThoughtSteps?: number | undefined;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
+  const reducedMotion = useReduceMotionEnabled();
   const serverIcon = useMcpServerIcon(props.toolSourceKey);
   const toolIcon = props.toolIcon ?? serverIcon;
   const statusLabel = props.hasFailure
     ? gt`${{ preview: props.summary }}, tool call failed`
     : props.summary;
-  const accessibilityLabel = props.thought ? `${props.thought} ${statusLabel}` : statusLabel;
+  const accessibilityLabel = props.thought ? `${statusLabel}: ${props.thought}` : statusLabel;
   const icon =
     props.summaryToolIcon ??
     (props.toolSurface
       ? workRowSymbolName(props.toolSurface)
       : toolGroupSummarySymbolName(props.summaryKind));
+  const showThoughtRail =
+    !props.expanded && props.thoughtSteps !== undefined && props.thoughtSteps.length > 0;
+  const hiddenThoughtSteps = props.hiddenThoughtSteps ?? 0;
 
   return (
     <WorkLogBlock layout="group-header">
-      {props.thought ? (
-        <Pressable
-          accessible={false}
-          onPress={props.onToggle}
-          className="flex-row items-start gap-1.5 rounded-md px-0.5 active:bg-subtle"
-        >
-          <WorkLogIconSlot>
-            <WorkLogIcon icon="brain" color={props.iconSubtleColor} />
-          </WorkLogIconSlot>
-          <Text
-            selectable={false}
-            numberOfLines={4}
-            ellipsizeMode="tail"
-            className="min-w-0 flex-1 py-0.5 text-sm text-foreground-muted"
-          >
-            {props.thought}
-          </Text>
-        </Pressable>
-      ) : null}
       <View className="flex-row items-center">
         <View className="min-w-0 flex-1">
           <WorkLogPressable
@@ -1814,7 +1908,182 @@ export function ThreadWorkGroupToggle(props: {
           </WorkLogPressable>
         </View>
       </View>
+      {showThoughtRail ? (
+        <LiveThoughtStepsRail
+          steps={props.thoughtSteps!}
+          hiddenThoughtSteps={hiddenThoughtSteps}
+          reducedMotion={reducedMotion}
+          onToggle={props.onToggle}
+        />
+      ) : null}
     </WorkLogBlock>
+  );
+}
+
+function ExitingThoughtGhost(props: { readonly text: string }) {
+  const opacity = useSharedValue(0.45);
+  const translateY = useSharedValue(0);
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- drives one-shot out-of-flow exit ghost animation on mount
+  useEffect(() => {
+    opacity.set(withTiming(0, { duration: 180, easing: LIVE_STEP_EXIT_EASING }));
+    translateY.set(withTiming(-6, { duration: 180, easing: LIVE_STEP_EXIT_EASING }));
+  }, [opacity, translateY]);
+
+  const style = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: translateY.value }],
+  }));
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className="absolute inset-x-0 top-0"
+      style={style}
+    >
+      <Text
+        selectable={false}
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        className="h-5 text-xs leading-5 text-foreground-muted"
+      >
+        {props.text}
+      </Text>
+    </Animated.View>
+  );
+}
+
+function LiveThoughtStepsRail(props: {
+  readonly steps: ReadonlyArray<LiveThoughtStep>;
+  readonly hiddenThoughtSteps: number;
+  readonly reducedMotion: boolean;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  const { steps, hiddenThoughtSteps, reducedMotion } = props;
+  const targetHeight =
+    (hiddenThoughtSteps > 0 ? LIVE_STEP_EARLIER_HEIGHT : 0) +
+    Math.max(0, steps.length - 1) * LIVE_STEP_OLDER_SLOT_HEIGHT +
+    LIVE_STEP_ACTIVE_SLOT_HEIGHT +
+    10;
+  const railHeight = useSharedValue(reducedMotion ? targetHeight : 0);
+  const railOpacity = useSharedValue(reducedMotion ? 1 : 0);
+  const glideY = useSharedValue(0);
+  const prevStepKeysRef = useRef<ReadonlyArray<LiveThoughtStep> | null>(null);
+  const [ghost, setGhost] = useState<{ readonly id: string; readonly text: string } | null>(null);
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smoothly unfolds deterministic rail height so content above never snaps in 1 frame
+  useEffect(() => {
+    if (reducedMotion) {
+      railHeight.set(targetHeight);
+      railOpacity.set(1);
+      return;
+    }
+    railHeight.set(
+      withTiming(targetHeight, {
+        duration: 280,
+        easing: LIVE_STEP_GLIDE_EASING,
+      }),
+    );
+    railOpacity.set(
+      withTiming(1, {
+        duration: 200,
+        easing: LIVE_STEP_EXIT_EASING,
+      }),
+    );
+  }, [reducedMotion, targetHeight, railHeight, railOpacity]);
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- triggers out-of-flow eviction ghost + GPU translateY glide without adding a 4th in-flow row
+  useEffect(() => {
+    const prev = prevStepKeysRef.current;
+    prevStepKeysRef.current = steps;
+    if (reducedMotion || prev === null) return;
+    const nextKeys = new Set(steps.map((s) => s.key));
+    const prevKeys = new Set(prev.map((s) => s.key));
+    const hasSurvivor = steps.some((s) => prevKeys.has(s.key));
+    const evicted = prev.filter((s) => !nextKeys.has(s.key));
+    if (hasSurvivor && evicted.length > 0) {
+      const topEvicted = evicted[0]!;
+      setGhost({ id: `${topEvicted.key}:${Date.now()}`, text: topEvicted.text });
+      glideY.set(evicted.length * LIVE_STEP_OLDER_SLOT_HEIGHT);
+      glideY.set(withTiming(0, { duration: 280, easing: LIVE_STEP_GLIDE_EASING }));
+      const timer = setTimeout(() => {
+        setGhost((cur) => (cur?.text === topEvicted.text ? null : cur));
+      }, 210);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [steps, reducedMotion, glideY]);
+
+  const shellStyle = useAnimatedStyle(() => ({
+    height: railHeight.value,
+    opacity: railOpacity.value,
+    overflow: "hidden",
+  }));
+
+  const stackStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: glideY.value }],
+  }));
+
+  return (
+    <Animated.View style={shellStyle}>
+      <Pressable
+        accessible={false}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onToggle();
+        }}
+        className="ml-3.5 mt-0.5 mb-1.5 border-l border-border pl-4"
+      >
+        {hiddenThoughtSteps > 0 ? (
+          <Text
+            selectable={false}
+            numberOfLines={1}
+            className="mb-1 h-4 text-2xs leading-4 text-foreground-muted tabular-nums"
+            style={{ opacity: 0.45 }}
+          >
+            {gt`${plural(
+              { count: hiddenThoughtSteps },
+              {
+                one: part`${{ count: hiddenThoughtSteps }} earlier step`,
+                other: part`${{ count: hiddenThoughtSteps }} earlier steps`,
+              },
+            )}`}
+          </Text>
+        ) : null}
+        <View className="relative">
+          {ghost ? <ExitingThoughtGhost key={ghost.id} text={ghost.text} /> : null}
+          <Animated.View className="gap-1" style={stackStyle}>
+            {steps.map((step, index) => {
+              const isLast = index === steps.length - 1;
+              const isOldestOfThree = steps.length >= 3 && index === 0;
+              return (
+                <Animated.View
+                  key={step.key}
+                  entering={reducedMotion ? undefined : liveStepEntering}
+                >
+                  <Text
+                    selectable={false}
+                    numberOfLines={isLast ? 2 : 1}
+                    ellipsizeMode="tail"
+                    className={cn(
+                      "text-xs leading-5",
+                      isLast ? "min-h-10 text-foreground" : "h-5 text-foreground-muted",
+                    )}
+                    style={{ opacity: isLast ? 0.86 : isOldestOfThree ? 0.55 : 0.78 }}
+                  >
+                    {step.text}
+                  </Text>
+                </Animated.View>
+              );
+            })}
+          </Animated.View>
+        </View>
+      </Pressable>
+    </Animated.View>
   );
 }
 

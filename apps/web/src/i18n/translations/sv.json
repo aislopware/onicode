@@ -11678,6 +11678,7 @@
   "01d648b9b0fedad7": "Fortsatte",
   "571efb12978c1c17": ["Kontexten komprimerades efter ", ["age"], " inaktivitet"],
   "42b5d2e261922d73": "Ersatt försök",
+  "cd25d2883864d845": ["Tänkte i ", ["duration"]],
   "c2cd1abeed1da46d": "Kontextkomprimering",
   "96596a9c1cf43dcc": "Det gick inte att läsa upp",
   "b155a9a21242207e": "Kontext från",
@@ -12619,6 +12620,8 @@
   "31c5a7eb89641aba": "Redigera härifrån",
   "918cd5477d0c0e9b": "Visa hela meddelandet",
   "b11d48e47593e6a3": ["Verktygsindata\n", ["input"]],
+  "6b9fcbb764cf7f64": "Tankegång kopierad",
+  "9fe5d463353fda2c": "Kopiera tankegång",
   "6c7a46304d5a10a9": ["Användningsgränsen har nåtts. Försök igen efter ", ["resetTime"], "."],
   "1879b8ed43369156": "Användningsgränsen har nåtts.",
   "f6d3932712b66fe8": [["label"], ", verktygsanropet misslyckades"],
@@ -12728,6 +12731,16 @@
     "Konfigurationen i bakgrunden körs fortfarande: ",
     ["scriptName"],
     ". Visa förloppet."
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tidigare steg"],
+        "other": [["count"], " tidigare steg"]
+      }
+    ]
   ],
   "ff6edf13509031be": "Konfigurerar worktree…",
   "eb06160a98c4dd18": [
