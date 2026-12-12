@@ -2453,7 +2453,12 @@ export interface AcpPromptSteerBoundary {
     readonly hasOpenForegroundTools?: boolean;
     readonly isForegroundToolUpdate?: boolean;
     readonly isKnownToolCall: boolean;
-  }) => "mark_reply_complete" | "release_deferred" | "finalize_reply" | "none";
+  }) =>
+    | "mark_reply_complete"
+    | "mark_tool_boundary"
+    | "release_deferred"
+    | "finalize_reply"
+    | "none";
   /** Called for a root-session `session/request_permission` before emitting its question or approval item. */
   readonly onPermissionRequest?: (input: {
     readonly request: EffectAcpSchema.RequestPermissionRequest;
@@ -2644,10 +2649,17 @@ interface ActiveAcpTurn {
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
   /** Prompt-steers deferred until the agent finishes its prior reply and starts answering them. */
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
-  /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
-  completedPreSteerReply: ActiveTextSegment | null;
-  /** True once a pre-steer reply or tool boundary completed while steers wait (even without text). */
-  preSteerBoundaryPassed: boolean;
+  /**
+   * Step completed by `steerBoundary` while deferred steers are pending, with its assistant reply
+   * when it wrote one; a tool-only step has none.
+   */
+  completedPreSteerStep: { readonly reply: ActiveTextSegment | null } | null;
+  /**
+   * True once a foreground tool boundary completed while steers wait (without a full step
+   * `usage_update`), allowing planner output to release the steer without releasing on sibling
+   * tool calls in the same step.
+   */
+  preSteerToolBoundaryPassed: boolean;
   /** Post-turn-start prompts dispatched in this turn, matched against native delivery ordinals. */
   sentSteerUserInputCount: number;
   steerDeliveryWatcher: AcpPromptSteerDeliveryWatcher | undefined;
@@ -5479,7 +5491,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return (
             current !== null &&
             current.text.trim().length > 0 &&
-            context.completedPreSteerReply === null
+            context.completedPreSteerStep?.reply !== current
           );
         };
 
@@ -5493,11 +5505,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const remaining = context.pendingPromptSteers.filter((steer) => !releasedSet.has(steer));
           context.pendingPromptSteers.splice(0, context.pendingPromptSteers.length, ...remaining);
           if (atPromptStart) {
-            const preSteerReply = context.completedPreSteerReply;
-            context.completedPreSteerReply = null;
-            context.preSteerBoundaryPassed = false;
-            if (preSteerReply !== null) {
-              yield* finalizePreSteerReply(context, preSteerReply);
+            const preSteerStep = context.completedPreSteerStep;
+            context.completedPreSteerStep = null;
+            context.preSteerToolBoundaryPassed = false;
+            if (preSteerStep !== null && preSteerStep.reply !== null) {
+              yield* finalizePreSteerReply(context, preSteerStep.reply);
+              // Only mark `answeringSteer` when a pre-steer reply existed; mid-tool steers can
+              // precede interim narration before follow-up tools and must not promote it to final.
               context.steerBoundary?.onSteerReleased?.();
             } else {
               yield* closeTextStreams(context);
@@ -5694,8 +5708,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.pendingPromptSteers.length > 0 && context.steerDeliveryWatcher !== undefined
               ? yield* syncSteerDelivery(context, { forSettlement: true })
               : undefined;
-          context.completedPreSteerReply = null;
-          context.preSteerBoundaryPassed = false;
+          context.completedPreSteerStep = null;
+          context.preSteerToolBoundaryPassed = false;
           for (const steer of context.pendingPromptSteers.splice(0)) {
             const everDispatched = yield* Deferred.isDone(steer.dispatched);
             const inFlight =
@@ -5725,7 +5739,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const releaseDeferredPromptSteers = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           if (context.steerDeliveryWatcherObservedCount) return;
-          if (context.completedPreSteerReply === null && !context.preSteerBoundaryPassed) return;
+          if (context.completedPreSteerStep === null && !context.preSteerToolBoundaryPassed) return;
           const ready: Array<PendingPromptSteer> = [];
           for (const steer of context.pendingPromptSteers) {
             if (steer.deleteAttemptedUncertain) continue;
@@ -5762,8 +5776,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const needsOpenForegroundTools =
             hasPendingSteers &&
             (completingToolCallId !== undefined ||
-              (context.preSteerBoundaryPassed &&
-                context.completedPreSteerReply === null &&
+              (context.preSteerToolBoundaryPassed &&
+                context.completedPreSteerStep === null &&
                 (update.sessionUpdate === "agent_thought_chunk" ||
                   update.sessionUpdate === "agent_message_chunk" ||
                   update.sessionUpdate === "agent_thought" ||
@@ -5772,8 +5786,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             notification,
             ingestsOutput: acpRootSessionUpdateIngestsOutput(notification),
             hasPendingSteers,
-            hasCompletedPreSteerReply: context.completedPreSteerReply !== null,
-            hasCompletedPreSteerBoundary: context.preSteerBoundaryPassed,
+            hasCompletedPreSteerReply: context.completedPreSteerStep !== null,
+            hasCompletedPreSteerBoundary: context.preSteerToolBoundaryPassed,
             hasOpenForegroundTools: needsOpenForegroundTools
               ? hasOpenForegroundTools(context, completingToolCallId)
               : false,
@@ -5781,14 +5795,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             isKnownToolCall,
           });
           if (action === "mark_reply_complete") {
-            context.preSteerBoundaryPassed = true;
             const reply = lastAssistantReply(context);
-            if (reply !== null && reply.text.trim().length > 0) {
-              context.completedPreSteerReply = reply;
-            }
+            context.completedPreSteerStep = {
+              reply: reply !== null && reply.text.trim().length > 0 ? reply : null,
+            };
+            context.preSteerToolBoundaryPassed = true;
             if (update.sessionUpdate === "usage_update") {
               yield* syncSteerDelivery(context);
             }
+            return;
+          }
+          if (action === "mark_tool_boundary") {
+            context.preSteerToolBoundaryPassed = true;
             return;
           }
           if (action === "finalize_reply") {
@@ -5819,7 +5837,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 !isKnownToolCall &&
                 context.pendingPromptSteers.length > 0
               ) {
-                context.completedPreSteerReply = null;
+                context.completedPreSteerStep = null;
+                context.preSteerToolBoundaryPassed = false;
               }
               return;
             }
@@ -5845,8 +5864,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const action = boundary.onPermissionRequest({
             request,
             hasPendingSteers: context.pendingPromptSteers.length > 0,
-            hasCompletedPreSteerReply: context.completedPreSteerReply !== null,
-            hasCompletedPreSteerBoundary: context.preSteerBoundaryPassed,
+            hasCompletedPreSteerReply: context.completedPreSteerStep !== null,
+            hasCompletedPreSteerBoundary: context.preSteerToolBoundaryPassed,
             isKnownToolCall,
           });
           if (context.pendingPromptSteers.length === 0) return;
@@ -5873,8 +5892,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return;
           const action = boundary.onUserInputRequest({
             hasPendingSteers: context.pendingPromptSteers.length > 0,
-            hasCompletedPreSteerReply: context.completedPreSteerReply !== null,
-            hasCompletedPreSteerBoundary: context.preSteerBoundaryPassed,
+            hasCompletedPreSteerReply: context.completedPreSteerStep !== null,
+            hasCompletedPreSteerBoundary: context.preSteerToolBoundaryPassed,
           });
           if (context.pendingPromptSteers.length === 0) return;
           const deliveredCount = yield* syncSteerDelivery(context, {
@@ -15383,8 +15402,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
-              completedPreSteerReply: null,
-              preSteerBoundaryPassed: false,
+              completedPreSteerStep: null,
+              preSteerToolBoundaryPassed: false,
               sentSteerUserInputCount: 0,
               steerDeliveryWatcher: undefined,
               steerDeliveryWatcherObservedCount: false,
@@ -16732,8 +16751,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 generation,
                                 Effect.gen(function* () {
                                   current.steerNowCancelling = false;
-                                  current.completedPreSteerReply = null;
-                                  current.preSteerBoundaryPassed = false;
+                                  current.completedPreSteerStep = null;
+                                  current.preSteerToolBoundaryPassed = false;
                                   if (current.finalized) return undefined;
                                   if (current.interrupted) {
                                     if (
@@ -17217,8 +17236,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                             settled: allCancelledSettled,
                                           };
                                         }
-                                        current.completedPreSteerReply = null;
-                                        current.preSteerBoundaryPassed = false;
+                                        current.completedPreSteerStep = null;
+                                        current.preSteerToolBoundaryPassed = false;
                                         if (!settledNow) {
                                           yield* closeTextStreams(current, "interrupted");
                                         }

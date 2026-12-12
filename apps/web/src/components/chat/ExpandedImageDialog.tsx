@@ -288,7 +288,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   if (!item) return null;
   const isVideo = item.type === "video";
   const editTarget = editing && !isVideo ? item.edit : undefined;
-  const imageUnavailable = item.src === null || failedImageSrc === item.src;
   const openOriginalLink =
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
       <OpenMediaLink originalUrl={item.originalUrl} />
@@ -532,9 +531,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                         variant="media-ghost"
                         aria-label={gt`Draw on image`}
                         aria-pressed={editing}
-                        disabled={
-                          showingAccessibilityDetails || imageUnavailable || editStatus.saving
-                        }
+                        disabled={editStatus.saving}
                         onClick={editing ? cancelEdit : startEdit}
                       />
                     }

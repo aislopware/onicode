@@ -1422,7 +1422,7 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         isForegroundToolUpdate !== false &&
         (update.status === "completed" || update.status === "failed")
       ) {
-        return hasPendingSteers && hasOpenForegroundTools !== true ? "mark_reply_complete" : "none";
+        return hasPendingSteers && hasOpenForegroundTools !== true ? "mark_tool_boundary" : "none";
       }
       if (
         !ingestsOutput ||

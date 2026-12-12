@@ -8727,7 +8727,7 @@ f55e976ee5	take	clean
 fe9ff67ae8	take	clean
 319453210a	skip	kept Onicode's @react-native-menu/menu@2.4.0 iOS 16+ preview retargeting patch (5fe2c3f73ce + 0bba3684b83): preserves live chip morph-back animation and Liquid Glass targeting without bitmap rasterization
 98eb4c0347	take	clean
-a73e5fe6e7	take	kept Onicode's PR #1016 steerDeliveryWatcher + preSteerBoundaryPassed over upstream completedPreSteerStep; ported regression test only
+a73e5fe6e7	take	adopted upstream completedPreSteerStep on usage_update alongside Onicode's PR #1016 steerDeliveryWatcher + preSteerToolBoundaryPassed (mark_tool_boundary) so tool-only next steps and permission/user-input requests release steers in fallback mode without prematurely releasing on sibling tools or promoting interim narration
 918983ef16	take	skipped 12 removed-surface files (connect/cloud/feedback/McpGateway/relay); preserved McpClientOAuth #1014 callbackPort & Onicode adapter tests; updated Onicode-only tests (HubApprovalRegistry, McpSignInNotices, ClaudeAdapterV2.prewarm)
 c657e0d494	take	kept Onicode's column-aware list-item fence tracker in pullRequestMarkdown.ts (zero-parse, already passes all 6 new list-item fence test cases); ported tests only
 cb29f44064	take	clean
