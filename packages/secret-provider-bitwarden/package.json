@@ -7,6 +7,10 @@
       "types": "./src/shared/definition.ts",
       "import": "./src/shared/definition.ts"
     },
+    "./shared/zeroExposure": {
+      "types": "./src/shared/zeroExposure.ts",
+      "import": "./src/shared/zeroExposure.ts"
+    },
     "./server/driver": {
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"

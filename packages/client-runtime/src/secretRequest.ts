@@ -10,6 +10,11 @@ import {
   type ServerSettings,
 } from "@onicode/contracts";
 import { builtInSecretProviderDefinitions } from "@onicode/secret-provider-definitions/registry";
+export {
+  formatRemainingLeaseTtl,
+  formatWysiwysGrantView,
+  type WysiwysGrantView,
+} from "@onicode/secret-provider-definitions/zeroExposure";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mFallback, msg, type Msg } from "gt-i18n";
@@ -28,17 +33,21 @@ export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields">,
   resolve: M = mFallback,
 ) =>
-  item.delivery === "secretRef"
-    ? resolve(msg("Stored securely, never shown to the agent"))
-    : item.delivery === undefined
-      ? resolve(msg("Kept out of chat"))
-      : item.fields === undefined
-        ? resolve(
-            msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
-          )
-        : resolve(
-            msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
-          );
+  item.delivery === "lease"
+    ? resolve(msg("Sealed in the zero-exposure broker; never visible to the agent or server"))
+    : item.delivery === "secretRef"
+      ? resolve(msg("Stored securely, never shown to the agent"))
+      : item.delivery === undefined
+        ? resolve(msg("Kept out of chat"))
+        : item.fields === undefined
+          ? resolve(
+              msg(
+                "Kept out of chat, in a private file this agent's commands can read for 24 hours",
+              ),
+            )
+          : resolve(
+              msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
+            );
 const SECRET_REQUEST_DEFAULT_PLACEHOLDER = msg("Paste the secret");
 /** For a desktop card: the phone's keyboard reaches a password manager, a desktop field does not. */
 export const SECRET_REQUEST_PHONE_NOTE = msg(
@@ -173,7 +182,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus">,
+  item: Pick<SecretRequestItem, "secretStatus" | "delivery">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mFallback,
 ): SecretRequestDisplay {
@@ -189,7 +198,10 @@ export function secretRequestDisplay(
       return {
         kind: "answered",
         outcome: "saved",
-        label: resolve(msg("Saved securely and kept private")),
+        label:
+          item.delivery === "lease"
+            ? resolve(msg("Granted via zero-exposure broker"))
+            : resolve(msg("Saved securely and kept private")),
       };
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };
@@ -295,6 +307,13 @@ export type SecretRequestReply =
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
   /** Single-value cards only: the server reads it through `source`. */
   | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
+  /** Zero-exposure broker lease signed by Touch ID / Face ID hardware approver. */
+  | {
+      readonly type: "sealed_lease";
+      readonly brokerRequestId: string;
+      readonly signedDecisionB64: string;
+      readonly itemLabel?: string | undefined;
+    }
   | { readonly type: "decline" };
 
 /** Null until every input has a value, or while a reference is not `source`'s syntax. */
@@ -304,6 +323,17 @@ export function secretRequestAnswerInput(
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
   if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
+  if (answer.type === "sealed_lease") {
+    return {
+      ...base,
+      answer: {
+        type: "sealed_lease",
+        brokerRequestId: answer.brokerRequestId,
+        signedDecisionB64: answer.signedDecisionB64,
+        ...(answer.itemLabel === undefined ? {} : { itemLabel: answer.itemLabel }),
+      },
+    };
+  }
   if (answer.type === "reference") {
     const reference =
       item.fields === undefined

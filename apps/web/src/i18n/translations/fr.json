@@ -3409,12 +3409,14 @@
     ["number"],
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
+  "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
   "3818d6407d16a7f9": "Hors de la discussion",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
   "dbaa012fb7672193": "Aussi sur votre téléphone, où votre gestionnaire de mots de passe peut le remplir",
+  "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
   "dd1d55ebf9de830c": "Impossible de charger la demande de secret.",
@@ -11509,6 +11511,7 @@
       }
     ]
   ],
+  "c78dc0538d1b2375": "Supprimer l’enregistrement",
   "fd895c390f33d87d": "Déplacer ce fil",
   "a43197fc01c3931b": "Le fil n’a pas pu être déplacé.",
   "f8aff030f772cdeb": "Machine sur laquelle continuer",
@@ -12089,8 +12092,14 @@
   "b7866603c843be79": "Mettez à jour le serveur Onicode de cet environnement pour parcourir les pull requests.",
   "9d4dd7d1d3c2c1bf": "Tickets indisponibles",
   "30cfa3179cc65507": "Mettez à jour le serveur Onicode de cet environnement pour parcourir les tickets.",
+  "1343fa5222d5cc68": "Zero-Exposure",
+  "dff48450eeb5c241": "Queued for Morning Digest",
+  "86217d2c339a91a6": "Agent note (unverified):",
+  "6b101d7f35abe6e9": "Exposure",
+  "70d33fdee61af6c5": "Pinned hosts",
+  "8ad8e36589d5f16d": "Lifetime",
+  "69afdda3fb168ea3": "Approve with Touch ID via Onicode Approver or Face ID on your paired phone.",
   "d11234c744676a1e": ["Afficher ", ["label"]],
-  "993dcd04611f9571": "Enregistrer de façon sécurisée",
   "6711c473686e0a6d": [
     "Destiné à",
     " ",
@@ -12114,6 +12123,7 @@
       "v": "v"
     }
   ],
+  "993dcd04611f9571": "Enregistrer de façon sécurisée",
   "37369a29116b293b": "Retour aux sous-agents",
   "c4e024a0269050de": ["Supprimer la discussion annexe « ", ["title"], " » ?"],
   "a64b88f40d61fcbb": "Cela efface définitivement son historique de conversation.",
@@ -13144,6 +13154,8 @@
   "42f51f3ddf0d05fa": ["Recherche web de ", ["label"]],
   "d5e49858274cf431": ["Recherche de ", ["label"]],
   "d68b45e475008816": [["text"], " Plus de détails dans le fil."],
+  "454ae824ead1e753": "sealed",
+  "f67505442e185532": [["count"], " active secret grants · ", ["first"], " (", ["ttl"], ")"],
   "463fcb12d9b63828": "Impossible d’appliquer le choix du modèle",
   "7e29ccd5cb6fa639": ["Ce choix de modèle n’a pas été enregistré. ", ["detail"]],
   "47290c89be393cdb": [
@@ -17507,6 +17519,16 @@
   "4b4f2abe09e6fc61": "Diminuer l’intervalle de fetch Git",
   "77b6d6c4da179db9": "Intervalle de fetch Git en secondes",
   "5211c9a084b5167e": "Augmenter l’intervalle de fetch Git",
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ff4ad0fdb7121f7d": "Diminuer l’intervalle de vérification des fournisseurs",
   "87d58280a7c49e0e": "Intervalle de vérification des fournisseurs en secondes",
   "7c02954ce7ad1812": "Augmenter l’intervalle de vérification des fournisseurs",
@@ -17532,7 +17554,6 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -19667,7 +19688,6 @@
   "83c37cddd0c83e83": "Niveau d’entrée du microphone",
   "42477c06fd4c7f42": "Tester le microphone",
   "13b2645dcf3f466a": "Enregistrez dix secondes et écoutez le résultat. Le son reste sur cet appareil.",
-  "c78dc0538d1b2375": "Supprimer l’enregistrement",
   "e4595b357d43aeeb": "Annuler le test du microphone",
   "4da9ab93c5161448": "Mettre l’enregistrement en pause",
   "69ec1271f1d3fabd": "Lire l’enregistrement",
@@ -23602,6 +23622,46 @@
   "d013fecdabd3c75f": "Faire partir les nouveaux worktrees du distant par défaut",
   "f679a90b37c71003": "Création",
   "c7dc5fc7033b8b8f": "Branches",
+  "3cd2e1db6837c086": "Grant revoked",
+  "dea6828a6cfdffaa": "Could not revoke grant",
+  "c762eb79789dd325": ["Revoked ", ["count"], " active grants"],
+  "bd08b2a44eec87d0": "Could not revoke grants",
+  "603f26c01c08d18e": "8h Overnight Pass created",
+  "5fb086d0d8bd4dcb": "Overnight Pass crypto-shredded",
+  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "0849e0cded477b34": "Separate-UID broker holding hardware-approved Bitwarden leases in RAM. Secret values never enter agent or model context.",
+  "c1efd121979da97c": "Running (dev)",
+  "5c02552052d3cc47": "Running (isolated UID)",
+  "a47be7a0c7b9d215": "Install with `sudo onicode-broker install` or start dev mode with `onicode-broker serve --dev`.",
+  "0e646f6fd36d63d1": "Unattended",
+  "304b30d8f98d6fe8": "No external hosts",
+  "1dbacc7329de245a": [["used"], "/", ["max"], " reqs"],
+  "3dea043465d3d105": "(Tier A · individual biometric required)",
+  "0cae8c6b08281c9a": "(Tier B)",
+  "cd34751954c4050c": "No hosts",
+  "d298ff8a0424837b": "Revoke all",
+  "1b75828544873679": "Broker daemon",
+  "c2c54891a4aacd51": [
+    "Paired approvers: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Active grants:",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · Audit entries: ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "d65c30d6ae0e637a": "Shred Overnight Pass",
+  "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
+  "f854a6bdf7e17f7d": "Morning Digest",
   "91cc78b8513ee55c": [["domains"], " et ", ["last"]],
   "ef7f1a8e77e6e07d": [
     [

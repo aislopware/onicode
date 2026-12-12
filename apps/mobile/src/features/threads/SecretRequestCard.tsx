@@ -1,4 +1,5 @@
 import {
+  formatWysiwysGrantView,
   secretRequestAnswerInput,
   secretRequestDestination,
   secretRequestDisplay,
@@ -27,7 +28,7 @@ import {
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -42,6 +43,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import {
+  probeBiometricVault,
+  signBiometricApproval,
+  type BiometryProbeResult,
+} from "../../../modules/oni-biometric-vault/src/index";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -57,6 +63,15 @@ export function SecretRequestCard(props: {
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {
+    if (item.delivery === "lease") {
+      return (
+        <ZeroExposureMobileLeaseCard
+          environmentId={props.environmentId}
+          item={item}
+          iconColor={props.iconColor}
+        />
+      );
+    }
     return (
       <PendingSecretRequestForm
         environmentId={props.environmentId}
@@ -77,6 +92,224 @@ export function SecretRequestCard(props: {
       <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
         {item.label} · {display.label}
       </Text>
+    </View>
+  );
+}
+
+function ZeroExposureMobileLeaseCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+  readonly iconColor: ColorValue;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { item } = props;
+  const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
+    label: "answer mobile zero-exposure secret lease",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const thread = useQuietThreadShell(scopeThreadRef(props.environmentId, item.threadId));
+  const project = useProject(
+    thread === null ? null : scopeProjectRef(props.environmentId, thread.projectId),
+  );
+  const destination = secretRequestDestination({
+    environmentLabel: config?.environment.label,
+    project,
+  });
+  const [biometry, setBiometry] = useState<BiometryProbeResult>({
+    available: false,
+    biometryType: "unavailable",
+    secureEnclave: false,
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- probes native Face ID / BiometricPrompt hardware capability on mount without firing auth
+  useEffect(() => {
+    let active = true;
+    void probeBiometricVault().then((res) => {
+      if (active) setBiometry(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const wysiwys = formatWysiwysGrantView({
+    exposure: "sealed",
+    lifetime: "thread",
+    targetHosts: item.targetHosts ?? [],
+    agentReason: item.reason,
+  });
+
+  const approveLabel =
+    biometry.biometryType === "face_id"
+      ? gt`Approve with Face ID`
+      : biometry.biometryType === "touch_id"
+        ? gt`Approve with Touch ID`
+        : gt`Approve with Biometrics`;
+
+  const handleApprove = () => {
+    if (inFlight.current) return;
+    if (!item.brokerRequestId || !item.signedDescriptorB64) {
+      setError(gt`Missing broker-signed descriptor. Ask the agent to retry.`);
+      return;
+    }
+    const brokerRequestId = item.brokerRequestId;
+    const signedDescriptorB64 = item.signedDescriptorB64;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    const verifiedSummary = `Approve ${item.label} [${wysiwys.hostsLine}]`;
+    void signBiometricApproval({
+      requestId: brokerRequestId,
+      verifiedSummary,
+      digestB64: signedDescriptorB64,
+    })
+      .then(async (signed) => {
+        const input = secretRequestAnswerInput(item, {
+          type: "sealed_lease",
+          brokerRequestId,
+          signedDecisionB64: signed.signatureDerB64,
+          itemLabel: item.label,
+        });
+        if (input === null) return;
+        const result = await answer({ environmentId: props.environmentId, input });
+        if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+          setError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
+        }
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : gt`Biometric approval cancelled.`);
+      })
+      .finally(() => {
+        inFlight.current = false;
+        setSubmitting(false);
+      });
+  };
+
+  const handleDecline = async () => {
+    if (inFlight.current) return;
+    const input = secretRequestAnswerInput(item, { type: "decline" });
+    if (input === null) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
+      inFlight.current = false;
+      setSubmitting(false);
+    });
+    if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+      setError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
+    }
+  };
+
+  return (
+    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+      <View className="gap-1">
+        <Text className="font-oni-bold text-base text-foreground">{item.label}</Text>
+        <Text className="font-oni-medium text-xs text-foreground-muted">
+          {item.deferredUntil !== undefined
+            ? gt`Zero-Exposure Lease · Queued in Morning Digest`
+            : gt`Zero-Exposure Lease`}
+        </Text>
+      </View>
+
+      <View className="gap-1.5 rounded-xl border border-border bg-card p-3">
+        <Text className="font-oni-medium text-xs text-foreground">{wysiwys.exposureLabel}</Text>
+        <Text className="font-mono text-xs text-foreground-muted">
+          {gt`Hosts: ${{ hosts: wysiwys.hostsLine }}`}
+        </Text>
+        <Text className="font-sans text-xs text-foreground-muted">{wysiwys.lifetimeLabel}</Text>
+      </View>
+
+      {wysiwys.unverifiedAgentNote ? (
+        <View className="gap-0.5">
+          <Text className="font-oni-medium text-xs text-foreground-muted">
+            {gt`Agent note (unverified)`}
+          </Text>
+          <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
+            {wysiwys.unverifiedAgentNote}
+          </Text>
+        </View>
+      ) : null}
+
+      {error !== null ? (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          className="font-sans text-sm text-danger-foreground"
+        >
+          {error}
+        </Text>
+      ) : null}
+
+      <Button
+        label={approveLabel}
+        tone="primary"
+        fullWidth
+        disabled={submitting || !biometry.available}
+        loading={submitting}
+        onPress={handleApprove}
+      />
+
+      {!biometry.available ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          {gt`Biometric authentication is not available on this device.`}
+        </Text>
+      ) : null}
+
+      {destination !== null ? (
+        <View className="flex-row gap-1.5">
+          <View
+            className="h-4 justify-center"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
+            <EnvironmentMachineSymbol
+              kind={resolveEnvironmentMachineKind(config)}
+              size={13}
+              tintColorClassName="accent-icon-subtle"
+            />
+          </View>
+          <Text className="flex-1 font-sans text-xs text-foreground-muted">
+            {destination.project !== null && destination.environment !== null
+              ? `${destination.project} · ${destination.environment}`
+              : (destination.project ?? destination.environment ?? "")}
+          </Text>
+        </View>
+      ) : null}
+
+      <View className="flex-row items-end justify-between gap-3">
+        <View className="flex-1 flex-row gap-1.5">
+          <View className="h-4 justify-center">
+            <SymbolView
+              name={PRIVATE_SYMBOL}
+              size={13}
+              tintColor={props.iconColor}
+              type="monochrome"
+            />
+          </View>
+          <Text className="flex-1 font-sans text-xs text-foreground-muted">
+            {secretRequestPrivacyNote(item, m)}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: submitting }}
+          disabled={submitting}
+          hitSlop={8}
+          className="px-1 py-1 active:opacity-60 disabled:opacity-50"
+          onPress={() => void handleDecline()}
+        >
+          <Text className="font-sans text-xs text-foreground-muted">
+            {gt({ context: "verb, refuses the secret request" })`Decline`}
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }

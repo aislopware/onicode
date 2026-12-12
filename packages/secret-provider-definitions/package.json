@@ -6,6 +6,10 @@
     "./registry": {
       "types": "./src/registry.ts",
       "import": "./src/registry.ts"
+    },
+    "./zeroExposure": {
+      "types": "./src/zeroExposure.ts",
+      "import": "./src/zeroExposure.ts"
     }
   },
   "scripts": {

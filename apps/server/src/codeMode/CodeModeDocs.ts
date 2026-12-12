@@ -105,6 +105,24 @@ const NON_TOOL_DOCS: Readonly<
     description: "The bytes of an `ImageRef`, at most 4 MiB.",
     output: "Uint8Array",
   },
+  "oni.secrets.list": {
+    description:
+      "Lists metadata (names, folders, allowed hosts, field names) of Bitwarden items exposed to the zero-exposure broker. Never returns secret values.",
+    output:
+      "{ readonly items: ReadonlyArray<{ readonly itemId: string; readonly name: string; readonly folderName?: string; readonly orgName?: string; readonly tier: 'tier_a' | 'tier_b'; readonly hosts: ReadonlyArray<string>; readonly fields: ReadonlyArray<{ readonly name: string; readonly secret: boolean }>; readonly pinned: boolean }> }",
+  },
+  "oni.secrets.grants": {
+    description:
+      "Lists active zero-exposure secret broker grants (grant IDs, allowed hosts, field names, expiration, request budgets).",
+    output:
+      "{ readonly grants: ReadonlyArray<{ readonly grantId: string; readonly itemLabel: string; readonly threadId: string; readonly unattended: boolean; readonly hosts: ReadonlyArray<string>; readonly fieldNames: ReadonlyArray<string>; readonly createdAt: number; readonly expiresAt: number; readonly requestsUsed: number; readonly maxRequests: number }> }",
+  },
+  "oni.secrets.fetch": {
+    description:
+      "Executes an HTTPS request inside the separate-UID secret broker using an active grant. Substitutes `${FIELD}` placeholders in headers against pinned hosts and scrubs any secret reflection from the response.",
+    output:
+      "{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly scrubbed: boolean }",
+  },
 };
 
 const EXEC_STATUS_DTS = `interface ExecStatus {
@@ -617,15 +635,15 @@ const surfaceLines = () =>
  */
 export const buildIndex = (dir: string, files: Readonly<Record<string, string>>) => {
   const index = [
-    `Runs a TypeScript script with Bun ${BUN_VERSION} in a new process whose working directory is the thread's checkout: Bun and Node APIs, files, \`fetch\`, \`Bun.$\`, subprocesses, and npm imports (a missing package installs on first use; \`pkg@1.2.3\` pins a version). The process, and every process it started, ends when the script's top level settles. Nothing in memory carries over to the next call; files do.`,
+    `Runs a TypeScript script with Bun ${BUN_VERSION} in a new process in the thread's checkout: Bun/Node APIs, files, \`fetch\`, \`Bun.$\`, subprocesses, and npm imports (missing packages install on first use; \`pkg@1.2.3\` pins a version). The process, and every process it started, ends when top level settles. Nothing in memory carries over to the next call; files do.`,
     "",
-    `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (MCP servers, \`mcp.<server>.<tool>(args)\`, typed in the folder your turn context names), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings with return types: \`${dir}\`, per namespace plus \`core.d.ts\` and \`index.d.ts\`.`,
+    `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (\`mcp.<server>.<tool>(args)\`, typed in turn context), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings: \`${dir}\` (per namespace, \`core.d.ts\`, \`index.d.ts\`).`,
     "",
-    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then a top-level `return` or trailing expression (a string as is, else JSON), or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail with a path to the full text (plus `; value:` raw JSON/text when cut).",
+    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then top-level `return` or trailing expression (a string as is, else JSON), or error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail with a path to the full text (plus `; value:` raw JSON/text when cut).",
     "",
     "`image(pathOrBytesOrImageRef)` shows PNG/JPEG/WebP; screenshots arrive as `ImageRef`.",
     "",
-    "`background: true` answers `[running · <execId> · background]` at once; the result arrives as a new message when the script ends, within 6 hours. A foreground script still running at 59.5 minutes (45 seconds on providers other than Claude and Antigravity), or waiting on an MCP question, moves there the same way: `[running · <execId> · detached]`, with its calls so far.",
+    "`background: true` answers `[running · <execId> · background]` at once; results arrive as a new message when finished, within 6 hours. Foreground scripts still running at 59.5 minutes (45 seconds on providers other than Claude and Antigravity), or waiting on an MCP question, detach as `[running · <execId> · detached]`, with its calls so far.",
     "",
     "The user approves a script as a whole, like a shell command; inside it, only card-prompting ops and MCP input prompts ask the user.",
     "",

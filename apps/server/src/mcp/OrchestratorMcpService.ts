@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type IsoDateTime,
   ProviderDriverKind,
   type RunId,
   idleCompactionOf,
@@ -167,7 +168,14 @@ import {
   threadNotFound,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+import * as BrokerClient from "../secrets/BrokerClient.ts";
+import * as DeferredSecretRequests from "../secrets/DeferredSecretRequests.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import {
+  classifyVaultItemTier,
+  deriveAllowedHosts,
+  validateSecretEnvName,
+} from "@onicode/secret-provider-bitwarden/shared/zeroExposure";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
@@ -1692,6 +1700,10 @@ const make = Effect.gen(function* () {
     };
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
+  const brokerClient = yield* Effect.serviceOption(BrokerClient.BrokerClient);
+  const deferredSecretRequests = yield* Effect.serviceOption(
+    DeferredSecretRequests.DeferredSecretRequests,
+  );
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -3087,16 +3099,21 @@ const make = Effect.gen(function* () {
       ) {
         return yield* failure(
           "invalid_request",
-          '`fields` values are saved as files. Leave out `value` and `delivery: "secretRef"`.',
+          '`fields` values are saved as files or leases. Leave out `value` and `delivery: "secretRef"`.',
         );
       }
-      const delivery = input.fields === undefined ? (input.delivery ?? "secretRef") : "file";
+      const delivery =
+        input.delivery === "lease"
+          ? "lease"
+          : input.fields === undefined
+            ? (input.delivery ?? "secretRef")
+            : "file";
       // A secret the user already pasted needs no card: it goes straight to a file.
       if (input.value !== undefined) {
-        if (input.delivery === "secretRef") {
+        if (input.delivery === "secretRef" || input.delivery === "lease") {
           return yield* failure(
             "invalid_request",
-            'A pasted `value` is saved as a file. Leave out `delivery: "secretRef"`.',
+            'A pasted `value` is saved as a file. Leave out `delivery: "secretRef"` or `"lease"`.',
           );
         }
         const file = yield* secretRequests
@@ -3113,17 +3130,74 @@ const make = Effect.gen(function* () {
       }
       const runId = run.id;
       const nodeId = run.rootNodeId;
+      let scheduledTaskId: string | undefined;
+      if (delivery === "lease") {
+        const msgRecords = yield* threadManagement
+          .getThreadRecords(threadId, ["messages"], { messageRoles: ["user"] })
+          .pipe(Effect.option);
+        if (Option.isSome(msgRecords)) {
+          scheduledTaskId = [...msgRecords.value.messages].reverse()[0]?.scheduledTaskId;
+        }
+      }
       const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
-      const record = (secretStatus: "pending" | "cancelled") =>
+      let brokerRequestId: string | undefined;
+      let signedDescriptorB64: string | undefined;
+      if (delivery === "lease") {
+        if (Option.isNone(brokerClient)) {
+          return yield* failure(
+            "orchestration_error",
+            "Zero-exposure secret broker is not configured on this server.",
+          );
+        }
+        const lifetimeMode =
+          input.lifetime === "once"
+            ? 0
+            : input.lifetime === "standing"
+              ? 2
+              : input.lifetime === "overnight_pass"
+                ? 3
+                : 1;
+        const safeFields = (input.fields ?? []).filter((f) => validateSecretEnvName(f.name));
+        const derivedHosts =
+          input.targetHosts && input.targetHosts.length > 0
+            ? input.targetHosts
+            : deriveAllowedHosts({
+                name: input.label,
+                uris: input.url ? [input.url] : undefined,
+                fields: safeFields.map((f) => ({ name: f.name, secret: f.secret !== false })),
+              });
+        const descriptor = yield* brokerClient.value
+          .requestDescriptor({
+            threadId,
+            runId,
+            ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+            itemLabel: input.label,
+            reason: input.reason,
+            targetHosts: derivedHosts,
+            lifetimeMode,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure("orchestration_error", `Secret broker rejected request: ${error.detail}`),
+            ),
+          );
+        brokerRequestId = descriptor.requestId;
+        signedDescriptorB64 = descriptor.signedDescriptorB64;
+      }
+      const record = (
+        secretStatus: "pending" | "cancelled",
+        extra?: { readonly deferredUntil?: IsoDateTime | undefined },
+      ) =>
         threadManagement
           .dispatch({
             type: "secret_request.record",
             commandId: stableCommandId({
               scope,
-              requestKey: key,
+              requestKey:
+                extra?.deferredUntil === undefined ? key : `${key}:defer:${extra.deferredUntil}`,
               operation: `secret-${secretStatus}`,
             }),
             threadId: threadId,
@@ -3136,6 +3210,10 @@ const make = Effect.gen(function* () {
             ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
             delivery,
             ...(input.fields === undefined ? {} : { fields: input.fields }),
+            ...(brokerRequestId === undefined ? {} : { brokerRequestId }),
+            ...(signedDescriptorB64 === undefined ? {} : { signedDescriptorB64 }),
+            ...(input.targetHosts === undefined ? {} : { targetHosts: input.targetHosts }),
+            ...(extra?.deferredUntil === undefined ? {} : { deferredUntil: extra.deferredUntil }),
             secretStatus,
           })
           .pipe(
@@ -3146,15 +3224,65 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+      const deferRequest = Effect.gen(function* () {
+        if (Option.isNone(deferredSecretRequests)) return undefined;
+        const tier =
+          input.lifetime === "once"
+            ? "tier_a"
+            : classifyVaultItemTier({
+                name: input.label,
+                fields: (input.fields ?? []).map((f) => ({
+                  name: f.name,
+                  secret: f.secret !== false,
+                })),
+              });
+        const deferred = yield* deferredSecretRequests.value
+          .defer({
+            requestId: brokerRequestId ?? `defer:${turnItemId}`,
+            threadId,
+            runId,
+            turnItemId,
+            projectId: parent.thread.projectId,
+            label: input.label,
+            tier,
+            targetHosts: input.targetHosts ?? [],
+            brokerRequestId,
+            signedDescriptorB64,
+          })
+          .pipe(Effect.option);
+        if (Option.isNone(deferred)) return undefined;
+        yield* record("pending", { deferredUntil: deferred.value.expiresAt });
+        yield* Effect.annotateCurrentSpan({ "secret_request.status": "deferred_awaiting_user" });
+        yield* Metrics.increment(Metrics.secretRequestsTotal, {
+          status: "deferred_awaiting_user",
+        });
+        return {
+          status: "deferred_awaiting_user" as const,
+          requestId: deferred.value.requestId,
+          expiresAt: deferred.value.expiresAt,
+          note: "This secret requires biometric approval and has been queued in the Morning Digest. Park only this subtask and continue other work; Onicode will wake this thread when approved.",
+        };
+      });
+      // Unattended scheduled runs never block waiting for a human; defer immediately to Morning Digest.
+      if (
+        delivery === "lease" &&
+        scheduledTaskId !== undefined &&
+        Option.isSome(deferredSecretRequests)
+      ) {
+        yield* record("pending");
+        const deferredResult = yield* deferRequest;
+        if (deferredResult !== undefined) return deferredResult;
+      }
       // Only this call can hand the agent its ref, so the card must not
       // outlive it: a timeout, a failed wait or an aborted call closes it as
-      // cancelled.
+      // cancelled — except for zero-exposure lease timeouts, which defer cleanly.
       const closeCard = record("cancelled").pipe(
         Effect.catch((error) =>
           Effect.logWarning("Could not close a secret request card", { error: error.message }),
         ),
       );
 
+      let deferredOnTimeout = false;
       const answered = yield* Effect.acquireUseRelease(
         record("pending"),
         () =>
@@ -3210,9 +3338,27 @@ const make = Effect.gen(function* () {
                 ),
               ),
             ),
+            Effect.tap((res) => {
+              if (
+                Option.isNone(res) &&
+                delivery === "lease" &&
+                Option.isSome(deferredSecretRequests)
+              ) {
+                deferredOnTimeout = true;
+              }
+              return Effect.void;
+            }),
           ),
-        (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
+        (_, exit) =>
+          (Exit.isSuccess(exit) && Option.isSome(exit.value)) || deferredOnTimeout
+            ? Effect.void
+            : closeCard,
       );
+      if (deferredOnTimeout) {
+        const deferredResult = yield* deferRequest;
+        if (deferredResult !== undefined) return deferredResult;
+        yield* closeCard;
+      }
       if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
         // Let fast steers reach the provider before returning cancelled; bounded so adapters
         // whose steer waits on tool return (ACP, Cursor) never stall.
@@ -3242,6 +3388,22 @@ const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
+      if (delivery === "lease") {
+        const savedLease = yield* secretRequests.savedLease({ threadId, turnItemId });
+        if (Option.isNone(savedLease)) {
+          return yield* failure(
+            "orchestration_error",
+            "The lease was approved, but its summary could not be read. Ask again with a new clientRequestId.",
+          );
+        }
+        return {
+          status,
+          grantId: savedLease.value.grantId,
+          env: savedLease.value.env,
+          run: `oni-secret run ${savedLease.value.grantId} -- <command>`,
+          expiresAt: savedLease.value.expiresAt ?? 0,
+        };
+      }
       if (delivery === "file") {
         const saved = yield* secretRequests
           .saveToFile({ threadId, turnItemId })

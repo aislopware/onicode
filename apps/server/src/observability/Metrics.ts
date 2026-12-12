@@ -144,6 +144,21 @@ export const secretRefsConsumedTotal = Metric.counter("oni_secret_refs_consumed_
   incremental: true,
 });
 
+export const secretLeasesTotal = Metric.counter("oni_secret_leases_total", {
+  description: "Zero-exposure broker secret leases created or resolved, by outcome.",
+  incremental: true,
+});
+
+export const secretDeferredTotal = Metric.counter("oni_secret_deferred_total", {
+  description: "Overnight/unattended secret requests deferred or woken, by outcome.",
+  incremental: true,
+});
+
+export const secretBrokerOpsTotal = Metric.counter("oni_secret_broker_ops_total", {
+  description: "Broker RPC operations executed by the server, by op and outcome.",
+  incremental: true,
+});
+
 export const metricAttributes = (
   attributes: Readonly<Record<string, unknown>>,
 ): ReadonlyArray<[string, string]> => Object.entries(compactMetricAttributes(attributes));

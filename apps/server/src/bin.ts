@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The service launcher starts before the CLI runtime.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
@@ -75,6 +76,18 @@ if (
   const launcherOptions = launcher?.parseServiceLauncherArgs(process.argv.slice(3));
   if (launcher !== undefined && launcherOptions !== undefined) {
     await launcher.runServiceLauncherCli(launcherOptions);
+  } else if (process.argv[2] === "secret") {
+    // Fast-path: forward `onicode secret ...` directly to the Rust `oni-secret` shim without loading the Effect CLI.
+    const shim = process.env.ONICODE_SECRET_SHIM?.trim() || "oni-secret";
+    const result = NodeChildProcess.spawnSync(shim, process.argv.slice(3), {
+      stdio: "inherit",
+    });
+    if (result.error) {
+      process.stderr.write(`onicode secret: failed to run ${shim}: ${result.error.message}\n`);
+      process.exitCode = 127;
+    } else {
+      process.exitCode = result.status ?? 1;
+    }
   } else if (process.argv[2] === "acp-mcp-bridge") {
     // ACP agents keep one per session for hours; the CLI graph would multiply its memory.
     const { runAcpMcpBridgeCli } = await import("./mcp/acpMcpBridgeFast.ts");

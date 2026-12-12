@@ -1087,8 +1087,21 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
     description: "Sign-in or setup page for the value. Shown as a button.",
   }),
   placeholder: Schema.optional(TrimmedNonEmptyString),
-  delivery: Schema.optional(Schema.Literals(["secretRef", "file"])).annotate({
-    description: "secretRef (default) for an Onicode tool; file for a command.",
+  delivery: Schema.optional(Schema.Literals(["secretRef", "file", "lease"])).annotate({
+    description:
+      "secretRef (default) for an Onicode tool; lease for zero-exposure Bitwarden proxy/fetch (never exposes plaintext); file for typed local commands.",
+  }),
+  targetHosts: Schema.optional(Schema.Array(TrimmedNonEmptyString)).annotate({
+    description:
+      "Exact HTTPS hostnames this secret will be sent to (e.g. ['api.cloudflare.com']) when delivery is 'lease'.",
+  }),
+  itemId: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: "Optional Bitwarden item ID or label hint from oni.secrets.list.",
+  }),
+  lifetime: Schema.optional(
+    Schema.Literals(["once", "thread", "standing", "overnight_pass"]),
+  ).annotate({
+    description: "Requested lease lifetime for delivery: 'lease'.",
   }),
   fields: Schema.optional(RequestSecretFields).annotate({
     description:
@@ -1125,6 +1138,30 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
     status: Schema.Literal("saved"),
     files: Schema.Record(Schema.String, Schema.String).annotate({
       description: "One file per field name, used like `file`.",
+    }),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("saved"),
+    grantId: Schema.String.annotate({
+      description:
+        "Zero-exposure broker grant ID. Use with oni.secrets.fetch or `oni-secret run <grantId> -- <cmd>`.",
+    }),
+    env: Schema.Record(Schema.String, Schema.String).annotate({
+      description:
+        "Non-secret text fields in plaintext and secret fields as opaque placeholders (never real secret bytes).",
+    }),
+    run: Schema.String.annotate({
+      description: "Exact CLI shim command prefix for shell commands.",
+    }),
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    status: Schema.Literal("deferred_awaiting_user"),
+    requestId: Schema.String,
+    expiresAt: Schema.String,
+    note: Schema.String.annotate({
+      description:
+        "User is away; card stays open for 24h and Onicode will auto-wake this thread once approved.",
     }),
   }),
   Schema.Struct({

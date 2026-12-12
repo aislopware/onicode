@@ -269,10 +269,23 @@ const make = Effect.gen(function* () {
     ctx: ExecContext,
     call: GateMessage,
     value: unknown,
+    sensitive: boolean,
   ) {
     if (value instanceof Uint8Array) return { _tag: "Bytes", value } satisfies GateReply;
     const admission = spills.admit(value);
     if (admission.admitted) return { _tag: "Json", value } satisfies GateReply;
+    // Sensitive ops (such as oni.secrets.*) must never spill responses to disk.
+    if (sensitive) {
+      return yield* oniError(
+        "result_too_large",
+        `${call.op} returned about ${admission.estimate} bytes; sensitive results are never spilled to disk.`,
+        {
+          reason: "sensitive_too_large",
+          tool: call.op,
+          hint: "Narrow the query or request a smaller response body.",
+        },
+      );
+    }
     const spilled = yield* spills.spill({ threadId: ctx.threadId, execId: ctx.execId }, value);
     const file = encodeJsonString(spilled.path);
     return yield* oniError(
@@ -371,8 +384,8 @@ const make = Effect.gen(function* () {
     yield* reportLiveOp(ctx, call, op.server === "onicode" ? op.tool : undefined, lane === "waits");
     const running = asInnerCall(ctx, op.run(ctx, decoded), op.server !== "upstream");
     const value = yield* lane === undefined ? running : lanes.withLane(ctx, lane, running);
-    // Bytes go back as bytes; anything too large for the IPC is spilled.
-    return yield* toReply(ctx, call, value);
+    // Bytes go back as bytes; anything too large for the IPC is spilled (unless sensitive).
+    return yield* toReply(ctx, call, value, op.sensitive === true);
   });
 
   const gate = Effect.fn("CodeMode.gate")(function* (ctx: ExecContext, call: GateMessage) {
@@ -392,8 +405,15 @@ const make = Effect.gen(function* () {
     );
     const ended = yield* Clock.currentTimeMillis;
     let result: Uint8Array | undefined;
-    // Skip raw binary replies (e.g. oni.images.bytes already backed by code-mode-media on disk).
-    if (exit._tag === "Success" && call.op !== IMAGE_GATE_OP && exit.value._tag !== "Bytes") {
+    const isSensitive =
+      call.op !== IMAGE_GATE_OP && registry.op(call.op, ctx.threadId)?.sensitive === true;
+    // Skip raw binary replies and sensitive ops so secret-bearing responses are never persisted to SQLite.
+    if (
+      exit._tag === "Success" &&
+      call.op !== IMAGE_GATE_OP &&
+      exit.value._tag !== "Bytes" &&
+      !isSensitive
+    ) {
       const bytes = recordedResult(exit.value);
       if (
         bytes.byteLength <= STATE_CALL_RESULT_BYTES &&

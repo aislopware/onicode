@@ -31,6 +31,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as BrokerClient from "./BrokerClient.ts";
+import * as DeferredSecretRequests from "./DeferredSecretRequests.ts";
 
 const SECRET_REF_PREFIX = "secret-ref:";
 const storeName = (ref: SecretRef) => `secret-request-${ref.slice(SECRET_REF_PREFIX.length)}`;
@@ -51,10 +53,20 @@ type FieldName = string | undefined;
 const fieldNames = (item: SecretRequestItem): ReadonlyArray<FieldName> =>
   item.fields?.map((field) => field.name) ?? [undefined];
 
+export interface SavedLeaseSummary {
+  readonly grantId: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly expiresAt?: number | undefined;
+  readonly savedAtMs: number;
+}
+
 /** The answer's value per field, or undefined when it does not answer exactly those fields. */
 function answerValues(
   item: SecretRequestItem,
-  answer: Exclude<SecretRequestAnswerInput["answer"], { readonly type: "decline" }>,
+  answer: Exclude<
+    SecretRequestAnswerInput["answer"],
+    { readonly type: "decline" } | { readonly type: "sealed_lease" }
+  >,
 ): ReadonlyArray<readonly [FieldName, string]> | undefined {
   if (item.fields === undefined)
     return "secret" in answer ? [[undefined, answer.secret]] : undefined;
@@ -78,6 +90,10 @@ export class SecretRequests extends Context.Service<
       readonly threadId: ThreadId;
       readonly turnItemId: string;
     }) => Effect.Effect<Option.Option<SecretRef>>;
+    readonly savedLease: (input: {
+      readonly threadId: ThreadId;
+      readonly turnItemId: string;
+    }) => Effect.Effect<Option.Option<SavedLeaseSummary>>;
     readonly consume: (input: {
       readonly ref: SecretRef;
       readonly projectId: ProjectId;
@@ -107,6 +123,12 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const resolver = yield* SecretResolver.SecretResolver;
+  const brokerClient = yield* Effect.serviceOption(BrokerClient.BrokerClient);
+  const deferredRequests = yield* Effect.serviceOption(
+    DeferredSecretRequests.DeferredSecretRequests,
+  );
+  // RAM-only summaries of broker-granted leases (contains only opaque placeholders & grantId, never real values).
+  const leasesByCard = new Map<string, SavedLeaseSummary>();
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
 
@@ -175,8 +197,96 @@ const make = Effect.gen(function* () {
         return yield* new SecretRequestError({ reason: "already_answered" });
       }
       const run = records.runs.find((candidate) => candidate.id === item.runId);
-      if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
+      const isRunTerminal =
+        run === undefined || ThreadManagementService.isTerminalRunStatus(run.status);
+      const pendingDeferred = Option.isSome(deferredRequests)
+        ? yield* deferredRequests.value
+            .findPendingByCard({ threadId: input.threadId, turnItemId: item.id })
+            .pipe(Effect.orElseSucceed(Option.none))
+        : Option.none();
+      if (isRunTerminal && Option.isNone(pendingDeferred)) {
         return yield* new SecretRequestError({ reason: "agent_stopped" });
+      }
+      // Wire-compat guard: a zero-exposure lease card only accepts sealed_lease or decline.
+      // Reject legacy save/reference answers from old clients so plaintext never lands in ServerSecretStore.
+      if (
+        item.delivery === "lease" &&
+        input.answer.type !== "sealed_lease" &&
+        input.answer.type !== "decline"
+      ) {
+        return yield* new SecretRequestError({ reason: "fields_mismatch" });
+      }
+      if (input.answer.type === "sealed_lease") {
+        if (item.delivery !== "lease") {
+          return yield* new SecretRequestError({ reason: "fields_mismatch" });
+        }
+        if (Option.isNone(brokerClient)) {
+          return yield* new SecretRequestError({ reason: "store_failed" });
+        }
+        const decision = yield* brokerClient.value
+          .pushDecision({
+            requestId: input.answer.brokerRequestId,
+            signedDecisionB64: input.answer.signedDecisionB64,
+            itemLabel: input.answer.itemLabel ?? item.label,
+          })
+          .pipe(
+            Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+          );
+        const secretStatus =
+          decision.status === "granted" && decision.grantId !== undefined ? "saved" : "declined";
+        if (secretStatus === "saved" && decision.grantId !== undefined) {
+          leasesByCard.set(`${input.threadId}\u0000${item.id}`, {
+            grantId: decision.grantId,
+            env: decision.env ?? {},
+            ...(decision.expiresAt === undefined ? {} : { expiresAt: decision.expiresAt }),
+            savedAtMs: yield* Clock.currentTimeMillis,
+          });
+        }
+        yield* Metrics.increment(Metrics.secretLeasesTotal, {
+          outcome: secretStatus === "saved" ? "granted" : "declined",
+        });
+        yield* threadManagement
+          .dispatch({
+            type: "secret_request.record",
+            commandId: CommandId.make(`secret-request:${item.id}:${secretStatus}`),
+            threadId: input.threadId,
+            runId: item.runId,
+            nodeId: item.nodeId,
+            turnItemId: item.id,
+            label: item.label,
+            reason: item.reason,
+            ...(item.url === undefined ? {} : { url: item.url }),
+            ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
+            ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
+            ...(item.fields === undefined ? {} : { fields: item.fields }),
+            ...(item.brokerRequestId === undefined
+              ? {}
+              : { brokerRequestId: item.brokerRequestId }),
+            ...(item.signedDescriptorB64 === undefined
+              ? {}
+              : { signedDescriptorB64: item.signedDescriptorB64 }),
+            ...(item.targetHosts === undefined ? {} : { targetHosts: item.targetHosts }),
+            ...(item.deferredUntil === undefined ? {} : { deferredUntil: item.deferredUntil }),
+            ...(decision.grantId === undefined ? {} : { grantId: decision.grantId }),
+            secretStatus,
+          })
+          .pipe(
+            Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })),
+          );
+        if (Option.isSome(pendingDeferred) && Option.isSome(deferredRequests)) {
+          yield* deferredRequests.value
+            .resolveAndWake({
+              threadId: input.threadId,
+              turnItemId: item.id,
+              outcome: secretStatus === "saved" ? "approved" : "declined",
+              ...(decision.grantId === undefined ? {} : { grantId: decision.grantId }),
+              ...(item.targetHosts === undefined ? {} : { hosts: item.targetHosts }),
+              ...(decision.env === undefined ? {} : { envKeys: Object.keys(decision.env) }),
+              ...(decision.expiresAt === undefined ? {} : { expiresAt: decision.expiresAt }),
+            })
+            .pipe(Effect.ignore);
+        }
+        return;
       }
       // Store before recording so the card never shows saved before its values are stored. A pending
       // card's leftover values (a failed record whose cleanup also failed) are replaced, never kept.
@@ -233,6 +343,12 @@ const make = Effect.gen(function* () {
           ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
           ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
           ...(item.fields === undefined ? {} : { fields: item.fields }),
+          ...(item.brokerRequestId === undefined ? {} : { brokerRequestId: item.brokerRequestId }),
+          ...(item.signedDescriptorB64 === undefined
+            ? {}
+            : { signedDescriptorB64: item.signedDescriptorB64 }),
+          ...(item.targetHosts === undefined ? {} : { targetHosts: item.targetHosts }),
+          ...(item.deferredUntil === undefined ? {} : { deferredUntil: item.deferredUntil }),
           secretStatus,
         })
         .pipe(
@@ -242,7 +358,18 @@ const make = Effect.gen(function* () {
             values !== undefined ? removeAnswered(input.threadId, item) : Effect.void,
           ),
         );
-      if (values === undefined) return;
+      if (values === undefined) {
+        if (Option.isSome(pendingDeferred) && Option.isSome(deferredRequests)) {
+          yield* deferredRequests.value
+            .resolveAndWake({
+              threadId: input.threadId,
+              turnItemId: item.id,
+              outcome: "declined",
+            })
+            .pipe(Effect.ignore);
+        }
+        return;
+      }
       // The wait may have closed the card; delete unrecorded answers because no one receives their values.
       const recorded = yield* threadManagement
         .getThreadRecords(input.threadId, ["turnItems"], {
@@ -265,6 +392,20 @@ const make = Effect.gen(function* () {
     },
     (effect, input) => answerLocks.withLock(`${input.threadId}\u0000${input.turnItemId}`, effect),
   );
+
+  const savedLease: SecretRequests["Service"]["savedLease"] = Effect.fn(
+    "SecretRequests.savedLease",
+  )(function* (input) {
+    const key = `${input.threadId}\u0000${input.turnItemId}`;
+    const entry = leasesByCard.get(key);
+    if (entry === undefined) return Option.none();
+    const now = yield* Clock.currentTimeMillis;
+    if (now - entry.savedAtMs > SECRET_REF_TTL_MS) {
+      leasesByCard.delete(key);
+      return Option.none();
+    }
+    return Option.some(entry);
+  });
 
   const savedRef: SecretRequests["Service"]["savedRef"] = Effect.fn("SecretRequests.savedRef")(
     function* (input) {
@@ -460,7 +601,7 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted });
+  return SecretRequests.of({ answer, savedRef, savedLease, consume, saveToFile, savePasted });
 });
 
 export const layer = Layer.effect(SecretRequests, make);

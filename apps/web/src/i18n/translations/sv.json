@@ -3389,12 +3389,14 @@
     ["number"],
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
+  "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "Lagras säkert, visas aldrig för agenten",
   "3818d6407d16a7f9": "Hålls utanför chatten",
   "8e204ff0a93b163a": "Hålls utanför chatten, i en privat fil som den här agentens kommandon kan läsa i 24 timmar",
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "dbaa012fb7672193": "Även på din telefon, där din lösenordshanterare kan fylla i det",
+  "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
   "dd1d55ebf9de830c": "Det gick inte att läsa in hemlighetsbegäran.",
@@ -11411,6 +11413,7 @@
       }
     ]
   ],
+  "c78dc0538d1b2375": "Kasta inspelningen",
   "fd895c390f33d87d": "Flytta den här tråden",
   "a43197fc01c3931b": "Tråden kunde inte flyttas.",
   "f8aff030f772cdeb": "Dator att fortsätta på",
@@ -11980,8 +11983,14 @@
   "b7866603c843be79": "Uppdatera den här miljöns Onicode-server för att bläddra bland pull requests.",
   "9d4dd7d1d3c2c1bf": "Ärenden är inte tillgängliga",
   "30cfa3179cc65507": "Uppdatera Onicode-servern i den här miljön för att bläddra bland ärenden.",
+  "1343fa5222d5cc68": "Zero-Exposure",
+  "dff48450eeb5c241": "Queued for Morning Digest",
+  "86217d2c339a91a6": "Agent note (unverified):",
+  "6b101d7f35abe6e9": "Exposure",
+  "70d33fdee61af6c5": "Pinned hosts",
+  "8ad8e36589d5f16d": "Lifetime",
+  "69afdda3fb168ea3": "Approve with Touch ID via Onicode Approver or Face ID on your paired phone.",
   "d11234c744676a1e": ["Visa ", ["label"]],
-  "993dcd04611f9571": "Spara säkert",
   "6711c473686e0a6d": [
     "Går till",
     " ",
@@ -12005,6 +12014,7 @@
       "v": "v"
     }
   ],
+  "993dcd04611f9571": "Spara säkert",
   "37369a29116b293b": "Tillbaka till subagenter",
   "c4e024a0269050de": ["Ta bort sidochatten ”", ["title"], "”?"],
   "a64b88f40d61fcbb": "Det här rensar dess konversationshistorik permanent.",
@@ -13029,6 +13039,8 @@
   "42f51f3ddf0d05fa": ["Söker på webben efter ", ["label"]],
   "d5e49858274cf431": ["Söker efter ", ["label"]],
   "d68b45e475008816": [["text"], " Mer i tråden."],
+  "454ae824ead1e753": "sealed",
+  "f67505442e185532": [["count"], " active secret grants · ", ["first"], " (", ["ttl"], ")"],
   "463fcb12d9b63828": "Kunde inte tillämpa modellvalet",
   "7e29ccd5cb6fa639": ["Det här modellvalet sparades inte. ", ["detail"]],
   "47290c89be393cdb": [
@@ -17358,6 +17370,16 @@
   "4b4f2abe09e6fc61": "Minska intervall för Git fetch",
   "77b6d6c4da179db9": "Intervall för Git fetch i sekunder",
   "5211c9a084b5167e": "Öka intervall för Git fetch",
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ff4ad0fdb7121f7d": "Minska intervall för leverantörens hälsokontroll",
   "87d58280a7c49e0e": "Intervall för leverantörens hälsokontroll i sekunder",
   "7c02954ce7ad1812": "Öka intervall för leverantörens hälsokontroll",
@@ -17379,7 +17401,6 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -19472,7 +19493,6 @@
   "83c37cddd0c83e83": "Mikrofonens ingångsnivå",
   "42477c06fd4c7f42": "Testa mikrofonen",
   "13b2645dcf3f466a": "Spela in tio sekunder och spela upp det. Ljudet stannar på den här enheten.",
-  "c78dc0538d1b2375": "Kasta inspelningen",
   "e4595b357d43aeeb": "Avbryt mikrofontestet",
   "4da9ab93c5161448": "Pausa inspelningen",
   "69ec1271f1d3fabd": "Spela upp inspelningen",
@@ -23365,6 +23385,46 @@
   "d013fecdabd3c75f": "Starta nya worktrees från fjärrgrenen som standard",
   "f679a90b37c71003": "Skapande",
   "c7dc5fc7033b8b8f": "Grenar",
+  "3cd2e1db6837c086": "Grant revoked",
+  "dea6828a6cfdffaa": "Could not revoke grant",
+  "c762eb79789dd325": ["Revoked ", ["count"], " active grants"],
+  "bd08b2a44eec87d0": "Could not revoke grants",
+  "603f26c01c08d18e": "8h Overnight Pass created",
+  "5fb086d0d8bd4dcb": "Overnight Pass crypto-shredded",
+  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "0849e0cded477b34": "Separate-UID broker holding hardware-approved Bitwarden leases in RAM. Secret values never enter agent or model context.",
+  "c1efd121979da97c": "Running (dev)",
+  "5c02552052d3cc47": "Running (isolated UID)",
+  "a47be7a0c7b9d215": "Install with `sudo onicode-broker install` or start dev mode with `onicode-broker serve --dev`.",
+  "0e646f6fd36d63d1": "Unattended",
+  "304b30d8f98d6fe8": "No external hosts",
+  "1dbacc7329de245a": [["used"], "/", ["max"], " reqs"],
+  "3dea043465d3d105": "(Tier A · individual biometric required)",
+  "0cae8c6b08281c9a": "(Tier B)",
+  "cd34751954c4050c": "No hosts",
+  "d298ff8a0424837b": "Revoke all",
+  "1b75828544873679": "Broker daemon",
+  "c2c54891a4aacd51": [
+    "Paired approvers: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Active grants:",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · Audit entries: ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "d65c30d6ae0e637a": "Shred Overnight Pass",
+  "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
+  "f854a6bdf7e17f7d": "Morning Digest",
   "91cc78b8513ee55c": [["domains"], " och ", ["last"]],
   "ef7f1a8e77e6e07d": [
     [

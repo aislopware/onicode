@@ -3407,12 +3407,14 @@
     ["number"],
     " braucht einen Pfad unter body, headers oder query und einen Wert."
   ],
+  "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
   "3818d6407d16a7f9": "Nicht im Chat",
   "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a5d0450a81e31cfa": "Geheimnis einfügen",
   "dbaa012fb7672193": "Auch auf deinem Telefon, wo dein Passwortmanager es ausfüllen kann",
+  "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
   "dd1d55ebf9de830c": "Die Geheimnisanfrage konnte nicht geladen werden.",
@@ -11504,6 +11506,7 @@
       }
     ]
   ],
+  "c78dc0538d1b2375": "Aufnahme verwerfen",
   "fd895c390f33d87d": "Diesen Thread verschieben",
   "a43197fc01c3931b": "Der Thread konnte nicht verschoben werden.",
   "f8aff030f772cdeb": "Rechner, auf dem fortgesetzt wird",
@@ -12086,8 +12089,14 @@
   "b7866603c843be79": "Aktualisiere den Onicode-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
   "30cfa3179cc65507": "Aktualisiere den Onicode-Server dieser Umgebung, um Issues zu durchsuchen.",
+  "1343fa5222d5cc68": "Zero-Exposure",
+  "dff48450eeb5c241": "Queued for Morning Digest",
+  "86217d2c339a91a6": "Agent note (unverified):",
+  "6b101d7f35abe6e9": "Exposure",
+  "70d33fdee61af6c5": "Pinned hosts",
+  "8ad8e36589d5f16d": "Lifetime",
+  "69afdda3fb168ea3": "Approve with Touch ID via Onicode Approver or Face ID on your paired phone.",
   "d11234c744676a1e": [["label"], " anzeigen"],
-  "993dcd04611f9571": "Sicher speichern",
   "6711c473686e0a6d": [
     "Geht an",
     " ",
@@ -12111,6 +12120,7 @@
       "v": "v"
     }
   ],
+  "993dcd04611f9571": "Sicher speichern",
   "37369a29116b293b": "Zurück zu Subagenten",
   "c4e024a0269050de": ["Nebenchat „", ["title"], "“ löschen?"],
   "a64b88f40d61fcbb": "Dadurch wird sein Gesprächsverlauf dauerhaft gelöscht.",
@@ -13158,6 +13168,8 @@
   "42f51f3ddf0d05fa": ["Sucht im Web nach ", ["label"]],
   "d5e49858274cf431": ["Sucht nach ", ["label"]],
   "d68b45e475008816": [["text"], " Mehr im Thread."],
+  "454ae824ead1e753": "sealed",
+  "f67505442e185532": [["count"], " active secret grants · ", ["first"], " (", ["ttl"], ")"],
   "463fcb12d9b63828": "Modellauswahl konnte nicht angewendet werden",
   "7e29ccd5cb6fa639": ["Diese Modellauswahl wurde nicht gespeichert. ", ["detail"]],
   "47290c89be393cdb": [
@@ -17460,6 +17472,16 @@
   "4b4f2abe09e6fc61": "Git-Fetch-Intervall verringern",
   "77b6d6c4da179db9": "Git-Fetch-Intervall in Sekunden",
   "5211c9a084b5167e": "Git-Fetch-Intervall erhöhen",
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ff4ad0fdb7121f7d": "Intervall der Anbieterprüfung verringern",
   "87d58280a7c49e0e": "Intervall der Anbieterprüfung in Sekunden",
   "7c02954ce7ad1812": "Intervall der Anbieterprüfung erhöhen",
@@ -17485,7 +17507,6 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -19613,7 +19634,6 @@
   "83c37cddd0c83e83": "Mikrofonpegel",
   "42477c06fd4c7f42": "Mikrofon testen",
   "13b2645dcf3f466a": "Zehn Sekunden aufnehmen und abspielen. Der Ton bleibt auf diesem Gerät.",
-  "c78dc0538d1b2375": "Aufnahme verwerfen",
   "e4595b357d43aeeb": "Mikrofontest abbrechen",
   "4da9ab93c5161448": "Aufnahme pausieren",
   "69ec1271f1d3fabd": "Aufnahme abspielen",
@@ -23515,6 +23535,46 @@
   "d013fecdabd3c75f": "Neue Worktrees standardmäßig vom Remote starten",
   "f679a90b37c71003": "Erstellung",
   "c7dc5fc7033b8b8f": "Branches",
+  "3cd2e1db6837c086": "Grant revoked",
+  "dea6828a6cfdffaa": "Could not revoke grant",
+  "c762eb79789dd325": ["Revoked ", ["count"], " active grants"],
+  "bd08b2a44eec87d0": "Could not revoke grants",
+  "603f26c01c08d18e": "8h Overnight Pass created",
+  "5fb086d0d8bd4dcb": "Overnight Pass crypto-shredded",
+  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "0849e0cded477b34": "Separate-UID broker holding hardware-approved Bitwarden leases in RAM. Secret values never enter agent or model context.",
+  "c1efd121979da97c": "Running (dev)",
+  "5c02552052d3cc47": "Running (isolated UID)",
+  "a47be7a0c7b9d215": "Install with `sudo onicode-broker install` or start dev mode with `onicode-broker serve --dev`.",
+  "0e646f6fd36d63d1": "Unattended",
+  "304b30d8f98d6fe8": "No external hosts",
+  "1dbacc7329de245a": [["used"], "/", ["max"], " reqs"],
+  "3dea043465d3d105": "(Tier A · individual biometric required)",
+  "0cae8c6b08281c9a": "(Tier B)",
+  "cd34751954c4050c": "No hosts",
+  "d298ff8a0424837b": "Revoke all",
+  "1b75828544873679": "Broker daemon",
+  "c2c54891a4aacd51": [
+    "Paired approvers: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Active grants:",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · Audit entries: ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "d65c30d6ae0e637a": "Shred Overnight Pass",
+  "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
+  "f854a6bdf7e17f7d": "Morning Digest",
   "91cc78b8513ee55c": [["domains"], " und ", ["last"]],
   "ef7f1a8e77e6e07d": [
     [

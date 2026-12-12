@@ -1,0 +1,13 @@
+[package]
+name = "oni-secret"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "oni-secret"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true

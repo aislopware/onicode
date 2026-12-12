@@ -74,6 +74,8 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as BrokerClient from "../secrets/BrokerClient.ts";
+import * as DeferredSecretRequests from "../secrets/DeferredSecretRequests.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -383,8 +385,17 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   // Layers memoize by reference, so these are the links Settings and agents use.
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
-const layerSecretRequestsProvided = SecretRequests.layer.pipe(
+const layerDeferredSecretRequestsProvided = DeferredSecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
+);
+const layerSecretRequestsProvided = SecretRequests.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      BrokerClient.layer,
+      layerDeferredSecretRequestsProvided,
+    ),
+  ),
 );
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
@@ -513,6 +524,8 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
+  BrokerClient.layer,
+  layerDeferredSecretRequestsProvided,
   layerSecretRequestsProvided,
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(

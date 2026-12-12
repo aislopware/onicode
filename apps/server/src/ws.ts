@@ -4,7 +4,10 @@ import {
   OrchestrationDispatchCommandError,
   type ProjectId,
   RepositoryMcpServerError,
+  SecretBrokerRpcError,
+  type SecretBrokerStatusResult,
   type SecretProviderId,
+  SecretRequestError,
 } from "@onicode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -201,6 +204,9 @@ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as WorkflowTriggerControl from "./workflows/workflowTriggerControl.ts";
 import * as RepoBindings from "./persistence/RepoBindings.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
+import * as BrokerClient from "./secrets/BrokerClient.ts";
+import * as DeferredSecretRequests from "./secrets/DeferredSecretRequests.ts";
+import * as Metrics from "./observability/Metrics.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import {
   applyShellStreamWireOptions,
@@ -2261,6 +2267,34 @@ export const layerWsRpc = (
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
       const secretRequests = yield* SecretRequests.SecretRequests;
+      const secretBroker = yield* Effect.serviceOption(BrokerClient.BrokerClient);
+      const deferredSecretRequests = yield* Effect.serviceOption(
+        DeferredSecretRequests.DeferredSecretRequests,
+      );
+      const requireSecretBroker = Effect.fromOption(secretBroker).pipe(
+        Effect.tapError((cause) =>
+          Effect.logDebug("Secret broker client not configured", { cause }),
+        ),
+        Effect.mapError(
+          () =>
+            new SecretBrokerRpcError({
+              code: "broker_unavailable",
+              detail: "Secret broker client is not configured on this server.",
+            }),
+        ),
+      );
+      const requireDeferredSecrets = Effect.fromOption(deferredSecretRequests).pipe(
+        Effect.tapError((cause) =>
+          Effect.logDebug("Deferred secret request store not configured", { cause }),
+        ),
+        Effect.mapError(
+          () =>
+            new SecretBrokerRpcError({
+              code: "storage_error",
+              detail: "Deferred secret request store is not configured on this server.",
+            }),
+        ),
+      );
       const pullRequests = yield* PullRequestService.PullRequestService;
       const pullRequestWatches = yield* PullRequestWatchService.PullRequestWatchService;
       const issues = yield* IssueService.IssueService;
@@ -3764,8 +3798,94 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.secretsAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(
+              input.answer.type === "save"
+                ? resolveUnlockTransport.pipe(
+                    Effect.flatMap((transport) =>
+                      BitwardenDriver.isSecureBitwardenUnlockTransport(transport)
+                        ? Effect.void
+                        : Effect.fail(new SecretRequestError({ reason: "store_failed" })),
+                    ),
+                  )
+                : Effect.void,
+            ),
             Effect.andThen(secretRequests.answer(input)),
           ),
+        [WS_METHODS.secretBrokerStatus]: (_input) => {
+          const loadStatus: Effect.Effect<SecretBrokerStatusResult> = Option.isSome(secretBroker)
+            ? secretBroker.value.status
+            : Effect.succeed({
+                available: false,
+                activeLeaseCount: 0,
+                overnightPassCount: 0,
+                unattendedSuspended: false,
+                approverCount: 0,
+                auditCount: 0,
+                detail: "Secret broker client is not configured on this server.",
+              });
+          return loadStatus.pipe(
+            Effect.tap((res) =>
+              Metrics.increment(Metrics.secretBrokerOpsTotal, {
+                op: "status",
+                outcome: res.available ? "available" : "unavailable",
+              }),
+            ),
+          );
+        },
+        [WS_METHODS.secretBrokerListGrants]: (_input) =>
+          requireSecretBroker.pipe(
+            Effect.flatMap((broker) => broker.listGrants),
+            Effect.tap(() =>
+              Metrics.increment(Metrics.secretBrokerOpsTotal, {
+                op: "list_grants",
+                outcome: "ok",
+              }),
+            ),
+          ),
+        [WS_METHODS.secretBrokerListCatalog]: (input) =>
+          requireSecretBroker.pipe(Effect.flatMap((broker) => broker.listCatalog(input.query))),
+        [WS_METHODS.secretBrokerRevokeGrant]: (input) =>
+          requireSecretBroker.pipe(
+            Effect.flatMap((broker) => broker.revokeGrant(input.grantId)),
+            Effect.tap(() =>
+              Metrics.increment(Metrics.secretBrokerOpsTotal, {
+                op: "revoke_grant",
+                outcome: "ok",
+              }),
+            ),
+          ),
+        [WS_METHODS.secretBrokerRevokeAll]: (_input) =>
+          requireSecretBroker.pipe(
+            Effect.flatMap((broker) => broker.revokeAll),
+            Effect.tap(() =>
+              Metrics.increment(Metrics.secretBrokerOpsTotal, {
+                op: "revoke_all",
+                outcome: "ok",
+              }),
+            ),
+          ),
+        [WS_METHODS.secretBrokerCreateOvernightPass]: (input) =>
+          requireSecretBroker.pipe(
+            Effect.flatMap((broker) => broker.createOvernightPass(input.maxSecs)),
+            Effect.tap(() =>
+              Metrics.increment(Metrics.secretBrokerOpsTotal, {
+                op: "create_overnight_pass",
+                outcome: "ok",
+              }),
+            ),
+          ),
+        [WS_METHODS.secretBrokerShredOvernightPass]: (input) =>
+          requireSecretBroker.pipe(
+            Effect.flatMap((broker) => broker.shredOvernightPass(input.passId)),
+            Effect.tap(() =>
+              Metrics.increment(Metrics.secretBrokerOpsTotal, {
+                op: "shred_overnight_pass",
+                outcome: "ok",
+              }),
+            ),
+          ),
+        [WS_METHODS.secretBrokerListDeferred]: (_input) =>
+          requireDeferredSecrets.pipe(Effect.flatMap((store) => store.listPending)),
         [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.listWebhookDeliveries(input)),

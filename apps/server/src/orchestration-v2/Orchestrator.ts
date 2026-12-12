@@ -7506,7 +7506,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(mapDispatchError(input.command));
       const emitEvent = emit(input.events, input.command);
       for (const item of pending.turnItems) {
-        if (item.type !== "secret_request" || item.secretStatus !== "pending") continue;
+        if (
+          item.type !== "secret_request" ||
+          item.secretStatus !== "pending" ||
+          item.deferredUntil !== undefined
+        )
+          continue;
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: input.command.threadId,
@@ -13080,7 +13085,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const now = yield* DateTime.now;
       const unchanged =
         existing !== undefined &&
-        (existing.secretStatus !== "pending" || command.secretStatus === "pending");
+        (existing.secretStatus !== "pending" ||
+          (command.secretStatus === "pending" &&
+            command.deferredUntil === existing.deferredUntil &&
+            command.brokerRequestId === existing.brokerRequestId &&
+            command.signedDescriptorB64 === existing.signedDescriptorB64));
       const pending = command.secretStatus === "pending";
       const turnItem: OrchestrationV2TurnItem = unchanged
         ? existing
@@ -13118,6 +13127,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.placeholder === undefined ? {} : { placeholder: command.placeholder }),
             ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
             ...(command.fields === undefined ? {} : { fields: command.fields }),
+            ...(command.brokerRequestId === undefined
+              ? {}
+              : { brokerRequestId: command.brokerRequestId }),
+            ...(command.signedDescriptorB64 === undefined
+              ? {}
+              : { signedDescriptorB64: command.signedDescriptorB64 }),
+            ...(command.targetHosts === undefined ? {} : { targetHosts: command.targetHosts }),
+            ...(command.deferredUntil === undefined
+              ? {}
+              : { deferredUntil: command.deferredUntil }),
+            ...(command.grantId === undefined ? {} : { grantId: command.grantId }),
             secretStatus: command.secretStatus,
           };
       if (

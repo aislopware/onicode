@@ -28,6 +28,13 @@ export const SecretRequestAnswerInput = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
+    /** Approver-signed HPKE decision relayed opaquely to separate-UID `_onicode-broker`; server never sees plaintext. */
+    Schema.Struct({
+      type: Schema.Literal("sealed_lease"),
+      brokerRequestId: TrimmedNonEmptyString,
+      signedDecisionB64: TrimmedNonEmptyString,
+      itemLabel: Schema.optional(TrimmedNonEmptyString),
+    }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;

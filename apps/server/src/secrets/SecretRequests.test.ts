@@ -27,6 +27,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as BrokerClient from "./BrokerClient.ts";
+import * as DeferredSecretRequests from "./DeferredSecretRequests.ts";
 import * as SecretRequests from "./SecretRequests.ts";
 
 const threadId = ThreadId.make("thread-orchestrator");
@@ -77,7 +79,7 @@ const withService = <A, E>(
   options: {
     readonly threadId?: ThreadId;
     /** Defaults to `file`, which most cases exercise. */
-    readonly delivery?: "file" | "secretRef";
+    readonly delivery?: "file" | "secretRef" | "lease";
     readonly fields?: ReadonlyArray<{ readonly name: string; readonly label: string }>;
     readonly directory?: string;
     readonly runStatus?: string;
@@ -87,6 +89,8 @@ const withService = <A, E>(
     /** The first read of the thread after the card is saved fails. */
     readonly failedReadAfterSave?: boolean;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
+    readonly brokerLayer?: Layer.Layer<BrokerClient.BrokerClient>;
+    readonly deferredLayer?: Layer.Layer<DeferredSecretRequests.DeferredSecretRequests>;
     readonly afterStore?: Effect.Effect<void>;
   } = {},
 ) =>
@@ -132,7 +136,7 @@ const withService = <A, E>(
             }) as never,
         ),
       );
-    const layerDependencies = Layer.mergeAll(
+    const baseLayer = Layer.mergeAll(
       NodeCrypto.layer,
       NodeServices.layer,
       options.resolver ?? fakeVault().layer,
@@ -205,6 +209,11 @@ const withService = <A, E>(
           });
         },
       }),
+    );
+    const layerDependencies = Layer.mergeAll(
+      baseLayer,
+      ...(options.brokerLayer === undefined ? [] : [options.brokerLayer]),
+      ...(options.deferredLayer === undefined ? [] : [options.deferredLayer]),
     );
     return yield* Effect.gen(function* () {
       const service = yield* SecretRequests.SecretRequests;
@@ -771,4 +780,88 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     yield* withService(() => Effect.void, { directory });
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "rejects legacy save/reference answers on lease cards and accepts sealed_lease without touching ServerSecretStore",
+  () =>
+    Effect.gen(function* () {
+      const pushedDecisions: Array<BrokerClient.BrokerPushDecisionInput> = [];
+      const wokenCalls: Array<DeferredSecretRequests.ResolveDeferredInput> = [];
+      const brokerLayer = Layer.succeed(BrokerClient.BrokerClient, {
+        pushDecision: (input: BrokerClient.BrokerPushDecisionInput) => {
+          pushedDecisions.push(input);
+          return Effect.succeed({
+            status: "granted" as const,
+            grantId: "g_sealed_123",
+            expiresAt: 1999999999,
+            env: { CF_USER_API_KEY: "oni_sec_v1_opaque" },
+          });
+        },
+      } as unknown as BrokerClient.BrokerClient["Service"]);
+      const deferredLayer = Layer.succeed(DeferredSecretRequests.DeferredSecretRequests, {
+        findPendingByCard: () =>
+          Effect.succeedSome({
+            requestId: "broker-req-1",
+            threadId,
+            runId: "run-1" as never,
+            turnItemId,
+            projectId,
+            label: "GitHub token",
+            tier: "tier_b" as const,
+            targetHosts: ["api.cloudflare.com"],
+            status: "pending" as const,
+            expiresAt: "2030-01-01T00:00:00.000Z" as never,
+            createdAt: "2026-01-01T00:00:00.000Z" as never,
+          }),
+        resolveAndWake: (input: DeferredSecretRequests.ResolveDeferredInput) => {
+          wokenCalls.push(input);
+          return Effect.succeed(true);
+        },
+      } as unknown as DeferredSecretRequests.DeferredSecretRequests["Service"]);
+
+      yield* withService(
+        ({ service, stored, dispatched }) =>
+          Effect.gen(function* () {
+            // Wire-compat guard: legacy plaintext save must be rejected on delivery:"lease"
+            const legacyErr = yield* service
+              .answer({
+                threadId,
+                turnItemId,
+                answer: { type: "save", secret: "plaintext-should-not-save" },
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(legacyErr.reason, "fields_mismatch");
+            assert.deepEqual(valuesOf(stored), []);
+
+            // Even after run is terminal ("completed"), a deferred lease card accepts sealed_lease and wakes the thread.
+            yield* service.answer({
+              threadId,
+              turnItemId,
+              answer: {
+                type: "sealed_lease",
+                brokerRequestId: "broker-req-1",
+                signedDecisionB64: "c2lnbmVkLWRlY2lzaW9u",
+                itemLabel: "env: Cloudflare",
+              },
+            });
+            // Zero bytes written to ServerSecretStore (other than initial salt).
+            assert.deepEqual(valuesOf(stored), []);
+            assert.strictEqual(pushedDecisions.length, 1);
+            assert.strictEqual(pushedDecisions[0]?.requestId, "broker-req-1");
+            const lease = Option.getOrThrow(yield* service.savedLease({ threadId, turnItemId }));
+            assert.strictEqual(lease.grantId, "g_sealed_123");
+            assert.strictEqual(lease.env.CF_USER_API_KEY, "oni_sec_v1_opaque");
+            assert.strictEqual(wokenCalls.length, 1);
+            assert.strictEqual(wokenCalls[0]?.grantId, "g_sealed_123");
+            const lastCmd = dispatched.at(-1);
+            assert.isDefined(lastCmd);
+            if (lastCmd?.type === "secret_request.record") {
+              assert.strictEqual(lastCmd.grantId, "g_sealed_123");
+              assert.strictEqual(lastCmd.secretStatus, "saved");
+            }
+          }),
+        { delivery: "lease", runStatus: "completed", brokerLayer, deferredLayer },
+      );
+    }),
 );

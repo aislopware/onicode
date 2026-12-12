@@ -66,6 +66,7 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SyncedProfileStatusBar } from "./SyncedProfileStatusBar";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { ZeroExposureBrokerSection } from "./ZeroExposureBrokerSection";
 
 const SECRET_PROVIDER_KINDS: Readonly<
   Record<string, { readonly name: string; readonly icon: Icon }>
@@ -280,6 +281,9 @@ function EnvironmentSecretProviders({
           })
         )}
       </SettingsSection>
+      {environment.serverConfig?.environment.capabilities.secretBroker === true ? (
+        <ZeroExposureBrokerSection environmentId={environmentId} readOnly={readOnly} />
+      ) : null}
       {dialog !== null && !readOnly && (dialog.mode === "add" || editing !== undefined) ? (
         <SecretProviderDialog
           onClose={() => setDialog(null)}

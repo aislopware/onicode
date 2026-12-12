@@ -61,6 +61,9 @@ export function apnsNotificationRequest(input: {
         body: truncate(notification.body, maxLength * 2),
       },
       sound: "default",
+      ...(notification.interruptionLevel === undefined
+        ? {}
+        : { "interruption-level": notification.interruptionLevel }),
       // One machine's threads gather in one stack.
       "thread-id": notification.environmentId,
     },

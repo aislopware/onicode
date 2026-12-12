@@ -2944,12 +2944,14 @@
     ["number"],
     " 需要 body、headers 或 query 下的路径，以及一个值。"
   ],
+  "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "安全存储，绝不会展示给智能体",
   "3818d6407d16a7f9": "不会出现在对话中",
   "8e204ff0a93b163a": "不会出现在聊天中，而是存放在一个私密文件里，此智能体的命令可在 24 小时内读取",
   "a378af4be3c2c500": "不会出现在聊天中，而是存放在私密文件里，此智能体的命令可在 24 小时内读取",
   "a5d0450a81e31cfa": "粘贴凭据",
   "dbaa012fb7672193": "也会显示在你的手机上，密码管理器可以在那里自动填写",
+  "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "已安全保存并保密",
   "383ec0d25615ca90": ["请使用类似 ", ["example"], " 的 1Password 引用。"],
   "dd1d55ebf9de830c": "无法加载凭据请求。",
@@ -10585,6 +10587,7 @@
       }
     ]
   ],
+  "c78dc0538d1b2375": "丢弃录音",
   "fd895c390f33d87d": "移动此会话",
   "a43197fc01c3931b": "无法移动此会话。",
   "f8aff030f772cdeb": "要继续的机器",
@@ -11137,8 +11140,14 @@
   "b7866603c843be79": "请更新此环境的 Onicode 服务器后再浏览 pull request。",
   "9d4dd7d1d3c2c1bf": "issue 不可用",
   "30cfa3179cc65507": "请更新此环境的 Onicode 服务器以浏览 issue。",
+  "1343fa5222d5cc68": "Zero-Exposure",
+  "dff48450eeb5c241": "Queued for Morning Digest",
+  "86217d2c339a91a6": "Agent note (unverified):",
+  "6b101d7f35abe6e9": "Exposure",
+  "70d33fdee61af6c5": "Pinned hosts",
+  "8ad8e36589d5f16d": "Lifetime",
+  "69afdda3fb168ea3": "Approve with Touch ID via Onicode Approver or Face ID on your paired phone.",
   "d11234c744676a1e": ["显示", ["label"]],
-  "993dcd04611f9571": "安全保存",
   "6711c473686e0a6d": [
     "发送到",
     " ",
@@ -11162,6 +11171,7 @@
       "v": "v"
     }
   ],
+  "993dcd04611f9571": "安全保存",
   "37369a29116b293b": "返回子智能体列表",
   "c4e024a0269050de": ["删除侧聊“", ["title"], "”？"],
   "a64b88f40d61fcbb": "这会永久清除它的对话记录。",
@@ -12131,6 +12141,8 @@
   "42f51f3ddf0d05fa": ["正在网上搜索 ", ["label"]],
   "d5e49858274cf431": ["正在搜索 ", ["label"]],
   "d68b45e475008816": [["text"], " 更多内容见会话。"],
+  "454ae824ead1e753": "sealed",
+  "f67505442e185532": [["count"], " active secret grants · ", ["first"], " (", ["ttl"], ")"],
   "463fcb12d9b63828": "无法应用所选模型",
   "7e29ccd5cb6fa639": ["此模型选择未保存。", ["detail"]],
   "47290c89be393cdb": [
@@ -16196,6 +16208,15 @@
   "4b4f2abe09e6fc61": "减小 Git 获取间隔",
   "77b6d6c4da179db9": "Git 获取间隔（秒）",
   "5211c9a084b5167e": "增大 Git 获取间隔",
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ff4ad0fdb7121f7d": "减小提供方健康检查间隔",
   "87d58280a7c49e0e": "提供方健康检查间隔（秒）",
   "7c02954ce7ad1812": "增大提供方健康检查间隔",
@@ -16217,7 +16238,6 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -18230,7 +18250,6 @@
   "83c37cddd0c83e83": "输入音量",
   "42477c06fd4c7f42": "测试麦克风",
   "13b2645dcf3f466a": "录制十秒后回放，音频只保存在此设备上。",
-  "c78dc0538d1b2375": "丢弃录音",
   "e4595b357d43aeeb": "取消麦克风测试",
   "4da9ab93c5161448": "暂停回放",
   "69ec1271f1d3fabd": "播放录音",
@@ -21976,6 +21995,46 @@
   "d013fecdabd3c75f": "默认从远程分支创建新工作树",
   "f679a90b37c71003": "创建",
   "c7dc5fc7033b8b8f": "分支",
+  "3cd2e1db6837c086": "Grant revoked",
+  "dea6828a6cfdffaa": "Could not revoke grant",
+  "c762eb79789dd325": ["Revoked ", ["count"], " active grants"],
+  "bd08b2a44eec87d0": "Could not revoke grants",
+  "603f26c01c08d18e": "8h Overnight Pass created",
+  "5fb086d0d8bd4dcb": "Overnight Pass crypto-shredded",
+  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "0849e0cded477b34": "Separate-UID broker holding hardware-approved Bitwarden leases in RAM. Secret values never enter agent or model context.",
+  "c1efd121979da97c": "Running (dev)",
+  "5c02552052d3cc47": "Running (isolated UID)",
+  "a47be7a0c7b9d215": "Install with `sudo onicode-broker install` or start dev mode with `onicode-broker serve --dev`.",
+  "0e646f6fd36d63d1": "Unattended",
+  "304b30d8f98d6fe8": "No external hosts",
+  "1dbacc7329de245a": [["used"], "/", ["max"], " reqs"],
+  "3dea043465d3d105": "(Tier A · individual biometric required)",
+  "0cae8c6b08281c9a": "(Tier B)",
+  "cd34751954c4050c": "No hosts",
+  "d298ff8a0424837b": "Revoke all",
+  "1b75828544873679": "Broker daemon",
+  "c2c54891a4aacd51": [
+    "Paired approvers: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Active grants:",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · Audit entries: ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "d65c30d6ae0e637a": "Shred Overnight Pass",
+  "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
+  "f854a6bdf7e17f7d": "Morning Digest",
   "91cc78b8513ee55c": [["domains"], " 和 ", ["last"]],
   "ef7f1a8e77e6e07d": [
     [
