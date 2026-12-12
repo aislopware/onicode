@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
+  activeOrderKeyAt,
   activeSortKeys,
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
@@ -224,7 +225,13 @@ export function createThreadMovePlanner(input: {
     const planIds = groupsFirst
       ? nextIds.filter((id) => groupedIds.has(id) === movedIsGrouped)
       : nextIds;
-    const assignments = planPinnedReorder({ orderedIds: planIds, keysById, movedId: step.movedId });
+    const assignments = planPinnedReorder({
+      orderedIds: planIds,
+      keysById,
+      movedId: step.movedId,
+      // Use the wall clock at drop time, as the web sidebar does.
+      topKey: input.section === "active" ? activeOrderKeyAt(Date.now()) : null,
+    });
     return assignments === null ||
       assignments.length === 0 ||
       assignments.some((assignment) => !writableIds.has(assignment.id))

@@ -8872,3 +8872,4 @@ c309072ddc	take	preserve inlineContextLength (#968), corruptedNotes (#1018), and
 1234e16ec5	take	fix(pi): a subagent whose launch fails shows as failed instead of running (#54107)
 36024a8dd1	take	keep retireThread/otherWorkingThreads; add holdForTurnStart to ProviderTurnControlService.test.ts mock
 13e8bab99a	take	fix(web): copying compact raw HTML lists keeps each block on its own line (#54109)
+acf7a72103	take	remap client-runtime/state/threadOrder.ts to apps/mobile/src/features/threads/threadOrder.ts; preserve groupsFirst planIds
