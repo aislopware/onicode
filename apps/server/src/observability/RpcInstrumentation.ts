@@ -379,6 +379,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.profileSyncDiscardFutureEntry]: "profileSync",
   [WS_METHODS.profileSyncSetMachineOverride]: "profileSync",
   [WS_METHODS.profileSyncResetToShared]: "profileSync",
+  [WS_METHODS.profileSyncResetAllToShared]: "profileSync",
+  [WS_METHODS.profileSyncSetCredentialSync]: "profileSync",
   [WS_METHODS.profileSyncListMachineOverrides]: "profileSync",
   [WS_METHODS.profileSyncReadClientPrefs]: "profileSync",
   [WS_METHODS.profileSyncWriteClientPrefs]: "profileSync",

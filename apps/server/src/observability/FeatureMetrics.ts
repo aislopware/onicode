@@ -433,11 +433,13 @@ const PROFILE_SYNC_ENTRY_CLASSES = ["a", "b", "c", "opaque"] as const;
 export type ProfileSyncEntryClass = (typeof PROFILE_SYNC_ENTRY_CLASSES)[number];
 
 export const profileSyncEntryClass = (ns: string): ProfileSyncEntryClass =>
-  PROFILE_SYNC_CLASS_B_NAMESPACES.has(ns)
-    ? "b"
-    : PROFILE_SYNC_CLASS_A_NAMESPACES.has(ns)
-      ? "a"
-      : "opaque";
+  ns === "credential"
+    ? "c"
+    : PROFILE_SYNC_CLASS_B_NAMESPACES.has(ns)
+      ? "b"
+      : PROFILE_SYNC_CLASS_A_NAMESPACES.has(ns)
+        ? "a"
+        : "opaque";
 
 const PROFILE_SYNC_APPROVAL_NAMESPACES = [
   "skill",

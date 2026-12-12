@@ -18,6 +18,17 @@ Synced machines separates safe configuration from anything that can run code or 
   global and repository [memory](./memory.md), theme palettes and backgrounds, user keybinding
   rules, portable desktop preferences, and read-only visibility of scheduled tasks owned by other
   machines.
+- **Syncs end-to-end encrypted (on by default for new profiles, toggleable):** Provider API keys,
+  sensitive provider environment variables, Antigravity file-backed OAuth tokens, Codex and Cursor
+  managed sign-ins, MCP server static secrets and OAuth grants, source control tokens, cloud speech
+  keys, text generator / usage source / device host keys, and S3 relay credentials. Each credential
+  is encrypted with a per-entry AES-256-GCM key wrapped individually for every active machine's
+  X25519 public key, bound to its destination URL/host so a redirected endpoint cannot steal a
+  secret, re-encrypted on member removal so revoked machines cannot decrypt future credential
+  updates (rotate any credentials that were previously synced to a lost or compromised device), and
+  never written to `.oniprofile.enc` backups. Credentials belonging to items that require approval
+  (such as MCP servers or custom provider environments) wait until that item is approved on the
+  receiving machine.
 - **Asks for approval on each machine:** Anything that can run code, change where credentials are
   sent, or inject custom CSS into the app. This includes [skills](./skills.md),
   [plugins](./plugins.md), [MCP server](./tools.md) transports, [workflows](./workflows.md),
@@ -26,17 +37,21 @@ Synced machines separates safe configuration from anything that can run code or 
   Incoming items stay inactive and appear under **Needs attention** on each receiving machine until
   you review and approve them locally. When an approved item changes, the previously approved
   version keeps running until you approve the update.
-- **Stays on one machine:** Provider logins and OAuth tokens, raw API keys and vault master
-  passwords, whether each provider is enabled on that machine, **Default permission mode**, host
-  capability switches (browser, device, and computer access), local paths and worktree directories,
-  local instructions (**This machine** and **This checkout**), repository `.mcp.json` trust
-  approvals, and mobile app preferences.
+- **Stays on one machine:** Claude CLI OS Keychain sign-ins, secret vault master passwords (such as
+  Bitwarden unlock sessions), whether each provider is enabled on that machine, **Default permission
+  mode**, host capability switches (browser, device, and computer access), local paths and worktree
+  directories, local instructions (**This machine** and **This checkout**), repository `.mcp.json`
+  trust approvals, and mobile app preferences.
 
 A few behaviors are worth knowing up front:
 
-- **Local overrides:** Any synced setting can be overridden for one machine and reset back to the
-  shared value later. Turning a provider, skill, or MCP server off on a specific machine cannot be
-  undone by a shared repository setting.
+- **One shared profile, no confusing per-machine copies:** By default, when a machine joins a sync
+  profile it adopts the shared profile cleanly and drops its separate per-machine overrides, so all
+  synced machines appear together under one profile in Settings instead of separate per-machine
+  entries. If you ever opt in to a machine-specific override, you can clear it individually or use
+  **Remove local overrides** in **Settings → Synced machines** to restore full shared-profile
+  inheritance in one click. Turning a provider, skill, or MCP server off on a specific machine
+  cannot be undone by a shared repository setting.
 - **Auto-updating skills:** Every skill requires manual approval the first time it arrives on a
   machine. On later updates to a skill you already approved, you can opt in locally on that machine
   to trust future updates from the originating machine automatically (unless your organization's
@@ -73,8 +88,9 @@ optional **Encrypted Relay** in **Settings → Synced machines** using storage y
   Tailscale hosts may use HTTP.
 
 Every update and bundle is encrypted end-to-end before leaving each machine. The storage provider
-cannot read or forge your configuration. Relay credentials stay local to each machine and are never
-synced in the profile.
+cannot read or forge your configuration. When **Sync credentials** is enabled, S3 relay credentials
+also sync peer-to-peer (encrypted per active member) so newly joined machines do not need to
+re-enter S3 keys manually.
 
 ## Encrypted backups (`.oniprofile.enc`)
 

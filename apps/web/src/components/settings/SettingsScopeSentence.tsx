@@ -5,7 +5,8 @@ import {
 } from "../../hooks/useProjectIconFallbacks";
 import { resolveEnvironmentMachineKind } from "@onicode/contracts";
 import { fileDisplayName, foldSearchText } from "@onicode/shared/path";
-import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "~/icons";
+import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon, RefreshCwIcon } from "~/icons";
+import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
@@ -80,8 +81,18 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/open-source-licenses",
 ]);
 
+/** Pages whose primary controls are genuinely machine-local (hardware, disk paths, daemons). */
+export const SETTINGS_MACHINE_LOCAL_PATHS: ReadonlySet<string> = new Set([
+  "/settings/diagnostics",
+  "/settings/storage",
+  "/settings/maintenance",
+  "/settings/browser",
+  "/settings/devices",
+]);
+
 interface SettingsScopeMenuProps {
   readonly value: SettingsScopeSearch;
+  readonly pathname: string;
   readonly groups: readonly SidebarProjectSnapshot[];
   readonly environments: readonly EnvironmentPresentation[];
   readonly singleEnvironment: boolean;
@@ -95,6 +106,7 @@ export function SettingsScopeSentence() {
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
+    pathname,
     singleEnvironment: scope.singleEnvironment,
     groups: scope.groups,
     environments,
@@ -497,6 +509,7 @@ function ScopeMenu({
 
 function EnvironmentScopeMenu({
   value,
+  pathname,
   groups,
   environments,
   onChange,
@@ -504,31 +517,30 @@ function EnvironmentScopeMenu({
 }: SettingsScopeMenuProps) {
   const messages = useMessages();
   const gt = useGT();
+  const navigate = useNavigate();
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const resolved = resolveSettingsScope(value, groups, environments, messages);
   const syncConnectedEnvs = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
   );
-  const profileIds = useAtomValue(
-    profileSyncEnvironment.environmentProfileIdMapAtom(
+  const profileInfoMap = useAtomValue(
+    profileSyncEnvironment.environmentProfileInfoMapAtom(
       syncConnectedEnvs.map((environment) => environment.environmentId),
     ),
   );
-  const hasActiveProfile = syncConnectedEnvs.some((environment) => {
-    const profileId = profileIds.has(environment.environmentId)
-      ? (profileIds.get(environment.environmentId) ?? null)
-      : (environment.serverConfig?.profileId ?? null);
-    return profileId !== null;
-  });
-  const allEnvironmentsLabel = hasActiveProfile ? gt`Shared profile` : gt`All environments`;
-  const environmentValue = environmentAxisValue(
-    value,
-    resolved.kind === "checkout" ? resolved.environmentId : null,
-  );
-  const selected = environments.find(
-    (environment) => environment.environmentId === environmentValue,
-  );
+  const profileInfoOf = (environment: EnvironmentPresentation) => {
+    const live = profileInfoMap.get(environment.environmentId);
+    if (live !== undefined) return live;
+    const fallbackId = environment.serverConfig?.profileId ?? null;
+    return {
+      profileId: fallbackId,
+      profileName: null,
+      memberCount: fallbackId !== null ? 1 : 0,
+      machineOverrideCount: 0,
+      syncCredentials: false,
+    };
+  };
   const project = groups.find((group) => group.projectKey === value.project);
   const memberEnvironmentIds = project
     ? new Set(project.memberProjects.map((member) => member.environmentId))
@@ -536,6 +548,128 @@ function EnvironmentScopeMenu({
   const options = memberEnvironmentIds
     ? environments.filter((environment) => memberEnvironmentIds.has(environment.environmentId))
     : environments;
+
+  const isMachineLocalPath = SETTINGS_MACHINE_LOCAL_PATHS.has(pathname) || singleEnvironment;
+  const syncedByProfile = new Map<
+    string,
+    {
+      readonly profileName: string | null;
+      readonly envs: EnvironmentPresentation[];
+      readonly overrideCount: number;
+    }
+  >();
+  const standaloneOptions: EnvironmentPresentation[] = [];
+  for (const env of options) {
+    const info = profileInfoOf(env);
+    if (info.profileId !== null) {
+      const existing = syncedByProfile.get(info.profileId);
+      if (existing) {
+        existing.envs.push(env);
+        syncedByProfile.set(info.profileId, {
+          profileName: existing.profileName ?? info.profileName,
+          envs: existing.envs,
+          overrideCount: existing.overrideCount + info.machineOverrideCount,
+        });
+      } else {
+        syncedByProfile.set(info.profileId, {
+          profileName: info.profileName,
+          envs: [env],
+          overrideCount: info.machineOverrideCount,
+        });
+      }
+    } else {
+      standaloneOptions.push(env);
+    }
+  }
+
+  // Only collapse into a unified Sync Profile when there is exactly one active profile;
+  // multi-profile setups keep all profiles/machines selectable.
+  const collapseSyncedProfiles = !isMachineLocalPath && syncedByProfile.size === 1;
+  const allInSingleProfile = collapseSyncedProfiles && standaloneOptions.length === 0;
+  const singleProfileEntry = allInSingleProfile ? Array.from(syncedByProfile.values())[0]! : null;
+
+  // When every machine in scope belongs to a single Sync Profile on a synced settings page,
+  // collapse per-machine profiles into one clean profile pill with a direct link to Synced machines.
+  if (allInSingleProfile && singleProfileEntry !== null && resolved.kind !== "checkout") {
+    const profileDisplayName = singleProfileEntry.profileName ?? gt`Shared profile`;
+    const syncedCount = singleProfileEntry.envs.length;
+    const totalOverrides = singleProfileEntry.overrideCount;
+    return (
+      <Menu>
+        <MenuTrigger
+          aria-label={`${gt`Environment scope`}: ${profileDisplayName}`}
+          render={<Button variant="outline" size="sm" />}
+          className="min-w-0 max-w-72 shrink"
+        >
+          <LayersIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate">{profileDisplayName}</span>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {gt`${{ count: syncedCount }} synced`}
+          </span>
+          <ChevronDownIcon
+            aria-hidden
+            strokeWidth={1.75}
+            className="-me-0.5 size-3.5 shrink-0 text-muted-foreground opacity-70"
+          />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <div className="w-72 max-w-full">
+            <MenuRadioGroup
+              value={ALL_ENVIRONMENTS_VALUE}
+              onValueChange={() => onChange(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
+            >
+              <MenuRadioItem value={ALL_ENVIRONMENTS_VALUE} closeOnClick>
+                <span className="flex min-w-0 items-center gap-2">
+                  <PickerRowContent
+                    icon={<LayersIcon aria-hidden className="size-3.5 shrink-0" />}
+                    title={<span className="truncate">{profileDisplayName}</span>}
+                    description={
+                      <span className="truncate text-xs text-muted-foreground">
+                        {singleProfileEntry.envs.map((env) => env.label).join(" · ")}
+                      </span>
+                    }
+                  />
+                  <MenuRadioItemIndicator />
+                </span>
+              </MenuRadioItem>
+            </MenuRadioGroup>
+            <MenuSeparator />
+            <div className="p-1">
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                className="w-full justify-start"
+                onClick={() => void navigate({ to: "/settings/sync" })}
+              >
+                <RefreshCwIcon className="size-3.5 shrink-0" />
+                <span className="truncate">
+                  {totalOverrides > 0 ? (
+                    <T>
+                      Manage sync (<Var>{totalOverrides}</Var> local overrides)…
+                    </T>
+                  ) : (
+                    <T>Manage synced machines…</T>
+                  )}
+                </span>
+              </Button>
+            </div>
+          </div>
+        </MenuPopup>
+      </Menu>
+    );
+  }
+
+  const allEnvironmentsLabel = gt`All environments`;
+  const environmentValue = environmentAxisValue(
+    value,
+    resolved.kind === "checkout" ? resolved.environmentId : null,
+  );
+  const selected = environments.find(
+    (environment) => environment.environmentId === environmentValue,
+  );
+  // On profile-synced pages with a mixed fleet (synced + standalone), hide individual synced
+  // machines so synced machines never masquerade as separate per-machine profiles.
+  const visibleOptions = collapseSyncedProfiles ? standaloneOptions : options;
   return (
     <ScopeMenu
       ariaLabel={gt`Environment scope`}
@@ -546,6 +680,8 @@ function EnvironmentScopeMenu({
             kind={resolveEnvironmentMachineKind(selected.serverConfig)}
             className="size-3.5 shrink-0"
           />
+        ) : collapseSyncedProfiles && standaloneOptions.length === 0 ? (
+          <LayersIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         ) : null
       }
       label={
@@ -566,16 +702,20 @@ function EnvironmentScopeMenu({
           : {
               value: ALL_ENVIRONMENTS_VALUE,
               label: allEnvironmentsLabel,
-              ...(hasActiveProfile ? { secondary: gt`All machines in this profile` } : {}),
+              ...(collapseSyncedProfiles && standaloneOptions.length === 0
+                ? { secondary: gt`All machines in this profile` }
+                : collapseSyncedProfiles
+                  ? { secondary: gt`Synced profile and standalone machines` }
+                  : {}),
               icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
             }
       }
-      optionEntries={options.map((environment) => ({
+      optionEntries={visibleOptions.map((environment) => ({
         value: environment.environmentId,
         label: settingsScopeEnvironmentLabel(environment, environments),
       }))}
       getOptions={() =>
-        options.map((environment) => {
+        visibleOptions.map((environment) => {
           const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
           return {
             value: environment.environmentId,

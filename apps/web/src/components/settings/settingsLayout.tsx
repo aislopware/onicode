@@ -1,20 +1,29 @@
+import { useAtomValue } from "@effect/atom-react";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { AsyncResult } from "effect/reactivity";
 import { SettingsGroup } from "./SettingsGroup";
-import { AuthSettingsWriteScope } from "@onicode/contracts";
+import {
+  AuthSettingsWriteScope,
+  isManagedSettingPath,
+  SERVER_SETTINGS_SYNC,
+  type ServerSettings,
+} from "@onicode/contracts";
 import {
   useEnvironmentProviders,
   usePrimaryEnvironmentId,
   usePrimaryEnvironment,
 } from "../../state/environments";
+import { offersProfileSync, profileSyncMachineOverridesListAtom } from "../../state/profileSync";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { InfoIcon, Undo2Icon } from "~/icons";
-import { isManagedSettingPath, type ServerSettings } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
 
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -524,6 +533,36 @@ export function SettingsRow({
           : customized
             ? { state: "environment", summary: gt`Set on the environment` }
             : { state: "default", summary: gt`Built-in default` };
+  const syncEnvIds =
+    context && serverScoped && settingKeys.length > 0
+      ? context.connectedEnvironments
+          .filter((env) => offersProfileSync(env.serverConfig))
+          .map((env) => env.environmentId)
+      : [];
+  const hasJoinedSyncProfile =
+    context?.connectedEnvironments.some(
+      (env) => offersProfileSync(env.serverConfig) && env.serverConfig?.profileId != null,
+    ) ?? false;
+  const machineOverridesResults = useAtomValue(
+    profileSyncMachineOverridesListAtom(environmentIdsKey(syncEnvIds)),
+  );
+  const hasMachineOverrideForRow =
+    settingKeys.length > 0 &&
+    machineOverridesResults.some((result) => {
+      const overrides = AsyncResult.getOrElse(result, () => null)?.overrides;
+      return (
+        overrides?.some(
+          (record) =>
+            record.ns === "settings" && settingKeys.some((key) => record.key === String(key)),
+        ) ?? false
+      );
+    });
+  const isMachineLocalOnlyRow =
+    hasJoinedSyncProfile &&
+    settingKeys.length > 0 &&
+    settingKeys.every(
+      (key) => Object.hasOwn(SERVER_SETTINGS_SYNC, key) && SERVER_SETTINGS_SYNC[key] === "local",
+    );
   const renderedInheritance =
     context && serverScoped && settingKeys.length > 0 ? (
       <SettingInheritance
@@ -588,6 +627,11 @@ export function SettingsRow({
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3 className="min-w-0 text-ui font-medium text-foreground">{title}</h3>
+            {isMachineLocalOnlyRow ? (
+              <Badge size="sm" variant="outline" className="shrink-0">
+                {gt`This machine only`}
+              </Badge>
+            ) : null}
             {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
                 {renderedReset}
@@ -600,6 +644,7 @@ export function SettingsRow({
                   // Values set right here explain nothing new, so their marker waits for hover or focus.
                   (inheritance.state === "default" || inheritance.state === "environment") &&
                     overridingProjects.length === 0 &&
+                    !hasMachineOverrideForRow &&
                     "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
                 )}
               >

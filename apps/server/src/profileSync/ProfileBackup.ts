@@ -187,10 +187,15 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
     ),
   );
 
-  // Exclude system namespaces and tombstones; confirm each entry is not withdrawn via listManifest.
+  // Exclude system namespaces, encrypted credentials, and tombstones; confirm each entry is not withdrawn via listManifest.
   const candidateNamespaces = new Set<string>();
   for (const entry of allEntries) {
-    if (entry.deleted === 0 && entry.ns !== MEMBER_NAMESPACE && entry.ns !== PROFILE_NAMESPACE) {
+    if (
+      entry.deleted === 0 &&
+      entry.ns !== MEMBER_NAMESPACE &&
+      entry.ns !== PROFILE_NAMESPACE &&
+      entry.ns !== "credential"
+    ) {
       candidateNamespaces.add(entry.ns);
     }
   }
@@ -218,6 +223,7 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
         entry.deleted === 0 &&
         entry.ns !== MEMBER_NAMESPACE &&
         entry.ns !== PROFILE_NAMESPACE &&
+        entry.ns !== "credential" &&
         activeEntryIds.has(entry.entryId),
     )
     .sort((left, right) => compareLex(left.ns, right.ns) || compareLex(left.key, right.key));
@@ -379,10 +385,14 @@ export const importProfileBackup = Effect.fn("ProfileSync.importProfileBackup")(
     readonly blobHashes: ReadonlyArray<string>;
   }> = [];
   for (const entry of document.entries) {
-    if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) {
+    if (
+      entry.ns === MEMBER_NAMESPACE ||
+      entry.ns === PROFILE_NAMESPACE ||
+      entry.ns === "credential"
+    ) {
       return yield* new ProfileBackupError({
         reason: "invalid_format",
-        detail: `Backup archive must not contain system namespace ${entry.ns}.`,
+        detail: `Backup archive must not contain restricted namespace ${entry.ns}.`,
       });
     }
     if (entry.schemaVer < 1) {

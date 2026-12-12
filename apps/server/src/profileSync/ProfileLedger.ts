@@ -16,6 +16,7 @@ import {
   type ProfileSyncClockState,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -96,6 +97,7 @@ export const KNOWN_MAX_SCHEMA_VER = {
   "device-host": 1,
   "issue-tracker-account": 1,
   relay: 1,
+  credential: 1,
 } as const satisfies Readonly<Record<KnownProfileNamespace, number>>;
 
 const KNOWN_NAMESPACE_SET = new Set<string>(KNOWN_PROFILE_NAMESPACES);
@@ -869,6 +871,17 @@ function initDatabase(dbPath: string): NodeSqlite.DatabaseSync {
         SELECT origin_member_id, origin_replica_id, origin_seq, entry_id FROM entries;
       `);
     }
+    if (dbPath !== ":memory:" && HostProcess.Platform.defaultValue() !== "win32") {
+      for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+        try {
+          if (NodeFS.existsSync(file)) {
+            NodeFS.chmodSync(file, 0o600);
+          }
+        } catch {
+          // Best-effort owner-only permissions for profile ledger database files.
+        }
+      }
+    }
     return db;
   } catch (error) {
     db.close();
@@ -1008,6 +1021,7 @@ export class ProfileLedger extends Context.Service<
       ns: string,
       key: string,
     ) => Effect.Effect<void, ProfileLedgerError>;
+    readonly clearAllMachineOverrideKeys: () => Effect.Effect<number, ProfileLedgerError>;
     readonly hasMachineOverrideKey: (
       ns: string,
       key: string,
@@ -2790,7 +2804,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     const rows = db
       .prepare(
         `SELECT * FROM entries
-         WHERE ns != ? AND origin_member_id = ?
+         WHERE ns != ? AND ns != 'credential' AND origin_member_id = ?
          ORDER BY ns ASC, key ASC`,
       )
       .all(MEMBER_NAMESPACE, targetMemberId);
@@ -3394,6 +3408,16 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
         },
         catch: wrapLedgerError("clearMachineOverrideKey"),
       }),
+  );
+
+  const clearAllMachineOverrideKeys = Effect.fn("ProfileSync.clearAllMachineOverrideKeys")(() =>
+    Effect.try({
+      try: () => {
+        const result = db.prepare("DELETE FROM machine_override_keys").run();
+        return Number(result.changes ?? 0);
+      },
+      catch: wrapLedgerError("clearAllMachineOverrideKeys"),
+    }),
   );
 
   const hasMachineOverrideKey = Effect.fn("ProfileSync.hasMachineOverrideKey")(
@@ -4042,7 +4066,9 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             throw new ProfileNotInitializedError({ operation: "startCleanEpoch" });
           }
           const liveRows = db
-            .prepare("SELECT * FROM entries WHERE ns != ? AND deleted = 0 ORDER BY ns ASC, key ASC")
+            .prepare(
+              "SELECT * FROM entries WHERE ns != ? AND ns != 'credential' AND deleted = 0 ORDER BY ns ASC, key ASC",
+            )
             .all(MEMBER_NAMESPACE)
             .map((row) => decodeEntryRow(row, oldProfile.profileId));
 
@@ -4261,6 +4287,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     gcUnreferencedBlobs,
     setMachineOverrideKey,
     clearMachineOverrideKey,
+    clearAllMachineOverrideKeys,
     hasMachineOverrideKey,
     listMachineOverrideKeys,
     putApproval,

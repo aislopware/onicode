@@ -91,6 +91,7 @@ export const KNOWN_PROFILE_NAMESPACES = [
   "device-host",
   "issue-tracker-account",
   "relay",
+  "credential",
 ] as const;
 export type KnownProfileNamespace = (typeof KNOWN_PROFILE_NAMESPACES)[number];
 
@@ -542,6 +543,10 @@ export const ProfileSyncStatus = Schema.Struct({
     }),
   ),
   lastReconciledAt: Schema.NullOr(IsoDateTime),
+  syncCredentials: Schema.optionalKey(Schema.Boolean),
+  syncedCredentialCount: Schema.optionalKey(NonNegativeInt),
+  machineOverrideCount: Schema.optionalKey(NonNegativeInt),
+  hasRelayS3Credentials: Schema.optionalKey(Schema.Boolean),
 });
 export type ProfileSyncStatus = typeof ProfileSyncStatus.Type;
 
@@ -705,6 +710,7 @@ export const ProfileSyncCreateInput = Schema.Struct({
   profileName: TrimmedNonEmptyString,
   alwaysOn: Schema.optionalKey(Schema.Boolean),
   origins: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  syncCredentials: Schema.optionalKey(Schema.Boolean),
 });
 export type ProfileSyncCreateInput = typeof ProfileSyncCreateInput.Type;
 
@@ -712,6 +718,12 @@ export const ProfileSyncCompleteJoinInput = Schema.Struct({
   bundle: ProfileJoinBundle,
   alwaysOn: Schema.optionalKey(Schema.Boolean),
   origins: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  /**
+   * When explicitly `false` (default for updated clients), joining clears standalone local
+   * overrides and adopts the shared profile cleanly. When `true` or omitted (for wire
+   * compatibility with older mobile clients), preserves legacy adopt-with-overrides behavior.
+   */
+  keepLocalOverrides: Schema.optionalKey(Schema.Boolean),
 });
 export type ProfileSyncCompleteJoinInput = typeof ProfileSyncCompleteJoinInput.Type;
 
@@ -847,6 +859,25 @@ export const ProfileSyncResetToSharedInput = Schema.Struct({
   key: TrimmedNonEmptyString,
 });
 export type ProfileSyncResetToSharedInput = typeof ProfileSyncResetToSharedInput.Type;
+
+export const ProfileSyncResetAllToSharedInput = Schema.Struct({});
+export type ProfileSyncResetAllToSharedInput = typeof ProfileSyncResetAllToSharedInput.Type;
+
+export const ProfileSyncResetAllToSharedResult = Schema.Struct({
+  clearedCount: NonNegativeInt,
+});
+export type ProfileSyncResetAllToSharedResult = typeof ProfileSyncResetAllToSharedResult.Type;
+
+export const ProfileSyncSetCredentialSyncInput = Schema.Struct({
+  enabled: Schema.Boolean,
+});
+export type ProfileSyncSetCredentialSyncInput = typeof ProfileSyncSetCredentialSyncInput.Type;
+
+export const ProfileSyncSetCredentialSyncResult = Schema.Struct({
+  enabled: Schema.Boolean,
+  syncedCredentialCount: NonNegativeInt,
+});
+export type ProfileSyncSetCredentialSyncResult = typeof ProfileSyncSetCredentialSyncResult.Type;
 
 export const ProfileSyncMachineOverrideResult = Schema.Struct({
   ns: Schema.String,

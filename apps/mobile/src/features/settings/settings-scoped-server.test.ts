@@ -183,3 +183,41 @@ describe("managed settings across environments", () => {
     expect(managedSettingReason(targets.slice(0, 1), ["storageCleanup"])).toBeUndefined();
   });
 });
+
+describe("mobile sync profile write deduplication", () => {
+  it("writes a shared setting once per sync profile instead of fanning out to both synced peers", () => {
+    const syncedFirst = {
+      ...environment(firstId, DEFAULT_SERVER_SETTINGS),
+      serverConfig: {
+        ...environment(firstId, DEFAULT_SERVER_SETTINGS).serverConfig,
+        profileId: "prof-shared" as never,
+      },
+    } as SettingsTarget;
+    const syncedSecond = {
+      ...environment(secondId, DEFAULT_SERVER_SETTINGS),
+      serverConfig: {
+        ...environment(secondId, DEFAULT_SERVER_SETTINGS).serverConfig,
+        profileId: "prof-shared" as never,
+      },
+    } as SettingsTarget;
+    const targets = resolveMobileSettingsTargets([syncedFirst, syncedSecond], null);
+
+    const writes = planMobileScopedSettingsPatch(targets, false, { defaultAutoPull: true });
+    expect(writes).toEqual([{ environmentId: firstId, patch: { defaultAutoPull: true } }]);
+
+    // When firstId has a local override for defaultAutoPull (or lacks write scope), prefer secondId.
+    const scoredWrites = planMobileScopedSettingsPatch(
+      targets,
+      false,
+      { defaultAutoPull: true },
+      {
+        writableEnvironmentIds: new Set([firstId, secondId]),
+        machineOverridesByEnvironment: new Map([
+          [firstId, new Set(["settings/defaultAutoPull"])],
+          [secondId, new Set()],
+        ]),
+      },
+    );
+    expect(scoredWrites).toEqual([{ environmentId: secondId, patch: { defaultAutoPull: true } }]);
+  });
+});

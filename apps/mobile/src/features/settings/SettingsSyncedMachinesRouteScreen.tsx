@@ -65,6 +65,41 @@ export function SettingsSyncedMachinesRouteScreen() {
   const insets = useSafeAreaInsets();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
+  const selectedIdsKey = environmentIdsKey(selectedTargets.map((target) => target.environmentId));
+  const selectedStatuses = useAtomValue(profileSyncStatusesAtom(selectedIdsKey));
+  const [activeMachineByProfile, setActiveMachineByProfile] = useState<
+    Readonly<Record<string, EnvironmentId>>
+  >({});
+
+  // Group synced targets by profileId so we render one profile overview while still letting
+  // the user switch between connected member machines for per-machine overrides, vaults, workflows, and leave.
+  const displayedGroups = (() => {
+    const byProfile = new Map<string, SettingsTarget[]>();
+    const groups: Array<{
+      readonly profileId: string | null;
+      readonly targets: ReadonlyArray<SettingsTarget>;
+    }> = [];
+    for (let index = 0; index < selectedTargets.length; index += 1) {
+      const target = selectedTargets[index]!;
+      const statusResult = selectedStatuses[index];
+      const profileId =
+        statusResult !== undefined && AsyncResult.isSuccess(statusResult)
+          ? statusResult.value.profileId
+          : null;
+      if (profileId !== null) {
+        let bucket = byProfile.get(profileId);
+        if (bucket === undefined) {
+          bucket = [];
+          byProfile.set(profileId, bucket);
+          groups.push({ profileId, targets: bucket });
+        }
+        bucket.push(target);
+      } else {
+        groups.push({ profileId: null, targets: [target] });
+      }
+    }
+    return groups;
+  })();
 
   return (
     <SettingsScreen title={gt`Synced machines`} menus={[environmentMenu]}>
@@ -79,26 +114,57 @@ export function SettingsSyncedMachinesRouteScreen() {
       >
         <Text className="px-2 text-sm text-foreground-muted">
           <T>
-            Sync settings, instructions, memory, skills, plugins, MCP servers, and workflows across
-            your machines with end-to-end signed sync. Executable changes always wait for local
-            approval.
+            Sync settings, encrypted credentials, instructions, memory, skills, plugins, MCP
+            servers, and workflows across your machines. Joining a profile adopts the shared profile
+            cleanly with no separate per-machine overrides.
           </T>
         </Text>
-        {selectedTargets.length === 0 ? (
+        {displayedGroups.length === 0 ? (
           <EmptyState
             variant="plain"
             title={gt`No connected environments`}
             detail={gt`Connect a machine in Environments to create or join a sync profile.`}
           />
         ) : (
-          selectedTargets.map((environment) => (
-            <EnvironmentSyncSection
-              key={environment.environmentId}
-              environment={environment}
-              allConnected={availableTargets}
-              showMachineTitle={selectedTargets.length > 1}
-            />
-          ))
+          displayedGroups.map((group) => {
+            const chosenId =
+              group.profileId !== null ? activeMachineByProfile[group.profileId] : undefined;
+            const activeEnv =
+              group.targets.find((target) => target.environmentId === chosenId) ??
+              group.targets[0]!;
+            const groupProfileId = group.profileId;
+            return (
+              <View key={groupProfileId ?? activeEnv.environmentId} className="gap-4">
+                {groupProfileId !== null && group.targets.length > 1 ? (
+                  <View className="flex-row flex-wrap gap-2 px-1">
+                    {group.targets.map((memberTarget) => {
+                      const selected = memberTarget.environmentId === activeEnv.environmentId;
+                      return (
+                        <Button
+                          key={memberTarget.environmentId}
+                          label={memberTarget.label}
+                          tone={selected ? "primary" : "secondary"}
+                          size="compact"
+                          onPress={() =>
+                            setActiveMachineByProfile((prev) => ({
+                              ...prev,
+                              [groupProfileId]: memberTarget.environmentId,
+                            }))
+                          }
+                        />
+                      );
+                    })}
+                  </View>
+                ) : null}
+                <EnvironmentSyncSection
+                  key={activeEnv.environmentId}
+                  environment={activeEnv}
+                  allConnected={availableTargets}
+                  showMachineTitle={displayedGroups.length > 1}
+                />
+              </View>
+            );
+          })
         )}
       </ScrollView>
     </SettingsScreen>
@@ -179,6 +245,12 @@ function EnvironmentSyncSection(props: {
   const canResetOverride = useAtomValue(
     profileSyncEnvironment.resetToShared.permissionAtom(environmentId),
   );
+  const canResetAllOverrides = useAtomValue(
+    profileSyncEnvironment.resetAllToShared.permissionAtom(environmentId),
+  );
+  const canSetCredentialSync = useAtomValue(
+    profileSyncEnvironment.setCredentialSync.permissionAtom(environmentId),
+  );
   const canUnlinkRepo = useAtomValue(
     profileSyncEnvironment.unlinkRepo.permissionAtom(environmentId),
   );
@@ -197,6 +269,12 @@ function EnvironmentSyncSection(props: {
     reportFailure: false,
   });
   const resetToSharedCmd = useAtomCommand(profileSyncEnvironment.resetToShared, {
+    reportFailure: false,
+  });
+  const resetAllToSharedCmd = useAtomCommand(profileSyncEnvironment.resetAllToShared, {
+    reportFailure: false,
+  });
+  const setCredentialSyncCmd = useAtomCommand(profileSyncEnvironment.setCredentialSync, {
     reportFailure: false,
   });
   const unlinkRepoCmd = useAtomCommand(profileSyncEnvironment.unlinkRepo, {
@@ -271,7 +349,7 @@ function EnvironmentSyncSection(props: {
     setNotice(null);
     const result = await createCmd({
       environmentId,
-      input: { profileName: trimmed, alwaysOn: alwaysOnDraft },
+      input: { profileName: trimmed, alwaysOn: alwaysOnDraft, syncCredentials: true },
     });
     setBusyAction(null);
     if (result._tag === "Success") {
@@ -341,6 +419,7 @@ function EnvironmentSyncSection(props: {
       input: {
         bundle: admitted.value,
         alwaysOn: alwaysOnDraft,
+        keepLocalOverrides: false,
       },
     });
     setBusyAction(null);
@@ -453,6 +532,52 @@ function EnvironmentSyncSection(props: {
         cause instanceof Error
           ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : gt`Could not reset override to shared.`,
+      );
+    }
+  };
+
+  const handleResetAllOverrides = async () => {
+    if (!canResetAllOverrides || busyAction !== null) return;
+    setBusyAction("reset-all-overrides");
+    setError(null);
+    setNotice(null);
+    const result = await resetAllToSharedCmd({ environmentId, input: {} });
+    setBusyAction(null);
+    if (result._tag === "Success") {
+      setNotice(gt`Local overrides cleared. This machine now follows the shared profile.`);
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setError(
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          : gt`Could not clear local overrides.`,
+      );
+    }
+  };
+
+  const handleToggleCredentialSync = async (enabled: boolean) => {
+    if (!canSetCredentialSync || busyAction !== null) return;
+    setBusyAction("credential-sync");
+    setError(null);
+    setNotice(null);
+    const result = await setCredentialSyncCmd({ environmentId, input: { enabled } });
+    setBusyAction(null);
+    if (result._tag === "Success") {
+      setNotice(
+        enabled
+          ? gt`End-to-end encrypted credential sync enabled.`
+          : gt`Credential sync paused. Existing machines keep their local credentials.`,
+      );
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setError(
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          : gt`Could not update credential sync setting.`,
       );
     }
   };
@@ -605,8 +730,14 @@ function EnvironmentSyncSection(props: {
       provider.setup?.canAuthenticate === true &&
       provider.auth.status !== "authenticated",
   ).length;
+  const nonDuplicateAttentionCount =
+    attentionQuery.data !== null
+      ? attentionItems.filter(
+          (item) => item.kind !== "approval" && item.kind !== "provider_sign_in",
+        ).length
+      : Math.max(0, status.attentionCount - status.pendingApprovalCount);
   const totalAttentionCount =
-    Math.max(status.attentionCount, status.pendingApprovalCount) + unsignedProvidersCount;
+    status.pendingApprovalCount + nonDuplicateAttentionCount + unsignedProvidersCount;
   const machineOverrides = overridesQuery.data?.overrides ?? [];
   const activeBindings = (repoBindingsQuery.data?.bindings ?? []).filter(
     (binding) => binding.repoScopeKey !== null && binding.boundVia !== "unlinked",
@@ -716,16 +847,28 @@ function EnvironmentSyncSection(props: {
         <View className="gap-1.5 p-4">
           <View className="flex-row items-center justify-between gap-2">
             <Text className="min-w-0 flex-1 font-oni-semibold text-base text-foreground">
-              {selfMember?.label ?? environment.label}
+              {status.profileName ?? selfMember?.label ?? environment.label}
             </Text>
             <StatusPill
               size="compact"
-              label={gt`${{ connected: status.connectedPeerCount }}/${{ total: Math.max(status.memberCount - 1, 0) }} peers online`}
+              label={
+                status.memberCount <= 1
+                  ? gt`Ready`
+                  : status.connectedPeerCount > 0 || status.lastReconciledAt !== null
+                    ? gt`Synced`
+                    : gt`Waiting for peer`
+              }
               pillClassName={
-                status.connectedPeerCount > 0 ? "bg-adaptive-emerald-500-a12-a16" : "bg-subtle"
+                status.memberCount <= 1 ||
+                status.connectedPeerCount > 0 ||
+                status.lastReconciledAt !== null
+                  ? "bg-adaptive-emerald-500-a12-a16"
+                  : "bg-subtle"
               }
               textClassName={
-                status.connectedPeerCount > 0
+                status.memberCount <= 1 ||
+                status.connectedPeerCount > 0 ||
+                status.lastReconciledAt !== null
                   ? "text-adaptive-emerald-700-300"
                   : "text-foreground-secondary"
               }
@@ -749,6 +892,28 @@ function EnvironmentSyncSection(props: {
               },
             )} · ${{ size: formatBytes(status.blobBytes, locale, messages) }} synced assets`}
           </Text>
+        </View>
+        <View className="border-t border-border-subtle">
+          <SettingsSwitchRow
+            icon={{ ios: "lock", android: "lock" }}
+            label={gt`Sync credentials (E2EE)`}
+            subtitle={
+              status.syncCredentials === true
+                ? status.syncedCredentialCount !== undefined && status.syncedCredentialCount > 0
+                  ? gt`${plural(
+                      { count: status.syncedCredentialCount },
+                      {
+                        one: part`${{ count: status.syncedCredentialCount }} encrypted credential synced across machines.`,
+                        other: part`${{ count: status.syncedCredentialCount }} encrypted credentials synced across machines.`,
+                      },
+                    )}`
+                  : gt`Provider keys, OAuth tokens, and MCP secrets sync end-to-end encrypted.`
+                : gt`Paused. New credential changes stay on this machine.`
+            }
+            value={status.syncCredentials === true}
+            disabled={!canSetCredentialSync || busyAction !== null}
+            onValueChange={(next) => void handleToggleCredentialSync(next)}
+          />
         </View>
         <View className="border-t border-border-subtle">
           <ListActionRow
@@ -971,15 +1136,6 @@ function EnvironmentSyncSection(props: {
             <Text className="text-sm text-warning-foreground">{status.relay.warning}</Text>
           ) : null}
         </View>
-        <View className="border-t border-border-subtle">
-          <ListActionRow
-            icon="arrow.clockwise"
-            label={gt`Sync now`}
-            disabled={!canReconcile || busyAction !== null}
-            loading={busyAction === "reconcile"}
-            onPress={() => void handleSyncNow()}
-          />
-        </View>
       </SettingsSection>
 
       <AutoAcceptedSkillUpdatesSection
@@ -991,9 +1147,20 @@ function EnvironmentSyncSection(props: {
 
       {machineOverrides.length > 0 ? (
         <SettingsSection
-          title={sectionTitle(gt`Machine overrides`)}
-          footer={gt`These settings override the shared profile on ${{ machine: environment.label }}. Reset any entry to inherit the shared profile value again.`}
+          title={sectionTitle(gt`Local overrides`)}
+          footer={gt`These settings override the shared profile on ${{ machine: environment.label }}. Clear them to remove the separate per-machine profile behavior.`}
         >
+          <View className="border-b border-border-subtle px-4 py-3">
+            <Button
+              label={gt`Remove all local overrides (${{ count: machineOverrides.length }})`}
+              tone="secondary"
+              size="compact"
+              fullWidth
+              disabled={!canResetAllOverrides || busyAction !== null}
+              loading={busyAction === "reset-all-overrides"}
+              onPress={() => void handleResetAllOverrides()}
+            />
+          </View>
           {machineOverrides.map((override, index) => (
             <View
               key={`${override.ns}:${override.key}`}

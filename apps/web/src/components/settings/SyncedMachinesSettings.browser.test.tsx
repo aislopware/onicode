@@ -6,7 +6,7 @@ import {
   type ProfileSyncMemberSummary,
   type ProfileSyncStatus,
 } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -26,11 +26,15 @@ const mockState = vi.hoisted(() => ({
   permitted: true,
   status: null as ProfileSyncStatus | null,
   members: [] as ReadonlyArray<ProfileSyncMemberSummary>,
+  machineOverrides: [] as ReadonlyArray<{ readonly ns: string; readonly key: string }>,
   removeMember: vi.fn(),
   reconcile: vi.fn(),
   configureRelay: vi.fn(),
   exportBackup: vi.fn(),
   importBackup: vi.fn(),
+  setCredentialSync: vi.fn(),
+  resetAllToShared: vi.fn(),
+  resetToShared: vi.fn(),
   profileIds: new Map<EnvironmentId, ProfileId | null>(),
 }));
 
@@ -105,10 +109,23 @@ function setup(options: { readonly permitted?: boolean } = {}) {
   mockState.permitted = options.permitted ?? true;
   mockState.status = makeStatus();
   mockState.members = makeMembers();
+  mockState.machineOverrides = [];
   mockState.profileIds = new Map([
     [laptopEnvId, profileId],
     [newEnvId, null],
   ]);
+  mockState.setCredentialSync.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { enabled: false, publishedCount: 0 },
+  });
+  mockState.resetAllToShared.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { clearedCount: 2 },
+  });
+  mockState.resetToShared.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: {},
+  });
   mockState.removeMember.mockReset().mockResolvedValue({
     _tag: "Success",
     value: {
@@ -188,6 +205,17 @@ vi.mock("../../state/profileSync", () => {
   });
   return {
     offersProfileSync: () => true,
+    useHasJoinedSyncProfile: () => mockState.status?.profileId != null,
+    profileSyncMachineOverridesListAtom: (idsKey: string) =>
+      Atom.make(
+        idsKey === ""
+          ? []
+          : idsKey.split("\n").map((id) =>
+              AsyncResult.success({
+                overrides: id === laptopEnvId ? mockState.machineOverrides : [],
+              }),
+            ),
+      ),
     useProfileSyncAttentionSummary: () => ({
       buckets: [],
       joinedEnvironments: [],
@@ -200,10 +228,28 @@ vi.mock("../../state/profileSync", () => {
       members: () => ({ kind: "members" }),
       attention: () => ({ kind: "attention" }),
       repoBindings: () => ({ kind: "repoBindings" }),
+      machineOverrides: () => ({ kind: "machineOverrides" }),
       history: Object.assign(() => ({ kind: "history" }), {
         permissionAtom: () => (mockState.permitted ? permittedAtom : deniedAtom),
       }),
       environmentProfileIdMapAtom: () => Atom.make(mockState.profileIds),
+      environmentProfileInfoMapAtom: () =>
+        Atom.make(
+          new Map(
+            Array.from(mockState.profileIds.entries()).map(([id, pid]) => [
+              id,
+              pid !== null
+                ? {
+                    profileId: pid,
+                    profileName: mockState.status?.profileName ?? "Personal Fleet",
+                    memberCount: mockState.status?.memberCount ?? 2,
+                    machineOverrideCount: mockState.machineOverrides.length,
+                    syncCredentials: mockState.status?.syncCredentials ?? true,
+                  }
+                : null,
+            ]),
+          ),
+        ),
       reconcile: makeCmd("reconcile"),
       create: makeCmd("create"),
       prepareJoin: makeCmd("prepareJoin"),
@@ -213,6 +259,9 @@ vi.mock("../../state/profileSync", () => {
       leave: makeCmd("leave"),
       startCleanEpoch: makeCmd("startCleanEpoch"),
       configureRelay: makeCmd("configureRelay"),
+      setCredentialSync: makeCmd("setCredentialSync"),
+      resetToShared: makeCmd("resetToShared"),
+      resetAllToShared: makeCmd("resetAllToShared"),
       exportBackup: makeCmd("exportBackup"),
       importBackup: makeCmd("importBackup"),
       bindRepo: makeCmd("bindRepo"),
@@ -241,6 +290,14 @@ vi.mock("../../state/query", () => ({
     if (request?.kind === "repoBindings") {
       return { data: { bindings: [] }, error: null, isPending: false, refresh: vi.fn() };
     }
+    if (request?.kind === "machineOverrides") {
+      return {
+        data: { overrides: mockState.machineOverrides },
+        error: null,
+        isPending: false,
+        refresh: vi.fn(),
+      };
+    }
     return { data: null, error: null, isPending: false, refresh: vi.fn() };
   },
 }));
@@ -258,6 +315,12 @@ vi.mock("../../state/use-atom-command", () => ({
         return mockState.exportBackup;
       case "importBackup":
         return mockState.importBackup;
+      case "setCredentialSync":
+        return mockState.setCredentialSync;
+      case "resetAllToShared":
+        return mockState.resetAllToShared;
+      case "resetToShared":
+        return mockState.resetToShared;
       default:
         return vi.fn().mockResolvedValue({ _tag: "Success", value: {} });
     }
@@ -273,11 +336,16 @@ describe("SyncedMachinesSettings", () => {
     await expect.element(screen.getByText("Workstation").last()).toBeVisible();
     await expect.element(screen.getByText("Always-on")).toBeVisible();
     await expect.element(screen.getByText("Travel Laptop")).toBeVisible();
-    await expect.element(screen.getByText("SSH tunnel")).toBeVisible();
+    await expect.element(screen.getByText(/SSH/)).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: /Add machine/ }));
-    await expect.element(page.getByText("Add machine to sync profile")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Admit & join" })).toBeEnabled();
+    await expect.element(page.getByText("Add machines to sync profile")).toBeVisible();
+    await expect
+      .element(page.getByRole("checkbox", { name: /Keep differing local settings/ }))
+      .not.toBeChecked();
+    await expect
+      .element(page.getByRole("button", { name: "Add machine", exact: true }))
+      .toBeEnabled();
     await userEvent.click(page.getByRole("button", { name: "Cancel" }));
 
     const removeButtons = screen.getByRole("button", { name: /Remove & revoke/ });
@@ -338,7 +406,7 @@ describe("SyncedMachinesSettings", () => {
 
     await using screen = await render(<SyncedMachinesSettings initialTab="machines" />);
 
-    await expect.element(screen.getByText("Blind pipe")).toBeVisible();
+    await expect.element(screen.getByText(/Via desktop app/)).toBeVisible();
     await expect.element(screen.getByRole("button", { name: /Add machine/ })).toBeDisabled();
 
     await screen.rerender(<SyncedMachinesSettings initialTab="relay" />);
@@ -388,6 +456,8 @@ describe("SyncedMachinesSettings", () => {
 
     await expect.element(screen.getByText("Disputed Laptop")).toBeVisible();
     await expect.element(screen.getByText("Unendorsed Box")).toBeVisible();
+    // Retired Box is collapsed under "Removed machines (1)" until expanded.
+    await userEvent.click(screen.getByRole("button", { name: /Removed machines/ }));
     await expect.element(screen.getByText("Retired Box")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: /Remove & revoke/ })).toHaveLength(2);
 
@@ -414,6 +484,38 @@ describe("SyncedMachinesSettings", () => {
     expect(mockState.configureRelay).toHaveBeenCalledExactlyOnceWith({
       environmentId: laptopEnvId,
       input: { config: null },
+    });
+  });
+
+  it("toggles E2EE credential sync and clears local per-machine overrides via resetAllToShared", async () => {
+    setup({ permitted: true });
+    mockState.status = makeStatus({
+      syncCredentials: true,
+      syncedCredentialCount: 4,
+      machineOverrideCount: 2,
+    });
+    mockState.machineOverrides = [
+      { ns: "settings", key: "ghqCloneLayout" },
+      { ns: "mcp-switch", key: "linear" },
+    ];
+
+    await using screen = await render(<SyncedMachinesSettings />);
+
+    await expect.element(screen.getByText(/4 encrypted/)).toBeVisible();
+    const credSwitch = screen.getByRole("switch", { name: /Sync credentials/ });
+    await expect.element(credSwitch).toBeChecked();
+    await userEvent.click(credSwitch);
+    expect(mockState.setCredentialSync).toHaveBeenCalledExactlyOnceWith({
+      environmentId: laptopEnvId,
+      input: { enabled: false },
+    });
+
+    const clearBtn = screen.getByRole("button", { name: /Remove local overrides/ });
+    await expect.element(clearBtn).toBeVisible();
+    await userEvent.click(clearBtn);
+    expect(mockState.resetAllToShared).toHaveBeenCalledExactlyOnceWith({
+      environmentId: laptopEnvId,
+      input: {},
     });
   });
 });

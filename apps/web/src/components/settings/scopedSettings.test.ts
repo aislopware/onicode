@@ -1008,4 +1008,33 @@ describe("sync profile leader selection", () => {
       standalone.environmentId,
     ]);
   });
+
+  it("prefers a writable member without machine overrides for the edited key as leader", () => {
+    const profileA = ProfileId.make("profile-a");
+    const overriddenPeer = environment("OverriddenPeer");
+    const cleanPeer = environment("CleanPeer");
+    const envs = [overriddenPeer, cleanPeer];
+    const scopeAll = resolveSettingsScope({}, [], envs);
+
+    const plan = planScopedSettingsPatch(
+      scopeAll,
+      envs,
+      { defaultAutoPull: true },
+      {
+        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>([
+          [overriddenPeer.environmentId, profileA],
+          [cleanPeer.environmentId, profileA],
+        ]),
+        writableEnvironmentIds: new Set([overriddenPeer.environmentId, cleanPeer.environmentId]),
+        machineOverridesByEnvironment: new Map([
+          [overriddenPeer.environmentId, new Set(["settings/defaultAutoPull"])],
+          [cleanPeer.environmentId, new Set()],
+        ]),
+      },
+    );
+
+    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
+      cleanPeer.environmentId,
+    ]);
+  });
 });

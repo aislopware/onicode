@@ -4015,19 +4015,54 @@ export const layerWsRpc = (
         [WS_METHODS.providerSessionMcpServerAction]: (input) =>
           providerSessionRequests.mcpServerAction(input),
         [WS_METHODS.providerSessionMcpOAuthCallback]: (input) =>
-          providerSessionRequests.mcpOAuthCallback(input),
+          providerSessionRequests
+            .mcpOAuthCallback(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
         [WS_METHODS.providerSessionInfo]: (input) => providerSessionRequests.info(input),
         [WS_METHODS.providerSessionMemoryFile]: (input) =>
           providerSessionRequests.memoryFile(input),
         [WS_METHODS.providerSessionDraftActivity]: (input) =>
           providerSessionRequests.draftActivity(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
-        [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
+        [WS_METHODS.providerMcpSignInComplete]: (input) =>
+          mcpSignIn
+            .complete(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
         [WS_METHODS.mcpGatewayServers]: () => mcpSignIn.gatewayServers,
         [WS_METHODS.mcpServerIcons]: () => mcpSignIn.serverIcons,
         [WS_METHODS.mcpGatewaySignInStart]: (input) => mcpSignIn.gatewaySignInStart(input),
-        [WS_METHODS.mcpGatewaySignInComplete]: (input) => mcpSignIn.gatewaySignInComplete(input),
-        [WS_METHODS.mcpGatewaySignOut]: (input) => mcpSignIn.gatewaySignOut(input),
+        [WS_METHODS.mcpGatewaySignInComplete]: (input) =>
+          mcpSignIn
+            .gatewaySignInComplete(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
+        [WS_METHODS.mcpGatewaySignOut]: (input) =>
+          mcpSignIn
+            .gatewaySignOut(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
         [WS_METHODS.pluginsSubscribe]: () =>
           plugins.changes.pipe(
             Stream.map((list) =>
@@ -4174,14 +4209,58 @@ export const layerWsRpc = (
             Effect.andThen(providerAuth.respond(input, currentSessionId)),
           ),
         [WS_METHODS.providerAuthComplete]: (input) =>
-          providerAuth.complete(input, currentSessionId),
-        [WS_METHODS.chatGptReconnectProfile]: (input) => providerAuth.reconnectProfile(input),
-        [WS_METHODS.chatGptImportProfile]: (input) => providerAuth.importProfile(input),
+          providerAuth
+            .complete(input, currentSessionId)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
+        [WS_METHODS.chatGptReconnectProfile]: (input) =>
+          providerAuth
+            .reconnectProfile(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
+        [WS_METHODS.chatGptImportProfile]: (input) =>
+          providerAuth
+            .importProfile(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
         [WS_METHODS.chatGptHandoffSubscribe]: (input) =>
           subscribeChatGptHandoff(input, currentSessionId),
         [WS_METHODS.providerAuthCancel]: (input) => providerAuth.cancel(input, currentSessionId),
-        [WS_METHODS.providerAuthRemoveMethod]: (input) => providerAuth.removeMethod(input),
-        [WS_METHODS.providerAuthLogout]: (input) => providerAuth.logout(input),
+        [WS_METHODS.providerAuthRemoveMethod]: (input) =>
+          providerAuth
+            .removeMethod(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
+        [WS_METHODS.providerAuthLogout]: (input) =>
+          providerAuth
+            .logout(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
         [WS_METHODS.providerAuthSubscribe]: (input) =>
           providerAuth.subscribe(input, currentSessionId),
         [WS_METHODS.providerInstallStart]: (input) => providerInstallation.start(input),
@@ -4427,6 +4506,9 @@ export const layerWsRpc = (
               sync.completeJoin(input.bundle, {
                 ...(input.alwaysOn !== undefined ? { alwaysOn: input.alwaysOn } : {}),
                 ...(input.origins !== undefined ? { origins: input.origins } : {}),
+                ...(input.keepLocalOverrides !== undefined
+                  ? { keepLocalOverrides: input.keepLocalOverrides }
+                  : {}),
               }),
             ),
           ),
@@ -4452,6 +4534,10 @@ export const layerWsRpc = (
           requireProfileSync.pipe(Effect.flatMap((sync) => sync.setMachineOverride(input))),
         [WS_METHODS.profileSyncResetToShared]: (input) =>
           requireProfileSync.pipe(Effect.flatMap((sync) => sync.resetToShared(input))),
+        [WS_METHODS.profileSyncResetAllToShared]: () =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.resetAllToShared())),
+        [WS_METHODS.profileSyncSetCredentialSync]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.setCredentialSync(input))),
         [WS_METHODS.profileSyncListMachineOverrides]: () =>
           requireProfileSync.pipe(
             Effect.flatMap((sync) => sync.listMachineOverrides()),

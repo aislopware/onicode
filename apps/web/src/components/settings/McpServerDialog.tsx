@@ -3,6 +3,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, XIcon } from "~/icons";
 import { useId, useRef, useState } from "react";
 
+import { useHasJoinedSyncProfile } from "../../state/profileSync";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -109,6 +110,7 @@ function McpServerForm({
   const gt = useGT();
   const m = useMessages();
   const formId = useId();
+  const hasJoinedSyncProfile = useHasJoinedSyncProfile();
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const [draft, setDraft] = useState(() => initialDraft(mode));
@@ -299,6 +301,15 @@ function McpServerForm({
                 Write <code>{"${NAME}"}</code> to read a value from the environment's variables
                 instead of saving it here.
               </T>
+              {hasJoinedSyncProfile ? (
+                <>
+                  {" "}
+                  <T>
+                    Sensitive values and OAuth sign-ins sync end-to-end encrypted across your synced
+                    machines.
+                  </T>
+                </>
+              ) : null}
             </p>
           </div>
           {http ? (

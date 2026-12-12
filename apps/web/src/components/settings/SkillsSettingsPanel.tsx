@@ -45,6 +45,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SyncedProfileStatusBar } from "./SyncedProfileStatusBar";
 import { settingsScopeCheckoutLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 
@@ -54,8 +55,13 @@ import { useSettingsScope } from "./SettingsScopeContext";
  */
 export function SkillsSettingsPanel() {
   const gt = useGT();
-  const { environment, scope } = useSettingsScope();
-  if (environment === null) {
+  const { environment, connectedEnvironments, scope } = useSettingsScope();
+  const [runtimeEnvId, setRuntimeEnvId] = useState<EnvironmentId | null>(null);
+  const activeEnvironment =
+    (runtimeEnvId !== null
+      ? connectedEnvironments.find((candidate) => candidate.environmentId === runtimeEnvId)
+      : undefined) ?? environment;
+  if (activeEnvironment === null) {
     return (
       <SettingsPageContainer>
         <SettingsSection id="skills" title={gt`Skills`}>
@@ -66,7 +72,7 @@ export function SkillsSettingsPanel() {
   }
   const members =
     scope.kind === "project" || scope.kind === "checkout"
-      ? scope.members.filter((member) => member.environmentId === environment.environmentId)
+      ? scope.members.filter((member) => member.environmentId === activeEnvironment.environmentId)
       : [];
   // A project scope over several checkouts here gets one labelled list per checkout.
   const targets: ReadonlyArray<{ readonly projectId?: ProjectId; readonly label?: string }> =
@@ -78,8 +84,9 @@ export function SkillsSettingsPanel() {
         }));
   return (
     <SkillsGate
-      key={`${environment.environmentId}:${members.map((member) => member.id).join(",")}`}
-      environmentId={environment.environmentId}
+      key={`${activeEnvironment.environmentId}:${members.map((member) => member.id).join(",")}`}
+      environmentId={activeEnvironment.environmentId}
+      onSelectRuntimeEnvironment={setRuntimeEnvId}
       targets={targets}
     />
   );
@@ -87,9 +94,11 @@ export function SkillsSettingsPanel() {
 
 function SkillsGate({
   environmentId,
+  onSelectRuntimeEnvironment,
   targets,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly onSelectRuntimeEnvironment: (environmentId: EnvironmentId) => void;
   readonly targets: ReadonlyArray<{ readonly projectId?: ProjectId; readonly label?: string }>;
 }) {
   const gt = useGT();
@@ -112,6 +121,12 @@ function SkillsGate({
   }
   return (
     <SettingsPageContainer>
+      <SyncedProfileStatusBar
+        selectedEnvironmentId={environmentId}
+        onSelectEnvironmentId={onSelectRuntimeEnvironment}
+        approvalNamespaces={["skill"]}
+        runtimeSelectorLabel={gt`Machine status:`}
+      />
       {targets.map((target, index) => (
         <SkillsSections
           key={target.projectId ?? ""}

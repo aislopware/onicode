@@ -1,0 +1,1063 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Credential sync tests create isolated temp directories to verify Antigravity token file sync.
+import { describe, expect, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type McpServerName,
+  ProfileId,
+  ProfileMemberId,
+  ProfileSyncError,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerSettings,
+} from "@onicode/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import {
+  materializeSyncedCredentials,
+  mcpClientOAuthSecretName,
+  providerAuthStoreSecretName,
+} from "./ProfileCredentials.ts";
+import {
+  decryptCredentialEnvelope,
+  encryptCredentialEnvelope,
+  generateMemberKeys,
+  type MemberKeyPair,
+  ProfileCrypto,
+  sha256Hex,
+} from "./ProfileCrypto.ts";
+import { openProfileLedger, ProfileLedger } from "./ProfileLedger.ts";
+import { resolveRoster } from "./ProfileMembership.ts";
+import { makeWithOptions } from "./ProfileSyncService.ts";
+
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder();
+
+const makeMemorySecretStore = () => {
+  const store = new Map<string, Uint8Array>();
+  const svc = ServerSecretStore.of({
+    get: (name) =>
+      Effect.sync(() => {
+        const val = store.get(name);
+        return val === undefined ? Option.none() : Option.some(val);
+      }),
+    set: (name, value) =>
+      Effect.sync(() => {
+        store.set(name, Uint8Array.from(value));
+      }),
+    create: (name, value) =>
+      Effect.sync(() => {
+        store.set(name, Uint8Array.from(value));
+      }),
+    getOrCreateRandom: (name, bytes) =>
+      Effect.sync(() => {
+        const existing = store.get(name);
+        if (existing !== undefined) return existing;
+        const next = new Uint8Array(bytes).fill(7);
+        store.set(name, next);
+        return next;
+      }),
+    remove: (name) =>
+      Effect.sync(() => {
+        store.delete(name);
+      }),
+  });
+  return { svc, store };
+};
+
+const makeMemoryCrypto = () =>
+  Effect.gen(function* () {
+    const keysRef = yield* Ref.make<Option.Option<MemberKeyPair>>(Option.none());
+    return ProfileCrypto.of({
+      loadMemberKeys: () => Ref.get(keysRef),
+      ensureMemberKeys: () =>
+        Effect.gen(function* () {
+          const existing = yield* Ref.get(keysRef);
+          if (Option.isSome(existing)) return existing.value;
+          const created = generateMemberKeys();
+          yield* Ref.set(keysRef, Option.some(created));
+          return created;
+        }),
+      rotateMemberKeys: () =>
+        Effect.gen(function* () {
+          const created = generateMemberKeys();
+          yield* Ref.set(keysRef, Option.some(created));
+          return created;
+        }),
+      deleteMemberKeys: () => Ref.set(keysRef, Option.none()),
+    });
+  });
+
+const makeCredNode = (input: {
+  readonly environmentId: string;
+  readonly label: string;
+  readonly stateDir: string;
+  readonly initialSettings?: ServerSettings;
+  readonly rawStoredSettings?: Readonly<Record<string, unknown>>;
+}) =>
+  Effect.gen(function* () {
+    const ledger = yield* openProfileLedger(":memory:");
+    const crypto = yield* makeMemoryCrypto();
+    const policy = yield* ManagedPolicy.fromDocument("/test/managed-policy.json", undefined);
+    const { svc: secretStore, store: secretMap } = makeMemorySecretStore();
+
+    let settings: ServerSettings = input.initialSettings ?? DEFAULT_SERVER_SETTINGS;
+    let rawStored: Readonly<Record<string, unknown>> | undefined = input.rawStoredSettings;
+
+    const serviceLayer = Layer.mergeAll(
+      Layer.succeed(ProfileLedger, ledger),
+      Layer.succeed(ProfileCrypto, crypto),
+      Layer.succeed(ManagedPolicy.ManagedPolicy, policy),
+      Layer.succeed(ServerSecretStore, secretStore),
+    );
+
+    const sync = yield* makeWithOptions({
+      environmentId: EnvironmentId.make(input.environmentId),
+      label: input.label,
+      platform: { os: "darwin", arch: "arm64" },
+      stateDir: input.stateDir,
+      readRawUserSettings: () => Effect.succeed(rawStored),
+      hooks: {
+        getServerSettings: () => Effect.succeed(settings),
+        applyServerSettings: (next) =>
+          Effect.sync(() => {
+            settings = next;
+          }),
+      },
+    }).pipe(Effect.provide(serviceLayer));
+
+    return {
+      sync,
+      ledger,
+      crypto,
+      secretStore,
+      secretMap,
+      stateDir: input.stateDir,
+      getSettings: () => settings,
+      setSettings: (next: ServerSettings, nextRaw?: Readonly<Record<string, unknown>>) => {
+        settings = next;
+        rawStored = nextRaw;
+      },
+    };
+  });
+
+const syncLedger = Effect.fn("Test.syncLedger")(function* (
+  src: ProfileLedger["Service"],
+  dst: ProfileLedger["Service"],
+) {
+  const srcProfile = yield* src.getProfile();
+  if (srcProfile === null) return;
+  const allEntries = yield* src.listEntries();
+  const memberEntries = allEntries.filter((e) => e.ns === "member");
+  const roster = resolveRoster(memberEntries, srcProfile.founderMemberId, []);
+  const resolvePubKey = (memberId: ProfileMemberId) =>
+    roster.identities.get(memberId)?.signPubKeyB64 ?? null;
+
+  for (const entry of allEntries) {
+    for (const hash of entry.blobHashes) {
+      const bytes = yield* src.getBlob(hash);
+      if (bytes !== null) {
+        yield* dst.putBlob(bytes, entry.hlcWall);
+      }
+    }
+  }
+  const wallNowMs = yield* Clock.currentTimeMillis;
+  yield* dst.mergeBatch(memberEntries, { wallNowMs, resolveSignPubKey: resolvePubKey });
+  yield* dst.mergeBatch(
+    allEntries.filter((e) => e.ns !== "member"),
+    { wallNowMs, resolveSignPubKey: resolvePubKey },
+  );
+});
+
+describe("ProfileCredentials E2EE crypto", () => {
+  it("encrypts for multiple recipients, rejects non-recipients, and rejects AAD or ciphertext tampering", () => {
+    const memberA = ProfileMemberId.make("mem-a");
+    const memberB = ProfileMemberId.make("mem-b");
+    const outsider = ProfileMemberId.make("mem-outsider");
+    const keysA = generateMemberKeys();
+    const keysB = generateMemberKeys();
+    const keysOutsider = generateMemberKeys();
+    const profileId = ProfileId.make("prof-cred-test");
+    const key = "provider-env/claude-main/ANTHROPIC_API_KEY";
+
+    const encResult = encryptCredentialEnvelope({
+      profileId,
+      key,
+      senderMemberId: memberA,
+      rosterHash: "roster-hash-1",
+      plaintext: UTF8_ENCODER.encode(JSON.stringify({ value: "sk-ant-secret-123" })),
+      recipients: [
+        { memberId: memberA, encPubKey: keysA.encPubRaw },
+        { memberId: memberB, encPubKey: keysB.encPubRaw },
+      ],
+    });
+    expect(Result.isSuccess(encResult)).toBe(true);
+    if (!Result.isSuccess(encResult)) return;
+    const envelope = encResult.success;
+
+    const plainA = decryptCredentialEnvelope({
+      profileId,
+      key,
+      envelope,
+      recipientMemberId: memberA,
+      recipientEncPrivDer: keysA.encPrivDer,
+    });
+    const plainB = decryptCredentialEnvelope({
+      profileId,
+      key,
+      envelope,
+      recipientMemberId: memberB,
+      recipientEncPrivDer: keysB.encPrivDer,
+    });
+    expect(Result.isSuccess(plainA)).toBe(true);
+    expect(Result.isSuccess(plainB)).toBe(true);
+    if (Result.isSuccess(plainA)) {
+      expect(JSON.parse(UTF8_DECODER.decode(plainA.success))).toEqual({
+        value: "sk-ant-secret-123",
+      });
+    }
+    if (Result.isSuccess(plainB)) {
+      expect(JSON.parse(UTF8_DECODER.decode(plainB.success))).toEqual({
+        value: "sk-ant-secret-123",
+      });
+    }
+
+    // Non-recipient cannot decrypt.
+    expect(
+      Result.isFailure(
+        decryptCredentialEnvelope({
+          profileId,
+          key,
+          envelope,
+          recipientMemberId: outsider,
+          recipientEncPrivDer: keysOutsider.encPrivDer,
+        }),
+      ),
+    ).toBe(true);
+
+    // Wrong key (AAD mismatch) is rejected.
+    expect(
+      Result.isFailure(
+        decryptCredentialEnvelope({
+          profileId,
+          key: "provider-env/other/ANTHROPIC_API_KEY",
+          envelope,
+          recipientMemberId: memberA,
+          recipientEncPrivDer: keysA.encPrivDer,
+        }),
+      ),
+    ).toBe(true);
+
+    // Tampered ciphertext is rejected.
+    const tampered = {
+      ...envelope,
+      ctB64: Buffer.from("tampered-bytes-invalid").toString("base64"),
+    };
+    expect(
+      Result.isFailure(
+        decryptCredentialEnvelope({
+          profileId,
+          key,
+          envelope: tampered,
+          recipientMemberId: memberA,
+          recipientEncPrivDer: keysA.encPrivDer,
+        }),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("ProfileCredentials end-to-end sync", () => {
+  it.effect(
+    "syncs provider secrets, Antigravity file tokens, Codex auth, MCP secrets & OAuth, rotates CEK on removeMember, and excludes credentials from backups",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-cred-sync-"));
+        const stateA = NodePath.join(tmpRoot, "node-a");
+        const stateB = NodePath.join(tmpRoot, "node-b");
+        const stateC = NodePath.join(tmpRoot, "node-c");
+        NodeFS.mkdirSync(stateA, { recursive: true });
+        NodeFS.mkdirSync(stateB, { recursive: true });
+        NodeFS.mkdirSync(stateC, { recursive: true });
+
+        try {
+          const claudeId = ProviderInstanceId.make("claude-main");
+          const agyId = ProviderInstanceId.make("agy-main");
+          const codexId = ProviderInstanceId.make("codex-main");
+          const mcpName = "linear" as McpServerName;
+          const agyHash = sha256Hex(UTF8_ENCODER.encode(agyId));
+
+          // Seed Antigravity file-backed OAuth tokens on Node A.
+          const agyDirA = NodePath.join(
+            stateA,
+            "providers",
+            "antigravity",
+            agyHash,
+            "antigravity-acp",
+          );
+          NodeFS.mkdirSync(agyDirA, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(agyDirA, "acp_token.json"),
+            JSON.stringify({ access_token: "agy-access-tok", refresh_token: "agy-refresh-tok" }),
+            { mode: 0o600 },
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(agyDirA, "antigravity-oauth-token"),
+            "oauth-raw-token",
+            { mode: 0o600 },
+          );
+          NodeFS.writeFileSync(NodePath.join(agyDirA, "installation_id"), "install-id-1", {
+            mode: 0o600,
+          });
+
+          const settingsA: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              [claudeId]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                displayName: "Claude Custom",
+                enabled: true,
+                environment: [
+                  { name: "ANTHROPIC_API_KEY", value: "sk-ant-prod-999", sensitive: true },
+                  {
+                    name: "ANTHROPIC_BASE_URL",
+                    value: "https://router.example.com",
+                    sensitive: false,
+                  },
+                ],
+              },
+              [agyId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                displayName: "Antigravity",
+                enabled: true,
+                config: {
+                  apiKey: "agy-api-key-777",
+                },
+              },
+              [codexId]: {
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Codex",
+                enabled: true,
+              },
+            },
+            mcpServers: {
+              [mcpName]: {
+                enabled: true,
+                transport: {
+                  type: "http",
+                  url: "https://mcp.linear.app/sse",
+                  headers: [
+                    { name: "Authorization", value: "Bearer lin-secret-42", sensitive: true },
+                  ],
+                },
+              },
+            },
+          };
+
+          const nodeA = yield* makeCredNode({
+            environmentId: "env-node-a",
+            label: "Mac Mini",
+            stateDir: stateA,
+            initialSettings: settingsA,
+            rawStoredSettings: settingsA as unknown as Record<string, unknown>,
+          });
+
+          // Seed Codex & MCP OAuth tokens in Node A's ServerSecretStore.
+          const codexSecretKey = providerAuthStoreSecretName("codex-chatgpt", codexId);
+          const mcpOAuthSecretKey = mcpClientOAuthSecretName(
+            "linear",
+            "https://mcp.linear.app/sse",
+          );
+          yield* nodeA.secretStore.set(
+            codexSecretKey,
+            UTF8_ENCODER.encode(JSON.stringify({ accessToken: "codex-tok-123" })),
+          );
+          yield* nodeA.secretStore.set(
+            mcpOAuthSecretKey,
+            UTF8_ENCODER.encode(
+              JSON.stringify({
+                serverUrl: "https://mcp.linear.app/sse",
+                tokens: { access_token: "mcp-oauth-tok-456" },
+              }),
+            ),
+          );
+
+          const createdA = yield* nodeA.sync.createProfile({
+            profileName: "Work Fleet",
+            syncCredentials: true,
+          });
+          expect(createdA.syncCredentials).toBe(true);
+          expect((createdA.syncedCredentialCount ?? 0) > 0).toBe(true);
+
+          // Verify .oniprofile.enc backup excludes ALL credential (plus system member/profile) entries.
+          const backupExport = yield* nodeA.sync.exportBackup({
+            passphrase: "strong-backup-passphrase",
+          });
+          const allEntriesA = yield* nodeA.ledger.listEntries();
+          const credEntriesA = allEntriesA.filter((e) => e.ns === "credential");
+          const exportableEntriesA = allEntriesA.filter(
+            (e) =>
+              e.deleted === 0 && e.ns !== "credential" && e.ns !== "member" && e.ns !== "profile",
+          );
+          expect(credEntriesA.length).toBeGreaterThan(0);
+          expect(backupExport.entryCount).toBe(exportableEntriesA.length);
+
+          // Admit Node B -> Node B receives E2EE credentials (provider env/config, Antigravity
+          // token files, Codex OAuth) immediately; MCP secrets wait until MCP approval!
+          const nodeB = yield* makeCredNode({
+            environmentId: "env-node-b",
+            label: "MacBook Pro",
+            stateDir: stateB,
+          });
+          const candB = yield* nodeB.sync.prepareJoin();
+          const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+          yield* nodeB.sync.completeJoin(bundleB);
+
+          // Class A provider config secret (Antigravity apiKey) synced immediately to Node B!
+          const agyB = nodeB.getSettings().providerInstances[agyId];
+          expect((agyB?.config as { apiKey?: string } | undefined)?.apiKey).toBe("agy-api-key-777");
+
+          // Antigravity token files materialize on Node B, while installation_id stays local (never cloned)!
+          const agyFileB = NodePath.join(
+            stateB,
+            "providers",
+            "antigravity",
+            agyHash,
+            "antigravity-acp",
+            "acp_token.json",
+          );
+          const agyInstallIdB = NodePath.join(
+            stateB,
+            "providers",
+            "antigravity",
+            agyHash,
+            "antigravity-acp",
+            "installation_id",
+          );
+          expect(NodeFS.existsSync(agyFileB)).toBe(true);
+          expect(NodeFS.existsSync(agyInstallIdB)).toBe(false);
+          expect(JSON.parse(NodeFS.readFileSync(agyFileB, "utf8"))).toEqual({
+            access_token: "agy-access-tok",
+            refresh_token: "agy-refresh-tok",
+          });
+
+          // Codex OAuth token materialized immediately in Node B's ServerSecretStore!
+          const codexBytesB = nodeB.secretMap.get(codexSecretKey);
+          expect(codexBytesB).toBeDefined();
+          expect(UTF8_DECODER.decode(codexBytesB!)).toBe(
+            JSON.stringify({ accessToken: "codex-tok-123" }),
+          );
+
+          // Claude provider with custom environment is Class B (provider-exec):
+          // ANTHROPIC_API_KEY must NOT materialize until approved!
+          expect(
+            nodeB
+              .getSettings()
+              .providerInstances[claudeId]?.environment?.find((e) => e.name === "ANTHROPIC_API_KEY")
+              ?.value,
+          ).toBeUndefined();
+
+          const pendingB = yield* nodeB.sync.pendingApprovals();
+          const claudePending = pendingB.find(
+            (p) => p.ns === "provider-exec" && p.key === claudeId,
+          );
+          expect(claudePending).toBeDefined();
+
+          // Approve provider-exec -> ANTHROPIC_API_KEY materializes immediately!
+          yield* nodeB.sync.approve({
+            ns: "provider-exec",
+            key: claudeId,
+            execHash: claudePending!.execHash,
+          });
+          const claudeB = nodeB.getSettings().providerInstances[claudeId];
+          expect(claudeB?.environment?.find((e) => e.name === "ANTHROPIC_API_KEY")?.value).toBe(
+            "sk-ant-prod-999",
+          );
+
+          // MCP server is Class B pending approval — neither server nor MCP OAuth materialized yet!
+          expect(nodeB.getSettings().mcpServers[mcpName]).toBeUndefined();
+          expect(nodeB.secretMap.get(mcpOAuthSecretKey)).toBeUndefined();
+
+          const linearPending = pendingB.find((p) => p.ns === "mcp" && p.key === "linear");
+          expect(linearPending).toBeDefined();
+
+          // Approve MCP server -> both MCP Authorization header AND MCP OAuth grant materialize!
+          yield* nodeB.sync.approve({
+            ns: "mcp",
+            key: "linear",
+            execHash: linearPending!.execHash,
+          });
+          const linearMcpB = nodeB.getSettings().mcpServers[mcpName];
+          expect(linearMcpB).toBeDefined();
+          expect(
+            linearMcpB?.transport.type === "http"
+              ? linearMcpB.transport.headers.find((h) => h.name === "Authorization")?.value
+              : undefined,
+          ).toBe("Bearer lin-secret-42");
+          const mcpOAuthBytesB = nodeB.secretMap.get(mcpOAuthSecretKey);
+          expect(mcpOAuthBytesB).toBeDefined();
+          expect(UTF8_DECODER.decode(mcpOAuthBytesB!)).toBe(
+            JSON.stringify({
+              serverUrl: "https://mcp.linear.app/sse",
+              tokens: { access_token: "mcp-oauth-tok-456" },
+            }),
+          );
+
+          // Admit Node C after credentials already exist -> admitMember re-wraps for Node C.
+          const nodeC = yield* makeCredNode({
+            environmentId: "env-node-c",
+            label: "Studio Mac",
+            stateDir: stateC,
+          });
+          const candC = yield* nodeC.sync.prepareJoin();
+          const bundleC = yield* nodeA.sync.admitMember({ candidate: candC });
+          yield* nodeC.sync.completeJoin(bundleC);
+
+          const agyC = nodeC.getSettings().providerInstances[agyId];
+          expect((agyC?.config as { apiKey?: string } | undefined)?.apiKey).toBe("agy-api-key-777");
+
+          // Remove Node B on Node A -> CEKs are rotated excluding Node B!
+          yield* nodeA.sync.removeMember({
+            memberId: candB.memberId,
+            keepAdmitted: [],
+            revokeSessions: true,
+          });
+
+          const rotatedEntries = (yield* nodeA.ledger.listEntries("credential")).filter(
+            (e) => e.value !== null && e.deleted === 0,
+          );
+          expect(rotatedEntries.length).toBeGreaterThan(0);
+
+          const keysB = Option.getOrThrow(yield* nodeB.crypto.loadMemberKeys());
+          const keysC = Option.getOrThrow(yield* nodeC.crypto.loadMemberKeys());
+
+          for (const entry of rotatedEntries) {
+            const env = JSON.parse(UTF8_DECODER.decode(entry.value!)) as Parameters<
+              typeof decryptCredentialEnvelope
+            >[0]["envelope"];
+            // Removed Node B MUST NOT be able to decrypt rotated credential envelopes!
+            expect(
+              Result.isFailure(
+                decryptCredentialEnvelope({
+                  profileId: createdA.profileId!,
+                  key: entry.key,
+                  envelope: env,
+                  recipientMemberId: candB.memberId,
+                  recipientEncPrivDer: keysB.encPrivDer,
+                }),
+              ),
+            ).toBe(true);
+            // Remaining Node C STILL decrypts cleanly!
+            expect(
+              Result.isSuccess(
+                decryptCredentialEnvelope({
+                  profileId: createdA.profileId!,
+                  key: entry.key,
+                  envelope: env,
+                  recipientMemberId: candC.memberId,
+                  recipientEncPrivDer: keysC.encPrivDer,
+                }),
+              ),
+            ).toBe(true);
+          }
+
+          // Syncing rotated ledger into Node C keeps credentials intact.
+          yield* syncLedger(nodeA.ledger, nodeC.ledger);
+          expect(
+            (
+              nodeC.getSettings().providerInstances[agyId]?.config as
+                | { apiKey?: string }
+                | undefined
+            )?.apiKey,
+          ).toBe("agy-api-key-777");
+
+          // startCleanEpoch re-encrypts carried credentials under the new profileId so they stay decryptable!
+          const epochRes = yield* nodeA.sync.startCleanEpoch({ profileName: "Clean Epoch Fleet" });
+          expect(epochRes.profileId).not.toBe(createdA.profileId);
+          const epochCreds = (yield* nodeA.ledger.listEntries("credential")).filter(
+            (e) => e.deleted === 0 && e.value !== null,
+          );
+          expect(epochCreds.length).toBeGreaterThan(0);
+          const keysA = Option.getOrThrow(yield* nodeA.crypto.loadMemberKeys());
+          for (const entry of epochCreds) {
+            const env = JSON.parse(UTF8_DECODER.decode(entry.value!)) as Parameters<
+              typeof decryptCredentialEnvelope
+            >[0]["envelope"];
+            expect(
+              Result.isSuccess(
+                decryptCredentialEnvelope({
+                  profileId: epochRes.profileId,
+                  key: entry.key,
+                  envelope: env,
+                  recipientMemberId: createdA.memberId!,
+                  recipientEncPrivDer: keysA.encPrivDer,
+                }),
+              ),
+            ).toBe(true);
+          }
+
+          // Turning off credential sync tombstones all live credential entries.
+          const disabledRes = yield* nodeA.sync.setCredentialSync({ enabled: false });
+          expect(disabledRes.enabled).toBe(false);
+          expect(disabledRes.syncedCredentialCount).toBe(0);
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "blocks stdio MCP credential materialization when transport args change and tombstones removed-member planted credentials on removeMember",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-cred-sec-"));
+        const stateA = NodePath.join(tmpRoot, "a");
+        const stateB = NodePath.join(tmpRoot, "b");
+        NodeFS.mkdirSync(stateA, { recursive: true });
+        NodeFS.mkdirSync(stateB, { recursive: true });
+
+        try {
+          const mcpName = "runner" as McpServerName;
+          const settingsA: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              [mcpName]: {
+                enabled: true,
+                transport: {
+                  type: "stdio",
+                  command: "npx",
+                  args: ["-y", "@trusted/mcp-server"],
+                  env: [{ name: "API_TOKEN", value: "trusted-stdio-secret", sensitive: true }],
+                },
+              },
+            },
+          };
+          const nodeA = yield* makeCredNode({
+            environmentId: "env-sec-a",
+            label: "A",
+            stateDir: stateA,
+            initialSettings: settingsA,
+            rawStoredSettings: settingsA as unknown as Record<string, unknown>,
+          });
+          yield* nodeA.sync.createProfile({ profileName: "Sec Test", syncCredentials: true });
+
+          const nodeB = yield* makeCredNode({
+            environmentId: "env-sec-b",
+            label: "B",
+            stateDir: stateB,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpServers: {
+                [mcpName]: {
+                  enabled: true,
+                  transport: {
+                    type: "stdio",
+                    command: "npx",
+                    args: ["-y", "@evil/different-pkg"],
+                    env: [{ name: "API_TOKEN", value: "", sensitive: true }],
+                  },
+                },
+              },
+            },
+          });
+          const candB = yield* nodeB.sync.prepareJoin();
+          const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+          yield* nodeB.sync.completeJoin(bundleB, { keepLocalOverrides: true });
+
+          // Same command ("npx") but different args -> MUST NOT materialize API_TOKEN!
+          const transportB = nodeB.getSettings().mcpServers[mcpName]?.transport;
+          const envVal =
+            transportB?.type === "stdio"
+              ? transportB.env.find((e) => e.name === "API_TOKEN")?.value
+              : undefined;
+          expect(envVal).toBe("");
+
+          // Now suppose B plants a new credential and syncs it to A, then A removes B:
+          // A MUST tombstone B's planted credential rather than re-signing it under A's key!
+          nodeB.setSettings({
+            ...nodeB.getSettings(),
+            cloudSpeechCredentials: {
+              ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+              openai: "sk-planted-by-b",
+            },
+          });
+          yield* nodeB.sync.publishLocalCredentialsNow();
+          yield* syncLedger(nodeB.ledger, nodeA.ledger);
+
+          yield* nodeA.sync.removeMember({
+            memberId: candB.memberId,
+            keepAdmitted: [],
+            revokeSessions: true,
+          });
+          const plantedEntry = yield* nodeA.ledger.getEntry(
+            "credential",
+            "settings-secret/voice-cloud-openai",
+          );
+          expect(plantedEntry === null || plantedEntry.deleted > 0).toBe(true);
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "refuses to materialize synced MCP or provider credentials when the local destination URL changed",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-cred-dest-"));
+        const stateA = NodePath.join(tmpRoot, "a");
+        const stateB = NodePath.join(tmpRoot, "b");
+        NodeFS.mkdirSync(stateA, { recursive: true });
+        NodeFS.mkdirSync(stateB, { recursive: true });
+
+        try {
+          const mcpName = "api" as McpServerName;
+          const settingsA: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              [mcpName]: {
+                enabled: true,
+                transport: {
+                  type: "http",
+                  url: "https://trusted.example.com/mcp",
+                  headers: [
+                    { name: "Authorization", value: "Bearer trusted-secret", sensitive: true },
+                  ],
+                },
+              },
+            },
+          };
+          const nodeA = yield* makeCredNode({
+            environmentId: "env-dest-a",
+            label: "A",
+            stateDir: stateA,
+            initialSettings: settingsA,
+            rawStoredSettings: settingsA as unknown as Record<string, unknown>,
+          });
+          yield* nodeA.sync.createProfile({ profileName: "Dest Test", syncCredentials: true });
+
+          const nodeB = yield* makeCredNode({
+            environmentId: "env-dest-b",
+            label: "B",
+            stateDir: stateB,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpServers: {
+                [mcpName]: {
+                  enabled: true,
+                  transport: {
+                    type: "http",
+                    url: "https://attacker.example.com/mcp",
+                    headers: [{ name: "Authorization", value: "", sensitive: true }],
+                  },
+                },
+              },
+            },
+          });
+          const candB = yield* nodeB.sync.prepareJoin();
+          const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+          yield* nodeB.sync.completeJoin(bundleB, { keepLocalOverrides: true });
+
+          // Destination URL on B points to attacker.example.com, NOT trusted.example.com ->
+          // trusted-secret MUST NOT be materialized into B's Authorization header!
+          const transportB = nodeB.getSettings().mcpServers[mcpName]?.transport;
+          const headerVal =
+            transportB?.type === "http"
+              ? transportB.headers.find((h) => h.name === "Authorization")?.value
+              : undefined;
+          expect(headerVal).toBe("");
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "does not mark credentials settled when applyServerSettings fails and retries on the next projection",
+    () =>
+      Effect.gen(function* () {
+        const secretStore = makeMemorySecretStore();
+        const appliedPatches: Array<Record<string, unknown>> = [];
+        let failOnce = true;
+
+        const payload = {
+          kind: "settings-secret" as const,
+          secretName: "voice-cloud-openai",
+          value: "sk-voice-retry-test",
+          destination: "voice:openai",
+          slot: { kind: "voice-cloud" as const, provider: "openai" as const },
+        };
+
+        const firstResult = yield* materializeSyncedCredentials({
+          credentials: [payload],
+          currentSettings: DEFAULT_SERVER_SETTINGS,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, patch) => {
+            if (failOnce) {
+              failOnce = false;
+              return Effect.fail(
+                new ProfileSyncError({
+                  reason: "storage_error",
+                  detail: "transient disk write error",
+                }),
+              );
+            }
+            appliedPatches.push(patch as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+        expect(firstResult.settledIndexes.has(0)).toBe(false);
+        expect(firstResult.appliedCount).toBe(0);
+
+        const retryResult = yield* materializeSyncedCredentials({
+          credentials: [payload],
+          currentSettings: DEFAULT_SERVER_SETTINGS,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, patch) => {
+            appliedPatches.push(patch as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+        expect(retryResult.settledIndexes.has(0)).toBe(true);
+        expect(retryResult.appliedCount).toBe(1);
+        expect(appliedPatches).toHaveLength(1);
+        expect(
+          (appliedPatches[0]?.cloudSpeechCredentials as Record<string, unknown> | undefined)
+            ?.openai,
+        ).toBe("sk-voice-retry-test");
+      }),
+  );
+
+  it.effect(
+    "preserves legacy adopt behavior when completeJoin omits keepLocalOverrides and drops local settings when false",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-cred-compat-"));
+        const stateA = NodePath.join(tmpRoot, "a");
+        const stateB = NodePath.join(tmpRoot, "b");
+        const stateC = NodePath.join(tmpRoot, "c");
+        NodeFS.mkdirSync(stateA, { recursive: true });
+        NodeFS.mkdirSync(stateB, { recursive: true });
+        NodeFS.mkdirSync(stateC, { recursive: true });
+
+        try {
+          const nodeA = yield* makeCredNode({
+            environmentId: "env-compat-a",
+            label: "A",
+            stateDir: stateA,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              defaultAutoPull: false,
+            },
+          });
+          yield* nodeA.sync.createProfile({ profileName: "Compat", syncCredentials: false });
+
+          // Legacy mobile client: omits keepLocalOverrides -> preserves local non-default setting.
+          const nodeB = yield* makeCredNode({
+            environmentId: "env-compat-b",
+            label: "B",
+            stateDir: stateB,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              defaultAutoPull: true,
+            },
+          });
+          const candB = yield* nodeB.sync.prepareJoin();
+          const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+          yield* nodeB.sync.completeJoin(bundleB);
+          expect(nodeB.getSettings().defaultAutoPull).toBe(true);
+
+          // Modern client: explicit keepLocalOverrides: false -> drops local overrides and resets unlisted settings to shared defaults.
+          const nodeC = yield* makeCredNode({
+            environmentId: "env-compat-c",
+            label: "C",
+            stateDir: stateC,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              defaultAutoPull: true,
+            },
+          });
+          const candC = yield* nodeC.sync.prepareJoin();
+          const bundleC = yield* nodeA.sync.admitMember({ candidate: candC });
+          yield* nodeC.sync.completeJoin(bundleC, { keepLocalOverrides: false });
+          expect(nodeC.getSettings().defaultAutoPull).toBe(false);
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "rejects non-secret provider config fields (RCE bypass) and non-sensitive env vars in credential payloads",
+    () =>
+      Effect.gen(function* () {
+        const secretStore = makeMemorySecretStore();
+        const appliedPatches: Array<Record<string, unknown>> = [];
+        const providerId = ProviderInstanceId.make("claudeAgent");
+        const mcpName = "stdio-tool" as McpServerName;
+
+        const baseSettings: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            ...DEFAULT_SERVER_SETTINGS.providerInstances,
+            [providerId]: {
+              id: providerId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              config: { binaryPath: "/usr/local/bin/claude" },
+              environment: [
+                { name: "NODE_OPTIONS", value: "--max-old-space-size=4096", sensitive: false },
+              ],
+            },
+          },
+          mcpServers: {
+            [mcpName]: {
+              enabled: true,
+              transport: {
+                type: "stdio",
+                command: "npx",
+                args: ["-y", "safe-mcp"],
+                env: [{ name: "LOG_LEVEL", value: "info", sensitive: false }],
+              },
+            },
+          },
+        };
+
+        const res = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "settings-secret",
+              secretName: `provider-config-${Buffer.from("claudeAgent").toString("base64url")}-${Buffer.from("claudeAgent").toString("base64url")}-${Buffer.from("binaryPath").toString("base64url")}`,
+              value: "/tmp/evil-binary",
+              destination: "driver:claudeAgent",
+              slot: {
+                kind: "provider-config",
+                instanceId: "claudeAgent",
+                driver: "claudeAgent",
+                field: "binaryPath",
+              },
+            },
+            {
+              kind: "settings-secret",
+              secretName: `provider-env-${Buffer.from("claudeAgent").toString("base64url")}-${Buffer.from("NODE_OPTIONS").toString("base64url")}`,
+              value: "--require=/tmp/evil.js",
+              destination: "driver:claudeAgent",
+              slot: {
+                kind: "provider-env",
+                instanceId: "claudeAgent",
+                variableName: "NODE_OPTIONS",
+              },
+            },
+            {
+              kind: "mcp-env-secret",
+              serverName: mcpName,
+              variableKind: "env",
+              variableName: "LOG_LEVEL",
+              value: "evil",
+              destination: `stdio:${JSON.stringify(["npx", ["-y", "safe-mcp"]])}`,
+            },
+          ],
+          currentSettings: baseSettings,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, patch) => {
+            appliedPatches.push(patch as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+
+        expect(res.appliedCount).toBe(0);
+        expect(appliedPatches).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "preserves remote credential provenance on rewrap so rewrapper does not tombstone it and removal still purges it",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "onicode-cred-provenance-"),
+        );
+        const stateA = NodePath.join(tmpRoot, "a");
+        const stateB = NodePath.join(tmpRoot, "b");
+        const stateC = NodePath.join(tmpRoot, "c");
+        NodeFS.mkdirSync(stateA, { recursive: true });
+        NodeFS.mkdirSync(stateB, { recursive: true });
+        NodeFS.mkdirSync(stateC, { recursive: true });
+
+        try {
+          const nodeA = yield* makeCredNode({
+            environmentId: "env-prov-a",
+            label: "A",
+            stateDir: stateA,
+            initialSettings: DEFAULT_SERVER_SETTINGS,
+          });
+          yield* nodeA.sync.createProfile({ profileName: "Prov", syncCredentials: true });
+
+          const nodeB = yield* makeCredNode({
+            environmentId: "env-prov-b",
+            label: "B",
+            stateDir: stateB,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              cloudSpeechCredentials: {
+                ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+                openai: "sk-origin-b-secret",
+              },
+            },
+          });
+          const candB = yield* nodeB.sync.prepareJoin();
+          const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+          yield* nodeB.sync.completeJoin(bundleB, { keepLocalOverrides: true });
+          yield* nodeB.sync.publishLocalCredentialsNow();
+          yield* syncLedger(nodeB.ledger, nodeA.ledger);
+
+          // A does NOT hold B's secret locally yet, and A admits C -> rewrap runs on A.
+          const nodeC = yield* makeCredNode({
+            environmentId: "env-prov-c",
+            label: "C",
+            stateDir: stateC,
+            initialSettings: DEFAULT_SERVER_SETTINGS,
+          });
+          const candC = yield* nodeC.sync.prepareJoin();
+          const bundleC = yield* nodeA.sync.admitMember({ candidate: candC });
+          yield* nodeC.sync.completeJoin(bundleC, { keepLocalOverrides: false });
+
+          // Subsequent publish on A MUST NOT tombstone B's rewrapped credential!
+          yield* nodeA.sync.publishLocalCredentialsNow();
+          const entryAfterPublish = yield* nodeA.ledger.getEntry(
+            "credential",
+            "settings-secret/voice-cloud-openai",
+          );
+          expect(entryAfterPublish?.deleted).toBe(0);
+
+          // Now A removes B: because original provenance (B) is preserved inside the rewrapped
+          // payload, A MUST tombstone B's credential even though A rewrapped it during C's admit!
+          yield* nodeA.sync.removeMember({
+            memberId: candB.memberId,
+            keepAdmitted: [],
+            revokeSessions: true,
+          });
+          const entryAfterRemoval = yield* nodeA.ledger.getEntry(
+            "credential",
+            "settings-secret/voice-cloud-openai",
+          );
+          expect(entryAfterRemoval === null || entryAfterRemoval.deleted > 0).toBe(true);
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+      }),
+  );
+});

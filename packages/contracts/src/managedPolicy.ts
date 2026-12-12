@@ -71,6 +71,8 @@ export const ManagedSyncPolicy = Schema.Struct({
   allowRelay: Schema.optionalKey(Schema.Boolean),
   /** `false` disables per-origin auto-accept for updating synced skills. */
   allowSkillAutoAccept: Schema.optionalKey(Schema.Boolean),
+  /** `false` disables end-to-end encrypted credential sync across machines. */
+  allowCredentials: Schema.optionalKey(Schema.Boolean),
   /** Caps synced local/native plugin tree bundles in bytes. */
   maxPluginBundleBytes: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 * 1024 * 1024 })),
@@ -224,6 +226,7 @@ const CAPABILITY_LABELS = {
   profileSync: "cross-environment profile sync",
   profileSyncRelay: "offline profile sync relays",
   profileSyncSkillAutoAccept: "automatic updates for synced skills",
+  profileSyncCredentials: "encrypted credential sync",
   linkedEnvironments: "linked environments",
 } as const;
 
@@ -246,7 +249,11 @@ export function managedCapabilityDenial(
             ? remoteDisabled ||
               limits.sync?.enabled === false ||
               limits.sync?.allowSkillAutoAccept === false
-            : limits[capability] === false;
+            : capability === "profileSyncCredentials"
+              ? remoteDisabled ||
+                limits.sync?.enabled === false ||
+                limits.sync?.allowCredentials === false
+              : limits[capability] === false;
   return denied
     ? managedPolicyDeniedMessage(summary.organization, CAPABILITY_LABELS[capability])
     : undefined;
