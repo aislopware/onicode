@@ -174,9 +174,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         layerSettingsService;
       if (settingsService === undefined) return DEFAULT_COLD_PAYLOADS_AFTER_DAYS;
       const settings = Option.getOrUndefined(yield* Effect.option(settingsService.getSettings));
-      if (settings === undefined) return DEFAULT_COLD_PAYLOADS_AFTER_DAYS;
+      if (settings === undefined) return null;
       const storageCleanup: {
-        readonly logsAfterDays?: number | null | undefined;
         readonly coldPayloadsAfterDays?: number | null | undefined;
       } = settings.storageCleanup;
       return storageCleanup.coldPayloadsAfterDays === undefined

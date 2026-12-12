@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import { USAGE_CACHE_DB_FILE_NAME, UsageCacheDb } from "../../usage/usageCacheDb.ts";
@@ -600,6 +601,15 @@ it.layer(NodeServices.layer)("AntigravitySessionGc", (it) => {
         expect(NodeFS.existsSync(unknownOld.dbPath)).toBe(true);
 
         // Real sweep.
+        const sentMetrics: Array<{
+          readonly name: string;
+          readonly value: number;
+          readonly attributes: Record<string, string>;
+        }> = [];
+        const metricSink: FeatureMetrics.SentryMetricsApi = {
+          count: (name, value, { attributes }) => sentMetrics.push({ name, value, attributes }),
+          distribution: () => {},
+        };
         const result = yield* runAntigravitySessionGc({
           profileDirectory: profileDir,
           nowMs: NOW_MS,
@@ -612,7 +622,7 @@ it.layer(NodeServices.layer)("AntigravitySessionGc", (it) => {
                   new AntigravitySessionGcCallbackError({ message: "simulated DB error" }),
                 )
               : Effect.void,
-        });
+        }).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metricSink));
 
         const byRoot = new Map(result.families.map((f) => [f.rootId, f]));
         expect(byRoot.get("fam-live-root")?.reason).toBe("live");
@@ -625,6 +635,21 @@ it.layer(NodeServices.layer)("AntigravitySessionGc", (it) => {
         expect(byRoot.get("fam-unsaved")?.reason).toBe("usage_unsaved");
         expect(byRoot.get("fam-mark-error")?.outcome).toBe("error");
         expect(byRoot.get("fam-unknown-35d")?.outcome).toBe("evicted");
+
+        // Aggregated Sentry family metrics: emitted ONCE per distinct (outcome, reason) pair.
+        const familyMetrics = sentMetrics.filter(
+          (m) => m.name === FeatureMetrics.storageAgyGcFamilies.name,
+        );
+        const recentMetrics = familyMetrics.filter(
+          (m) => m.attributes.outcome === "skipped" && m.attributes.reason === "recent",
+        );
+        const liveMetrics = familyMetrics.filter(
+          (m) => m.attributes.outcome === "skipped" && m.attributes.reason === "live",
+        );
+        expect(recentMetrics).toHaveLength(1);
+        expect(recentMetrics[0]?.value).toBe(3);
+        expect(liveMetrics).toHaveLength(1);
+        expect(liveMetrics[0]?.value).toBe(2);
 
         // Only fam-unknown-35d was evicted; every skipped and errored family stayed on disk.
         expect(NodeFS.existsSync(unknownOld.dbPath)).toBe(false);
@@ -775,6 +800,14 @@ it.layer(NodeServices.layer)("AntigravitySessionGc", (it) => {
 
         const savedFingerprints = new Map<string, string>();
         yield* Effect.promise(async () => {
+          await writeSummaryDb(
+            NodePath.join(acpDir, "conversations", "conversation_summaries.db"),
+            [
+              { conversationId: "fam-oldest", parentConversationId: null },
+              { conversationId: "fam-older", parentConversationId: null },
+              { conversationId: "fam-recent", parentConversationId: null },
+            ],
+          );
           for (const dbPath of [oldest.dbPath, older.dbPath, recent.dbPath]) {
             const fp = await computeAntigravityDbFingerprint(dbPath);
             if (fp !== undefined) savedFingerprints.set(dbPath, fp);
@@ -909,6 +942,316 @@ it.layer(NodeServices.layer)("AntigravitySessionGc", (it) => {
         );
         expect(NodeFS.existsSync(seeded.dbPath)).toBe(true);
         expect(yield* fs.readFileString(outsideTarget)).toBe("outside-db");
+      }),
+  );
+
+  it.effect(
+    "fails closed when recheckThread errors and re-checks liveness immediately after markProviderThreadError",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-gc-recheck-postmark-" });
+        const profileDir = path.join(root, "profile");
+        const acpDir = path.join(profileDir, "antigravity-acp");
+        const conversationsDir = path.join(acpDir, "conversations");
+        const oldMs = NOW_MS - 20 * DAY_MS;
+
+        const recheckErrFam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir, id: "fam-recheck-err", mtimeMs: oldMs }),
+        );
+        const postMarkLiveFam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir, id: "fam-postmark-live", mtimeMs: oldMs }),
+        );
+        const savedFingerprints = new Map<string, string>();
+        yield* Effect.promise(async () => {
+          await writeSummaryDb(NodePath.join(conversationsDir, "conversation_summaries.db"), [
+            { conversationId: "fam-recheck-err", parentConversationId: null },
+            { conversationId: "fam-postmark-live", parentConversationId: null },
+          ]);
+          for (const seeded of [recheckErrFam, postMarkLiveFam]) {
+            const fp = await computeAntigravityDbFingerprint(seeded.dbPath);
+            if (fp !== undefined) savedFingerprints.set(seeded.dbPath, fp);
+          }
+        });
+
+        let postMarkLive = false;
+        const markedIds: string[] = [];
+        const result = yield* runAntigravitySessionGc({
+          profileDirectory: profileDir,
+          nowMs: NOW_MS,
+          knownThreads: new Map([
+            ["fam-recheck-err", IDLE_KNOWN_THREAD],
+            ["fam-postmark-live", IDLE_KNOWN_THREAD],
+          ]),
+          recheckThread: (id) =>
+            id === "fam-recheck-err"
+              ? Effect.fail(new AntigravitySessionGcCallbackError({ message: "recheck failed" }))
+              : Effect.succeed(IDLE_KNOWN_THREAD),
+          isSessionLive: (id) =>
+            Effect.sync(() => (id === "fam-postmark-live" ? postMarkLive : false)),
+          savedFingerprints,
+          markProviderThreadError: (id) =>
+            Effect.sync(() => {
+              markedIds.push(id);
+              if (id === "fam-postmark-live") {
+                postMarkLive = true;
+              }
+            }),
+        });
+
+        const byRoot = new Map(result.families.map((f) => [f.rootId, f]));
+        expect(byRoot.get("fam-recheck-err")?.outcome).toBe("skipped");
+        expect(byRoot.get("fam-recheck-err")?.reason).toBe("pending");
+        expect(byRoot.get("fam-postmark-live")?.outcome).toBe("skipped");
+        expect(byRoot.get("fam-postmark-live")?.reason).toBe("live");
+        expect(markedIds).toEqual(["fam-postmark-live"]);
+        expect(result.evictedFamilyCount).toBe(0);
+        expect(NodeFS.existsSync(recheckErrFam.dbPath)).toBe(true);
+        expect(NodeFS.existsSync(postMarkLiveFam.dbPath)).toBe(true);
+        expect(NodeFS.existsSync(path.join(profileDir, ANTIGRAVITY_GC_TRASH_DIR_NAME))).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "fails closed on missing summary DB, lstat EACCES, missing parent_conversation_id column, and self-loop cycles",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-gc-summary-guards-" });
+        const oldMs = NOW_MS - 35 * DAY_MS;
+
+        // 1. Missing conversation_summaries.db -> skips all families with "unknown".
+        const missingProfile = path.join(root, "profile-missing");
+        const missingAcp = path.join(missingProfile, "antigravity-acp");
+        const missingFam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir: missingAcp, id: "fam-missing-summary", mtimeMs: oldMs }),
+        );
+        const missingResult = yield* runAntigravitySessionGc({
+          profileDirectory: missingProfile,
+          nowMs: NOW_MS,
+          isSessionLive: () => Effect.succeed(false),
+          isUsageSaved: () => Effect.succeed(true),
+        });
+        expect(missingResult.summaryDbAvailable).toBe(false);
+        expect(missingResult.evictedFamilyCount).toBe(0);
+        expect(missingResult.families.find((f) => f.rootId === "fam-missing-summary")?.reason).toBe(
+          "unknown",
+        );
+        expect(NodeFS.existsSync(missingFam.dbPath)).toBe(true);
+
+        // 2. Non-ENOENT lstat error (EACCES) on summary DB -> unreadable -> skips with "unknown".
+        const realMissingProfile = yield* fs.realPath(missingProfile);
+        const targetSummaryPath = path.join(
+          realMissingProfile,
+          "antigravity-acp",
+          "conversations",
+          "conversation_summaries.db",
+        );
+        const originalLstat = NodeFS.promises.lstat.bind(NodeFS.promises);
+        const lstatSpy = vi.spyOn(NodeFS.promises, "lstat").mockImplementation(((
+          target: Parameters<typeof NodeFSP.lstat>[0],
+          options?: Parameters<typeof NodeFSP.lstat>[1],
+        ) => {
+          if (String(target) === targetSummaryPath) {
+            return Promise.reject(
+              Object.assign(new Error("permission denied"), { code: "EACCES" }),
+            );
+          }
+          return originalLstat(target, options);
+        }) as typeof NodeFSP.lstat);
+        const eaccesResult = yield* runAntigravitySessionGc({
+          profileDirectory: missingProfile,
+          nowMs: NOW_MS,
+          isSessionLive: () => Effect.succeed(false),
+          isUsageSaved: () => Effect.succeed(true),
+        }).pipe(Effect.ensuring(Effect.sync(() => lstatSpy.mockRestore())));
+        expect(eaccesResult.summaryDbAvailable).toBe(false);
+        expect(eaccesResult.evictedFamilyCount).toBe(0);
+        expect(eaccesResult.families.find((f) => f.rootId === "fam-missing-summary")?.reason).toBe(
+          "unknown",
+        );
+
+        // 3. Summary DB table missing parent_conversation_id column -> unreadable -> "unknown".
+        const noParentColProfile = path.join(root, "profile-no-parent-col");
+        const noParentColAcp = path.join(noParentColProfile, "antigravity-acp");
+        const noParentColFam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir: noParentColAcp, id: "fam-no-parent-col", mtimeMs: oldMs }),
+        );
+        yield* Effect.promise(async () => {
+          const summaryPath = NodePath.join(
+            noParentColAcp,
+            "conversations",
+            "conversation_summaries.db",
+          );
+          const db = new NodeSqlite.DatabaseSync(summaryPath);
+          try {
+            db.exec(
+              "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT)",
+            );
+            db.prepare("INSERT INTO conversation_summaries VALUES (?, ?)").run(
+              "fam-no-parent-col",
+              "No Parent Col",
+            );
+          } finally {
+            db.close();
+          }
+        });
+        const noParentColResult = yield* runAntigravitySessionGc({
+          profileDirectory: noParentColProfile,
+          nowMs: NOW_MS,
+          isSessionLive: () => Effect.succeed(false),
+          isUsageSaved: () => Effect.succeed(true),
+        });
+        expect(noParentColResult.summaryDbAvailable).toBe(false);
+        expect(noParentColResult.evictedFamilyCount).toBe(0);
+        expect(
+          noParentColResult.families.find((f) => f.rootId === "fam-no-parent-col")?.reason,
+        ).toBe("unknown");
+        expect(NodeFS.existsSync(noParentColFam.dbPath)).toBe(true);
+
+        // 4. Self-loop cycle (parent_conversation_id === conversation_id) -> skipped with "unknown"
+        // while a healthy sibling family in the same summary DB still evicts cleanly.
+        const cycleProfile = path.join(root, "profile-self-loop");
+        const cycleAcp = path.join(cycleProfile, "antigravity-acp");
+        const selfLoopFam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir: cycleAcp, id: "fam-self-loop", mtimeMs: oldMs }),
+        );
+        const healthyFam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir: cycleAcp, id: "fam-healthy", mtimeMs: oldMs }),
+        );
+        yield* Effect.promise(() =>
+          writeSummaryDb(NodePath.join(cycleAcp, "conversations", "conversation_summaries.db"), [
+            { conversationId: "fam-self-loop", parentConversationId: "fam-self-loop" },
+            { conversationId: "fam-healthy", parentConversationId: null },
+          ]),
+        );
+        const cycleResult = yield* runAntigravitySessionGc({
+          profileDirectory: cycleProfile,
+          nowMs: NOW_MS,
+          isSessionLive: () => Effect.succeed(false),
+          isUsageSaved: () => Effect.succeed(true),
+        });
+        expect(cycleResult.summaryDbAvailable).toBe(true);
+        const cycleByRoot = new Map(cycleResult.families.map((f) => [f.rootId, f]));
+        expect(cycleByRoot.get("fam-self-loop")?.outcome).toBe("skipped");
+        expect(cycleByRoot.get("fam-self-loop")?.reason).toBe("unknown");
+        expect(cycleByRoot.get("fam-healthy")?.outcome).toBe("evicted");
+        expect(NodeFS.existsSync(selfLoopFam.dbPath)).toBe(true);
+        expect(NodeFS.existsSync(healthyFam.dbPath)).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "preserves trash journal entry, reports error without inflating removed bytes when deletion fails, and recovers on next sweep",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-gc-delete-failure-" });
+        const profileDir = path.join(root, "profile");
+        const acpDir = path.join(profileDir, "antigravity-acp");
+        const conversationsDir = path.join(acpDir, "conversations");
+        const oldMs = NOW_MS - 35 * DAY_MS;
+
+        const failedFam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir, id: "fam-delete-fail", mtimeMs: oldMs }),
+        );
+        const staleTmpPath = path.join(conversationsDir, "jetbox_summaries_proto.pb.locked.tmp");
+        yield* Effect.promise(async () => {
+          await writeSummaryDb(NodePath.join(conversationsDir, "conversation_summaries.db"), [
+            { conversationId: "fam-delete-fail", parentConversationId: null },
+          ]);
+          await NodeFSP.writeFile(staleTmpPath, "locked-tmp-bytes");
+          await setFileMtimeMs(staleTmpPath, NOW_MS - 2 * HOUR_MS);
+        });
+
+        const realDbPath = yield* fs.realPath(failedFam.dbPath);
+        const realTmpPath = yield* fs.realPath(staleTmpPath);
+        const originalRename = NodeFS.promises.rename.bind(NodeFS.promises);
+        const originalRm = NodeFS.promises.rm.bind(NodeFS.promises);
+        const originalUnlink = NodeFS.promises.unlink.bind(NodeFS.promises);
+
+        const renameSpy = vi.spyOn(NodeFS.promises, "rename").mockImplementation(((
+          oldPath: Parameters<typeof NodeFSP.rename>[0],
+          newPath: Parameters<typeof NodeFSP.rename>[1],
+        ) => {
+          if (String(oldPath) === realDbPath) {
+            return Promise.reject(Object.assign(new Error("EACCES rename"), { code: "EACCES" }));
+          }
+          return originalRename(oldPath, newPath);
+        }) as typeof NodeFSP.rename);
+        const rmSpy = vi.spyOn(NodeFS.promises, "rm").mockImplementation(((
+          target: Parameters<typeof NodeFSP.rm>[0],
+          options?: Parameters<typeof NodeFSP.rm>[1],
+        ) => {
+          if (String(target) === realDbPath) {
+            return Promise.reject(Object.assign(new Error("EACCES rm"), { code: "EACCES" }));
+          }
+          return originalRm(target, options);
+        }) as typeof NodeFSP.rm);
+        const unlinkSpy = vi.spyOn(NodeFS.promises, "unlink").mockImplementation(((
+          target: Parameters<typeof NodeFSP.unlink>[0],
+        ) => {
+          if (String(target) === realTmpPath) {
+            return Promise.reject(Object.assign(new Error("EACCES unlink"), { code: "EACCES" }));
+          }
+          return originalUnlink(target);
+        }) as typeof NodeFSP.unlink);
+
+        const firstResult = yield* runAntigravitySessionGc({
+          profileDirectory: profileDir,
+          nowMs: NOW_MS,
+          isSessionLive: () => Effect.succeed(false),
+          isUsageSaved: () => Effect.succeed(true),
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              renameSpy.mockRestore();
+              rmSpy.mockRestore();
+              unlinkSpy.mockRestore();
+            }),
+          ),
+        );
+
+        expect(firstResult.evictedFamilyCount).toBe(0);
+        expect(firstResult.errorFamilyCount).toBe(1);
+        expect(firstResult.removedDbBytes).toBe(0);
+        expect(firstResult.removedBrainSystemBytes).toBe(0);
+        expect(firstResult.removedTmpFiles).toBe(0);
+        expect(firstResult.removedTmpBytes).toBe(0);
+        expect(firstResult.families.find((f) => f.rootId === "fam-delete-fail")?.outcome).toBe(
+          "error",
+        );
+        expect(NodeFS.existsSync(failedFam.dbPath)).toBe(true);
+        expect(NodeFS.existsSync(staleTmpPath)).toBe(true);
+
+        // Recovery journal entry MUST still be preserved on disk for next-sweep recovery.
+        const journalPath = path.join(
+          profileDir,
+          ANTIGRAVITY_GC_TRASH_DIR_NAME,
+          ANTIGRAVITY_GC_JOURNAL_FILE_NAME,
+        );
+        expect(NodeFS.existsSync(journalPath)).toBe(true);
+        const journal = JSON.parse(yield* fs.readFileString(journalPath)) as {
+          readonly entries: ReadonlyArray<{ readonly rootId: string }>;
+        };
+        expect(journal.entries.map((entry) => entry.rootId)).toEqual(["fam-delete-fail"]);
+
+        // Next sweep recovers the pending journal entry and removes the stale tmp file cleanly.
+        const recoveredResult = yield* runAntigravitySessionGc({
+          profileDirectory: profileDir,
+          nowMs: NOW_MS,
+          isSessionLive: () => Effect.succeed(false),
+          isUsageSaved: () => Effect.succeed(true),
+        });
+        expect(recoveredResult.recoveredJournalEntries).toBe(1);
+        expect(recoveredResult.removedTmpFiles).toBe(1);
+        expect(recoveredResult.removedTmpBytes).toBe(Buffer.byteLength("locked-tmp-bytes", "utf8"));
+        expect(NodeFS.existsSync(failedFam.dbPath)).toBe(false);
+        expect(NodeFS.existsSync(staleTmpPath)).toBe(false);
+        expect(NodeFS.existsSync(path.join(profileDir, ANTIGRAVITY_GC_TRASH_DIR_NAME))).toBe(false);
       }),
   );
 });

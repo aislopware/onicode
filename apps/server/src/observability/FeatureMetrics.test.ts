@@ -14,7 +14,14 @@ const fakeSentry = () => {
     readonly attributes: Record<string, string | boolean>;
   }> = [];
   const api: FeatureMetrics.SentryMetricsApi = {
-    count: (name, value, { attributes }) => sent.push({ type: "count", name, value, attributes }),
+    count: (name, value, options) =>
+      sent.push({
+        type: "count",
+        name,
+        value,
+        ...(options.unit === undefined ? {} : { unit: options.unit }),
+        attributes: options.attributes,
+      }),
     distribution: (name, value, { unit, attributes }) =>
       sent.push({ type: "distribution", name, value, unit, attributes }),
   };
@@ -413,14 +420,55 @@ describe("FeatureMetrics", () => {
             type: "count",
             name: "storage.agy_gc_bytes",
             value: 16_384,
+            unit: "byte",
             attributes: { kind: "db" },
           },
           {
             type: "count",
             name: "storage.cleanup_bytes",
             value: 32_768,
+            unit: "byte",
             attributes: { category: "code_mode_spills", trigger: "cap" },
           },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "forwards unit on Sentry counters only when the counter defines a non-'none' unit",
+    () =>
+      Effect.gen(function* () {
+        const countCalls: Array<{
+          readonly name: string;
+          readonly hasUnitKey: boolean;
+          readonly unit: FeatureMetrics.FeatureMetricUnit | undefined;
+        }> = [];
+        const sink: FeatureMetrics.SentryMetricsApi = {
+          count: (name, _value, options) => {
+            countCalls.push({
+              name,
+              hasUnitKey: Object.hasOwn(options, "unit"),
+              unit: options.unit,
+            });
+          },
+          distribution: () => {},
+        };
+        yield* Effect.all([
+          FeatureMetrics.count(FeatureMetrics.storageAgyGcFamilies, {
+            outcome: "evicted",
+            reason: "eligible",
+          }),
+          FeatureMetrics.count(FeatureMetrics.storageAgyGcBytes, { kind: "db" }, 16_384),
+          FeatureMetrics.count(
+            FeatureMetrics.storageCleanupBytes,
+            { category: "logs", trigger: "scheduled" },
+            4096,
+          ),
+        ]).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, sink));
+        assert.deepStrictEqual(countCalls, [
+          { name: "storage.agy_gc_families", hasUnitKey: false, unit: undefined },
+          { name: "storage.agy_gc_bytes", hasUnitKey: true, unit: "byte" },
+          { name: "storage.cleanup_bytes", hasUnitKey: true, unit: "byte" },
         ]);
       }),
   );

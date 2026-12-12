@@ -320,3 +320,67 @@ it("hides the one-time notice once dismissed", async () => {
     .element(screen.getByText("Automatic storage retention defaults"))
     .not.toBeInTheDocument();
 });
+
+it("shows the Provider sessions row when bytes were reclaimed with zero family counts", async () => {
+  setup();
+  state.targets = ["env-a"].map((environmentId) => ({
+    environmentId,
+    settings: state.settings,
+  }));
+  state.report = {
+    trigger: "manual",
+    startedAt: "2026-06-10T11:59:00.000Z",
+    finishedAt: "2026-06-10T12:00:00.000Z",
+    entries: [],
+    counts: { removed: 0, kept: 0, failed: 0 },
+    omittedCount: 0,
+    bytesFreed: 512,
+    providerSessions: {
+      bytes: 512,
+      familiesRemoved: 0,
+      familiesSkipped: 0,
+      keptUserBytes: 0,
+    },
+  };
+
+  await using screen = await render(panel());
+  await userEvent.click(screen.getByRole("button", { name: /Last run/ }));
+  await expect.element(screen.getByText("Provider sessions")).toBeVisible();
+  await expect.element(screen.getByText(/env-a: 0 removed, 0 kept\./)).toBeVisible();
+  await expect.element(screen.getByText(/Nothing needed cleanup\./)).not.toBeInTheDocument();
+});
+
+it("falls back to Nothing needed cleanup when Last run summary sections have zero visible rows", async () => {
+  setup();
+  state.targets = ["env-a"].map((environmentId) => ({
+    environmentId,
+    settings: state.settings,
+  }));
+  state.report = {
+    trigger: "manual",
+    startedAt: "2026-06-10T11:59:00.000Z",
+    finishedAt: "2026-06-10T12:00:00.000Z",
+    entries: [],
+    counts: { removed: 0, kept: 0, failed: 0 },
+    omittedCount: 0,
+    bytesFreed: 0,
+    providerSessions: {
+      bytes: 0,
+      familiesRemoved: 0,
+      familiesSkipped: 0,
+      keptUserBytes: 0,
+    },
+    codeModeArtifacts: {
+      bytes: 0,
+      threads: 0,
+      files: 0,
+      blobs: 0,
+    },
+  };
+
+  await using screen = await render(panel());
+  await userEvent.click(screen.getByRole("button", { name: /Last run/ }));
+  await expect.element(screen.getByText(/env-a: Nothing needed cleanup\./)).toBeVisible();
+  await expect.element(screen.getByText("Provider sessions")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Code mode artifacts")).not.toBeInTheDocument();
+});

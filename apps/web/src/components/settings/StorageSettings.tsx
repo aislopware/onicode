@@ -339,6 +339,19 @@ function CleanupResults({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
+  const showCodeModeArtifacts =
+    report.codeModeArtifacts !== undefined && report.codeModeArtifacts.threads > 0;
+  const showProviderSessions =
+    report.providerSessions !== undefined &&
+    (report.providerSessions.bytes > 0 ||
+      report.providerSessions.familiesRemoved > 0 ||
+      report.providerSessions.familiesSkipped > 0);
+  const hasVisibleContent =
+    report.entries.length > 0 ||
+    report.omittedCount > 0 ||
+    showCodeModeArtifacts ||
+    showProviderSessions ||
+    report.graceDelayed === true;
   return (
     <>
       {report.entries.map((entry, index) => {
@@ -409,7 +422,7 @@ function CleanupResults({
           />
         );
       })}
-      {report.codeModeArtifacts && report.codeModeArtifacts.threads > 0 && (
+      {showCodeModeArtifacts && report.codeModeArtifacts && (
         <SettingsRow
           title={gt`Code mode artifacts`}
           description={gt`${plural(
@@ -426,19 +439,17 @@ function CleanupResults({
           }
         />
       )}
-      {report.providerSessions &&
-        (report.providerSessions.familiesRemoved > 0 ||
-          report.providerSessions.familiesSkipped > 0) && (
-          <SettingsRow
-            title={gt`Provider sessions`}
-            description={gt`${{ environment: environmentLabel }}: ${{ removed: report.providerSessions.familiesRemoved.toLocaleString(locale) }} removed, ${{ skipped: report.providerSessions.familiesSkipped.toLocaleString(locale) }} kept.`}
-            control={
-              <span className="text-xs text-muted-foreground">
-                {formatBytes(report.providerSessions.bytes, locale, messages)}
-              </span>
-            }
-          />
-        )}
+      {showProviderSessions && report.providerSessions && (
+        <SettingsRow
+          title={gt`Provider sessions`}
+          description={gt`${{ environment: environmentLabel }}: ${{ removed: report.providerSessions.familiesRemoved.toLocaleString(locale) }} removed, ${{ skipped: report.providerSessions.familiesSkipped.toLocaleString(locale) }} kept.`}
+          control={
+            <span className="text-xs text-muted-foreground">
+              {formatBytes(report.providerSessions.bytes, locale, messages)}
+            </span>
+          }
+        />
+      )}
       {report.graceDelayed && (
         <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
           <T>
@@ -452,17 +463,13 @@ function CleanupResults({
           {gt`${plural({ omitted: report.omittedCount }, { one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more result.`, other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more results.` })}`}
         </p>
       )}
-      {report.entries.length === 0 &&
-        report.omittedCount === 0 &&
-        !report.codeModeArtifacts &&
-        !report.providerSessions &&
-        !report.graceDelayed && (
-          <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
-            <T>
-              <Var>{environmentLabel}</Var>: Nothing needed cleanup.
-            </T>
-          </p>
-        )}
+      {!hasVisibleContent && (
+        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+          <T>
+            <Var>{environmentLabel}</Var>: Nothing needed cleanup.
+          </T>
+        </p>
+      )}
     </>
   );
 }

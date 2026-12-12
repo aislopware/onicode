@@ -1,11 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs/promises lstat/rename/rm, node:crypto, node:path, and read-only node:sqlite for symlink-safe GC and crash-safe trash journaling.
 import * as NodeCrypto from "node:crypto";
-import * as NodeFSP from "node:fs/promises";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+const NodeFSP = NodeFS.promises;
+
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -498,20 +501,58 @@ async function writeTrashJournal(
   return true;
 }
 
+function isEnoentError(cause: unknown): boolean {
+  return (
+    cause !== null &&
+    typeof cause === "object" &&
+    "code" in cause &&
+    (cause as { readonly code?: unknown }).code === "ENOENT"
+  );
+}
+
+function isMissingPathError(cause: unknown): boolean {
+  if (cause === null || typeof cause !== "object" || !("code" in cause)) return false;
+  const code = (cause as { readonly code?: unknown }).code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
 async function finishSingleJournalEntry(
   profileRoot: string,
   acpSegments: ReadonlyArray<string>,
   entry: TrashJournalEntry,
   pathOptions: AntigravityManagedPathOptions,
-): Promise<void> {
-  if (!isSafeSegment(entry.entryId)) return;
+): Promise<{ readonly completed: true } | { readonly completed: false; readonly error: unknown }> {
+  if (!isSafeSegment(entry.entryId)) {
+    return { completed: false, error: new Error(`Unsafe trash journal entryId: ${entry.entryId}`) };
+  }
   const trashDir = await ensureTrashDirectory(profileRoot, pathOptions);
-  if (trashDir === undefined) return;
+  if (trashDir === undefined) {
+    return {
+      completed: false,
+      error: new Error("Could not ensure Antigravity GC trash directory."),
+    };
+  }
   const stagePath = NodePath.join(trashDir, entry.entryId);
-  const existingStage = await NodeFSP.lstat(stagePath).catch(() => undefined);
-  if (existingStage !== undefined && existingStage.isSymbolicLink()) return;
+  let existingStage: Awaited<ReturnType<typeof NodeFSP.lstat>> | undefined;
+  try {
+    existingStage = await NodeFSP.lstat(stagePath);
+  } catch (cause) {
+    if (!isEnoentError(cause)) {
+      return { completed: false, error: cause };
+    }
+  }
+  if (existingStage !== undefined && existingStage.isSymbolicLink()) {
+    return {
+      completed: false,
+      error: new Error("Antigravity GC stage directory path is a symbolic link."),
+    };
+  }
   if (existingStage === undefined) {
-    await NodeFSP.mkdir(stagePath, { mode: 0o700 }).catch(() => undefined);
+    try {
+      await NodeFSP.mkdir(stagePath, { mode: 0o700 });
+    } catch (cause) {
+      return { completed: false, error: cause };
+    }
   }
   const verifiedStage = await antigravityManagedPath(
     profileRoot,
@@ -519,19 +560,54 @@ async function finishSingleJournalEntry(
     "directory",
     pathOptions,
   );
-  if (verifiedStage === undefined) return;
+  if (verifiedStage === undefined) {
+    return {
+      completed: false,
+      error: new Error("Could not verify Antigravity GC stage directory."),
+    };
+  }
+
+  let firstError: unknown;
+  const recordError = (cause: unknown) => {
+    if (firstError === undefined) firstError = cause;
+  };
 
   let index = 0;
   for (const fileSegments of entry.fileTargets) {
     if (!isSafeTrashFileTarget(fileSegments, acpSegments)) continue;
     const managed = await antigravityManagedPath(profileRoot, fileSegments, "file", pathOptions);
-    if (managed === undefined) continue;
+    if (managed === undefined) {
+      const rawPath = NodePath.join(profileRoot, ...fileSegments);
+      try {
+        const rawStat = await NodeFSP.lstat(rawPath);
+        if (!rawStat.isSymbolicLink()) {
+          recordError(
+            new Error(`Target file failed managed path check: ${fileSegments.join("/")}`),
+          );
+        }
+      } catch (cause) {
+        if (!isMissingPathError(cause)) {
+          recordError(cause);
+        }
+      }
+      continue;
+    }
     const baseName = fileSegments[fileSegments.length - 1] ?? `file-${index}`;
     const stagedDest = NodePath.join(verifiedStage.path, `${index}-${baseName}`);
     index += 1;
-    await NodeFSP.rename(managed.path, stagedDest).catch(async () => {
-      await NodeFSP.rm(managed.path, { force: true }).catch(() => undefined);
-    });
+    try {
+      await NodeFSP.rename(managed.path, stagedDest);
+    } catch (renameCause) {
+      if (!isEnoentError(renameCause)) {
+        try {
+          await NodeFSP.rm(managed.path, { force: true });
+        } catch (rmCause) {
+          if (!isEnoentError(rmCause)) {
+            recordError(rmCause);
+          }
+        }
+      }
+    }
   }
 
   for (const brainSegments of entry.brainSystemTargets) {
@@ -542,11 +618,43 @@ async function finishSingleJournalEntry(
       "directory",
       pathOptions,
     );
-    if (managed === undefined) continue;
-    await NodeFSP.rm(managed.path, { recursive: true, force: true }).catch(() => undefined);
+    if (managed === undefined) {
+      const rawPath = NodePath.join(profileRoot, ...brainSegments);
+      try {
+        const rawStat = await NodeFSP.lstat(rawPath);
+        if (!rawStat.isSymbolicLink()) {
+          recordError(
+            new Error(`Target brain dir failed managed path check: ${brainSegments.join("/")}`),
+          );
+        }
+      } catch (cause) {
+        if (!isMissingPathError(cause)) {
+          recordError(cause);
+        }
+      }
+      continue;
+    }
+    try {
+      await NodeFSP.rm(managed.path, { recursive: true, force: true });
+    } catch (cause) {
+      if (!isEnoentError(cause)) {
+        recordError(cause);
+      }
+    }
   }
 
-  await NodeFSP.rm(verifiedStage.path, { recursive: true, force: true }).catch(() => undefined);
+  try {
+    await NodeFSP.rm(verifiedStage.path, { recursive: true, force: true });
+  } catch (cause) {
+    if (!isEnoentError(cause)) {
+      recordError(cause);
+    }
+  }
+
+  if (firstError !== undefined) {
+    return { completed: false, error: firstError };
+  }
+  return { completed: true };
 }
 
 async function recoverPendingTrashJournal(
@@ -563,11 +671,15 @@ async function recoverPendingTrashJournal(
   if (trashDir === undefined) return { recoveredEntries: 0 };
 
   let recoveredEntries = 0;
+  let remaining: ReadonlyArray<TrashJournalEntry> = [];
   const journal = await readTrashJournal(profileRoot, pathOptions);
   if (journal !== undefined && journal.entries.length > 0) {
-    let remaining: ReadonlyArray<TrashJournalEntry> = journal.entries;
+    remaining = journal.entries;
     for (const entry of journal.entries) {
-      await finishSingleJournalEntry(profileRoot, acpSegments, entry, pathOptions);
+      const finished = await finishSingleJournalEntry(profileRoot, acpSegments, entry, pathOptions);
+      if (!finished.completed) {
+        continue;
+      }
       recoveredEntries += 1;
       remaining = remaining.filter((candidate) => candidate.entryId !== entry.entryId);
       await writeTrashJournal(profileRoot, { version: 1, entries: remaining }, pathOptions);
@@ -575,11 +687,13 @@ async function recoverPendingTrashJournal(
   }
 
   // Sweep any orphaned stage directories left if a previous run crashed after clearing journal.json.
+  const activeEntryIds = new Set(remaining.map((entry) => entry.entryId));
   const leftoverNames = await NodeFSP.readdir(trashDir.path).catch(() => [] as string[]);
   for (const name of leftoverNames) {
     if (
       name === ANTIGRAVITY_GC_JOURNAL_FILE_NAME ||
       name === `${ANTIGRAVITY_GC_JOURNAL_FILE_NAME}.tmp` ||
+      activeEntryIds.has(name) ||
       !isSafeSegment(name)
     ) {
       continue;
@@ -629,7 +743,11 @@ async function cleanStaleJetboxTmpFiles(
       seenPaths.add(managed.path);
       if (managed.info.mtimeMs >= cutoffMs) continue;
       if (!dryRun) {
-        await NodeFSP.unlink(managed.path).catch(() => undefined);
+        const unlinked = await NodeFSP.unlink(managed.path).then(
+          () => true,
+          () => false,
+        );
+        if (!unlinked) continue;
       }
       removedTmpFiles += 1;
       removedTmpBytes += managed.info.size;
@@ -651,10 +769,18 @@ async function readConversationSummaryParents(
   let targetSegments: ReadonlyArray<string> | undefined;
   for (const segments of candidates) {
     const rawPath = NodePath.join(profileRoot, ...segments);
-    const stat = await NodeFSP.lstat(rawPath).catch(() => undefined);
-    if (stat !== undefined) {
+    try {
+      await NodeFSP.lstat(rawPath);
       targetSegments = segments;
       break;
+    } catch (cause) {
+      if (isMissingPathError(cause)) {
+        continue;
+      }
+      return {
+        status: "unreadable",
+        detail: `Could not stat conversation_summaries.db: ${String(cause)}`,
+      };
     }
   }
   if (targetSegments === undefined) return { status: "missing" };
@@ -681,34 +807,37 @@ async function readConversationSummaryParents(
         detail: "conversation_summaries table missing conversation_id column",
       };
     }
+    if (!columns.includes("parent_conversation_id")) {
+      return {
+        status: "unreadable",
+        detail: "missing parent_conversation_id column",
+      };
+    }
 
     const parentById = new Map<string, string>();
     const childrenByParent = new Map<string, Set<string>>();
-    if (columns.includes("parent_conversation_id")) {
-      const rows = db
-        .prepare("SELECT conversation_id, parent_conversation_id FROM conversation_summaries")
-        .all() as Array<{
-        readonly conversation_id?: unknown;
-        readonly parent_conversation_id?: unknown;
-      }>;
-      for (const row of rows) {
-        if (typeof row.conversation_id !== "string" || !isSafeConversationId(row.conversation_id)) {
-          continue;
+    const rows = db
+      .prepare("SELECT conversation_id, parent_conversation_id FROM conversation_summaries")
+      .all() as Array<{
+      readonly conversation_id?: unknown;
+      readonly parent_conversation_id?: unknown;
+    }>;
+    for (const row of rows) {
+      if (typeof row.conversation_id !== "string" || !isSafeConversationId(row.conversation_id)) {
+        continue;
+      }
+      if (
+        typeof row.parent_conversation_id === "string" &&
+        row.parent_conversation_id.length > 0 &&
+        isSafeConversationId(row.parent_conversation_id)
+      ) {
+        parentById.set(row.conversation_id, row.parent_conversation_id);
+        let children = childrenByParent.get(row.parent_conversation_id);
+        if (children === undefined) {
+          children = new Set<string>();
+          childrenByParent.set(row.parent_conversation_id, children);
         }
-        if (
-          typeof row.parent_conversation_id === "string" &&
-          row.parent_conversation_id.length > 0 &&
-          row.parent_conversation_id !== row.conversation_id &&
-          isSafeConversationId(row.parent_conversation_id)
-        ) {
-          parentById.set(row.conversation_id, row.parent_conversation_id);
-          let children = childrenByParent.get(row.parent_conversation_id);
-          if (children === undefined) {
-            children = new Set<string>();
-            childrenByParent.set(row.parent_conversation_id, children);
-          }
-          children.add(row.conversation_id);
-        }
+        children.add(row.conversation_id);
       }
     }
     return { status: "ok", parentById, childrenByParent };
@@ -1082,7 +1211,15 @@ async function evictFamilyWithJournal(input: {
       return { ok: false, cause: "Could not write Antigravity GC trash journal." };
     }
 
-    await finishSingleJournalEntry(input.profileRoot, input.acpSegments, entry, input.pathOptions);
+    const finished = await finishSingleJournalEntry(
+      input.profileRoot,
+      input.acpSegments,
+      entry,
+      input.pathOptions,
+    );
+    if (!finished.completed) {
+      return { ok: false, cause: finished.error };
+    }
 
     const after = (await readTrashJournal(input.profileRoot, input.pathOptions)) ?? {
       version: 1 as const,
@@ -1236,8 +1373,8 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
   ): Effect.fn.Return<boolean> {
     if (input.isSessionLive === undefined) return true;
     for (const memberId of memberIds) {
-      const live = Option.getOrUndefined(yield* Effect.option(input.isSessionLive(memberId)));
-      if (live !== false) return true;
+      const exit = yield* Effect.exit(input.isSessionLive(memberId));
+      if (Exit.isFailure(exit) || exit.value !== false) return true;
     }
     return false;
   });
@@ -1245,21 +1382,30 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
   const resolveKnownEntries = Effect.fnUntraced(function* (
     memberIds: ReadonlyArray<string>,
     useRecheck: boolean,
-  ): Effect.fn.Return<ReadonlyArray<readonly [string, AntigravityKnownThreadInfo]>> {
-    const resolved = yield* Effect.forEach(
-      memberIds,
-      Effect.fnUntraced(function* (memberId) {
-        if (useRecheck && input.recheckThread !== undefined) {
-          const fresh = Option.getOrUndefined(yield* Effect.option(input.recheckThread(memberId)));
-          if (fresh !== undefined) return [memberId, fresh] as const;
+  ): Effect.fn.Return<{
+    readonly knownEntries: ReadonlyArray<readonly [string, AntigravityKnownThreadInfo]>;
+    readonly recheckFailed: boolean;
+  }> {
+    let recheckFailed = false;
+    const knownEntries: Array<readonly [string, AntigravityKnownThreadInfo]> = [];
+    for (const memberId of memberIds) {
+      if (useRecheck && input.recheckThread !== undefined) {
+        const exit = yield* Effect.exit(input.recheckThread(memberId));
+        if (Exit.isFailure(exit)) {
+          recheckFailed = true;
+          continue;
         }
-        const initial = input.knownThreads?.get(memberId);
-        return initial === undefined ? undefined : ([memberId, initial] as const);
-      }),
-    );
-    return resolved.filter(
-      (entry): entry is readonly [string, AntigravityKnownThreadInfo] => entry !== undefined,
-    );
+        if (exit.value !== undefined) {
+          knownEntries.push([memberId, exit.value] as const);
+          continue;
+        }
+      }
+      const initial = input.knownThreads?.get(memberId);
+      if (initial !== undefined) {
+        knownEntries.push([memberId, initial] as const);
+      }
+    }
+    return { knownEntries, recheckFailed };
   });
 
   const evaluateFamilyEligibility = Effect.fnUntraced(function* (
@@ -1277,14 +1423,22 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
         readonly reason: AntigravityGcFamilyReason;
       }
   > {
-    const knownEntries = yield* resolveKnownEntries(family.livenessMemberIds, recheckLive);
-    const known = knownEntries.length > 0;
+    const { knownEntries, recheckFailed } = yield* resolveKnownEntries(
+      family.livenessMemberIds,
+      recheckLive,
+    );
+    const known =
+      knownEntries.length > 0 ||
+      family.livenessMemberIds.some((id) => input.knownThreads?.has(id) === true);
 
-    if (summary.status === "unreadable" || family.hasCycle) {
+    if (summary.status !== "ok" || family.hasCycle) {
       return { eligible: false, known, reason: "unknown" };
     }
     if (yield* checkFamilyLive(family.livenessMemberIds)) {
       return { eligible: false, known, reason: "live" };
+    }
+    if (recheckFailed) {
+      return { eligible: false, known, reason: "pending" };
     }
     for (const [, info] of knownEntries) {
       if (info.pinned) return { eligible: false, known, reason: "pinned" };
@@ -1503,6 +1657,22 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
         }
       }
 
+      // Step 4.2b: Re-verify liveness immediately after marking provider threads as error and
+      // before writing the trash journal.
+      if (yield* checkFamilyLive(refreshed.livenessMemberIds)) {
+        return {
+          rootId: refreshed.rootId,
+          memberIds: refreshed.memberIds,
+          known: recheck.known,
+          outcome: "skipped",
+          reason: "live",
+          newestMtimeMs: refreshed.newestMtimeMs,
+          dbBytes: refreshed.dbBytes,
+          brainSystemBytes: refreshed.brainSystemBytes,
+          keptUserBytes: refreshed.keptUserBytes,
+        };
+      }
+
       // Step 4.3 & 4.4: Journaled rename to profile trash dir, selective brain cleanup, delete trash, clear journal.
       entrySeq += 1;
       const rootHash = NodeCrypto.createHash("sha256")
@@ -1567,11 +1737,27 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
   let removedBrainSystemBytes = 0;
   let keptUserBytes = 0;
 
+  const familyMetricTallies = new Map<
+    string,
+    {
+      readonly outcome: AntigravityGcFamilyOutcome;
+      readonly reason: AntigravityGcFamilyReason;
+      count: number;
+    }
+  >();
+
   for (const result of allFamilyResults) {
-    yield* FeatureMetrics.count(FeatureMetrics.storageAgyGcFamilies, {
-      outcome: result.outcome,
-      reason: result.reason,
-    });
+    const tallyKey = `${result.outcome}\u0000${result.reason}`;
+    const existingTally = familyMetricTallies.get(tallyKey);
+    if (existingTally !== undefined) {
+      existingTally.count += 1;
+    } else {
+      familyMetricTallies.set(tallyKey, {
+        outcome: result.outcome,
+        reason: result.reason,
+        count: 1,
+      });
+    }
     if (result.outcome === "evicted") {
       evictedFamilyCount += 1;
       removedDbBytes += result.dbBytes;
@@ -1586,6 +1772,14 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
     } else {
       errorFamilyCount += 1;
     }
+  }
+
+  for (const tally of familyMetricTallies.values()) {
+    yield* FeatureMetrics.count(
+      FeatureMetrics.storageAgyGcFamilies,
+      { outcome: tally.outcome, reason: tally.reason },
+      tally.count,
+    );
   }
 
   if (!dryRun) {

@@ -39,6 +39,10 @@ interface SweepCodeModeArtifactsInput {
   readonly candidates: ReadonlyArray<CodeModeThreadCandidate>;
   /** Must route through `CodeModeDirs.cleanupThread` so its directory cache stays coherent. */
   readonly cleanupThread: (threadId: ThreadId) => Effect.Effect<void, PlatformError>;
+  /** Live recheck immediately before evicting a thread's directories, subdir files, or state blobs. */
+  readonly isThreadActive?: (threadId: ThreadId) => Effect.Effect<boolean>;
+  /** When `false`, skips global spills, media, and state-blob cap passes (e.g. during grace delay). */
+  readonly enforceCaps?: boolean;
   readonly spillsCapBytes?: number;
   readonly mediaCapBytes?: number;
   readonly stateCapBytes?: number;
@@ -100,6 +104,22 @@ const measurePaths = Effect.fn("CodeModeCleanup.measurePaths")(function* (
   return total;
 });
 
+/** Removes only children inside `targetDir`, leaving the directory itself intact for `CodeModeDirs`. */
+const emptyDirectoryContents = Effect.fn("CodeModeCleanup.emptyDirectoryContents")(function* (
+  targetDir: string,
+): Effect.fn.Return<void, PlatformError, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stat = yield* fs.lstat(targetDir).pipe(Effect.option);
+  if (stat._tag === "None" || stat.value.type !== "Directory") return;
+  const entries = yield* fs
+    .readDirectory(targetDir)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([] as string[])));
+  for (const name of entries) {
+    yield* fs.remove(path.join(targetDir, name), { recursive: true, force: true });
+  }
+});
+
 /**
  * Sweeps idle code-mode artifacts past `afterDays`, enforces global spills (256 MiB), media
  * (512 MiB), and state blob (512 MiB) caps oldest-idle-first, and sweeps orphaned blobs.
@@ -108,6 +128,7 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
   input: SweepCodeModeArtifactsInput,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const enforceCaps = input.enforceCaps !== false;
   const spillsCapBytes = input.spillsCapBytes ?? CODE_MODE_SPILLS_GLOBAL_CAP_BYTES;
   const mediaCapBytes = input.mediaCapBytes ?? CODE_MODE_MEDIA_GLOBAL_CAP_BYTES;
   const stateCapBytes = input.stateCapBytes ?? CODE_MODE_STATE_GLOBAL_CAP_BYTES;
@@ -115,6 +136,11 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
   const activeSet = new Set(
     input.candidates.filter((candidate) => candidate.active).map((candidate) => candidate.threadId),
   );
+  const checkThreadActive = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if (activeSet.has(threadId)) return true;
+    if (input.isThreadActive === undefined) return false;
+    return yield* input.isThreadActive(threadId);
+  });
   const threadsWithState = new Set(
     (yield* sql<{ readonly thread_id: ThreadId }>`
       SELECT DISTINCT thread_id FROM code_mode_calls
@@ -144,7 +170,10 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
     measured.push({ candidate, spills, media, mcpDocs });
   }
 
+  const evaluatedCandidateIds = new Set(measured.map((entry) => entry.candidate.threadId));
   const evictedDirThreads = new Set<ThreadId>();
+  const evictedSpillsThreads = new Set<ThreadId>();
+  const evictedMediaThreads = new Set<ThreadId>();
   const evictedAnyThreads = new Set<ThreadId>();
   let filesRemoved = 0;
   let blobsRemoved = 0;
@@ -155,25 +184,52 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
   let ageJournalBytes = 0;
   let capStateBytes = 0;
 
-  const evictDirs = Effect.fnUntraced(function* (entry: MeasuredCandidate, reason: "age" | "cap") {
-    if (evictedDirThreads.has(entry.candidate.threadId)) return;
-    yield* input.cleanupThread(entry.candidate.threadId);
-    evictedDirThreads.add(entry.candidate.threadId);
-    evictedAnyThreads.add(entry.candidate.threadId);
+  const evictDirsForAge = Effect.fnUntraced(function* (entry: MeasuredCandidate) {
+    const threadId = entry.candidate.threadId;
+    if (evictedDirThreads.has(threadId)) return;
+    if (yield* checkThreadActive(threadId)) return;
+    yield* input.cleanupThread(threadId);
+    evictedDirThreads.add(threadId);
+    evictedSpillsThreads.add(threadId);
+    evictedMediaThreads.add(threadId);
+    evictedAnyThreads.add(threadId);
     totalSpillsBytes = Math.max(0, totalSpillsBytes - entry.spills.bytes);
     totalMediaBytes = Math.max(0, totalMediaBytes - entry.media.bytes);
     filesRemoved += entry.spills.files + entry.media.files + entry.mcpDocs.files;
-    if (reason === "age") {
-      ageSpillsBytes += entry.spills.bytes + entry.mcpDocs.bytes;
-      ageMediaBytes += entry.media.bytes;
+    ageSpillsBytes += entry.spills.bytes + entry.mcpDocs.bytes;
+    ageMediaBytes += entry.media.bytes;
+  });
+
+  const evictSubdirForCap = Effect.fnUntraced(function* (
+    entry: MeasuredCandidate,
+    kind: "spills" | "media",
+  ) {
+    const threadId = entry.candidate.threadId;
+    const evictedKindThreads = kind === "spills" ? evictedSpillsThreads : evictedMediaThreads;
+    const usage = kind === "spills" ? entry.spills : entry.media;
+    if (evictedDirThreads.has(threadId) || evictedKindThreads.has(threadId) || usage.bytes === 0) {
+      return;
+    }
+    if (yield* checkThreadActive(threadId)) return;
+    const dirs = codeModeThreadDirs(input.stateDir, threadId);
+    const legacy = legacyCodeModeThreadDirs(input.stateDir, threadId);
+    yield* emptyDirectoryContents(dirs[kind]);
+    yield* emptyDirectoryContents(legacy[kind]);
+    evictedKindThreads.add(threadId);
+    evictedAnyThreads.add(threadId);
+    filesRemoved += usage.files;
+    if (kind === "spills") {
+      totalSpillsBytes = Math.max(0, totalSpillsBytes - usage.bytes);
+      capSpillsBytes += usage.bytes;
     } else {
-      capSpillsBytes += entry.spills.bytes + entry.mcpDocs.bytes;
-      capMediaBytes += entry.media.bytes;
+      totalMediaBytes = Math.max(0, totalMediaBytes - usage.bytes);
+      capMediaBytes += usage.bytes;
     }
   });
 
   const evictStateForAge = Effect.fnUntraced(function* (threadId: ThreadId) {
     if (!threadsWithState.has(threadId)) return;
+    if (yield* checkThreadActive(threadId)) return;
     const before = yield* codeModeStateUsage();
     yield* cleanupThreadState(threadId);
     const after = yield* codeModeStateUsage();
@@ -189,50 +245,64 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
     for (const entry of measured) {
       if (entry.candidate.active || entry.candidate.idleAtMs >= cutoffMs) continue;
       if (entry.spills.files + entry.media.files + entry.mcpDocs.files > 0) {
-        yield* evictDirs(entry, "age");
+        yield* evictDirsForAge(entry);
       }
       yield* evictStateForAge(entry.candidate.threadId);
     }
     if (threadsWithState.size > 0) {
       for (const threadId of yield* idleThreadsWithState(cutoffIso)) {
-        if (activeSet.has(threadId)) continue;
+        if (evaluatedCandidateIds.has(threadId) || activeSet.has(threadId)) continue;
         yield* evictStateForAge(threadId);
       }
     }
   }
 
-  const idleOldestFirst = measured
-    .filter((entry) => !entry.candidate.active)
-    .toSorted(
-      (left, right) =>
-        left.candidate.idleAtMs - right.candidate.idleAtMs ||
-        left.candidate.threadId.localeCompare(right.candidate.threadId),
-    );
+  if (enforceCaps) {
+    const idleOldestFirst = measured
+      .filter((entry) => !entry.candidate.active)
+      .toSorted(
+        (left, right) =>
+          left.candidate.idleAtMs - right.candidate.idleAtMs ||
+          left.candidate.threadId.localeCompare(right.candidate.threadId),
+      );
 
-  if (totalSpillsBytes > spillsCapBytes) {
-    for (const entry of idleOldestFirst) {
-      if (totalSpillsBytes <= spillsCapBytes) break;
-      if (evictedDirThreads.has(entry.candidate.threadId) || entry.spills.bytes === 0) continue;
-      yield* evictDirs(entry, "cap");
+    if (totalSpillsBytes > spillsCapBytes) {
+      for (const entry of idleOldestFirst) {
+        if (totalSpillsBytes <= spillsCapBytes) break;
+        if (
+          evictedDirThreads.has(entry.candidate.threadId) ||
+          evictedSpillsThreads.has(entry.candidate.threadId) ||
+          entry.spills.bytes === 0
+        ) {
+          continue;
+        }
+        yield* evictSubdirForCap(entry, "spills");
+      }
     }
-  }
 
-  if (totalMediaBytes > mediaCapBytes) {
-    for (const entry of idleOldestFirst) {
-      if (totalMediaBytes <= mediaCapBytes) break;
-      if (evictedDirThreads.has(entry.candidate.threadId) || entry.media.bytes === 0) continue;
-      yield* evictDirs(entry, "cap");
+    if (totalMediaBytes > mediaCapBytes) {
+      for (const entry of idleOldestFirst) {
+        if (totalMediaBytes <= mediaCapBytes) break;
+        if (
+          evictedDirThreads.has(entry.candidate.threadId) ||
+          evictedMediaThreads.has(entry.candidate.threadId) ||
+          entry.media.bytes === 0
+        ) {
+          continue;
+        }
+        yield* evictSubdirForCap(entry, "media");
+      }
     }
-  }
 
-  const stateCap = yield* enforceGlobalStateBlobCap({
-    maxBytes: stateCapBytes,
-    isThreadActive: (threadId) => Effect.succeed(activeSet.has(threadId)),
-  });
-  capStateBytes += stateCap.bytesFreed;
-  blobsRemoved += stateCap.blobsRemoved;
-  for (const threadId of stateCap.evictedThreadIds) {
-    evictedAnyThreads.add(threadId);
+    const stateCap = yield* enforceGlobalStateBlobCap({
+      maxBytes: stateCapBytes,
+      isThreadActive: checkThreadActive,
+    });
+    capStateBytes += stateCap.bytesFreed;
+    blobsRemoved += stateCap.blobsRemoved;
+    for (const threadId of stateCap.evictedThreadIds) {
+      evictedAnyThreads.add(threadId);
+    }
   }
 
   const orphans = yield* sweepOrphanBlobs();

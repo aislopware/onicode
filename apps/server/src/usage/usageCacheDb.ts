@@ -2186,6 +2186,19 @@ export function hasPendingLegacyUsageJsonFiles(stateDir: string): boolean {
   );
 }
 
+/**
+ * Returns true when `usage-cache.sqlite` already has `import_state === 'complete'` and no legacy
+ * Antigravity JSON remains to reconcile, so `AntigravityUsage` can open or promote to SQLite even
+ * if a leftover/malformed legacy transcript JSON stays untouched on disk.
+ */
+export function canAntigravityOpenUsageCacheDb(stateDir: string): boolean {
+  if (NodeFS.existsSync(NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME))) {
+    return false;
+  }
+  const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+  return readUsageCacheRevision(dbPath) !== null;
+}
+
 function isExistingScanEntryNewer(existing: CachedFile, legacy: CachedFile): boolean {
   return (
     existing.provider === legacy.provider &&
@@ -2369,15 +2382,11 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
         return false;
       }
     };
-    const keepVerifiedSqliteWithMalformedLegacy = (
-      filePaths: readonly string[],
-      cause?: unknown,
-    ): OpenUsageCacheResult => {
+    const warnMalformedLegacy = (filePaths: readonly string[], cause?: unknown) => {
       emitWarning(
         "Skipping malformed leftover legacy usage JSON cache; keeping file untouched and continuing with verified usage-cache.sqlite",
         { filePaths, ...(cause === undefined ? {} : { cause }) },
       );
-      return { mode: "sqlite", db: db!, outcome: null, warnings };
     };
 
     // Parse legacy JSON files before taking the SQLite write lock.
@@ -2386,122 +2395,150 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
     let coveredSince = new Map<string, number>();
     let scanComplete = true;
     let scanIsCurrent = false;
+    let skippedMalformedTranscript = false;
 
     if (legacyTranscriptFiles.length > 0) {
       const chosen = legacyTranscriptFiles[0]!;
       let parsedDoc: unknown;
+      let transcriptParseFailed = false;
       try {
         const rawJson = NodeFS.readFileSync(chosen.filePath, "utf8");
         parsedDoc = JSON.parse(rawJson);
       } catch (parseCause) {
         if (isImportComplete()) {
-          return keepVerifiedSqliteWithMalformedLegacy([chosen.filePath], parseCause);
+          warnMalformedLegacy([chosen.filePath], parseCause);
+          skippedMalformedTranscript = true;
+          transcriptParseFailed = true;
+        } else {
+          throw parseCause;
         }
-        throw parseCause;
       }
-      if (
-        typeof parsedDoc === "object" &&
-        parsedDoc !== null &&
-        "version" in parsedDoc &&
-        typeof (parsedDoc as { readonly version?: unknown }).version === "number" &&
-        (parsedDoc as { readonly version: number }).version > CURRENT_SCAN_CACHE_JSON_VERSION
-      ) {
-        if (isImportComplete()) {
-          return keepVerifiedSqliteWithMalformedLegacy([chosen.filePath]);
+      if (!transcriptParseFailed) {
+        if (
+          typeof parsedDoc === "object" &&
+          parsedDoc !== null &&
+          "version" in parsedDoc &&
+          typeof (parsedDoc as { readonly version?: unknown }).version === "number" &&
+          (parsedDoc as { readonly version: number }).version > CURRENT_SCAN_CACHE_JSON_VERSION
+        ) {
+          if (isImportComplete()) {
+            warnMalformedLegacy([chosen.filePath]);
+            skippedMalformedTranscript = true;
+          } else {
+            db.close();
+            return { mode: "fallback-json", db: null, outcome: "failed" };
+          }
+        } else {
+          decodedScanCache = decodeScanCache(parsedDoc, options.formats);
+          const parsedScanDoc =
+            typeof parsedDoc === "object" && parsedDoc !== null && !Array.isArray(parsedDoc)
+              ? (parsedDoc as {
+                  readonly version?: unknown;
+                  readonly models?: unknown;
+                  readonly sessions?: unknown;
+                  readonly files?: unknown;
+                })
+              : null;
+          const rawFiles =
+            parsedScanDoc !== null &&
+            typeof parsedScanDoc.files === "object" &&
+            parsedScanDoc.files !== null &&
+            !Array.isArray(parsedScanDoc.files)
+              ? (parsedScanDoc.files as Record<string, unknown>)
+              : null;
+          const scanVersionValid =
+            parsedScanDoc !== null &&
+            typeof parsedScanDoc.version === "number" &&
+            parsedScanDoc.version >= MIN_SCAN_CACHE_JSON_VERSION &&
+            parsedScanDoc.version <= CURRENT_SCAN_CACHE_JSON_VERSION;
+          const scanTablesValid =
+            parsedScanDoc !== null &&
+            Array.isArray(parsedScanDoc.models) &&
+            parsedScanDoc.models.every((value): value is string => typeof value === "string") &&
+            Array.isArray(parsedScanDoc.sessions) &&
+            parsedScanDoc.sessions.every((value): value is string => typeof value === "string");
+          scanIsCurrent = chosen.isCurrentVersion;
+          scanComplete =
+            scanVersionValid &&
+            scanTablesValid &&
+            rawFiles !== null &&
+            Object.keys(rawFiles).length === decodedScanCache.size;
+          if (scanComplete) {
+            const parsedMeta = parseLegacySourcesAndCoverage(parsedDoc);
+            sourceAliases = parsedMeta.sourceAliases;
+            if (scanIsCurrent && decodedScanCache.size > 0) {
+              coveredSince = parsedMeta.coveredSince;
+            }
+          } else {
+            decodedScanCache = new Map();
+          }
         }
-        db.close();
-        return { mode: "fallback-json", db: null, outcome: "failed" };
-      }
-      decodedScanCache = decodeScanCache(parsedDoc, options.formats);
-      const parsedScanDoc =
-        typeof parsedDoc === "object" && parsedDoc !== null && !Array.isArray(parsedDoc)
-          ? (parsedDoc as {
-              readonly version?: unknown;
-              readonly models?: unknown;
-              readonly sessions?: unknown;
-              readonly files?: unknown;
-            })
-          : null;
-      const rawFiles =
-        parsedScanDoc !== null &&
-        typeof parsedScanDoc.files === "object" &&
-        parsedScanDoc.files !== null &&
-        !Array.isArray(parsedScanDoc.files)
-          ? (parsedScanDoc.files as Record<string, unknown>)
-          : null;
-      const scanVersionValid =
-        parsedScanDoc !== null &&
-        typeof parsedScanDoc.version === "number" &&
-        parsedScanDoc.version >= MIN_SCAN_CACHE_JSON_VERSION &&
-        parsedScanDoc.version <= CURRENT_SCAN_CACHE_JSON_VERSION;
-      const scanTablesValid =
-        parsedScanDoc !== null &&
-        Array.isArray(parsedScanDoc.models) &&
-        parsedScanDoc.models.every((value): value is string => typeof value === "string") &&
-        Array.isArray(parsedScanDoc.sessions) &&
-        parsedScanDoc.sessions.every((value): value is string => typeof value === "string");
-      scanIsCurrent = chosen.isCurrentVersion;
-      scanComplete =
-        scanVersionValid &&
-        scanTablesValid &&
-        rawFiles !== null &&
-        Object.keys(rawFiles).length === decodedScanCache.size;
-      const parsedMeta = parseLegacySourcesAndCoverage(parsedDoc);
-      sourceAliases = parsedMeta.sourceAliases;
-      if (scanIsCurrent && scanComplete && decodedScanCache.size > 0) {
-        coveredSince = parsedMeta.coveredSince;
       }
     }
 
     let agyComplete = true;
     let decodedAgyCache = new Map<string, CachedDatabase>();
+    let skippedMalformedAgy = false;
     if (hasLegacyAgy) {
       let parsedAgy: unknown;
+      let agyParseFailed = false;
       try {
         const rawAgy = NodeFS.readFileSync(legacyAgyPath, "utf8");
         parsedAgy = JSON.parse(rawAgy);
       } catch (parseCause) {
         if (isImportComplete()) {
-          return keepVerifiedSqliteWithMalformedLegacy([legacyAgyPath], parseCause);
+          warnMalformedLegacy([legacyAgyPath], parseCause);
+          skippedMalformedAgy = true;
+          agyParseFailed = true;
+        } else {
+          throw parseCause;
         }
-        throw parseCause;
       }
-      if (
-        typeof parsedAgy === "object" &&
-        parsedAgy !== null &&
-        "version" in parsedAgy &&
-        typeof (parsedAgy as { readonly version?: unknown }).version === "number" &&
-        (parsedAgy as { readonly version: number }).version > CURRENT_ANTIGRAVITY_CACHE_JSON_VERSION
-      ) {
-        if (isImportComplete()) {
-          return keepVerifiedSqliteWithMalformedLegacy([legacyAgyPath]);
+      if (!agyParseFailed) {
+        if (
+          typeof parsedAgy === "object" &&
+          parsedAgy !== null &&
+          "version" in parsedAgy &&
+          typeof (parsedAgy as { readonly version?: unknown }).version === "number" &&
+          (parsedAgy as { readonly version: number }).version >
+            CURRENT_ANTIGRAVITY_CACHE_JSON_VERSION
+        ) {
+          if (isImportComplete()) {
+            warnMalformedLegacy([legacyAgyPath]);
+            skippedMalformedAgy = true;
+          } else {
+            db.close();
+            return { mode: "fallback-json", db: null, outcome: "failed" };
+          }
+        } else {
+          decodedAgyCache = decodeAntigravityUsageCache(parsedAgy);
+          const parsedAgyDoc =
+            typeof parsedAgy === "object" && parsedAgy !== null && !Array.isArray(parsedAgy)
+              ? (parsedAgy as {
+                  readonly version?: unknown;
+                  readonly strings?: unknown;
+                  readonly databases?: unknown;
+                })
+              : null;
+          const rawDatabases =
+            parsedAgyDoc !== null &&
+            typeof parsedAgyDoc.databases === "object" &&
+            parsedAgyDoc.databases !== null &&
+            !Array.isArray(parsedAgyDoc.databases)
+              ? (parsedAgyDoc.databases as Record<string, unknown>)
+              : null;
+          agyComplete =
+            parsedAgyDoc !== null &&
+            parsedAgyDoc.version === CURRENT_ANTIGRAVITY_CACHE_JSON_VERSION &&
+            Array.isArray(parsedAgyDoc.strings) &&
+            parsedAgyDoc.strings.every((value): value is string => typeof value === "string") &&
+            rawDatabases !== null &&
+            Object.keys(rawDatabases).length === decodedAgyCache.size;
+          if (!agyComplete) {
+            decodedAgyCache = new Map();
+          }
         }
-        db.close();
-        return { mode: "fallback-json", db: null, outcome: "failed" };
       }
-      decodedAgyCache = decodeAntigravityUsageCache(parsedAgy);
-      const parsedAgyDoc =
-        typeof parsedAgy === "object" && parsedAgy !== null && !Array.isArray(parsedAgy)
-          ? (parsedAgy as {
-              readonly version?: unknown;
-              readonly strings?: unknown;
-              readonly databases?: unknown;
-            })
-          : null;
-      const rawDatabases =
-        parsedAgyDoc !== null &&
-        typeof parsedAgyDoc.databases === "object" &&
-        parsedAgyDoc.databases !== null &&
-        !Array.isArray(parsedAgyDoc.databases)
-          ? (parsedAgyDoc.databases as Record<string, unknown>)
-          : null;
-      agyComplete =
-        parsedAgyDoc !== null &&
-        parsedAgyDoc.version === CURRENT_ANTIGRAVITY_CACHE_JSON_VERSION &&
-        Array.isArray(parsedAgyDoc.strings) &&
-        parsedAgyDoc.strings.every((value): value is string => typeof value === "string") &&
-        rawDatabases !== null &&
-        Object.keys(rawDatabases).length === decodedAgyCache.size;
     }
 
     // Never complete migration or delete legacy JSON files if any legacy entry was rejected.
@@ -2522,19 +2559,37 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
         throw cause;
       }
       if (alreadyComplete) {
-        const malformedPaths = [
-          ...(!scanComplete && legacyTranscriptFiles[0] !== undefined
-            ? [legacyTranscriptFiles[0].filePath]
-            : []),
-          ...(!agyComplete && hasLegacyAgy ? [legacyAgyPath] : []),
-        ];
-        if (malformedPaths.length > 0 && hasPendingLegacyUsageJsonFiles(options.stateDir)) {
-          return keepVerifiedSqliteWithMalformedLegacy(malformedPaths);
+        const malformedPaths: string[] = [];
+        if (!scanComplete && legacyTranscriptFiles[0] !== undefined) {
+          skippedMalformedTranscript = true;
+          if (NodeFS.existsSync(legacyTranscriptFiles[0].filePath)) {
+            malformedPaths.push(legacyTranscriptFiles[0].filePath);
+          }
         }
-        return { mode: "sqlite", db, outcome: null };
+        if (!agyComplete && hasLegacyAgy) {
+          skippedMalformedAgy = true;
+          if (NodeFS.existsSync(legacyAgyPath)) {
+            malformedPaths.push(legacyAgyPath);
+          }
+        }
+        if (malformedPaths.length > 0) {
+          warnMalformedLegacy(malformedPaths);
+        }
+      } else {
+        db.close();
+        return { mode: "fallback-json", db: null, outcome: "mismatch" };
       }
-      db.close();
-      return { mode: "fallback-json", db: null, outcome: "mismatch" };
+    }
+
+    const hasTranscriptToProcess = legacyTranscriptFiles.length > 0 && !skippedMalformedTranscript;
+    const hasAgyToProcess = hasLegacyAgy && !skippedMalformedAgy;
+    if (!hasTranscriptToProcess && !hasAgyToProcess) {
+      return {
+        mode: "sqlite",
+        db,
+        outcome: null,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      };
     }
 
     let expectedParity = computeParityFromCaches(decodedScanCache, decodedAgyCache);
@@ -2548,8 +2603,10 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
     let reconciledIncludeTranscripts = false;
     try {
       if (db.getImportState() === "complete") {
-        const stillHasTranscript = legacyTranscriptFiles.some((c) => NodeFS.existsSync(c.filePath));
-        const stillHasAgy = hasLegacyAgy && NodeFS.existsSync(legacyAgyPath);
+        const stillHasTranscript =
+          hasTranscriptToProcess &&
+          legacyTranscriptFiles.some((c) => NodeFS.existsSync(c.filePath));
+        const stillHasAgy = hasAgyToProcess && NodeFS.existsSync(legacyAgyPath);
         if (!stillHasTranscript && !stillHasAgy) {
           alreadyImported = true;
           rawDb.exec("ROLLBACK");
@@ -2874,7 +2931,12 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
     }
 
     if (alreadyImported) {
-      return { mode: "sqlite", db, outcome: null };
+      return {
+        mode: "sqlite",
+        db,
+        outcome: null,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      };
     }
 
     // Step 3: Close, reopen, and verify parity AGAIN against persisted on-disk SQLite.
@@ -2957,18 +3019,25 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
       }
     }
 
-    for (const candidate of legacyTranscriptFiles) {
-      try {
-        NodeFS.unlinkSync(candidate.filePath);
-      } catch {}
+    if (hasTranscriptToProcess) {
+      for (const candidate of legacyTranscriptFiles) {
+        try {
+          NodeFS.unlinkSync(candidate.filePath);
+        } catch {}
+      }
     }
-    if (hasLegacyAgy) {
+    if (hasAgyToProcess) {
       try {
         NodeFS.unlinkSync(legacyAgyPath);
       } catch {}
     }
 
-    return { mode: "sqlite", db, outcome: "migrated" };
+    return {
+      mode: "sqlite",
+      db,
+      outcome: "migrated",
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
   } catch (cause) {
     try {
       db?.close();
@@ -2984,9 +3053,8 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
 }
 
 /**
- * Opens `usage-cache.sqlite` for Antigravity usage persistence.
- * If legacy transcript JSON files also exist and migration has not yet completed, defers combined
- * two-file atomic migration to `UsageService` and reads legacy Antigravity JSON read-only.
+ * Opens `usage-cache.sqlite` for Antigravity persistence when `import_state === 'complete'` and no
+ * legacy Antigravity JSON remains; otherwise defers combined migration to `UsageService`.
  */
 export function openAntigravityUsageCacheDb(options: {
   readonly stateDir: string;
@@ -2997,14 +3065,7 @@ export function openAntigravityUsageCacheDb(options: {
 }): OpenUsageCacheResult {
   const dbPath = NodePath.join(options.stateDir, USAGE_CACHE_DB_FILE_NAME);
   const legacyTranscriptFiles = findLegacyTranscriptJsonFiles(options.stateDir);
-  const hasLegacyAgy = NodeFS.existsSync(
-    NodePath.join(options.stateDir, ANTIGRAVITY_CACHE_FILE_NAME),
-  );
-  if (
-    legacyTranscriptFiles.length === 0 &&
-    !hasLegacyAgy &&
-    readUsageCacheRevision(dbPath) !== null
-  ) {
+  if (canAntigravityOpenUsageCacheDb(options.stateDir)) {
     let db: UsageCacheDb | undefined;
     try {
       db = UsageCacheDb.open(dbPath, options.openOptions);

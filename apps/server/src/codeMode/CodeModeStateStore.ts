@@ -397,13 +397,50 @@ export const enforceGlobalStateBlobCap = Effect.fn("CodeModeStateStore.enforceGl
         julianday(COALESCE(NULLIF(t.updated_at, ''), MAX(c.completed_at))) ASC,
         c.thread_id ASC
     `;
+    const isThreadActiveInSql = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const [row] = yield* sql<{ readonly active: number }>`
+        SELECT (
+          EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS t
+            WHERE t.thread_id = ${threadId} AND t.deleted_at IS NULL
+          )
+          AND (
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS r
+              WHERE r.thread_id = ${threadId}
+                AND r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests AS req
+              WHERE req.thread_id = ${threadId}
+                AND req.status IN ('pending', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents AS sub
+              WHERE sub.thread_id = ${threadId}
+                AND sub.status IN ('pending', 'starting', 'running', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox AS eff
+              WHERE eff.thread_id = ${threadId}
+                AND eff.status IN ('pending', 'running')
+            )
+          )
+        ) AS active
+      `;
+      return row?.active === 1;
+    });
     const evictedThreadIds: Array<ThreadId> = [];
     let current = initial;
     let blobsRemoved = 0;
     let bytesFreed = 0;
     for (const candidate of candidates) {
       if (current.bytes <= maxBytes) break;
-      if (options?.isThreadActive && (yield* options.isThreadActive(candidate.thread_id))) {
+      if (
+        (yield* isThreadActiveInSql(candidate.thread_id)) ||
+        (options?.isThreadActive !== undefined &&
+          (yield* options.isThreadActive(candidate.thread_id)))
+      ) {
         continue;
       }
       yield* cleanupThreadState(candidate.thread_id);

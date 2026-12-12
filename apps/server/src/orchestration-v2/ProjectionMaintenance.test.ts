@@ -14,6 +14,7 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  ServerSettingsError,
   ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
@@ -1281,5 +1282,89 @@ it.effect(
         SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ${deletedThreadId}
       `;
       assert.strictEqual(tombstone?.title, ProjectionMaintenance.DELETED_THREAD_TITLE);
+    }).pipe(Effect.provide(Layer.merge(layerTest, ServerSettings.layerTest()))),
+);
+
+it.effect(
+  "fails closed and skips cold payload compaction when ServerSettingsService.getSettings fails",
+  () =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const baseSettings = yield* ServerSettings.ServerSettingsService;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:settings-failure:live");
+
+      yield* sink.write({
+        events: [
+          {
+            ...threadCreated(makeThread(threadId, now), now),
+            id: EventId.make("evt:settings-failure:create"),
+          },
+          {
+            id: EventId.make("evt:settings-failure:item"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:settings-failure:live"),
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Live item",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "command_execution",
+              input: "echo live",
+              output: "live-content-".repeat(80),
+              exitCode: 0,
+            },
+          },
+        ],
+      });
+
+      yield* TestClock.adjust("8 days");
+
+      const failingSettings = ServerSettings.ServerSettingsService.of({
+        ...baseSettings,
+        getSettings: Effect.fail(
+          new ServerSettingsError({
+            settingsPath: "<memory>",
+            operation: "read-file",
+            cause: new Error("simulated settings read failure"),
+          }),
+        ),
+      });
+
+      const compactWhenSettingsFail = yield* maintenance
+        .compactColdPayloads()
+        .pipe(Effect.provideService(ServerSettings.ServerSettingsService, failingSettings));
+      assert.strictEqual(compactWhenSettingsFail.compactedTurnItems, 0);
+      assert.strictEqual(compactWhenSettingsFail.chunksWritten, 0);
+
+      const pruneWhenSettingsFail = yield* maintenance
+        .pruneEventStore()
+        .pipe(Effect.provideService(ServerSettings.ServerSettingsService, failingSettings));
+      assert.strictEqual(pruneWhenSettingsFail.compactedColdTurnItemCount, 0);
+      assert.strictEqual(pruneWhenSettingsFail.compactedColdNodeCount, 0);
+
+      const [stillHot] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = 'item:settings-failure:live'
+      `;
+      assert.isFalse(ColdPayloadStore.isColdStubJson(stillHot!.payload_json));
+
+      // Confirm the same item compacts normally once getSettings succeeds with the default 7 days.
+      const compactedNormally = yield* maintenance.compactColdPayloads();
+      assert.strictEqual(compactedNormally.compactedTurnItems, 1);
+      assert.strictEqual(compactedNormally.chunksWritten, 1);
     }).pipe(Effect.provide(Layer.merge(layerTest, ServerSettings.layerTest()))),
 );

@@ -1025,7 +1025,10 @@ export interface SentryMetricsApi {
   readonly count: (
     name: string,
     value: number,
-    options: { readonly attributes: Record<string, string> },
+    options: {
+      readonly unit?: FeatureMetricUnit;
+      readonly attributes: Record<string, string>;
+    },
   ) => void;
   readonly distribution: (
     name: string,
@@ -1110,7 +1113,10 @@ const recordMetric = Effect.fnUntraced(function* (
   const parent = yield* Effect.option(Effect.currentParentSpan);
   const record = () =>
     metric.kind === "counter"
-      ? sink.count(metric.name, value, { attributes: kept })
+      ? sink.count(metric.name, value, {
+          ...(metric.unit === "none" ? {} : { unit: metric.unit }),
+          attributes: kept,
+        })
       : sink.distribution(metric.name, value, { unit: metric.unit, attributes: kept });
   // A metric must never fail the feature that records it.
   yield* Effect.sync(() =>

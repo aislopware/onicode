@@ -1039,8 +1039,8 @@ function collectExplicitStorageRetentionNulls(
       : undefined;
   const patchStorage = patch?.storageCleanup as Record<string, unknown> | undefined;
   for (const key of STORAGE_RETENTION_KEYS) {
-    if (locked.has("storageCleanup") || locked.has(`storageCleanup.${key}`)) continue;
-    if (patchStorage && Object.hasOwn(patchStorage, key)) {
+    const isLocked = locked.has("storageCleanup") || locked.has(`storageCleanup.${key}`);
+    if (!isLocked && patchStorage && Object.hasOwn(patchStorage, key)) {
       if (patchStorage[key] === null) explicit.add(key);
     } else if (storedStorage && Object.hasOwn(storedStorage, key) && storedStorage[key] === null) {
       explicit.add(key);

@@ -22,14 +22,13 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import {
-  hasPendingLegacyUsageJsonFiles,
+  canAntigravityOpenUsageCacheDb,
   isSqliteBusyError,
   isSqliteCorruptionOrIoError,
   isSqliteFullError,
   isSqliteTransientWriteError,
   openAntigravityUsageCacheDb,
   quarantineUsageCacheDb,
-  readUsageCacheRevision,
   safeCloseUsageCacheDb,
   USAGE_CACHE_DB_FILE_NAME,
   UsageCacheDb,
@@ -143,9 +142,7 @@ const make = Effect.gen(function* () {
   const tryPromoteDeferredToSqliteUnlocked = Effect.gen(function* () {
     if (loadedMode !== "deferred-json" || cacheDb !== null) return false;
     const readyForSqlite = yield* Effect.try({
-      try: () =>
-        !hasPendingLegacyUsageJsonFiles(host.paths.stateDir) &&
-        readUsageCacheRevision(usageCacheDbPath) !== null,
+      try: () => canAntigravityOpenUsageCacheDb(host.paths.stateDir),
       catch: (cause) => new AntigravityUsageSqliteError({ cause }),
     }).pipe(Effect.orElseSucceed(() => false));
     if (!readyForSqlite) return false;
@@ -440,9 +437,7 @@ const make = Effect.gen(function* () {
         if (loadedMode === "sqlite") return;
         // Never fall back to writing legacy JSON if SQLite migration already succeeded cleanly.
         const hasCompletedCleanSqlite = yield* Effect.try({
-          try: () =>
-            !hasPendingLegacyUsageJsonFiles(host.paths.stateDir) &&
-            readUsageCacheRevision(usageCacheDbPath) !== null,
+          try: () => canAntigravityOpenUsageCacheDb(host.paths.stateDir),
           catch: (cause) => new AntigravityUsageSqliteError({ cause }),
         }).pipe(Effect.orElseSucceed(() => false));
         if (hasCompletedCleanSqlite) {

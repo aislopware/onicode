@@ -382,6 +382,18 @@ export const AntigravitySessionGcRunner = Context.Reference<AntigravitySessionGc
   { defaultValue: () => runAntigravitySessionGc },
 );
 
+export interface CodeModeCleanupCapOverrides {
+  readonly spillsCapBytes?: number;
+  readonly mediaCapBytes?: number;
+  readonly stateCapBytes?: number;
+}
+
+/** Optional overrides for code-mode global cap ceilings; defaults to production 256/512/512 MiB caps. */
+export const CodeModeCleanupCaps = Context.Reference<CodeModeCleanupCapOverrides>(
+  "onicode/storageCleanup/CodeModeCleanupCaps",
+  { defaultValue: () => ({}) },
+);
+
 export class StorageCleanup extends Context.Service<
   StorageCleanup,
   {
@@ -412,6 +424,7 @@ const make = Effect.gen(function* () {
   const codeModeDirs = yield* Effect.serviceOption(CodeModeDirs.CodeModeDirs);
   const execControl = yield* Effect.serviceOption(HubExecControl.HubExecControl);
   const antigravityGcRunner = yield* AntigravitySessionGcRunner;
+  const codeModeCleanupCaps = yield* CodeModeCleanupCaps;
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const orphanSizes = new Map<string, number | null>();
   const stateContext = yield* Effect.context<
@@ -2600,6 +2613,91 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const hasLiveProviderSessionForThread = Effect.fn(
+    "StorageCleanup.hasLiveProviderSessionForThread",
+  )(function* (threadId: ThreadId): Effect.fn.Return<boolean> {
+    const rowsExit = yield* Effect.exit(
+      sql<{ readonly providerSessionId: string | null }>`
+        SELECT provider_session_id AS "providerSessionId"
+        FROM orchestration_v2_projection_provider_sessions
+        WHERE thread_id = ${threadId} AND status != 'stopped'
+        UNION
+        SELECT provider_session_id AS "providerSessionId"
+        FROM orchestration_v2_projection_provider_threads
+        WHERE thread_id = ${threadId} AND provider_session_id IS NOT NULL
+      `.pipe(NodeSqliteClient.readOnly),
+    );
+    if (Exit.isFailure(rowsExit)) return true;
+    for (const row of rowsExit.value) {
+      if (typeof row.providerSessionId !== "string" || row.providerSessionId.length === 0) {
+        continue;
+      }
+      const live = yield* providerSessions
+        .isLive(row.providerSessionId as ProviderSessionId)
+        .pipe(Effect.catchCause(() => Effect.succeed(true)));
+      if (live) return true;
+    }
+    return false;
+  });
+
+  const isCodeModeThreadActive = Effect.fn("StorageCleanup.isCodeModeThreadActive")(function* (
+    threadId: ThreadId,
+  ): Effect.fn.Return<boolean> {
+    if (Option.isSome(execControl)) {
+      const hasActiveExec = yield* execControl.value
+        .hasActiveExec(threadId)
+        .pipe(Effect.orElseSucceed(() => true));
+      if (hasActiveExec) return true;
+    }
+    if (yield* hasLiveProviderSessionForThread(threadId)) return true;
+    const latestSettingsExit = yield* Effect.exit(settingsService.getSettings);
+    if (Exit.isFailure(latestSettingsExit)) return true;
+    const shellExit = yield* Effect.exit(projections.getThreadShell(threadId));
+    if (Exit.isFailure(shellExit)) return true;
+    const checkNow = yield* Clock.currentTimeMillis;
+    if (
+      shellExit.value !== null &&
+      shellExit.value.deletedAt === null &&
+      !threadIdle(shellExit.value, checkNow, latestSettingsExit.value)
+    ) {
+      return true;
+    }
+    const sqlActiveExit = yield* Effect.exit(
+      sql<{ readonly active: number }>`
+        SELECT (
+          EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS t
+            WHERE t.thread_id = ${threadId} AND t.deleted_at IS NULL
+          )
+          AND (
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS r
+              WHERE r.thread_id = ${threadId}
+                AND r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests AS req
+              WHERE req.thread_id = ${threadId}
+                AND req.status IN ('pending', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents AS sub
+              WHERE sub.thread_id = ${threadId}
+                AND sub.status IN ('pending', 'starting', 'running', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox AS eff
+              WHERE eff.thread_id = ${threadId}
+                AND eff.status IN ('pending', 'running')
+            )
+          )
+        ) AS active
+      `.pipe(NodeSqliteClient.readOnly),
+    );
+    if (Exit.isFailure(sqlActiveExit)) return true;
+    return sqlActiveExit.value[0]?.active === 1;
+  });
+
   const collectCodeModeCandidates = Effect.fn("StorageCleanup.collectCodeModeCandidates")(
     function* (serverSettings: ServerSettings, now: number) {
       const snapshot = yield* readThreads();
@@ -2610,6 +2708,7 @@ const make = Effect.gen(function* () {
         const hasActiveExec = Option.isSome(execControl)
           ? yield* execControl.value.hasActiveExec(thread.id).pipe(Effect.orElseSucceed(() => true))
           : false;
+        const hasLiveSession = yield* hasLiveProviderSessionForThread(thread.id);
         const idleAtMs = Math.max(
           storageCleanupActivityAt(thread),
           thread.settledAt == null ? 0 : DateTime.toEpochMillis(thread.settledAt),
@@ -2618,7 +2717,7 @@ const make = Effect.gen(function* () {
         candidates.push({
           threadId: thread.id,
           idleAtMs,
-          active: !threadIdle(thread, now, serverSettings) || hasActiveExec,
+          active: !threadIdle(thread, now, serverSettings) || hasActiveExec || hasLiveSession,
         });
       }
       const sqlThreads = yield* sql<{
@@ -2666,13 +2765,14 @@ const make = Effect.gen(function* () {
               .hasActiveExec(row.threadId)
               .pipe(Effect.orElseSucceed(() => true))
           : false;
+        const hasLiveSession = yield* hasLiveProviderSessionForThread(row.threadId);
         const parsed = [row.updatedAt, row.createdAt, row.archivedAt]
           .map((value) => (value ? Date.parse(value) : Number.NaN))
           .filter(Number.isFinite);
         candidates.push({
           threadId: row.threadId,
           idleAtMs: parsed.length > 0 ? Math.max(...parsed) : now,
-          active: row.active === 1 || hasActiveExec,
+          active: row.active === 1 || hasActiveExec || hasLiveSession,
         });
       }
       return candidates;
@@ -2683,14 +2783,26 @@ const make = Effect.gen(function* () {
     serverSettings: ServerSettings,
     now: number,
     afterDays: number | null,
+    enforceCaps: boolean,
   ) {
     const candidates = yield* collectCodeModeCandidates(serverSettings, now);
     return yield* sweepCodeModeArtifacts({
       stateDir: config.stateDir,
       now,
       afterDays,
+      enforceCaps,
       candidates,
       cleanupThread: cleanupCodeModeThread,
+      isThreadActive: isCodeModeThreadActive,
+      ...(codeModeCleanupCaps.spillsCapBytes === undefined
+        ? {}
+        : { spillsCapBytes: codeModeCleanupCaps.spillsCapBytes }),
+      ...(codeModeCleanupCaps.mediaCapBytes === undefined
+        ? {}
+        : { mediaCapBytes: codeModeCleanupCaps.mediaCapBytes }),
+      ...(codeModeCleanupCaps.stateCapBytes === undefined
+        ? {}
+        : { stateCapBytes: codeModeCleanupCaps.stateCapBytes }),
     });
   });
 
@@ -2700,8 +2812,20 @@ const make = Effect.gen(function* () {
     threadId: string | null,
     now: number,
     serverSettings: ServerSettings,
+    unreadableLiveThread = false,
   ): AntigravityKnownThreadInfo => {
-    if (shell === null || shell.deletedAt !== null) {
+    if (shell === null) {
+      return {
+        ...(threadId === null ? {} : { threadId }),
+        providerThreadId,
+        idle: threadId === null || !unreadableLiveThread,
+        pinned: false,
+        hasActiveRun: false,
+        hasPendingRequest: false,
+        hasPendingBackgroundWork: false,
+      };
+    }
+    if (shell.deletedAt !== null) {
       return {
         ...(threadId === null ? {} : { threadId }),
         providerThreadId,
@@ -2726,6 +2850,44 @@ const make = Effect.gen(function* () {
       hasPendingBackgroundWork,
     };
   };
+
+  const mergeAntigravityKnownThreadInfo = (
+    existing: AntigravityKnownThreadInfo | undefined,
+    next: AntigravityKnownThreadInfo,
+  ): AntigravityKnownThreadInfo =>
+    existing === undefined
+      ? next
+      : {
+          ...next,
+          ...(next.threadId !== undefined
+            ? { threadId: next.threadId }
+            : existing.threadId !== undefined
+              ? { threadId: existing.threadId }
+              : {}),
+          ...(next.providerThreadId !== undefined
+            ? { providerThreadId: next.providerThreadId }
+            : existing.providerThreadId !== undefined
+              ? { providerThreadId: existing.providerThreadId }
+              : {}),
+          idle: existing.idle && next.idle,
+          pinned: existing.pinned || next.pinned,
+          hasActiveRun: existing.hasActiveRun || next.hasActiveRun,
+          hasPendingRequest: existing.hasPendingRequest || next.hasPendingRequest,
+          hasPendingBackgroundWork:
+            existing.hasPendingBackgroundWork || next.hasPendingBackgroundWork,
+        };
+
+  const antigravityThreadExistsLiveInSql = Effect.fn(
+    "StorageCleanup.antigravityThreadExistsLiveInSql",
+  )(function* (threadId: string) {
+    const rows = yield* sql<{ readonly existsLive: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId} AND deleted_at IS NULL
+      ) AS "existsLive"
+    `.pipe(NodeSqliteClient.readOnly);
+    return rows[0]?.existsLive === 1;
+  });
 
   const cleanAntigravitySessions = Effect.fn("StorageCleanup.cleanAntigravitySessions")(function* (
     serverSettings: ServerSettings,
@@ -2769,57 +2931,65 @@ const make = Effect.gen(function* () {
           THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
           ELSE NULL END AS "nativeId"
       FROM orchestration_v2_projection_provider_threads
-      WHERE provider = 'antigravity'
+      WHERE COALESCE(driver, provider) = 'antigravity'
     `.pipe(NodeSqliteClient.readOnly);
 
     const knownThreads = new Map<string, AntigravityKnownThreadInfo>();
     const sessionsByConversation = new Map<string, Set<ProviderSessionId>>();
-    const providerRowByConversation = new Map<
-      string,
-      { readonly providerThreadId: string; readonly threadId: string | null }
-    >();
     for (const row of providerThreadRows) {
       if (typeof row.nativeId !== "string" || row.nativeId.length === 0) continue;
       if (typeof row.providerThreadId !== "string") continue;
-      providerRowByConversation.set(row.nativeId, {
-        providerThreadId: row.providerThreadId,
-        threadId: typeof row.threadId === "string" ? row.threadId : null,
-      });
       if (typeof row.providerSessionId === "string" && row.providerSessionId.length > 0) {
         const set = sessionsByConversation.get(row.nativeId) ?? new Set<ProviderSessionId>();
         set.add(row.providerSessionId as ProviderSessionId);
         sessionsByConversation.set(row.nativeId, set);
       }
-      const shell = row.threadId !== null ? (shellsById.get(row.threadId) ?? null) : null;
+      const threadId = typeof row.threadId === "string" ? row.threadId : null;
+      const shell = threadId !== null ? (shellsById.get(threadId) ?? null) : null;
+      const unreadableLive =
+        shell === null && threadId !== null
+          ? yield* antigravityThreadExistsLiveInSql(threadId).pipe(Effect.orElseSucceed(() => true))
+          : false;
       const info = buildAntigravityKnownThreadInfo(
         shell,
         row.providerThreadId,
-        row.threadId,
+        threadId,
         now,
         serverSettings,
+        unreadableLive,
       );
-      const existing = knownThreads.get(row.nativeId);
       knownThreads.set(
         row.nativeId,
-        existing === undefined
-          ? info
-          : {
-              ...info,
-              idle: existing.idle && info.idle,
-              pinned: existing.pinned || info.pinned,
-              hasActiveRun: existing.hasActiveRun || info.hasActiveRun,
-              hasPendingRequest: existing.hasPendingRequest || info.hasPendingRequest,
-              hasPendingBackgroundWork:
-                existing.hasPendingBackgroundWork || info.hasPendingBackgroundWork,
-            },
+        mergeAntigravityKnownThreadInfo(knownThreads.get(row.nativeId), info),
       );
     }
 
     const recheckThread = Effect.fn("StorageCleanup.recheckAntigravityThread")(function* (
       conversationId: string,
-    ) {
-      const ref = providerRowByConversation.get(conversationId);
-      if (ref === undefined) return undefined;
+    ): Effect.fn.Return<AntigravityKnownThreadInfo | undefined, AntigravitySessionGcCallbackError> {
+      const matchingRows = yield* sql<{
+        readonly providerThreadId: string;
+        readonly threadId: string | null;
+      }>`
+        SELECT
+          provider_thread_id AS "providerThreadId",
+          thread_id AS "threadId"
+        FROM orchestration_v2_projection_provider_threads
+        WHERE COALESCE(driver, provider) = 'antigravity'
+          AND CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+            ELSE NULL END = ${conversationId}
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError(
+          (cause) =>
+            new AntigravitySessionGcCallbackError({
+              message: "Failed to query Antigravity provider threads while rechecking thread",
+              cause,
+            }),
+        ),
+      );
+      if (matchingRows.length === 0) return undefined;
       const latestSettings = yield* settingsService.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -2829,32 +2999,73 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      const latestShell =
-        ref.threadId !== null
-          ? yield* projections.getThreadShell(ref.threadId as ThreadId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AntigravitySessionGcCallbackError({
-                    message: "Failed to read thread shell while rechecking Antigravity thread",
-                    cause,
-                  }),
-              ),
-            )
-          : null;
-      return buildAntigravityKnownThreadInfo(
-        latestShell,
-        ref.providerThreadId,
-        ref.threadId,
-        yield* Clock.currentTimeMillis,
-        latestSettings,
-      );
+      const recheckNow = yield* Clock.currentTimeMillis;
+      let merged: AntigravityKnownThreadInfo | undefined;
+      for (const row of matchingRows) {
+        if (typeof row.providerThreadId !== "string") continue;
+        const threadId = typeof row.threadId === "string" ? row.threadId : null;
+        const latestShell =
+          threadId !== null
+            ? yield* projections.getThreadShell(threadId as ThreadId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AntigravitySessionGcCallbackError({
+                      message: "Failed to read thread shell while rechecking Antigravity thread",
+                      cause,
+                    }),
+                ),
+              )
+            : null;
+        const unreadableLive =
+          latestShell === null && threadId !== null
+            ? yield* antigravityThreadExistsLiveInSql(threadId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AntigravitySessionGcCallbackError({
+                      message:
+                        "Failed to verify thread existence while rechecking Antigravity thread",
+                      cause,
+                    }),
+                ),
+              )
+            : false;
+        const info = buildAntigravityKnownThreadInfo(
+          latestShell,
+          row.providerThreadId,
+          threadId,
+          recheckNow,
+          latestSettings,
+          unreadableLive,
+        );
+        merged = mergeAntigravityKnownThreadInfo(merged, info);
+      }
+      return merged;
     });
 
     const isSessionLive = Effect.fn("StorageCleanup.isAntigravitySessionLive")(function* (
       conversationId: string,
-    ) {
-      const sessionIds = sessionsByConversation.get(conversationId);
-      if (sessionIds === undefined || sessionIds.size === 0) return false;
+    ): Effect.fn.Return<boolean | undefined, AntigravitySessionGcCallbackError> {
+      const liveRowsExit = yield* Effect.exit(
+        sql<{ readonly providerSessionId: string | null }>`
+          SELECT provider_session_id AS "providerSessionId"
+          FROM orchestration_v2_projection_provider_threads
+          WHERE COALESCE(driver, provider) = 'antigravity'
+            AND provider_session_id IS NOT NULL
+            AND CASE WHEN json_valid(payload_json)
+              THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+              ELSE NULL END = ${conversationId}
+        `.pipe(NodeSqliteClient.readOnly),
+      );
+      if (Exit.isFailure(liveRowsExit)) return undefined;
+      const sessionIds = new Set<ProviderSessionId>(
+        sessionsByConversation.get(conversationId) ?? [],
+      );
+      for (const row of liveRowsExit.value) {
+        if (typeof row.providerSessionId === "string" && row.providerSessionId.length > 0) {
+          sessionIds.add(row.providerSessionId as ProviderSessionId);
+        }
+      }
+      if (sessionIds.size === 0) return false;
       for (const sessionId of sessionIds) {
         const live = yield* providerSessions
           .isLive(sessionId)
@@ -2864,31 +3075,35 @@ const make = Effect.gen(function* () {
       return false;
     });
 
-    const markProviderThreadError = (_conversationId: string, info: AntigravityKnownThreadInfo) => {
-      if (info.providerThreadId === undefined) return Effect.void;
-      const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
-      return sql`
-        UPDATE orchestration_v2_projection_provider_threads
-        SET
-          status = 'error',
-          updated_at = ${nowIso},
-          payload_json = CASE
-            WHEN json_valid(payload_json)
-            THEN json_set(payload_json, '$.status', 'error', '$.updatedAt', ${nowIso})
-            ELSE payload_json
-          END
-        WHERE provider_thread_id = ${info.providerThreadId}
-      `.pipe(
-        Effect.asVoid,
-        Effect.mapError(
-          (cause) =>
-            new AntigravitySessionGcCallbackError({
-              message: "Failed to mark Antigravity provider thread as error",
-              cause,
-            }),
-        ),
-      );
-    };
+    const markProviderThreadError = Effect.fn("StorageCleanup.markAntigravityProviderThreadError")(
+      function* (conversationId: string, _info: AntigravityKnownThreadInfo) {
+        const nowIso = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+        yield* sql`
+          UPDATE orchestration_v2_projection_provider_threads
+          SET
+            status = 'error',
+            updated_at = ${nowIso},
+            payload_json = CASE
+              WHEN json_valid(payload_json)
+              THEN json_set(payload_json, '$.status', 'error', '$.updatedAt', ${nowIso})
+              ELSE payload_json
+            END
+          WHERE COALESCE(driver, provider) = 'antigravity'
+            AND CASE WHEN json_valid(payload_json)
+              THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+              ELSE NULL END = ${conversationId}
+        `.pipe(
+          Effect.asVoid,
+          Effect.mapError(
+            (cause) =>
+              new AntigravitySessionGcCallbackError({
+                message: "Failed to mark Antigravity provider thread as error",
+                cause,
+              }),
+          ),
+        );
+      },
+    );
 
     const unknownAfterDays = Math.max(ANTIGRAVITY_UNKNOWN_MIN_DAYS, days);
     let bytes = 0;
@@ -2925,7 +3140,9 @@ const make = Effect.gen(function* () {
       familiesSkipped += result.skippedFamilyCount;
       keptUserBytes += result.keptUserBytes;
     }
-    return ranAny ? { bytes, familiesRemoved, familiesSkipped, keptUserBytes } : undefined;
+    return ranAny && (bytes > 0 || familiesRemoved > 0 || familiesSkipped > 0)
+      ? { bytes, familiesRemoved, familiesSkipped, keptUserBytes }
+      : undefined;
   });
 
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
@@ -3067,6 +3284,7 @@ const make = Effect.gen(function* () {
       serverSettings,
       now,
       deferAutomaticDeletions ? null : settings.codeModeArtifactsAfterDays,
+      !deferAutomaticDeletions,
     ).pipe(
       Effect.provide(stateContext),
       Effect.catch((error) =>
