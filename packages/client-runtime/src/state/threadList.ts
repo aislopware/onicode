@@ -2,6 +2,7 @@ import {
   ProjectId,
   type EnvironmentId,
   type ScopedProjectRef,
+  type ThreadGroup,
   type ThreadId,
 } from "@onicode/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@onicode/shared/paletteSearch";
@@ -20,7 +21,14 @@ import {
   threadSearchSubject,
   type ThreadSearchShell,
 } from "./threadSearch.ts";
-import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import {
+  adjacentGroupMembers,
+  placePinnedGroups,
+  threadGroupCollapsed,
+  threadGroupRows,
+  threadGroups,
+  threadHasVisiblePullRequest,
+} from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
@@ -695,4 +703,147 @@ export function projectFolderListItemsAreEqual(
     prev.folderKey === item.folderKey &&
     prev.hiddenCount === item.hiddenCount
   );
+}
+
+export interface ThreadListV2GroupHeading {
+  /** `group:<section>:<group id>`; a group with threads in two sections has a heading in each. */
+  readonly key: string;
+  readonly group: ThreadGroup;
+  readonly section: ThreadListSection;
+  readonly count: number;
+  /** The shelf lists only some of the group's loaded threads, so the count reads "3+". */
+  readonly partial: boolean;
+  readonly collapsed: boolean;
+  /** The group holds the selected thread. */
+  readonly active: boolean;
+  /** Only while collapsed: the most urgent state among the group's threads. */
+  readonly dot: ProjectFolderDot | null;
+  readonly pullRequestCount: number;
+  /** Every thread under a Snoozed heading wakes at this time. */
+  readonly sharedWakeAt: string | null;
+  /** The machines of the threads under the heading, sorted. */
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+}
+
+export interface ThreadListV2GroupHeadingPlacement {
+  /** Lists before `items[index]`, or last in its section when no row of the section follows. */
+  readonly index: number;
+  readonly heading: ThreadListV2GroupHeading;
+}
+
+export function threadGroupHeadingsEqual(a: ThreadListV2GroupHeading, b: ThreadListV2GroupHeading) {
+  return (
+    a.key === b.key &&
+    a.group.name === b.group.name &&
+    a.count === b.count &&
+    a.partial === b.partial &&
+    a.collapsed === b.collapsed &&
+    a.active === b.active &&
+    a.dot === b.dot &&
+    a.pullRequestCount === b.pullRequestCount &&
+    a.sharedWakeAt === b.sharedWakeAt &&
+    a.environmentIds.join("\n") === b.environmentIds.join("\n")
+  );
+}
+
+/**
+ * Headings for the groups in one section's rows, and the rows left once collapsed groups hide
+ * theirs. A collapsed group still lists the selected thread. `loaded` is every loaded thread of
+ * the shelf when `threads` shows part of it.
+ */
+export function layoutThreadGroupSection(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
+  readonly section: ThreadListSection;
+  /** The list index of the section's first row. */
+  readonly startIndex: number;
+  readonly toggledGroupKeys: ReadonlySet<string> | undefined;
+  readonly selectedThreadKey: string | null;
+}) {
+  const { threads, section } = input;
+  const groups = threadGroups(threads);
+  const headings: ThreadListV2GroupHeadingPlacement[] = [];
+  const ends = new Set<EnvironmentThreadShell>();
+  const activeIds = new Set<string>();
+  if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
+  const loadedGroups =
+    input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
+  const outlines = threadGroupRows(threads);
+  const shown: EnvironmentThreadShell[] = [];
+  const collapsedIds = new Set<string>();
+  for (const thread of threads) {
+    const key = `${thread.environmentId}:${thread.id}`;
+    const group = thread.group;
+    if (!group) {
+      shown.push(thread);
+      continue;
+    }
+    const members = groups.get(group.id);
+    if (members) {
+      groups.delete(group.id);
+      const collapsed = threadGroupCollapsed(section, group.id, input.toggledGroupKeys);
+      if (collapsed) collapsedIds.add(group.id);
+      const wake = members[0]!.snoozedUntil ?? null;
+      const selected = members.find(
+        (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
+      );
+      const last = collapsed ? selected : members.at(-1);
+      if (last) ends.add(last);
+      if (selected) activeIds.add(group.id);
+      headings.push({
+        index: input.startIndex + shown.length,
+        heading: {
+          key: `group:${section}:${group.id}`,
+          group: members[0]!.group!,
+          section,
+          count: members.length,
+          partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
+          collapsed,
+          active: selected !== undefined,
+          dot: collapsed ? resolveProjectFolderDot(members) : null,
+          pullRequestCount: members.filter(threadHasVisiblePullRequest).length,
+          sharedWakeAt:
+            section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
+              ? wake
+              : null,
+          environmentIds: [...new Set(members.map((member) => member.environmentId))].sort(),
+        },
+      });
+    }
+    if (!collapsedIds.has(group.id) || key === input.selectedThreadKey) shown.push(thread);
+  }
+  return { threads: shown, outlines, headings, ends, activeIds };
+}
+
+export interface ThreadListV2GroupListItem {
+  readonly type: "v2-group";
+  readonly key: string;
+  readonly heading: ThreadListV2GroupHeading;
+  readonly sharedWakeLabelText: string | undefined;
+}
+
+/**
+ * Interleaves group headings with the thread rows of one or more adjacent sections, the rows
+ * at `start` up to `end` of `rows`. Headings of other sections are left out.
+ */
+export function withThreadGroupHeadings<Row>(
+  rows: ReadonlyArray<Row>,
+  start: number,
+  end: number,
+  headings: ReadonlyArray<ThreadListV2GroupHeadingPlacement>,
+  sections: ReadonlyArray<ThreadListSection>,
+  toItem: (heading: ThreadListV2GroupHeading) => ThreadListV2GroupListItem,
+): Array<Row | ThreadListV2GroupListItem> {
+  const listed = headings.filter((placement) => sections.includes(placement.heading.section));
+  if (listed.length === 0) return rows.slice(start, end);
+  const out: Array<Row | ThreadListV2GroupListItem> = [];
+  let next = 0;
+  for (let index = start; index <= end; index += 1) {
+    while (next < listed.length && listed[next]!.index <= index) {
+      out.push(toItem(listed[next]!.heading));
+      next += 1;
+    }
+    if (index < end) out.push(rows[index]!);
+  }
+  return out;
 }
