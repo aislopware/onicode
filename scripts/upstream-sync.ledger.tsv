@@ -8835,3 +8835,4 @@ a91ed384af	take	Port high-contrast stroke swatch styling in ImageAnnotationOverl
 31a79a56dc	take	Port RTL textDirection on PullRequestStackLayerContent + browser test
 aeb638c8cc	take	Port high-contrast forced-color-adjust classes in color-picker.tsx (preserved outline-ring-inset and rounded-sm)
 47ea20114e	take	fix(web): Find in rendered Markdown starts on the first visible match instead of jumping past a Mermaid diagram (#54004)
+b202ad0b2a	take	Port dev app single-instance cleanup & backoff (remapped DesktopClerk second-instance guard to DesktopDeepLinks.ts + test; preserved inspectPort/mockKeychain/loadedBuild)

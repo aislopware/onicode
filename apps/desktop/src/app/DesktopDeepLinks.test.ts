@@ -164,6 +164,35 @@ describe("DesktopDeepLinks", () => {
     },
   );
 
+  it.effect("does not reveal the running window for a dev-supervised second instance", () => {
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const reveal = vi.fn();
+    const electronApp = {
+      on: (eventName: string, listener: (...args: unknown[]) => void) =>
+        Effect.sync(() => {
+          listeners.set(eventName, listener);
+        }),
+    } as unknown as ElectronApp.ElectronApp["Service"];
+    const electronWindow = {
+      currentMainOrFirst: Effect.succeedSome({ id: 1 }),
+      reveal: () => Effect.sync(reveal),
+    } as unknown as ElectronWindow.ElectronWindow["Service"];
+
+    return Effect.gen(function* () {
+      const deepLinks = yield* DesktopDeepLinks.DesktopDeepLinks;
+      yield* deepLinks.configure;
+      listeners.get("second-instance")!({}, ["onicode", "--onicode-dev-supervised"]);
+      yield* Effect.yieldNow;
+      assert.equal(reveal.mock.calls.length, 0);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerDesktopDeepLinks(true, [], "darwin", undefined, listeners)),
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
+      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+    );
+  });
+
   it.effect("delivers each queued startup link once, before later links", () => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const received: string[] = [];
