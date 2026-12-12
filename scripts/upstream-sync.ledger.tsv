@@ -8967,3 +8967,4 @@ f9d13c1887	take	Ported excludeSubagents in getPullRequestSnapshot using payloadF
 55ac9a7020	take	fix(web): a right-to-left project name keeps its start in the settings scope picker (#54357)
 8dea4e43b5	take	Ported JFIF photo chat preview across shared & web; preserved editedExpandedImageItem
 c39b396c44	skip	kept Onicode's HostProcess.NetworkInterfaces + isLinkLocalAddress filter (6703f593fdb/9bed5745538): already excludes IPv6 fe80::/10, IPv4 169.254/16, tunnels, bridges, and host-only adapters before sshdListensOnAny, already tested in RemoteOpenTargets.test.ts:220-257
+54795a9af0	skip	removed surface: apps/docs (blume/@astrojs/mdx absent from pnpm-workspace.yaml and pnpm-lock.yaml)
