@@ -1,5 +1,9 @@
 import { toServerClock } from "@onicode/client-runtime/clock";
-import { liveThoughtLine, liveThoughtSteps } from "@onicode/client-runtime/work-log/presentation";
+import {
+  liveThoughtLine,
+  liveThoughtSteps,
+  sliceThoughtTailSource,
+} from "@onicode/client-runtime/work-log/presentation";
 import type { EnvironmentId } from "@onicode/contracts";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
@@ -8,7 +12,6 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import { liveWorkEntryLabel } from "./MessagesTimeline.logic";
 import type { TimelineWorkEntry } from "./timelineRowContext";
-import { sliceThoughtTailSource } from "./TimelineWorkEntryRow.logic";
 
 export function formatWorkingTimerNow(startIso: string, environmentId: EnvironmentId): string {
   const startedAtMs = Date.parse(startIso);
@@ -41,8 +44,7 @@ export interface LiveRecentStepsWindow {
 }
 
 const DEFAULT_MAX_LIVE_STEPS = 3;
-// Keeps global beat indices & hidden counts exact across full Antigravity traces while
-// still bounding work on pathologically huge reasoning logs.
+// Bounds work on pathologically huge reasoning logs (>128 KB) by tail-slicing on a fence-safe boundary.
 const MAX_LIVE_THOUGHT_SCAN_CHARS = 128_000;
 
 /**
@@ -79,7 +81,7 @@ export function deriveLiveRecentSteps(input: {
           const isLastBeat = stepIdx === extracted.steps.length - 1;
           const globalIndex = extracted.startIndex + stepIdx;
           items.push({
-            key: `${entry.id}:thought:${globalIndex}`,
+            key: `${entry.id}:thought:${extracted.mode}:${globalIndex}`,
             kind: "thought",
             text,
             active: isLastBeat && input.active,

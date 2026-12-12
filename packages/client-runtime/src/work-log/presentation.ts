@@ -1080,14 +1080,19 @@ export function toolGroupSummaryKind(
 const REFERENCE_DEFINITION =
   /^[ \t]{0,3}\[(?:(\^[^\]\s]+)\]:.*(?:\r?\n(?: {4}|\t).*)*|([^\]\r\n]+)\]:[ \t]*(?:\r?\n[ \t]*)?(?:<[^>\r\n]*>|[^\s<>]+)(?:(?:[ \t]+|[ \t]*\r?\n[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\((?:\\.|[^)\\\r\n])*\)))?[ \t]*$)/gm;
 
-/** Drops definitions and the references they resolve; an undefined `[^a-z]` is literal text. */
-function withoutReferences(markdown: string, text: string): string {
+function collectReferenceLabels(markdown: string): ReadonlySet<string> | null {
+  if (!markdown.includes("]:")) return null;
   const labels = new Set(
     Array.from(markdown.matchAll(REFERENCE_DEFINITION), (match) =>
       (match[1] ?? match[2]!).toLowerCase(),
     ),
   );
-  if (labels.size === 0) return text;
+  return labels.size === 0 ? null : labels;
+}
+
+/** Drops definitions and the references they resolve; an undefined `[^a-z]` is literal text. */
+function withoutReferencesWithLabels(labels: ReadonlySet<string> | null, text: string): string {
+  if (labels === null) return text;
   return text
     .replace(REFERENCE_DEFINITION, "")
     .replace(/\[(\^[^\]\s]+)\]/g, (reference, label: string) =>
@@ -1179,9 +1184,12 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
-function normalizeThoughtText(fullMarkdown: string, fragment: string): string {
+function normalizeThoughtFragment(
+  referenceLabels: ReadonlySet<string> | null,
+  fragment: string,
+): string {
   return stripBoldMarkers(
-    withoutReferences(fullMarkdown, fragment)
+    withoutReferencesWithLabels(referenceLabels, fragment)
       .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )
@@ -1190,6 +1198,10 @@ function normalizeThoughtText(fullMarkdown: string, fragment: string): string {
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function normalizeThoughtText(fullMarkdown: string, fragment: string): string {
+  return normalizeThoughtFragment(collectReferenceLabels(fullMarkdown), fragment);
 }
 
 // CJK sentences end in full-width marks with no space after them.
@@ -1207,33 +1219,83 @@ export function liveThoughtLine(markdown: string): string {
   return firstThoughtSentence(text);
 }
 
+interface FenceState {
+  char: "`" | "~" | null;
+  len: number;
+}
+
+function advanceFenceState(state: FenceState, line: string): boolean {
+  const match = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
+  if (state.char === null) {
+    if (!match) return false;
+    const marker = match[1]!;
+    const markerChar = marker[0] as "`" | "~";
+    const rest = line.slice(match[0].length);
+    // CommonMark §4.5: backtick fence info strings cannot contain backticks (so ```foo``` is inline code).
+    if (markerChar === "`" && rest.includes("`")) return false;
+    // Ignore single-line strikethrough like ~~~deleted~~~.
+    if (markerChar === "~" && rest.includes("~".repeat(marker.length))) return false;
+    state.char = markerChar;
+    state.len = marker.length;
+    return true;
+  }
+  if (
+    match &&
+    match[1]![0] === state.char &&
+    match[1]!.length >= state.len &&
+    /^[ \t]*$/.test(line.slice(match[0].length))
+  ) {
+    state.char = null;
+    state.len = 0;
+  }
+  return true;
+}
+
 /** Strips fenced code blocks (including an unclosed trailing fence while streaming). */
-function stripFencedCodeBlocks(markdown: string): string {
+function stripFencedCodeBlocks(markdown: string, initialFence?: FenceState): string {
   const lines = markdown.split(/\r?\n/);
   const out: string[] = [];
-  let fenceChar: "`" | "~" | null = null;
-  let fenceLen = 0;
+  const state: FenceState = initialFence
+    ? { char: initialFence.char, len: initialFence.len }
+    : { char: null, len: 0 };
   for (const line of lines) {
-    const match = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
-    if (fenceChar === null) {
-      if (match) {
-        const marker = match[1]!;
-        fenceChar = marker[0] as "`" | "~";
-        fenceLen = marker.length;
-        continue;
-      }
+    if (!advanceFenceState(state, line)) {
       out.push(line);
-    } else if (
-      match &&
-      match[1]![0] === fenceChar &&
-      match[1]!.length >= fenceLen &&
-      /^[ \t]*$/.test(line.slice(match[0].length))
-    ) {
-      fenceChar = null;
-      fenceLen = 0;
     }
   }
   return out.join("\n");
+}
+
+/**
+ * Slices the tail of a very long streaming reasoning trace on a valid UTF-16 & line
+ * boundary while preserving fenced-code-block parity so prose is never inverted into code.
+ */
+export function sliceThoughtTailSource(text: string, maxChars = 16_384): string {
+  if (text.length <= maxChars) return text;
+  let start = text.length - maxChars;
+  // Avoid splitting a UTF-16 surrogate pair.
+  const code = text.charCodeAt(start);
+  if (code >= 0xdc00 && code <= 0xdfff && start + 1 < text.length) {
+    start += 1;
+  }
+  // Advance to the next line boundary so we never start mid-heading or mid-fence.
+  const nextLine = text.indexOf("\n", start);
+  if (nextLine !== -1 && nextLine + 1 < text.length) {
+    start = nextLine + 1;
+  }
+  // Track fence parity before `start` so slicing inside a fenced block keeps parity intact.
+  const state: FenceState = { char: null, len: 0 };
+  const prefix = text.slice(0, start);
+  if (prefix.includes("```") || prefix.includes("~~~")) {
+    for (const line of prefix.split(/\r?\n/)) {
+      advanceFenceState(state, line);
+    }
+  }
+  const tail = text.slice(start);
+  if (state.char !== null) {
+    return `${state.char.repeat(state.len)}\n${tail}`;
+  }
+  return tail;
 }
 
 function splitThoughtSentences(text: string): string[] {
@@ -1254,7 +1316,7 @@ function splitThoughtSentences(text: string): string[] {
   return parts;
 }
 
-const STANDALONE_BOLD_HEADING = /^[ \t]*\*\*([^*\r\n]+)\*\*[ \t]*$/;
+const STANDALONE_BOLD_HEADING = /^[ \t]*\*\*((?:[^*\r\n]|\*(?!\*))+)\*\*[ \t]*$/;
 const ATX_HEADING = /^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/;
 
 function dedupeConsecutive(items: ReadonlyArray<string>): string[] {
@@ -1265,11 +1327,15 @@ function dedupeConsecutive(items: ReadonlyArray<string>): string[] {
   return out;
 }
 
+export type LiveThoughtStepsMode = "heading" | "paragraph" | "sentence";
+
 export interface LiveThoughtSteps {
   readonly steps: ReadonlyArray<string>;
   readonly hiddenCount: number;
   /** Zero-based index of `steps[0]` in the full extracted thought sequence, for stable row keys. */
   readonly startIndex: number;
+  /** Extraction mode used, included in row keys to prevent key collisions on structure shifts. */
+  readonly mode: LiveThoughtStepsMode;
 }
 
 /**
@@ -1279,19 +1345,20 @@ export interface LiveThoughtSteps {
 export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSteps {
   const limit = Math.max(1, maxSteps);
   const withoutFences = stripFencedCodeBlocks(markdown);
-  if (!withoutFences.trim()) return { steps: [], hiddenCount: 0, startIndex: 0 };
+  if (!withoutFences.trim()) return { steps: [], hiddenCount: 0, startIndex: 0, mode: "paragraph" };
+  const referenceLabels = collectReferenceLabels(markdown);
 
   const headings: string[] = [];
   for (const line of withoutFences.split(/\r?\n/)) {
     const bold = STANDALONE_BOLD_HEADING.exec(line)?.[1];
     if (bold) {
-      const cleaned = normalizeThoughtText(markdown, bold);
+      const cleaned = normalizeThoughtFragment(referenceLabels, bold);
       if (cleaned) headings.push(cleaned);
       continue;
     }
     const atx = ATX_HEADING.exec(line)?.[1];
     if (atx) {
-      const cleaned = normalizeThoughtText(markdown, atx);
+      const cleaned = normalizeThoughtFragment(referenceLabels, atx);
       if (cleaned) headings.push(cleaned);
     }
   }
@@ -1300,7 +1367,7 @@ export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSte
   if (uniqueHeadings.length >= 2) {
     const steps = uniqueHeadings.slice(-limit);
     const hiddenCount = Math.max(0, uniqueHeadings.length - steps.length);
-    return { steps, hiddenCount, startIndex: hiddenCount };
+    return { steps, hiddenCount, startIndex: hiddenCount, mode: "heading" };
   }
 
   const rawParagraphs = withoutFences
@@ -1309,42 +1376,52 @@ export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSte
     .filter((block) => block.length > 0);
 
   const paragraphSteps: string[] = [];
-  for (const paragraph of rawParagraphs) {
+  for (let idx = 0; idx < rawParagraphs.length; idx += 1) {
+    const paragraph = rawParagraphs[idx]!;
+    const isLastParagraph = idx === rawParagraphs.length - 1;
     const firstLine = paragraph.split(/\r?\n/, 1)[0] ?? "";
     const leadingBold = STANDALONE_BOLD_HEADING.exec(firstLine)?.[1];
     const leadingAtx = ATX_HEADING.exec(firstLine)?.[1];
     if (leadingBold || leadingAtx) {
-      const headingText = normalizeThoughtText(markdown, (leadingBold ?? leadingAtx)!);
+      const headingText = normalizeThoughtFragment(referenceLabels, (leadingBold ?? leadingAtx)!);
       if (headingText) paragraphSteps.push(headingText);
       const rest = paragraph.slice(firstLine.length).trim();
       if (rest) {
-        const restClean = normalizeThoughtText(markdown, rest);
-        const restSentence = firstThoughtSentence(restClean);
+        const restClean = normalizeThoughtFragment(referenceLabels, rest);
+        const restSentence = isLastParagraph
+          ? (splitThoughtSentences(restClean).at(-1) ?? firstThoughtSentence(restClean))
+          : firstThoughtSentence(restClean);
         if (restSentence) paragraphSteps.push(restSentence);
       }
       continue;
     }
-    const cleaned = normalizeThoughtText(markdown, paragraph);
+    const cleaned = normalizeThoughtFragment(referenceLabels, paragraph);
     if (!cleaned) continue;
-    paragraphSteps.push(firstThoughtSentence(cleaned));
+    const sentence =
+      isLastParagraph && rawParagraphs.length > 1
+        ? (splitThoughtSentences(cleaned).at(-1) ?? firstThoughtSentence(cleaned))
+        : firstThoughtSentence(cleaned);
+    if (sentence) paragraphSteps.push(sentence);
   }
 
   let allSteps = dedupeConsecutive(paragraphSteps);
+  let mode: LiveThoughtStepsMode = "paragraph";
   if (allSteps.length <= 1 && rawParagraphs.length === 1) {
-    const cleanedSingle = normalizeThoughtText(markdown, rawParagraphs[0]!);
+    const cleanedSingle = normalizeThoughtFragment(referenceLabels, rawParagraphs[0]!);
     const sentences = dedupeConsecutive(splitThoughtSentences(cleanedSingle));
     if (sentences.length >= 2) {
       allSteps = sentences;
+      mode = "sentence";
     }
   }
 
   if (allSteps.length === 0) {
     const fallback = liveThoughtLine(markdown);
     return fallback
-      ? { steps: [fallback], hiddenCount: 0, startIndex: 0 }
-      : { steps: [], hiddenCount: 0, startIndex: 0 };
+      ? { steps: [fallback], hiddenCount: 0, startIndex: 0, mode: "paragraph" }
+      : { steps: [], hiddenCount: 0, startIndex: 0, mode: "paragraph" };
   }
   const steps = allSteps.slice(-limit);
   const hiddenCount = Math.max(0, allSteps.length - steps.length);
-  return { steps, hiddenCount, startIndex: hiddenCount };
+  return { steps, hiddenCount, startIndex: hiddenCount, mode };
 }

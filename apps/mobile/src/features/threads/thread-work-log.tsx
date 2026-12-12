@@ -149,6 +149,7 @@ import { useMcpServerIcon } from "./McpServerIconsContext";
 
 const SHIMMER_WIDTH = 88;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
+const NEGATIVE_ONE = new NativeAnimated.Value(-1);
 export const THREAD_DISCLOSURE_TRANSITION_MS = 180;
 const WORK_LOG_LAYOUT_TRANSITION = LinearTransition.duration(THREAD_DISCLOSURE_TRANSITION_MS);
 const WORK_LOG_DETAIL_ENTER_TRANSITION = FadeIn.duration(140);
@@ -159,6 +160,21 @@ const LIVE_STEP_OLDER_SLOT_HEIGHT = 24;
 const LIVE_STEP_ACTIVE_SLOT_HEIGHT = 40;
 const LIVE_STEP_EARLIER_HEIGHT = 20;
 const REASONING_GROUP_MAX_HEIGHT = 384;
+const REASONING_GROUP_SHELL_MAX_HEIGHT = REASONING_GROUP_MAX_HEIGHT + 8;
+const MAX_REVEALED_MOBILE_CACHE = 64;
+const revealedMobileReasoningGroups = new Set<string>();
+const revealedMobileLiveRails = new Set<string>();
+
+function markMobileRevealed(cache: Set<string>, key: string): boolean {
+  if (!key) return false;
+  if (cache.has(key)) return true;
+  if (cache.size >= MAX_REVEALED_MOBILE_CACHE) {
+    const oldest = cache.values().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.add(key);
+  return false;
+}
 
 function liveStepEntering() {
   "worklet";
@@ -329,8 +345,8 @@ export function ShimmeringWorkContent(props: {
   const appIsActive = useAppActive();
   const reducedMotion = useReduceMotionEnabled();
   const screenIsFocused = useIsFocused();
-  // Pure native-driver Animated value so CoreAnimation / RenderThread runs the
-  // sweep at 60/120fps with zero JS timers and zero Reanimated commit contention.
+  // Native-driver Animated sweep so CoreAnimation / RenderThread runs the
+  // interpolation smoothly without Reanimated commit contention.
   const sweepProgress = useAnimatedValue(0, { useNativeDriver: true });
   const gradientId = `work-shimmer-${useId().replaceAll(":", "")}`;
   const iconWidth = props.showIcon ? SHIMMER_ICON_AND_GAP_WIDTH : 0;
@@ -359,11 +375,6 @@ export function ShimmeringWorkContent(props: {
           easing: NativeEasing.linear,
           useNativeDriver: true,
         }),
-        NativeAnimated.timing(sweepProgress, {
-          toValue: 0,
-          duration: 0,
-          useNativeDriver: true,
-        }),
         NativeAnimated.delay(SHIMMER_PAUSE_MS),
       ]),
     );
@@ -373,11 +384,16 @@ export function ShimmeringWorkContent(props: {
     };
   }, [shimmering, sweepSpan, sweepProgress]);
 
-  const sweepTranslateX = sweepProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-SHIMMER_WIDTH, Math.max(SHIMMER_WIDTH, sweepSpan)],
-  });
-  const counterSweepTranslateX = NativeAnimated.multiply(sweepTranslateX, -1);
+  const { sweepTranslateX, counterSweepTranslateX } = useMemo(() => {
+    const translate = sweepProgress.interpolate({
+      inputRange: [0, 1],
+      outputRange: [-SHIMMER_WIDTH, Math.max(SHIMMER_WIDTH, sweepSpan)],
+    });
+    return {
+      sweepTranslateX: translate,
+      counterSweepTranslateX: NativeAnimated.multiply(translate, NEGATIVE_ONE),
+    };
+  }, [sweepProgress, sweepSpan]);
 
   return (
     <View
@@ -674,7 +690,7 @@ function ThreadReasoningGroupEntry(props: {
           ? gt`Output is no longer available.`
           : gt`Loading output…`;
   return (
-    <View style={{ opacity: 0.72 }}>
+    <View style={{ opacity: 0.85 }}>
       {text ? props.renderReasoning(text) : null}
       {status ? (
         <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
@@ -692,24 +708,34 @@ function ThreadReasoningGroup(props: {
   readonly renderReasoning: (text: string) => ReactNode;
 }) {
   const reducedMotion = useReduceMotionEnabled();
+  const groupKey = props.activities.map((activity) => activity.id).join("\0");
+  const alreadyRevealed = revealedMobileReasoningGroups.has(groupKey);
+  const startOpen = reducedMotion || alreadyRevealed;
   const scrollOffset = useSharedValue(0);
   const contentHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
-  const revealHeight = useSharedValue(reducedMotion ? REASONING_GROUP_MAX_HEIGHT : 0);
-  const revealOpacity = useSharedValue(reducedMotion ? 1 : 0);
-  const revealedRef = useRef(reducedMotion);
+  const revealHeight = useSharedValue(startOpen ? REASONING_GROUP_SHELL_MAX_HEIGHT : 0);
+  const revealOpacity = useSharedValue(startOpen ? 1 : 0);
+  const revealedRef = useRef(startOpen);
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- records first reveal and immediately unclips if reduced motion is enabled
+  useEffect(() => {
+    markMobileRevealed(revealedMobileReasoningGroups, groupKey);
+    if (reducedMotion) {
+      revealedRef.current = true;
+      revealHeight.set(REASONING_GROUP_SHELL_MAX_HEIGHT);
+      revealOpacity.set(1);
+    }
+  }, [groupKey, reducedMotion, revealHeight, revealOpacity]);
+
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollOffset.set(event.contentOffset.y);
   });
-  const revealStyle = useAnimatedStyle(() =>
-    reducedMotion
-      ? { opacity: 1 }
-      : {
-          maxHeight: revealHeight.value,
-          opacity: revealOpacity.value,
-          overflow: "hidden",
-        },
-  );
+  const revealStyle = useAnimatedStyle(() => ({
+    maxHeight: reducedMotion ? REASONING_GROUP_SHELL_MAX_HEIGHT : revealHeight.value,
+    opacity: reducedMotion ? 1 : revealOpacity.value,
+    overflow: "hidden",
+  }));
   const bottomFadeStyle = useAnimatedStyle(() => ({
     opacity: Math.min(
       1,
@@ -721,7 +747,7 @@ function ThreadReasoningGroup(props: {
   const handleContentHeight = (height: number) => {
     contentHeight.set(height);
     if (reducedMotion || height <= 0) return;
-    const clamped = Math.min(height + 8, REASONING_GROUP_MAX_HEIGHT);
+    const clamped = Math.min(height + 8, REASONING_GROUP_SHELL_MAX_HEIGHT);
     if (!revealedRef.current) {
       revealedRef.current = true;
       revealHeight.set(
@@ -737,12 +763,7 @@ function ThreadReasoningGroup(props: {
         }),
       );
     } else {
-      revealHeight.set(
-        withTiming(clamped, {
-          duration: 200,
-          easing: LIVE_STEP_GLIDE_EASING,
-        }),
-      );
+      revealHeight.set(clamped);
     }
   };
 
@@ -1831,17 +1852,18 @@ export function ThreadWorkGroupToggle(props: {
   const reducedMotion = useReduceMotionEnabled();
   const serverIcon = useMcpServerIcon(props.toolSourceKey);
   const toolIcon = props.toolIcon ?? serverIcon;
+  const showThoughtRail =
+    !props.expanded && props.thoughtSteps !== undefined && props.thoughtSteps.length > 0;
   const statusLabel = props.hasFailure
     ? gt`${{ preview: props.summary }}, tool call failed`
     : props.summary;
-  const accessibilityLabel = props.thought ? `${statusLabel}: ${props.thought}` : statusLabel;
+  const accessibilityLabel =
+    showThoughtRail && props.thought ? `${statusLabel}: ${props.thought}` : statusLabel;
   const icon =
     props.summaryToolIcon ??
     (props.toolSurface
       ? workRowSymbolName(props.toolSurface)
       : toolGroupSummarySymbolName(props.summaryKind));
-  const showThoughtRail =
-    !props.expanded && props.thoughtSteps !== undefined && props.thoughtSteps.length > 0;
   const hiddenThoughtSteps = props.hiddenThoughtSteps ?? 0;
 
   return (
@@ -1913,6 +1935,7 @@ export function ThreadWorkGroupToggle(props: {
           steps={props.thoughtSteps!}
           hiddenThoughtSteps={hiddenThoughtSteps}
           reducedMotion={reducedMotion}
+          rowSizing={props.rowSizing}
           onToggle={props.onToggle}
         />
       ) : null}
@@ -1920,15 +1943,17 @@ export function ThreadWorkGroupToggle(props: {
   );
 }
 
-function ExitingThoughtGhost(props: { readonly text: string }) {
+function ExitingThoughtGhost(props: { readonly text: string; readonly topOffset: number }) {
   const opacity = useSharedValue(0.45);
-  const translateY = useSharedValue(0);
+  const translateY = useSharedValue(props.topOffset);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- drives one-shot out-of-flow exit ghost animation on mount
   useEffect(() => {
     opacity.set(withTiming(0, { duration: 180, easing: LIVE_STEP_EXIT_EASING }));
-    translateY.set(withTiming(-6, { duration: 180, easing: LIVE_STEP_EXIT_EASING }));
-  }, [opacity, translateY]);
+    translateY.set(
+      withTiming(props.topOffset - 6, { duration: 180, easing: LIVE_STEP_EXIT_EASING }),
+    );
+  }, [opacity, props.topOffset, translateY]);
 
   const style = useAnimatedStyle(() => ({
     opacity: opacity.value,
@@ -1948,7 +1973,7 @@ function ExitingThoughtGhost(props: { readonly text: string }) {
         selectable={false}
         numberOfLines={1}
         ellipsizeMode="tail"
-        className="h-5 text-xs leading-5 text-foreground-muted"
+        className="min-h-5 text-xs leading-5 text-foreground-muted"
       >
         {props.text}
       </Text>
@@ -1960,24 +1985,40 @@ function LiveThoughtStepsRail(props: {
   readonly steps: ReadonlyArray<LiveThoughtStep>;
   readonly hiddenThoughtSteps: number;
   readonly reducedMotion: boolean;
+  readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
-  const { steps, hiddenThoughtSteps, reducedMotion } = props;
+  const { steps, hiddenThoughtSteps, reducedMotion, rowSizing } = props;
+  const isScaledFont = rowSizing.fixedRowHeight === undefined;
+  const railKey = steps[0]?.key.split(":thought:")[0] ?? "";
+  const alreadyRevealed = revealedMobileLiveRails.has(railKey);
+  const stepsSignature = steps.map((step) => step.key).join("\0");
   const targetHeight =
     (hiddenThoughtSteps > 0 ? LIVE_STEP_EARLIER_HEIGHT : 0) +
     Math.max(0, steps.length - 1) * LIVE_STEP_OLDER_SLOT_HEIGHT +
     LIVE_STEP_ACTIVE_SLOT_HEIGHT +
     10;
-  const railHeight = useSharedValue(reducedMotion ? targetHeight : 0);
-  const railOpacity = useSharedValue(reducedMotion ? 1 : 0);
+  const startOpen = reducedMotion || alreadyRevealed;
+  const railHeight = useSharedValue(startOpen ? targetHeight : 0);
+  const railOpacity = useSharedValue(startOpen ? 1 : 0);
   const glideY = useSharedValue(0);
-  const prevStepKeysRef = useRef<ReadonlyArray<LiveThoughtStep> | null>(null);
-  const [ghost, setGhost] = useState<{ readonly id: string; readonly text: string } | null>(null);
+  const prevSnapshotRef = useRef<{
+    readonly signature: string;
+    readonly steps: ReadonlyArray<LiveThoughtStep>;
+    readonly hiddenCount: number;
+  } | null>(null);
+  const ghostTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [ghost, setGhost] = useState<{
+    readonly id: string;
+    readonly text: string;
+    readonly topOffset: number;
+  } | null>(null);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smoothly unfolds deterministic rail height so content above never snaps in 1 frame
   useEffect(() => {
-    if (reducedMotion) {
+    markMobileRevealed(revealedMobileLiveRails, railKey);
+    if (reducedMotion || isScaledFont) {
       railHeight.set(targetHeight);
       railOpacity.set(1);
       return;
@@ -1994,35 +2035,90 @@ function LiveThoughtStepsRail(props: {
         easing: LIVE_STEP_EXIT_EASING,
       }),
     );
-  }, [reducedMotion, targetHeight, railHeight, railOpacity]);
+  }, [isScaledFont, railHeight, railKey, railOpacity, reducedMotion, targetHeight]);
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- triggers out-of-flow eviction ghost + GPU translateY glide without adding a 4th in-flow row
-  useEffect(() => {
-    const prev = prevStepKeysRef.current;
-    prevStepKeysRef.current = steps;
-    if (reducedMotion || prev === null) return;
-    const nextKeys = new Set(steps.map((s) => s.key));
-    const prevKeys = new Set(prev.map((s) => s.key));
-    const hasSurvivor = steps.some((s) => prevKeys.has(s.key));
-    const evicted = prev.filter((s) => !nextKeys.has(s.key));
-    if (hasSurvivor && evicted.length > 0) {
-      const topEvicted = evicted[0]!;
-      setGhost({ id: `${topEvicted.key}:${Date.now()}`, text: topEvicted.text });
-      glideY.set(evicted.length * LIVE_STEP_OLDER_SLOT_HEIGHT);
-      glideY.set(withTiming(0, { duration: 280, easing: LIVE_STEP_GLIDE_EASING }));
-      const timer = setTimeout(() => {
-        setGhost((cur) => (cur?.text === topEvicted.text ? null : cur));
-      }, 210);
-      return () => clearTimeout(timer);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- triggers out-of-flow eviction ghost + GPU translateY glide gated on step-key changes
+  useLayoutEffect(() => {
+    const prev = prevSnapshotRef.current;
+    if (reducedMotion) {
+      if (ghostTimerRef.current !== null) {
+        clearTimeout(ghostTimerRef.current);
+        ghostTimerRef.current = null;
+      }
+      glideY.set(0);
+      prevSnapshotRef.current = {
+        signature: stepsSignature,
+        steps,
+        hiddenCount: hiddenThoughtSteps,
+      };
+      return;
     }
-    return undefined;
-  }, [steps, reducedMotion, glideY]);
+    if (prev !== null && prev.signature === stepsSignature) {
+      prevSnapshotRef.current = {
+        signature: stepsSignature,
+        steps,
+        hiddenCount: hiddenThoughtSteps,
+      };
+      return;
+    }
+    if (prev !== null) {
+      const nextKeys = new Set(steps.map((s) => s.key));
+      const prevKeys = new Set(prev.steps.map((s) => s.key));
+      const hasSurvivor = steps.some((s) => prevKeys.has(s.key));
+      const evicted = prev.steps.filter((s) => !nextKeys.has(s.key));
+      if (hasSurvivor && evicted.length > 0) {
+        const topEvicted = evicted[0]!;
+        const earlierShift =
+          !isScaledFont && prev.hiddenCount === 0 && hiddenThoughtSteps > 0
+            ? LIVE_STEP_EARLIER_HEIGHT
+            : 0;
+        const glideDelta = evicted.length * LIVE_STEP_OLDER_SLOT_HEIGHT - earlierShift;
+        const ghostId = `${topEvicted.key}:${Date.now()}`;
+        setGhost({ id: ghostId, text: topEvicted.text, topOffset: -earlierShift });
+        if (Math.abs(glideDelta) > 0.5) {
+          glideY.set(glideY.value + glideDelta);
+          glideY.set(withTiming(0, { duration: 280, easing: LIVE_STEP_GLIDE_EASING }));
+        }
+        if (ghostTimerRef.current !== null) {
+          clearTimeout(ghostTimerRef.current);
+        }
+        ghostTimerRef.current = setTimeout(() => {
+          ghostTimerRef.current = null;
+          setGhost((cur) => (cur?.id === ghostId ? null : cur));
+        }, 210);
+      }
+    }
+    prevSnapshotRef.current = {
+      signature: stepsSignature,
+      steps,
+      hiddenCount: hiddenThoughtSteps,
+    };
+  }, [glideY, hiddenThoughtSteps, isScaledFont, reducedMotion, steps, stepsSignature]);
 
-  const shellStyle = useAnimatedStyle(() => ({
-    height: railHeight.value,
-    opacity: railOpacity.value,
-    overflow: "hidden",
-  }));
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- clears pending ghost removal timer on unmount
+  useEffect(
+    () => () => {
+      if (ghostTimerRef.current !== null) {
+        clearTimeout(ghostTimerRef.current);
+        ghostTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const shellStyle = useAnimatedStyle(() =>
+    isScaledFont
+      ? {
+          height: undefined,
+          opacity: railOpacity.value,
+          overflow: "visible" as const,
+        }
+      : {
+          height: railHeight.value,
+          opacity: railOpacity.value,
+          overflow: "hidden" as const,
+        },
+  );
 
   const stackStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: glideY.value }],
@@ -2042,7 +2138,7 @@ function LiveThoughtStepsRail(props: {
           <Text
             selectable={false}
             numberOfLines={1}
-            className="mb-1 h-4 text-2xs leading-4 text-foreground-muted tabular-nums"
+            className="mb-1 min-h-4 text-2xs leading-4 text-foreground-muted tabular-nums"
             style={{ opacity: 0.45 }}
           >
             {gt`${plural(
@@ -2055,7 +2151,9 @@ function LiveThoughtStepsRail(props: {
           </Text>
         ) : null}
         <View className="relative">
-          {ghost ? <ExitingThoughtGhost key={ghost.id} text={ghost.text} /> : null}
+          {!reducedMotion && ghost ? (
+            <ExitingThoughtGhost key={ghost.id} text={ghost.text} topOffset={ghost.topOffset} />
+          ) : null}
           <Animated.View className="gap-1" style={stackStyle}>
             {steps.map((step, index) => {
               const isLast = index === steps.length - 1;
@@ -2071,7 +2169,7 @@ function LiveThoughtStepsRail(props: {
                     ellipsizeMode="tail"
                     className={cn(
                       "text-xs leading-5",
-                      isLast ? "min-h-10 text-foreground" : "h-5 text-foreground-muted",
+                      isLast ? "min-h-10 text-foreground" : "min-h-5 text-foreground-muted",
                     )}
                     style={{ opacity: isLast ? 0.86 : isOldestOfThree ? 0.55 : 0.78 }}
                   >

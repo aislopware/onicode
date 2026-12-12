@@ -221,6 +221,36 @@ describe("deriveLiveRecentSteps", () => {
       { kind: "thought", text: "Checking pipeline order." },
     ]);
   });
+
+  it("namespaces keys by extraction mode so heading transitions never reuse paragraph keys", () => {
+    const oneHeading = makeReasoningEntry("reason-mode", "**Plan**\nChecking layout.", {
+      inProgress: true,
+    });
+    const twoHeadings = makeReasoningEntry(
+      "reason-mode",
+      "**Plan**\nChecking layout.\n\n**Implement**\nWriting code.",
+      { inProgress: true },
+    );
+
+    const before = deriveLiveRecentSteps({
+      groupedEntries: [oneHeading],
+      activeEntry: oneHeading,
+      active: true,
+      workspaceRoot: undefined,
+      resolve: m,
+      windowsHost: false,
+    });
+    const after = deriveLiveRecentSteps({
+      groupedEntries: [twoHeadings],
+      activeEntry: twoHeadings,
+      active: true,
+      workspaceRoot: undefined,
+      resolve: m,
+      windowsHost: false,
+    });
+
+    expect(before.steps[1]?.key).not.toBe(after.steps[1]?.key);
+  });
 });
 
 describe("computeReasoningDurationMs", () => {

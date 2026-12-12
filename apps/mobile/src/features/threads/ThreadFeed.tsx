@@ -4838,7 +4838,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "run-fold":
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
-        return entry.thought || (entry.thoughtSteps && entry.thoughtSteps.length > 0)
+        return entry.thoughtSteps && entry.thoughtSteps.length > 0
           ? undefined
           : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":

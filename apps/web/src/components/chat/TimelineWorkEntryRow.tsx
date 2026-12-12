@@ -32,7 +32,7 @@ import {
 import { activeCodeExecOfTurnItem } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { claudeSkillInvocation } from "@onicode/shared/toolActivity";
 import { T, useGT, useMessages, Var, plural, part as gtPart } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { memo, use, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -247,9 +247,11 @@ const stopRowToggle = (e: { stopPropagation: () => void }) => e.stopPropagation(
 function ReasoningTraceEntry({
   entry,
   isStreaming,
+  onResolvedText,
 }: {
   readonly entry: TimelineWorkEntry;
   readonly isStreaming: boolean;
+  readonly onResolvedText: (id: string, text: string | null) => void;
 }) {
   const ctx = use(TimelineRowCtx);
   const projected = entry.projectedItem;
@@ -274,6 +276,15 @@ function ReasoningTraceEntry({
   const pending = fetches && fetchedReasoning === null && detail.isPending;
   const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
   const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers resolved reasoning text (including fetched textOmitted items) for parent copy button
+  useEffect(() => {
+    onResolvedText(entry.id, text.trim().length > 0 ? text : null);
+    return () => {
+      onResolvedText(entry.id, null);
+    };
+  }, [entry.id, onResolvedText, text]);
+
   return (
     <>
       {text ? (
@@ -299,30 +310,46 @@ function ReasoningTraceEntry({
 }
 
 const THOUGHT_CLIPBOARD_TARGET = namedClipboardTarget("thought");
+const MAX_REVEALED_TRACE_CACHE = 64;
+const revealedReasoningTraces = new Set<string>();
+
+function markReasoningTraceRevealed(key: string): boolean {
+  if (revealedReasoningTraces.has(key)) return true;
+  if (revealedReasoningTraces.size >= MAX_REVEALED_TRACE_CACHE) {
+    const oldest = revealedReasoningTraces.values().next().value;
+    if (oldest !== undefined) revealedReasoningTraces.delete(oldest);
+  }
+  revealedReasoningTraces.add(key);
+  return false;
+}
 
 export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
   const gt = useGT();
   const traceRef = useRef<HTMLDivElement>(null);
+  const resolvedTextsRef = useRef(new Map<string, string>());
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
+  const anyStreaming = entries.some(isStreaming);
+  const traceKey = entries.map((entry) => entry.id).join("\0");
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
     target: THOUGHT_CLIPBOARD_TARGET,
   });
-  const hasOmittedText = entries.some(
+  const handleResolvedText = (id: string, text: string | null) => {
+    if (text === null) resolvedTextsRef.current.delete(id);
+    else resolvedTextsRef.current.set(id, text);
+  };
+  const hasCopyableSource = entries.some(
     (entry) =>
-      entry.projectedItem?.item.type === "reasoning" &&
-      entry.projectedItem.item.textOmitted === true,
+      (entry.detail?.trim().length ?? 0) > 0 ||
+      (entry.projectedItem?.item.type === "reasoning" &&
+        entry.projectedItem.item.textOmitted === true),
   );
-  const copyableText = hasOmittedText
-    ? ""
-    : entries
-        .map((entry) => entry.detail?.trim() ?? "")
-        .filter((text) => text.length > 0)
-        .join("\n\n");
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smoothly unfolds expanded trace height on mount to avoid 1-frame layout snap
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smoothly unfolds expanded trace height on first reveal without replaying on virtualized remounts or clipping live streams
   useLayoutEffect(() => {
+    const alreadyRevealed = markReasoningTraceRevealed(traceKey);
+    if (alreadyRevealed) return;
     const el = traceRef.current;
     if (!el || typeof HTMLElement === "undefined" || typeof el.animate !== "function") return;
     if (
@@ -331,6 +358,15 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     ) {
       return;
+    }
+    if (anyStreaming) {
+      const anim = el.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 180,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      });
+      return () => {
+        anim.cancel();
+      };
     }
     const targetHeight = el.offsetHeight;
     if (targetHeight <= 0) return;
@@ -351,7 +387,7 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
       anim.cancel();
       cleanup();
     };
-  }, []);
+  }, [anyStreaming, traceKey]);
 
   return (
     <div
@@ -359,8 +395,8 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
       data-reasoning-trace=""
       className="group/reasoning-trace relative ms-3 mt-1 mb-1.5 border-s border-border/75 ps-3.5"
     >
-      {copyableText ? (
-        <div className="pointer-events-none absolute top-0.5 right-1 z-10 rounded-md bg-background/85 opacity-0 backdrop-blur-xs transition-opacity duration-150 group-hover/reasoning-trace:pointer-events-auto group-hover/reasoning-trace:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+      {hasCopyableSource ? (
+        <div className="pointer-events-none absolute top-0.5 end-1 z-10 rounded-md bg-background/85 opacity-0 backdrop-blur-xs transition-opacity duration-150 group-hover/reasoning-trace:pointer-events-auto group-hover/reasoning-trace:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
           <SharedTooltipTrigger
             render={
               <Button
@@ -370,7 +406,15 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
                 aria-label={isCopied ? gt`Copied thought` : gt`Copy thought`}
                 onClick={(event) => {
                   event.stopPropagation();
-                  copyToClipboard(copyableText, undefined);
+                  const fullText = entries
+                    .map((entry) =>
+                      (resolvedTextsRef.current.get(entry.id) ?? entry.detail ?? "").trim(),
+                    )
+                    .filter((text) => text.length > 0)
+                    .join("\n\n");
+                  if (fullText) {
+                    copyToClipboard(fullText, undefined);
+                  }
                 }}
               />
             }
@@ -380,9 +424,14 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
           </SharedTooltipTrigger>
         </div>
       ) : null}
-      <WorkLogDetails followLive={entries.some(isStreaming)} kind="reasoning">
+      <WorkLogDetails followLive={anyStreaming} kind="reasoning">
         {entries.map((entry) => (
-          <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
+          <ReasoningTraceEntry
+            key={entry.id}
+            entry={entry}
+            isStreaming={isStreaming(entry)}
+            onResolvedText={handleResolvedText}
+          />
         ))}
       </WorkLogDetails>
     </div>

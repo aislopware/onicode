@@ -665,7 +665,18 @@ export function LiveWorkEntryTimelineRow({
   );
 
   const canRevealChevron =
-    row.expanded || row.groupedEntries.length > 1 || showRecentStepsRail || isReasoningActive;
+    row.expanded ||
+    row.groupedEntries.length > 1 ||
+    showRecentStepsRail ||
+    workEntryIsVisibleInGroup(row.entry);
+
+  const liveButtonAriaLabel = failed
+    ? gt`${{ label: threadLabel?.text ?? label }}, tool call failed`
+    : showRecentStepsRail
+      ? row.active
+        ? gt`Thinking`
+        : gt`Thought`
+      : undefined;
 
   return (
     <button
@@ -674,9 +685,7 @@ export function LiveWorkEntryTimelineRow({
         "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left outline-none focus-visible:outline-ring-inset hover:[&_.text-secondary-label]:text-foreground",
         showRecentStepsRail ? "flex-col items-stretch" : "min-h-6 items-center",
       )}
-      aria-label={
-        failed ? gt`${{ label: threadLabel?.text ?? label }}, tool call failed` : undefined
-      }
+      aria-label={liveButtonAriaLabel}
       aria-expanded={row.expanded}
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
@@ -701,6 +710,7 @@ export function LiveWorkEntryTimelineRow({
       </div>
       {showRecentStepsRail ? (
         <LiveRecentStepsRail
+          groupId={row.groupId}
           steps={recentWindow.steps}
           hiddenCount={recentWindow.hiddenCount}
           markdownCwd={ctx.markdownCwd}
@@ -712,6 +722,18 @@ export function LiveWorkEntryTimelineRow({
 
 const THINKING_GLIDE_EASING = "cubic-bezier(0.19, 1, 0.22, 1)";
 const THINKING_EXIT_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+const MAX_REVEALED_LIVE_RAILS = 64;
+const revealedLiveRails = new Set<string>();
+
+function markLiveRailRevealed(groupId: string): boolean {
+  if (revealedLiveRails.has(groupId)) return true;
+  if (revealedLiveRails.size >= MAX_REVEALED_LIVE_RAILS) {
+    const oldest = revealedLiveRails.values().next().value;
+    if (oldest !== undefined) revealedLiveRails.delete(oldest);
+  }
+  revealedLiveRails.add(groupId);
+  return false;
+}
 
 function readCurrentTranslateY(element: HTMLElement): number {
   if (typeof window === "undefined") return 0;
@@ -735,13 +757,16 @@ function prefersReducedMotion(): boolean {
 interface LiveStepsSnapshot {
   readonly steps: ReadonlyArray<LiveRecentStep>;
   readonly tops: ReadonlyMap<string, number>;
+  readonly listTop: number;
 }
 
 function LiveRecentStepsRail({
+  groupId,
   steps,
   hiddenCount,
   markdownCwd,
 }: {
+  groupId: string;
   steps: ReadonlyArray<LiveRecentStep>;
   hiddenCount: number;
   markdownCwd: string | undefined;
@@ -755,23 +780,39 @@ function LiveRecentStepsRail({
   const ghostAnimsRef = useRef(new Set<Animation>());
   const shellAnimRef = useRef<Animation | null>(null);
   const prevHeightRef = useRef<number | null>(null);
+  const prevSignatureRef = useRef<string | null>(null);
+  const prevHiddenCountRef = useRef<number | null>(null);
   const prevSnapshotRef = useRef<LiveStepsSnapshot | null>(null);
+  const stepsSignature = steps.map((step) => step.key).join("\0");
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smooth height reveal and FLIP glide for evicted/surviving thinking steps
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smooth height reveal and FLIP glide gated on step-key/hiddenCount changes so streaming tokens never cancel in-flight animations
   useLayoutEffect(() => {
+    const prev = prevSnapshotRef.current;
+    if (
+      prev !== null &&
+      prevSignatureRef.current === stepsSignature &&
+      prevHiddenCountRef.current === hiddenCount
+    ) {
+      // Keep the latest text snapshot for future eviction ghosts without forcing layout or restarting animations.
+      prevSnapshotRef.current = { ...prev, steps };
+      return;
+    }
+
     const shellEl = shellRef.current;
+    const listEl = listRef.current;
     const rowEls = rowElsRef.current;
     const rowAnims = rowAnimsRef.current;
     const ghostAnims = ghostAnimsRef.current;
-    const prev = prevSnapshotRef.current;
     const reduceMotion = prefersReducedMotion();
     const canAnimate =
       !reduceMotion &&
       typeof HTMLElement !== "undefined" &&
       typeof HTMLElement.prototype.animate === "function";
+    const isInitialMount = prevSignatureRef.current === null;
+    const alreadyRevealed = isInitialMount ? markLiveRailRevealed(groupId) : false;
 
-    // Smoothly tween the rail's outer height whenever it mounts (0 -> h) or grows
-    // (1 -> 2 -> 3 steps / +earlier), preventing the 1-frame snap-up of content above.
+    // Smoothly tween the rail's outer height whenever it first appears (0 -> h) or changes
+    // step count / earlier-steps label, preventing a 1-frame snap-up of content above.
     if (shellEl) {
       let fromHeight = prevHeightRef.current;
       if (shellAnimRef.current) {
@@ -780,6 +821,9 @@ function LiveRecentStepsRail({
         shellAnimRef.current = null;
       }
       const nextHeight = shellEl.offsetHeight;
+      if (fromHeight === null && alreadyRevealed) {
+        fromHeight = nextHeight;
+      }
       if (canAnimate && nextHeight > 0) {
         const startHeight = fromHeight === null ? 0 : fromHeight;
         if (Math.abs(nextHeight - startHeight) > 1) {
@@ -827,6 +871,7 @@ function LiveRecentStepsRail({
 
     // Measure pure layout positions (offsetTop is invariant to parent virtualizer
     // transforms and container scrolling).
+    const nextListTop = listEl?.offsetTop ?? 0;
     const nextTops = new Map<string, number>();
     for (const step of steps) {
       const el = rowEls.get(step.key);
@@ -834,6 +879,7 @@ function LiveRecentStepsRail({
     }
 
     if (canAnimate && prev !== null) {
+      const listShiftY = prev.listTop - nextListTop;
       const prevKeySet = new Set(prev.steps.map((step) => step.key));
       const nextKeySet = new Set(steps.map((step) => step.key));
       const hasSurvivor = steps.some((step) => prevKeySet.has(step.key));
@@ -843,9 +889,11 @@ function LiveRecentStepsRail({
         for (const evicted of evictedSteps) {
           const ghost = document.createElement("div");
           ghost.setAttribute("aria-hidden", "true");
-          ghost.className =
-            "pointer-events-none absolute inset-x-0 truncate text-xs leading-5 text-muted-foreground/55";
-          ghost.style.top = `${prev.tops.get(evicted.key) ?? 0}px`;
+          ghost.className = cn(
+            "pointer-events-none absolute inset-x-0 truncate text-xs leading-5",
+            evicted.failed ? "text-destructive" : "text-muted-foreground/55",
+          );
+          ghost.style.top = `${(prev.tops.get(evicted.key) ?? 0) + listShiftY}px`;
           ghost.textContent = evicted.text;
           ghostLayerRef.current.appendChild(ghost);
           const anim = ghost.animate(
@@ -872,7 +920,8 @@ function LiveRecentStepsRail({
           const prevTop = prev.tops.get(step.key);
           const nextTop = nextTops.get(step.key) ?? 0;
           const deltaY =
-            (prevTop !== undefined ? prevTop - nextTop : 0) + (inFlightYs.get(step.key) ?? 0);
+            (prevTop !== undefined ? prevTop - nextTop + listShiftY : 0) +
+            (inFlightYs.get(step.key) ?? 0);
           if (Math.abs(deltaY) > 0.5) {
             const anim = el.animate(
               [{ transform: `translateY(${deltaY}px)` }, { transform: "translateY(0)" }],
@@ -899,8 +948,10 @@ function LiveRecentStepsRail({
       }
     }
 
-    prevSnapshotRef.current = { steps, tops: nextTops };
-  }, [steps]);
+    prevSignatureRef.current = stepsSignature;
+    prevHiddenCountRef.current = hiddenCount;
+    prevSnapshotRef.current = { steps, tops: nextTops, listTop: nextListTop };
+  }, [groupId, hiddenCount, steps, stepsSignature]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- cancel WAAPI handles and detach exit ghosts on unmount
   useLayoutEffect(
@@ -919,6 +970,7 @@ function LiveRecentStepsRail({
   return (
     <div
       ref={shellRef}
+      aria-hidden="true"
       data-live-thinking-rail=""
       className="ms-3.5 mt-1 mb-1.5 flex min-w-0 flex-col border-s border-border/75 ps-4 select-none"
     >

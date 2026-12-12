@@ -34,6 +34,7 @@ import {
   contextCompactionLabel,
   liveThoughtLine,
   liveThoughtSteps,
+  sliceThoughtTailSource,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -2816,7 +2817,7 @@ function appendToolGroupRows(
     latestReasoningActivity !== undefined && latestReasoningDetail !== ""
       ? liveThoughtSteps(
           latestReasoningDetail.length > 128_000
-            ? latestReasoningDetail.slice(-16_384)
+            ? sliceThoughtTailSource(latestReasoningDetail)
             : latestReasoningDetail,
           3,
         )
@@ -2824,7 +2825,7 @@ function appendToolGroupRows(
   const thoughtSteps: ReadonlyArray<LiveThoughtStep> | undefined =
     extractedThought && extractedThought.steps.length > 0 && latestReasoningActivity !== undefined
       ? extractedThought.steps.map((text, idx) => ({
-          key: `${latestReasoningActivity.id}:thought:${extractedThought.startIndex + idx}`,
+          key: `${latestReasoningActivity.id}:thought:${extractedThought.mode}:${extractedThought.startIndex + idx}`,
           text: compactWorkEntryText(text),
           active: active && idx === extractedThought.steps.length - 1,
         }))
@@ -2851,14 +2852,14 @@ function appendToolGroupRows(
         ? resolve(msg("Thinking"))
         : resolve(msg("Thought"))
       : liveToolActivitySummary(latestActivity, live, windowsHost, resolve)
-    : singleActivity !== null &&
-        singleActivity.toolLike &&
-        toolGroupAction(singleActivity.workEntry) !== "edit"
-      ? singleToolCallLabel(singleActivity, expanded, resolve)
-      : singleActivity !== null && !singleActivity.toolLike
-        ? singleActivity.workEntry.label
-        : pureReasoningDurationMs !== null
-          ? formatThoughtDurationLabel(pureReasoningDurationMs, resolve)
+    : pureReasoningDurationMs !== null
+      ? formatThoughtDurationLabel(pureReasoningDurationMs, resolve)
+      : singleActivity !== null &&
+          singleActivity.toolLike &&
+          toolGroupAction(singleActivity.workEntry) !== "edit"
+        ? singleToolCallLabel(singleActivity, expanded, resolve)
+        : singleActivity !== null && !singleActivity.toolLike
+          ? singleActivity.workEntry.label
           : groupSummary.summary;
   const id = shimmer ? LIVE_ACTIVITY_ROW_ID : `${live ? "work-live" : "work-toggle"}:${groupId}`;
   // Lone calls replace the header and disclose directly; lone thoughts retain the header to show text on expansion.

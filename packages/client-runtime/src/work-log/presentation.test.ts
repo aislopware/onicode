@@ -11,6 +11,7 @@ import {
 import {
   liveThoughtLine,
   liveThoughtSteps,
+  sliceThoughtTailSource,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   threadReadSentence,
@@ -509,6 +510,7 @@ describe("liveThoughtSteps", () => {
       ],
       hiddenCount: 2,
       startIndex: 2,
+      mode: "heading",
     });
   });
 
@@ -528,6 +530,7 @@ describe("liveThoughtSteps", () => {
       ],
       hiddenCount: 1,
       startIndex: 1,
+      mode: "paragraph",
     });
   });
 
@@ -538,35 +541,81 @@ describe("liveThoughtSteps", () => {
       steps: ["Comparing light and dark contrast.", "Updating the thinking rail now."],
       hiddenCount: 1,
       startIndex: 1,
+      mode: "sentence",
     });
   });
 
-  it("ignores fenced code blocks (including unclosed streaming fences)", () => {
+  it("advances the active step across sentences in a trailing paragraph", () => {
+    const markdown = [
+      "**Inspecting timeline**",
+      "First sentence checks the work log. Second sentence traces the layout animation.",
+    ].join("\n");
+    expect(liveThoughtSteps(markdown, 3)).toEqual({
+      steps: ["Inspecting timeline", "Second sentence traces the layout animation."],
+      hiddenCount: 0,
+      startIndex: 0,
+      mode: "paragraph",
+    });
+  });
+
+  it("ignores fenced code blocks (including unclosed streaming fences) without tripping on inline code or strikethrough", () => {
     const markdown = [
       "**Reading presentation.ts**",
+      "Mentioning ```inline``` and ~~~strikethrough~~~ in prose.",
       "```ts",
       "**Not a heading inside code**",
       "const x = 1;",
       "```",
       "",
-      "**Updating liveThoughtSteps**",
+      "**Checking a*b bold heading**",
       "```ts",
       "**Still streaming inside unclosed fence**",
     ].join("\n");
 
     expect(liveThoughtSteps(markdown, 3)).toEqual({
-      steps: ["Reading presentation.ts", "Updating liveThoughtSteps"],
+      steps: ["Reading presentation.ts", "Checking a*b bold heading"],
       hiddenCount: 0,
       startIndex: 0,
+      mode: "heading",
     });
   });
 
   it("handles empty input and CJK punctuation", () => {
-    expect(liveThoughtSteps("   \n\t  ")).toEqual({ steps: [], hiddenCount: 0, startIndex: 0 });
+    expect(liveThoughtSteps("   \n\t  ")).toEqual({
+      steps: [],
+      hiddenCount: 0,
+      startIndex: 0,
+      mode: "paragraph",
+    });
     expect(liveThoughtSteps("先检查布局。再优化思考展示。最后运行测试。")).toEqual({
       steps: ["先检查布局。", "再优化思考展示。", "最后运行测试。"],
       hiddenCount: 0,
       startIndex: 0,
+      mode: "sentence",
+    });
+  });
+
+  it("preserves fenced-code-block parity when slicing long thought tails", () => {
+    const prefix = `**Intro**\n\`\`\`ts\n${"const x = 1;\n".repeat(40)}`;
+    const suffix = `\n\`\`\`\n\n**Final step**\nAll done.\n`;
+    const sliced = sliceThoughtTailSource(prefix + suffix, 160);
+    // Because the slice starts inside the fenced block, sliceThoughtTailSource re-opens it
+    // so the closing fence ends the code block and "**Final step**" stays real prose.
+    expect(liveThoughtSteps(sliced, 3).steps).toEqual(["Final step", "All done."]);
+  });
+
+  it("extracts recent headings across large traces with reference definitions", () => {
+    const sections = Array.from(
+      { length: 1_500 },
+      (_, idx) => `**Checking [module ${idx}][ref]**\nInspecting details.\n`,
+    );
+    const large = `${sections.join("\n")}\n[ref]: https://example.com\n`;
+    const result = liveThoughtSteps(large, 3);
+    expect(result).toEqual({
+      steps: ["Checking module 1497", "Checking module 1498", "Checking module 1499"],
+      hiddenCount: 1_497,
+      startIndex: 1_497,
+      mode: "heading",
     });
   });
 });

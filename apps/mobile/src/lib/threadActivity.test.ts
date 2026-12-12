@@ -3717,7 +3717,10 @@ it("extracts rolling live thoughtSteps with stable monotonic keys and Thought fo
     new Set(),
     null,
   ).find((row) => row.type === "work-toggle");
-  expect(settledCollapsed?.type).toBe("work-toggle");
+  expect(settledCollapsed).toMatchObject({
+    type: "work-toggle",
+    summary: "Thought for 14s",
+  });
   if (settledCollapsed?.type !== "work-toggle") return;
   const settledExpanded = deriveThreadFeedPresentation(
     settledFeed,
