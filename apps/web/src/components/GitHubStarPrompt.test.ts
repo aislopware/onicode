@@ -1,12 +1,11 @@
 import {
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
-  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type AuthEnvironmentScope,
   type AuthSessionState,
-  type ClientSettings,
+  type LegacyClientSettings,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@onicode/contracts";
@@ -77,7 +76,8 @@ const {
     envs: new Map<EnvironmentId, MockEnvState>(),
   },
   clientSettingsState: {
-    value: null as ClientSettings | null,
+    legacy: {} as LegacyClientSettings,
+    clearedLegacyKeys: [] as Array<keyof LegacyClientSettings>,
     hydrated: true,
     hydrateError: null as Error | null,
     listeners: new Set<() => void>(),
@@ -162,6 +162,17 @@ vi.mock("../state/session", async () => {
   };
 });
 vi.mock("../hooks/useSettings", () => ({
+  clearLegacyClientSettingsKeys: async (keys: ReadonlyArray<keyof LegacyClientSettings>) => {
+    const next: Record<string, unknown> = { ...clientSettingsState.legacy };
+    for (const key of keys) {
+      if (next[key] !== undefined) {
+        delete next[key];
+        clientSettingsState.clearedLegacyKeys.push(key);
+      }
+    }
+    clientSettingsState.legacy = next as LegacyClientSettings;
+    for (const listener of clientSettingsState.listeners) listener();
+  },
   ensureClientSettingsHydrated: async () => {
     if (clientSettingsState.hydrateError) throw clientSettingsState.hydrateError;
     if (!clientSettingsState.hydrated) {
@@ -169,19 +180,7 @@ vi.mock("../hooks/useSettings", () => ({
       for (const listener of clientSettingsState.hydrationListeners) listener();
     }
   },
-  getClientSettings: () => clientSettingsState.value!,
-  isClientSettingsHydrated: () => clientSettingsState.hydrated,
-  persistClientSettingsUpdate: async (updateFn: (current: ClientSettings) => ClientSettings) => {
-    if (clientSettingsState.hydrateError) throw clientSettingsState.hydrateError;
-    if (!clientSettingsState.hydrated) {
-      clientSettingsState.hydrated = true;
-      for (const listener of clientSettingsState.hydrationListeners) listener();
-    }
-    const next = updateFn(clientSettingsState.value!);
-    clientSettingsState.value = next;
-    for (const listener of clientSettingsState.listeners) listener();
-    return next;
-  },
+  getLegacyClientSettings: () => clientSettingsState.legacy,
   subscribeClientSettings: (listener: () => void) => {
     clientSettingsState.listeners.add(listener);
     return () => {
@@ -278,6 +277,7 @@ function setup({
   alreadyStarred = false,
   clientHydrated = true,
   clientHydrateError = null as Error | null,
+  legacyDismissed = false,
   serverSettings = DEFAULT_SERVER_SETTINGS as ServerSettings | null,
   localDismissed = false,
 } = {}) {
@@ -317,7 +317,8 @@ function setup({
   registryState.envs.clear();
   setEnvironment(environmentId, { settings: serverSettings });
 
-  clientSettingsState.value = DEFAULT_CLIENT_SETTINGS;
+  clientSettingsState.legacy = legacyDismissed ? { githubStarPromptDismissed: true } : {};
+  clientSettingsState.clearedLegacyKeys = [];
   clientSettingsState.hydrated = clientHydrated;
   clientSettingsState.hydrateError = clientHydrateError;
   clientSettingsState.listeners.clear();
@@ -383,15 +384,136 @@ describe("recordPromptSent", () => {
     add.mock.lastCall?.[0].onClose?.();
     await vi.advanceTimersByTimeAsync(0);
     expect(store.get(DISMISSED_KEY)).toBe("true");
-    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
     expect(serverDismissed(environmentId)).toBe(true);
 
-    // A reinstall or a new browser has empty client stores; the server still holds the dismissal.
+    // A reinstall or a new browser has empty localStorage; the server still holds the dismissal.
     store.delete(DISMISSED_KEY);
-    clientSettingsState.value = DEFAULT_CLIENT_SETTINGS;
     session = await startSession();
     for (let sent = 0; sent < 10; sent++) await session.send();
     expect(add).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+
+  it("treats stale localStorage dismissal as a local UI suppressor without mutating server state on connect", async () => {
+    const store = setup({ sent: 5, localDismissed: true, serverSettings: null });
+    setEnvironment(environmentId, { phase: "disconnected", settings: null });
+    const session = await startSession();
+    const stop = session.startSync();
+    await session.send();
+    expect(add).not.toHaveBeenCalled();
+    expect(store.get(DISMISSED_KEY)).toBe("true");
+
+    setEnvironment(environmentId, { phase: "connected", settings: DEFAULT_SERVER_SETTINGS });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(serverUpdateCalls).toEqual([]);
+    expect(serverDismissed(environmentId)).toBe(false);
+
+    await session.send();
+    expect(add).not.toHaveBeenCalled();
+    expect(serverUpdateCalls).toEqual([]);
+    stop();
+    vi.unstubAllGlobals();
+  });
+
+  it("treats legacy client dismissal as a local suppressor and clears it only after server state confirms", async () => {
+    const store = setup({ sent: 5, legacyDismissed: true });
+    const session = await startSession();
+    const stop = session.startSync();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Connecting to a server with githubStarPromptDismissed=false must not write unprompted.
+    expect(serverUpdateCalls).toEqual([]);
+    expect(serverDismissed(environmentId)).toBe(false);
+    expect(clientSettingsState.clearedLegacyKeys).toEqual([]);
+    expect(clientSettingsState.legacy).toEqual({ githubStarPromptDismissed: true });
+
+    await session.send();
+    expect(add).not.toHaveBeenCalled();
+
+    // Once a connected server confirms githubStarPromptDismissed=true, cache locally and clear legacy key.
+    setEnvironment(environmentId, {
+      settings: { ...DEFAULT_SERVER_SETTINGS, githubStarPromptDismissed: true },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.get(DISMISSED_KEY)).toBe("true");
+    expect(clientSettingsState.clearedLegacyKeys).toEqual(["githubStarPromptDismissed"]);
+    expect(clientSettingsState.legacy).toEqual({});
+    stop();
+    vi.unstubAllGlobals();
+  });
+
+  it("propagates already-confirmed server dismissal to localStorage and other connected servers", async () => {
+    const secondEnvironmentId = EnvironmentId.make("environment-2");
+    const store = setup({
+      sent: 5,
+      serverSettings: { ...DEFAULT_SERVER_SETTINGS, githubStarPromptDismissed: true },
+    });
+    setEnvironment(secondEnvironmentId, { settings: DEFAULT_SERVER_SETTINGS });
+
+    const session = await startSession();
+    const stop = session.startSync();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(store.get(DISMISSED_KEY)).toBe("true");
+    expect(serverUpdateCalls).toEqual([
+      { environmentId: secondEnvironmentId, patch: { githubStarPromptDismissed: true } },
+    ]);
+    expect(serverDismissed(secondEnvironmentId)).toBe(true);
+    stop();
+    vi.unstubAllGlobals();
+  });
+
+  it("closes an open toast silently when another tab sets localStorage without mutating server settings", async () => {
+    const store = setup({ sent: 5 });
+    const session = await startSession();
+    const stop = session.startSync();
+
+    await session.send();
+    expect(add).toHaveBeenCalledOnce();
+    expect(serverUpdateCalls).toEqual([]);
+
+    store.set(DISMISSED_KEY, "true");
+    page.events.dispatchEvent(Object.assign(new Event("storage"), { key: DISMISSED_KEY }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(closeToast).toHaveBeenCalledOnce();
+    expect(serverUpdateCalls).toEqual([]);
+    expect(serverDismissed(environmentId)).toBe(false);
+    stop();
+    vi.unstubAllGlobals();
+  });
+
+  it("ignores buffered onClose replay after silent close during temporary toast provider unmount (P2-b)", async () => {
+    const store = setup({ sent: 5 });
+    const deferredCloses: Array<() => void> = [];
+    closeToast.mockImplementation((id) => {
+      if (id === undefined) return;
+      const onClose = toastCallbacks.get(id);
+      toastCallbacks.delete(id);
+      if (onClose !== undefined) deferredCloses.push(onClose);
+    });
+
+    const session = await startSession();
+    const stop = session.startSync();
+
+    await session.send();
+    expect(add).toHaveBeenCalledOnce();
+    expect(serverUpdateCalls).toEqual([]);
+
+    // Silent close is buffered while no toast provider is subscribed.
+    store.set(DISMISSED_KEY, "true");
+    page.events.dispatchEvent(Object.assign(new Event("storage"), { key: DISMISSED_KEY }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closeToast).toHaveBeenCalledOnce();
+    expect(deferredCloses).toHaveLength(1);
+
+    // Replaying the buffered close event later must NOT trigger dismiss() or mutate server state.
+    for (const replay of deferredCloses) replay();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(serverUpdateCalls).toEqual([]);
+    expect(serverDismissed(environmentId)).toBe(false);
+
+    stop();
     vi.unstubAllGlobals();
   });
 });

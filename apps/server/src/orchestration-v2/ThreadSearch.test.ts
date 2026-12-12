@@ -30,6 +30,7 @@ import { serializeAssistantCitation } from "@onicode/shared/assistantCitations";
 import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@onicode/shared/paletteSearch";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { rebuildMessageSearch } from "./messageSearchIndex.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -473,9 +474,9 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             .recall({ query, projectIds: [project], limit: 5, callerThreadId })
             .pipe(Effect.map((hits) => hits.map((hit) => hit.threadId)));
         assert.deepEqual(yield* recalled(question), [
+          asking,
           askingSibling,
           askingChild,
-          asking,
           answer,
           crash,
         ]);
@@ -545,13 +546,231 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const hits = yield* search.recall({ query: "payouts", projectIds: [project], limit: 10 });
       assert.deepEqual(
         hits.map((hit) => hit.threadId),
-        [chatty, archived],
+        [archived, chatty],
       );
       assert.equal(
-        hits[1]?.snippet,
+        hits[0]?.snippet,
         "Duplicate payouts came from the retry worker: https://oni.example/api/hooks/task-1/[withheld]",
       );
     }),
+  );
+
+  it.effect(
+    "demotes auxiliary threads by 0.85 without demoting archived user threads, emits memory.recall.hit, and keeps ranking transitive",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const project = ProjectId.make("project:recall-demotion");
+        yield* createProject(project);
+
+        const mainThread = ThreadId.make("thread:demote-main");
+        const archivedThread = ThreadId.make("thread:demote-archived");
+        const subagentThread = ThreadId.make("thread:demote-subagent");
+        const delegatedThread = ThreadId.make("thread:demote-delegated");
+        const strongSubagent = ThreadId.make("thread:demote-strong-subagent");
+
+        yield* Effect.forEach(
+          [
+            thread(mainThread, project, { title: "Main" }),
+            message(mainThread, "dm-main", "user", "quokka migration checklist", { minute: 1 }),
+            thread(archivedThread, project, { title: "Archived", archivedAt: at(10) }),
+            message(archivedThread, "dm-archived", "assistant", "quokka migration checklist", {
+              minute: 3,
+            }),
+            thread(subagentThread, project, { title: "Subagent", subagentOf: mainThread }),
+            message(subagentThread, "dm-subagent", "assistant", "quokka migration checklist", {
+              minute: 5,
+            }),
+            thread(delegatedThread, project, {
+              title: "Delegated",
+              delegatedFrom: {
+                environmentId: EnvironmentId.make("env-remote"),
+                threadId: mainThread,
+                title: "Main",
+              },
+            }),
+            message(delegatedThread, "dm-delegated", "assistant", "quokka migration checklist", {
+              minute: 6,
+            }),
+            thread(strongSubagent, project, { title: "Strong subagent", subagentOf: mainThread }),
+            message(
+              strongSubagent,
+              "dm-strong",
+              "assistant",
+              "quokka migration checklist rollback runbook",
+              { minute: 2 },
+            ),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        const metricCounts: Array<{
+          readonly name: string;
+          readonly value: number;
+          readonly attributes: Record<string, string>;
+        }> = [];
+        const sink: FeatureMetrics.SentryMetricsApi = {
+          count: (name, value, { attributes }) => metricCounts.push({ name, value, attributes }),
+          distribution: () => {},
+        };
+
+        // Archived user thread is NOT demoted (beats older main on recency); newer auxiliary threads
+        // are demoted below both main and archived.
+        const equalHits = yield* search
+          .recall({ query: "quokka migration checklist", projectIds: [project], limit: 10 })
+          .pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, sink));
+        assert.deepEqual(
+          equalHits.map((hit) => [hit.threadId, hit.hidden, hit.kind]),
+          [
+            [archivedThread, true, "archived"],
+            [mainThread, false, "main"],
+            [delegatedThread, true, "auxiliary"],
+            [subagentThread, true, "auxiliary"],
+            [strongSubagent, true, "auxiliary"],
+          ],
+        );
+        assert.deepEqual(metricCounts, [
+          { name: "memory.recall.hit", value: 1, attributes: { kind: "main" } },
+          { name: "memory.recall.hit", value: 1, attributes: { kind: "archived" } },
+          { name: "memory.recall.hit", value: 3, attributes: { kind: "auxiliary" } },
+        ]);
+
+        // Auxiliary threads are never filtered out: a genuinely stronger match still wins.
+        const strongHits = yield* search.recall({
+          query: "quokka migration checklist rollback runbook",
+          projectIds: [project],
+          limit: 10,
+        });
+        assert.equal(strongHits[0]?.threadId, strongSubagent);
+        assert.equal(strongHits[0]?.kind, "auxiliary");
+
+        // Multiplicative 0.85 scaling is strictly transitive across every input permutation.
+        const baseCandidates: ReadonlyArray<ThreadSearch.RecallCandidate> = [
+          {
+            threadId: ThreadId.make("t-a"),
+            projectId: project,
+            title: "A",
+            source: "assistant",
+            text: "alpha beta",
+            messageCreatedAt: "2026-09-27T00:01:00.000Z",
+            hidden: false,
+            kind: "main",
+          },
+          {
+            threadId: ThreadId.make("t-b"),
+            projectId: project,
+            title: "B",
+            source: "assistant",
+            text: "alpha beta",
+            messageCreatedAt: "2026-09-27T00:02:00.000Z",
+            hidden: true,
+            kind: "archived",
+          },
+          {
+            threadId: ThreadId.make("t-c"),
+            projectId: project,
+            title: "C",
+            source: "assistant",
+            text: "alpha beta",
+            messageCreatedAt: "2026-09-27T00:09:00.000Z",
+            hidden: true,
+            kind: "auxiliary",
+          },
+        ];
+        const perms = [
+          [0, 1, 2],
+          [0, 2, 1],
+          [1, 0, 2],
+          [1, 2, 0],
+          [2, 0, 1],
+          [2, 1, 0],
+        ] as const;
+        for (const perm of perms) {
+          const ordered = ThreadSearch.rankRecall({
+            query: "alpha beta",
+            candidates: perm.map((index) => baseCandidates[index]!),
+            frequency: null,
+            limit: 10,
+          });
+          assert.deepEqual(
+            ordered.map((hit) => hit.threadId),
+            [ThreadId.make("t-b"), ThreadId.make("t-a"), ThreadId.make("t-c")],
+          );
+        }
+      }),
+  );
+
+  it.effect(
+    "classifies archived threads as archived (no 0.85 auxiliary demotion) even when auxiliary markers are present",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const project = ProjectId.make("project:recall-archived-priority");
+        yield* createProject(project);
+
+        const mainThread = ThreadId.make("thread:arch-prio-main");
+        const archivedSubagent = ThreadId.make("thread:arch-prio-subagent");
+        const archivedDelegated = ThreadId.make("thread:arch-prio-delegated");
+        const liveSubagent = ThreadId.make("thread:arch-prio-live-subagent");
+
+        yield* Effect.forEach(
+          [
+            thread(mainThread, project, { title: "Main" }),
+            message(mainThread, "ap-main", "user", "capybara deploy checklist", { minute: 1 }),
+            thread(archivedSubagent, project, {
+              title: "Archived Subagent",
+              subagentOf: mainThread,
+              archivedAt: at(10),
+            }),
+            message(archivedSubagent, "ap-arch-sub", "assistant", "capybara deploy checklist", {
+              minute: 3,
+            }),
+            thread(archivedDelegated, project, {
+              title: "Archived Delegated",
+              archivedAt: at(11),
+              delegatedFrom: {
+                environmentId: EnvironmentId.make("env-remote"),
+                threadId: mainThread,
+                title: "Main",
+              },
+            }),
+            message(archivedDelegated, "ap-arch-del", "assistant", "capybara deploy checklist", {
+              minute: 4,
+            }),
+            thread(liveSubagent, project, {
+              title: "Live Subagent",
+              subagentOf: mainThread,
+            }),
+            message(liveSubagent, "ap-live-sub", "assistant", "capybara deploy checklist", {
+              minute: 8,
+            }),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        const hits = yield* search.recall({
+          query: "capybara deploy checklist",
+          projectIds: [project],
+          limit: 10,
+        });
+
+        // Archived threads with auxiliary markers classify as "archived" and beat older main on
+        // recency without the 0.85 auxiliary demotion, while the newer non-archived subagent is
+        // classified as "auxiliary" and demoted below all of them.
+        assert.deepEqual(
+          hits.map((hit) => [hit.threadId, hit.hidden, hit.kind]),
+          [
+            [archivedDelegated, true, "archived"],
+            [archivedSubagent, true, "archived"],
+            [mainThread, false, "main"],
+            [liveSubagent, true, "auxiliary"],
+          ],
+        );
+      }),
   );
 
   it.effect("matches the readable text of quotes and their comments", () =>

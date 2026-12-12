@@ -82,6 +82,7 @@ import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
+import * as AgentInstructions from "./persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as RepoBindings from "./persistence/RepoBindings.ts";
 import * as ProfileCrypto from "./profileSync/ProfileCrypto.ts";
@@ -883,6 +884,7 @@ const layerProfileSyncRuntime = Layer.mergeAll(
 ).pipe(
   Layer.provide(PeerLinks.layer),
   Layer.provide(IssueTrackerBindings.layer),
+  Layer.provide(AgentInstructions.layer),
   Layer.provide(layerReconcileGateSlot),
 );
 

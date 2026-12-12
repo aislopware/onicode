@@ -87,6 +87,15 @@ export const MemoryRevision = Schema.Struct({
 });
 export type MemoryRevision = typeof MemoryRevision.Type;
 
+export const MemoryTidySuggestionReason = Schema.Literals(["note_count", "index_compacted"]);
+export type MemoryTidySuggestionReason = typeof MemoryTidySuggestionReason.Type;
+
+export const MemoryTidySuggestion = Schema.Struct({
+  reason: MemoryTidySuggestionReason,
+  noteCount: NonNegativeInt,
+});
+export type MemoryTidySuggestion = typeof MemoryTidySuggestion.Type;
+
 export const MemoryScopeSummary = Schema.Struct({
   scope: MemoryScopeId,
   label: Schema.String,
@@ -100,6 +109,8 @@ export const MemoryScopeSummary = Schema.Struct({
   indexBytes: Schema.optional(NonNegativeInt),
   /** Notes left out of the turn index because it reached its byte or line cap. */
   indexOmitted: Schema.optional(NonNegativeInt),
+  /** Non-intrusive nudge to tidy when a repository grows large or compacts its turn index. */
+  tidySuggestion: Schema.optionalKey(MemoryTidySuggestion),
 });
 export type MemoryScopeSummary = typeof MemoryScopeSummary.Type;
 
@@ -209,9 +220,20 @@ export const MemorySetConsolidationInput = Schema.Struct({
 });
 export type MemorySetConsolidationInput = typeof MemorySetConsolidationInput.Type;
 
+export const MemoryConsolidationWarning = Schema.Struct({
+  ownerMemberId: TrimmedNonEmptyString,
+  ownerLabel: Schema.optionalKey(Schema.String),
+  taskId: ScheduledTaskId,
+  title: Schema.String,
+  repoScopeKey: Schema.String,
+  warning: Schema.String,
+});
+export type MemoryConsolidationWarning = typeof MemoryConsolidationWarning.Type;
+
 export const MemorySetConsolidationResult = Schema.Struct({
   scope: MemoryScopeId,
   scheduledTaskId: Schema.NullOr(ScheduledTaskId),
+  duplicateWarnings: Schema.optionalKey(Schema.Array(MemoryConsolidationWarning)),
 });
 export type MemorySetConsolidationResult = typeof MemorySetConsolidationResult.Type;
 
@@ -219,6 +241,8 @@ export const MemoryTidyInput = Schema.Struct({
   projectId: ProjectId,
   /** The model the run uses; omitted: the project's default model. */
   modelSelection: Schema.optional(ModelSelection),
+  /** Dismiss the tidy nudge for this repository instead of running consolidation. */
+  dismiss: Schema.optionalKey(Schema.Boolean),
 });
 export type MemoryTidyInput = typeof MemoryTidyInput.Type;
 

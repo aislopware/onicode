@@ -1,8 +1,4 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts";
 import { compileResolvedKeybindingsConfig } from "@onicode/shared/keybindings";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -11,7 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { __setClientSettingsForTests } from "../../hooks/useSettings";
+import { __setLegacyClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
@@ -112,12 +108,11 @@ it("opens on favorites and recent picks, with every provider listed under them",
     })),
   );
   const [claude] = entries;
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
+  __setLegacyClientSettingsForTests({
     favorites: [{ provider: claude!.instanceId, model: "haiku" }],
   });
   using _settings = {
-    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+    [Symbol.dispose]: () => __setLegacyClientSettingsForTests({}),
   };
 
   const keybindings = compileResolvedKeybindingsConfig([
@@ -169,7 +164,7 @@ it("opens on favorites and recent picks, with every provider listed under them",
 
   // Without favorites the first models take the jump shortcuts. Opus is listed under Recent
   // and under its provider, and takes one, on its first row.
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, favorites: [] });
+  __setLegacyClientSettingsForTests({});
   await screen.rerender(picker());
   await vi.waitFor(() =>
     expect(rows()).toEqual([
@@ -299,12 +294,11 @@ it("keeps the selected model's options, favorites and every provider in the one 
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "ctrl+]", command: "modelPicker.nextProvider", when: "modelPickerOpen" },
   ]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
+  __setLegacyClientSettingsForTests({
     favorites: [{ provider: claude!.instanceId, model: "haiku" }],
   });
   using _settings = {
-    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+    [Symbol.dispose]: () => __setLegacyClientSettingsForTests({}),
   };
 
   function Picker() {

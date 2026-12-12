@@ -18,6 +18,8 @@ import {
 import {
   CLIENT_SETTINGS_SYNC,
   PROJECT_SCOPED_SYNC_RULES,
+  ProfileSyncStatus,
+  RepoBindingVia,
   requiredScopesForProfileSyncApproval,
   SERVER_SETTINGS_SYNC,
 } from "./profileSync.ts";
@@ -359,5 +361,82 @@ describe("profileSync contracts", () => {
         .map(([key]) => key)
         .sort(),
     ).toEqual([...PINNED_SHARED_CLIENT_KEYS].sort());
+  });
+
+  it("keeps server-owned settings out of CLIENT_SETTINGS_SYNC and pins wire-compatible ProfileSyncStatus & RepoBindingVia", () => {
+    const clientKeys = new Set(Object.keys(CLIENT_SETTINGS_SYNC));
+    expect(clientKeys.has("favorites")).toBe(false);
+    expect(clientKeys.has("githubStarPromptDismissed")).toBe(false);
+    expect(clientKeys.has("providerModelPreferences")).toBe(false);
+    expect(SERVER_SETTINGS_SYNC.favorites).toBe("shared");
+    expect(SERVER_SETTINGS_SYNC.githubStarPromptDismissed).toBe("shared");
+    expect(SERVER_SETTINGS_SYNC.providerModelPreferences).toBe("shared");
+
+    // Old mobile builds decode RepoBindingVia strictly; never add new literals.
+    expect([...RepoBindingVia.literals]).toEqual([
+      "clone",
+      "worktree",
+      "grandfathered",
+      "confirmed",
+      "manual",
+      "unlinked",
+    ]);
+
+    const decodeStatus = Schema.decodeUnknownSync(ProfileSyncStatus);
+    const minimal = decodeStatus({
+      enabled: true,
+      profileId: "prof-1",
+      profileName: "Fleet",
+      memberId: "mem-1",
+      replicaId: "rep-1",
+      clockState: "ok",
+      memberCount: 2,
+      connectedPeerCount: 0,
+      pendingApprovalCount: 0,
+      attentionCount: 0,
+      tombstoneCount: 0,
+      blobBytes: 0,
+      relay: null,
+      lastReconciledAt: null,
+    });
+    expect(minimal.coverage).toBeUndefined();
+    expect(minimal.relayUsable).toBeUndefined();
+    expect(minimal.relayUnusableReason).toBeUndefined();
+
+    const withCoverage = decodeStatus({
+      enabled: true,
+      profileId: "prof-1",
+      profileName: "Fleet",
+      memberId: "mem-1",
+      replicaId: "rep-1",
+      clockState: "ok",
+      memberCount: 2,
+      connectedPeerCount: 0,
+      pendingApprovalCount: 0,
+      attentionCount: 1,
+      tombstoneCount: 0,
+      blobBytes: 0,
+      relay: {
+        kind: "s3",
+        enabled: true,
+        lastSyncedAt: null,
+        endpoint: "https://s3.example.com",
+        bucket: "bucket",
+        region: "auto",
+      },
+      lastReconciledAt: null,
+      coverage: {
+        repos: { bound: 12, unbound: 72, remoteChanged: 1 },
+        notes: { local: 475, synced: 10, held: 0 },
+        instructions: { local: 2, synced: 1, held: 0 },
+        settings: { local: 0, synced: 15, held: 1 },
+      },
+      relayUsable: false,
+      relayUnusableReason: "missing_credentials",
+    });
+    expect(withCoverage.coverage?.repos.bound).toBe(12);
+    expect(withCoverage.coverage?.notes.synced).toBe(10);
+    expect(withCoverage.relayUsable).toBe(false);
+    expect(withCoverage.relayUnusableReason).toBe("missing_credentials");
   });
 });

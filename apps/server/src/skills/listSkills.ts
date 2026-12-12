@@ -1,18 +1,14 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   type ProjectId,
-  type ProviderDriverKind,
   type ServerProvider,
   type ServerSettings,
   type SkillFileRead,
-  type SkillProviderView,
-  type SkillRow,
   SkillsError,
   type SkillsList,
   type ThreadId,
   type ThreadToolOverrides,
 } from "@onicode/contracts";
-import { applyThreadToolOverrides, isSkillDisabled } from "@onicode/shared/agentTools";
-import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -26,8 +22,8 @@ import {
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
-import { ONICODE_SKILL_SCOPE } from "./providerSkills.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import { type McpSkill, resolveSkillCatalog, resolveSkillReadTarget } from "./resolveSkills.ts";
 import { recordSkillAction, skillSourceKind } from "./skillTelemetry.ts";
 import { readSkillFile } from "./skillTree.ts";
 import { SkillStore, type StoredSkill } from "./SkillStore.ts";
@@ -40,37 +36,8 @@ const threadToolsContext = (input: Parameters<typeof readToolsContext>[0]) =>
     ),
   );
 
-/** Providers that apply Onicode's skill switches to their own skills. */
-const SWITCHABLE_DRIVERS: ReadonlySet<string> = new Set([
-  "claudeAgent",
-  "codex",
-  "opencode",
-  "antigravity",
-]);
-
 /** An upstream MCP server's skill (SEP-2640): a `skill://<name>/SKILL.md` resource. */
 const MCP_SKILL_URI = /^skill:\/\/([^/]+)\/SKILL\.md$/i;
-
-export interface McpSkill {
-  readonly server: string;
-  readonly name: string;
-  readonly description?: string;
-}
-
-function switchUnsupported(
-  driver: ProviderDriverKind,
-  skill: {
-    readonly name: string;
-    readonly path: string;
-    readonly displayName?: string | undefined;
-  },
-) {
-  if (!SWITCHABLE_DRIVERS.has(driver)) return true;
-  if (driver !== "antigravity") return false;
-  // agy turns a plugin on or off whole, and its skills.json `exclude` matches folder names only.
-  const folder = skill.path.replaceAll("\\", "/").split("/").at(-2);
-  return skill.displayName?.includes(":") === true || folder !== skill.name;
-}
 
 /**
  * One row per skill: the store's installed skills, the skills linked from providers' folders, and
@@ -87,115 +54,9 @@ export function buildSkillsList(input: {
   readonly cwd: string | undefined;
   readonly mcpSkills?: ReadonlyArray<McpSkill>;
 }): SkillsList {
-  const project = resolveProjectSettings(input.settings, input.projectId).settings;
-  const effective = applyThreadToolOverrides(project, input.overrides);
-  const switches = (name: string) => ({
-    settingsEnabled: !isSkillDisabled(project.disabledSkills, name),
-    enabled: !isSkillDisabled(effective.disabledSkills, name),
-  });
-  interface Row {
-    base: Omit<SkillRow, "providers" | "settingsEnabled" | "enabled">;
-    readonly providers: Array<SkillProviderView>;
-  }
-  const installed = new Map<string, Row>();
-  const linked = new Map<string, Row>();
-  for (const skill of input.stored) {
-    const native = skill.source._tag === "native" ? skill.source : undefined;
-    (native === undefined ? installed : linked).set(skill.name.toLowerCase(), {
-      base: {
-        name: skill.name,
-        ...(skill.description === undefined ? {} : { description: skill.description }),
-        origin: native === undefined ? "onicode" : "native",
-        ...(native === undefined
-          ? {
-              slug: skill.slug,
-              installedAt: skill.installedAt,
-              updatedAt: skill.updatedAt,
-            }
-          : { path: native.path, driver: native.driver }),
-        source: skill.source,
-      },
-      providers: [],
-    });
-  }
-  // Rows made from a copy Onicode delivered, which names the provider it went to.
-  const deliveredOnly = new Set<string>();
-  const linkedRow = (
-    provider: ServerProvider,
-    skill: ServerProvider["skills"][number],
-    delivered = false,
-  ): Row => {
-    const key = skill.name.toLowerCase();
-    const base: Row["base"] = {
-      name: skill.name,
-      ...(skill.description === undefined ? {} : { description: skill.description }),
-      origin: "native",
-      path: skill.path,
-      driver: provider.driver,
-      source: { _tag: "native", driver: provider.driver, path: skill.path },
-    };
-    const existing = linked.get(key);
-    if (existing !== undefined) {
-      // The provider whose own folder holds the skill owns the row, whichever is listed first.
-      if (!delivered && deliveredOnly.delete(key)) existing.base = base;
-      return existing;
-    }
-    const row: Row = { base, providers: [] };
-    linked.set(key, row);
-    if (delivered) deliveredOnly.add(key);
-    return row;
-  };
-  const addView = (row: Row, view: SkillProviderView) => {
-    if (!row.providers.some((entry) => entry.instanceId === view.instanceId)) {
-      row.providers.push(view);
-    }
-  };
-  for (const provider of input.providers) {
-    if (!provider.enabled) continue;
-    const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
-    for (const skill of workspace?.skills ?? provider.skills) {
-      const key = skill.name.toLowerCase();
-      if (skill.scope === ONICODE_SKILL_SCOPE) {
-        const own = installed.get(key);
-        if (own !== undefined) addView(own, { instanceId: provider.instanceId });
-        else
-          addView(linkedRow(provider, skill, true), {
-            instanceId: provider.instanceId,
-            delivered: true,
-          });
-        continue;
-      }
-      if (!skill.enabled) continue;
-      const own = installed.get(key);
-      if (own !== undefined) addView(own, { instanceId: provider.instanceId, shadowed: true });
-      addView(linkedRow(provider, skill), {
-        instanceId: provider.instanceId,
-        ...(skill.scope === undefined ? {} : { scope: skill.scope }),
-        ...(switchUnsupported(provider.driver, skill) ? { switchUnsupported: true } : {}),
-      });
-    }
-  }
-  const rows: Array<SkillRow> = [
-    ...[...installed.values(), ...linked.values()].map((row): SkillRow => ({
-      ...row.base,
-      providers: row.providers,
-      ...switches(row.base.name),
-    })),
-    ...(input.mcpSkills ?? []).map((skill): SkillRow => ({
-      name: skill.name,
-      ...(skill.description === undefined ? {} : { description: skill.description }),
-      origin: "mcp",
-      mcpServer: skill.server,
-      providers: [],
-      ...switches(skill.name),
-    })),
-  ];
   return {
     revision: input.revision,
-    skills: rows.toSorted(
-      (left, right) =>
-        left.name.localeCompare(right.name) || left.origin.localeCompare(right.origin),
-    ),
+    skills: resolveSkillCatalog(input).rows,
   };
 }
 
@@ -310,40 +171,59 @@ export const readSkill = Effect.fn("Skills.read")(function* (
   return file;
 });
 
-const readAnySkill = Effect.fnUntraced(function* (
+export const readAnySkill = Effect.fnUntraced(function* (
   target: SkillsListTarget & { readonly name: string; readonly file?: string | undefined },
 ) {
   const store = yield* SkillStore;
   const path = yield* Path.Path;
-  const key = target.name.toLowerCase();
-  const stored = (yield* store.list).find((skill) => skill.name.toLowerCase() === key);
-  if (stored !== undefined && stored.source._tag !== "native") {
-    const read = yield* store.read(stored.slug, target.file);
+  const stored = yield* store.list;
+  const storedMatch = resolveSkillReadTarget(
+    resolveSkillCatalog({
+      stored,
+      providers: [],
+      settings: DEFAULT_SERVER_SETTINGS,
+      projectId: null,
+      overrides: undefined,
+    }),
+    target.name,
+  );
+  if (storedMatch?.kind === "onicode") {
+    const read = yield* store.read(storedMatch.slug, target.file);
     const file: SkillFileRead = {
-      name: stored.name,
+      name: storedMatch.name,
       origin: "onicode",
-      directory: stored.directory,
+      ...(storedMatch.originLabel === undefined ? {} : { originLabel: storedMatch.originLabel }),
+      ...(storedMatch.originDetail === undefined ? {} : { originDetail: storedMatch.originDetail }),
+      directory: storedMatch.directory,
       file: target.file ?? "SKILL.md",
       text: read.text,
       ...(read.truncated ? { truncated: true } : {}),
       files: read.files,
     };
-    return { file, sourceKind: skillSourceKind(stored.source) };
+    return { file, sourceKind: skillSourceKind(storedMatch.source) };
   }
-  const { cwd, providers } = yield* threadToolsContext(target);
-  for (const provider of providers) {
-    if (!provider.enabled) continue;
-    const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
-    const skill = (workspace?.skills ?? provider.skills).find(
-      (candidate) =>
-        candidate.name.toLowerCase() === key && candidate.scope !== ONICODE_SKILL_SCOPE,
-    );
-    if (skill === undefined || path.basename(skill.path).toLowerCase() !== "skill.md") continue;
-    const directory = path.dirname(skill.path);
+  const { cwd, settings, providers } = yield* threadToolsContext(target);
+  const mcpSkills = yield* listMcpSkills(target.thread?.id);
+  const match = resolveSkillReadTarget(
+    resolveSkillCatalog({
+      stored,
+      providers,
+      settings,
+      projectId: target.projectId,
+      overrides: target.thread?.toolOverrides,
+      cwd,
+      mcpSkills,
+    }),
+    target.name,
+  );
+  if (match?.kind === "native") {
+    const directory = path.dirname(match.path);
     const read = yield* readSkillFile(directory, target.file);
     const file: SkillFileRead = {
-      name: skill.name,
+      name: match.name,
       origin: "native",
+      ...(match.originLabel === undefined ? {} : { originLabel: match.originLabel }),
+      ...(match.originDetail === undefined ? {} : { originDetail: match.originDetail }),
       directory,
       file: target.file ?? "SKILL.md",
       text: read.text,
@@ -352,20 +232,17 @@ const readAnySkill = Effect.fnUntraced(function* (
     };
     return { file, sourceKind: "native" as const };
   }
-  const mcp = (yield* listMcpSkills(target.thread?.id)).find(
-    (skill) => skill.name.toLowerCase() === key,
-  );
   const pool = yield* Effect.serviceOption(UpstreamMcpPool);
-  if (mcp !== undefined && Option.isSome(pool) && target.thread !== undefined) {
+  if (match?.kind === "mcp" && Option.isSome(pool) && target.thread !== undefined) {
     const file = target.file ?? "SKILL.md";
     const result = yield* pool.value
-      .readResource(target.thread.id, mcp.server, `skill://${mcp.name}/${file}`)
+      .readResource(target.thread.id, match.server, `skill://${match.name}/${file}`)
       .pipe(
         Effect.mapError(
           (cause) =>
             new SkillsError({
               reason: "fetch-failed",
-              message: `${mcp.server} couldn't read ${file} of ${mcp.name}.`,
+              message: `${match.server} couldn't read ${file} of ${match.name}.`,
               cause,
             }),
         ),
@@ -379,7 +256,15 @@ const readAnySkill = Effect.fnUntraced(function* (
             : "",
       )
       .join("\n");
-    const read: SkillFileRead = { name: mcp.name, origin: "mcp", file, text, files: [] };
+    const read: SkillFileRead = {
+      name: match.name,
+      origin: "mcp",
+      ...(match.originLabel === undefined ? {} : { originLabel: match.originLabel }),
+      ...(match.originDetail === undefined ? {} : { originDetail: match.originDetail }),
+      file,
+      text,
+      files: [],
+    };
     return { file: read, sourceKind: undefined };
   }
   return yield* new SkillsError({

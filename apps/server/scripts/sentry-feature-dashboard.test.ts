@@ -41,6 +41,20 @@ describe("sentry-feature-dashboard", () => {
     expect(metricField("sum", FeatureMetrics.storageAgyGcBytes)).toBe(
       "sum(value,storage.agy_gc_bytes,counter,byte)",
     );
+    expect(metricField("p95", FeatureMetrics.memoryIndexBytes)).toBe(
+      "p95(value,memory.index.bytes,distribution,byte)",
+    );
+    const pr4bWidgets = dashboardBody(7).widgets.filter((widget) =>
+      [
+        "Memory index size by part",
+        "Memory recall hits by thread kind",
+        "Memory tidy suggestions",
+        "Profile sync repository bindings",
+        "Profile sync backfill",
+        "Profile sync coverage",
+      ].includes(widget.title),
+    );
+    expect(pr4bWidgets).toHaveLength(6);
     expect(metricField("p95", FeatureMetrics.providerRecoveryDuration)).toBe(
       "p95(value,provider.recovery.duration,distribution,millisecond)",
     );

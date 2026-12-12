@@ -338,6 +338,33 @@ describe("buildSkillsList", () => {
       { instanceId: "claudeAgent", shadowed: true },
     ]);
   });
+
+  it("honors plugin:skill switches and attaches optional originLabel/originDetail without extending SkillOrigin", () => {
+    const pluginSkill: StoredSkill = {
+      ...installed,
+      slug: "acme-off",
+      name: "off",
+      source: { _tag: "plugin", pluginId: "acme", pluginName: "Acme" },
+    };
+    const disabledCodex: ServerProvider = { ...codex, enabled: false };
+    const list = buildSkillsList({
+      revision: 1,
+      stored: [pluginSkill],
+      providers: withStoreSkills([claude, disabledCodex], [pluginSkill]),
+      settings: { ...DEFAULT_SERVER_SETTINGS, disabledSkills: ["Acme:off"] },
+      projectId: null,
+      overrides: undefined,
+      cwd: undefined,
+    });
+    expect(list.skills.find((row) => row.name === "off")).toMatchObject({
+      origin: "onicode",
+      originLabel: "Acme",
+      originDetail: "acme",
+      settingsEnabled: false,
+      enabled: false,
+    });
+    expect(list.skills.find((row) => row.name === "triage")).toBeUndefined();
+  });
 });
 
 describe("skill expansion", () => {
