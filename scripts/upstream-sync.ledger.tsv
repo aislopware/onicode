@@ -8580,3 +8580,4 @@ a7e6e4cc77	take	fix(web): offline banner buttons no longer shift under the curso
 2dbb7d083d	take	preserved Onicode uppercase [mMbBtT][nN]? and safer SKILL_TRAILING_BOUNDARY escaping alongside upstream price-range support
 2a40e52f90	take	spliced 4-line otherAxisFloor reset into patches/@legendapp__list@3.9.4.patch (react-native.js and .mjs) and refreshed pnpm-lock.yaml via vp i
 4a0f625847	skip	HOSTED_LINK / hosted thread links removed in Onicode
+72cfa32850	take	fix(web): terminal links under a spaced folder stop at a Markdown link destination (#53361)
