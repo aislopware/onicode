@@ -113,10 +113,7 @@ export interface ProviderOpSpec {
   readonly resumeTurn: { readonly view: ResumeTurnCallView; readonly reply: never };
   readonly startTurn: { readonly view: StartTurnCallView; readonly reply: never };
   readonly compactThread: { readonly view: CompactThreadCallView; readonly reply: never };
-  readonly steerTurn: {
-    readonly view: SteerTurnCallView;
-    readonly reply: ProviderAdapter.ProviderAdapterV2SteerResult;
-  };
+  readonly steerTurn: { readonly view: SteerTurnCallView; readonly reply: never };
   readonly interruptTurn: { readonly view: InterruptTurnCallView; readonly reply: never };
   readonly respondToRuntimeRequest: {
     readonly view: RespondToRuntimeRequestCallView;

@@ -584,6 +584,7 @@ describe("Regressions: Onicode orchestration", () => {
     () => {
       const story = Story.make({ name: "onicode-restart-5s-interrupt-wait" });
       const restartThread = Thread.ref("restart-5s-wait");
+      const restartTimeoutThread = Thread.ref("restart-5s-timeout");
       const stopThread = Thread.ref("stop-2s-wait");
       return story(
         // Restart path waits past 2s (up to 5s) for provider interrupt confirmation.
@@ -596,6 +597,19 @@ describe("Regressions: Onicode orchestration", () => {
         Story.turnStarts(restartThread, "second"),
         Story.emit(Provider.turnCompleted(restartThread)),
         Story.runs(restartThread, ["completed"]),
+
+        // Restart path times out at 5s when turn.terminal never arrives and retries via the outbox.
+        Story.runningTurn(restartTimeoutThread, "stuck"),
+        Story.when(Thread.restart(restartTimeoutThread, "replacement")),
+        Story.call(Provider.interruptTurn, { threadId: restartTimeoutThread }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("5100 millis"),
+        Story.call(Provider.interruptTurn, { threadId: restartTimeoutThread }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(restartTimeoutThread)),
+        Story.turnStarts(restartTimeoutThread, "replacement"),
+        Story.emit(Provider.turnCompleted(restartTimeoutThread)),
+        Story.runs(restartTimeoutThread, ["completed"]),
 
         // Normal stop path stays bounded at 2s even when the provider never sends turn.terminal.
         Story.runningTurn(stopThread, "long work"),
@@ -793,7 +807,7 @@ describe("Regressions: Onicode orchestration", () => {
 
         // Provider drops the steer, and Stop interrupts turn 2 before steerTurn returns.
         Story.emit(Provider.steerUpdated(parent, { status: "cancelled" })),
-        Story.when(Thread.interrupt(parent)),
+        Story.when(Thread.stop(parent)),
         Story.turnInterrupts(parent),
 
         // In-flight steer returns late -> must retire cleanly without re-offering a new run.
@@ -856,7 +870,16 @@ describe("Regressions: Onicode orchestration", () => {
   it.effect(
     "[#52020] keeps a requeued task-question notification steer ahead of a later-queued user message",
     () => {
-      const story = Story.make({ name: "onicode-requeued-question-ahead-of-user" });
+      const story = Story.make({
+        name: "onicode-requeued-question-ahead-of-user",
+        providers: {
+          codex: {
+            capabilities: {
+              turns: { supportsActiveSteering: true, activeSteeringConfirmsRead: true },
+            },
+          },
+        },
+      });
       const thread = Thread.ref("requeued-question-order");
       return story(
         Story.runningTurn(thread, "first"),
@@ -875,8 +898,13 @@ describe("Regressions: Onicode orchestration", () => {
           }),
         ),
         Story.call(Provider.steerTurn, { threadId: thread, text: /Delegated task needs input/ }),
-        Story.succeed(Provider.steerTurn, { awaitsRead: true }),
-        Story.emit(Provider.steerUpdated(thread, { status: "pending" })),
+        Story.succeed(Provider.steerTurn),
+        Story.projection(thread, (p) => {
+          assert.equal(
+            p.turnItems.findLast((item) => item.type === "notification")?.status,
+            "pending",
+          );
+        }),
 
         // T+2s: user queues a regular message after the notification steer.
         Story.advance("1 second"),
