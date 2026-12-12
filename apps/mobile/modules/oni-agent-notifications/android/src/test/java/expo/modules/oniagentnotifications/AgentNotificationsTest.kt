@@ -644,6 +644,10 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     assertEquals(Notification.VISIBILITY_PRIVATE, card.visibility)
     assertTrue(alert.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
     assertFalse(card.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
+    val activeAlerts = AgentNotifications.activeAlerts(context)
+    assertEquals(1, activeAlerts.size)
+    assertEquals("/threads/environment/thread", activeAlerts.single()["path"])
+    assertTrue((activeAlerts.single()["deliveredAtMs"] as Double) > 0.0)
   }
 
   @Test

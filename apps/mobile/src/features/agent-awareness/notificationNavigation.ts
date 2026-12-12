@@ -7,7 +7,7 @@ import { whenRootNavigationReady } from "../../lib/rootNavigation";
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import {
   clearAndroidThreadNotification,
-  getAndroidActiveAlertPaths,
+  getAndroidActiveAlerts,
   setAndroidThreadOnScreen,
 } from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
@@ -104,10 +104,10 @@ export async function dismissStalePresentedNotifications(
   isThreadStale: (ref: ThreadNotificationCheckRef) => boolean,
 ): Promise<void> {
   if (Platform.OS === "android") {
-    for (const path of getAndroidActiveAlertPaths()) {
-      const ref = parseThreadDeepLink(path);
-      if (ref !== null && isThreadStale(ref)) {
-        clearAndroidThreadNotification(path);
+    for (const alert of getAndroidActiveAlerts()) {
+      const ref = parseThreadDeepLink(alert.path);
+      if (ref !== null && isThreadStale({ ...ref, deliveredAtMs: alert.deliveredAtMs })) {
+        clearAndroidThreadNotification(alert.path);
       }
     }
     return;

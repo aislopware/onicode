@@ -12,6 +12,8 @@ interface AndroidAgentNotifications {
   /** Absent on native builds that predate cross-client stale-alert dismissal. */
   clearThread?(path: string): void;
   activeAlertPaths?(): ReadonlyArray<string>;
+  /** Absent on native builds that predate post-time reporting for Android active alerts. */
+  activeAlerts?(): ReadonlyArray<{ readonly path: string; readonly deliveredAtMs: number }>;
   openLiveUpdateSettings(): boolean;
 }
 
@@ -58,8 +60,14 @@ export function clearAndroidThreadNotification(path: string): void {
   native?.clearThread?.(path);
 }
 
-export function getAndroidActiveAlertPaths(): ReadonlyArray<string> {
-  return native?.activeAlertPaths?.() ?? [];
+export interface AndroidActiveAlert {
+  readonly path: string;
+  readonly deliveredAtMs?: number;
+}
+
+export function getAndroidActiveAlerts(): ReadonlyArray<AndroidActiveAlert> {
+  if (native?.activeAlerts) return native.activeAlerts();
+  return (native?.activeAlertPaths?.() ?? []).map((path) => ({ path }));
 }
 
 export function supportsAndroidLiveUpdateSettings(): boolean {

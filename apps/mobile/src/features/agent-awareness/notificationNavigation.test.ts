@@ -3,7 +3,7 @@ import * as Notifications from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
-import { clearAndroidThreadNotification, getAndroidActiveAlertPaths } from "./androidNotifications";
+import { clearAndroidThreadNotification, getAndroidActiveAlerts } from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import {
   dismissStalePresentedNotifications,
@@ -47,7 +47,7 @@ vi.mock("../../native/androidLaunchIntent", () => ({
 vi.mock("./androidNotifications", () => ({
   setAndroidThreadOnScreen: vi.fn(),
   clearAndroidThreadNotification: vi.fn(),
-  getAndroidActiveAlertPaths: vi.fn(() => []),
+  getAndroidActiveAlerts: vi.fn(() => []),
 }));
 
 function responseWithData(
@@ -262,10 +262,25 @@ describe("isThreadNotificationStale", () => {
     ).toBe(true);
     expect(isThreadNotificationStale({ ...baseShell, latestRunStopRequested: true })).toBe(true);
     expect(isThreadNotificationStale({ ...baseShell, activityRunStatus: "running" })).toBe(true);
-    // A freshly delivered alert within the 15s race grace is not swept while the live WS still says running.
+    // A freshly delivered alert within the 15s race grace is not swept while the live WS still says running
+    // (including when the running thread is snoozed and just failed or requested approval).
     expect(
       isThreadNotificationStale({ ...baseShell, status: "running" }, nowMs, nowMs - 5_000),
     ).toBe(false);
+    expect(
+      isThreadNotificationStale(
+        { ...baseShell, status: "running", snoozedUntil: "2026-11-12T13:00:00.000Z" },
+        nowMs,
+        nowMs - 5_000,
+      ),
+    ).toBe(false);
+    expect(
+      isThreadNotificationStale(
+        { ...baseShell, status: "running", snoozedUntil: "2026-11-12T13:00:00.000Z" },
+        nowMs,
+        nowMs - 20_000,
+      ),
+    ).toBe(true);
     expect(
       isThreadNotificationStale({ ...baseShell, status: "running" }, nowMs, nowMs - 20_000),
     ).toBe(true);
@@ -477,13 +492,22 @@ describe("installAgentNotificationNavigation", () => {
     expect(consumeLaunchIntent).not.toHaveBeenCalled();
   });
 
-  it("dismisses stale Android alert notifications resolved on another client", async () => {
-    const getPaths = vi.mocked(getAndroidActiveAlertPaths);
+  it("dismisses stale Android alert notifications resolved on another client and passes postTime", async () => {
+    const getAlerts = vi.mocked(getAndroidActiveAlerts);
     const clearThread = vi.mocked(clearAndroidThreadNotification);
-    getPaths.mockReturnValue(["/threads/env-1/read-thread", "/threads/env-1/unread-thread"]);
+    getAlerts.mockReturnValue([
+      { path: "/threads/env-1/read-thread", deliveredAtMs: 1_700_000_000_000 },
+      { path: "/threads/env-1/unread-thread", deliveredAtMs: 1_700_000_005_000 },
+    ]);
     clearThread.mockReset();
 
-    await dismissStalePresentedNotifications(({ threadId }) => threadId === "read-thread");
+    const isStale = vi.fn(({ threadId }) => threadId === "read-thread");
+    await dismissStalePresentedNotifications(isStale);
+    expect(isStale).toHaveBeenCalledWith({
+      environmentId: "env-1",
+      threadId: "read-thread",
+      deliveredAtMs: 1_700_000_000_000,
+    });
     expect(clearThread).toHaveBeenCalledExactlyOnceWith("/threads/env-1/read-thread");
   });
 });

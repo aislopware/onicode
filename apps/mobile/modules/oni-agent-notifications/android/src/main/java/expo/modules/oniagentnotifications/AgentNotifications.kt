@@ -149,6 +149,16 @@ object AgentNotifications {
       .filter { it.tag == ALERT_TAG }
       .mapNotNull { it.notification.extras.getString(EXTRA_ALERT_PATH) }
 
+  @Synchronized
+  fun activeAlerts(context: Context): List<Map<String, Any>> =
+    manager(context).activeNotifications
+      .filter { it.tag == ALERT_TAG }
+      .mapNotNull { notification ->
+        val path = notification.notification.extras.getString(EXTRA_ALERT_PATH)
+          ?: return@mapNotNull null
+        mapOf("path" to path, "deliveredAtMs" to notification.postTime.toDouble())
+      }
+
   /** Someone looking at a thread has seen its news, so the alert it left behind goes. */
   @Synchronized
   fun clearThread(context: Context, path: String) {

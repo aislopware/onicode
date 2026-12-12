@@ -275,6 +275,22 @@ export function isThreadNotificationStale(
   if (shell.latestRunStopRequested === true) return true;
   const status = shell.activityRunStatus ?? shell.status;
   const completedMs = toEpochMs(shell.latestRunCompletedAt);
+  const isActiveOrIdleStatus =
+    status === "idle" ||
+    status === "preparing" ||
+    status === "starting" ||
+    status === "queued" ||
+    status === "running" ||
+    status === "waiting";
+  // A freshly delivered alert (including a failure/approval on a snoozed running thread) may arrive
+  // ahead of the live WebSocket delta; wait out the grace window before sweeping non-terminal states.
+  if (
+    isActiveOrIdleStatus &&
+    deliveredAtMs != null &&
+    nowMs - deliveredAtMs < RECENT_PUSH_RACE_GRACE_MS
+  ) {
+    return false;
+  }
   const snoozedUntilMs = toEpochMs(shell.snoozedUntil);
   if (snoozedUntilMs !== null && snoozedUntilMs > nowMs) {
     // A fresh failure after snoozing wakes a snoozed thread early and alerts intentionally.
@@ -289,15 +305,5 @@ export function isThreadNotificationStale(
   if (status === "interrupted" || status === "cancelled" || status === "rolled_back") {
     return true;
   }
-  if (deliveredAtMs != null && nowMs - deliveredAtMs < RECENT_PUSH_RACE_GRACE_MS) {
-    return false;
-  }
-  return (
-    status === "idle" ||
-    status === "preparing" ||
-    status === "starting" ||
-    status === "queued" ||
-    status === "running" ||
-    status === "waiting"
-  );
+  return isActiveOrIdleStatus;
 }
