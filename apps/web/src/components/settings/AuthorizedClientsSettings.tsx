@@ -398,9 +398,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                       role="radio"
                       aria-checked={isSelected}
                       className={cn(
-                        "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:outline-ring-inset",
+                        "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:outline-ring-inset forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-checked:focus-visible:outline-4 forced-colors:aria-checked:focus-visible:outline-double forced-colors:aria-checked:focus-visible:-outline-offset-4",
                         isSelected
-                          ? "border-primary bg-accent"
+                          ? "border-primary bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                           : "border-border hover:bg-accent/60",
                       )}
                       onClick={() => setQrEndpointId(option.id)}

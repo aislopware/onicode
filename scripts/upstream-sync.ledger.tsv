@@ -8876,3 +8876,4 @@ acf7a72103	take	remap client-runtime/state/threadOrder.ts to apps/mobile/src/fea
 ceed760210	take	preserve turn-item.updated branch in deliverDeferredSteers
 71469b0f91	take	preserve delegated fast-settle queued-run guard in Orchestrator.ts, payloadField() in ProjectionStore.ts, and CommandId/MessageId imports in UsageLimitRecoveryWorker.ts
 a52dd34836	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobile already handles bottom-anchored shelf scrolling via thread-list-shelf-anchor.tsx
+c7c6075cff	take	preserved Capy radio tokens while appending forced-colors utilities
