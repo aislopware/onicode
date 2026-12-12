@@ -21846,9 +21846,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const { event } = stored;
       if (event.type !== "provider-turn.updated" && event.type !== "turn-item.updated") return;
       const threadId = event.threadId;
-      const projection = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-        runStatuses: ["queued", "running"],
-      });
+      // A thread with no projection, like a nested subagent's, has no queued messages.
+      const projection = yield* projectionStore
+        .getThreadRecords(threadId, ["runs"], {
+          runStatuses: ["queued", "running"],
+        })
+        .pipe(
+          Effect.catchTags({
+            ProjectionStoreThreadNotFoundError: () => Effect.succeed({ runs: [] }),
+          }),
+        );
       const run = projection.runs.find(
         (candidate) =>
           candidate.status === "running" &&
