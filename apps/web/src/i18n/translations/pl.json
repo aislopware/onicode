@@ -51669,5 +51669,37 @@
   "0385e3e3daecde0e": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach. Zapisane na tym urządzeniu.",
   "1665f300c7036112": "Przywróć domyślne skalowanie załączonych obrazów",
   "299583213d216715": "skalowanie zmniejszanie 2000px oryginał pełna rozdzielczość zdjęcie zrzut ekranu przesyłanie edytor",
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          [
+            "count"
+          ],
+          " aktywne agenty"
+        ],
+        "many": [
+          [
+            "count"
+          ],
+          " aktywnych agentów"
+        ],
+        "one": [
+          [
+            "count"
+          ],
+          " aktywny agent"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " aktywnych agentów"
+        ]
+      }
+    ]
+  ]
 }

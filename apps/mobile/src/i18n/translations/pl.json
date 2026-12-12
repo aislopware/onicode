@@ -33281,15 +33281,6 @@
   "bad8d825cfbc6c4c": "Auto",
   "9fcf43f2644e7fe9": "Obsługiwani dostawcy zatwierdzają rutynowe działania; pozostali nadal pytają.",
   "6420d1b544e25bc0": "Zezwalaj na polecenia i edycje bez promptów.",
-  "e42976095384db57": [
-    [
-      "label"
-    ],
-    ", ",
-    [
-      "summary"
-    ]
-  ],
   "ae34c537dfc5679e": "Agent zarządzany przez dostawcę",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj tytuł ponownie",
@@ -35646,5 +35637,37 @@
       }
     ]
   ],
-  "3d73d849ff490318": "Włącz dyktowanie"
+  "3d73d849ff490318": "Włącz dyktowanie",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          [
+            "count"
+          ],
+          " aktywne agenty"
+        ],
+        "many": [
+          [
+            "count"
+          ],
+          " aktywnych agentów"
+        ],
+        "one": [
+          [
+            "count"
+          ],
+          " aktywny agent"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " aktywnych agentów"
+        ]
+      }
+    ]
+  ]
 }

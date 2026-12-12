@@ -26629,15 +26629,6 @@
   "bad8d825cfbc6c4c": "Auto",
   "9fcf43f2644e7fe9": "Les fournisseurs compatibles approuvent les actions courantes ; les autres demandent toujours.",
   "6420d1b544e25bc0": "Autoriser les commandes et les modifications sans demander.",
-  "e42976095384db57": [
-    [
-      "label"
-    ],
-    ", ",
-    [
-      "summary"
-    ]
-  ],
   "ae34c537dfc5679e": "Agent géré par le fournisseur",
   "3c857a9759c68dc6": "Régénération…",
   "a63790d180d14271": "Régénérer le titre",
@@ -28766,5 +28757,25 @@
       }
     ]
   ],
-  "3d73d849ff490318": "Activer la dictée"
+  "3d73d849ff490318": "Activer la dictée",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " agent actif"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " agents actifs"
+        ]
+      }
+    ]
+  ]
 }
