@@ -179,6 +179,8 @@ describe("attachment preview classification", () => {
     [".gitignore", "application/octet-stream", "text"],
     [".dockerignore", "application/octet-stream", "text"],
     [".npmignore", "", "text"],
+    [".npmrc", "", "text"],
+    [".prettierrc", "application/octet-stream", "text"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["guide.mdx", "application/x-genesis-32x-rom", "markdown"],
     ["game.32x", "application/x-genesis-32x-rom", "unsupported"],
