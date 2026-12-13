@@ -320,9 +320,7 @@ function isGrepFilterWord(word: string): boolean {
 }
 
 const WHITE_SPACE_CHAR = /\p{White_Space}/u;
-const BRACED_LITERAL_ESCAPE = /^\\[xuUbB]\{[^}]*(?:\}|$)/;
 const BRACED_PROPERTY_ESCAPE = /^\\[pP]\{[^}]*(?:\}|$)/;
-const SPACED_HEX_ESCAPE = /^\\[xuU]\p{White_Space}+/u;
 const COUNTED_QUANTIFIER =
   /^\{\p{White_Space}*\d+\p{White_Space}*(?:,\p{White_Space}*\d*\p{White_Space}*)?\}/u;
 const INLINE_FLAG_GROUP = /^\(\?([A-Za-z-]+)([):])/;
@@ -356,18 +354,7 @@ function collapseAllFilterRegexToken(core: string): string {
   for (let index = 0; index < core.length;) {
     const ch = codePointAt(core, index)!;
     if (ch === "\\") {
-      const rest = core.slice(index);
-      const literalEscape = BRACED_LITERAL_ESCAPE.exec(rest) ?? SPACED_HEX_ESCAPE.exec(rest);
-      if (literalEscape !== null) {
-        result += literalEscape[0].replace(/\p{White_Space}/gu, escapeRegexWhitespaceChar);
-        if (bracketDepth > 0) {
-          canNegate = false;
-          literalClose = false;
-        }
-        index += literalEscape[0].length;
-        continue;
-      }
-      const propertyEscape = BRACED_PROPERTY_ESCAPE.exec(rest);
+      const propertyEscape = BRACED_PROPERTY_ESCAPE.exec(core.slice(index));
       if (propertyEscape !== null) {
         result += propertyEscape[0].replace(/\p{White_Space}+/gu, "");
         if (bracketDepth > 0) {
@@ -382,12 +369,19 @@ function collapseAllFilterRegexToken(core: string): string {
         result += "\\";
         break;
       }
-      result += WHITE_SPACE_CHAR.test(next) ? escapeRegexWhitespaceChar(next) : `\\${next}`;
+      // Consume `{` with `\x{`/`\u{`/`\U{`/`\b{`/`\B{` so it isn't mistaken for a spaced repetition,
+      // while letting the main loop handle inner whitespace according to active `(?x)` mode.
+      const braced = "xuUbB".includes(next) && core[index + 2] === "{";
+      result += braced
+        ? `\\${next}{`
+        : WHITE_SPACE_CHAR.test(next)
+          ? escapeRegexWhitespaceChar(next)
+          : `\\${next}`;
       if (bracketDepth > 0) {
         canNegate = false;
         literalClose = false;
       }
-      index += 1 + next.length;
+      index += 1 + next.length + (braced ? 1 : 0);
       continue;
     }
 
