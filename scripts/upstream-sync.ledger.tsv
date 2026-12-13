@@ -9124,3 +9124,4 @@ a5b1bffa68	take	fix(server): only repair database on requested restart via in-me
 0d70732075	take	fix(mobile): stabilize dimmed View wrapper in ThreadListV2Row and simplify ThreadRowOutlineFrame so opacity changes never remount rows mid-tap
 9ba88d552f	take	perf(server): reuse Float32Array gain history in peakLimiter
 3bb732d804	take	fix(web): scale VirtualTablePreview rowHeader width with digit count
+fa3285d2f2	take	fix(pull-requests): show merge conflicts without second refresh (omitted removed mobile-nitro/src/state/forge.ts; classic RN apps/mobile/src/state/pull-requests.ts applied cleanly)
