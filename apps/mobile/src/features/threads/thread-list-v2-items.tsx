@@ -58,7 +58,9 @@ import {
   Text as RNText,
   useWindowDimensions,
   View,
+  type StyleProp,
   type TextLayoutEvent,
+  type ViewStyle,
 } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
@@ -2284,6 +2286,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     <ThreadRowLines
       content={rowItemContent}
       layout={props.outline?.differences.layout ?? rowLayout}
+      style={fadeCard ? FADE_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}
       error={
         showsError
           ? {
@@ -2311,23 +2314,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     />
   );
 
-  // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
-  const dimmedCardContent = (
-    <View style={fadeCard ? FADE_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
-      {cardContent}
-    </View>
-  );
-
   const fadedCardContent = props.outline ? (
     <ThreadRowOutlineFrame
       snoozedWakeText={snoozedRow && snoozeWakeLabelText ? snoozeWakeLabelText : null}
       snoozedTextClassName={rowItemContent.tone.text}
       indentWidth={metrics.projectIconSize}
     >
-      {dimmedCardContent}
+      {cardContent}
     </ThreadRowOutlineFrame>
   ) : (
-    dimmedCardContent
+    cardContent
   );
 
   const selectionCheckbox = selectionMode ? (
@@ -2988,6 +2984,7 @@ const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 export function ThreadRowLines(props: {
   readonly content: ThreadRowItemContent;
   readonly layout: SidebarRowLayout;
+  readonly style?: StyleProp<ViewStyle>;
   /** A failed run's error, shown on the line under the title. */
   readonly error?: { readonly text: string; readonly className: string } | null;
   /** The run status. It takes the Time item's place, or ends the top line when Time is hidden. */
@@ -3063,8 +3060,9 @@ export function ThreadRowLines(props: {
       );
     });
   const visibleLines = VISIBLE_ROW_LINES.filter((line) => lines[line] !== null);
+  // Keep one View around the lines so sync/busy opacity changes do not remount its subtree mid-tap.
   return (
-    <>
+    <View style={props.style}>
       {visibleLines.map((line, visibleIndex) => {
         const tokens = lines[line]!;
         const isTitleLine = line === titleLine;
@@ -3118,6 +3116,6 @@ export function ThreadRowLines(props: {
           </View>
         );
       })}
-    </>
+    </View>
   );
 }
