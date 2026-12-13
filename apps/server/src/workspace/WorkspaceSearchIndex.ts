@@ -319,86 +319,77 @@ function isGrepFilterWord(word: string): boolean {
   return word.endsWith("/") || word.startsWith("type:") || isGrepGlob(word);
 }
 
-interface CharClassState {
-  bracketDepth: number;
-  canNegate: boolean;
-  literalClose: boolean;
+function escapeRegexWhitespace(gap: string): string {
+  return Array.from(gap, (ch) => {
+    const code = ch.codePointAt(0)!;
+    return code <= 0x7f ? `\\x${code.toString(16).padStart(2, "0")}` : `\\u{${code.toString(16)}}`;
+  }).join("");
 }
 
-function advanceCharClassState(text: string, state: CharClassState): void {
-  for (let index = 0; index < text.length; index += 1) {
-    const ch = text[index]!;
-    if (ch === "\\") {
-      index += 1;
-      state.canNegate = false;
-      state.literalClose = false;
-      continue;
-    }
-    if (state.bracketDepth === 0) {
-      if (ch === "[") {
-        state.bracketDepth = 1;
-        state.canNegate = true;
-        state.literalClose = true;
-      }
-      continue;
-    }
-    if (state.canNegate && ch === "^") {
-      state.canNegate = false;
-      continue;
-    }
-    if (state.literalClose && ch === "]") {
-      state.canNegate = false;
-      state.literalClose = false;
-      continue;
-    }
-    if (ch === "[") {
-      state.bracketDepth += 1;
-      state.canNegate = true;
-      state.literalClose = true;
-      continue;
-    }
-    state.canNegate = false;
-    state.literalClose = false;
-    if (ch === "]") {
-      state.bracketDepth -= 1;
-    }
+function hasTrailingUnescapedBackslash(text: string): boolean {
+  let count = 0;
+  for (let index = text.length - 1; index >= 0 && text[index] === "\\"; index -= 1) {
+    count += 1;
   }
+  return count % 2 === 1;
 }
+
+const REGEX_FREE_SPACING_FLAG = /(?:^|[^\\])(?:\\\\)*\(\?[A-Za-z]*x/;
+const REGEX_FREE_SPACING_COMPLEX = /#|\(\?[A-Za-z]*-[A-Za-z]*x|\(\?[A-Za-z]*x[A-Za-z-]*:/;
+const LEADING_REGEX_QUANTIFIER = /^(?:[*?+]|\{\d)/;
 
 function buildCaseInsensitiveRegexQuery(query: string): string {
-  const words = [...query.matchAll(/\S+/g)];
+  const words = [...query.matchAll(/[^\p{White_Space}]+/gu)];
   if (words.length === 0) return query;
   const searchWord = words.find(([word]) => !isGrepFilterWord(word));
   if (searchWord !== undefined) {
     const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
     return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
   }
-  // Every word looks like a file filter, so fff falls back to grepping the full query as text.
-  // Adding `(?i)` to the first word turns it into text, which would make fff parse later filter
-  // words as file filters unless each is also marked as regex text (outside a character class).
+  // Every word looks like a file filter, so adding `(?i)` would make fff tokenize on whitespace
+  // (collapsing spaces/tabs and extracting later filters). Escaping inter-word whitespace merges
+  // the trimmed query into one token, preserving spaces, leading quantifiers, and character classes.
+  const first = words[0]!;
+  const last = words.at(-1)!;
+  const hasFreeSpacing = REGEX_FREE_SPACING_FLAG.test(query);
+  if (!hasFreeSpacing || !REGEX_FREE_SPACING_COMPLEX.test(query)) {
+    let body = first[0];
+    for (let index = 1; index < words.length; index += 1) {
+      const previous = words[index - 1]!;
+      const current = words[index]!;
+      const gap = query.slice(previous.index + previous[0].length, current.index);
+      if (hasFreeSpacing) {
+        if (hasTrailingUnescapedBackslash(previous[0])) {
+          body = `${body.slice(0, -1)}${escapeRegexWhitespace(gap[0]!)}`;
+        }
+        body += current[0];
+      } else {
+        if (hasTrailingUnescapedBackslash(previous[0])) {
+          body = body.slice(0, -1);
+        }
+        body += `${escapeRegexWhitespace(gap)}${current[0]}`;
+      }
+    }
+    const prefix = isGrepFilterWord(`(?i)${body}`) ? String.raw`\x00{0}(?i)` : "(?i)";
+    return `${query.slice(0, first.index)}${prefix}${body}${query.slice(last.index + last[0].length)}`;
+  }
+  // Exotic `(?x)` queries with `#` comments or `(?-x)` toggles keep raw gaps and prefix only
+  // non-quantifier filter words with a zero-width atom.
   let result = "";
   let cursor = 0;
-  const charClass: CharClassState = {
-    bracketDepth: 0,
-    canNegate: false,
-    literalClose: false,
-  };
   for (let index = 0; index < words.length; index += 1) {
     const match = words[index]!;
     const word = match[0];
     const start = match.index;
-    const gap = query.slice(cursor, start);
-    result += gap;
-    advanceCharClassState(gap, charClass);
+    result += query.slice(cursor, start);
     if (index === 0) {
       const flag = isGrepFilterWord(`(?i)${word}`) ? String.raw`\x00{0}(?i)` : "(?i)";
       result += `${flag}${word}`;
-    } else if (charClass.bracketDepth === 0 && isGrepFilterWord(word)) {
+    } else if (!LEADING_REGEX_QUANTIFIER.test(word) && isGrepFilterWord(word)) {
       result += `${String.raw`\x00{0}`}${word}`;
     } else {
       result += word;
     }
-    advanceCharClassState(word, charClass);
     cursor = start + word.length;
   }
   return result + query.slice(cursor);

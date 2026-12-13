@@ -84,16 +84,22 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const normalize = (value: string) =>
     windows ? path.resolve(value).toLowerCase() : path.resolve(value);
   const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
-  const desktopLauncher = path.join(path.dirname(runtimeDir), "bin", name);
-  const realDesktopLauncher = yield* resolveExistingRealPath(desktopLauncher);
+  const desktopLauncherDir = path.join(path.dirname(runtimeDir), "bin");
+  const desktopLauncher = path.join(desktopLauncherDir, name);
+  // Resolve only the launcher's parent directory so a symlink at `desktopLauncher` itself cannot
+  // follow to a foreign binary and validate its own ownership when binDir === desktopLauncherDir.
+  const realDesktopLauncher = path.join(yield* resolveExistingRealPath(desktopLauncherDir), name);
+  const linkIsSymlink = Option.isSome(yield* fs.readLink(link).pipe(Effect.option));
   const current = windows
-    ? yield* fs.readFileString(link).pipe(
-        Effect.map(generatedWindowsShimTarget),
-        Effect.flatMap((target) =>
-          target === undefined ? Effect.undefined : resolveExistingRealPath(target),
-        ),
-        Effect.option,
-      )
+    ? linkIsSymlink
+      ? Option.none()
+      : yield* fs.readFileString(link).pipe(
+          Effect.map(generatedWindowsShimTarget),
+          Effect.flatMap((target) =>
+            target === undefined ? Effect.undefined : resolveExistingRealPath(target),
+          ),
+          Effect.option,
+        )
     : yield* fs.readLink(link).pipe(
         Effect.flatMap((target) =>
           fs
@@ -111,11 +117,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
         Effect.option,
         Effect.map(Option.filter((target) => target !== undefined)),
       );
-  // A dangling symlink is occupied too: writing the shim would follow it.
-  const occupied =
-    Option.isSome(current) ||
-    (yield* fs.exists(link)) ||
-    Option.isSome(yield* fs.readLink(link).pipe(Effect.option));
+  // A symlink is occupied too: on Windows writing the shim would follow it.
+  const occupied = Option.isSome(current) || (yield* fs.exists(link)) || linkIsSymlink;
   if (
     occupied &&
     !(

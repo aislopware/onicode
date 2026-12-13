@@ -1,4 +1,4 @@
-import type { ServerSettings, ThreadToolOverrides } from "@onicode/contracts";
+import type { ProjectId, ServerSettings, ThreadToolOverrides } from "@onicode/contracts";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
@@ -10,16 +10,24 @@ export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: str
   return disabledSkills.some((entry) => entry.toLowerCase() === lowered);
 }
 
-/** Whether Onicode itself gives agents a server named `name`, on the environment or in any project. */
+/**
+ * Whether Onicode itself gives agents a server named `name`, on the environment or in a project.
+ * Pass `projectId` (`null` for no project) to test only the scope that applies to that failure.
+ */
 export function isOniMcpServer(
   settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
   name: string,
+  projectId?: ProjectId | null,
 ): boolean {
-  return (
-    Object.hasOwn(settings.mcpServers, name) ||
-    Object.values(settings.projectSettingsOverrides).some(
-      (project) => project?.mcpServers?.[name]?.transport !== undefined,
-    )
+  if (Object.hasOwn(settings.mcpServers, name)) return true;
+  if (projectId !== undefined) {
+    return (
+      projectId !== null &&
+      settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport !== undefined
+    );
+  }
+  return Object.values(settings.projectSettingsOverrides).some(
+    (project) => project?.mcpServers?.[name]?.transport !== undefined,
   );
 }
 

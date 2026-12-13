@@ -180,6 +180,19 @@ it.layer(NodeServices.layer)("onicode install", (it) => {
         yield* provide(installCli());
         assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
 
+        // If ONICODE_INSTALL_BIN_DIR is this home's bin dir, a symlink to a foreign binary there
+        // must not establish ownership of itself as the desktop launcher.
+        const foreignTarget = path.join(root, "foreign-onicode");
+        yield* fs.writeFileString(foreignTarget, "#!/bin/sh\necho foreign\n", { mode: 0o755 });
+        yield* fs.makeDirectory(path.dirname(realDesktopLauncher), { recursive: true });
+        yield* fs.symlink(foreignTarget, realDesktopLauncher);
+        const selfLinkError = yield* provide(installCli(), {
+          ONICODE_INSTALL_BIN_DIR: path.dirname(realDesktopLauncher),
+        }).pipe(Effect.flip);
+        assert.include(selfLinkError.message, "Another onicode is already at");
+        assert.equal(yield* fs.readLink(realDesktopLauncher), foreignTarget);
+        yield* fs.remove(realDesktopLauncher);
+
         // An empty spot is created exclusively: a file that appears first is kept.
         yield* fs.remove(link);
         const racing = installCli().pipe(
@@ -278,6 +291,19 @@ it.layer(NodeServices.layer)("onicode install", (it) => {
             ),
           );
           assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${junctionExecutable}" %*`);
+
+          // On Windows, an occupied symlink at the destination shim must never be written through,
+          // even when its target contains an Onicode shim command.
+          const outsideShim = path.join(root, "outside-shim.cmd");
+          const outsideShimContent = `@echo off\r\n"${junctionDesktopShim}" %*`;
+          yield* fs.writeFileString(outsideShim, outsideShimContent);
+          yield* fs.remove(shim);
+          yield* fs.symlink(outsideShim, shim);
+          const symlinkShimError = yield* windows(installCli()).pipe(Effect.flip);
+          assert.include(symlinkShimError.message, "Another onicode is already at");
+          assert.equal(yield* fs.readFileString(outsideShim), outsideShimContent);
+          yield* fs.remove(shim);
+          yield* fs.writeFileString(shim, `@echo off\r\n"${junctionDesktopShim}" %*`);
         }
         // Relative Path entries resolve against cwd, so they must not report binDir as onPath.
         const relativeBinDir = path.relative(process.cwd(), path.join(root, "bin"));
