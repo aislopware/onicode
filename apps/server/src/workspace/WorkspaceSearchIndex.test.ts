@@ -188,6 +188,11 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
     expect(invalidHexEscape.matches.map((match) => match.lineContent.trim())).toEqual([
       String.raw`SRC/\X{ 41}/`,
     ]);
+    const freeSpacingHexEscape = yield* search(String.raw`(?x)src/\x{ 41}/`);
+    expect(freeSpacingHexEscape.regexFallbackError).toBeUndefined();
+    expect(freeSpacingHexEscape.matches.map((match) => match.lineContent.trim())).toEqual([
+      "SRC/A/",
+    ]);
     const countedSpaced = yield* search("src/{1, 2}/");
     expect(countedSpaced.regexFallbackError).toBeUndefined();
     expect(countedSpaced.matches.map((match) => match.lineContent.trim())).toEqual([
