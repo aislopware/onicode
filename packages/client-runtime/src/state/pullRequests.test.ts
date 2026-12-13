@@ -64,6 +64,7 @@ import {
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
   pullRequestRefreshMatchesStack,
+  withObservedPullRequestMergeability,
 } from "./pullRequests.ts";
 import { createIssueEnvironmentAtoms } from "./issues.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
@@ -3615,3 +3616,41 @@ it.effect(
       }),
     ),
 );
+
+it("keeps a newer detail mergeability verdict when an older detail response arrives later", () => {
+  const baseEntry: PullRequestListEntry = {
+    ...actionListEntry,
+    mergeability: "conflicting",
+    observedAt: 100,
+  };
+  const newerDetail = {
+    ...baseEntry,
+    mergeability: "mergeable" as const,
+    observedAt: 300,
+  };
+  const olderDetail = {
+    ...baseEntry,
+    mergeability: "conflicting" as const,
+    observedAt: 200,
+  };
+
+  const afterNewer = withObservedPullRequestMergeability([baseEntry], actionReference, newerDetail);
+  expect(afterNewer[0]?.mergeability).toBe("mergeable");
+  expect(afterNewer[0]?.observedAt).toBe(100);
+
+  const afterOlder = withObservedPullRequestMergeability(afterNewer, actionReference, olderDetail);
+  expect(afterOlder).toBe(afterNewer);
+  expect(afterOlder[0]?.mergeability).toBe("mergeable");
+
+  const newestDetail = {
+    ...baseEntry,
+    mergeability: "conflicting" as const,
+    observedAt: 400,
+  };
+  const afterNewest = withObservedPullRequestMergeability(
+    afterOlder,
+    actionReference,
+    newestDetail,
+  );
+  expect(afterNewest[0]?.mergeability).toBe("conflicting");
+});

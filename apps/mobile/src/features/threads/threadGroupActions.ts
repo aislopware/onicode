@@ -16,6 +16,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 
 // Native menus and prompts call these outside React, as the web dialog's actions do.
 
@@ -111,9 +112,16 @@ export function addThreadToNewGroup(input: Thread) {
       const name = threadGroupName(value);
       if (name === null) return;
       // Match only offered groups so typing a name cannot silently reopen a settled group.
-      const group = listedThreadGroups(liveThreads()).find(
-        (listed) => listed.name.toLowerCase() === name.toLowerCase(),
-      ) ?? { id: uuidv4(), name };
+      const queuedThreadKeys = appAtomRegistry.get(queuedThreadKeysAtom);
+      const group = listedThreadGroups(
+        liveThreads(),
+        (row) =>
+          row.settledOverride === "settled" &&
+          !queuedThreadKeys.has(`${row.environmentId}:${row.id}`),
+      ).find((listed) => listed.name.toLowerCase() === name.toLowerCase()) ?? {
+        id: uuidv4(),
+        name,
+      };
       if (thread.group?.id === group.id) return;
       void setThreadGroups([{ thread, group }]);
     },

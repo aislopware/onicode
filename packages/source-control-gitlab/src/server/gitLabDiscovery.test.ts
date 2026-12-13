@@ -191,3 +191,48 @@ it.effect("skips missing glab during managed-cli unknown-remote refinement", () 
     Effect.provideService(SpawnExecutableResolution, () => undefined),
   ),
 );
+
+it.effect("resolves relative POSIX PATH entries against the probe cwd before skipping glab", () => {
+  let resolvedPathEnv: string | undefined;
+  return Effect.gen(function* () {
+    const remoteUrl = "https://self-hosted.example.test/group/project.git";
+    const remote = parseGitRemoteHost(remoteUrl);
+    assert.ok(remote);
+    const spec = yield* GitLabSourceControlProvider.makeDiscovery.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: () =>
+                Effect.succeed(
+                  processOutput(
+                    "self-hosted.example.test\n  ✓ Logged in to self-hosted.example.test as alice\n",
+                  ),
+                ),
+            },
+          }),
+          FileSystem.layerNoop({}),
+          MacOsKeychain.layerConstant("unlocked"),
+        ),
+      ),
+    );
+    const verdict = yield* refineUnknownRemoteProvider({
+      specs: [spec],
+      cwd: "/repo/worktree",
+      context: { provider: unknownRemoteProvider(remote), remoteName: "origin", remoteUrl },
+      process: {
+        run: () => Effect.die("managed-cli uses its host process"),
+      },
+    });
+    assert.strictEqual(resolvedPathEnv, "/repo/worktree/bin:/usr/bin");
+    assert.strictEqual(verdict.provider?.kind, "gitlab");
+    assert.strictEqual(verdict.settled, true);
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.Environment, { PATH: "./bin:/usr/bin" }),
+    Effect.provideService(SpawnExecutableResolution, (_cmd, _platform, env) => {
+      resolvedPathEnv = env.PATH;
+      return env.PATH?.includes("/repo/worktree/bin") ? "/repo/worktree/bin/glab" : undefined;
+    }),
+  );
+});

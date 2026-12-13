@@ -483,7 +483,12 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
-  const listedThreadGroups = readListedThreadGroups(props.threads);
+  const listedThreadGroups = readListedThreadGroups(
+    props.threads,
+    (thread) =>
+      thread.settledOverride === "settled" &&
+      !queuedThreadKeys.has(`${thread.environmentId}:${thread.id}`),
+  );
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,

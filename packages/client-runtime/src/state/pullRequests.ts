@@ -682,6 +682,11 @@ export function patchPullRequestListEntries<Entry extends PullRequestListEntry>(
     : entries;
 }
 
+const observedMergeabilityOrderByEntry = new WeakMap<
+  PullRequestListEntry,
+  PullRequestStatusOrder
+>();
+
 /**
  * Whether a row should take a detail read's merge verdict: hosts calculate it lazily, so a list
  * read can say unknown while a later detail read of the same open pull request knows.
@@ -703,9 +708,10 @@ export function acceptsObservedMergeability(
     observed.baseBranch !== entry.baseBranch
   )
     return false;
+  const baseline = observedMergeabilityOrderByEntry.get(entry) ?? entry;
   // Without server timestamps the observation is the later arrival.
-  const order = comparePullRequestSummaries(entry, observed);
-  return order > 0 || (order === 0 && entry.observedAt === undefined);
+  const order = comparePullRequestSummaries(baseline, observed);
+  return order > 0 || (order === 0 && baseline.observedAt === undefined);
 }
 
 /** Listing rows with a detail read's newer merge verdict; the same array when none change. */
@@ -723,7 +729,13 @@ export function withObservedPullRequestMergeability<Entry extends PullRequestLis
     )
       return entry;
     changed = true;
-    return { ...entry, mergeability: observed.mergeability };
+    const updated = { ...entry, mergeability: observed.mergeability };
+    observedMergeabilityOrderByEntry.set(updated, {
+      state: observed.state,
+      updatedAt: observed.updatedAt,
+      observedAt: observed.observedAt,
+    });
+    return updated;
   });
   return changed ? next : entries;
 }

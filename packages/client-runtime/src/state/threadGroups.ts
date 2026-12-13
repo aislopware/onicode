@@ -236,9 +236,12 @@ type Listed = Grouped & {
  * The groups a thread can join: one per id among the unarchived `threads`, by name. A group
  * whose members have all settled is left out; reopen it to add threads again.
  */
-export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+export function listedThreadGroups<T extends Listed>(
+  threads: readonly T[],
+  isSettled: (thread: T) => boolean = (thread) => thread.settledOverride === "settled",
+): ThreadGroup[] {
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
-    .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
+    .filter((members) => members.some((thread) => !isSettled(thread)))
     .map((members) => members[0]!.group!)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -250,8 +253,8 @@ export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
 export function createListedThreadGroupsCache() {
   let previous: ThreadGroup[] = [];
   let previousKey = "";
-  return (threads: readonly Listed[]) => {
-    const groups = listedThreadGroups(threads);
+  return <T extends Listed>(threads: readonly T[], isSettled?: (thread: T) => boolean) => {
+    const groups = listedThreadGroups(threads, isSettled);
     const key = groups.map((group) => `${group.id}\u0000${group.name}`).join("\n");
     if (key !== previousKey) {
       previous = groups;

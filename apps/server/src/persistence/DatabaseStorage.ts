@@ -352,7 +352,7 @@ const make = Effect.gen(function* () {
     yield* fs.remove(failure, { force: true });
     reclaimFailure = undefined;
     yield* publishStatus;
-    const requestedAt = yield* Clock.currentTimeMillis;
+    const requestedAt = yield* Clock.currentTimeNanos;
     yield* Deferred.succeed(pending, { file: openedFile, requestedAt, restart });
     yield* Effect.logInfo("Restarting to reclaim database space");
   }).pipe(

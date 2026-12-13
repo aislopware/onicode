@@ -333,7 +333,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
-  const listedThreadGroups = readListedThreadGroups(launchingThreads);
+  const listedThreadGroups = readListedThreadGroups(
+    launchingThreads,
+    (thread) =>
+      thread.settledOverride === "settled" &&
+      !queuedThreadKeys.has(`${thread.environmentId}:${thread.id}`),
+  );
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,

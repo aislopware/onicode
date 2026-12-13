@@ -147,7 +147,7 @@ type RepairTarget = {
 
 type ReclaimRequest = {
   readonly file: FileSystem.File.Info;
-  readonly requestedAt: number;
+  readonly requestedAt: bigint;
   readonly restart: Effect.Effect<void>;
 };
 
@@ -365,8 +365,8 @@ const make = Effect.gen(function* () {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
         if (onExit) {
-          const age = (yield* Clock.currentTimeMillis) - target.requestedAt;
-          if (age < 0 || age > Duration.toMillis(Duration.minutes(5))) {
+          const age = (yield* Clock.currentTimeNanos) - target.requestedAt;
+          if (age < 0n || age > Duration.toNanosUnsafe(Duration.minutes(5))) {
             return yield* new DatabaseRepairExpiredError({ path: databasePath });
           }
         }
@@ -511,20 +511,48 @@ export const withReclaimOnExit = Effect.fnUntraced(function* <E, R>(
   server: Effect.Effect<never, E, R>,
 ) {
   const pending = yield* Deferred.make<ReclaimRequest>();
+  let finished = false;
+  const recordCancel = Effect.gen(function* () {
+    if (finished || !(yield* Deferred.isDone(pending))) return;
+    const fs = yield* FileSystem.FileSystem;
+    const failure = reclaimFailurePath(yield* Path.Path, paths.dbPath);
+    yield* fs
+      .writeFileString(
+        failure,
+        "Database space reclamation was canceled when the server stopped. Try again.",
+      )
+      .pipe(
+        Effect.andThen(Effect.logWarning("Database space reclamation canceled before restart")),
+        Effect.ignoreCause,
+      );
+  });
   const request = yield* Effect.raceFirst(
     server.pipe(Effect.provideService(ReclaimOnExit, pending)),
     // Give the RPC time to reply before the race interrupts the server and closes its database.
     Deferred.await(pending).pipe(Effect.tap(() => Effect.sleep("500 millis"))),
+  ).pipe(Effect.onInterrupt(() => recordCancel));
+  yield* runRequestedReclaim(paths, request).pipe(
+    Effect.provide(layer),
+    Effect.tap(() =>
+      Effect.sync(() => {
+        finished = true;
+      }),
+    ),
+    Effect.onInterrupt(() => recordCancel),
   );
-  yield* runRequestedReclaim(paths, request).pipe(Effect.provide(layer));
   yield* request.restart;
 });
 
-// SQLite's search order for its temporary files (unixTempFileDir in os_unix.c).
+// SQLite's search order for its temporary files (unixTempFileDir in os_unix.c / GetTempPathW on win32).
 const sqliteTempDirectory = Effect.gen(function* () {
-  if ((yield* HostProcess.Platform) === "win32") return NodeOS.tmpdir();
   const fs = yield* FileSystem.FileSystem;
   const env = yield* HostProcess.Environment;
+  if ((yield* HostProcess.Platform) === "win32") {
+    for (const directory of [env.TMP, env.TEMP, env.USERPROFILE]) {
+      if (directory !== undefined && directory !== "") return directory;
+    }
+    return NodeOS.tmpdir();
+  }
   for (const directory of [env.SQLITE_TMPDIR, env.TMPDIR, "/var/tmp", "/usr/tmp", "/tmp"]) {
     if (directory === undefined || directory === "") continue;
     const info = yield* fs.stat(directory).pipe(Effect.option);

@@ -100,6 +100,13 @@ describe("parseGrepOutput", () => {
     expect(parseGrepOutput("2026:notes.md\n3:needle", "2026:notes.md", searchedFile)).toEqual([
       { fileName: "2026:notes.md", line: 3, preview: "needle" },
     ]);
+    expect(parseGrepOutput("a:0:b:12:c.txt:3:needle\n", "a:0:b:12:c.txt", searchedFile)).toEqual([
+      { fileName: "a:0:b:12:c.txt", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("a:0:3:needle\n", ".")).toEqual([
+      { fileName: "a:0", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput(`!:0:${"0:a:".repeat(5_000)}`, ".")).toBeUndefined();
   });
 
   it("reads Gemini's File and L-numbered form", () => {

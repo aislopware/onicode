@@ -206,12 +206,48 @@ function isCliRemoteRefinementSpec(
 const isVcsProcessTimeoutError = Schema.is(VcsProcessTimeoutError);
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 
+function resolvePosixPath(base: string, relative: string): string {
+  const parts: string[] = [];
+  for (const segment of `${base}/${relative}`.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      parts.pop();
+    } else {
+      parts.push(segment);
+    }
+  }
+  return base.startsWith("/") ? `/${parts.join("/")}` : parts.join("/") || ".";
+}
+
+function resolveRelativeEnvPath(env: NodeJS.ProcessEnv, cwd: string): NodeJS.ProcessEnv {
+  const pathValue = env.PATH;
+  if (pathValue === undefined || pathValue === "") return env;
+  const entries = pathValue.split(":");
+  let changed = false;
+  const resolved = entries.map((entry) => {
+    const normalized = entry === "" ? "." : entry;
+    if (normalized.startsWith("/")) return entry;
+    changed = true;
+    return resolvePosixPath(cwd, normalized);
+  });
+  return changed ? { ...env, PATH: resolved.join(":") } : env;
+}
+
 /** Checked before a probe spawns, so a CLI that is not installed records no failed process span. */
-export const isExecutableOnPath = Effect.fnUntraced(function* (executable: string) {
+export const isExecutableOnPath = Effect.fnUntraced(function* (
+  executable: string,
+  options?: { readonly cwd?: string },
+) {
   const resolveExecutable = yield* SpawnExecutableResolution;
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
-  const path = yield* Effect.promise(async () => resolveExecutable(executable, platform, env));
+  const effectiveEnv =
+    options?.cwd !== undefined && platform !== "win32"
+      ? resolveRelativeEnvPath(env, options.cwd)
+      : env;
+  const path = yield* Effect.promise(async () =>
+    resolveExecutable(executable, platform, effectiveEnv),
+  );
   return path !== undefined;
 });
 
@@ -328,7 +364,7 @@ export function probeSourceControlProvider(input: {
   // A CLI that is not installed is never spawned. Version and auth run together because a slow
   // version command (`az --version` takes seconds) would otherwise hold the whole answer. A `gt`
   // on PATH may be Graphite, so its auth waits until the version probe says which CLI it is.
-  return isExecutableOnPath(spec.executable).pipe(
+  return isExecutableOnPath(spec.executable, { cwd: input.cwd }).pipe(
     Effect.flatMap((found): Effect.Effect<SourceControlProviderDiscoveryItem> => {
       if (!found) {
         return Effect.succeed(
@@ -474,7 +510,7 @@ function refineWithSpec(input: {
         ? Effect.fail(new UnknownRemoteUnanswered())
         : Effect.succeed(provider);
     }),
-    Effect.when(isExecutableOnPath(spec.executable)),
+    Effect.when(isExecutableOnPath(spec.executable, { cwd: input.cwd })),
     Effect.map(Option.getOrNull),
   );
 }
