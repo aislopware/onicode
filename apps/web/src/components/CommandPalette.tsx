@@ -191,6 +191,7 @@ import {
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
   isScratchProject,
+  isUnrepresentablePickedProjectPath,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@onicode/client-runtime/state/projects";
@@ -2612,6 +2613,18 @@ function OpenCommandPaletteDialog(props: {
       input: AddProjectInput,
       projectView: ReturnType<typeof captureProjectView> = captureProjectView(),
     ) => {
+      // The trimmed path would name the folder's sibling and open or create the wrong project.
+      if (input.picked && isUnrepresentablePickedProjectPath(input.rawCwd, input.platform)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Failed to add project`,
+            description: gt`This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.`,
+          }),
+        );
+        return;
+      }
+
       const resolvedPath = input.picked
         ? input.rawCwd
         : resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd, input.platform);
