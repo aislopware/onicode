@@ -83,6 +83,20 @@ describe("splitMarkdownBlocks", () => {
     "> `foo\n★ Insight ───\n───\nbar` <details>x `baz`\n\nbody</details>",
     "See <http://example.com/`> and `foo\nbar` <details>x `baz`\n\nbody</details>",
     'See <span title="`"> and `foo\nbar` <details>x `baz`\n\nbody</details>',
+    'See <span title="`"> `x` <details> `y`\n\nbody</details>',
+    "See <http://example.com/`> `x` <details> `y`\n\nbody</details>",
+    "See <a`b@example.com> `x` <details> `y`\n\nbody</details>",
+    "See <!-- ` --> `x` <details> `y`\n\nbody</details>",
+    'See `a` <span title="`"> `x` <details> `y`\n\nbody</details>',
+    'See \\\\<span title="`"> `x` <details> `y`\n\nbody</details>',
+    'See <span title="\\`"> `x` <details> `y`\n\nbody</details>',
+    "See `\\`<details>`\n\nbody</details>",
+    'See <span\ntitle="`"> `x` <details> `y`\n\nbody</details>',
+    "See <!--\n` --> `x` <details> `y`\n\nbody</details>",
+    "See $`x$ `y` <details> `z`\n\nbody</details>",
+    "See $a`b$ `x` <details> `y`\n\nbody</details>",
+    "See $$a`b$$ `x` <details> `y`\n\nbody</details>",
+    "See \\(a`b\\) `x` <details> `y`\n\nbody</details>",
     "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
     "a ` b\nUse `<details>` x\n\nbody</details>",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
@@ -123,9 +137,20 @@ describe("splitMarkdownBlocks", () => {
     ]);
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
+    expect(splitMarkdownBlocks("Compare `a < b` and `<details>`\n\nb")).toEqual([
+      "Compare `a < b` and `<details>`\n\n",
+      "b",
+    ]);
+    expect(splitMarkdownBlocks("Use `<details>` and <span>ok</span>\n\nb")).toEqual([
+      "Use `<details>` and <span>ok</span>\n\n",
+      "b",
+    ]);
     expect(
       splitMarkdownBlocks("Updated `foo.ts` to render\na `<details>` tag.\n\nNext paragraph."),
     ).toEqual(["Updated `foo.ts` to render\na `<details>` tag.\n\n", "Next paragraph."]);
+    expect(
+      splitMarkdownBlocks("Use \\`foo\\` in prose\nand `<details>` here.\n\nNext paragraph."),
+    ).toEqual(["Use \\`foo\\` in prose\nand `<details>` here.\n\n", "Next paragraph."]);
   });
 
   it.each([

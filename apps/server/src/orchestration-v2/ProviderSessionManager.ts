@@ -1579,6 +1579,22 @@ export const layerWithOptions = (
         return Effect.suspend(() => (--remaining === 0 ? afterDrain : Effect.void));
       };
 
+      // Empty the map and arm every queue's cleanup in one synchronous step so a concurrent
+      // close() cannot observe removal before cleanup is registered and strand `remaining`.
+      const takeSubscribersForRelease = (
+        entry: LiveSessionEntry,
+        afterDrain: Effect.Effect<void>,
+      ) =>
+        Ref.modify(entry.eventSubscribers, (current) => {
+          if (current.size > 0) {
+            const cleanup = shareAfterDrain(afterDrain, current.size);
+            for (const { queue } of current.values()) {
+              subscriberReleaseCleanup.set(queue, cleanup);
+            }
+          }
+          return [current, new Map<number, SessionSubscriber>()] as const;
+        });
+
       // The pump sees every text chunk. Reject unrelated snapshots before waking other runs.
       const publishToSubscribers = Effect.fnUntraced(function* (
         subscribers: LiveSessionEntry["eventSubscribers"],
@@ -1604,17 +1620,14 @@ export const layerWithOptions = (
           ...(detachedThreadId === undefined ? {} : { detachedThreadId }),
           cause: detail,
         });
-        const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
-        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
+        const subscribers = yield* takeSubscribersForRelease(entry, afterDrain);
         yield* Effect.forEach(
           subscribers.values(),
-          ({ queue }) => {
-            subscriberReleaseCleanup.set(queue, cleanup);
-            return Queue.offer(queue, {
+          ({ queue }) =>
+            Queue.offer(queue, {
               type: "failure",
               cause: cause ?? Cause.fail(error),
-            });
-          },
+            }),
           { discard: true },
         );
       });
@@ -1639,16 +1652,10 @@ export const layerWithOptions = (
         entry: LiveSessionEntry,
         afterDrain: Effect.Effect<void>,
       ) {
-        const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
-        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
-        yield* Effect.forEach(
-          subscribers.values(),
-          ({ queue }) => {
-            subscriberReleaseCleanup.set(queue, cleanup);
-            return Queue.end(queue);
-          },
-          { discard: true },
-        );
+        const subscribers = yield* takeSubscribersForRelease(entry, afterDrain);
+        yield* Effect.forEach(subscribers.values(), ({ queue }) => Queue.end(queue), {
+          discard: true,
+        });
       });
 
       const cancelIdleFiber = (fiber: Fiber.Fiber<void, never> | null) =>

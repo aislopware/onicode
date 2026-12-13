@@ -27,6 +27,7 @@ const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }))
 const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const replyBatches = vi.hoisted((): Array<ReadonlyArray<unknown>> => []);
+const replyDeliveries = vi.hoisted(() => ({ port: 0, sync: 0 }));
 const replyObserver = vi.hoisted(
   (): {
     current?:
@@ -111,12 +112,18 @@ vi.mock("node:worker_threads", async (importOriginal) => {
   class RecordedChannel extends actual.MessageChannel {
     constructor() {
       super();
-      this.port1.on("message", record);
+      this.port1.on("message", (reply) => {
+        replyDeliveries.port++;
+        record(reply);
+      });
     }
   }
   const receiveMessageOnPort: typeof actual.receiveMessageOnPort = (port) => {
     const next = actual.receiveMessageOnPort(port);
-    if (next !== undefined) record(next.message);
+    if (next !== undefined) {
+      replyDeliveries.sync++;
+      record(next.message);
+    }
     return next;
   };
   return {
@@ -1085,6 +1092,8 @@ it.effect.each([
       const { filename } = yield* makeTempDatabase;
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        replyDeliveries.port = 0;
+        replyDeliveries.sync = 0;
         let loopTurned = false;
         const immediate = setImmediate(() => {
           loopTurned = true;
@@ -1097,11 +1106,65 @@ it.effect.each([
               { discard: true },
             ),
           )
-          .pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true));
+          .pipe(
+            Effect.provideService(Scheduler.PreventSchedulerYield, true),
+            Effect.ensuring(Effect.sync(() => clearImmediate(immediate))),
+          );
         assert.equal(loopTurned, turned);
-        clearImmediate(immediate);
+        assert.equal(replyDeliveries.sync, turned ? 0 : 5);
+        assert.equal(replyDeliveries.port, turned ? 5 : 0);
         assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`.values, [[3]]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true, replyWait })));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "defers replies to the event loop when replyWait is 0 even if the worker replies before postMessage returns",
+  () =>
+    Effect.gen(function* () {
+      const { filename } = yield* makeTempDatabase;
+      const before = startedWorkers.length;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const worker = startedWorkers.slice(before).find((entry) => workerReplied.has(entry));
+        assert.isDefined(worker);
+        const replied = workerReplied.get(worker!);
+        assert.isDefined(replied);
+        const originalPostMessage = worker!.postMessage.bind(worker!);
+        worker!.postMessage = ((...args: Parameters<NodeWorkerThreads.Worker["postMessage"]>) => {
+          const seen = Atomics.load(replied!, 0);
+          originalPostMessage(...args);
+          // Force the race where the worker completes and bumps `replied[0]` before the client
+          // checks whether to wait synchronously.
+          assert.notEqual(Atomics.wait(replied!, 0, seen, 5_000), "timed-out");
+        }) as NodeWorkerThreads.Worker["postMessage"];
+        replyDeliveries.port = 0;
+        replyDeliveries.sync = 0;
+        let microtaskRan = false;
+        queueMicrotask(() => {
+          microtaskRan = true;
+        });
+        yield* sql
+          .withTransaction(
+            Effect.forEach(
+              [1, 2, 3],
+              () => sql`UPDATE counters SET value = value + 1 WHERE id = 1`,
+              { discard: true },
+            ),
+          )
+          .pipe(
+            Effect.provideService(Scheduler.PreventSchedulerYield, true),
+            Effect.ensuring(
+              Effect.sync(() => {
+                worker!.postMessage = originalPostMessage;
+              }),
+            ),
+          );
+        assert.isTrue(microtaskRan);
+        assert.equal(replyDeliveries.sync, 0);
+        assert.equal(replyDeliveries.port, 5);
+        assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`.values, [[3]]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true, replyWait: 0 })));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

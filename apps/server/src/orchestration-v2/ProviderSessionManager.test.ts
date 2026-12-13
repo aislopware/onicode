@@ -38,6 +38,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scheduler from "effect/Scheduler";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
@@ -1810,11 +1811,93 @@ it.effect(
         yield* Effect.forEach(consumers, Fiber.join, { discard: true });
         // Every subscriber has closed, so each post-drain sweep has been started.
         yield* Effect.yieldNow;
+        yield* Deferred.succeed(sweeps.gate, undefined);
+        yield* manager.shutdown;
 
         // One sweep for the release records and one post-drain sweep for the single thread.
         const sweepsStarted = yield* Queue.size(sweeps.arrivals);
+        assert.equal(sweepsStarted, 2);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, toolCallSweepGate: sweeps })),
+      );
+    }),
+);
+
+it.effect.each(["end", "fail"] as const)(
+  "ProviderSessionManagerV2 runs post-drain cleanup even when a sibling subscriber closes concurrently during %s",
+  (mode) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const sweeps: ToolCallSweepGate = {
+        arrivals: yield* Queue.unbounded<ThreadId>(),
+        gate: yield* Deferred.make<void>(),
+      };
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make(`thread-provider-session-manager-concurrent-close-${mode}`);
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+            },
+          ],
+        });
+        // Yield between subscriber delivery steps so sub1's close handler runs sub2.close
+        // before endSubscribers / failSubscribers finishes iterating later subscribers.
+        const runtime = yield* manager
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
+        const sub1 = yield* runtime.subscribeEvents!();
+        const sub2 = yield* runtime.subscribeEvents!();
+        const consumer1 = yield* sub1.events.pipe(
+          Stream.runDrain,
+          Effect.exit,
+          Effect.andThen(sub2.close),
+          Effect.forkScoped,
+        );
         yield* Deferred.succeed(sweeps.gate, undefined);
-        assert.isAtMost(sweepsStarted, 2);
+        if (mode === "end") {
+          const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+          assert.isDefined(adapterQueue);
+          yield* Queue.offer(adapterQueue!, {
+            type: "provider_session.updated",
+            driver: CODEX_DRIVER,
+            providerSession: { ...runtime.providerSession, status: "stopped", updatedAt: now },
+          });
+          yield* Queue.end(adapterQueue!);
+        } else {
+          yield* manager
+            .release({ providerSessionId, reason: "manual_shutdown" })
+            .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
+        }
+        yield* Fiber.join(consumer1);
+        yield* manager.shutdown;
+
+        // One sweep for the release records and one post-drain sweep after both subscribers close.
+        const sweepsStarted = yield* Queue.size(sweeps.arrivals);
+        assert.equal(sweepsStarted, 2);
       });
 
       yield* effect.pipe(

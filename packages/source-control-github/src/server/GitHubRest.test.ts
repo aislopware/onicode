@@ -10,6 +10,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -246,6 +247,9 @@ describe("GitHubRest", () => {
             NodeServices.layer,
             NodeCrypto.layer,
             SourceControlRateLimit.layer,
+            Layer.succeed(SpawnExecutableResolution, (command) =>
+              command === "gh" ? "/usr/bin/gh" : undefined,
+            ),
           ),
         ),
       );
@@ -568,6 +572,11 @@ describe("GitHubCredentials", () => {
       Layer.provide(TestSourceControlHost.layer({ process: { run } })),
       Layer.provide(NodeCrypto.layer),
       Layer.provide(FileSystem.layerNoop({})),
+      Layer.provide(
+        Layer.succeed(SpawnExecutableResolution, (command) =>
+          command === "gh" ? "/usr/bin/gh" : undefined,
+        ),
+      ),
       Layer.provide(Layer.succeed(HttpClient.HttpClient, unexpectedHttp)),
     );
 
