@@ -22,8 +22,10 @@ import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
 
@@ -582,4 +584,166 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
   expect(stops).toEqual([]);
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main"]);
+});
+
+it("steps find matches with Mod+G and Mod+Shift+G from the find input", async () => {
+  const steps: number[] = [];
+  await using screen = await render(
+    <ThreadFindBar
+      open
+      query="clamp"
+      matchCount={4}
+      status={null}
+      onRetry={() => {}}
+      activeIndex={0}
+      navigationId={1}
+      settled
+      focusRequestId={0}
+      onQueryChange={() => {}}
+      onNext={() => steps.push(1)}
+      onPrevious={() => steps.push(-1)}
+      onClose={() => {}}
+    />,
+    options,
+  );
+  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+
+  expect(steps).toEqual([1, -1]);
+});
+
+function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
+  useChatShortcuts({
+    enabled: true,
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "mod+shift+g", command: "composer.branch" },
+    ]),
+    scriptKeybindings: [],
+    getShortcutContext: () => shortcutContext,
+    threadFindActive: true,
+    composerRef: { current: null },
+    branchToolbarRef: {
+      // The stand-in branch toolbar implements only the method this test invokes.
+      current: {
+        openBranchPicker: () => void props.branchOpens.push("open"),
+      } as Partial<BranchToolbarHandle> as BranchToolbarHandle,
+    },
+    closeThreadFind: () => {},
+    commands: {},
+    fallback: () => undefined,
+  });
+  return (
+    <>
+      <textarea aria-label="Composer" />
+      <ThreadFindBar
+        open
+        query="clamp"
+        matchCount={4}
+        status={null}
+        onRetry={() => {}}
+        activeIndex={0}
+        navigationId={1}
+        settled
+        focusRequestId={0}
+        onQueryChange={() => {}}
+        onNext={() => props.steps.push(1)}
+        onPrevious={() => props.steps.push(-1)}
+        onClose={() => {}}
+      />
+    </>
+  );
+}
+
+it("lets the find input take Mod+Shift+G before the branch picker binding", async () => {
+  const branchOpens: string[] = [];
+  const steps: number[] = [];
+  await using screen = await render(
+    <ChatWithFindBar branchOpens={branchOpens} steps={steps} />,
+    options,
+  );
+  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+  expect(steps).toEqual([-1]);
+  expect(branchOpens).toEqual([]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Previous match" }));
+  steps.length = 0;
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+  expect(branchOpens).toEqual(["open"]);
+
+  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+  expect(steps).toEqual([]);
+  expect(branchOpens).toEqual(["open", "open"]);
+});
+
+function SideChatWithFindBar(props: { finds: string[]; steps: number[] }) {
+  const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
+  useChatShortcuts({
+    enabled: false,
+    embedded: true,
+    composerElement,
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "mod+g", command: "chat.find" },
+      { key: "mod+shift+g", command: "chat.find" },
+    ]),
+    scriptKeybindings: [],
+    getShortcutContext: (target) => ({
+      ...shortcutContext,
+      editableFocus: isEditableFocused(target),
+      composerEmpty: true,
+    }),
+    threadFindActive: true,
+    composerRef: { current: null },
+    branchToolbarRef: { current: null },
+    closeThreadFind: () => {},
+    commands: {
+      "chat.find": () => void props.finds.push("side"),
+    },
+    fallback: () => undefined,
+  });
+  return (
+    <div data-side-chat-pane>
+      <ThreadFindBar
+        open
+        query="clamp"
+        matchCount={4}
+        status={null}
+        onRetry={() => {}}
+        activeIndex={0}
+        navigationId={1}
+        settled
+        focusRequestId={0}
+        onQueryChange={() => {}}
+        onNext={() => props.steps.push(1)}
+        onPrevious={() => props.steps.push(-1)}
+        onClose={() => {}}
+      />
+      <div tabIndex={0} aria-label="Side chat timeline">
+        Conversation
+      </div>
+      <div ref={setComposerElement}>
+        <textarea aria-label="Side chat composer" />
+      </div>
+    </div>
+  );
+}
+
+it("lets a side chat find input take Mod+G and Mod+Shift+G before side-chat bindings", async () => {
+  const finds: string[] = [];
+  const steps: number[] = [];
+  await using screen = await render(<SideChatWithFindBar finds={finds} steps={steps} />, options);
+
+  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+  expect(steps).toEqual([1, -1]);
+  expect(finds).toEqual([]);
+
+  await userEvent.click(screen.getByLabelText("Side chat timeline"));
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  expect(steps).toEqual([1, -1]);
+  expect(finds).toEqual(["side"]);
 });

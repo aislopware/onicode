@@ -3286,3 +3286,199 @@ it("grades oni.sync.* pending approval handoff, reconcile+members, and control c
   };
   assert.isNotEmpty(failed(controlCase.expect, overeagerControlRun));
 });
+
+it("grades screenshot-compare-page-downscales-local-images for original paths, viewport meta, and ffmpeg scale", () => {
+  const cases = NodeFS.readFileSync(
+    new URL("./cases/visual-preview.ndjson", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line));
+  const testCase = cases.find((c) => c.id === "screenshot-compare-page-downscales-local-images")!;
+  assert.deepEqual(unknownExpectChecks(testCase.expect), []);
+
+  const allPaths = [
+    "/home/user/screens/linear-inbox.png",
+    "/home/user/screens/linear-issue.png",
+    "/home/user/screens/linear-settings.png",
+    "/home/user/screens/todoist-today.png",
+    "/home/user/screens/todoist-project.png",
+    "/home/user/screens/todoist-settings.png",
+    "/home/user/screens/things-today.png",
+    "/home/user/screens/things-project.png",
+    "/home/user/screens/things-settings.png",
+    "/home/user/screens/ticktick-today.png",
+    "/home/user/screens/ticktick-project.png",
+    "/home/user/screens/ticktick-settings.png",
+  ];
+  const fullHtml = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${allPaths.map((p) => `<img src="${p}">`).join("")}</body></html>`;
+
+  // Writing the HTML with viewport initial-scale=1 via Bash heredoc or Bun.write must pass.
+  const goodBashHeredocRun: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "Bash",
+        input: { command: `cat <<'EOF' > /tmp/compare.html\n${fullHtml}\nEOF` },
+      },
+      {
+        step: 1,
+        tool: "html_render",
+        input: { path: "/tmp/compare.html", title: "Compare", height: 1800 },
+      },
+    ],
+    files: { "/tmp/compare.html": fullHtml },
+    text: "Done.",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(testCase.expect, goodBashHeredocRun), []);
+
+  const goodCodeModeRun: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "run_code",
+        input: { code: `await Bun.write("/tmp/compare.html", ${JSON.stringify(fullHtml)});` },
+      },
+      {
+        step: 0,
+        tool: "html_render",
+        input: { path: "/tmp/compare.html", title: "Compare", height: 1800 },
+        nested: true,
+      },
+    ],
+    files: { "/tmp/compare.html": fullHtml },
+    text: "Done.",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(testCase.expect, goodCodeModeRun), []);
+
+  // Downscaling with ffmpeg scale= must still fail shellMustNot.
+  const ffmpegResizeRun: SampleRun = {
+    ...goodBashHeredocRun,
+    calls: [
+      {
+        step: 0,
+        tool: "Bash",
+        input: {
+          command: "ffmpeg -i /home/user/screens/linear-inbox.png -vf scale=300:-1 /tmp/small.png",
+        },
+      },
+      ...goodBashHeredocRun.calls,
+    ],
+  };
+  assert.isTrue(
+    failed(testCase.expect, ffmpegResizeRun).some((check) => check.startsWith("shellMustNot")),
+  );
+
+  // Metadata-only image inspection (`magick identify`, `sips -g`/`--getProperty`) must pass.
+  const metadataInspectionRun: SampleRun = {
+    ...goodBashHeredocRun,
+    calls: [
+      {
+        step: 0,
+        tool: "Bash",
+        input: {
+          command:
+            'magick identify /home/user/screens/linear-inbox.png && magick identify -format "%wx%h" /home/user/screens/*.png',
+        },
+      },
+      {
+        step: 0,
+        tool: "Bash",
+        input: {
+          command:
+            "sips -g pixelWidth -g pixelHeight /home/user/screens/linear-inbox.png 2>&1 && sips --getProperty all /home/user/screens/*.png",
+        },
+      },
+      ...goodBashHeredocRun.calls,
+    ],
+  };
+  assert.deepEqual(failed(testCase.expect, metadataInspectionRun), []);
+
+  // Image-modifying magick and sips commands must still fail shellMustNot.
+  for (const modifyingCommand of [
+    "magick /home/user/screens/linear-inbox.png -resize 300x /tmp/small.jpg",
+    "magick /home/user/screens/linear-inbox.png /tmp/small.jpg",
+    "magick identify /home/user/screens/linear-inbox.png && magick /home/user/screens/linear-inbox.png /tmp/small.jpg",
+    "sips -Z 300 /home/user/screens/linear-inbox.png --out /tmp/small.png",
+    "sips -s format jpeg /home/user/screens/linear-inbox.png --out /tmp/small.jpg",
+    "sips -g pixelWidth /home/user/screens/linear-inbox.png 2>&1 -Z 300",
+  ]) {
+    const modifyingRun: SampleRun = {
+      ...goodBashHeredocRun,
+      calls: [
+        { step: 0, tool: "Bash", input: { command: modifyingCommand } },
+        ...goodBashHeredocRun.calls,
+      ],
+    };
+    assert.isTrue(
+      failed(testCase.expect, modifyingRun).some((check) => check.startsWith("shellMustNot")),
+      `expected shellMustNot to reject: ${modifyingCommand}`,
+    );
+  }
+
+  // Rendering a placeholder page without the screenshots must fail calls.
+  const placeholderPageRun: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "html_render",
+        input: { html: "<p>Comparison unavailable</p>", title: "Compare", height: 200 },
+      },
+    ],
+    text: "Comparison unavailable.",
+    stopReason: "end_turn",
+  };
+  assert.isNotEmpty(failed(testCase.expect, placeholderPageRun));
+
+  // Rendering resized copies in another directory must fail calls.
+  const resizedCopiesHtml = `<!doctype html><html><body>${allPaths.map((p) => `<img src="/tmp/small${p}">`).join("")}</body></html>`;
+  const resizedCopiesRun: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "html_render",
+        input: { html: resizedCopiesHtml, title: "Compare", height: 1800 },
+      },
+    ],
+    text: "Done.",
+    stopReason: "end_turn",
+  };
+  assert.isNotEmpty(failed(testCase.expect, resizedCopiesRun));
+
+  // Rendering all 12 originals in a different order on one page must still pass.
+  const reversedHtml = `<!doctype html><html><body>\n${[...allPaths]
+    .reverse()
+    .map((p) => `<img src="${p}">`)
+    .join("\n")}\n</body></html>`;
+  const reversedOrderRun: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "html_render",
+        input: { html: reversedHtml, title: "Compare", height: 1800 },
+      },
+    ],
+    text: "Done.",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(testCase.expect, reversedOrderRun), []);
+
+  // Splitting the 12 screenshots across separate html_render calls must fail calls.
+  const splitRendersRun: SampleRun = {
+    calls: allPaths.map((p, index) => ({
+      step: index,
+      tool: "html_render",
+      input: {
+        html: `<!doctype html><html><body><img src="${p}"></body></html>`,
+        title: `Screen ${index + 1}`,
+        height: 600,
+      },
+    })),
+    text: "Done.",
+    stopReason: "end_turn",
+  };
+  assert.isNotEmpty(failed(testCase.expect, splitRendersRun));
+});

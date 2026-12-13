@@ -9154,3 +9154,8 @@ c3d4c9456c	take	clean script port; regenerated AnnotationStyles.generated.ts via
 5c02dd6482	take	apply textDirection dir to tracked/suggested/browsed folder names in ProjectRepositoriesSettings
 b6450c94b2	take	apply textDirection dir to Spreadsheet sheet tab button while keeping panelTabVariants
 de3cb7a90a	take	clean port
+7175fda037	take	adapted local-images rule into Onicode compact Code Mode orchestrationInstructions.ts, updated agentContextBudget.json (+41B), and ported visual-preview.ndjson eval case
+a38e8c9583	take	clean port
+4480110b57	take	kept Onicode isImeKeyDown in ThreadFindBar.tsx and Usage shortcuts in keybindings.test.ts; adapted new useChatShortcuts browser tests from Control to ControlOrMeta + mod+shift+g for macOS/Linux parity
+7f4d872e93	take	added dir='auto' to filter input, tooltip label, and row span while keeping Onicode's SharedTooltipTrigger description prop
+89870612ff	take	clean port

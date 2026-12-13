@@ -40,7 +40,7 @@ Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`
 - MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${themeRouting ? `\n${THEME_ROUTING}` : ""}${device ? `\n${DEVICE_RULE}` : ""}`,
   `### Visuals and browser
 
-- Charts for trend or comparison data, and visuals the user asks for: \`oni.html.preview\`, then \`oni.html.render\`.
+- Charts for trend or comparison data, and visuals the user asks for: \`oni.html.preview\`, then \`oni.html.render\`. Local images: absolute paths, unresized.
 - \`browser.*\` is your own tab, which the user can watch (where it is off, \`oni.preview.*\` works the Browser panel). Use it for browser work asked for, a page or tab the user names, and a cheap look at your own visual change; other pages through web fetch or search unless blocked or empty. A browser or tool the user names wins; start another only for the project's tests or after two failed calls on one step. Close tabs you opened unless in use.`,
 ];
 

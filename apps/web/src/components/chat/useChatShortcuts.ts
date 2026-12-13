@@ -2,6 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@onicode/cont
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import {
+  findStepFromShortcut,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
   type ShortcutMatchContext,
@@ -90,6 +91,14 @@ export function isSideChatCommandTarget(target: EventTarget | null): boolean {
   );
 }
 
+function isThreadFindStepInputShortcut(event: KeyboardEvent): boolean {
+  return (
+    isElementOfAnyWindow(event.target) &&
+    event.target.matches("[data-thread-find-bar] input") &&
+    findStepFromShortcut(event) !== null
+  );
+}
+
 function sideChatOwnerFor(target: EventTarget | null): Element | null {
   if (!isElementOfAnyWindow(target)) return null;
   const pane = target.closest("[data-side-chat-pane]");
@@ -153,6 +162,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
+      return;
+    }
+    // The find input steps matches on Mod+(Shift+)G, which can collide with chat bindings.
+    if (isThreadFindStepInputShortcut(event)) {
       return;
     }
     const doc = eventDocument(event);
@@ -262,6 +275,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen(view)) return;
+    if (isThreadFindStepInputShortcut(event)) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       matchCommand: (candidate) =>
