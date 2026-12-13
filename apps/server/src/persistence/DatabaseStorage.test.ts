@@ -36,19 +36,17 @@ const totalPages = Effect.map(
   (rows) => rows[0]?.page_count ?? 0,
 );
 
-const storageLayer = <E>(
-  config: Layer.Layer<ServerConfig.ServerConfig, E, FileSystem.FileSystem | Path.Path>,
-) =>
+const testConfig = ServerConfig.layerTest(process.cwd(), { prefix: "database-storage-" });
+
+const storageLayer = (file: boolean) =>
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
-    Layer.provideMerge(Sqlite.layerMemory),
-    Layer.provideMerge(config),
+    Layer.provideMerge(file ? Sqlite.layerConfig : Sqlite.layerMemory),
+    Layer.provideMerge(testConfig),
     Layer.provide(NodeServices.layer),
   );
 
-const testConfig = ServerConfig.layerTest(process.cwd(), { prefix: "database-storage-" });
-
-it.effect("a new database returns freed pages online without losing data", () =>
+it.effect.each([false, true])("returns freed pages online without losing data (file=%s)", (file) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const storage = yield* DatabaseStorage.DatabaseStorage;
@@ -58,7 +56,10 @@ it.effect("a new database returns freed pages online without losing data", () =>
     yield* sql`CREATE TABLE discarded (value BLOB)`;
     yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
     yield* sql`DROP TABLE discarded`;
+    const initial = yield* freePages;
+    assert.lengthOf(yield* sql`PRAGMA incremental_vacuum(8)`, 8);
     const before = yield* freePages;
+    assert.equal(initial - before, 8);
     const beforeTotal = yield* totalPages;
     const pageSize =
       (yield* sql<{ readonly page_size: number }>`PRAGMA page_size`)[0]?.page_size ?? 4096;
@@ -71,21 +72,25 @@ it.effect("a new database returns freed pages online without losing data", () =>
         return span;
       },
     });
-    yield* storage.reclaim.pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
+    const reclaim = storage.reclaim.pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
+    yield* reclaim;
     const actualPagesReclaimed = beforeTotal - (yield* totalPages);
     assert.equal(before - (yield* freePages), 1024);
     assert.isAtLeast(actualPagesReclaimed, 1024);
-    assert.lengthOf(spans, 1);
     assert.deepEqual(
       spans.map((span) => span.name),
       ["DatabaseStorage.reclaim"],
     );
     assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), actualPagesReclaimed);
     assert.equal(spans[0]?.attributes.get("db.reclaimed_bytes"), actualPagesReclaimed * pageSize);
-    yield* storage.reclaim;
+    const beforeSecondTotal = yield* totalPages;
+    yield* reclaim;
     assert.equal(yield* freePages, 0);
+    const secondActualReclaimed = beforeSecondTotal - (yield* totalPages);
+    assert.isAtLeast(secondActualReclaimed, before - 1024);
+    assert.equal(spans[1]?.attributes.get("db.reclaimed_pages"), secondActualReclaimed);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
-  }).pipe(Effect.provide(storageLayer(testConfig))),
+  }).pipe(Effect.provide(storageLayer(file))),
 );
 
 // NONE is a database from before automatic shrinking, which the repair converts.
@@ -244,7 +249,7 @@ it.effect(
           attributes: { trigger: "scheduled" },
         },
       ]);
-    }).pipe(Effect.provide(storageLayer(testConfig))),
+    }).pipe(Effect.provide(storageLayer(false))),
 );
 
 it.effect("stops multi-page reclaim early when the per-pass wall-clock cap is reached", () =>
@@ -281,7 +286,7 @@ it.effect("stops multi-page reclaim early when the per-pass wall-clock cap is re
     assert.strictEqual(freed, 3 * DatabaseStorage.RECLAIM_CHUNK_PAGES);
     assert.isAbove(yield* freePages, 700);
     assert.deepStrictEqual(reportedBytes, [actualPagesReclaimed * pageSize]);
-  }).pipe(Effect.provide(storageLayer(testConfig))),
+  }).pipe(Effect.provide(storageLayer(false))),
 );
 
 it.effect(
@@ -331,7 +336,7 @@ it.effect(
       // ~1280 free pages consumed by the foreground write.
       assert.isAtLeast(reportedBytes[0]!, DatabaseStorage.RECLAIM_CHUNK_PAGES * pageSize);
       assert.isBelow(reportedBytes[0]!, (DatabaseStorage.RECLAIM_CHUNK_PAGES + 16) * pageSize);
-    }).pipe(Effect.provide(storageLayer(testConfig))),
+    }).pipe(Effect.provide(storageLayer(false))),
 );
 
 it.effect("emits the backfill trigger when reclaiming pages freed by cold-payload compaction", () =>

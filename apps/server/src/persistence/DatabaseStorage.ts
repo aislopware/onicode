@@ -168,8 +168,8 @@ const make = Effect.gen(function* () {
           const passStarted = yield* Clock.monotonicTimeNanos;
           let steppedPages = 0;
           // Execute multi-page incremental_vacuum chunks under writer ownership (NodeSqliteClient
-          // routes incremental_vacuum through db.exec) and measure true file shrinkage via
-          // page_count before/after each chunk while keeping freelist step budgets separate.
+          // steps bounded PRAGMA incremental_vacuum(N) to completion) and measure true file shrinkage
+          // via page_count before/after each chunk while keeping freelist step budgets separate.
           while (steppedPages < targetPages && remainingFree > 0) {
             if (
               steppedPages > 0 &&
