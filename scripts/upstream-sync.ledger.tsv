@@ -9117,3 +9117,4 @@ a99e9f5ea6	take	perf(server): drop three unused projection indexes via migration
 b99e944426	take	fix(desktop): stop retrying incompatible database migrations (preserved pendingInstallVersion, Onicode branding, 11-locale desktop i18n, docs/user/updating.md)
 6683f5f5cf	take	fix(web): RTL dir on parent thread title in Lineage panel (preserved Capy text-foreground)
 335a33ed70	take	fix(server): refuse unsupported databases before writing (remapped cloud/* to service/*, preserved ONLY_PROTOCOL_4_RELEASE=0.8.0 in servicePreflight.ts and Onicode branding)
+8cce58541c	take	fix(web): search default font by displayed name and localized default label (preserved Capy text-muted-foreground)
