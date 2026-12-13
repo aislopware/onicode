@@ -152,6 +152,7 @@ import {
   isFoldableWorkItem,
   isThreadHistoryHumanUserMessage,
   isThreadHistoryUserTurn,
+  isConversationBoundaryItem,
   isConversationHistoryItem,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
   defaultInlineWorkItemLimit,
@@ -6720,12 +6721,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // cursor carries the item ID and ordinal, so no ancestor offset is needed.
         const localRows = activeLocalTurnItems(projection);
         const localUserTurns = localRows.filter((row) => isThreadHistoryUserTurn(row.item)).length;
+        const deferGroups = normalizeDeferredWorkMode(window?.deferWork) === "groups";
+        const pagePolicy = deferGroups
+          ? THREAD_HISTORY_OUTLINE_PAGE_POLICY
+          : THREAD_HISTORY_PAGE_POLICY;
+        const localFillsFirstPage =
+          localRows.length > pagePolicy.maxTurnItems ||
+          (deferGroups &&
+            localRows.filter((row) => isConversationBoundaryItem(row.item)).length >
+              THREAD_HISTORY_OUTLINE_PAGE_POLICY.maxConversationItems);
         if (
           window?.userTurnLimit !== undefined &&
           window.historyAnchor === undefined &&
           seenThreadIds.size === 0 &&
           localUserTurns > 0 &&
-          localRows.length > THREAD_HISTORY_PAGE_POLICY.maxTurnItems
+          localFillsFirstPage
         ) {
           return { ...projection, visibleTurnItems: localRows };
         }

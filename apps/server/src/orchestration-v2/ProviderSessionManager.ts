@@ -4734,6 +4734,9 @@ export const layerWithOptions = (
             FiberSet.awaitEmpty(releasesInFlight).pipe(
               Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
             ),
+            FiberSet.awaitEmpty(releaseCleanups).pipe(
+              Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
+            ),
           ],
           { concurrency: "unbounded", discard: true },
         );

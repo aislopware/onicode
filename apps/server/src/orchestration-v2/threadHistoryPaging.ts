@@ -359,7 +359,7 @@ function isActiveRunStatus(status: string | undefined): boolean {
   );
 }
 
-function isConversationBoundaryItem(item: HistoryRow["item"]): boolean {
+export function isConversationBoundaryItem(item: HistoryRow["item"]): boolean {
   return !isDeferredWorkItemType(item.type) || item.persistentOutput === true;
 }
 
