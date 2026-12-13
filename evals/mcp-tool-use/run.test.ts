@@ -3447,4 +3447,38 @@ it("grades screenshot-compare-page-downscales-local-images for original paths, v
     stopReason: "end_turn",
   };
   assert.isNotEmpty(failed(testCase.expect, resizedCopiesRun));
+
+  // Rendering all 12 originals in a different order on one page must still pass.
+  const reversedHtml = `<!doctype html><html><body>\n${[...allPaths]
+    .reverse()
+    .map((p) => `<img src="${p}">`)
+    .join("\n")}\n</body></html>`;
+  const reversedOrderRun: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "html_render",
+        input: { html: reversedHtml, title: "Compare", height: 1800 },
+      },
+    ],
+    text: "Done.",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(testCase.expect, reversedOrderRun), []);
+
+  // Splitting the 12 screenshots across separate html_render calls must fail calls.
+  const splitRendersRun: SampleRun = {
+    calls: allPaths.map((p, index) => ({
+      step: index,
+      tool: "html_render",
+      input: {
+        html: `<!doctype html><html><body><img src="${p}"></body></html>`,
+        title: `Screen ${index + 1}`,
+        height: 600,
+      },
+    })),
+    text: "Done.",
+    stopReason: "end_turn",
+  };
+  assert.isNotEmpty(failed(testCase.expect, splitRendersRun));
 });
