@@ -1337,26 +1337,15 @@ function ThreadSelectionCheckbox(props: {
 }
 
 function ThreadRowOutlineFrame(props: {
-  readonly outline: ThreadGroupRow | undefined;
-  readonly fadeCard: boolean;
-  readonly syncDimmed: boolean;
   readonly snoozedWakeText: string | null;
   readonly snoozedTextClassName: string;
   readonly indentWidth: number;
   readonly children: ReactNode;
 }) {
-  const body = props.fadeCard ? (
-    <View style={FADE_CARD_STYLE}>{props.children}</View>
-  ) : props.syncDimmed ? (
-    <View style={SYNC_DIMMED_STYLE}>{props.children}</View>
-  ) : (
-    props.children
-  );
-  if (!props.outline) return body;
   return (
     <View>
       <View className="pl-2" style={{ marginLeft: props.indentWidth }}>
-        {body}
+        {props.children}
         {props.snoozedWakeText ? (
           <Text className={cn("text-xs", props.snoozedTextClassName)}>{props.snoozedWakeText}</Text>
         ) : null}
@@ -2322,21 +2311,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     />
   );
 
-  const fadedCardContent =
-    props.outline || fadeCard || syncDimmed ? (
-      <ThreadRowOutlineFrame
-        outline={props.outline}
-        fadeCard={fadeCard}
-        syncDimmed={syncDimmed}
-        snoozedWakeText={snoozedRow && snoozeWakeLabelText ? snoozeWakeLabelText : null}
-        snoozedTextClassName={rowItemContent.tone.text}
-        indentWidth={metrics.projectIconSize}
-      >
-        {cardContent}
-      </ThreadRowOutlineFrame>
-    ) : (
-      cardContent
-    );
+  // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
+  const dimmedCardContent = (
+    <View style={fadeCard ? FADE_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
+      {cardContent}
+    </View>
+  );
+
+  const fadedCardContent = props.outline ? (
+    <ThreadRowOutlineFrame
+      snoozedWakeText={snoozedRow && snoozeWakeLabelText ? snoozeWakeLabelText : null}
+      snoozedTextClassName={rowItemContent.tone.text}
+      indentWidth={metrics.projectIconSize}
+    >
+      {dimmedCardContent}
+    </ThreadRowOutlineFrame>
+  ) : (
+    dimmedCardContent
+  );
 
   const selectionCheckbox = selectionMode ? (
     <ThreadSelectionCheckbox
