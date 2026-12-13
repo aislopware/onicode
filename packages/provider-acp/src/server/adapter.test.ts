@@ -2588,4 +2588,246 @@ describe("makeAcpAdapterV2 run_code item status", () => {
         }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
   });
+
+  describe("outliving multi-child failure trailing drain", () => {
+    it.effect(
+      "waits in trailing drain for every cleanSiblingChildKey before settling a failed batch",
+      () =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-acp-clean-sibling-keys-drain");
+          let transcriptEntries: ReadonlyArray<AcpSubagentTranscriptEntry> = [
+            {
+              kind: "assistant_message",
+              itemId: "child-b:reply",
+              text: "Child B finished early.",
+              childKey: "child-b",
+            },
+          ];
+          let finalizeReadCount = 0;
+          const drainPollStarted = yield* Deferred.make<void>();
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            flavor: {
+              steersWithPrompt: () => true,
+              deferFinalizeForBackgroundWork: () => true,
+              extractSubagentUpdate: (toolCall) =>
+                toolCall.toolCallId === "call-batch"
+                  ? {
+                      nativeTaskId: "call-batch",
+                      prompt: "Run 3 siblings",
+                      title: "Batch Workers",
+                      model: null,
+                      status: "running",
+                      childSessionId: null,
+                      result: null,
+                      suppressNormalTool: true,
+                      background: true,
+                    }
+                  : undefined,
+              subagentsOutlivingPrompt: () =>
+                Effect.succeed({
+                  atWork: [],
+                  failed: new Map([
+                    [
+                      "call-batch",
+                      {
+                        failures: [
+                          {
+                            childKey: "child-a",
+                            itemId: "child-a:error:1",
+                            message: "NOT_FOUND (code 404)",
+                          },
+                        ],
+                        cleanSiblingChildKeys: ["child-b", "child-c"],
+                      },
+                    ],
+                  ]),
+                }),
+              readSubagentTranscript: (input) =>
+                Effect.suspend(() => {
+                  if (input.finalize === true) {
+                    finalizeReadCount += 1;
+                    // Finalize read #1 is the immediate settle drain; #2 is the trailing drain poll.
+                    if (finalizeReadCount >= 2) {
+                      transcriptEntries = [
+                        ...transcriptEntries,
+                        {
+                          kind: "assistant_message",
+                          itemId: "child-c:reply",
+                          text: "Child C late closing reply.",
+                          childKey: "child-c",
+                        },
+                      ];
+                      return Deferred.succeed(drainPollStarted, undefined).pipe(
+                        Effect.as({ entries: transcriptEntries }),
+                      );
+                    }
+                  }
+                  return Effect.succeed({ entries: transcriptEntries });
+                }),
+            },
+            prompt: (handler) =>
+              Effect.gen(function* () {
+                yield* handler({
+                  sessionId: "mock-session-1",
+                  update: {
+                    sessionUpdate: "tool_call",
+                    toolCallId: "call-batch",
+                    title: "Batch Workers",
+                    status: "in_progress",
+                  },
+                });
+                yield* handler({
+                  sessionId: "mock-session-1",
+                  update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "call-batch",
+                    status: "completed",
+                  },
+                });
+                return { stopReason: "end_turn" as const };
+              }),
+          });
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          yield* runtime.events.pipe(
+            Stream.runForEach((event) => Queue.offer(events, event)),
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          );
+          for (let i = 0; i < 15; i++) yield* Effect.yieldNow;
+          // Child B already replied, but Child C is still listed in cleanSiblingChildKeys so
+          // the trailing drain must stay pending until Child C's reply arrives.
+          assert.strictEqual(finalizeReadCount, 1);
+          assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread));
+          yield* TestClock.adjust("500 millis");
+          yield* Deferred.await(drainPollStarted);
+          for (let i = 0; i < 15; i++) yield* Effect.yieldNow;
+          assert.strictEqual(finalizeReadCount, 2);
+          assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread));
+          const collected = Array.from(yield* Queue.takeAll(events));
+          const childCReply = collected.find(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text.includes("Child C late closing reply."),
+          );
+          assert.isDefined(childCReply, "trailing drain must capture Child C's late reply");
+          assert.isTrue(
+            collected.some((event) => event.type === "turn.terminal"),
+            "turn should finalize cleanly once all clean siblings reply",
+          );
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
+    it.effect(
+      "skips trailing drain when cleanSiblingChildKeys is empty even if a canceled sibling emitted a tool",
+      () =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-acp-canceled-sibling-no-drain");
+          let finalizeReads = 0;
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            flavor: {
+              steersWithPrompt: () => true,
+              deferFinalizeForBackgroundWork: () => true,
+              extractSubagentUpdate: (toolCall) =>
+                toolCall.toolCallId === "call-batch"
+                  ? {
+                      nativeTaskId: "call-batch",
+                      prompt: "Run 2 siblings",
+                      title: "Batch Workers",
+                      model: null,
+                      status: "running",
+                      childSessionId: null,
+                      result: null,
+                      suppressNormalTool: true,
+                      background: true,
+                    }
+                  : undefined,
+              subagentsOutlivingPrompt: () =>
+                Effect.succeed({
+                  atWork: [],
+                  failed: new Map([
+                    [
+                      "call-batch",
+                      {
+                        failures: [
+                          {
+                            childKey: "child-a",
+                            itemId: "child-a:error:1",
+                            message: "NOT_FOUND (code 404)",
+                          },
+                        ],
+                        cleanSiblingChildKeys: [],
+                      },
+                    ],
+                  ]),
+                }),
+              readSubagentTranscript: (input) => {
+                if (input.finalize === true) finalizeReads += 1;
+                return Effect.succeed({
+                  entries: [
+                    {
+                      kind: "tool",
+                      itemId: "child-b:tool:1",
+                      childKey: "child-b",
+                      toolCall: {
+                        toolCallId: "child-b:tool:1",
+                        kind: "read",
+                        status: "completed",
+                        title: "Read file",
+                        data: { title: "Read file", name: "read_file" },
+                      },
+                    },
+                  ],
+                });
+              },
+            },
+            prompt: (handler) =>
+              Effect.gen(function* () {
+                yield* handler({
+                  sessionId: "mock-session-1",
+                  update: {
+                    sessionUpdate: "tool_call",
+                    toolCallId: "call-batch",
+                    title: "Batch Workers",
+                    status: "in_progress",
+                  },
+                });
+                yield* handler({
+                  sessionId: "mock-session-1",
+                  update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "call-batch",
+                    status: "completed",
+                  },
+                });
+                return { stopReason: "end_turn" as const };
+              }),
+          });
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          yield* runtime.events.pipe(
+            Stream.runForEach((event) => Queue.offer(events, event)),
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          );
+          for (let i = 0; i < 15; i++) yield* Effect.yieldNow;
+          assert.strictEqual(finalizeReads, 1);
+          assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread));
+          yield* TestClock.adjust("5 seconds");
+          for (let i = 0; i < 15; i++) yield* Effect.yieldNow;
+          assert.strictEqual(
+            finalizeReads,
+            1,
+            "canceled sibling excluded from cleanSiblingChildKeys must not trigger trailing drain polls",
+          );
+          const collected = Array.from(yield* Queue.takeAll(events));
+          assert.isTrue(collected.some((event) => event.type === "turn.terminal"));
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+  });
 });

@@ -2221,13 +2221,8 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
       };
       const atWork = new Set<string>();
       const failedByTask = new Map<string, Array<AcpOutlivingSubagentFailure>>();
-      const cleanCandidates: Array<
-        readonly [
-          childId: string,
-          swarmMember: DiskSwarmMember | undefined,
-          messages: ReadonlyArray<ChildMessage> | undefined,
-        ]
-      > = [];
+      const cleanSiblingKeysByTask = new Map<string, Array<string>>();
+      const settledNonErrorTasks = new Set<string>();
       const recordFailure = (
         taskIds: ReadonlyArray<string>,
         failure: AcpOutlivingSubagentFailure,
@@ -2236,6 +2231,20 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
           const list = failedByTask.get(taskId);
           if (list === undefined) failedByTask.set(taskId, [failure]);
           else list.push(failure);
+        }
+      };
+      const recordSettled = async (
+        childId: string,
+        swarmMember: DiskSwarmMember | undefined,
+        messages: ReadonlyArray<ChildMessage> | undefined,
+        expectReply: boolean,
+      ) => {
+        for (const taskId of await collectTaskIds(childId, swarmMember, messages)) {
+          settledNonErrorTasks.add(taskId);
+          if (!expectReply) continue;
+          const list = cleanSiblingKeysByTask.get(taskId);
+          if (list === undefined) cleanSiblingKeysByTask.set(taskId, [childId]);
+          else list.push(childId);
         }
       };
       for (const childId of [...childIds].sort()) {
@@ -2257,7 +2266,7 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
           continue;
         }
         if (swarmMember?.stopped === true) {
-          cleanCandidates.push([childId, swarmMember, undefined]);
+          await recordSettled(childId, swarmMember, undefined, false);
           continue;
         }
         let childMessages: ReadonlyArray<ChildMessage> | undefined;
@@ -2285,13 +2294,13 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
                   childReportToFailure(halt),
                 );
               } else {
-                cleanCandidates.push([childId, swarmMember, childMessages]);
+                await recordSettled(childId, swarmMember, childMessages, false);
               }
               continue;
             }
           }
           if (swarmMember.parked) {
-            cleanCandidates.push([childId, swarmMember, childMessages]);
+            await recordSettled(childId, swarmMember, childMessages, true);
             continue;
           }
           if (parentInbox !== null && parentInbox.stoppedAt !== undefined) {
@@ -2300,7 +2309,7 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
               childMessages !== undefined &&
               (await stoppedByNotice(profileRoot, childId, childMessages, parentInbox.stoppedAt))
             ) {
-              cleanCandidates.push([childId, swarmMember, childMessages]);
+              await recordSettled(childId, swarmMember, childMessages, false);
               continue;
             }
           }
@@ -2329,7 +2338,12 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
                 childReportToFailure(report),
               );
             } else {
-              cleanCandidates.push([childId, undefined, childMessages]);
+              await recordSettled(
+                childId,
+                undefined,
+                childMessages,
+                report?.kind === "idle" || report?.kind === "message",
+              );
             }
             continue;
           }
@@ -2337,7 +2351,7 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
             stoppedAt !== undefined &&
             (await stoppedByNotice(profileRoot, childId, childMessages, stoppedAt))
           ) {
-            cleanCandidates.push([childId, undefined, childMessages]);
+            await recordSettled(childId, undefined, childMessages, false);
             continue;
           }
         }
@@ -2349,22 +2363,17 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
       const failedPendingCleanCheck = [...failedByTask.keys()].filter(
         (taskId) => !atWork.has(taskId),
       );
-      const cleanSiblingTasks = new Set<string>();
-      const settledClean = new Set<string>();
       const failedTaskSet = new Set(failedPendingCleanCheck);
-      for (const [childId, swarmMember, messages] of cleanCandidates) {
-        for (const taskId of await collectTaskIds(childId, swarmMember, messages)) {
-          if (failedTaskSet.has(taskId)) {
-            cleanSiblingTasks.add(taskId);
-          } else if (!atWork.has(taskId)) {
-            settledClean.add(taskId);
-          }
+      const settledClean = new Set<string>();
+      for (const taskId of settledNonErrorTasks) {
+        if (!failedTaskSet.has(taskId) && !atWork.has(taskId)) {
+          settledClean.add(taskId);
         }
       }
       for (const taskId of failedPendingCleanCheck) {
         failed.set(taskId, {
           failures: failedByTask.get(taskId)!,
-          ...(cleanSiblingTasks.has(taskId) ? { hasCleanSibling: true } : {}),
+          cleanSiblingChildKeys: cleanSiblingKeysByTask.get(taskId) ?? [],
         });
       }
       return {
@@ -2634,10 +2643,35 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     let atWork = false;
     const progressTokens: Array<string> = [];
     for (const [conversationId, transcript] of transcripts) {
+      let haltedByNotice = haltedByInbox.has(conversationId);
+      // A wake can arrive between the initial inbox read and the final roster sample; recheck the
+      // worker inbox when latestMembers shows working so a real wake is not masked by a stale halt.
+      if (
+        haltedByNotice &&
+        parentInbox !== null &&
+        latestMembers.get(conversationId)?.working === true
+      ) {
+        const latestWorkerInbox = await readInbox(profileRoot, conversationId).catch(
+          () => undefined,
+        );
+        if (
+          latestWorkerInbox !== undefined &&
+          (await childAtWorkSinceReport(
+            profileRoot,
+            conversationId,
+            latestWorkerInbox,
+            parentInbox.systemHalts,
+            input.rootSessionId,
+          ))
+        ) {
+          haltedByNotice = false;
+        }
+      }
       const rosterFailed =
-        swarmMembers.get(conversationId)?.failed === true &&
-        latestMembers.get(conversationId)?.working !== true;
-      const halted = haltedByInbox.has(conversationId) || rosterFailed;
+        (swarmMembers.get(conversationId)?.failed === true &&
+          latestMembers.get(conversationId)?.working !== true) ||
+        latestMembers.get(conversationId)?.failed === true;
+      const halted = haltedByNotice || rosterFailed;
       const working =
         !halted &&
         (swarmMembers.get(conversationId)?.working === true ||

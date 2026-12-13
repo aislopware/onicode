@@ -1278,8 +1278,11 @@ export interface AcpOutlivingSubagentFailure {
 
 export interface AcpOutlivingSubagentFailureReport {
   readonly failures: ReadonlyArray<AcpOutlivingSubagentFailure>;
-  /** True when at least one sibling child under the same task id finished cleanly. */
-  readonly hasCleanSibling?: boolean | undefined;
+  /**
+   * Child keys of siblings under the same task id that finished cleanly (not failed, canceled, or
+   * stopped) and may still owe a closing reply. When present, trailing drain checks every listed key.
+   */
+  readonly cleanSiblingChildKeys?: ReadonlyArray<string> | undefined;
 }
 
 export interface AcpOutlivingSubagentState {
@@ -3246,14 +3249,20 @@ function buildAcpStandardToolTurnItem(input: {
   }
 }
 
-// Every child's transcript ends in a reply, so no closing reply is still to come.
+// Every expected child transcript ends in a reply, so no closing reply is still to come.
 function subagentTranscriptRepliesSettled(
   subagent: ActiveAcpSubagent,
   options?: {
     readonly failedChildKeys?: ReadonlySet<string> | undefined;
-    readonly expectCleanSibling?: boolean | undefined;
+    readonly cleanSiblingChildKeys?: ReadonlySet<string> | undefined;
   },
 ): boolean {
+  const cleanSiblingKeys = options?.cleanSiblingChildKeys;
+  if (cleanSiblingKeys !== undefined) {
+    return [...cleanSiblingKeys].every(
+      (key) => subagent.lastTranscriptEntryKinds.get(key) === "assistant_message",
+    );
+  }
   const failedKeys = options?.failedChildKeys;
   if (failedKeys === undefined) {
     const kinds = [...subagent.lastTranscriptEntryKinds.values()];
@@ -3262,7 +3271,6 @@ function subagentTranscriptRepliesSettled(
   const nonFailedKinds = [...subagent.lastTranscriptEntryKinds.entries()].flatMap(([key, kind]) =>
     failedKeys.has(key) ? [] : [kind],
   );
-  if (nonFailedKinds.length === 0) return options?.expectCleanSibling !== true;
   return nonFailedKinds.every((kind) => kind === "assistant_message");
 }
 
@@ -6997,16 +7005,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             status === "failed" && failureReport !== undefined
               ? new Set(failureReport.failures.map((failure) => failure.childKey ?? ""))
               : undefined;
-          const expectCleanSibling = status === "failed" && failureReport?.hasCleanSibling === true;
+          const cleanSiblingChildKeys =
+            status === "failed" && failureReport?.cleanSiblingChildKeys !== undefined
+              ? new Set(failureReport.cleanSiblingChildKeys)
+              : undefined;
           const allowFailedSiblings =
             status === "failed" &&
-            failedChildKeys !== undefined &&
-            (expectCleanSibling ||
-              [...subagent.lastTranscriptEntryKinds.keys()].some(
-                (key) => !failedChildKeys.has(key),
-              ));
+            (cleanSiblingChildKeys !== undefined
+              ? cleanSiblingChildKeys.size > 0
+              : failedChildKeys !== undefined &&
+                [...subagent.lastTranscriptEntryKinds.keys()].some(
+                  (key) => !failedChildKeys.has(key),
+                ));
           const settledOptions = allowFailedSiblings
-            ? { failedChildKeys, expectCleanSibling }
+            ? { failedChildKeys, cleanSiblingChildKeys }
             : undefined;
           if (
             flavor.readSubagentTranscript === undefined ||

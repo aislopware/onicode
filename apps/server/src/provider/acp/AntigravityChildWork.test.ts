@@ -2694,13 +2694,19 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         );
 
         // Mixed multi-child batch: one errored child + one still-working sibling stays in atWork;
-        // once the sibling parks cleanly, the batch reports the failure with hasCleanSibling: true.
+        // once the sibling parks cleanly, the batch reports the failure with only clean siblings in
+        // cleanSiblingChildKeys (excluding canceled siblings).
+        const canceledSibling = "99999999-9999-4000-8000-999999999999";
         yield* writeJson([ROOT, ".system_generated", "subagents", `${erroredNoticeWorker}.json`], {
           conversationId: erroredNoticeWorker,
           state: "SUBAGENT_STATE_ALIVE",
         });
         yield* writeJson([ROOT, ".system_generated", "subagents", `${batchSibling}.json`], {
           conversationId: batchSibling,
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${canceledSibling}.json`], {
+          conversationId: canceledSibling,
           state: "SUBAGENT_STATE_ALIVE",
         });
         yield* writeJson([erroredNoticeWorker, ".system_generated", "messages", "launch.json"], {
@@ -2723,6 +2729,16 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             tool: { conversationId: ROOT, toolCall: { id: "call_mixed_batch", name: "swarm" } },
           },
         });
+        yield* writeJson([canceledSibling, ".system_generated", "messages", "launch.json"], {
+          id: "launch",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T14:57:11.000000Z",
+          content: "Batch task 3",
+          sourceMetadata: {
+            tool: { conversationId: ROOT, toolCall: { id: "call_mixed_batch", name: "swarm" } },
+          },
+        });
         yield* writeJson([ROOT, ".system_generated", "messages", "worker-err-2.json"], {
           id: "worker-err-2",
           recipient: ROOT,
@@ -2731,6 +2747,15 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           timestamp: "2026-12-12T15:03:00.000000Z",
           content: `The subagent Swarm Worker (errored-notice) (self) with id "${erroredNoticeWorker}" encountered an error and has either stopped or failed to start execution: INTERNAL (code 500)`,
           sourceMetadata: { conversationId: erroredNoticeWorker },
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "sibling-canceled.json"], {
+          id: "sibling-canceled",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:03:01.000000Z",
+          content: `Subagent "${canceledSibling}" has been explicitly canceled by the user and will be idle until you send a message to it directly.`,
+          sourceMetadata: { conversationId: canceledSibling },
         });
         yield* writeJson([ROOT, ".system_generated", "swarm", "members.json"], {
           title: "Mixed batch",
@@ -2744,6 +2769,12 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             },
             sibling: {
               conversation_id: batchSibling,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+            canceled: {
+              conversation_id: canceledSibling,
               role: "worker",
               phase: "RUNNING",
               wake_mode: "working",
@@ -2774,6 +2805,12 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               phase: "RUNNING",
               wake_mode: "mentions",
             },
+            canceled: {
+              conversation_id: canceledSibling,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
           },
         });
         const afterSiblingParks = yield* readAntigravityChildrenWorkState({
@@ -2783,7 +2820,41 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         });
         expect(afterSiblingParks.atWork).toEqual([]);
         expect(afterSiblingParks.failed.get("call_mixed_batch")).toMatchObject({
-          hasCleanSibling: true,
+          cleanSiblingChildKeys: [batchSibling],
+          failures: [{ childKey: erroredNoticeWorker, message: "INTERNAL (code 500)" }],
+        });
+
+        // A batch with only an errored child and a canceled sibling reports no clean siblings.
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${batchSibling}.json`], {
+          conversationId: batchSibling,
+          state: "SUBAGENT_STATE_KILLED",
+        });
+        yield* writeJson([ROOT, ".system_generated", "swarm", "members.json"], {
+          title: "Failed + Canceled batch",
+          members: {
+            coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+            "errored-notice": {
+              conversation_id: erroredNoticeWorker,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+            canceled: {
+              conversation_id: canceledSibling,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+          },
+        });
+        const failedPlusCanceled = yield* readAntigravityChildrenWorkState({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_mixed_batch"],
+        });
+        expect(failedPlusCanceled.atWork).toEqual([]);
+        expect(failedPlusCanceled.failed.get("call_mixed_batch")).toMatchObject({
+          cleanSiblingChildKeys: [],
           failures: [{ childKey: erroredNoticeWorker, message: "INTERNAL (code 500)" }],
         });
 
