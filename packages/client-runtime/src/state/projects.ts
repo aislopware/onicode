@@ -147,7 +147,11 @@ export function resolveProjectPathForDispatch(
 export function isUnrepresentablePickedProjectPath(value: string, platform: string): boolean {
   if (isWindowsPlatform(platform)) return false;
   // Some pickers append a separator: `/srv/demo /` still ends at a folder named `demo `.
-  const path = value.replace(/\/+$/, "");
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  const path = end === value.length ? value : value.slice(0, end);
   return path !== path.trim();
 }
 

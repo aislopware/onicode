@@ -46,9 +46,11 @@ describe("isUnrepresentablePickedProjectPath", () => {
   it.each([
     { value: "/srv/demo ", platform: "Linux", expected: true },
     { value: "/srv/demo /", platform: "darwin", expected: true },
+    { value: "/srv/demo ///", platform: "Linux", expected: true },
     { value: " /srv/demo", platform: "Linux", expected: true },
     { value: "/srv/ demo", platform: "Linux", expected: false },
     { value: "/", platform: "Linux", expected: false },
+    { value: "///", platform: "Linux", expected: false },
     { value: "C:\\demo ", platform: "Win32", expected: false },
   ])("returns $expected for $value on $platform", ({ value, platform, expected }) => {
     expect(isUnrepresentablePickedProjectPath(value, platform)).toBe(expected);
