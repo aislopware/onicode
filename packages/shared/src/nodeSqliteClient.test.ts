@@ -1094,23 +1094,35 @@ it.effect.each([
         const sql = yield* SqlClient.SqlClient;
         replyDeliveries.port = 0;
         replyDeliveries.sync = 0;
+        let microtaskRan = false;
         let loopTurned = false;
         const immediate = setImmediate(() => {
           loopTurned = true;
         });
         yield* sql
           .withTransaction(
-            Effect.forEach(
-              [1, 2, 3],
-              () => sql`UPDATE counters SET value = value + 1 WHERE id = 1`,
-              { discard: true },
+            Effect.sync(() => {
+              // Schedule after `writerConnection`'s startup promise has resolved so this observes
+              // only whether statement replies unwind the JS stack.
+              queueMicrotask(() => {
+                microtaskRan = true;
+              });
+            }).pipe(
+              Effect.andThen(
+                Effect.forEach(
+                  [1, 2, 3],
+                  () => sql`UPDATE counters SET value = value + 1 WHERE id = 1`,
+                  { discard: true },
+                ),
+              ),
             ),
           )
           .pipe(
             Effect.provideService(Scheduler.PreventSchedulerYield, true),
             Effect.ensuring(Effect.sync(() => clearImmediate(immediate))),
           );
-        assert.equal(loopTurned, turned);
+        assert.equal(microtaskRan, turned);
+        if (!turned) assert.isFalse(loopTurned);
         assert.equal(replyDeliveries.sync, turned ? 0 : 5);
         assert.equal(replyDeliveries.port, turned ? 5 : 0);
         assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`.values, [[3]]);
@@ -1141,15 +1153,20 @@ it.effect(
         replyDeliveries.port = 0;
         replyDeliveries.sync = 0;
         let microtaskRan = false;
-        queueMicrotask(() => {
-          microtaskRan = true;
-        });
         yield* sql
           .withTransaction(
-            Effect.forEach(
-              [1, 2, 3],
-              () => sql`UPDATE counters SET value = value + 1 WHERE id = 1`,
-              { discard: true },
+            Effect.sync(() => {
+              queueMicrotask(() => {
+                microtaskRan = true;
+              });
+            }).pipe(
+              Effect.andThen(
+                Effect.forEach(
+                  [1, 2, 3],
+                  () => sql`UPDATE counters SET value = value + 1 WHERE id = 1`,
+                  { discard: true },
+                ),
+              ),
             ),
           )
           .pipe(
