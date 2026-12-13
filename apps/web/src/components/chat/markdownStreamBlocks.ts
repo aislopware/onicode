@@ -31,6 +31,8 @@ const ASCII_PUNCTUATION = /[!"#$%&'()*+,-./:;<=>?@[\\\]^_`{|}~]/;
 // when `@` appears on the same line.
 const HTML_OR_AUTOLINK_START = /[A-Za-z!?]/;
 const EMAIL_LOCAL_START = /[0-9.#$%&'*+/=?^_`{|}~-]/;
+// GFM bare URL autolinks (parsed before code spans in Words) can consume a backtick before whitespace.
+const BARE_URL_START = /(?:(?:https?|ftp):\/\/|www\.)/iy;
 
 interface ScannedCodeSpans {
   readonly stripped: string;
@@ -56,12 +58,14 @@ function scanLineCodeSpans(line: string): ScannedCodeSpans {
     list.push({ start, end: start + length });
   }
   const hasAt = line.includes("@");
+  const hasBacktick = line.includes("`");
   const cursorByLength = new Map<number, number>();
   let kept = "";
   let from = 0;
   let hasUnmatchedBacktick = false;
   let hasInlineBacktickConsumer = false;
   let hasInlineBacktickConsumerBeforeBacktick = false;
+  let bareUrlCheckedUntil = 0;
   let i = 0;
   while (i < line.length) {
     const ch = line[i]!;
@@ -84,6 +88,23 @@ function scanLineCodeSpans(line: string): ScannedCodeSpans {
       hasInlineBacktickConsumer = true;
       i += 2;
       continue;
+    }
+    if (
+      hasBacktick &&
+      !hasInlineBacktickConsumerBeforeBacktick &&
+      i >= bareUrlCheckedUntil &&
+      (ch === "h" || ch === "H" || ch === "f" || ch === "F" || ch === "w" || ch === "W")
+    ) {
+      BARE_URL_START.lastIndex = i;
+      if (BARE_URL_START.test(line)) {
+        let k = BARE_URL_START.lastIndex;
+        while (k < line.length && !/\s/.test(line[k]!) && line[k] !== "`") k += 1;
+        bareUrlCheckedUntil = k;
+        if (line[k] === "`") {
+          hasInlineBacktickConsumer = true;
+          hasInlineBacktickConsumerBeforeBacktick = true;
+        }
+      }
     }
     if (ch === "`") {
       if (hasInlineBacktickConsumer) hasInlineBacktickConsumerBeforeBacktick = true;
