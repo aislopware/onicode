@@ -1,3 +1,8 @@
+import {
+  recordCodexSteers,
+  type CodexSteerState,
+  type CodexSteerUpdate,
+} from "./CodexSteerReceipts.ts";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
@@ -1606,18 +1611,8 @@ function isCodexFinalAnswerItem(
   );
 }
 
-type CodexSteerUpdate = Extract<
-  ProviderAdapter.ProviderAdapterV2Event,
-  { readonly type: "steer.updated" }
->;
-
-interface ActiveCodexTurnContext {
+interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
-  /**
-   * Steers Codex acknowledged but has not recorded, by the client id sent with each.
-   * Stop can drop one after the acknowledgement, so only its user message item proves delivery.
-   */
-  pendingSteers?: Map<string, CodexSteerUpdate>;
   hookStopReason?: string;
   appliedServiceTier?: string;
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
@@ -2581,6 +2576,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
+        let supportsRestartSteerReceipts = false;
         let pluginsSupported = false;
         /** Each thread's plugin copies; the shared app-server gets their union. */
         const pluginCopiesByThread = new Map<
@@ -2754,11 +2750,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             const version = userAgent && /\/(\S+)/u.exec(userAgent)?.[1];
             const parsedVersion = version ? parseSemver(version) : null;
-            if (parsedVersion)
+            if (parsedVersion) {
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
-            if (parsedVersion)
               pluginsSupported = parsedVersion.major > 0 || parsedVersion.minor >= 172;
+              supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
+            }
             const advisory =
               version && adapterOptions.compatibility
                 ? yield* adapterOptions.compatibility(version)
@@ -3190,16 +3187,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
 
-        // A steer left pending when its turn ends was never read; the orchestrator sends it next.
         const markSteerRecorded = (
           context: ActiveCodexTurnContext,
           clientId: string | null | undefined,
-        ) => {
-          const steer = clientId == null ? undefined : context.pendingSteers?.get(clientId);
-          if (clientId == null || steer === undefined) return Effect.void;
-          context.pendingSteers?.delete(clientId);
-          return emitProviderEvent({ ...steer, status: "completed", atPromptStart: true });
-        };
+        ) =>
+          Effect.forEach(recordCodexSteers(context, clientId), emitProviderEvent, {
+            discard: true,
+          });
 
         // Every Codex thread shares this session, so a phase names the one thread it describes.
         // Once a turn opens Codex may answer without its servers, so only a thread still
@@ -9380,21 +9374,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ]);
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
-            const started = yield* client.request("turn/start", { ...turnStartParams, input }).pipe(
-              withAppServerDeadline("turn/start"),
-              Effect.tapError((error) =>
-                codexRefusedRequest(error)
-                  ? Ref.update(additionalContextByThread, (current) => {
-                      if (current.get(threadId) !== turnStartParams.additionalContext)
-                        return current;
-                      const next = new Map(current);
-                      if (heldContext === undefined) next.delete(threadId);
-                      else next.set(threadId, heldContext);
-                      return next;
-                    })
-                  : Effect.void,
-              ),
-            );
+            const started = yield* client
+              .request("turn/start", {
+                ...turnStartParams,
+                input,
+                // Retries and continuations resend no prompt, so they carry no steers to confirm.
+                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
+                  ? {}
+                  : { clientUserMessageId: turnInput.message.messageId }),
+              })
+              .pipe(
+                withAppServerDeadline("turn/start"),
+                Effect.tapError((error) =>
+                  codexRefusedRequest(error)
+                    ? Ref.update(additionalContextByThread, (current) => {
+                        if (current.get(threadId) !== turnStartParams.additionalContext)
+                          return current;
+                        const next = new Map(current);
+                        if (heldContext === undefined) next.delete(threadId);
+                        else next.set(threadId, heldContext);
+                        return next;
+                      })
+                    : Effect.void,
+                ),
+              );
             // Codex took the keyed context with the turn.
             if (
               turnStartParams.additionalContext !== undefined &&
@@ -10109,6 +10112,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
             }),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
+          supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           startTurn: (turnInput) => {
             const continuation =
               turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;

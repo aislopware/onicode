@@ -9108,3 +9108,4 @@ a0cca074c7	take	clean port
 1b9162fb3b	take	adapted to Onicode makingBranch + blockedOnTheWay/unadoptable adoption (wired onBranchCreated + onWorktreeClaimed + adopted onClaimed, gated madeIn on madeBranch, preserved TaskFolders.testkit hooks)
 6e60067ac0	take	clean port
 b55844a66c	take	clean port; preserved env: context.env in maintenanceResolver.ts and skills imports in ProviderRegistry.ts
+95b847df76	take	adapted restartSteerPrompt to Onicode isNativeCommandMessage, preserved promptedResume/usageEstimated/pluginsSupported/appContextDelivered
