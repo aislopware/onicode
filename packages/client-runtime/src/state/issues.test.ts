@@ -16,6 +16,7 @@ import {
   type IssueSummary,
   type ServerConfig as ServerConfigType,
 } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,7 +26,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import {
@@ -692,7 +693,7 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
               tracker: GITLAB,
               host: "gitlab.com",
               scope: "acme/gl",
-              key: "12",
+              key: " 12 ",
             },
             {
               projectId: PROJECT_ID,
@@ -724,17 +725,34 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
           expect(values.map((v) => v?.key ?? null)).toEqual(["12", null, null, "34"]);
           expect(batchCalls).toHaveLength(1);
           expect(batchCalls[0]?.keys).toEqual(["12", "34"]);
+
+          // An all-invalid batch resolves to null with 0 RPCs.
+          const invalidOnlyAtom = issues.summary({
+            environmentId: ENV_ID,
+            input: {
+              projectId: PROJECT_ID,
+              tracker: GITLAB,
+              host: "gitlab.com",
+              scope: "acme/gl",
+              key: "8".repeat(130),
+            },
+          });
+          const unmountInvalid = registry.mount(invalidOnlyAtom);
+          yield* Effect.addFinalizer(() => Effect.sync(unmountInvalid));
+          expect(yield* readAtom(registry, invalidOnlyAtom)).toBeNull();
+          expect(batchCalls).toHaveLength(1);
         }),
       ),
   );
 
   it.live(
-    "does not trigger repeated issues.summaries reads from detail.onAnswer when summary resolved to Success(null)",
+    "suppresses repeated issues.summaries reads from detail.onAnswer while Success(null) is fresh and recovers once stale",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
           let batchCalls = 0;
           let detailVersion = 1;
+          let returnSummary = false;
           const bigRef: IssueRef = {
             projectId: PROJECT_ID,
             tracker: GITLAB,
@@ -746,8 +764,10 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
             [WS_METHODS.issuesSummaries]: (_input: IssueSummariesInput) =>
               Effect.sync(() => {
                 batchCalls += 1;
-                // Simulates an oversized (> 8 MB) GitLab issue omitted from batch summaries.
-                return [];
+                // First read simulates an oversized (> 8 MB) or temporarily omitted GitLab issue.
+                return returnSummary
+                  ? [makeSummary(bigRef, `2026-10-0${detailVersion}T00:00:00.000Z`)]
+                  : [];
               }),
             [WS_METHODS.issuesDetail]: (input: IssueRef) =>
               Effect.sync(() => makeDetail(input, `2026-10-0${detailVersion}T00:00:00.000Z`)),
@@ -775,7 +795,7 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
           expect((yield* readAtom(registry, detailAtom)).updatedAt).toBe(
             "2026-10-01T00:00:00.000Z",
           );
-          // If detail.onAnswer had refreshed summaryAtom, it would be waiting and fire a 2nd RPC.
+          // While Success(null) is fresh, detail.onAnswer must not fire a wasted batch read.
           expect(registry.get(summaryAtom).waiting).toBe(false);
           expect(yield* readAtom(registry, summaryAtom)).toBeNull();
           expect(batchCalls).toBe(1);
@@ -788,7 +808,70 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
           expect(registry.get(summaryAtom).waiting).toBe(false);
           expect(yield* readAtom(registry, summaryAtom)).toBeNull();
           expect(batchCalls).toBe(1);
+
+          // Once the negative result becomes stale (> 30s), a detail load allows it to recover.
+          const staleNow = (yield* Clock.currentTimeMillis) + 31_000;
+          using _nowSpy = vi.spyOn(Date, "now").mockReturnValue(staleNow);
+          returnSummary = true;
+          detailVersion = 3;
+          registry.refresh(detailAtom);
+          expect((yield* readAtom(registry, detailAtom)).updatedAt).toBe(
+            "2026-10-03T00:00:00.000Z",
+          );
+          expect((yield* readAtom(registry, summaryAtom))?.updatedAt).toBe(
+            "2026-10-03T00:00:00.000Z",
+          );
+          expect(batchCalls).toBe(2);
         }),
       ),
+  );
+
+  it.live("still refreshes a failed summary atom when detail succeeds", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let summaryAttempts = 0;
+        const ghRef: IssueRef = {
+          projectId: PROJECT_ID,
+          tracker: GITHUB,
+          host: "github.com",
+          scope: "acme/gh",
+          key: "77",
+        };
+        const client = {
+          [WS_METHODS.issuesSummary]: (input: IssueRef) =>
+            Effect.gen(function* () {
+              summaryAttempts += 1;
+              if (summaryAttempts === 1) return yield* Effect.fail("transient failure");
+              return makeSummary(input, "2026-10-01T00:00:00.000Z");
+            }),
+          [WS_METHODS.issuesDetail]: (input: IssueRef) =>
+            Effect.sync(() => makeDetail(input, "2026-10-01T00:00:00.000Z")),
+        } as unknown as WsRpcProtocolClient;
+
+        const { issues, registry } = yield* makeHarness(client, {
+          issues: true,
+          issueSummaries: true,
+        });
+        const summaryAtom = issues.summary({ environmentId: ENV_ID, input: ghRef });
+        const detailAtom = issues.detail({ environmentId: ENV_ID, input: ghRef });
+        const unmountSummary = registry.mount(summaryAtom);
+        const unmountDetail = registry.mount(detailAtom);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unmountSummary();
+            unmountDetail();
+          }),
+        );
+
+        expect(yield* Effect.flip(readAtom(registry, summaryAtom))).toBe("transient failure");
+        expect(summaryAttempts).toBe(1);
+
+        expect((yield* readAtom(registry, detailAtom)).updatedAt).toBe("2026-10-01T00:00:00.000Z");
+        expect((yield* readAtom(registry, summaryAtom))?.updatedAt).toBe(
+          "2026-10-01T00:00:00.000Z",
+        );
+        expect(summaryAttempts).toBe(2);
+      }),
+    ),
   );
 });

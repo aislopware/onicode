@@ -619,7 +619,10 @@ const refreshEveryUntilFinal =
       { initialValueTarget: self },
     );
 
-const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
+export const isQueryResultStale = (
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+  staleTimeMs: number,
+) => {
   if (result.waiting) return false;
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
@@ -642,7 +645,7 @@ export const revalidateOnMount =
       self,
       (get) => {
         const current = get(self);
-        if (Option.isNone(get.self()) && isStale(current, staleTimeMs)) {
+        if (Option.isNone(get.self()) && isQueryResultStale(current, staleTimeMs)) {
           let active = true;
           get.addFinalizer(() => {
             active = false;
@@ -650,7 +653,7 @@ export const revalidateOnMount =
           // Deferred out of the build, which runs while React renders. A plain read drops this
           // node before the task runs, so only a mount refetches.
           get.registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
-            if (active && isStale(get.once(self), staleTimeMs)) get.refresh(self);
+            if (active && isQueryResultStale(get.once(self), staleTimeMs)) get.refresh(self);
           }, 0);
         }
         return current;

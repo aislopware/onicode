@@ -1295,6 +1295,15 @@ it.effect("refuses a folder whose path ends in a space instead of using its neig
         .pipe(Effect.provideService(HostProcess.HomeDirectory, trailingSpaceHome), Effect.flip);
       assert.equal(homeRejected._tag, "ProjectInvalidError");
       assert.isFalse(yield* fileSystem.exists(trailingSpaceHome));
+
+      const homeUpdateRejected = yield* service
+        .update({
+          commandId: CommandId.make("command:space:update:home"),
+          projectId,
+          workspaceRoot: "~/",
+        })
+        .pipe(Effect.provideService(HostProcess.HomeDirectory, trailingSpaceHome), Effect.flip);
+      assert.equal(homeUpdateRejected._tag, "ProjectInvalidError");
     }).pipe(Effect.provide(layerTest));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

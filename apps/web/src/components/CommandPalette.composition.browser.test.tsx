@@ -418,6 +418,7 @@ it("rejects a picked POSIX folder whose name ends in a space instead of moving a
 it("offers the native folder picker when changing a thread workspace on the primary desktop machine and hides it on remote machines", async () => {
   setup();
   scopes.hasRemote = true;
+  using platformSpy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   using _bridge = stubGlobal("desktopBridge", {
     getWslState: async () => null,
     pickFolder: async () => "/workspace/moved",
@@ -464,7 +465,7 @@ it("offers the native folder picker when changing a thread workspace on the prim
   await expect.element(page.getByRole("button", { name: /Open in/ })).not.toBeInTheDocument();
 
   // On Windows hosts browsing a Linux (WSL) primary backend, the native picker stays hidden.
-  using _winPlatform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  platformSpy.mockReturnValue("Win32");
   await act(() =>
     dispatchCommandPalette({
       _tag: "OpenWorkspaceFolder",

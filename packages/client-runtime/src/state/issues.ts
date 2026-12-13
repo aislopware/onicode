@@ -32,6 +32,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
+  isQueryResultStale,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -385,6 +386,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
+  const ISSUE_SUMMARY_STALE_TIME_MS = 30_000;
   /**
    * An issue's live summary, without its conversation. GitLab reads batch per project and session
    * when the server supports `issues.summaries`; other trackers and older Onicode servers use
@@ -392,7 +394,7 @@ export function createIssueEnvironmentAtoms<R, E>(
    */
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
-    staleTimeMs: 30_000,
+    staleTimeMs: ISSUE_SUMMARY_STALE_TIME_MS,
     execute: Effect.fnUntraced(function* (ref: IssueRef) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* currentSession();
@@ -455,9 +457,16 @@ export function createIssueEnvironmentAtoms<R, E>(
           >,
         );
         if (result === undefined || result.waiting || result._tag === "Initial") return;
-        // A successful `null` means no summary is available (unsupported server, oversized > 8 MB
-        // GitLab issue omitted from batch summaries, or absent key); refreshing would repeat it.
-        if (result._tag === "Success" && result.value === null) return;
+        // A fresh `Success(null)` means no summary was available (unsupported server or oversized
+        // > 8 MB GitLab issue); skip repeated reads until stale so temporary omissions can recover
+        // later without firing a wasted batch read on every detail load.
+        if (
+          result._tag === "Success" &&
+          result.value === null &&
+          !isQueryResultStale(result, ISSUE_SUMMARY_STALE_TIME_MS)
+        ) {
+          return;
+        }
         const current = AsyncResult.getOrElse(result, () => null);
         if (
           current === null ||
