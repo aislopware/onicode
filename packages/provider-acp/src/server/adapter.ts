@@ -916,14 +916,15 @@ export interface AcpAdapterV2Flavor {
   readonly normalizeThreadLoadModelSelection?: ProviderAdapter.ProviderAdapterV2SessionRuntime["normalizeThreadLoadModelSelection"];
   /**
    * Subagents that outlive the prompt with no end update. Asked at each reply end while one runs
-   * or after a new tool call, with this session's idle ones too, even from earlier turns. Those
-   * returned hold the turn open (an idle one runs again under it); the rest become idle.
+   * or after a new tool call, with this session's idle/failed ones too, even from earlier turns.
+   * Those in `atWork` hold the turn open (an idle or failed one runs again under it); the rest
+   * become `failed` when `failed` names an error for them, or `idle` otherwise.
    */
   readonly subagentsOutlivingPrompt?: (input: {
     readonly sessionId: string;
     readonly nativeTaskIds: ReadonlyArray<string>;
     readonly childSessionIds?: ReadonlyMap<string, string>;
-  }) => Effect.Effect<ReadonlyArray<string>>;
+  }) => Effect.Effect<AcpOutlivingSubagentState>;
   /** Tool calls that can wake, park, or kill an outliving subagent (e.g. Antigravity swarm tools). */
   readonly toolMayChangeOutlivingSubagents?: (toolCall: AcpToolCallState) => boolean;
   /**
@@ -1267,6 +1268,17 @@ export type AcpSubagentSessionEvent =
       readonly senderSessionId: string | null;
       readonly recipientSessionId: string | null;
     };
+
+export interface AcpOutlivingSubagentFailure {
+  readonly message: string;
+  readonly occurredAt?: DateTime.Utc | undefined;
+  readonly itemId?: string | undefined;
+}
+
+export interface AcpOutlivingSubagentState {
+  readonly atWork: ReadonlyArray<string>;
+  readonly failed: ReadonlyMap<string, AcpOutlivingSubagentFailure>;
+}
 
 export interface AcpAdapterV2SubagentUpdate {
   readonly nativeTaskId: string;
@@ -7070,6 +7082,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const emitSubagent = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           reported: AcpAdapterV2SubagentUpdate,
+          emitOptions?: {
+            readonly outlivingFailure?: AcpOutlivingSubagentFailure | undefined;
+          },
         ) {
           // Providers with cancellation detection already classify their subagent failures.
           const update: AcpAdapterV2SubagentUpdate =
@@ -7291,6 +7306,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (acpSubagentStatusIsTerminal(taskStatus)) {
             yield* stopSubagentTranscriptFollower(subagent);
             yield* drainSubagentTranscript(subagent, true);
+            if (
+              emitOptions?.outlivingFailure !== undefined &&
+              ![...subagent.lastTranscriptEntryKinds.values()].includes("error")
+            ) {
+              yield* projectSubagentTranscriptEntry(subagent, {
+                kind: "error",
+                itemId:
+                  emitOptions.outlivingFailure.itemId ??
+                  `outliving-error:${subagent.lifecycleEpoch}`,
+                message: emitOptions.outlivingFailure.message,
+                ...(emitOptions.outlivingFailure.occurredAt === undefined
+                  ? {}
+                  : { createdAt: emitOptions.outlivingFailure.occurredAt }),
+              });
+            }
             yield* startSubagentTrailingTranscriptDrain(subagent, taskStatus);
           }
 
@@ -7394,7 +7424,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
           if (flavor.subagentsOutlivingPrompt !== undefined) {
             const sessionIdle = idleOutlivingSubagents.get(subagent.rootSessionId);
-            if (taskStatus === "idle") {
+            if (
+              taskStatus === "idle" ||
+              (taskStatus === "failed" && emitOptions?.outlivingFailure !== undefined)
+            ) {
               if (sessionIdle === undefined) {
                 idleOutlivingSubagents.set(
                   subagent.rootSessionId,
@@ -8038,6 +8071,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 });
               }
             }
+            const sessionRevivable = idleOutlivingSubagents.get(context.nativeThreadId);
+            const isRevivableOutliving = (taskId: string, subagent: ActiveAcpSubagent) =>
+              subagent.task.status === "idle" ||
+              (subagent.task.status === "failed" && sessionRevivable?.get(taskId) === subagent);
             const candidates = new Map<
               string,
               {
@@ -8048,7 +8085,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             >();
             for (const subagent of context.subagents.values()) {
               const taskId = nativeTaskId(subagent);
-              if (canIdleSubagent(taskId, subagent) || subagent.task.status === "idle") {
+              if (canIdleSubagent(taskId, subagent) || isRevivableOutliving(taskId, subagent)) {
                 candidates.set(taskId, {
                   subagent,
                   status: subagent.task.status,
@@ -8056,9 +8093,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 });
               }
             }
-            for (const [taskId, subagent] of idleOutlivingSubagents.get(context.nativeThreadId) ??
-              []) {
-              if (!candidates.has(taskId) && subagent.task.status === "idle") {
+            for (const [taskId, subagent] of sessionRevivable ?? []) {
+              if (!candidates.has(taskId) && isRevivableOutliving(taskId, subagent)) {
                 candidates.set(taskId, {
                   subagent,
                   status: subagent.task.status,
@@ -8073,13 +8109,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 childSessionIds.set(taskId, subagent.childSessionId);
               }
             }
-            const atWork = new Set(
-              yield* flavor.subagentsOutlivingPrompt({
-                sessionId: context.nativeThreadId,
-                nativeTaskIds: [...candidates.keys()],
-                ...(childSessionIds.size === 0 ? {} : { childSessionIds }),
-              }),
-            );
+            const workState = yield* flavor.subagentsOutlivingPrompt({
+              sessionId: context.nativeThreadId,
+              nativeTaskIds: [...candidates.keys()],
+              ...(childSessionIds.size === 0 ? {} : { childSessionIds }),
+            });
+            const atWork = new Set(workState.atWork);
             for (const [taskId, candidate] of candidates) {
               if (!(yield* isTurnActive)) return;
               const { subagent } = candidate;
@@ -8091,18 +8126,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               if (canIdleSubagent(taskId, subagent)) {
                 if (atWork.has(taskId)) continue;
-                yield* emitSubagent(context, {
-                  nativeTaskId: taskId,
-                  prompt: subagent.task.prompt,
-                  title: subagent.task.title,
-                  model: subagent.task.model,
-                  status: "idle",
-                  childSessionId: subagent.childSessionId,
-                  result: null,
-                });
+                const failure = workState.failed.get(taskId);
+                if (failure !== undefined) {
+                  yield* emitSubagent(
+                    context,
+                    {
+                      nativeTaskId: taskId,
+                      prompt: subagent.task.prompt,
+                      title: subagent.task.title,
+                      model: subagent.task.model,
+                      status: "failed",
+                      childSessionId: subagent.childSessionId,
+                      result: failure.message,
+                    },
+                    { outlivingFailure: failure },
+                  );
+                } else {
+                  yield* emitSubagent(context, {
+                    nativeTaskId: taskId,
+                    prompt: subagent.task.prompt,
+                    title: subagent.task.title,
+                    model: subagent.task.model,
+                    status: "idle",
+                    childSessionId: subagent.childSessionId,
+                    result: null,
+                  });
+                }
                 continue;
               }
-              if (subagent.task.status === "idle" && atWork.has(taskId)) {
+              if (isRevivableOutliving(taskId, subagent) && atWork.has(taskId)) {
                 yield* stopSubagentTranscriptFollower(subagent);
                 if (!(yield* isTurnActive)) return;
                 if (

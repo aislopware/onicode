@@ -11,6 +11,8 @@ import {
   type OrchestrationV2NativeChildWork,
 } from "@onicode/contracts";
 import type {
+  AcpOutlivingSubagentFailure,
+  AcpOutlivingSubagentState,
   AcpPromptBackgroundActivity,
   AcpSubagentTranscriptEntry,
 } from "@onicode/provider-acp/server/adapter";
@@ -1260,6 +1262,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
 });
 
 const ChildMessageSchema = Schema.Struct({
+  id: Schema.optional(Schema.NullOr(Schema.String)),
   sender: Schema.String,
   priority: Schema.optional(Schema.String),
   timestamp: Schema.optional(Schema.String),
@@ -1267,6 +1270,7 @@ const ChildMessageSchema = Schema.Struct({
   sourceMetadata: Schema.optional(
     Schema.Struct({
       conversationId: Schema.optional(Schema.NullOr(Schema.String)),
+      stepIndex: Schema.optional(Schema.NullOr(Schema.Number)),
       tool: Schema.optional(
         Schema.Struct({
           conversationId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -1430,6 +1434,7 @@ interface DiskSwarmMember {
   readonly killed: boolean;
   readonly parked: boolean;
   readonly stopped: boolean;
+  readonly failed: boolean;
   readonly working: boolean;
 }
 
@@ -1530,13 +1535,16 @@ async function readDiskSwarmMembersByConversationId(
     const killed =
       member.killed === true || member.desired_state === "KILLED" || member.phase === "KILLED";
     const stopped = member.desired_state === "STOPPED" || member.phase === "STOPPED";
+    const failed = member.desired_state === "FAILED" || member.phase === "FAILED";
     const parked = member.wake_mode === "mentions" || member.wake_mode === "anything";
     const working =
       !killed &&
+      !stopped &&
+      !failed &&
       member.wake_mode === "working" &&
       (member.desired_state === undefined || member.desired_state === "RUNNING") &&
       (member.phase === undefined || member.phase === "RUNNING");
-    byConversation.set(convId, { name, role, killed, parked, stopped, working });
+    byConversation.set(convId, { name, role, killed, parked, stopped, failed, working });
   }
   return byConversation;
 }
@@ -1862,14 +1870,79 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   },
 );
 
-/** The child a parent-inbox message reports: its own message, or the runtime's idle notice. */
-function reportedChildId(message: ChildMessage): string | undefined {
-  if (message.sender !== "system") return message.sender;
-  // A child that ends its turn without send_message gets a notice naming it in metadata.
-  const childId = message.sourceMetadata?.conversationId;
-  return typeof childId === "string" && message.content?.includes(`${childId} has gone idle`)
-    ? childId
-    : undefined;
+type ChildReportKind = "message" | "idle" | "canceled" | "error";
+
+interface MessageInstant {
+  readonly ms: number;
+  /** Sub-millisecond nanoseconds (0..999_999) for ordering agy's microsecond/nanosecond timestamps. */
+  readonly subMsNanos: number;
+}
+
+interface ChildReport extends MessageInstant {
+  readonly childId: string;
+  readonly kind: ChildReportKind;
+  readonly error?: string | undefined;
+  readonly timestamp?: string | undefined;
+  readonly noticeId?: string | undefined;
+  readonly stepIndex?: number | undefined;
+}
+
+const SUBAGENT_ERROR_PREFIX = "The subagent ";
+const SUBAGENT_EXPLICIT_CANCEL_RE =
+  /^Subagent "([A-Za-z0-9-]{1,64})" has been explicitly canceled by the user\b/;
+const TIMESTAMP_FRACTION_RE = /\.\d+/;
+
+/**
+ * Classifies what a parent-inbox message reports about a child: its own message, or one of agy's
+ * `sender: "system"` terminal child notices (idle with/without reply, explicit cancel, or error).
+ * Every system template is anchored at the start of `content` so quoted child prose inside an idle
+ * notice cannot spoof another child's terminal report or error.
+ */
+function classifyParentInboxChildReport(message: ChildMessage):
+  | {
+      readonly childId: string;
+      readonly kind: ChildReportKind;
+      readonly error?: string | undefined;
+    }
+  | undefined {
+  if (message.sender !== "system") {
+    return { childId: message.sender, kind: "message" };
+  }
+  const content = message.content ?? "";
+  const metaChildId = message.sourceMetadata?.conversationId;
+  const validMetaChildId =
+    typeof metaChildId === "string" && NATIVE_ID.test(metaChildId) ? metaChildId : undefined;
+
+  if (validMetaChildId !== undefined) {
+    if (
+      content.startsWith(`Subagent ${validMetaChildId} has gone idle`) ||
+      content.startsWith(`Subagent ${validMetaChildId} went idle without reporting`)
+    ) {
+      return { childId: validMetaChildId, kind: "idle" };
+    }
+    if (content.startsWith(SUBAGENT_ERROR_PREFIX)) {
+      const marker = ` with id "${validMetaChildId}" encountered an error and has either stopped or failed to start execution:`;
+      const markerIndex = content.indexOf(marker);
+      if (markerIndex >= SUBAGENT_ERROR_PREFIX.length - 1) {
+        const detail = content.slice(markerIndex + marker.length).trim();
+        return {
+          childId: validMetaChildId,
+          kind: "error",
+          error: detail.length > 0 ? detail : "Subagent encountered an error and stopped.",
+        };
+      }
+    }
+  }
+
+  const cancelMatch = SUBAGENT_EXPLICIT_CANCEL_RE.exec(content);
+  if (cancelMatch !== null) {
+    const childId = cancelMatch[1]!;
+    if (metaChildId == null || metaChildId === childId) {
+      return { childId, kind: "canceled" };
+    }
+  }
+
+  return undefined;
 }
 
 /** An untimed message takes `untimed`, so an untimed report stands and wakes nothing. */
@@ -1878,32 +1951,78 @@ function messageTime(message: ChildMessage, untimed: number): number {
   return Number.isNaN(time) ? untimed : time;
 }
 
-// agy writes one of these to the parent when a server restart or the user's Stop ends every
-// subagent and background task. It leaves the stopped children's records ALIVE.
-const STOP_NOTICE_REASONS = [
-  "stopped due to server restart",
-  "stopped due to user force cancellation",
-] as const;
+function messageInstant(message: ChildMessage, untimed: number): MessageInstant {
+  const ms = messageTime(message, untimed);
+  if (!Number.isFinite(ms) || message.timestamp === undefined) {
+    return { ms, subMsNanos: 0 };
+  }
+  const frac = TIMESTAMP_FRACTION_RE.exec(message.timestamp)?.[0];
+  if (frac === undefined || frac.length <= 4) {
+    return { ms, subMsNanos: 0 };
+  }
+  const padded = frac.slice(1).padEnd(9, "0");
+  return { ms, subMsNanos: Number.parseInt(padded.slice(3, 9), 10) };
+}
+
+function compareInstant(left: MessageInstant, right: MessageInstant): number {
+  return left.ms !== right.ms ? left.ms - right.ms : left.subMsNanos - right.subMsNanos;
+}
+
+const REPORT_KIND_TIE_PRIORITY: Readonly<Record<ChildReportKind, number>> = {
+  idle: 0,
+  canceled: 1,
+  message: 2,
+  error: 3,
+};
+
+function isNewerChildReport(candidate: ChildReport, current: ChildReport): boolean {
+  const cmp = compareInstant(candidate, current);
+  if (cmp !== 0) return cmp > 0;
+  const kindDiff =
+    REPORT_KIND_TIE_PRIORITY[candidate.kind] - REPORT_KIND_TIE_PRIORITY[current.kind];
+  if (kindDiff !== 0) return kindDiff > 0;
+  return (candidate.error ?? "") > (current.error ?? "");
+}
+
+// agy writes one of these to the parent when a server restart, user Stop, or timeout ends every
+// subagent and background task (leaving their records ALIVE). It also writes a separate
+// `[Notice] All your background tasks have been stopped due to ...` notice when subagents are
+// being resumed automatically, so only the subagents-included prefix counts as stopping children.
+const SUBAGENTS_STOPPED_NOTICE_PREFIX =
+  "[Notice] All your subagents and background tasks have been stopped due to ";
 
 // A child's idle report quotes its last response, so only a notice that names no child counts.
 const isStopNotice = (message: ChildMessage) =>
   message.sender === "system" &&
   message.sourceMetadata?.conversationId == null &&
-  (message.content ?? "").startsWith("[Notice]") &&
-  STOP_NOTICE_REASONS.some((reason) => message.content?.includes(reason));
+  (message.content ?? "").startsWith(SUBAGENTS_STOPPED_NOTICE_PREFIX);
 
 /**
  * Latest report per child in the parent's inbox (an undated report counts as the latest), and
  * when agy last told the parent that it stopped all of its subagents.
  */
 async function readParentInbox(profileRoot: string, rootSessionId: string) {
-  const reported = new Map<string, number>();
+  const reported = new Map<string, ChildReport>();
   let stoppedAt: number | undefined;
   await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
-    const childId = reportedChildId(message);
-    if (childId !== undefined) {
-      const time = messageTime(message, Number.POSITIVE_INFINITY);
-      reported.set(childId, Math.max(reported.get(childId) ?? time, time));
+    const classified = classifyParentInboxChildReport(message);
+    if (classified !== undefined) {
+      const instant = messageInstant(message, Number.POSITIVE_INFINITY);
+      const next: ChildReport = {
+        ...classified,
+        ...instant,
+        ...(message.timestamp === undefined ? {} : { timestamp: message.timestamp }),
+        ...(typeof message.id === "string" && message.id.length > 0
+          ? { noticeId: message.id }
+          : {}),
+        ...(typeof message.sourceMetadata?.stepIndex === "number"
+          ? { stepIndex: message.sourceMetadata.stepIndex }
+          : {}),
+      };
+      const existing = reported.get(classified.childId);
+      if (existing === undefined || isNewerChildReport(next, existing)) {
+        reported.set(classified.childId, next);
+      }
     }
     const noticeAt = isStopNotice(message) ? messageTime(message, Number.NaN) : Number.NaN;
     if (!Number.isNaN(noticeAt)) stoppedAt = Math.max(stoppedAt ?? noticeAt, noticeAt);
@@ -1913,69 +2032,115 @@ async function readParentInbox(profileRoot: string, rootSessionId: string) {
 
 type ParentInbox = Awaited<ReturnType<typeof readParentInbox>>;
 
+function childReportToFailure(report: ChildReport): AcpOutlivingSubagentFailure {
+  const occurredAt = parseTranscriptTimestamp(report.timestamp);
+  const keySuffix =
+    report.noticeId ??
+    (report.stepIndex !== undefined ? `step:${report.stepIndex}` : undefined) ??
+    report.timestamp ??
+    "notice";
+  return {
+    message: capText(report.error ?? "Subagent encountered an error and stopped.", STEP_TEXT_CAP),
+    ...(occurredAt === undefined ? {} : { occurredAt }),
+    itemId: `${report.childId}:error:${keySuffix}`,
+  };
+}
+
 /**
  * A reported child is at work again once a waking message (or an unprioritized parent `send_message`)
- * arrives after its latest report, or an earlier waking message is still unread in its inbox.
+ * arrives after its latest report, or — for clean reports — an earlier waking message is still
+ * unread in its inbox. Error and cancel notices halt execution, so an unread trigger from before
+ * the failure does not keep the stopped child at work; only a newer waking message revives it.
  */
 async function childAtWorkSinceReport(
   profileRoot: string,
   childId: string,
   childInbox: ReadonlyArray<ChildMessage>,
-  reportedAt: ReadonlyMap<string, number>,
+  reportedAt: ReadonlyMap<string, ChildReport>,
   rootSessionId: string,
 ): Promise<boolean> {
   const lastReport = reportedAt.get(childId);
   if (lastReport === undefined) return true;
-  const lastWake = childInbox.reduce(
-    (latest, message) =>
+  let lastWake: MessageInstant = { ms: Number.NEGATIVE_INFINITY, subMsNanos: 0 };
+  for (const message of childInbox) {
+    if (
       message.sender === childId ||
       !(
         wakesConversation(message.priority) ||
         (message.priority === undefined && message.sender === rootSessionId)
       )
-        ? latest
-        : Math.max(latest, messageTime(message, Number.NEGATIVE_INFINITY)),
-    Number.NEGATIVE_INFINITY,
-  );
-  if (lastWake > lastReport) return true;
+    ) {
+      continue;
+    }
+    const instant = messageInstant(message, Number.NEGATIVE_INFINITY);
+    if (compareInstant(instant, lastWake) > 0) {
+      lastWake = instant;
+    }
+  }
+  if (compareInstant(lastWake, lastReport) > 0) return true;
+  if (lastReport.kind === "error" || lastReport.kind === "canceled") return false;
   // A follow-up sent during the child's turn predates that turn's report yet stays queued.
   // Only read.json shows one queued: without it, a handled follow-up would never settle.
   return await hasUnreadWakingInboxMessage(profileRoot, childId, false);
 }
 
+const EMPTY_OUTLIVING_WORK_STATE: AcpOutlivingSubagentState = {
+  atWork: [],
+  failed: new Map(),
+};
+
 /**
- * agy 1.5 children outlive `invoke_subagent`: one is done once its report or idle notice is in the
- * parent's inbox or its record says killed. Inboxes only grow, so a later or still unread waking
- * message, or a swarm wake_mode "working", puts it back to work. None at work when the records
- * prove nothing.
+ * Outliving agy 1.5 children still at work plus stopped ones whose latest report is an error
+ * notice (or whose swarm roster marks `FAILED`). Fails closed to empty state when records prove nothing.
  */
-export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
+export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildrenWorkState")(
   function* (input: {
     readonly profileDirectory: string;
     readonly rootSessionId: string;
     readonly toolCallIds: ReadonlyArray<string>;
     readonly childSessionIds?: ReadonlyMap<string, string>;
-  }) {
-    if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return [];
-    const read = async (): Promise<ReadonlyArray<string>> => {
+  }): Effect.fn.Return<AcpOutlivingSubagentState> {
+    if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) {
+      return EMPTY_OUTLIVING_WORK_STATE;
+    }
+    const read = async (): Promise<AcpOutlivingSubagentState> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return [];
+      if (profileRoot === undefined) return EMPTY_OUTLIVING_WORK_STATE;
       const detachedChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
       const swarmMembers = await readDiskSwarmMembersByConversationId(
         profileRoot,
         input.rootSessionId,
       );
-      if (detachedChildIds === undefined && swarmMembers.size === 0) return [];
+      if (detachedChildIds === undefined && swarmMembers.size === 0) {
+        return EMPTY_OUTLIVING_WORK_STATE;
+      }
+      const toolCallIdSet = new Set(input.toolCallIds);
+      const taskIdsByChildSessionId = new Map<string, Array<string>>();
+      if (input.childSessionIds !== undefined) {
+        for (const [taskId, childSessionId] of input.childSessionIds) {
+          if (!toolCallIdSet.has(taskId)) continue;
+          const list = taskIdsByChildSessionId.get(childSessionId);
+          if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
+          else list.push(taskId);
+        }
+      }
       const childIds = new Set<string>();
       let swarmCount = 0;
       for (const [convId, member] of swarmMembers) {
-        if (member.killed || member.parked || member.stopped) continue;
+        if (member.killed || member.parked || member.stopped || member.failed) continue;
         if (swarmCount >= MAX_DETACHED_CHILDREN) break;
         swarmCount += 1;
         childIds.add(convId);
       }
       for (const convId of detachedChildIds ?? []) {
         childIds.add(convId);
+      }
+      // Include tracked failed swarm members without letting historical failed rows crowd live ones.
+      for (const [convId, member] of swarmMembers) {
+        if (!member.failed || member.killed) continue;
+        if (toolCallIdSet.has(`swarm:${convId}`) || taskIdsByChildSessionId.has(convId)) {
+          childIds.add(convId);
+        }
       }
       let parent: ParentInbox | null | undefined;
       const getParent = async (): Promise<ParentInbox | null> => {
@@ -1989,17 +2154,39 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         }
         return parent;
       };
-      const taskIdsByChildSessionId = new Map<string, Array<string>>();
-      if (input.childSessionIds !== undefined) {
-        for (const [taskId, childSessionId] of input.childSessionIds) {
-          if (!input.toolCallIds.includes(taskId)) continue;
-          const list = taskIdsByChildSessionId.get(childSessionId);
-          if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
-          else list.push(taskId);
+      const collectTaskIds = async (
+        childId: string,
+        swarmMember: DiskSwarmMember | undefined,
+        existingMessages: ReadonlyArray<ChildMessage> | undefined,
+      ): Promise<ReadonlyArray<string>> => {
+        const matched = new Set<string>();
+        const directTaskId = `swarm:${childId}`;
+        if (toolCallIdSet.has(directTaskId)) {
+          matched.add(directTaskId);
         }
-      }
+        for (const taskId of taskIdsByChildSessionId.get(childId) ?? []) {
+          matched.add(taskId);
+        }
+        if (swarmMember !== undefined && matched.size > 0) return [...matched];
+        let messages = existingMessages;
+        if (messages === undefined) {
+          try {
+            messages = await readInbox(profileRoot, childId);
+          } catch {
+            return [...matched];
+          }
+        }
+        for (const message of messages) {
+          const launch = detachedLaunchCall(message, input.rootSessionId);
+          if (launch !== undefined && toolCallIdSet.has(launch.id)) {
+            matched.add(launch.id);
+          }
+        }
+        return [...matched];
+      };
       const atWork = new Set<string>();
-      for (const childId of childIds) {
+      const failed = new Map<string, AcpOutlivingSubagentFailure>();
+      for (const childId of [...childIds].sort()) {
         const swarmMember = swarmMembers.get(childId);
         if (
           swarmMember !== undefined &&
@@ -2010,10 +2197,45 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+        if (swarmMember?.failed === true) {
+          const parentInbox = await getParent();
+          const report = parentInbox?.reported.get(childId);
+          const failure: AcpOutlivingSubagentFailure =
+            report?.kind === "error"
+              ? childReportToFailure(report)
+              : { message: "Swarm worker failed.", itemId: `${childId}:swarm-failed` };
+          for (const taskId of await collectTaskIds(childId, swarmMember, undefined)) {
+            if (!failed.has(taskId)) failed.set(taskId, failure);
+          }
+          continue;
+        }
         let childMessages: ReadonlyArray<ChildMessage> | undefined;
         // Swarm workers report board notices into the coordinator inbox while still active;
-        // live roster state in members.json takes precedence over historical inbox entries.
-        if (swarmMember === undefined) {
+        // live roster state in members.json takes precedence over historical non-error inbox
+        // entries, while an unrevived system error notice still stops a crashed worker.
+        if (swarmMember !== undefined) {
+          const parentInbox = await getParent();
+          const report = parentInbox?.reported.get(childId);
+          if (parentInbox !== null && report?.kind === "error") {
+            childMessages = await readInbox(profileRoot, childId).catch(() => undefined);
+            if (
+              childMessages !== undefined &&
+              !(await childAtWorkSinceReport(
+                profileRoot,
+                childId,
+                childMessages,
+                parentInbox.reported,
+                input.rootSessionId,
+              ))
+            ) {
+              const failure = childReportToFailure(report);
+              for (const taskId of await collectTaskIds(childId, swarmMember, childMessages)) {
+                if (!failed.has(taskId)) failed.set(taskId, failure);
+              }
+              continue;
+            }
+          }
+        } else {
           const parentInbox = await getParent();
           if (parentInbox === null) continue;
           const { reported, stoppedAt } = parentInbox;
@@ -2031,6 +2253,13 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
               input.rootSessionId,
             ))
           ) {
+            const report = reported.get(childId);
+            if (report?.kind === "error") {
+              const failure = childReportToFailure(report);
+              for (const taskId of await collectTaskIds(childId, undefined, childMessages)) {
+                if (!failed.has(taskId)) failed.set(taskId, failure);
+              }
+            }
             continue;
           }
           if (
@@ -2040,37 +2269,31 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             continue;
           }
         }
-        let matchedDirectly = false;
-        const directTaskId = `swarm:${childId}`;
-        if (input.toolCallIds.includes(directTaskId)) {
-          atWork.add(directTaskId);
-          matchedDirectly = true;
-        }
-        for (const taskId of taskIdsByChildSessionId.get(childId) ?? []) {
+        for (const taskId of await collectTaskIds(childId, swarmMember, childMessages)) {
           atWork.add(taskId);
-          matchedDirectly = true;
-        }
-        if (swarmMember !== undefined && matchedDirectly) continue;
-        if (childMessages === undefined) {
-          try {
-            childMessages = await readInbox(profileRoot, childId);
-          } catch {
-            continue;
-          }
-        }
-        for (const message of childMessages) {
-          const launch = detachedLaunchCall(message, input.rootSessionId);
-          if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
-            atWork.add(launch.id);
-          }
         }
       }
-      return [...atWork];
+      for (const taskId of atWork) {
+        failed.delete(taskId);
+      }
+      return { atWork: [...atWork], failed };
     };
     return yield* Effect.tryPromise({
       try: read,
       catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    }).pipe(Effect.orElseSucceed(() => EMPTY_OUTLIVING_WORK_STATE));
+  },
+);
+
+/** Launching tool call ids for Antigravity children still at work. */
+export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly rootSessionId: string;
+    readonly toolCallIds: ReadonlyArray<string>;
+    readonly childSessionIds?: ReadonlyMap<string, string>;
+  }) {
+    return (yield* readAntigravityChildrenWorkState(input)).atWork;
   },
 );
 
@@ -2262,14 +2485,30 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     );
     const memberIds = [...swarmMembers.entries()]
       .flatMap(([conversationId, member]) =>
-        member.killed || member.stopped ? [] : [conversationId],
+        member.killed || member.stopped || member.failed ? [] : [conversationId],
       )
       .sort();
     if (memberIds.length === 0 || memberIds.length > MAX_DETACHED_CHILDREN) return undefined;
+    const parentInbox = await readParentInbox(profileRoot, input.rootSessionId).catch(() => null);
     const transcripts: Array<[string, WorkerTranscriptProgress]> = [];
     for (const conversationId of memberIds) {
       const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, conversationId);
       if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+      if (parentInbox !== null && parentInbox.reported.get(conversationId)?.kind === "error") {
+        const workerInbox = await readInbox(profileRoot, conversationId).catch(() => undefined);
+        if (
+          workerInbox !== undefined &&
+          !(await childAtWorkSinceReport(
+            profileRoot,
+            conversationId,
+            workerInbox,
+            parentInbox.reported,
+            input.rootSessionId,
+          ))
+        ) {
+          continue;
+        }
+      }
       const transcript = await readWorkerTranscriptProgress(
         profileRoot,
         conversationId,

@@ -3012,7 +3012,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                             Effect.tap((working) =>
                               Effect.gen(function* () {
                                 if (
-                                  working.length > 0 &&
+                                  working.atWork.length > 0 &&
                                   (yield* Deferred.isDone(trailingTranscriptGate.reached))
                                 ) {
                                   yield* Deferred.succeed(
@@ -4370,6 +4370,277 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       );
       assert.equal(subagents(rest).at(-1)?.status, "idle");
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "transitions an errored outliving Antigravity subagent to failed, finishes the turn, and allows send_message revival",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-antigravity-subagent-error-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const writeJson = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+          const directory = records("child-1", "logs");
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(
+                  path.join(directory, "transcript.jsonl"),
+                  `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+
+        yield* writeJson(records("mock-session-1", "subagents"), "child-1.json", {
+          conversationId: "child-1",
+          subagentDescriptor: { typeName: "self", role: "Neon PR #1130 Reviewer" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson(records("child-1", "messages"), "launch.json", {
+          id: "launch",
+          sender: "mock-session-1",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T14:57:11.540707Z",
+          content: "Review PR #1130",
+          sourceMetadata: {
+            tool: { toolCall: { id: "call_research", name: "invoke_subagent" } },
+          },
+        });
+        yield* writeJson(records("child-1", "messages"), "read.json", { launch: true });
+        yield* writeTranscript([
+          {
+            step_index: 0,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            created_at: "2026-12-12T14:57:11Z",
+            content: "Review PR #1130",
+          },
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-12T14:59:55Z",
+            tool_calls: [{ name: "read_file", args: { Path: '"/project/a.ts"' } }],
+          },
+          {
+            step_index: 2,
+            type: "GENERIC",
+            status: "DONE",
+            created_at: "2026-12-12T15:00:02Z",
+            content: "export const ok = true;",
+          },
+        ]);
+
+        const opened = yield* openSessionWithRunningCommand({}, profile, undefined, {});
+        const {
+          usage,
+          scheduledFinalizes,
+          promptSettledWithBackgroundWork,
+          send,
+          startTurn,
+          until,
+          throughPromptSettled,
+        } = opened;
+        const subagents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+          events.flatMap((event) => (event.type === "subagent.updated" ? [event.subagent] : []));
+
+        yield* startTurn(1, false);
+        const promptEvents = yield* throughPromptSettled;
+        const childThreadEvent = promptEvents.find((event) => event.type === "app_thread.created");
+        const childThreadId =
+          childThreadEvent?.type === "app_thread.created"
+            ? childThreadEvent.appThread.id
+            : undefined;
+        assert.isDefined(childThreadId);
+        assert.equal(subagents(promptEvents).at(-1)?.status, "running");
+        yield* Queue.take(promptSettledWithBackgroundWork);
+        // Wait for the follower's initial transcript read to project and finish before advancing TestClock.
+        if (
+          !promptEvents.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "dynamic_tool",
+          )
+        ) {
+          yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "dynamic_tool",
+          );
+        }
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Waiting on reviewer." },
+        });
+        yield* TestClock.adjust("50 millis");
+        yield* until((event) => JSON.stringify(event).includes("Waiting on reviewer."));
+        yield* send(usage);
+
+        // agy crashes the child mid-turn: record stays ALIVE, transcript has no ERROR_MESSAGE,
+        // and the parent inbox receives agy's high-priority system error notice.
+        const errorDetail = "NOT_FOUND (code 404): Requested entity was not found.";
+        yield* Queue.clear(scheduledFinalizes);
+        yield* writeJson(
+          records("mock-session-1", "messages"),
+          "1caba80d-8fc3-4114-948f-3f551b1de193.json",
+          {
+            id: "1caba80d-8fc3-4114-948f-3f551b1de193",
+            recipient: "mock-session-1",
+            sender: "system",
+            priority: "MESSAGE_PRIORITY_HIGH",
+            timestamp: "2026-12-12T15:00:04.325817Z",
+            renderDetails: { messageTitle: "Error from Neon PR #1130 Reviewer (self)" },
+            content: `The subagent Neon PR #1130 Reviewer (self) with id "child-1" encountered an error and has either stopped or failed to start execution: ${errorDetail}`,
+            sourceMetadata: {
+              conversationId: "child-1",
+              stepIndex: 79,
+              rootConversationId: "mock-session-1",
+              contentKind: "CONTENT_KIND_CONVERSATION",
+            },
+          },
+        );
+        yield* writeJson(records("mock-session-1", "messages"), "read.json", {
+          "1caba80d-8fc3-4114-948f-3f551b1de193": true,
+        });
+
+        // Transcript follower reconciles the error notice and schedules deferred finalize cleanly.
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        const turn1Tail = yield* until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Tail.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" ? turn1Terminal.status : null,
+          "completed",
+        );
+        const failedSubagent = subagents(turn1Tail).at(-1);
+        assert.equal(failedSubagent?.status, "failed");
+        assert.equal(failedSubagent?.result, errorDetail);
+        const childErrorItem = turn1Tail.find(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "error",
+        );
+        assert.isDefined(childErrorItem);
+        assert.equal(
+          childErrorItem?.type === "turn_item.updated" && childErrorItem.turnItem.type === "error"
+            ? childErrorItem.turnItem.failure.message
+            : null,
+          errorDetail,
+        );
+
+        // Turn 2 revives the previously-failed subagent via send_message; once it succeeds,
+        // it clears the old error result and settles cleanly to idle with the new reply.
+        yield* startTurn(2, false);
+        yield* writeJson(records("child-1", "messages"), "retry.json", {
+          id: "retry",
+          sender: "mock-session-1",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:01:00.000000Z",
+          content: "Retry PR #1130 review",
+          sourceMetadata: { tool: { toolCall: { id: "call_retry", name: "send_message" } } },
+        });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_retry",
+          kind: "other",
+          title: "Run send_message",
+          status: "completed",
+          rawInput: { Recipient: "child-1", Message: "Retry PR #1130 review" },
+        });
+        yield* send(usage);
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Retrying the reviewer." },
+        });
+        yield* TestClock.adjust("50 millis");
+        const revived = subagents(
+          yield* until((event) => JSON.stringify(event).includes("Retrying the reviewer.")),
+        ).at(-1);
+        assert.equal(revived?.status, "running");
+        assert.isNull(revived?.result ?? null);
+        assert.equal(revived?.runId, RunId.make("run-antigravity-wake-2"));
+
+        yield* opened.releaseSteer;
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.status === "completed",
+        );
+        yield* writeTranscript([
+          {
+            step_index: 0,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            created_at: "2026-12-12T14:57:11Z",
+            content: "Review PR #1130",
+          },
+          {
+            step_index: 3,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            created_at: "2026-12-12T15:01:01Z",
+            content:
+              "<SYSTEM_MESSAGE>\n[Message] sender=mock-session-1 priority=MESSAGE_PRIORITY_HIGH content=Retry PR #1130 review\n</SYSTEM_MESSAGE>",
+          },
+          {
+            step_index: 4,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-12T15:01:30Z",
+            content: "PR #1130 looks good.",
+          },
+        ]);
+        yield* writeJson(records("child-1", "messages"), "read.json", {
+          launch: true,
+          retry: true,
+        });
+        yield* writeJson(records("mock-session-1", "messages"), "report-retry.json", {
+          id: "report-retry",
+          recipient: "mock-session-1",
+          sender: "child-1",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:01:31.000000Z",
+          content: "PR #1130 looks good.",
+        });
+        yield* writeJson(records("mock-session-1", "messages"), "read.json", {
+          "1caba80d-8fc3-4114-948f-3f551b1de193": true,
+          "report-retry": true,
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Reviewer finished cleanly." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn2Tail = yield* until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Tail.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" ? turn2Terminal.status : null,
+          "completed",
+        );
+        const settledAfterRetry = subagents(turn2Tail).at(-1);
+        assert.equal(settledAfterRetry?.status, "idle");
+        assert.equal(settledAfterRetry?.result, "PR #1130 looks good.");
+      }).pipe(Effect.provide(layerSession)),
   );
 
   describe("deferred mid-turn prompt steers", () => {
