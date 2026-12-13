@@ -604,7 +604,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           render={
             <span tabIndex={0} className="flex min-w-0 items-baseline gap-2 overflow-hidden" />
           }
-          label={<div dir="auto">{model.name}</div>}
+          label={<span dir="auto">{model.name}</span>}
           description={
             model.name !== model.slug ? (
               <code className="font-mono text-2xs">{model.slug}</code>
