@@ -2,7 +2,9 @@
 // References outside the project's own repositories (upstream and fork) may be read on the host,
 // but every write must pass through requireWritable.
 import * as Cache from "effect/Cache";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -353,12 +355,24 @@ const make = Effect.gen(function* () {
     (read: TrackerRead<TrackerIssueSummary | TrackerIssueDetail>) => read.lookup,
     cacheOptions,
   );
+  type InFlightSummaryResult = Option.Option<TrackerIssueSummary> | "retry";
+  const inFlightSummaries = new Map<string, Deferred.Deferred<InFlightSummaryResult, IssueError>>();
+  const activeSummaryReads = new Set<Set<string>>();
+  const invalidateSummaryKey = (key: string) =>
+    Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never)).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          inFlightSummaries.delete(key);
+          for (const invalidated of activeSummaryReads) invalidated.add(key);
+        }),
+      ),
+    );
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, input: IssueRef) => {
     const key = detailCacheKey(project, input);
     return Effect.all([
       Cache.invalidate(details, new TrackerRead(key, Effect.never)),
-      Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never)),
+      invalidateSummaryKey(key),
     ]);
   };
 
@@ -788,18 +802,161 @@ const make = Effect.gen(function* () {
     capabilities: project.api.capabilities,
   });
 
+  // Named fields, so a tracker's fuller read never rides along to the client.
+  const toIssueSummary = (
+    project: ProjectTrackerBinding,
+    issue: TrackerIssueSummary | TrackerIssueDetail,
+  ): IssueSummary => ({
+    tracker: project.tracker,
+    host: project.host,
+    scope: project.scope,
+    key: issue.key,
+    displayKey: issue.displayKey,
+    title: issue.title,
+    url: issue.url,
+    author: issue.author,
+    state: issue.state,
+    createdAt: issue.createdAt,
+    updatedAt: issue.updatedAt,
+    closedAt: issue.closedAt,
+    assignees: issue.assignees,
+    labels: issue.labels,
+    commentCount: issue.commentCount,
+  });
+
   const summaries = Effect.fn("IssueService.summaries")(function* (input: IssueSummariesInput) {
     const project = yield* requireProject(input);
     const read = project.api.getIssueSummaries;
     if (!read) return yield* unsupported("summaries", "reading linked issues together");
-    const { tracker, host, scope } = project;
-    const items = yield* read({
-      cwd: project.project.workspaceRoot,
-      host,
-      scope,
-      keys: input.keys,
-    }).pipe(Effect.mapError(toIssueError("summaries")));
-    return items.map((item) => ({ ...item, tracker, host, scope }));
+    const requestedKeys = [...new Set(input.keys)];
+    const cacheKeyFor = (key: string) => detailCacheKey(project, { ...input, key });
+    const resultsByCacheKey = new Map<string, TrackerIssueSummary | TrackerIssueDetail>();
+    let pendingKeys = requestedKeys;
+
+    while (pendingKeys.length > 0) {
+      const waiting: Array<{
+        readonly key: string;
+        readonly cacheKey: string;
+        readonly deferred: Deferred.Deferred<InFlightSummaryResult, IssueError>;
+      }> = [];
+      const toFetch: Array<{
+        readonly key: string;
+        readonly cacheKey: string;
+        readonly deferred: Deferred.Deferred<InFlightSummaryResult, IssueError>;
+      }> = [];
+
+      for (const key of pendingKeys) {
+        const cacheKey = cacheKeyFor(key);
+        if (resultsByCacheKey.has(cacheKey)) continue;
+        const cached = yield* Cache.getSuccess(
+          summaryCache,
+          new TrackerRead(cacheKey, Effect.never),
+        );
+        if (Option.isSome(cached)) {
+          resultsByCacheKey.set(cacheKey, cached.value);
+          continue;
+        }
+        const existing = inFlightSummaries.get(cacheKey);
+        if (existing !== undefined) {
+          waiting.push({ key, cacheKey, deferred: existing });
+          continue;
+        }
+        const deferred = Deferred.makeUnsafe<InFlightSummaryResult, IssueError>();
+        inFlightSummaries.set(cacheKey, deferred);
+        toFetch.push({ key, cacheKey, deferred });
+      }
+
+      const cleanupToFetch = (outcome: "retry" | Cause.Cause<IssueError>) => {
+        for (const entry of toFetch) {
+          if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
+            inFlightSummaries.delete(entry.cacheKey);
+          }
+          Deferred.doneUnsafe(
+            entry.deferred,
+            outcome === "retry" ? Exit.succeed("retry") : Exit.failCause(outcome),
+          );
+        }
+      };
+
+      const fetchMissing =
+        toFetch.length === 0
+          ? Effect.void
+          : Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                const invalidatedDuringRead = new Set<string>();
+                activeSummaryReads.add(invalidatedDuringRead);
+                const exit = yield* Effect.exit(
+                  restore(
+                    read({
+                      cwd: project.project.workspaceRoot,
+                      host: project.host,
+                      scope: project.scope,
+                      keys: toFetch.map((entry) => entry.key),
+                    }).pipe(Effect.mapError(toIssueError("summaries"))),
+                  ),
+                );
+                activeSummaryReads.delete(invalidatedDuringRead);
+                if (Exit.isSuccess(exit)) {
+                  const byCacheKey = new Map<string, TrackerIssueSummary>();
+                  for (const item of exit.value) {
+                    const itemCacheKey = cacheKeyFor(item.key);
+                    byCacheKey.set(itemCacheKey, item);
+                    resultsByCacheKey.set(itemCacheKey, item);
+                    if (!invalidatedDuringRead.has(itemCacheKey)) {
+                      yield* Cache.set(
+                        summaryCache,
+                        new TrackerRead(itemCacheKey, Effect.never),
+                        item,
+                      );
+                    }
+                  }
+                  for (const entry of toFetch) {
+                    if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
+                      inFlightSummaries.delete(entry.cacheKey);
+                    }
+                    Deferred.doneUnsafe(
+                      entry.deferred,
+                      Exit.succeed(Option.fromUndefinedOr(byCacheKey.get(entry.cacheKey))),
+                    );
+                  }
+                  return;
+                }
+                cleanupToFetch(Cause.hasInterruptsOnly(exit.cause) ? "retry" : exit.cause);
+                return yield* Effect.failCause(exit.cause);
+              }),
+            );
+
+      const awaitExisting = Effect.forEach(
+        waiting,
+        (entry) => Deferred.await(entry.deferred).pipe(Effect.map((result) => ({ entry, result }))),
+        { concurrency: "unbounded" },
+      );
+
+      const [, waited] = yield* Effect.all([fetchMissing, awaitExisting], {
+        concurrency: "unbounded",
+      }).pipe(Effect.ensuring(Effect.sync(() => cleanupToFetch("retry"))));
+
+      const retries: string[] = [];
+      for (const { entry, result } of waited) {
+        if (result === "retry") {
+          retries.push(entry.key);
+        } else if (Option.isSome(result)) {
+          resultsByCacheKey.set(entry.cacheKey, result.value);
+        }
+      }
+      pendingKeys = retries;
+    }
+
+    const ordered: IssueSummary[] = [];
+    const seen = new Set<string>();
+    for (const key of requestedKeys) {
+      const cacheKey = cacheKeyFor(key);
+      if (seen.has(cacheKey)) continue;
+      seen.add(cacheKey);
+      const item = resultsByCacheKey.get(cacheKey);
+      if (item !== undefined) ordered.push(toIssueSummary(project, item));
+    }
+    return ordered;
   });
 
   const detail: IssueService["Service"]["detail"] = (input) =>
@@ -816,7 +973,7 @@ const make = Effect.gen(function* () {
             project.api.getIssue(issueTarget(project, input)).pipe(
               Effect.mapError(toIssueError("detail")),
               // A fresh detail may reflect external changes; evict any older cached summary.
-              Effect.tap(() => Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never))),
+              Effect.tap(() => invalidateSummaryKey(key)),
             ),
           ),
         ).pipe(Effect.map((issue) => toDetail(project, issue)));
@@ -835,26 +992,7 @@ const make = Effect.gen(function* () {
               Effect.mapError(toIssueError("summary")),
             ),
           ),
-        ).pipe(
-          // Named fields, so a tracker's fuller read never rides along to the client.
-          Effect.map((issue): IssueSummary => ({
-            tracker: project.tracker,
-            host: project.host,
-            scope: project.scope,
-            key: issue.key,
-            displayKey: issue.displayKey,
-            title: issue.title,
-            url: issue.url,
-            author: issue.author,
-            state: issue.state,
-            createdAt: issue.createdAt,
-            updatedAt: issue.updatedAt,
-            closedAt: issue.closedAt,
-            assignees: issue.assignees,
-            labels: issue.labels,
-            commentCount: issue.commentCount,
-          })),
-        );
+        ).pipe(Effect.map((issue) => toIssueSummary(project, issue)));
       }),
     );
 

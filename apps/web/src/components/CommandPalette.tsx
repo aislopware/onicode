@@ -3349,18 +3349,17 @@ function OpenCommandPaletteDialog(props: {
     canCreateProjectInEnvironment(browseEnvironment?.connection.phase) &&
     !isRemoteProjectPending;
   const fileManagerName = getLocalFileManagerName(navigator.platform, messages);
+  const browseEnvironmentCanUseFileManager =
+    (browseEnvironmentId !== null && browseEnvironmentId === primaryEnvironmentId) ||
+    (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null);
   // The native WSL picker can strip the distro name when it converts a UNC path.
   const workspaceCanUseFileManager =
-    browseEnvironmentIsDesktopLocal &&
-    !(isWindowsPlatform(navigator.platform) && browseEnvironmentPlatform === "Linux") &&
-    (browseEnvironmentId === primaryEnvironmentId || browseDesktopInstanceId !== null);
+    browseEnvironmentCanUseFileManager &&
+    !(isWindowsPlatform(navigator.platform) && browseEnvironmentPlatform === "Linux");
   const canOpenProjectFromFileManager =
     isBrowsing &&
     browseEnvironmentId !== null &&
-    (workspaceFolder === null
-      ? browseEnvironmentId === primaryEnvironmentId ||
-        (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null)
-      : workspaceCanUseFileManager) &&
+    (workspaceFolder === null ? browseEnvironmentCanUseFileManager : workspaceCanUseFileManager) &&
     typeof window !== "undefined" &&
     window.desktopBridge !== undefined;
   const fileManagerInitialPath = (() => {

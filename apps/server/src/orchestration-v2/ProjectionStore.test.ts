@@ -4917,6 +4917,210 @@ it.effect("a fork reads older local history without indexing its parent", () =>
 );
 
 it.effect(
+  "a fork skips openLocalTimeline queries when paging with an inherited or malformed cursor",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 11, 12));
+      const instanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId, model: "gpt-5.5" };
+      const parentId = ThreadId.make("thread:fork-cursor-skip:parent");
+      const forkId = ThreadId.make("thread:fork-cursor-skip:fork");
+      const lastParentRunId = RunId.make("run:fork-cursor-skip:parent:2");
+      const createThread = (threadId: ThreadId, isFork: boolean) =>
+        store.apply({
+          id: EventId.make(`event:${threadId}:created`),
+          type: "thread.created",
+          threadId,
+          occurredAt: at,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make("project:fork-cursor-skip"),
+            title: threadId,
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: isFork
+              ? { parentThreadId: parentId, relationshipToParent: "fork", rootThreadId: parentId }
+              : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: isFork ? { type: "run", threadId: parentId, runId: lastParentRunId } : null,
+            createdAt: at,
+            updatedAt: at,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+      const addTurn = Effect.fn(function* (threadId: ThreadId, runId: RunId, turn: number) {
+        const nodeId = NodeId.make(`node:${runId}`);
+        const userMessageId = MessageId.make(`message:${runId}:user`);
+        yield* store.apply({
+          id: EventId.make(`event:${runId}`),
+          type: "run.updated",
+          threadId,
+          runId,
+          occurredAt: at,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: turn + 1,
+            providerInstanceId: instanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId,
+            rootNodeId: nodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: at,
+            startedAt: at,
+            completedAt: at,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make(`event:${runId}:user`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: at,
+          payload: {
+            id: TurnItemId.make(`turn-item:${runId}:user`),
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: turn * 10,
+            status: "completed",
+            title: null,
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: userMessageId,
+            inputIntent: "turn_start",
+            text: `Turn ${turn}`,
+            attachments: [],
+          },
+        });
+        yield* store.apply({
+          id: EventId.make(`event:${runId}:reply`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: at,
+          payload: {
+            id: TurnItemId.make(`turn-item:${runId}:reply`),
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: turn * 10 + 1,
+            status: "completed",
+            title: null,
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+            type: "assistant_message",
+            messageId: MessageId.make(`message:${runId}:reply`),
+            text: `Reply ${turn}`,
+            streaming: false,
+          },
+        });
+      });
+
+      yield* createThread(parentId, false);
+      for (let turn = 0; turn < 3; turn++) {
+        yield* addTurn(parentId, RunId.make(`run:fork-cursor-skip:parent:${turn}`), turn);
+      }
+      yield* createThread(forkId, true);
+      yield* addTurn(forkId, RunId.make("run:fork-cursor-skip:fork:0"), 0);
+
+      const dropCache = (tag: string) =>
+        Effect.gen(function* () {
+          const { thread } = yield* store.getThreadProjection(forkId);
+          yield* store.apply({
+            id: EventId.make(`event:fork-cursor-skip:visit:${tag}`),
+            type: "thread.visited",
+            threadId: forkId,
+            occurredAt: at,
+            payload: { ...thread, lastVisitedAt: at },
+          });
+        });
+
+      const tracePage = () => {
+        const spans: Array<string> = [];
+        const statements: Array<string> = [];
+        const tracer = Tracer.make({
+          span(options) {
+            spans.push(options.name);
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              const query = span.attributes.get("db.query.text");
+              if (typeof query === "string") statements.push(query);
+            };
+            return span;
+          },
+        });
+        return { spans, statements, tracer };
+      };
+
+      const inheritedCursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        position: 4,
+        sourceThreadId: parentId,
+        sourceItemId: TurnItemId.make("turn-item:run:fork-cursor-skip:parent:2:user"),
+      });
+      yield* dropCache("inherited");
+      const inheritedTrace = tracePage();
+      const inheritedPage = yield* store
+        .getThreadHistoryPage(forkId, inheritedCursor)
+        .pipe(Effect.withTracer(inheritedTrace.tracer));
+      assert.isAbove(inheritedPage.items.length, 0);
+      assert.isTrue(inheritedPage.items.every((row) => row.visibility === "inherited"));
+      assert.notInclude(inheritedTrace.spans, "ProjectionStore.openLocalTimeline");
+      assert.isFalse(
+        inheritedTrace.statements.some((sqlText) =>
+          sqlText.includes("orchestration_v2_projection_runs_hidden_items_idx"),
+        ),
+      );
+
+      yield* dropCache("malformed");
+      const malformedTrace = tracePage();
+      const malformedExit = yield* Effect.exit(
+        store
+          .getThreadHistoryPage(forkId, "not-a-valid-cursor")
+          .pipe(Effect.withTracer(malformedTrace.tracer)),
+      );
+      assert.isTrue(Exit.isFailure(malformedExit));
+      assert.notInclude(malformedTrace.spans, "ProjectionStore.openLocalTimeline");
+      assert.isFalse(
+        malformedTrace.statements.some((sqlText) =>
+          sqlText.includes("orchestration_v2_projection_runs_hidden_items_idx"),
+        ),
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
   "a fork in groups mode keeps inherited history when local work rows exceed 500 but fit the outline page, and skips parent reads once local conversation rows fill it",
   () =>
     Effect.gen(function* () {

@@ -11166,9 +11166,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               (workMode === "deferred" &&
                 (deferWorkMode === "turn" || deferWorkMode === "groups")) ||
               isDeferredTurnWork;
-            // A jump to a target entry selects from the whole index.
+            // A jump to a target entry selects from the whole index; an inherited or malformed
+            // cursor also falls back to the full index, so skip opening the local timeline first.
             const local =
-              (workMode === "work") === (throughEntryId !== undefined)
+              (workMode === "work") === (throughEntryId !== undefined) &&
+              Result.isSuccess(decodedCursor) &&
+              decodedCursor.success.st === threadId
                 ? yield* openLocalTimeline(threadId, withWork, true)
                 : null;
             const full =

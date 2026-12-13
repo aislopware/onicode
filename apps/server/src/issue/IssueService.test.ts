@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import {
@@ -1144,5 +1146,124 @@ describe("IssueService with a standalone tracker", () => {
       expect((yield* service.summary(ref)).updatedAt).toBe("2026-04-02T00:00:00.000Z");
       expect(summaryReads).toBe(2);
     }),
+  );
+
+  it.effect(
+    "shares summaryCache across summaries and summary, coalesces concurrent misses, and guards against stale writes during invalidation",
+    () =>
+      Effect.gen(function* () {
+        const GITLAB = IssueTrackerKind.make("gitlab");
+        const batchCalls: Array<ReadonlyArray<string>> = [];
+        let singleCalls = 0;
+        let version = 1;
+        let holdGate: Deferred.Deferred<void> | null = null;
+        let gateEntered: Deferred.Deferred<void> | null = null;
+
+        const service = yield* makeService({
+          projects: [
+            project({ id: "gl", repository: "acme/gl", provider: "gitlab", host: "gitlab.com" }),
+          ],
+          trackers: [
+            fakeTracker({
+              kind: GITLAB,
+              getIssueSummary: (input) =>
+                Effect.sync(() => {
+                  singleCalls += 1;
+                  return {
+                    ...issue(input.key),
+                    updatedAt: `2026-04-0${version}T00:00:00.000Z`,
+                  };
+                }),
+              getIssueSummaries: (input) =>
+                Effect.gen(function* () {
+                  batchCalls.push([...input.keys]);
+                  const capturedVersion = version;
+                  const gate = holdGate;
+                  const entered = gateEntered;
+                  if (entered !== null) yield* Deferred.succeed(entered, undefined);
+                  if (gate !== null) yield* Deferred.await(gate);
+                  return input.keys.map((key) => ({
+                    ...issue(key),
+                    updatedAt: `2026-04-0${capturedVersion}T00:00:00.000Z`,
+                  }));
+                }),
+              getIssue: (input) =>
+                Effect.sync(() => ({
+                  ...issue(input.key),
+                  updatedAt: `2026-04-0${version}T00:00:00.000Z`,
+                })),
+            }),
+          ],
+        });
+
+        const base = {
+          projectId: "gl" as ProjectId,
+          tracker: GITLAB,
+          host: "gitlab.com",
+          scope: "acme/gl",
+        };
+
+        // Warm key "10" via single summary, then batch ["10", "11"]: only miss "11" is fetched.
+        expect((yield* service.summary({ ...base, key: "10" })).key).toBe("10");
+        const firstBatch = yield* service.summaries({ ...base, keys: ["10", "11"] });
+        expect(firstBatch.map((item) => item.key)).toEqual(["10", "11"]);
+        expect(batchCalls).toEqual([["11"]]);
+
+        // Key "11" populated by summaries is now served from summaryCache for both summary and summaries.
+        expect((yield* service.summary({ ...base, key: "11" })).key).toBe("11");
+        expect(singleCalls).toBe(1);
+        const secondBatch = yield* service.summaries({ ...base, keys: ["10", "11"] });
+        expect(secondBatch.map((item) => item.key)).toEqual(["10", "11"]);
+        expect(batchCalls).toEqual([["11"]]);
+
+        // Concurrent overlapping batches coalesce misses so key "12" is only fetched once.
+        const overlapGate = yield* Deferred.make<void>();
+        const overlapEntered = yield* Deferred.make<void>();
+        holdGate = overlapGate;
+        gateEntered = overlapEntered;
+        const fiber1 = yield* Effect.forkChild(service.summaries({ ...base, keys: ["12", "13"] }));
+        yield* Deferred.await(overlapEntered);
+        holdGate = null;
+        gateEntered = null;
+        const fiber2 = yield* Effect.forkChild(service.summaries({ ...base, keys: ["12", "14"] }));
+        yield* Effect.yieldNow;
+        expect(batchCalls).toEqual([["11"], ["12", "13"], ["14"]]);
+        yield* Deferred.succeed(overlapGate, undefined);
+        expect((yield* Fiber.join(fiber1)).map((item) => item.key)).toEqual(["12", "13"]);
+        expect((yield* Fiber.join(fiber2)).map((item) => item.key)).toEqual(["12", "14"]);
+
+        // An invalidation while summaries is in flight prevents stale results from poisoning summaryCache.
+        const staleGate = yield* Deferred.make<void>();
+        const staleEntered = yield* Deferred.make<void>();
+        holdGate = staleGate;
+        gateEntered = staleEntered;
+        const staleFiber = yield* Effect.forkChild(service.summaries({ ...base, keys: ["20"] }));
+        yield* Deferred.await(staleEntered);
+        holdGate = null;
+        gateEntered = null;
+        version = 2;
+        expect((yield* service.detail({ ...base, key: "20" })).updatedAt).toBe(
+          "2026-04-02T00:00:00.000Z",
+        );
+        yield* Deferred.succeed(staleGate, undefined);
+        expect((yield* Fiber.join(staleFiber))[0]?.updatedAt).toBe("2026-04-01T00:00:00.000Z");
+        // Next summaries read must miss cache and return fresh version 2 instead of stale version 1.
+        const fresh = yield* service.summaries({ ...base, keys: ["20"] });
+        expect(fresh[0]?.updatedAt).toBe("2026-04-02T00:00:00.000Z");
+
+        // If the lead batch fiber is interrupted, a waiting fiber retries and still resolves its key.
+        const interruptGate = yield* Deferred.make<void>();
+        const interruptEntered = yield* Deferred.make<void>();
+        holdGate = interruptGate;
+        gateEntered = interruptEntered;
+        const leadFiber = yield* Effect.forkChild(service.summaries({ ...base, keys: ["30"] }));
+        yield* Deferred.await(interruptEntered);
+        holdGate = null;
+        gateEntered = null;
+        const waiterFiber = yield* Effect.forkChild(service.summaries({ ...base, keys: ["30"] }));
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(leadFiber);
+        expect((yield* Fiber.join(waiterFiber)).map((item) => item.key)).toEqual(["30"]);
+      }),
   );
 });

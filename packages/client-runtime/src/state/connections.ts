@@ -36,11 +36,22 @@ export function* enabledEnvironmentIds(
 }
 
 /** The user switched this environment off; an environment the catalog lacks is not off. */
-export function environmentTurnedOff(
+function environmentTurnedOff(
   catalog: EnvironmentCatalogState,
   environmentId: EnvironmentIdType,
 ): boolean {
   return catalog.entries.get(environmentId)?.enabled === false;
+}
+
+/**
+ * Whether a moved thread's copy may follow to `environmentId`. Waits until the catalog has
+ * hydrated so a cached shell does not redirect or auto-pair a machine the user switched off.
+ */
+export function canFollowDepartedThread(
+  catalog: EnvironmentCatalogState,
+  environmentId: EnvironmentIdType,
+): boolean {
+  return catalog.isReady && !environmentTurnedOff(catalog, environmentId);
 }
 
 const EMPTY_ENVIRONMENT_CATALOG_STATE: EnvironmentCatalogState = Object.freeze({

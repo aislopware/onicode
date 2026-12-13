@@ -2,6 +2,7 @@ import {
   AuthSourceControlWriteScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  IssueSummariesInput,
   IssueTrackerKind,
   ProjectId,
   WS_METHODS,
@@ -12,7 +13,6 @@ import {
   type IssueListEntry,
   type IssueListResult,
   type IssueRef,
-  type IssueSummariesInput,
   type IssueSummary,
   type ServerConfig as ServerConfigType,
 } from "@onicode/contracts";
@@ -20,6 +20,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -648,6 +649,145 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
           );
           expect(summaryCalls).toBe(summaryCallsBeforeClosedMutation);
           expect(mounted.registry.getNodes().get(summaryCache)?.currentState()).toBe("stale");
+        }),
+      ),
+  );
+
+  it.live(
+    "filters oversized (>128-char) or blank GitLab keys to null before batching so valid siblings still load",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const batchCalls: IssueSummariesInput[] = [];
+          const decodeSummariesInput = Schema.decodeUnknownEffect(IssueSummariesInput);
+          const client = {
+            [WS_METHODS.issuesSummaries]: (rawInput: IssueSummariesInput) =>
+              decodeSummariesInput(rawInput).pipe(
+                Effect.map((input) => {
+                  batchCalls.push(input);
+                  return input.keys.map((key) =>
+                    makeSummary(
+                      {
+                        projectId: input.projectId,
+                        tracker: input.tracker,
+                        ...(input.host === undefined ? {} : { host: input.host }),
+                        scope: input.scope,
+                        key,
+                      },
+                      "2026-10-01T00:00:00.000Z",
+                    ),
+                  );
+                }),
+              ),
+          } as unknown as WsRpcProtocolClient;
+
+          const { issues, registry } = yield* makeHarness(client, {
+            issues: true,
+            issueSummaries: true,
+            gitLabIssueSummaries: true,
+          });
+          const refs: IssueRef[] = [
+            {
+              projectId: PROJECT_ID,
+              tracker: GITLAB,
+              host: "gitlab.com",
+              scope: "acme/gl",
+              key: "12",
+            },
+            {
+              projectId: PROJECT_ID,
+              tracker: GITLAB,
+              host: "gitlab.com",
+              scope: "acme/gl",
+              key: "9".repeat(129),
+            },
+            {
+              projectId: PROJECT_ID,
+              tracker: GITLAB,
+              host: "gitlab.com",
+              scope: "acme/gl",
+              key: "   ",
+            },
+            {
+              projectId: PROJECT_ID,
+              tracker: GITLAB,
+              host: "gitlab.com",
+              scope: "acme/gl",
+              key: "34",
+            },
+          ];
+          const atoms = refs.map((input) => issues.summary({ environmentId: ENV_ID, input }));
+          const unmounts = atoms.map((atom) => registry.mount(atom));
+          yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((fn) => fn())));
+
+          const values = yield* Effect.forEach(atoms, (atom) => readAtom(registry, atom));
+          expect(values.map((v) => v?.key ?? null)).toEqual(["12", null, null, "34"]);
+          expect(batchCalls).toHaveLength(1);
+          expect(batchCalls[0]?.keys).toEqual(["12", "34"]);
+        }),
+      ),
+  );
+
+  it.live(
+    "does not trigger repeated issues.summaries reads from detail.onAnswer when summary resolved to Success(null)",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let batchCalls = 0;
+          let detailVersion = 1;
+          const bigRef: IssueRef = {
+            projectId: PROJECT_ID,
+            tracker: GITLAB,
+            host: "gitlab.com",
+            scope: "acme/gl",
+            key: "888",
+          };
+          const client = {
+            [WS_METHODS.issuesSummaries]: (_input: IssueSummariesInput) =>
+              Effect.sync(() => {
+                batchCalls += 1;
+                // Simulates an oversized (> 8 MB) GitLab issue omitted from batch summaries.
+                return [];
+              }),
+            [WS_METHODS.issuesDetail]: (input: IssueRef) =>
+              Effect.sync(() => makeDetail(input, `2026-10-0${detailVersion}T00:00:00.000Z`)),
+          } as unknown as WsRpcProtocolClient;
+
+          const { issues, registry } = yield* makeHarness(client, {
+            issues: true,
+            issueSummaries: true,
+            gitLabIssueSummaries: true,
+          });
+          const summaryAtom = issues.summary({ environmentId: ENV_ID, input: bigRef });
+          const detailAtom = issues.detail({ environmentId: ENV_ID, input: bigRef });
+          const unmountSummary = registry.mount(summaryAtom);
+          const unmountDetail = registry.mount(detailAtom);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              unmountSummary();
+              unmountDetail();
+            }),
+          );
+
+          expect(yield* readAtom(registry, summaryAtom)).toBeNull();
+          expect(batchCalls).toBe(1);
+
+          expect((yield* readAtom(registry, detailAtom)).updatedAt).toBe(
+            "2026-10-01T00:00:00.000Z",
+          );
+          // If detail.onAnswer had refreshed summaryAtom, it would be waiting and fire a 2nd RPC.
+          expect(registry.get(summaryAtom).waiting).toBe(false);
+          expect(yield* readAtom(registry, summaryAtom)).toBeNull();
+          expect(batchCalls).toBe(1);
+
+          detailVersion = 2;
+          registry.refresh(detailAtom);
+          expect((yield* readAtom(registry, detailAtom)).updatedAt).toBe(
+            "2026-10-02T00:00:00.000Z",
+          );
+          expect(registry.get(summaryAtom).waiting).toBe(false);
+          expect(yield* readAtom(registry, summaryAtom)).toBeNull();
+          expect(batchCalls).toBe(1);
         }),
       ),
   );

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import { environmentTurnedOff } from "@onicode/client-runtime/state/connections";
+import {
+  canFollowDepartedThread,
+  type EnvironmentCatalogState,
+} from "@onicode/client-runtime/state/connections";
 import {
   threadAwaitsAdoption,
   threadHandoffClosesComposer,
@@ -10,6 +13,7 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
+import type { EnvironmentId } from "@onicode/contracts";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { msg, useGT } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "~/icons";
@@ -48,6 +52,40 @@ export function threadHandoffSendBlockReason(
     : resolve(msg`Continues on ${{ machine: handoff.label }}`);
 }
 
+export type ThreadHandoffFollowNavigation =
+  | {
+      readonly kind: "direct";
+      readonly params: ReturnType<typeof buildThreadRouteParams>;
+    }
+  | {
+      readonly kind: "linked";
+      readonly params: ReturnType<typeof linkedThreadRouteParams>;
+      readonly search: { readonly connect: true };
+    };
+
+/**
+ * Decides where a departed thread shell redirects once the environment catalog is ready.
+ * Returns null while the catalog is still hydrating or when the target machine is turned off.
+ */
+export function resolveThreadHandoffFollowNavigation(
+  shell: HandoffShell | null | undefined,
+  catalog: EnvironmentCatalogState,
+  connected: ReadonlyArray<EnvironmentId>,
+): ThreadHandoffFollowNavigation | null {
+  const handoff = shell?.handoff;
+  if (shell == null || handoff?.state !== "departed") return null;
+  // Wait for the catalog before following so a cached shell never auto-pairs a turned-off machine.
+  if (!canFollowDepartedThread(catalog, handoff.environmentId)) return null;
+  const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
+  return connected.includes(handoff.environmentId)
+    ? { kind: "direct", params: buildThreadRouteParams(there) }
+    : {
+        kind: "linked",
+        params: linkedThreadRouteParams({ viaEnvironmentId: shell.environmentId, ...there }),
+        search: { connect: true },
+      };
+}
+
 /**
  * Takes the client to where a moved thread continues, so the conversation reads as one thread:
  * its own connection to that machine when it has one, else a view over the link that pairs
@@ -60,17 +98,15 @@ export function ThreadHandoffFollower({
 }) {
   const connected = useConnectedEnvironmentIds();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const handoff = shell?.handoff;
-  if (shell == null || handoff?.state !== "departed") return null;
-  if (environmentTurnedOff(catalog, handoff.environmentId)) return null;
-  const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
-  return connected.includes(handoff.environmentId) ? (
-    <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(there)} replace />
+  const target = resolveThreadHandoffFollowNavigation(shell, catalog, connected);
+  if (target === null) return null;
+  return target.kind === "direct" ? (
+    <Navigate to="/$environmentId/$threadId" params={target.params} replace />
   ) : (
     <Navigate
       to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
-      params={linkedThreadRouteParams({ viaEnvironmentId: shell.environmentId, ...there })}
-      search={{ connect: true }}
+      params={target.params}
+      search={target.search}
       replace
     />
   );
