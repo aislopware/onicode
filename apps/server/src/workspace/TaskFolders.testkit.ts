@@ -47,6 +47,8 @@ export interface TaskFoldersTestState {
   onListShells?: Effect.Effect<void>;
   /** Runs before each worktree checkout reaches Git, in the fiber that asked. */
   onCreateWorktree?: (cwd: string) => Effect.Effect<void>;
+  /** Runs before reading a checkout's current branch during adoption checks. */
+  onCurrentBranch?: (cwd: string) => Effect.Effect<void>;
   /** Runs before each layout command starts, while it holds the project's turn. */
   onLayoutCommand?: Effect.Effect<void>;
   /** Runs in place of forgetting a task folder's record. */
@@ -100,7 +102,10 @@ export const layerTaskFoldersWithGit = (
           succeeds(cwd, ["rev-parse", "--verify", "--quiet", `${refName}^{commit}`]).pipe(
             Effect.map((commit) => commit !== null),
           ),
-        currentBranch: (cwd) => succeeds(cwd, ["symbolic-ref", "--short", "--quiet", "HEAD"]),
+        currentBranch: (cwd) =>
+          Effect.suspend(() => state.onCurrentBranch?.(cwd) ?? Effect.void).pipe(
+            Effect.andThen(succeeds(cwd, ["symbolic-ref", "--short", "--quiet", "HEAD"])),
+          ),
       });
     }),
   );

@@ -473,6 +473,54 @@ it.live.each(["feature", "feature\u3000"])(
     ),
 );
 
+it.live("rolls back an adopted hook worktree when cancelled during its adoption check", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      const project = yield* repository("p");
+      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "vendor/\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "ignore vendor");
+      const lib = yield* repository("p/vendor/lib");
+      const hooks = path.join(tmp, "hooks");
+      yield* fileSystem.makeDirectory(hooks);
+      yield* fileSystem.writeFileString(
+        path.join(hooks, "post-checkout"),
+        [
+          "#!/bin/sh",
+          "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
+          'branch="$(git symbolic-ref --short HEAD)" && into="$(pwd)/vendor/lib"',
+          "mkdir -p vendor",
+          `git -C "${lib}" worktree add -q -b "$branch" "$into"`,
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      yield* run(project, "config", "core.hooksPath", hooks);
+      state.workspaceRoot = project;
+      state.trackedFolders = tracked(lib);
+
+      const enteredAdoption = yield* Deferred.make<void>();
+      const releaseAdoption = yield* Deferred.make<void>();
+      state.onCurrentBranch = () =>
+        Deferred.succeed(enteredAdoption, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseAdoption)),
+        );
+
+      const fiber = yield* create("feature").pipe(Effect.forkChild);
+      yield* Deferred.await(enteredAdoption);
+      const cancelling = yield* Fiber.interrupt(fiber).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(releaseAdoption, undefined);
+      yield* Fiber.join(cancelling);
+
+      assert.equal(yield* worktreeCount(lib), 1);
+      assert.equal(yield* run(lib, "branch", "--list", "feature"), "");
+      assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
+    }),
+  ),
+);
+
 it.live("checks a repository inside one the project's checkout hook filled on its own", () =>
   withState((state) =>
     Effect.gen(function* () {

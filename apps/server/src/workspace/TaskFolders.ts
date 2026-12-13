@@ -1345,25 +1345,31 @@ const make = Effect.gen(function* () {
       name: repository.name,
     } satisfies TaskFolderRepository;
     // The project's own checkout (a post-checkout hook, say) already provided this repository.
-    const blocked = yield* blockedOnTheWay(taskFolder.root, worktreePath);
-    if (blocked !== null || (yield* occupied(worktreePath))) {
+    // Keep probing and recording atomic against cancellation so an adopted worktree is always rolled back.
+    const existing = yield* Effect.gen(function* () {
+      const blocked = yield* blockedOnTheWay(taskFolder.root, worktreePath);
+      if (blocked === null && !(yield* occupied(worktreePath))) return "create" as const;
       const checkout = { repositoryPath: repository.path, worktreePath };
       // A worktree it made on the thread's branch is the thread's, as a layout command's is.
       if (blocked === null && (yield* unadoptable(checkout, branch)) === null) {
         if (!listed) madeIn.add(repository.path);
         yield* onClaimed(created);
-        return {
-          repository: created,
-          fromOrigin: false,
-        };
+        return "adopted" as const;
       }
       yield* Effect.logInfo("The project's checkout already provided a repository's folder", {
         repositoryPath: repository.path,
         worktreePath,
         blocked,
       });
-      return null;
+      return "skip" as const;
+    }).pipe(Effect.uninterruptible);
+    if (existing === "adopted") {
+      return {
+        repository: created,
+        fromOrigin: false,
+      };
     }
+    if (existing === "skip") return null;
     yield* fileSystem.makeDirectory(path.dirname(worktreePath), { recursive: true });
     const start = yield* repositoryStart(repository.path, startFromOrigin, baseBranch);
     let madeBranch = false;
