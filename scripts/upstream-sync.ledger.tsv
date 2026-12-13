@@ -9083,3 +9083,4 @@ c7cf6ecf7c	take	preserved ProjectFavicon fallbackProjects
 2e81399f16	take	clean port
 f9a40fae1f	take	preserved codexContextParts import in CodexAdapterV2.ts
 2b3f6696bc	take	clean port
+34977e48f5	take	preserved Onicode graphemeFloor shortenTitle in AgentSessionScanner.ts
