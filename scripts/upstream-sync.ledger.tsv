@@ -9151,3 +9151,4 @@ c3d4c9456c	take	clean script port; regenerated AnnotationStyles.generated.ts via
 707d228c0f	take	adopted upstream isUnrepresentablePickedProjectPath + WSL parseWslUncPath trimStart + localized error toast into Onicode's CommandPalette picked?: boolean (covering native picker, WSL picker, and server folder listing)
 543fb334a9	take	clean port
 4686cc9ca9	take	clean port
+5c02dd6482	take	apply textDirection dir to tracked/suggested/browsed folder names in ProjectRepositoriesSettings
