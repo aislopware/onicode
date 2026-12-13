@@ -524,4 +524,40 @@ describe("GitHubCredentials", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("honors a caller SpawnExecutableResolution override back to defaultValue()", () => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    const layer = GitHubCredentials.layer.pipe(
+      Layer.provideMerge(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) =>
+              Effect.sync(() => {
+                calls.push(input.args);
+                throw new Error("Unexpected gh spawn");
+              }),
+          },
+        }),
+      ),
+      Layer.provide(NodeCrypto.layer),
+      Layer.provide(FileSystem.layerNoop({})),
+      Layer.provide(Layer.succeed(HostProcess.Environment, { PATH: "" })),
+      Layer.provide(ghOnPath),
+    );
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const error = yield* Effect.flip(
+        credentials
+          .get("reset.example.test")
+          .pipe(
+            Effect.provideService(
+              SpawnExecutableResolution,
+              SpawnExecutableResolution.defaultValue(),
+            ),
+          ),
+      );
+      expect(error._tag).toBe("GitHubCliMissingError");
+      expect(calls).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
 });

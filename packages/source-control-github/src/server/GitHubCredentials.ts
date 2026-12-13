@@ -16,7 +16,6 @@ import * as Schema from "effect/Schema";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as MacOsKeychain from "@onicode/shared/macosKeychain";
-import { SpawnExecutableResolution } from "@onicode/shared/shell";
 
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import { readSourceControlHostSettings } from "@onicode/source-control-core/shared/definition";
@@ -210,21 +209,14 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
   const fileSystem = yield* FileSystem.FileSystem;
-  const layerResolveExecutable = yield* SpawnExecutableResolution;
 
-  const isGhOnPath = Effect.gen(function* () {
-    const callerResolveExecutable = yield* SpawnExecutableResolution;
-    const resolveExecutable =
-      callerResolveExecutable !== SpawnExecutableResolution.defaultValue()
-        ? callerResolveExecutable
-        : layerResolveExecutable;
-    return yield* isExecutableOnPath("gh", { cwd: workingDirectory }).pipe(
-      Effect.provideService(SpawnExecutableResolution, resolveExecutable),
-      Effect.provideService(HostProcess.Platform, platform),
-      Effect.provideService(HostProcess.Environment, environment),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-    );
-  });
+  // Cache.makeWith merges layer and caller contexts, so SpawnExecutableResolution overrides
+  // from either site take effect automatically while host env/platform/fs stay pinned to make.
+  const isGhOnPath = isExecutableOnPath("gh", { cwd: workingDirectory }).pipe(
+    Effect.provideService(HostProcess.Platform, platform),
+    Effect.provideService(HostProcess.Environment, environment),
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+  );
 
   const fingerprintOf = (host: string, token: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(token)).pipe(

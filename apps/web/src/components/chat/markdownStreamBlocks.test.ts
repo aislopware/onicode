@@ -86,7 +86,13 @@ describe("splitMarkdownBlocks", () => {
     'See <span title="`"> `x` <details> `y`\n\nbody</details>',
     "See <http://example.com/`> `x` <details> `y`\n\nbody</details>",
     "See <a`b@example.com> `x` <details> `y`\n\nbody</details>",
+    "See <1`b@example.com> `x` <details> `y`\n\nbody</details>",
     "See <!-- ` --> `x` <details> `y`\n\nbody</details>",
+    'See [a](https://example.com "`") `x` <details> `y`\n\nbody</details>',
+    'See ![a](https://example.com "`") `x` <details> `y`\n\nbody</details>',
+    "See [a](https://example.com/`foo) `x` <details> `y`\n\nbody</details>",
+    'See [a](https://example.com "\\\\`") `x` <details> `y`\n\nbody</details>',
+    'See [a](https://example.com\n"`") `x` <details> `y`\n\nbody</details>',
     'See `a` <span title="`"> `x` <details> `y`\n\nbody</details>',
     'See \\\\<span title="`"> `x` <details> `y`\n\nbody</details>',
     'See <span title="\\`"> `x` <details> `y`\n\nbody</details>',
@@ -143,6 +149,18 @@ describe("splitMarkdownBlocks", () => {
     ]);
     expect(splitMarkdownBlocks("Use `<details>` and <span>ok</span>\n\nb")).toEqual([
       "Use `<details>` and <span>ok</span>\n\n",
+      "b",
+    ]);
+    expect(splitMarkdownBlocks("If a < b, use `<details>`\n\nb")).toEqual([
+      "If a < b, use `<details>`\n\n",
+      "b",
+    ]);
+    expect(splitMarkdownBlocks("If a < b\nuse `<details>`\n\nb")).toEqual([
+      "If a < b\nuse `<details>`\n\n",
+      "b",
+    ]);
+    expect(splitMarkdownBlocks("Use `<details>` in [docs](https://example.com)\n\nb")).toEqual([
+      "Use `<details>` in [docs](https://example.com)\n\n",
       "b",
     ]);
     expect(
