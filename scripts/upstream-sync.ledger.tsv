@@ -9091,3 +9091,4 @@ a9047b0d59	take	clean port
 7cf168357d	skip	removed hosted T3 legal WebView screen (SettingsLegalDocumentRouteScreen.tsx); apps/mobile/src/features/settings has no WebView screens
 6337416e54	take	kept Onicode's requestUnanswered in rpc/session.ts (already parks on replyAwaited Latch, excludes stream/notification RPCs, rolls back failed sends, tracks exact oldest-request age); ported wokeDuringSetup/retryAfterWake in supervisor.ts + test without removed Relay/approval-pending paths
 aef695befd	take	updated Onicode sessionScoped publishToSubscribers call and two PR #1125 subscribeEvents() test callers
+91b7eff524	take	preserved Ref.set(probeUnanswered, null) in supervisor.ts
