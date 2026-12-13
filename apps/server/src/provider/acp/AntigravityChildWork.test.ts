@@ -2433,6 +2433,70 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           parentMessages: [stopNotice("timeout")],
         });
         expect(yield* childAtWork(stoppedByTimeout)).toEqual(STOPPED);
+
+        // An undated reply from a classic child must never shadow a competing dated error notice.
+        const undatedPlusError = yield* detachedChildProfile({
+          lastStep: {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-12T15:00:00Z",
+          },
+          parentMessages: [
+            { id: "undated-reply", recipient: ROOT, sender: CHILD, content: "Earlier summary." },
+            errorNotice(CHILD, "2026-12-12T15:00:04.325817Z"),
+          ],
+        });
+        const undatedPlusErrorState = yield* readAntigravityChildrenWorkState({
+          profileDirectory: undatedPlusError,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_child"],
+        });
+        expect(undatedPlusErrorState.atWork).toEqual([]);
+        expect(undatedPlusErrorState.settledClean).toBeUndefined();
+        expect(undatedPlusErrorState.failed.get("call_child")?.failures[0]?.message).toBe(
+          "NOT_FOUND (code 404): Requested entity was not found.",
+        );
+
+        // A sibling that went idle without reporting back is excluded from cleanSiblingChildKeys.
+        const silentSibling = "aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa";
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const writeSilentBatch = (segments: ReadonlyArray<string>, value: unknown) => {
+          const file = path.join(undatedPlusError, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+        };
+        yield* writeSilentBatch([ROOT, ".system_generated", "subagents", `${silentSibling}.json`], {
+          conversationId: silentSibling,
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeSilentBatch([silentSibling, ".system_generated", "messages", "launch.json"], {
+          id: "launch",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T14:57:11.000000Z",
+          content: "Sibling launch",
+          sourceMetadata: {
+            tool: { conversationId: ROOT, toolCall: { id: "call_child", name: "invoke_subagent" } },
+          },
+        });
+        yield* writeSilentBatch([ROOT, ".system_generated", "messages", "silent-sib.json"], {
+          id: "silent-sib",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:00:05.000000Z",
+          content: `Subagent ${silentSibling} went idle without reporting anything back. Check its work, or send it a message at that id asking it to report back.`,
+          sourceMetadata: { conversationId: silentSibling },
+        });
+        const silentSiblingState = yield* readAntigravityChildrenWorkState({
+          profileDirectory: undatedPlusError,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_child"],
+        });
+        expect(silentSiblingState.failed.get("call_child")?.cleanSiblingChildKeys).toEqual([]);
       }),
   );
 

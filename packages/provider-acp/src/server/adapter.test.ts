@@ -2829,5 +2829,136 @@ describe("makeAcpAdapterV2 run_code item status", () => {
           assert.isTrue(collected.some((event) => event.type === "turn.terminal"));
         }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
+
+    it.effect(
+      "projects a retry inbox error even when the previous attempt ended in a native transcript error",
+      () =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-acp-retry-inbox-error-after-native");
+          let attempt = 1;
+          const nativeErrorEntries: ReadonlyArray<AcpSubagentTranscriptEntry> = [
+            {
+              kind: "error",
+              itemId: "child-a:native-error:1",
+              message: "Attempt 1 native transcript error",
+              childKey: "child-a",
+            },
+          ];
+          const { runtime, providerThread } = yield* openSession({
+            threadId,
+            flavor: {
+              steersWithPrompt: () => true,
+              deferFinalizeForBackgroundWork: () => true,
+              extractSubagentUpdate: (toolCall) =>
+                toolCall.toolCallId === "call-retry-err"
+                  ? {
+                      nativeTaskId: "call-retry-err",
+                      prompt: "Run child",
+                      title: "Retry Worker",
+                      model: null,
+                      status: "running",
+                      childSessionId: null,
+                      result: null,
+                      suppressNormalTool: true,
+                      background: true,
+                    }
+                  : undefined,
+              subagentsOutlivingPrompt: () =>
+                Effect.succeed({
+                  atWork: [],
+                  failed: new Map([
+                    [
+                      "call-retry-err",
+                      {
+                        failures: [
+                          attempt === 1
+                            ? {
+                                childKey: "child-a",
+                                itemId: "child-a:error:attempt-1",
+                                message: "Attempt 1 inbox error",
+                              }
+                            : {
+                                childKey: "child-a",
+                                itemId: "child-a:error:attempt-2",
+                                message: "UNAVAILABLE (code 503): Retry failed to start",
+                              },
+                        ],
+                        cleanSiblingChildKeys: [],
+                      },
+                    ],
+                  ]),
+                }),
+              readSubagentTranscript: () => Effect.succeed({ entries: nativeErrorEntries }),
+            },
+            prompt: (handler) =>
+              Effect.gen(function* () {
+                if (attempt === 1) {
+                  yield* handler({
+                    sessionId: "mock-session-1",
+                    update: {
+                      sessionUpdate: "tool_call",
+                      toolCallId: "call-retry-err",
+                      title: "Retry Worker",
+                      status: "in_progress",
+                    },
+                  });
+                  yield* handler({
+                    sessionId: "mock-session-1",
+                    update: {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: "call-retry-err",
+                      status: "completed",
+                    },
+                  });
+                }
+                return { stopReason: "end_turn" as const };
+              }),
+          });
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          yield* runtime.events.pipe(
+            Stream.runForEach((event) => Queue.offer(events, event)),
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          );
+          for (let i = 0; i < 15; i++) yield* Effect.yieldNow;
+          const turn1Events = Array.from(yield* Queue.takeAll(events));
+          const turn1Errors = turn1Events.filter(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "error",
+          );
+          // Attempt 1's native transcript error suppresses the duplicate Attempt 1 inbox notice.
+          assert.lengthOf(turn1Errors, 1);
+          assert.strictEqual(
+            turn1Errors[0]?.type === "turn_item.updated" && turn1Errors[0].turnItem.type === "error"
+              ? turn1Errors[0].turnItem.failure.message
+              : null,
+            "Attempt 1 native transcript error",
+          );
+
+          // Turn 2: Attempt 2 fails with a new inbox notice without writing a new transcript step.
+          attempt = 2;
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              now: yield* DateTime.now,
+              ordinal: 2,
+            }),
+          );
+          for (let i = 0; i < 15; i++) yield* Effect.yieldNow;
+          const turn2Events = Array.from(yield* Queue.takeAll(events));
+          const turn2Errors = turn2Events.filter(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "error",
+          );
+          assert.lengthOf(turn2Errors, 1);
+          assert.strictEqual(
+            turn2Errors[0]?.type === "turn_item.updated" && turn2Errors[0].turnItem.type === "error"
+              ? turn2Errors[0].turnItem.failure.message
+              : null,
+            "UNAVAILABLE (code 503): Retry failed to start",
+          );
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
   });
 });

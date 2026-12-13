@@ -3275,11 +3275,16 @@ function subagentTranscriptRepliesSettled(
 }
 
 function outlivingFailureReportKey(report: AcpOutlivingSubagentFailureReport): string {
-  return report.failures
+  const failuresKey = report.failures
     .map(
       (failure) => `${failure.itemId ?? ""}\u0001${failure.childKey ?? ""}\u0001${failure.message}`,
     )
     .join("\0");
+  const cleanKey =
+    report.cleanSiblingChildKeys === undefined
+      ? ""
+      : `\u0002${report.cleanSiblingChildKeys.join("\u0001")}`;
+  return `${failuresKey}${cleanKey}`;
 }
 
 function outlivingFailureReportMessage(report: AcpOutlivingSubagentFailureReport): string {
@@ -6916,20 +6921,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               let changed = false;
               const seenIds = new Set<string>();
-              const latestNativeKindByChild = new Map<string, AcpSubagentTranscriptEntry["kind"]>();
+              const latestProjectedKindByChild = new Map<
+                string,
+                AcpSubagentTranscriptEntry["kind"]
+              >();
               for (const entry of entries) {
                 if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
                 seenIds.add(entry.itemId);
-                latestNativeKindByChild.set(entry.childKey ?? "", entry.kind);
                 if (yield* projectSubagentTranscriptEntry(subagent, entry)) {
                   changed = true;
                   subagent.transcriptExecutionEntryIds.add(entry.itemId);
+                  latestProjectedKindByChild.set(entry.childKey ?? "", entry.kind);
                 }
                 if (subagent.transcriptExecutionEntryIds.has(entry.itemId)) {
                   subagent.lastTranscriptEntryKinds.set(entry.childKey ?? "", entry.kind);
                 }
               }
-              for (const [childKey, kind] of latestNativeKindByChild) {
+              for (const [childKey, kind] of latestProjectedKindByChild) {
                 if (kind === "error") {
                   subagent.transcriptTrailingErrorChildKeys.add(childKey);
                 } else {
@@ -7400,7 +7408,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               for (let index = 0; index < failureReport.failures.length; index += 1) {
                 const failure = failureReport.failures[index]!;
                 const childKey = failure.childKey ?? "";
-                if (subagent.transcriptTrailingErrorChildKeys.has(childKey)) continue;
+                if (subagent.transcriptTrailingErrorChildKeys.has(childKey)) {
+                  if (failure.itemId !== undefined) {
+                    subagent.transcriptEntryFingerprints.set(failure.itemId, "native-error");
+                  } else {
+                    subagent.projectedGenericFailureChildKeys.add(childKey);
+                  }
+                  continue;
+                }
                 if (failure.itemId === undefined) {
                   if (subagent.projectedGenericFailureChildKeys.has(childKey)) continue;
                   subagent.projectedGenericFailureChildKeys.add(childKey);
@@ -8339,6 +8354,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     subagent.turnItemOrdinal = yield* resolveItemOrdinal(context, taskId);
                   }
                   subagent.lifecycleEpoch += 1;
+                  for (const failure of failureReport.failures) {
+                    subagent.transcriptTrailingErrorChildKeys.delete(failure.childKey ?? "");
+                  }
                   subagent.task = {
                     ...subagent.task,
                     completedAt: null,

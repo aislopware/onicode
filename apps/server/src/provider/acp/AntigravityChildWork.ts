@@ -1871,7 +1871,7 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   },
 );
 
-type ChildReportKind = "message" | "idle" | "canceled" | "error";
+type ChildReportKind = "message" | "idle" | "silent_idle" | "canceled" | "error";
 
 interface MessageInstant {
   readonly ms: number;
@@ -1915,11 +1915,11 @@ function classifyParentInboxChildReport(message: ChildMessage):
     typeof metaChildId === "string" && NATIVE_ID.test(metaChildId) ? metaChildId : undefined;
 
   if (validMetaChildId !== undefined) {
-    if (
-      content.startsWith(`Subagent ${validMetaChildId} has gone idle`) ||
-      content.startsWith(`Subagent ${validMetaChildId} went idle without reporting`)
-    ) {
+    if (content.startsWith(`Subagent ${validMetaChildId} has gone idle`)) {
       return { childId: validMetaChildId, kind: "idle" };
+    }
+    if (content.startsWith(`Subagent ${validMetaChildId} went idle without reporting`)) {
+      return { childId: validMetaChildId, kind: "silent_idle" };
     }
     if (content.startsWith(SUBAGENT_ERROR_PREFIX)) {
       const marker = ` with id "${validMetaChildId}" encountered an error and has either stopped or failed to start execution:`;
@@ -1973,10 +1973,11 @@ function compareInstant(left: MessageInstant, right: MessageInstant): number {
 }
 
 const REPORT_KIND_TIE_PRIORITY: Readonly<Record<ChildReportKind, number>> = {
-  idle: 0,
-  message: 1,
-  canceled: 2,
-  error: 3,
+  silent_idle: 0,
+  idle: 1,
+  message: 2,
+  canceled: 3,
+  error: 4,
 };
 
 function isNewerChildReport(candidate: ChildReport, current: ChildReport): boolean {
@@ -2016,6 +2017,7 @@ const isStopNotice = (message: ChildMessage) =>
  */
 async function readParentInbox(profileRoot: string, rootSessionId: string) {
   const reported = new Map<string, ChildReport>();
+  const undatedReported = new Map<string, ChildReport>();
   const systemHalts = new Map<string, ChildReport>();
   const latestDatedMessage = new Map<string, MessageInstant>();
   let stoppedAt: number | undefined;
@@ -2033,9 +2035,12 @@ async function readParentInbox(profileRoot: string, rootSessionId: string) {
           ? { stepIndex: message.sourceMetadata.stepIndex }
           : {}),
       };
-      const existing = reported.get(classified.childId);
+      // Dated reports form a total order; undated reports only stand when no dated report exists,
+      // so an undated reply can never shadow a dated error or block a newer dated wake.
+      const target = Number.isFinite(instant.ms) ? reported : undatedReported;
+      const existing = target.get(classified.childId);
       if (existing === undefined || isNewerChildReport(next, existing)) {
-        reported.set(classified.childId, next);
+        target.set(classified.childId, next);
       }
       if (next.kind === "error" || next.kind === "canceled") {
         const existingHalt = systemHalts.get(classified.childId);
@@ -2052,6 +2057,11 @@ async function readParentInbox(profileRoot: string, rootSessionId: string) {
     const noticeAt = isStopNotice(message) ? messageTime(message, Number.NaN) : Number.NaN;
     if (!Number.isNaN(noticeAt)) stoppedAt = Math.max(stoppedAt ?? noticeAt, noticeAt);
   });
+  for (const [childId, undated] of undatedReported) {
+    if (!reported.has(childId)) {
+      reported.set(childId, undated);
+    }
+  }
   // A strictly newer dated message from a worker proves it resumed past an earlier system halt,
   // while undated board posts never shadow dated halts.
   for (const [childId, halt] of systemHalts) {
@@ -2299,10 +2309,6 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
               continue;
             }
           }
-          if (swarmMember.parked) {
-            await recordSettled(childId, swarmMember, childMessages, true);
-            continue;
-          }
           if (parentInbox !== null && parentInbox.stoppedAt !== undefined) {
             childMessages ??= await readInbox(profileRoot, childId).catch(() => undefined);
             if (
@@ -2312,6 +2318,10 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
               await recordSettled(childId, swarmMember, childMessages, false);
               continue;
             }
+          }
+          if (swarmMember.parked) {
+            await recordSettled(childId, swarmMember, childMessages, true);
+            continue;
           }
         } else {
           const parentInbox = await getParent();
@@ -2587,11 +2597,14 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
       profileRoot,
       input.rootSessionId,
     );
-    const memberIds = [...swarmMembers.entries()]
-      .flatMap(([conversationId, member]) =>
-        member.killed || (member.stopped && !member.failed) ? [] : [conversationId],
-      )
-      .sort();
+    const liveMembers = [...swarmMembers.entries()].filter(
+      ([, member]) => !member.killed && !member.stopped,
+    );
+    const scopedMembers =
+      liveMembers.length > MAX_DETACHED_CHILDREN
+        ? liveMembers.filter(([, member]) => member.working)
+        : liveMembers;
+    const memberIds = scopedMembers.map(([conversationId]) => conversationId).sort();
     if (memberIds.length === 0 || memberIds.length > MAX_DETACHED_CHILDREN) return undefined;
     const parentInbox = await readParentInbox(profileRoot, input.rootSessionId).catch(() => null);
     const haltedByInbox = new Set<string>();
