@@ -9109,3 +9109,4 @@ a0cca074c7	take	clean port
 6e60067ac0	take	clean port
 b55844a66c	take	clean port; preserved env: context.env in maintenanceResolver.ts and skills imports in ProviderRegistry.ts
 95b847df76	take	adapted restartSteerPrompt to Onicode isNativeCommandMessage, preserved promptedResume/usageEstimated/pluginsSupported/appContextDelivered
+3b2dd81590	take	perf(server): store execution node provider IDs only in payload_json
