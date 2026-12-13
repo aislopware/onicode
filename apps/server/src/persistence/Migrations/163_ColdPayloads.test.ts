@@ -30,7 +30,7 @@ describe("163_ColdPayloads", () => {
         )
       `;
 
-      const executed = yield* runMigrations();
+      const executed = yield* runMigrations({ toMigrationInclusive: 163 });
       assert.deepStrictEqual(executed, [[163, "ColdPayloads"]]);
 
       const columns = yield* sql<{ readonly name: string; readonly type: string }>`
@@ -70,7 +70,7 @@ describe("163_ColdPayloads", () => {
   it.effect("is idempotent when re-executed on an existing table with rows", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
+      yield* runMigrations({ toMigrationInclusive: 163 });
 
       const sha = new Uint8Array(32).fill(7);
       const data = new Uint8Array([1, 2, 3, 4]);
