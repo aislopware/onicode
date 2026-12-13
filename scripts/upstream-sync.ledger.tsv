@@ -9085,3 +9085,4 @@ f9a40fae1f	take	preserved codexContextParts import in CodexAdapterV2.ts
 2b3f6696bc	take	clean port
 34977e48f5	take	preserved Onicode graphemeFloor shortenTitle in AgentSessionScanner.ts
 3179fe2693	take	preserved Onicode IME-safe type=text on SidebarInput
+11a3ba04ec	take	clean port
