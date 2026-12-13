@@ -13,6 +13,7 @@ import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
@@ -219,6 +220,11 @@ function resolvePosixPath(base: string, relative: string): string {
   return base.startsWith("/") ? `/${parts.join("/")}` : parts.join("/") || ".";
 }
 
+function hasRelativePosixPathEntry(pathValue: string | undefined): boolean {
+  if (pathValue === undefined || pathValue === "") return false;
+  return pathValue.split(":").some((entry) => !entry.startsWith("/"));
+}
+
 function resolveRelativeEnvPath(env: NodeJS.ProcessEnv, cwd: string): NodeJS.ProcessEnv {
   const pathValue = env.PATH;
   if (pathValue === undefined || pathValue === "") return env;
@@ -241,10 +247,14 @@ export const isExecutableOnPath = Effect.fnUntraced(function* (
   const resolveExecutable = yield* SpawnExecutableResolution;
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
-  const effectiveEnv =
-    options?.cwd !== undefined && platform !== "win32"
-      ? resolveRelativeEnvPath(env, options.cwd)
-      : env;
+  let effectiveEnv = env;
+  if (options?.cwd !== undefined && platform !== "win32" && hasRelativePosixPathEntry(env.PATH)) {
+    const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const physicalCwd = Option.isSome(fs)
+      ? yield* fs.value.realPath(options.cwd).pipe(Effect.orElseSucceed(() => options.cwd!))
+      : options.cwd;
+    effectiveEnv = resolveRelativeEnvPath(env, physicalCwd);
+  }
   const path = yield* Effect.promise(async () =>
     resolveExecutable(executable, platform, effectiveEnv),
   );

@@ -149,6 +149,7 @@ type ReclaimRequest = {
   readonly file: FileSystem.File.Info;
   readonly requestedAt: bigint;
   readonly restart: Effect.Effect<void>;
+  readonly onRewriteComplete?: () => void;
 };
 
 // Only the server run that accepted the request may act on it. A crash drops the request.
@@ -385,7 +386,17 @@ const make = Effect.gen(function* () {
           return summary;
         });
         // A stop can cancel the checks. Once shutdown starts writing, finish through search and checkpoint.
-        return yield* onExit ? Effect.uninterruptible(rewrite) : rewrite;
+        return yield* onExit
+          ? Effect.uninterruptible(
+              rewrite.pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    target.onRewriteComplete?.();
+                  }),
+                ),
+              ),
+            )
+          : rewrite;
       }).pipe(
         Effect.provide(
           ProjectionMaintenance.layer.pipe(
@@ -512,10 +523,20 @@ export const withReclaimOnExit = Effect.fnUntraced(function* <E, R>(
 ) {
   const pending = yield* Deferred.make<ReclaimRequest>();
   let finished = false;
+  let rewrote = false;
   const recordCancel = Effect.gen(function* () {
     if (finished || !(yield* Deferred.isDone(pending))) return;
     const fs = yield* FileSystem.FileSystem;
     const failure = reclaimFailurePath(yield* Path.Path, paths.dbPath);
+    if (rewrote) {
+      yield* fs
+        .remove(failure, { force: true })
+        .pipe(
+          Effect.andThen(Effect.logInfo("Reclaimed database space before service stop")),
+          Effect.ignoreCause,
+        );
+      return;
+    }
     yield* fs
       .writeFileString(
         failure,
@@ -531,7 +552,12 @@ export const withReclaimOnExit = Effect.fnUntraced(function* <E, R>(
     // Give the RPC time to reply before the race interrupts the server and closes its database.
     Deferred.await(pending).pipe(Effect.tap(() => Effect.sleep("500 millis"))),
   ).pipe(Effect.onInterrupt(() => recordCancel));
-  yield* runRequestedReclaim(paths, request).pipe(
+  yield* runRequestedReclaim(paths, {
+    ...request,
+    onRewriteComplete: () => {
+      rewrote = true;
+    },
+  }).pipe(
     Effect.provide(layer),
     Effect.tap(() =>
       Effect.sync(() => {

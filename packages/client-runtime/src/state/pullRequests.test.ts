@@ -3642,13 +3642,39 @@ it("keeps a newer detail mergeability verdict when an older detail response arri
   expect(afterOlder).toBe(afterNewer);
   expect(afterOlder[0]?.mergeability).toBe("mergeable");
 
-  const newestDetail = {
+  // An equal verdict at a newer observation still advances the baseline so stale verdicts lose.
+  const repeatedNewer = {
+    ...baseEntry,
+    mergeability: "mergeable" as const,
+    observedAt: 500,
+  };
+  const afterRepeated = withObservedPullRequestMergeability(
+    afterOlder,
+    actionReference,
+    repeatedNewer,
+  );
+  expect(afterRepeated).toBe(afterOlder);
+
+  const staleAfterRepeat = {
     ...baseEntry,
     mergeability: "conflicting" as const,
     observedAt: 400,
   };
+  const afterStale = withObservedPullRequestMergeability(
+    afterRepeated,
+    actionReference,
+    staleAfterRepeat,
+  );
+  expect(afterStale).toBe(afterRepeated);
+  expect(afterStale[0]?.mergeability).toBe("mergeable");
+
+  const newestDetail = {
+    ...baseEntry,
+    mergeability: "conflicting" as const,
+    observedAt: 600,
+  };
   const afterNewest = withObservedPullRequestMergeability(
-    afterOlder,
+    afterStale,
     actionReference,
     newestDetail,
   );

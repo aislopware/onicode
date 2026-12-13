@@ -218,21 +218,27 @@ it.effect("resolves relative POSIX PATH entries against the probe cwd before ski
     );
     const verdict = yield* refineUnknownRemoteProvider({
       specs: [spec],
-      cwd: "/repo/worktree",
+      cwd: "/work/alias/repo",
       context: { provider: unknownRemoteProvider(remote), remoteName: "origin", remoteUrl },
       process: {
         run: () => Effect.die("managed-cli uses its host process"),
       },
     });
-    assert.strictEqual(resolvedPathEnv, "/repo/worktree/bin:/usr/bin");
+    assert.strictEqual(resolvedPathEnv, "/work/actual/bin:/usr/bin");
     assert.strictEqual(verdict.provider?.kind, "gitlab");
     assert.strictEqual(verdict.settled, true);
   }).pipe(
     Effect.provideService(HostProcess.Platform, "darwin"),
-    Effect.provideService(HostProcess.Environment, { PATH: "./bin:/usr/bin" }),
+    Effect.provideService(HostProcess.Environment, { PATH: "../bin:/usr/bin" }),
+    Effect.provide(
+      FileSystem.layerNoop({
+        realPath: (target) =>
+          Effect.succeed(target === "/work/alias/repo" ? "/work/actual/repo" : target),
+      }),
+    ),
     Effect.provideService(SpawnExecutableResolution, (_cmd, _platform, env) => {
       resolvedPathEnv = env.PATH;
-      return env.PATH?.includes("/repo/worktree/bin") ? "/repo/worktree/bin/glab" : undefined;
+      return env.PATH?.includes("/work/actual/bin") ? "/work/actual/bin/glab" : undefined;
     }),
   );
 });

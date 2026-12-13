@@ -687,11 +687,7 @@ const observedMergeabilityOrderByEntry = new WeakMap<
   PullRequestStatusOrder
 >();
 
-/**
- * Whether a row should take a detail read's merge verdict: hosts calculate it lazily, so a list
- * read can say unknown while a later detail read of the same open pull request knows.
- */
-export function acceptsObservedMergeability(
+function isNewerObservedMergeability(
   entry: PullRequestListEntry,
   observed: Pick<
     PullRequestSummary,
@@ -703,7 +699,6 @@ export function acceptsObservedMergeability(
     observed.state !== "open" ||
     observed.mergeability === undefined ||
     observed.mergeability === "unknown" ||
-    observed.mergeability === entry.mergeability ||
     observed.headBranch !== entry.headBranch ||
     observed.baseBranch !== entry.baseBranch
   )
@@ -712,6 +707,22 @@ export function acceptsObservedMergeability(
   // Without server timestamps the observation is the later arrival.
   const order = comparePullRequestSummaries(baseline, observed);
   return order > 0 || (order === 0 && baseline.observedAt === undefined);
+}
+
+/**
+ * Whether a row should take a detail read's merge verdict: hosts calculate it lazily, so a list
+ * read can say unknown while a later detail read of the same open pull request knows.
+ */
+export function acceptsObservedMergeability(
+  entry: PullRequestListEntry,
+  observed: Pick<
+    PullRequestSummary,
+    "state" | "mergeability" | "headBranch" | "baseBranch" | "updatedAt" | "observedAt"
+  >,
+): boolean {
+  return (
+    observed.mergeability !== entry.mergeability && isNewerObservedMergeability(entry, observed)
+  );
 }
 
 /** Listing rows with a detail read's newer merge verdict; the same array when none change. */
@@ -725,16 +736,21 @@ export function withObservedPullRequestMergeability<Entry extends PullRequestLis
     if (
       !samePullRequest(entry, reference) ||
       observed.mergeability === undefined ||
-      !acceptsObservedMergeability(entry, observed)
+      !isNewerObservedMergeability(entry, observed)
     )
       return entry;
-    changed = true;
-    const updated = { ...entry, mergeability: observed.mergeability };
-    observedMergeabilityOrderByEntry.set(updated, {
+    const order: PullRequestStatusOrder = {
       state: observed.state,
       updatedAt: observed.updatedAt,
       observedAt: observed.observedAt,
-    });
+    };
+    if (observed.mergeability === entry.mergeability) {
+      observedMergeabilityOrderByEntry.set(entry, order);
+      return entry;
+    }
+    changed = true;
+    const updated = { ...entry, mergeability: observed.mergeability };
+    observedMergeabilityOrderByEntry.set(updated, order);
     return updated;
   });
   return changed ? next : entries;

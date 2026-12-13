@@ -443,5 +443,83 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         );
       }),
     );
+
+    it.effect("does not record cancellation when interrupted after the rewrite finishes", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "oni-interrupt-after-rewrite-" }),
+        );
+        const dbPath = path.join(dir, "userdata", "statev2.sqlite");
+        const failure = DatabaseMaintenance.reclaimFailurePath(path, dbPath);
+        yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`PRAGMA auto_vacuum = NONE`;
+          yield* sql`VACUUM`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        yield* fs.writeFileString(failure, "stale failure");
+
+        const file = yield* fs.stat(dbPath);
+        const requestedAt = yield* Clock.currentTimeNanos;
+        const clock = yield* Clock.Clock;
+        const restarted = yield* Deferred.make<void>();
+        const postRewriteStat = yield* Deferred.make<void>();
+        const releaseStat = yield* Deferred.make<void>();
+        let dbStatCount = 0;
+
+        const fiber = yield* DatabaseMaintenance.withReclaimOnExit(
+          {
+            dbPath,
+            serverRuntimeStatePath: path.join(path.dirname(dbPath), "server-runtime.json"),
+          },
+          Effect.gen(function* () {
+            const pending = yield* DatabaseMaintenance.ReclaimOnExit;
+            if (!pending) return yield* Effect.die("Missing restart handler");
+            yield* Deferred.succeed(pending, {
+              file,
+              requestedAt,
+              restart: Deferred.succeed(restarted, undefined).pipe(Effect.asVoid),
+            });
+            return yield* Effect.never;
+          }),
+        ).pipe(
+          Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.void }),
+          Effect.provideService(Layer.CurrentMemoMap, yield* Layer.makeMemoMap),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (target) => {
+              if (target !== dbPath) return fs.stat(target);
+              dbStatCount += 1;
+              // 1st stat: locate(), 2nd stat: pre-rewrite sameDatabase(), 3rd stat: post-rewrite afterBytes.
+              return dbStatCount === 3
+                ? Deferred.succeed(postRewriteStat, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseStat)),
+                    Effect.andThen(fs.stat(target)),
+                  )
+                : fs.stat(target);
+            },
+          }),
+          Effect.forkChild,
+        );
+        yield* Effect.raceFirst(Deferred.await(postRewriteStat), Fiber.join(fiber));
+        assert.isTrue(yield* Deferred.isDone(postRewriteStat));
+        yield* Effect.sync(() => fiber.interruptUnsafe());
+        yield* Deferred.succeed(releaseStat, undefined);
+        yield* Fiber.await(fiber);
+
+        assert.isFalse(yield* Deferred.isDone(restarted));
+        assert.isFalse(yield* fs.exists(failure));
+        const autoVacuum = yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`,
+        ).pipe(
+          Effect.map((rows) => rows[0]?.auto_vacuum),
+          Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })),
+        );
+        assert.equal(autoVacuum, 2);
+      }),
+    );
   },
 );
