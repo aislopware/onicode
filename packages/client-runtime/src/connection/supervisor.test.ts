@@ -6,6 +6,7 @@ import {
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -525,6 +526,31 @@ describe("EnvironmentSupervisor", () => {
 
       expect(yield* Ref.get(harness.prepareCount)).toBe(2);
     }),
+  );
+
+  it.effect("a network change during failed setup shortens one wait and preserves backoff", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: () => Effect.sleep("100 millis").pipe(Effect.andThen(Effect.fail(transient()))),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      // The harness draws the maximum jitter. Even repeated wakes during setup
+      // must leave the third failure on its original rung.
+      for (const [index, delay] of [2_000, 2_000, 8_000].entries()) {
+        if (index > 0) yield* harness.wake("network-changed");
+        yield* TestClock.adjust("100 millis");
+        const state = yield* SubscriptionRef.get(supervisor.state);
+        expect(state).toMatchObject({
+          phase: "backoff",
+          attempt: index + 1,
+          retryAt: (yield* Clock.currentTimeMillis) + delay,
+        });
+        yield* TestClock.adjust(delay);
+      }
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect.each([

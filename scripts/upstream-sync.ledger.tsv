@@ -9089,3 +9089,4 @@ f9a40fae1f	take	preserved codexContextParts import in CodexAdapterV2.ts
 fdb7477d59	take	preserved CircleXIcon alias and isImeKeyDown in PullRequestReviewForm.tsx; applied 11-locale web i18n delta cleanly
 a9047b0d59	take	clean port
 7cf168357d	skip	removed hosted T3 legal WebView screen (SettingsLegalDocumentRouteScreen.tsx); apps/mobile/src/features/settings has no WebView screens
+6337416e54	take	kept Onicode's requestUnanswered in rpc/session.ts (already parks on replyAwaited Latch, excludes stream/notification RPCs, rolls back failed sends, tracks exact oldest-request age); ported wokeDuringSetup/retryAfterWake in supervisor.ts + test without removed Relay/approval-pending paths
