@@ -93,6 +93,12 @@ describe("splitMarkdownBlocks", () => {
     "See [a](https://example.com/`foo) `x` <details> `y`\n\nbody</details>",
     'See [a](https://example.com "\\\\`") `x` <details> `y`\n\nbody</details>',
     'See [a](https://example.com\n"`") `x` <details> `y`\n\nbody</details>',
+    "See https://x.com/`a `b` <details> `c`\n\nbody</details>",
+    "See http://x.com/`a `b` <details> `c`\n\nbody</details>",
+    "See ftp://x.com/`a `b` <details> `c`\n\nbody</details>",
+    "See www.x.com/`a `b` <details> `c`\n\nbody</details>",
+    "See HTTPS://x.com/`a `b` <details> `c`\n\nbody</details>",
+    "See https://x.com/`a and `foo\nbar` <details> `c`\n\nbody</details>",
     'See `a` <span title="`"> `x` <details> `y`\n\nbody</details>',
     'See \\\\<span title="`"> `x` <details> `y`\n\nbody</details>',
     'See <span title="\\`"> `x` <details> `y`\n\nbody</details>',
@@ -161,6 +167,14 @@ describe("splitMarkdownBlocks", () => {
     ]);
     expect(splitMarkdownBlocks("Use `<details>` in [docs](https://example.com)\n\nb")).toEqual([
       "Use `<details>` in [docs](https://example.com)\n\n",
+      "b",
+    ]);
+    expect(splitMarkdownBlocks("See https://example.com and `<details>`\n\nb")).toEqual([
+      "See https://example.com and `<details>`\n\n",
+      "b",
+    ]);
+    expect(splitMarkdownBlocks("See `https://x.com/` and `<details>`\n\nb")).toEqual([
+      "See `https://x.com/` and `<details>`\n\n",
       "b",
     ]);
     expect(
