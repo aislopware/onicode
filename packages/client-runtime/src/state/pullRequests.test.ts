@@ -64,6 +64,7 @@ import {
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
   pullRequestRefreshMatchesStack,
+  withObservedPullRequestMergeability,
 } from "./pullRequests.ts";
 import { createIssueEnvironmentAtoms } from "./issues.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
@@ -1008,6 +1009,47 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
     // Only a read can place a row the listing did not hold.
     yield* AtomRegistry.getResult(registry, merged, { suspendOnWaiting: true });
     expect(reads).toEqual(["list:merged"]);
+  }),
+);
+
+it.effect("shows a detail read's merge verdict in loaded list rows of the same branches", () =>
+  Effect.gen(function* () {
+    let detail: PullRequestListEntry = {
+      ...actionListEntry,
+      mergeability: "conflicting",
+      observedAt: 300,
+    };
+    const client = actionReplyClient({
+      [WS_METHODS.pullRequestsDetail]: () => Effect.sync(() => detail),
+      [WS_METHODS.pullRequestsList]: () =>
+        Effect.succeed({
+          entries: [{ ...actionListEntry, observedAt: 100 }],
+          viewers: {},
+          providers: [],
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        }),
+    });
+    const { atoms, registry } = yield* makeTestRuntime(client, undefined, false);
+    const list = atoms.list({ environmentId: TARGET.environmentId, input: { state: "open" } });
+    const detailAtom = atoms.detail({
+      environmentId: TARGET.environmentId,
+      input: actionReference,
+    });
+    registry.mount(list);
+    registry.mount(detailAtom);
+    yield* Effect.promise(() => executeAtomQuery(registry, list));
+    const mergeability = () =>
+      Option.getOrThrow(AsyncResult.value(registry.get(list))).entries[0]?.mergeability;
+
+    yield* Effect.promise(() => executeAtomQuery(registry, detailAtom));
+    expect(mergeability()).toBe("conflicting");
+
+    // A retargeted pull request's verdict is not this row's.
+    detail = { ...detail, baseBranch: "release", mergeability: "mergeable", observedAt: 400 };
+    yield* Effect.promise(() => executeAtomQuery(registry, detailAtom, { refresh: true }));
+    expect(mergeability()).toBe("conflicting");
   }),
 );
 
@@ -3574,3 +3616,67 @@ it.effect(
       }),
     ),
 );
+
+it("keeps a newer detail mergeability verdict when an older detail response arrives later", () => {
+  const baseEntry: PullRequestListEntry = {
+    ...actionListEntry,
+    mergeability: "conflicting",
+    observedAt: 100,
+  };
+  const newerDetail = {
+    ...baseEntry,
+    mergeability: "mergeable" as const,
+    observedAt: 300,
+  };
+  const olderDetail = {
+    ...baseEntry,
+    mergeability: "conflicting" as const,
+    observedAt: 200,
+  };
+
+  const afterNewer = withObservedPullRequestMergeability([baseEntry], actionReference, newerDetail);
+  expect(afterNewer[0]?.mergeability).toBe("mergeable");
+  expect(afterNewer[0]?.observedAt).toBe(100);
+
+  const afterOlder = withObservedPullRequestMergeability(afterNewer, actionReference, olderDetail);
+  expect(afterOlder).toBe(afterNewer);
+  expect(afterOlder[0]?.mergeability).toBe("mergeable");
+
+  // An equal verdict at a newer observation still advances the baseline so stale verdicts lose.
+  const repeatedNewer = {
+    ...baseEntry,
+    mergeability: "mergeable" as const,
+    observedAt: 500,
+  };
+  const afterRepeated = withObservedPullRequestMergeability(
+    afterOlder,
+    actionReference,
+    repeatedNewer,
+  );
+  expect(afterRepeated).toBe(afterOlder);
+
+  const staleAfterRepeat = {
+    ...baseEntry,
+    mergeability: "conflicting" as const,
+    observedAt: 400,
+  };
+  const afterStale = withObservedPullRequestMergeability(
+    afterRepeated,
+    actionReference,
+    staleAfterRepeat,
+  );
+  expect(afterStale).toBe(afterRepeated);
+  expect(afterStale[0]?.mergeability).toBe("mergeable");
+
+  const newestDetail = {
+    ...baseEntry,
+    mergeability: "conflicting" as const,
+    observedAt: 600,
+  };
+  const afterNewest = withObservedPullRequestMergeability(
+    afterStale,
+    actionReference,
+    newestDetail,
+  );
+  expect(afterNewest[0]?.mergeability).toBe("conflicting");
+});

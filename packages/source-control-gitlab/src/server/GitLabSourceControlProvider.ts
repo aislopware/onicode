@@ -22,6 +22,7 @@ import * as SourceControlProvider from "@onicode/source-control-core/server/Sour
 import {
   combinedAuthOutput,
   firstSafeAuthLine,
+  isExecutableOnPath,
   isMissingExecutable,
   matchFirst,
   parseCliHost,
@@ -320,6 +321,13 @@ export const makeDiscovery = Effect.gen(function* () {
               ? Effect.fail(new GitLabUnknownRemoteUnanswered())
               : Effect.succeed(provider);
           }),
+          Effect.when(
+            isExecutableOnPath(discovery.executable, { cwd }).pipe(
+              Effect.provideService(HostProcess.Platform, platform),
+              Effect.provideService(HostProcess.Environment, environment),
+            ),
+          ),
+          Effect.map(Option.getOrNull),
         );
     },
   } satisfies SourceControlManagedCliDiscoverySpec;

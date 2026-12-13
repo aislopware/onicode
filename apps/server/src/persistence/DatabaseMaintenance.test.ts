@@ -3,14 +3,17 @@ import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
+import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 import * as Sqlite from "./Sqlite.ts";
 
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
@@ -110,13 +113,71 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
       }),
     );
 
+    it.effect("refuses startup and offline repair without checkpointing an incompatible WAL", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "oni-incompatible-" });
+        const dbPath = path.join(directory, "statev2.sqlite");
+        const paths = {
+          dbPath,
+          serverRuntimeStatePath: path.join(directory, "server-runtime.json"),
+        };
+        yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+        const target = yield* maintenance.inspect(dbPath);
+
+        // Restore a crash snapshot with the new migration committed only in the WAL.
+        const main = yield* fs.readFile(dbPath);
+        const wal = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+            VALUES (${BUILD_MIGRATION_HEAD + 1}, 'FutureLayout')`;
+          return yield* fs.readFile(`${dbPath}-wal`);
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        yield* fs.writeFile(dbPath, main);
+        yield* fs.writeFile(`${dbPath}-wal`, wal);
+
+        yield* fs.writeFileString(path.join(directory, "reclaim-requested"), "0");
+        const startup = yield* DatabaseMaintenance.withReclaimOnExit(
+          paths,
+          Layer.launch(Sqlite.layerFromPath(dbPath)),
+        ).pipe(Effect.flip);
+        assert.equal(startup._tag, "MigrationError");
+        assert.isFalse(yield* fs.exists(DatabaseMaintenance.reclaimFailurePath(path, dbPath)));
+
+        const refused = yield* maintenance.compact(dbPath, target).pipe(Effect.flip);
+        assert.equal(refused._tag, "MigrationError");
+        assert.include(refused.message, "FutureLayout");
+        assert.deepEqual(yield* fs.readFile(dbPath), main);
+        assert.deepEqual(yield* fs.readFile(`${dbPath}-wal`), wal);
+      }),
+    );
+
     it.effect("runs a repair requested from Settings once and keeps its failure for Settings", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-requested-reclaim-" });
         const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
-        const files = DatabaseMaintenance.reclaimFiles(path, dbPath);
+        const failure = DatabaseMaintenance.reclaimFailurePath(path, dbPath);
+        const paths = {
+          dbPath,
+          serverRuntimeStatePath: path.join(path.dirname(dbPath), "server-runtime.json"),
+        };
+        const clock = yield* Clock.Clock;
+        const restarted = yield* Deferred.make<void>();
+        const restart = Deferred.succeed(restarted, undefined).pipe(Effect.asVoid);
+        const shutdown = (file: FileSystem.File.Info, requestedAt: bigint) =>
+          DatabaseMaintenance.withReclaimOnExit(
+            paths,
+            Effect.gen(function* () {
+              const pending = yield* DatabaseMaintenance.ReclaimOnExit;
+              if (!pending) return yield* Effect.die("Missing restart handler");
+              yield* Deferred.succeed(pending, { file, requestedAt, restart });
+              return yield* Effect.never;
+            }),
+          ).pipe(Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.void }));
         yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
         const autoVacuum = Effect.flatMap(
           SqlClient.SqlClient,
@@ -133,35 +194,64 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           yield* sql`INSERT INTO retained_data VALUES ('keep')`;
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
-        // Every server exit runs this; without a request it must leave the database alone.
-        yield* DatabaseMaintenance.runRequestedReclaim(dbPath);
+        const requestedAt = yield* Clock.monotonicTimeNanos;
+        const weekAgo = requestedAt - Duration.toNanosUnsafe(Duration.days(7));
+        const original = yield* fs.stat(dbPath);
+        // The launcher can stop this process while the final disk check is in flight.
+        const directory = yield* fs.realPath(path.dirname(dbPath));
+        const checking = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const interrupted = yield* shutdown(original, requestedAt).pipe(
+          Effect.provideService(Layer.CurrentMemoMap, yield* Layer.makeMemoMap),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (target) =>
+              target === directory
+                ? Deferred.succeed(checking, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                    Effect.andThen(fs.stat(target)),
+                  )
+                : fs.stat(target),
+          }),
+          Effect.forkChild,
+        );
+        yield* Effect.raceFirst(Deferred.await(checking), Fiber.join(interrupted));
+        yield* Effect.sync(() => interrupted.interruptUnsafe());
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.await(interrupted);
+        assert.isFalse(yield* Deferred.isDone(restarted));
         assert.equal(yield* autoVacuum, 0);
+        assert.equal(
+          yield* fs.readFileString(failure),
+          "Database space reclamation was canceled when the server stopped. Try again.",
+        );
 
-        yield* fs.writeFileString(files.request, "");
-        yield* fs.writeFileString(files.failure, "an earlier failure");
-        yield* DatabaseMaintenance.runRequestedReclaim(dbPath);
-        assert.isFalse(yield* fs.exists(files.request));
-        assert.isFalse(yield* fs.exists(files.failure));
+        yield* shutdown(original, weekAgo);
+        assert.equal(yield* autoVacuum, 0);
+        assert.equal(
+          yield* fs.readFileString(failure),
+          "The repair request expired. Request a new repair in Settings.",
+        );
+
+        const changed = "The database changed. Check storage and try again.";
+        yield* fs.rename(dbPath, `${dbPath}.old`);
+        yield* fs.copyFile(`${dbPath}.old`, dbPath);
+        yield* shutdown(original, requestedAt);
+        assert.equal(yield* autoVacuum, 0, "a request cannot transfer to a replacement file");
+        assert.equal(yield* fs.readFileString(failure), changed);
+
+        const file = yield* fs.stat(dbPath);
+        yield* shutdown(file, requestedAt);
+        assert.isFalse(yield* fs.exists(failure));
         assert.equal(yield* autoVacuum, 2);
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           assert.deepEqual(yield* sql`SELECT value FROM retained_data`, [{ value: "keep" }]);
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
 
-        const brokenPath = path.join(baseDir, "broken", "statev2.sqlite");
-        const broken = DatabaseMaintenance.reclaimFiles(path, brokenPath);
-        yield* fs.makeDirectory(path.dirname(brokenPath));
-        yield* fs.writeFileString(brokenPath, "not a database");
-        yield* fs.writeFileString(broken.request, "");
-        yield* DatabaseMaintenance.runRequestedReclaim(brokenPath);
-        assert.isFalse(
-          yield* fs.exists(broken.request),
-          "a failed repair must not rerun on every exit",
-        );
-        assert.equal(
-          yield* fs.readFileString(broken.failure),
-          new DatabaseMaintenance.DatabaseCompactError({ path: brokenPath, cause: null }).message,
-        );
+        // Same file, but someone already enabled incremental vacuum before shutdown.
+        yield* shutdown(file, requestedAt);
+        assert.equal(yield* fs.readFileString(failure), changed);
       }),
     );
 
@@ -209,10 +299,11 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
         const sizeBefore = (yield* fs.stat(dbPath)).size;
+        const target = yield* maintenance.inspect(dbPath);
         const refused = yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`SELECT value FROM retained_data`;
-          return yield* maintenance.compact(dbPath).pipe(Effect.flip);
+          return yield* maintenance.compact(dbPath, target).pipe(Effect.flip);
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
         assert.equal(refused._tag, "DatabaseInUseError");
         assert.equal((yield* fs.stat(dbPath)).size, sizeBefore);
@@ -222,7 +313,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         let activeNanos = 0n;
         const steps: string[] = [];
         const result = yield* maintenance
-          .compact(dbPath, (step) => Effect.sync(() => steps.push(step)))
+          .compact(dbPath, target, (step) => Effect.sync(() => steps.push(step)))
           .pipe(
             Effect.provideService(Clock.Clock, {
               ...clock,
@@ -267,9 +358,167 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const linked = path.join(home, "statev2.sqlite");
         yield* fs.symlink(path.join(data, "statev2.sqlite"), linked);
 
-        const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(linked, 2 ** 52);
-        assert.isNotNull(shortfall);
-        assert.equal(shortfall?.directory, yield* fs.realPath(data));
+        const shortfall = yield* DatabaseMaintenance.checkReclaimSpace(linked, 2 ** 52).pipe(
+          Effect.flip,
+        );
+        assert.strictEqual(shortfall._tag, "DatabaseInsufficientSpaceError");
+        assert.include(shortfall.message, yield* fs.realPath(data));
+      }),
+    );
+
+    it.effect("prefers TMP over TEMP on Windows to match SQLite GetTempPathW", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-win-tmp-" });
+        const dbPath = path.join(dir, "statev2.sqlite");
+        const validTmp = path.join(dir, "tmp-valid");
+        const missingTemp = path.join(dir, "temp-missing");
+        yield* fs.makeDirectory(validTmp);
+        yield* fs.writeFileString(dbPath, "");
+
+        yield* DatabaseMaintenance.checkReclaimSpace(dbPath, 1).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.Environment, { TMP: validTmp, TEMP: missingTemp }),
+        );
+
+        const err = yield* DatabaseMaintenance.checkReclaimSpace(dbPath, 1).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.Environment, { TMP: missingTemp, TEMP: validTmp }),
+          Effect.flip,
+        );
+        assert.strictEqual(err._tag, "DiskSpaceCheckError");
+      }),
+    );
+
+    it.effect("records cancellation when interrupted during the post-accept reply window", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-cancel-reply-" });
+        const dbPath = path.join(dir, "userdata", "statev2.sqlite");
+        const failure = DatabaseMaintenance.reclaimFailurePath(path, dbPath);
+        yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+        yield* fs.writeFileString(dbPath, "");
+        const file = yield* fs.stat(dbPath);
+        const requestedAt = yield* Clock.monotonicTimeNanos;
+        const clock = yield* Clock.Clock;
+        const sleeping = yield* Deferred.make<void>();
+        const releaseSleep = yield* Deferred.make<void>();
+        const restarted = yield* Deferred.make<void>();
+
+        const fiber = yield* DatabaseMaintenance.withReclaimOnExit(
+          {
+            dbPath,
+            serverRuntimeStatePath: path.join(path.dirname(dbPath), "server-runtime.json"),
+          },
+          Effect.gen(function* () {
+            const pending = yield* DatabaseMaintenance.ReclaimOnExit;
+            if (!pending) return yield* Effect.die("Missing restart handler");
+            yield* Deferred.succeed(pending, {
+              file,
+              requestedAt,
+              restart: Deferred.succeed(restarted, undefined).pipe(Effect.asVoid),
+            });
+            return yield* Effect.never;
+          }),
+        ).pipe(
+          Effect.provideService(Clock.Clock, {
+            ...clock,
+            sleep: () =>
+              Deferred.succeed(sleeping, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseSleep)),
+              ),
+          }),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(sleeping);
+        yield* Effect.sync(() => fiber.interruptUnsafe());
+        yield* Deferred.succeed(releaseSleep, undefined);
+        yield* Fiber.await(fiber);
+        assert.isFalse(yield* Deferred.isDone(restarted));
+        assert.equal(
+          yield* fs.readFileString(failure),
+          "Database space reclamation was canceled when the server stopped. Try again.",
+        );
+      }),
+    );
+
+    it.effect("does not record cancellation when interrupted after the rewrite finishes", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "oni-interrupt-after-rewrite-" }),
+        );
+        const dbPath = path.join(dir, "userdata", "statev2.sqlite");
+        const failure = DatabaseMaintenance.reclaimFailurePath(path, dbPath);
+        yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`PRAGMA auto_vacuum = NONE`;
+          yield* sql`VACUUM`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        yield* fs.writeFileString(failure, "stale failure");
+
+        const file = yield* fs.stat(dbPath);
+        const requestedAt = yield* Clock.monotonicTimeNanos;
+        const clock = yield* Clock.Clock;
+        const restarted = yield* Deferred.make<void>();
+        const postRewriteStat = yield* Deferred.make<void>();
+        const releaseStat = yield* Deferred.make<void>();
+        let dbStatCount = 0;
+
+        const fiber = yield* DatabaseMaintenance.withReclaimOnExit(
+          {
+            dbPath,
+            serverRuntimeStatePath: path.join(path.dirname(dbPath), "server-runtime.json"),
+          },
+          Effect.gen(function* () {
+            const pending = yield* DatabaseMaintenance.ReclaimOnExit;
+            if (!pending) return yield* Effect.die("Missing restart handler");
+            yield* Deferred.succeed(pending, {
+              file,
+              requestedAt,
+              restart: Deferred.succeed(restarted, undefined).pipe(Effect.asVoid),
+            });
+            return yield* Effect.never;
+          }),
+        ).pipe(
+          Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.void }),
+          Effect.provideService(Layer.CurrentMemoMap, yield* Layer.makeMemoMap),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (target) => {
+              if (target !== dbPath) return fs.stat(target);
+              dbStatCount += 1;
+              // 1st stat: locate(), 2nd stat: pre-rewrite sameDatabase(), 3rd stat: post-rewrite afterBytes.
+              return dbStatCount === 3
+                ? Deferred.succeed(postRewriteStat, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseStat)),
+                    Effect.andThen(fs.stat(target)),
+                  )
+                : fs.stat(target);
+            },
+          }),
+          Effect.forkChild,
+        );
+        yield* Effect.raceFirst(Deferred.await(postRewriteStat), Fiber.join(fiber));
+        assert.isTrue(yield* Deferred.isDone(postRewriteStat));
+        yield* Effect.sync(() => fiber.interruptUnsafe());
+        yield* Deferred.succeed(releaseStat, undefined);
+        yield* Fiber.await(fiber);
+
+        assert.isFalse(yield* Deferred.isDone(restarted));
+        assert.isFalse(yield* fs.exists(failure));
+        const autoVacuum = yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`,
+        ).pipe(
+          Effect.map((rows) => rows[0]?.auto_vacuum),
+          Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })),
+        );
+        assert.equal(autoVacuum, 2);
       }),
     );
   },

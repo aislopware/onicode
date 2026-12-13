@@ -129,7 +129,7 @@ export interface EventSinkV2Shape {
     >;
     /** Return no events unless this holds at commit time. */
     readonly onlyIf?: Effect.Effect<boolean>;
-    readonly guardPendingUserInputCancellations?: boolean;
+    readonly guardPendingRequestCancellations?: boolean;
     readonly guardCommandStatusRegressions?: boolean;
     /** Placed first in the same transaction, so this write cannot take a place ahead of them. */
     readonly reserveTurnItemPositions?: TurnItemPositionStore.TurnItemPositionReservation;
@@ -150,14 +150,14 @@ export interface EventSinkV2Shape {
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
     readonly onlyIf?: Effect.Effect<boolean>;
-    readonly guardPendingUserInputCancellations?: boolean;
+    readonly guardPendingRequestCancellations?: boolean;
     readonly guardCommandStatusRegressions?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
-    readonly guardPendingUserInputCancellations?: boolean;
+    readonly guardPendingRequestCancellations?: boolean;
     readonly guardCommandStatusRegressions?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
@@ -182,7 +182,7 @@ export interface EventSinkV2Shape {
   >;
   /** Commits only if the expected attempt and ordinal still own the provider thread, protecting newer attempts. */
   readonly writeIfProviderThreadOwner: (input: {
-    readonly guardPendingUserInputCancellations?: boolean;
+    readonly guardPendingRequestCancellations?: boolean;
     readonly guardCommandStatusRegressions?: boolean;
     readonly commandId?: CommandId;
     readonly providerThreadId: ProviderThreadId;
@@ -450,34 +450,28 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (
         events: ReadonlyArray<OrchestrationV2DomainEvent>,
         options: {
-          readonly guardPendingUserInputCancellations: boolean;
+          readonly guardPendingRequestCancellations: boolean;
           readonly guardCommandStatusRegressions: boolean;
         },
       ) {
-        const checkUserInputs =
-          options.guardPendingUserInputCancellations &&
+        const checkRequests =
+          options.guardPendingRequestCancellations &&
           events.some(
             (event) =>
-              event.type === "runtime-request.updated" &&
-              event.payload.kind === "user_input" &&
-              event.payload.status === "cancelled",
+              event.type === "runtime-request.updated" && event.payload.status === "cancelled",
           );
         const checkCommands =
           options.guardCommandStatusRegressions &&
           events.some(
             (event) => isGuardedCommandNodeEvent(event) || isGuardedCommandItemEvent(event),
           );
-        if (!checkUserInputs && !checkCommands) return events;
+        if (!checkRequests && !checkCommands) return events;
 
         const staleRequests = new Set<RuntimeRequestId>();
         const staleNodes = new Set<NodeId>();
-        if (checkUserInputs) {
+        if (checkRequests) {
           for (const event of events) {
-            if (
-              event.type !== "runtime-request.updated" ||
-              event.payload.kind !== "user_input" ||
-              event.payload.status !== "cancelled"
-            )
+            if (event.type !== "runtime-request.updated" || event.payload.status !== "cancelled")
               continue;
             const current = yield* projectionStore.getRuntimeRequest(
               event.threadId,
@@ -485,7 +479,7 @@ const layerBase: Layer.Layer<
             );
             if (
               current?.status !== "pending" ||
-              current.kind !== "user_input" ||
+              current.kind !== event.payload.kind ||
               current.providerTurnId !== event.payload.providerTurnId ||
               current.responseCapability.type === "message"
             ) {
@@ -536,7 +530,8 @@ const layerBase: Layer.Layer<
               break;
             case "turn-item.updated":
               if (
-                event.payload.type === "user_input_request" &&
+                (event.payload.type === "user_input_request" ||
+                  event.payload.type === "approval_request") &&
                 event.payload.status === "cancelled" &&
                 staleRequests.has(event.payload.requestId)
               ) {
@@ -1036,11 +1031,10 @@ const layerBase: Layer.Layer<
           if (input.reserveTurnItemPositions !== undefined)
             yield* turnItemPositions.reserve(input.reserveTurnItemPositions);
           const normalized = yield* normalizeEvents(
-            input.guardPendingUserInputCancellations === true ||
+            input.guardPendingRequestCancellations === true ||
               input.guardCommandStatusRegressions === true
               ? yield* guardProviderEvents(events, {
-                  guardPendingUserInputCancellations:
-                    input.guardPendingUserInputCancellations === true,
+                  guardPendingRequestCancellations: input.guardPendingRequestCancellations === true,
                   guardCommandStatusRegressions: input.guardCommandStatusRegressions === true,
                 })
               : events,
@@ -1122,11 +1116,11 @@ const layerBase: Layer.Layer<
             }
 
             const normalized = yield* normalizeEvents(
-              input.guardPendingUserInputCancellations === true ||
+              input.guardPendingRequestCancellations === true ||
                 input.guardCommandStatusRegressions === true
                 ? yield* guardProviderEvents(input.events, {
-                    guardPendingUserInputCancellations:
-                      input.guardPendingUserInputCancellations === true,
+                    guardPendingRequestCancellations:
+                      input.guardPendingRequestCancellations === true,
                     guardCommandStatusRegressions: input.guardCommandStatusRegressions === true,
                   })
                 : input.events,
@@ -1196,11 +1190,10 @@ const layerBase: Layer.Layer<
           }
 
           const normalized = yield* normalizeEvents(
-            input.guardPendingUserInputCancellations === true ||
+            input.guardPendingRequestCancellations === true ||
               input.guardCommandStatusRegressions === true
               ? yield* guardProviderEvents(input.events, {
-                  guardPendingUserInputCancellations:
-                    input.guardPendingUserInputCancellations === true,
+                  guardPendingRequestCancellations: input.guardPendingRequestCancellations === true,
                   guardCommandStatusRegressions: input.guardCommandStatusRegressions === true,
                 })
               : input.events,

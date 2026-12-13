@@ -7,10 +7,14 @@ import {
   refineUnknownRemoteProvider,
 } from "@onicode/source-control-core/server/discovery";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
+import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import { processOutput } from "@onicode/source-control-testing/TestSourceControlHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -148,5 +152,93 @@ self-hosted.example.test
     assert.deepStrictEqual(asked, [["glab", "auth", "status", "--hostname", scenario.host]]);
     assert.strictEqual(verdict.provider?.kind, "gitlab");
     assert.strictEqual(verdict.settled, true);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
+
+it.effect("skips missing glab during managed-cli unknown-remote refinement", () =>
+  Effect.gen(function* () {
+    const remoteUrl = "https://self-hosted.example.test/group/project.git";
+    const remote = parseGitRemoteHost(remoteUrl);
+    assert.ok(remote);
+    const spec = yield* GitLabSourceControlProvider.makeDiscovery.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: () => Effect.die("A missing glab CLI must not be launched"),
+            },
+          }),
+          FileSystem.layerNoop({
+            readFileString: () =>
+              Effect.succeed("hosts:\n  self-hosted.example.test:\n    use_keyring: true\n"),
+          }),
+          MacOsKeychain.layerConstant("locked"),
+        ),
+      ),
+    );
+    const verdict = yield* refineUnknownRemoteProvider({
+      specs: [spec],
+      cwd: "/repo",
+      context: { provider: unknownRemoteProvider(remote), remoteName: "origin", remoteUrl },
+      process: {
+        run: () => Effect.die("A missing glab CLI must not be launched"),
+      },
+    });
+    assert.strictEqual(verdict.provider, null);
+    assert.strictEqual(verdict.settled, true);
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(SpawnExecutableResolution, () => undefined),
+  ),
+);
+
+it.effect("resolves relative POSIX PATH entries against the probe cwd before skipping glab", () => {
+  let resolvedPathEnv: string | undefined;
+  return Effect.gen(function* () {
+    const remoteUrl = "https://self-hosted.example.test/group/project.git";
+    const remote = parseGitRemoteHost(remoteUrl);
+    assert.ok(remote);
+    const spec = yield* GitLabSourceControlProvider.makeDiscovery.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: () =>
+                Effect.succeed(
+                  processOutput(
+                    "self-hosted.example.test\n  ✓ Logged in to self-hosted.example.test as alice\n",
+                  ),
+                ),
+            },
+          }),
+          FileSystem.layerNoop({}),
+          MacOsKeychain.layerConstant("unlocked"),
+        ),
+      ),
+    );
+    const verdict = yield* refineUnknownRemoteProvider({
+      specs: [spec],
+      cwd: "/work/alias/repo",
+      context: { provider: unknownRemoteProvider(remote), remoteName: "origin", remoteUrl },
+      process: {
+        run: () => Effect.die("managed-cli uses its host process"),
+      },
+    });
+    assert.strictEqual(resolvedPathEnv, "/work/actual/bin:/usr/bin");
+    assert.strictEqual(verdict.provider?.kind, "gitlab");
+    assert.strictEqual(verdict.settled, true);
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.Environment, { PATH: "../bin:/usr/bin" }),
+    Effect.provide(
+      FileSystem.layerNoop({
+        realPath: (target) =>
+          Effect.succeed(target === "/work/alias/repo" ? "/work/actual/repo" : target),
+      }),
+    ),
+    Effect.provideService(SpawnExecutableResolution, (_cmd, _platform, env) => {
+      resolvedPathEnv = env.PATH;
+      return env.PATH?.includes("/work/actual/bin") ? "/work/actual/bin/glab" : undefined;
+    }),
+  );
+});

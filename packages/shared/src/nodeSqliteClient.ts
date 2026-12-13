@@ -212,6 +212,9 @@ const ROLLED_BACK_CODES = {
   errcode: 516,
   errstr: "abort due to ROLLBACK",
 };
+// incremental_vacuum yields one zero-column row per freed page. run() stops at the first.
+// Only drain small batches: zero and overflowing counts can vacuum the entire free list.
+const incrementalVacuum = /^\s*PRAGMA\s+incremental_vacuum\s*\(\s*[1-9]\d{0,3}\s*\)/i;
 
 // Inline worker source also runs in bundles and single-executable builds without module files.
 const workerSource = `
@@ -362,16 +365,11 @@ parentPort.on("message", (request) => {
       if (failure !== undefined) throw failure;
     }
     open = db.isTransaction;
-    if (!raw && params.length === 0 && /^\\s*PRAGMA\\s+incremental_vacuum(?:\\s*\\(\\s*\\d+\\s*\\))?\\s*;?\\s*$/i.test(sql)) {
-      operation = "execute";
-      db.exec(sql);
-      return reply({ id, rows: [] });
-    }
     operation = "prepare";
     const statement = prepare(sql, cached);
     operation = "execute";
     statement.setReadBigInts(safeIntegers);
-    if (statement.columns().length > 0) {
+    if (statement.columns().length > 0 || ${incrementalVacuum}.test(sql)) {
       const canceled = () => workerData.readOnly && Atomics.load(received, 1);
       // A sort or aggregate can scan the entire table before yielding its first row.
       if (canceled()) {
@@ -1037,7 +1035,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       if (cached !== undefined) {
         return cached;
       }
-      const value = statement.columns().length > 0;
+      const value = statement.columns().length > 0 || incrementalVacuum.test(statement.sourceSQL);
       statementReaderCache.set(statement, value);
       return value;
     };
@@ -1109,27 +1107,10 @@ const make = Effect.fn("makeWithDatabase")(function* (
         return result;
       });
 
-    // node:sqlite's StatementSync.run() only steps once, which stops zero-column multi-step
-    // PRAGMAs like `PRAGMA incremental_vacuum(N)` after 1 page; db.exec() steps to completion.
-    const MULTI_STEP_PRAGMA = /^\s*PRAGMA\s+incremental_vacuum(?:\s*\(\s*\d+\s*\))?\s*;?\s*$/i;
-    const execMultiStepPragma = (sql: string) =>
-      Effect.try({
-        try: () => {
-          db.exec(sql);
-          return [] as ReadonlyArray<any>;
-        },
-        catch: (cause) =>
-          new SqlError({
-            reason: classifyError(cause, "Failed to execute statement", "execute"),
-          }),
-      });
-
     const run = (sql: string, params: ReadonlyArray<unknown>, raw = false) =>
-      !raw && params.length === 0 && MULTI_STEP_PRAGMA.test(sql)
-        ? execMultiStepPragma(sql)
-        : Effect.flatMap(statementFor(sql, params), (statement) =>
-            runStatement(statement, params, raw ? "raw" : "rows"),
-          );
+      Effect.flatMap(statementFor(sql, params), (statement) =>
+        runStatement(statement, params, raw ? "raw" : "rows"),
+      );
     const runValues = (sql: string, params: ReadonlyArray<unknown>) =>
       Effect.flatMap(statementFor(sql, params), (statement) =>
         runStatement(statement, params, "values"),
@@ -1203,11 +1184,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       executeUnprepared(sql, params, rowTransform) {
         const effect = guarded(
           sql,
-          (params === undefined || params.length === 0) && MULTI_STEP_PRAGMA.test(sql)
-            ? execMultiStepPragma(sql)
-            : prepare(sql).pipe(
-                Effect.flatMap((statement) => runStatement(statement, params ?? [])),
-              ),
+          prepare(sql).pipe(Effect.flatMap((statement) => runStatement(statement, params ?? []))),
         );
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },

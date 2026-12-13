@@ -1,5 +1,6 @@
 import { SourceControlProviderKind } from "@onicode/contracts";
 import { normalizeGitRemoteUrl } from "@onicode/shared/git";
+import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import { refineUnknownRemoteProvider } from "@onicode/source-control-core/server/discovery";
 import { processOutput } from "@onicode/source-control-testing/TestSourceControlHost";
 import { assert, it } from "@effect/vitest";
@@ -133,7 +134,7 @@ it.effect.each([
         provider: SourceControlProviderKind.make(expectedProvider),
       });
       if (expectedProvider === "github") assert.strictEqual(authCalls, 0);
-    }),
+    }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
 );
 
 it.effect.each(["merge_requests"])(

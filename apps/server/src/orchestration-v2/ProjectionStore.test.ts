@@ -66,6 +66,8 @@ import {
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
   selectHistoryPageFromCursor,
+  THREAD_HISTORY_OUTLINE_PAGE_POLICY,
+  THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
@@ -4567,6 +4569,7 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
       threadId: ThreadId,
       runId: RunId,
       assistantRows: number,
+      offset = 0,
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
       const userMessageId = MessageId.make(`message:${runId}:user`);
@@ -4579,7 +4582,7 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
         payload: {
           id: runId,
           threadId,
-          ordinal: 1,
+          ordinal: offset + 1,
           providerInstanceId: instanceId,
           modelSelection,
           providerThreadId: null,
@@ -4604,7 +4607,7 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
           providerTurnId: null,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: index,
+          ordinal: offset + index,
           status: "completed",
           title: null,
           startedAt: at,
@@ -4670,7 +4673,255 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
       seen,
       full.projection.visibleTurnItems.map((row) => row.sourceItemId),
     );
+
+    // Two local turns fill the initial page even though neither is longer than a window.
+    yield* completedTurn(forkId, RunId.make("run:fork-long-turn:next"), 490, 21);
+    const filled = yield* store.getThreadSnapshotWindow(forkId, {
+      rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+    });
+    assert.isTrue(filled.projection.visibleTurnItems.every((row) => row.visibility === "local"));
+    const recent = buildBoundedThreadProjection(filled);
+    assert.isDefined(decodeThreadHistoryCursor(recent.historyCursor!).o);
+    const older = yield* store.getThreadHistoryPage(forkId, recent.historyCursor!);
+    assert.isTrue(older.items.some((row) => row.visibility === "inherited"));
+    assert.equal(
+      older.items.at(-1)?.item.ordinal,
+      recent.projection.visibleTurnItems[0]!.item.ordinal - 1,
+    );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "a fork in groups mode keeps inherited history when local work rows exceed 500 but fit the outline page, and skips parent reads once local conversation rows fill it",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const at = DateTime.makeUnsafe("2026-04-06T00:00:00.000Z");
+      const instanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId, model: "gpt-5.4" };
+      const parentId = ThreadId.make("thread:fork-groups-parent");
+      const forkId = ThreadId.make("thread:fork-groups-child");
+      const parentRunId = RunId.make("run:fork-groups-parent:1");
+      const createThread = (threadId: ThreadId, forked: boolean) =>
+        store.apply({
+          id: EventId.make(`event:created:${threadId}`),
+          type: "thread.created",
+          threadId,
+          occurredAt: at,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make("project:fork-groups"),
+            title: String(threadId),
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: forked
+              ? { parentThreadId: parentId, relationshipToParent: "fork", rootThreadId: parentId }
+              : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: forked ? { type: "run", threadId: parentId, runId: parentRunId } : null,
+            createdAt: at,
+            updatedAt: at,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+      const writeTurn = Effect.fn(function* (input: {
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+        readonly status: "completed" | "running";
+        readonly offset: number;
+        readonly interleavedGroups?: number;
+        readonly assistantRows?: number;
+      }) {
+        const nodeId = NodeId.make(`node:${input.runId}`);
+        const userMessageId = MessageId.make(`message:${input.runId}:user`);
+        yield* store.apply({
+          id: EventId.make(`event:${input.runId}`),
+          type: "run.updated",
+          threadId: input.threadId,
+          runId: input.runId,
+          occurredAt: at,
+          payload: {
+            id: input.runId,
+            threadId: input.threadId,
+            ordinal: input.offset + 1,
+            providerInstanceId: instanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId,
+            rootNodeId: nodeId,
+            activeAttemptId: null,
+            status: input.status,
+            requestedAt: at,
+            startedAt: at,
+            completedAt: input.status === "completed" ? at : null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        const base = (index: number) =>
+          ({
+            id: TurnItemId.make(`turn-item:${input.runId}:${index}`),
+            threadId: input.threadId,
+            runId: input.runId,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: input.offset + index,
+            status: "completed",
+            title: null,
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+          }) as const;
+        yield* store.apply({
+          id: EventId.make(`event:${input.runId}:user`),
+          type: "turn-item.updated",
+          threadId: input.threadId,
+          runId: input.runId,
+          occurredAt: at,
+          payload: {
+            ...base(0),
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: userMessageId,
+            inputIntent: "turn_start",
+            text: "Start",
+            attachments: [],
+          },
+        });
+        let cursor = 1;
+        for (let g = 0; g < (input.interleavedGroups ?? 0); g++) {
+          for (let w = 0; w < 3; w++) {
+            yield* store.apply({
+              id: EventId.make(`event:${input.runId}:work:${g}:${w}`),
+              type: "turn-item.updated",
+              threadId: input.threadId,
+              runId: input.runId,
+              occurredAt: at,
+              payload: {
+                ...base(cursor++),
+                type: "command_execution",
+                input: `echo ${g}-${w}`,
+                output: "",
+              },
+            });
+          }
+          yield* store.apply({
+            id: EventId.make(`event:${input.runId}:step:${g}`),
+            type: "turn-item.updated",
+            threadId: input.threadId,
+            runId: input.runId,
+            occurredAt: at,
+            payload: {
+              ...base(cursor++),
+              type: "assistant_message",
+              messageId: MessageId.make(`message:${input.runId}:step:${g}`),
+              text: `Step ${g}`,
+              streaming: false,
+            },
+          });
+        }
+        for (let i = 0; i < (input.assistantRows ?? 0); i++) {
+          yield* store.apply({
+            id: EventId.make(`event:${input.runId}:reply:${i}`),
+            type: "turn-item.updated",
+            threadId: input.threadId,
+            runId: input.runId,
+            occurredAt: at,
+            payload: {
+              ...base(cursor++),
+              type: "assistant_message",
+              messageId: MessageId.make(`message:${input.runId}:reply:${i}`),
+              text: `Reply ${i}`,
+              streaming: false,
+            },
+          });
+        }
+      });
+
+      yield* createThread(parentId, false);
+      yield* writeTurn({
+        threadId: parentId,
+        runId: parentRunId,
+        status: "completed",
+        offset: 0,
+        assistantRows: 5,
+      });
+      yield* createThread(forkId, true);
+      // 601 visible local rows (1 user prompt + 150 x [3 inline commands + 1 reply] = 151
+      // conversation items): exceeds default maxTurnItems (500), but stays below the outline
+      // policy's maxTurnItems (1,500) and maxConversationItems (500).
+      yield* writeTurn({
+        threadId: forkId,
+        runId: RunId.make("run:fork-groups-child:1"),
+        status: "running",
+        offset: 0,
+        interleavedGroups: 150,
+      });
+
+      const outlineWindow = yield* store.getThreadSnapshotWindow(forkId, {
+        rowLimit: THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_OUTLINE_PAGE_POLICY.maxUserTurns,
+        deferWork: "groups",
+      });
+      const outlineBounded = buildBoundedThreadProjection({
+        ...outlineWindow,
+        policy: THREAD_HISTORY_OUTLINE_PAGE_POLICY,
+      });
+      assert.isTrue(
+        outlineBounded.projection.visibleTurnItems.some((row) => row.visibility === "inherited"),
+      );
+
+      // Once local conversation items exceed the outline page's 500-conversation cap, parent reads
+      // can be skipped because the outline page still emits a local cursor reaching inherited rows.
+      yield* writeTurn({
+        threadId: forkId,
+        runId: RunId.make("run:fork-groups-child:2"),
+        status: "completed",
+        offset: 700,
+        assistantRows: THREAD_HISTORY_OUTLINE_PAGE_POLICY.maxConversationItems + 5,
+      });
+      const filledOutline = yield* store.getThreadSnapshotWindow(forkId, {
+        rowLimit: THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_OUTLINE_PAGE_POLICY.maxUserTurns,
+        deferWork: "groups",
+      });
+      assert.isTrue(
+        filledOutline.projection.visibleTurnItems.every((row) => row.visibility === "local"),
+      );
+      const recentOutline = buildBoundedThreadProjection({
+        ...filledOutline,
+        policy: THREAD_HISTORY_OUTLINE_PAGE_POLICY,
+      });
+      assert.isTrue(recentOutline.hasMoreHistory);
+      assert.isDefined(recentOutline.historyCursor);
+      assert.isDefined(decodeThreadHistoryCursor(recentOutline.historyCursor!).o);
+      let pageCursor: string | null = recentOutline.historyCursor;
+      let sawInherited = false;
+      while (pageCursor !== null) {
+        const page = yield* store.getThreadHistoryPage(forkId, pageCursor);
+        if (page.items.some((row) => row.visibility === "inherited")) {
+          sawInherited = true;
+          break;
+        }
+        pageCursor = page.hasMoreHistory ? page.nextCursor : null;
+      }
+      assert.isTrue(sawInherited);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 // regression: #25621 SQLite rejects statements binding more than 32,766 variables
@@ -6480,9 +6731,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       // The first run has a late item at 999. A short run like this must not pull the
       // whole history back in when there are too few prompts to bound the read.
       yield* moveFirstItemToRun("run:bounded-sql-history:999");
+      // Put more than a window of folded work after the short runs. Two windows of raw
+      // rows now contain less than one page of visible history.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+        )
+        SELECT turn_item_id || ':work', thread_id, 'run:bounded-sql-history:1000', ordinal + 1000,
+          type, status, updated_at, json_set(payload_json, '$.id', turn_item_id || ':work',
+            '$.ordinal', ordinal + 1000, '$.runId', 'run:bounded-sql-history:1000')
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND ordinal BETWEEN 2 AND 601
+      `;
       for (const [userTurnLimit, discardThrough] of [
         [1, 799],
-        [10, 1_000 - THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT],
+        [10, 999 - THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT],
       ] as const) {
         const turnFoldStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
         yield* projectionStore
@@ -6530,6 +6793,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .run(discardThrough);
         assert.isAtMost(fullSteps, candidateSteps() * 1.1);
       }
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND ordinal > 1000`;
       yield* moveFirstItemToRun(sharedRunId);
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
@@ -12369,6 +12634,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   it.effect("removes rolled back runs from the active visible projection", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:projection-rollback-prune");
       const projectId = ProjectId.make("project:projection-rollback-prune");
@@ -12509,7 +12775,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           status: "completed",
           countsForRun: true,
           providerThreadId,
-          providerTurnId: null,
+          providerTurnId,
           nativeItemRef: null,
           runtimeRequestId: null,
           checkpointScopeId: null,
@@ -12723,6 +12989,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           contextHandoffId: null,
         },
       });
+      // The root was written before the upgrade. The assistant node is a fresh insert.
+      yield* sql`
+        UPDATE orchestration_v2_projection_nodes
+        SET provider_thread_id = ${providerThreadId}, provider_turn_id = ${providerTurnId}
+        WHERE node_id = ${rootNodeId}
+      `;
       yield* projectionStore.apply({
         id: EventId.make("event:projection-rollback-prune:root-rolled-back"),
         type: "node.updated",
@@ -12741,7 +13013,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           status: "rolled_back",
           countsForRun: true,
           providerThreadId,
-          providerTurnId: null,
+          providerTurnId,
           nativeItemRef: null,
           runtimeRequestId: null,
           checkpointScopeId: null,
@@ -12762,6 +13034,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           [assistantNodeId, "completed"],
           [rootNodeId, "rolled_back"],
         ],
+      );
+      for (const node of projection.nodes) {
+        assert.include(node, { providerThreadId, providerTurnId });
+      }
+      assert.isEmpty(
+        yield* sql`
+          SELECT node_id FROM orchestration_v2_projection_nodes
+          WHERE thread_id = ${threadId}
+            AND (provider_thread_id IS NOT NULL OR provider_turn_id IS NOT NULL)
+        `,
       );
       assert.lengthOf(projection.providerTurns, 1);
       assert.lengthOf(projection.messages, 2);

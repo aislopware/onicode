@@ -1091,6 +1091,7 @@ export const layerWithOptions = (
       const releasesInFlight = yield* FiberSet.make();
       const runToEnd = <A, E>(effect: Effect.Effect<A, E>) =>
         FiberSet.run(releasesInFlight, effect).pipe(Effect.flatMap(Fiber.join));
+      const releaseCleanups = yield* FiberSet.make();
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
       const openGenerations = yield* Ref.make(0);
@@ -1572,6 +1573,12 @@ export const layerWithOptions = (
         Effect.Effect<void>
       >();
 
+      // Queued events can persist tool calls after the release-time scan, so sweep once the last subscriber drains.
+      const shareAfterDrain = (afterDrain: Effect.Effect<void>, subscriberCount: number) => {
+        let remaining = subscriberCount;
+        return Effect.suspend(() => (--remaining === 0 ? afterDrain : Effect.void));
+      };
+
       // The pump sees every text chunk. Reject unrelated snapshots before waking other runs.
       const publishToSubscribers = Effect.fnUntraced(function* (
         subscribers: LiveSessionEntry["eventSubscribers"],
@@ -1598,10 +1605,11 @@ export const layerWithOptions = (
           cause: detail,
         });
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
+        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
         yield* Effect.forEach(
           subscribers.values(),
           ({ queue }) => {
-            subscriberReleaseCleanup.set(queue, afterDrain);
+            subscriberReleaseCleanup.set(queue, cleanup);
             return Queue.offer(queue, {
               type: "failure",
               cause: cause ?? Cause.fail(error),
@@ -1632,10 +1640,11 @@ export const layerWithOptions = (
         afterDrain: Effect.Effect<void>,
       ) {
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
+        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
         yield* Effect.forEach(
           subscribers.values(),
           ({ queue }) => {
-            subscriberReleaseCleanup.set(queue, afterDrain);
+            subscriberReleaseCleanup.set(queue, cleanup);
             return Queue.end(queue);
           },
           { discard: true },
@@ -2488,7 +2497,6 @@ export const layerWithOptions = (
           if (input.cancelIdleFiber !== false) {
             yield* cancelIdleFiber(entry.idleFiber);
           }
-          // Queued events can persist tool calls after the release-time scan.
           const afterDrain = Effect.forEach(
             releasedProviderThreads,
             (thread) =>
@@ -3858,7 +3866,7 @@ export const layerWithOptions = (
               Effect.suspend(() => {
                 const cleanup = subscriberReleaseCleanup.get(queue);
                 subscriberReleaseCleanup.delete(queue);
-                return cleanup === undefined ? Effect.void : Effect.forkDetach(cleanup);
+                return cleanup === undefined ? Effect.void : FiberSet.run(releaseCleanups, cleanup);
               }),
             ),
           );
@@ -4724,6 +4732,9 @@ export const layerWithOptions = (
           [
             releaseLive,
             FiberSet.awaitEmpty(releasesInFlight).pipe(
+              Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
+            ),
+            FiberSet.awaitEmpty(releaseCleanups).pipe(
               Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
             ),
           ],

@@ -868,6 +868,14 @@ describe("source control tools", () => {
   it.effect("reads the thread's branch PR compactly, adding only the sections asked", () =>
     Effect.gen(function* () {
       const asked: Array<PullRequestRef> = [];
+      const edited = {
+        id: "edited",
+        author: null,
+        body: "Review completed",
+        createdAt: "2026-11-01T00:00:00Z",
+        editedAt: "2026-11-01T00:03:00Z",
+        url: null,
+      };
       let reviewThreadsTruncated: boolean | undefined = false;
       let commentsTruncated = false;
       let overviewThreads: PullRequestActivity["overviewThreads"];
@@ -890,6 +898,14 @@ describe("source control tools", () => {
           activity: () =>
             Effect.sync(() => ({
               ...activity,
+              comments: [
+                { ...edited, kind: "issue-comment" as const, path: null, reviewState: null },
+              ],
+              commentCount: 1,
+              reviewThreads: activity.reviewThreads.map((thread) => ({
+                ...thread,
+                comments: [edited],
+              })),
               commentsTruncated,
               ...(reviewThreadsTruncated === undefined ? {} : { reviewThreadsTruncated }),
               ...(overviewThreads === undefined ? {} : { overviewThreads }),
@@ -931,6 +947,9 @@ describe("source control tools", () => {
       });
       const commentsOnly = yield* harness.call("pull_request_read", { include: ["comments"] });
       expect(commentsOnly.conversation?.truncated).toBe(false);
+      const timestamps = { createdAt: edited.createdAt, editedAt: edited.editedAt };
+      expect(commentsOnly.conversation?.comments?.[0]).toMatchObject(timestamps);
+      expect(result.conversation?.reviewThreads?.[0]?.comments[0]).toMatchObject(timestamps);
       const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
       expect(threadsOnly.conversation?.truncated).toBe(true);
 

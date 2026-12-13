@@ -83,6 +83,8 @@ describe("splitMarkdownBlocks", () => {
     "> `foo\n★ Insight ───\n───\nbar` <details>x `baz`\n\nbody</details>",
     "See <http://example.com/`> and `foo\nbar` <details>x `baz`\n\nbody</details>",
     'See <span title="`"> and `foo\nbar` <details>x `baz`\n\nbody</details>',
+    "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
+    "a ` b\nUse `<details>` x\n\nbody</details>",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
