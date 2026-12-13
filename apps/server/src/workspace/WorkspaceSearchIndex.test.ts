@@ -83,11 +83,16 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
         "SRC/ DST/",
         "SRC/  DST/",
         "SRC/\tDST/",
+        "SRC/DST/",
+        "SRC//",
+        "SRC///",
         "src/ only",
         "SRC//A",
         "SRC/ /A",
         "SRC/XTS",
         "SRC/   XTS",
+        "SRC/.TS",
+        "SRC/   .TS",
         "!FOO.TS",
         "!FOO   .TS",
         "!FOO/A",
@@ -96,8 +101,12 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
         "SRC/ !FOO",
         "SRC !FOO",
         "SRC/!FOO",
+        "SRC/{",
+        "SRC/0",
+        "SRC/}",
         "*.TS",
         "FOO{A,B}",
+        " ",
         "C",
         "S",
         "Z",
@@ -133,6 +142,8 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
     expect(spaceStarSrc.matches.map((match) => match.lineContent.trim())).toEqual([
       "SRC/XTS",
       "SRC/   XTS",
+      "SRC/.TS",
+      "SRC/   .TS",
     ]);
     const spaceStarBang = yield* search("!foo *.ts");
     expect(spaceStarBang.regexFallbackError).toBeUndefined();
@@ -143,6 +154,38 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
     expect(yield* lines("!foo {0,2}/a")).toEqual(["!FOO/A", "!FOO  /A"]);
     expect(yield* lines("src/*\\ !foo")).toEqual(["SRC/ !FOO", "SRC !FOO"]);
     expect(yield* lines("(?x)src/ !foo")).toEqual(["SRC/!FOO"]);
+    expect(yield* lines("src/ (?x)dst/")).toEqual(["SRC/ DST/"]);
+    expect(yield* lines("(?:(?x)src/) !foo")).toEqual(["SRC/ !FOO"]);
+    const classWithLiteralX = yield* search("[(?x)/ !foo]");
+    expect(classWithLiteralX.matches.some((match) => match.lineContent === " ")).toBe(true);
+    const scopedFreeSpacingStar = yield* search("(?x:src/) *.ts");
+    expect(scopedFreeSpacingStar.regexFallbackError).toBeUndefined();
+    expect(scopedFreeSpacingStar.matches.map((match) => match.lineContent.trim())).toEqual([
+      "SRC/XTS",
+      "SRC/   XTS",
+      "SRC/.TS",
+      "SRC/   .TS",
+    ]);
+    const disabledFreeSpacingClass = yield* lines("(?x)src/ (?-x)[a/b !foo]");
+    expect(disabledFreeSpacingClass).not.toContain("SRC/{");
+    expect(disabledFreeSpacingClass).not.toContain("SRC/0");
+    expect(disabledFreeSpacingClass).not.toContain("SRC/}");
+    expect(disabledFreeSpacingClass).toContain("SRC/!FOO");
+    expect(yield* lines("(?x)src/ #dst/\n!foo")).toEqual(["SRC/!FOO"]);
+    const countedSpaced = yield* search("src/{1, 2}/");
+    expect(countedSpaced.regexFallbackError).toBeUndefined();
+    expect(countedSpaced.matches.map((match) => match.lineContent.trim())).toEqual([
+      "SRC//",
+      "SRC///",
+      "SRC//A",
+    ]);
+    const countedSpacedBoth = yield* search("src/{1,  2}/");
+    expect(countedSpacedBoth.regexFallbackError).toBeUndefined();
+    expect(countedSpacedBoth.matches.map((match) => match.lineContent.trim())).toEqual([
+      "SRC//",
+      "SRC///",
+      "SRC//A",
+    ]);
     expect(yield* lines("*.ts")).toEqual(["*.TS"]);
     expect(yield* lines("foo{a,b}")).toEqual(["FOO{A,B}"]);
     expect(yield* lines("[a/b !foo]")).toContain("F");
