@@ -521,6 +521,62 @@ it.live("rolls back an adopted hook worktree when cancelled during its adoption 
   ),
 );
 
+it.live(
+  "rolls back an unvisited hook-created worktree when cancelled before its concurrency slot starts",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+        const project = yield* repository("p");
+        yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "vendor/\n");
+        yield* run(project, "add", ".");
+        yield* run(project, "commit", "-m", "ignore vendor");
+        const repos = yield* Effect.forEach(["r1", "r2", "r3", "r4", "r5"], (name) =>
+          repository(`p/vendor/${name}`),
+        );
+        const fifth = repos[4]!;
+        const hooks = path.join(tmp, "hooks");
+        yield* fileSystem.makeDirectory(hooks);
+        yield* fileSystem.writeFileString(
+          path.join(hooks, "post-checkout"),
+          [
+            "#!/bin/sh",
+            "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
+            'branch="$(git symbolic-ref --short HEAD)" && into="$(pwd)/vendor/r5"',
+            "mkdir -p vendor",
+            `git -C "${fifth}" worktree add -q -b "$branch" "$into"`,
+            "",
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        yield* run(project, "config", "core.hooksPath", hooks);
+        state.workspaceRoot = project;
+        state.trackedFolders = tracked(...repos);
+
+        const firstFour = new Set(repos.slice(0, 4));
+        const started = new Set<string>();
+        const allSlotsBusy = yield* Deferred.make<void>();
+        state.onCreateWorktree = (cwd) =>
+          firstFour.has(cwd)
+            ? Effect.suspend(() => {
+                started.add(cwd);
+                return started.size === firstFour.size
+                  ? Deferred.succeed(allSlotsBusy, undefined)
+                  : Effect.void;
+              }).pipe(Effect.andThen(Effect.never))
+            : Effect.void;
+
+        const fiber = yield* create("feature").pipe(Effect.forkChild);
+        yield* Deferred.await(allSlotsBusy);
+        yield* Fiber.interrupt(fiber);
+
+        assert.equal(yield* worktreeCount(fifth), 1);
+        assert.equal(yield* run(fifth, "branch", "--list", "feature"), "");
+        assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
+      }),
+    ),
+);
+
 it.live("checks a repository inside one the project's checkout hook filled on its own", () =>
   withState((state) =>
     Effect.gen(function* () {

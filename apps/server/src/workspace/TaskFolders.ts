@@ -1695,53 +1695,70 @@ const make = Effect.gen(function* () {
         };
       }).pipe(
         Effect.onError(() =>
-          // Recorded first: a checkout the rollback cannot remove must still be known afterwards.
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            // Recorded first: a checkout the rollback cannot remove must still be known afterwards.
             // So is whether the layout command started, for whoever removes what stays recorded.
-            if (!layoutStarted) neverLaidOut.add(root);
-          }).pipe(
-            Effect.andThen(store.put(current())),
-            Effect.ignoreCause({ log: true }),
-            Effect.andThen(
-              removeLocked(
-                current(),
-                {
-                  force: true,
-                  forget: true,
-                  deleteBranch: branch,
-                  projectCommands: input.projectCommands,
-                },
-                layoutStarted,
+            if (!layoutStarted) {
+              neverLaidOut.add(root);
+              // A project checkout hook may have already created tracked checkouts whose slots
+              // never started before cancellation; adopt them before recording/rolling back so
+              // Git removes their registrations and branches cleanly instead of deleting their
+              // folders out from under Git.
+              yield* Effect.forEach(
+                taskPlan.repositories,
+                (repository, index) =>
+                  Effect.gen(function* () {
+                    if (created.some((worktree) => worktree.repositoryPath === repository.path)) {
+                      return;
+                    }
+                    const worktreePath = mapped(empty, repository.path);
+                    if ((yield* blockedOnTheWay(empty.root, worktreePath)) !== null) return;
+                    if (!(yield* occupied(worktreePath))) return;
+                    const checkout = { repositoryPath: repository.path, worktreePath };
+                    if ((yield* unadoptable(checkout, branch)) !== null) return;
+                    if (!names[index]!.includes(branch)) madeIn.add(repository.path);
+                    created.push({ ...checkout, name: repository.name });
+                  }).pipe(Effect.ignoreCause({ log: true })),
+                { concurrency: REPOSITORY_CONCURRENCY, discard: true },
+              );
+            }
+            const snapshot = current();
+            yield* store.put(snapshot).pipe(Effect.ignoreCause({ log: true }));
+            yield* removeLocked(
+              snapshot,
+              {
+                force: true,
+                forget: true,
+                deleteBranch: branch,
+                projectCommands: input.projectCommands,
+              },
+              layoutStarted,
+            ).pipe(
+              Effect.tap(({ kept }) =>
+                kept.length === 0
+                  ? Effect.void
+                  : Effect.logWarning("A failed task folder was not fully removed", { root, kept }),
               ),
-            ),
-            Effect.tap(({ kept }) =>
-              kept.length === 0
-                ? Effect.void
-                : Effect.logWarning("A failed task folder was not fully removed", { root, kept }),
-            ),
-            Effect.ignoreCause({ log: true }),
+              Effect.ignoreCause({ log: true }),
+            );
             // A checkout the layout command made and this service refused was deleted as files.
             // Only then: a prune can delete a concurrent `git worktree add`'s folder before Git
             // locks it, failing the creation that won the branch.
-            Effect.andThen(
-              layoutStarted
-                ? Effect.forEach(
-                    checkedOutFrom,
-                    (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
-                    { concurrency: REPOSITORY_CONCURRENCY, discard: true },
-                  )
-                : Effect.void,
-            ),
-            // Only now that no checkout is registered on it; most went with their checkout.
-            Effect.andThen(
-              Effect.forEach(
-                madeIn,
-                (cwd) =>
-                  git.deleteLocalBranch({ cwd, refName: branch, force: true }).pipe(Effect.ignore),
+            if (layoutStarted) {
+              yield* Effect.forEach(
+                checkedOutFrom,
+                (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
                 { concurrency: REPOSITORY_CONCURRENCY, discard: true },
-              ),
-            ),
-          ),
+              );
+            }
+            // Only now that no checkout is registered on it; most went with their checkout.
+            yield* Effect.forEach(
+              madeIn,
+              (cwd) =>
+                git.deleteLocalBranch({ cwd, refName: branch, force: true }).pipe(Effect.ignore),
+              { concurrency: REPOSITORY_CONCURRENCY, discard: true },
+            );
+          }),
         ),
         Effect.mapError((cause) =>
           isTaskFolderError(cause)
