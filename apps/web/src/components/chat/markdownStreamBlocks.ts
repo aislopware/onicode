@@ -25,26 +25,79 @@ const HEADING_LINK_PATTERN = /\]\(\s*<?#|href\s*=\s*["']?#/i;
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
 
-// An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
-function stripCodeSpans(line: string): string {
-  const runEndByLength = new Map<number, number>();
-  const spanEndByOpen = new Map<number, number>();
-  for (const { 0: ticks, index } of Array.from(line.matchAll(/`+/g)).reverse()) {
-    let slashes = 0;
-    while (line[index - slashes - 1] === "\\") slashes++;
-    const open = index + (slashes % 2);
-    const spanEnd = runEndByLength.get(index + ticks.length - open);
-    if (spanEnd !== undefined) spanEndByOpen.set(open, spanEnd);
-    runEndByLength.set(ticks.length, index + ticks.length);
+const ASCII_PUNCTUATION = /[!"#$%&'()*+,-./:;<=>?@[\\\]^_`{|}~]/;
+
+interface ScannedCodeSpans {
+  readonly stripped: string;
+  readonly hasUnmatchedBacktick: boolean;
+  readonly hasRawLessThan: boolean;
+  readonly hasRawLessThanBeforeBacktick: boolean;
+}
+
+// Scans a line left-to-right for code spans (CommonMark §6.1: an odd run of backslashes escapes
+// one backtick of an opening run; closing runs are never escaped). Also records unescaped `<`
+// outside code spans because raw HTML tags and autolinks share top inline precedence with code
+// spans and can consume a backtick before code-span matching runs.
+function scanLineCodeSpans(line: string): ScannedCodeSpans {
+  const runsByLength = new Map<number, Array<{ readonly start: number; readonly end: number }>>();
+  for (const match of line.matchAll(/`+/g)) {
+    const start = match.index;
+    const length = match[0].length;
+    let list = runsByLength.get(length);
+    if (list === undefined) {
+      list = [];
+      runsByLength.set(length, list);
+    }
+    list.push({ start, end: start + length });
   }
+  const cursorByLength = new Map<number, number>();
   let kept = "";
   let from = 0;
-  for (const [open, spanEnd] of Array.from(spanEndByOpen).reverse()) {
-    if (open < from) continue;
-    kept += line.slice(from, open);
-    from = spanEnd;
+  let hasUnmatchedBacktick = false;
+  let hasRawLessThan = false;
+  let hasRawLessThanBeforeBacktick = false;
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i]!;
+    if (ch === "\\" && i + 1 < line.length && ASCII_PUNCTUATION.test(line[i + 1]!)) {
+      i += 2;
+      continue;
+    }
+    if (ch === "<") {
+      hasRawLessThan = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      if (hasRawLessThan) hasRawLessThanBeforeBacktick = true;
+      let j = i + 1;
+      while (j < line.length && line[j] === "`") j += 1;
+      const length = j - i;
+      const runs = runsByLength.get(length);
+      if (runs !== undefined) {
+        let cursor = cursorByLength.get(length) ?? 0;
+        while (cursor < runs.length && runs[cursor]!.start < j) cursor += 1;
+        cursorByLength.set(length, cursor);
+        if (cursor < runs.length) {
+          const closeEnd = runs[cursor]!.end;
+          kept += line.slice(from, i);
+          from = closeEnd;
+          i = closeEnd;
+          continue;
+        }
+      }
+      hasUnmatchedBacktick = true;
+      i = j;
+      continue;
+    }
+    i += 1;
   }
-  return kept + line.slice(from);
+  return {
+    stripped: kept + line.slice(from),
+    hasUnmatchedBacktick,
+    hasRawLessThan,
+    hasRawLessThanBeforeBacktick,
+  };
 }
 
 /**
@@ -121,15 +174,24 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     } else {
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
       const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
+      const scanned = line.includes("`") || line.includes("<") ? scanLineCodeSpans(line) : null;
       if (UNCLOSED_HTML_PATTERN.test(line)) {
-        if (chunkHasUnmatchedBacktick || UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line)))
+        if (
+          chunkHasUnmatchedBacktick ||
+          scanned === null ||
+          scanned.hasRawLessThanBeforeBacktick ||
+          UNCLOSED_HTML_PATTERN.test(scanned.stripped)
+        ) {
           return null;
+        }
       }
       if (opener !== undefined) {
         chunkHasUnmatchedBacktick = false;
-      } else if (!chunkHasUnmatchedBacktick && line.includes("`")) {
-        // Autolinks and raw HTML tags can consume a backtick before code-span matching runs.
-        chunkHasUnmatchedBacktick = line.includes("<") || stripCodeSpans(line).includes("`");
+      } else if (!chunkHasUnmatchedBacktick && scanned !== null) {
+        // Unmatched backticks can open a multi-line code span; unescaped `<` outside code spans
+        // can start a raw HTML tag, comment, or autolink that consumes a backtick on this or a
+        // later line.
+        chunkHasUnmatchedBacktick = scanned.hasRawLessThan || scanned.hasUnmatchedBacktick;
       }
       afterContentLine = opener === undefined;
       if (

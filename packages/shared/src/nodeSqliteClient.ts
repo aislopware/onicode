@@ -646,7 +646,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             received,
             savepoints: [...pendingSavepoints],
           };
-          const seen = Atomics.load(replied, 0);
+          const seen = replyWaitMs > 0 ? Atomics.load(replied, 0) : 0;
           try {
             // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
             worker.postMessage(message);
@@ -672,7 +672,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             },
           });
           if (pending.size === 1) worker.ref();
-          if (Atomics.wait(replied, 0, seen, replyWaitMs) !== "timed-out") {
+          if (replyWaitMs > 0 && Atomics.wait(replied, 0, seen, replyWaitMs) !== "timed-out") {
             for (
               let next = NodeWorkerThreads.receiveMessageOnPort(replies);
               next !== undefined;

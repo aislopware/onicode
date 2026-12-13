@@ -1,9 +1,11 @@
+import { isExecutableOnPath } from "@onicode/source-control-core/server/discovery";
 import { normalizeHost } from "@onicode/source-control-core/server/pullRequestUtils";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -14,6 +16,7 @@ import * as Schema from "effect/Schema";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as MacOsKeychain from "@onicode/shared/macosKeychain";
+import { SpawnExecutableResolution } from "@onicode/shared/shell";
 
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import { readSourceControlHostSettings } from "@onicode/source-control-core/shared/definition";
@@ -204,7 +207,24 @@ export const make = Effect.gen(function* () {
   const process = yield* makeGhProcess;
   const crypto = yield* Digest.Digest;
   const environment = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const layerResolveExecutable = yield* SpawnExecutableResolution;
+
+  const isGhOnPath = Effect.gen(function* () {
+    const callerResolveExecutable = yield* SpawnExecutableResolution;
+    const resolveExecutable =
+      callerResolveExecutable !== SpawnExecutableResolution.defaultValue()
+        ? callerResolveExecutable
+        : layerResolveExecutable;
+    return yield* isExecutableOnPath("gh", { cwd: workingDirectory }).pipe(
+      Effect.provideService(SpawnExecutableResolution, resolveExecutable),
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provideService(HostProcess.Environment, environment),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+  });
 
   const fingerprintOf = (host: string, token: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(token)).pipe(
@@ -339,19 +359,28 @@ export const make = Effect.gen(function* () {
     const [host = key, requestedAccount = ""] = key.split("\u0000");
     const choice = requestedAccount === "" ? undefined : requestedAccount;
     const fromEnv = environmentToken(host, environment);
+    if (fromEnv !== null) {
+      return {
+        host,
+        token: Redacted.make(fromEnv),
+        source: "env",
+        fingerprint: yield* fingerprintOf(host, fromEnv),
+      } satisfies GitHubCredential;
+    }
+    if (!(yield* isGhOnPath)) {
+      return yield* new GitHubCliMissingError({ host });
+    }
     const { token, account } =
-      fromEnv !== null
-        ? { token: fromEnv, account: undefined }
-        : choice === undefined
-          ? yield* fromActive(host)
-          : yield* fromGh(host, choice).pipe(
-              Effect.map((token) => ({ token, account: choice as string | undefined })),
-              Effect.catchTags({ GitHubNotSignedInError: () => fromActive(host) }),
-            );
+      choice === undefined
+        ? yield* fromActive(host)
+        : yield* fromGh(host, choice).pipe(
+            Effect.map((token) => ({ token, account: choice as string | undefined })),
+            Effect.catchTags({ GitHubNotSignedInError: () => fromActive(host) }),
+          );
     return {
       host,
       token: Redacted.make(token),
-      source: fromEnv !== null ? "env" : "gh",
+      source: "gh",
       ...(account === undefined ? {} : { account }),
       fingerprint: yield* fingerprintOf(host, token),
     } satisfies GitHubCredential;

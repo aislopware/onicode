@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -11,14 +12,21 @@ import {
   DEFAULT_SERVER_SETTINGS,
   SecretProviderId,
   SecretProviderKind,
+  VcsProcessSpawnError,
   VcsProcessTimeoutError,
 } from "@onicode/contracts";
 import type * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
+import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
+
+const ghOnPath = Layer.succeed(SpawnExecutableResolution, (command) =>
+  command === "gh" ? "/usr/bin/gh" : undefined,
+);
+const ghMissingFromPath = Layer.succeed(SpawnExecutableResolution, () => undefined);
 
 const TOKEN_VARIABLES = [
   "GH_TOKEN",
@@ -104,6 +112,7 @@ function harness(
     ),
     Layer.provide(NodeCrypto.layer),
     Layer.provide(FileSystem.layerNoop({})),
+    Layer.provide(ghOnPath),
     Layer.provide(
       Layer.succeed(
         HttpClient.HttpClient,
@@ -315,12 +324,20 @@ describe("GitHubCredentials", () => {
             readFileString: (filePath) =>
               filePath === "/Users/dev/.config/gh/hosts.yml"
                 ? Effect.succeed(hostsYaml)
-                : Effect.fail(new Error("not found") as never),
+                : Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "FileSystem",
+                      method: "readFileString",
+                      pathOrDescriptor: filePath,
+                    }),
+                  ),
           }),
         ),
         Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
         Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/Users/dev")),
         Layer.provide(Layer.succeed(HostProcess.Environment, { GH_TOKEN: "dotcom-only-token" })),
+        Layer.provide(ghOnPath),
         Layer.provide(MacOsKeychain.layerConstant("locked")),
       );
       return Effect.gen(function* () {
@@ -371,6 +388,7 @@ describe("GitHubCredentials", () => {
         Layer.provide(FileSystem.layerNoop({})),
         Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
         Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+        Layer.provide(ghOnPath),
       );
       return Effect.gen(function* () {
         const credentials = yield* GitHubCredentials.GitHubCredentials;
@@ -381,6 +399,128 @@ describe("GitHubCredentials", () => {
           "GitHubCliTimeoutError",
         );
         expect(tokenAttempts).toBe(1);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "fails immediately with GitHubCliMissingError without spawning gh or hitting macOS keychain checks when gh is absent from PATH",
+    () => {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
+        Effect.suspend(() => {
+          calls.push(input.args);
+          return Effect.fail(
+            new VcsProcessSpawnError({
+              operation: input.operation,
+              command: input.command,
+              cwd: input.cwd,
+              cause: PlatformError.systemError({
+                _tag: "NotFound",
+                module: "ChildProcess",
+                method: "spawn",
+              }),
+            }),
+          );
+        });
+      const hostsYaml = [
+        "ghe-stale.example.com:",
+        "    user: personal",
+        "    users:",
+        "        personal:",
+      ].join("\n");
+      const layer = GitHubCredentials.layer.pipe(
+        Layer.provideMerge(
+          TestSourceControlHost.layer({
+            settings: applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+              sourceControlHosts: {
+                github: {
+                  hosts: hostSettings({ "ghe-pinned.example.com": { account: "work" } }),
+                  tokens: { "ghe-saved.example.com": "saved-token" },
+                },
+              },
+            }),
+            process: { run },
+          }),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          FileSystem.layerNoop({
+            readFileString: (filePath) =>
+              filePath === "/Users/dev/.config/gh/hosts.yml"
+                ? Effect.succeed(hostsYaml)
+                : Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "FileSystem",
+                      method: "readFileString",
+                      pathOrDescriptor: filePath,
+                    }),
+                  ),
+          }),
+        ),
+        Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+        Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/Users/dev")),
+        Layer.provide(Layer.succeed(HostProcess.Environment, { GH_TOKEN: "dotcom-env-token" })),
+        Layer.provide(ghMissingFromPath),
+        Layer.provide(MacOsKeychain.layerConstant("locked")),
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        // Stale hosts.yml + locked macOS keychain must still report missing gh, not keychainBlocked.
+        const staleError = yield* Effect.flip(credentials.get("ghe-stale.example.com"));
+        expect(staleError._tag).toBe("GitHubCliMissingError");
+        // Pinned account also fails immediately with GitHubCliMissingError and 0 spawns.
+        const pinnedError = yield* Effect.flip(credentials.get("ghe-pinned.example.com"));
+        expect(pinnedError._tag).toBe("GitHubCliMissingError");
+        // Env and Settings tokens still resolve when gh is missing.
+        const envCredential = yield* credentials.get("github.com");
+        expect(Redacted.value(envCredential.token)).toBe("dotcom-env-token");
+        expect(envCredential.source).toBe("env");
+        const savedCredential = yield* credentials.get("ghe-saved.example.com");
+        expect(Redacted.value(savedCredential.token)).toBe("saved-token");
+        expect(savedCredential.source).toBe("settings");
+        expect(calls).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "fails with GitHubCliMissingError when real PATH resolution finds no gh executable",
+    () => {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const layer = GitHubCredentials.layer.pipe(
+        Layer.provideMerge(
+          TestSourceControlHost.layer({
+            process: {
+              run: (input) =>
+                Effect.suspend(() => {
+                  calls.push(input.args);
+                  return Effect.fail(
+                    new VcsProcessSpawnError({
+                      operation: input.operation,
+                      command: input.command,
+                      cwd: input.cwd,
+                      cause: PlatformError.systemError({
+                        _tag: "NotFound",
+                        module: "ChildProcess",
+                        method: "spawn",
+                      }),
+                    }),
+                  );
+                }),
+            },
+          }),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(FileSystem.layerNoop({})),
+        Layer.provide(Layer.succeed(HostProcess.Environment, { PATH: "" })),
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const error = yield* Effect.flip(credentials.get("code.example.test"));
+        expect(error._tag).toBe("GitHubCliMissingError");
+        expect(calls).toEqual([]);
       }).pipe(Effect.provide(layer));
     },
   );
