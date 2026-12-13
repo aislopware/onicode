@@ -4743,20 +4743,82 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           content: { type: "text", text: "Reviewer hit 503." },
         });
         yield* send(usage);
+        // A second usage_update with the unchanged failure notice must not emit duplicate failed updates.
+        yield* send(usage);
         yield* TestClock.adjust("3 seconds");
         const turn4Tail = yield* until((event) => event.type === "turn.terminal");
-        const failedAgain = subagents(turn4Tail).at(-1);
-        assert.equal(failedAgain?.status, "failed");
-        assert.equal(failedAgain?.result, thirdErrorDetail);
-        assert.isDefined(
-          turn4Tail.find(
+        const turn4FailedSubagents = subagents(turn4Tail);
+        assert.lengthOf(turn4FailedSubagents, 1);
+        assert.equal(turn4FailedSubagents[0]?.status, "failed");
+        assert.equal(turn4FailedSubagents[0]?.result, thirdErrorDetail);
+        assert.lengthOf(
+          turn4Tail.filter(
             (event) =>
               event.type === "turn_item.updated" &&
               event.turnItem.threadId === childThreadId &&
               event.turnItem.type === "error" &&
               event.turnItem.failure.message === thirdErrorDetail,
           ),
+          1,
         );
+
+        // Turn 5: when the failed child is woken AND finishes cleanly before reconciliation,
+        // positively-confirmed settledClean transitions it from failed -> idle with the new reply.
+        yield* startTurn(5, false);
+        yield* writeJson(records("child-1", "messages"), "retry-5.json", {
+          id: "retry-5",
+          sender: "mock-session-1",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:04:00.000000Z",
+          content: "Final check",
+        });
+        yield* writeJson(records("child-1", "messages"), "read.json", {
+          launch: true,
+          retry: true,
+          "retry-2": true,
+          "retry-5": true,
+        });
+        yield* writeTranscript([
+          {
+            step_index: 0,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            created_at: "2026-12-12T14:57:11Z",
+            content: "Review PR #1130",
+          },
+          {
+            step_index: 7,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-12T15:04:10Z",
+            content: "Recovered after 503.",
+          },
+        ]);
+        yield* writeJson(records("mock-session-1", "messages"), "report-5.json", {
+          id: "report-5",
+          recipient: "mock-session-1",
+          sender: "child-1",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:04:11.000000Z",
+          content: "Recovered after 503.",
+        });
+        yield* writeJson(records("mock-session-1", "messages"), "read.json", {
+          "1caba80d-8fc3-4114-948f-3f551b1de193": true,
+          "report-retry": true,
+          "d7296b50-ceff-4392-bf75-8f49a867fe32": true,
+          "33333333-ceff-4392-bf75-8f49a867fe33": true,
+          "report-5": true,
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Reviewer recovered." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn5Tail = yield* until((event) => event.type === "turn.terminal");
+        const recoveredSubagent = subagents(turn5Tail).at(-1);
+        assert.equal(recoveredSubagent?.status, "idle");
+        assert.equal(recoveredSubagent?.result, "Recovered after 503.");
       }).pipe(Effect.provide(layerSession)),
   );
 

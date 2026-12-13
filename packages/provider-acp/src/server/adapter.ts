@@ -1285,6 +1285,8 @@ export interface AcpOutlivingSubagentFailureReport {
 export interface AcpOutlivingSubagentState {
   readonly atWork: ReadonlyArray<string>;
   readonly failed: ReadonlyMap<string, AcpOutlivingSubagentFailureReport>;
+  /** Task ids positively confirmed settled without error (never populated on read failures). */
+  readonly settledClean?: ReadonlySet<string> | undefined;
 }
 
 export interface AcpAdapterV2SubagentUpdate {
@@ -2992,6 +2994,10 @@ interface ActiveAcpSubagent {
   readonly transcriptStartedAt: Map<string, DateTime.Utc>;
   readonly transcriptOpenEntries: Map<string, AcpSubagentTranscriptEntry>;
   readonly lastTranscriptEntryKinds: Map<string, AcpSubagentTranscriptEntry["kind"]>;
+  /** Child keys whose native transcript tail currently ends in an error entry. */
+  readonly transcriptTrailingErrorChildKeys: Set<string>;
+  /** Child keys whose generic (itemId-less) outliving failure was already projected since last revival. */
+  readonly projectedGenericFailureChildKeys: Set<string>;
   readonly transcriptExecutionEntryIds: Set<string>;
   readonly transcriptDrainPermit: Semaphore.Semaphore;
   transcriptFollowerStop: Deferred.Deferred<void> | undefined;
@@ -3262,7 +3268,9 @@ function subagentTranscriptRepliesSettled(
 
 function outlivingFailureReportKey(report: AcpOutlivingSubagentFailureReport): string {
   return report.failures
-    .map((failure) => failure.itemId ?? `${failure.childKey ?? ""}:${failure.message}`)
+    .map(
+      (failure) => `${failure.itemId ?? ""}\u0001${failure.childKey ?? ""}\u0001${failure.message}`,
+    )
     .join("\0");
 }
 
@@ -6900,15 +6908,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               let changed = false;
               const seenIds = new Set<string>();
+              const latestNativeKindByChild = new Map<string, AcpSubagentTranscriptEntry["kind"]>();
               for (const entry of entries) {
                 if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
                 seenIds.add(entry.itemId);
+                latestNativeKindByChild.set(entry.childKey ?? "", entry.kind);
                 if (yield* projectSubagentTranscriptEntry(subagent, entry)) {
                   changed = true;
                   subagent.transcriptExecutionEntryIds.add(entry.itemId);
                 }
                 if (subagent.transcriptExecutionEntryIds.has(entry.itemId)) {
                   subagent.lastTranscriptEntryKinds.set(entry.childKey ?? "", entry.kind);
+                }
+              }
+              for (const [childKey, kind] of latestNativeKindByChild) {
+                if (kind === "error") {
+                  subagent.transcriptTrailingErrorChildKeys.add(childKey);
+                } else {
+                  subagent.transcriptTrailingErrorChildKeys.delete(childKey);
                 }
               }
               if (finalize && subagent.transcriptOpenEntries.size > 0) {
@@ -7257,6 +7274,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             transcriptStartedAt: new Map(),
             transcriptOpenEntries: new Map(),
             lastTranscriptEntryKinds: new Map(),
+            transcriptTrailingErrorChildKeys: new Set(),
+            projectedGenericFailureChildKeys: new Set(),
             transcriptExecutionEntryIds: new Set(),
             transcriptDrainPermit: yield* Semaphore.make(1),
             transcriptFollowerStop: undefined,
@@ -7369,7 +7388,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               for (let index = 0; index < failureReport.failures.length; index += 1) {
                 const failure = failureReport.failures[index]!;
                 const childKey = failure.childKey ?? "";
-                if (subagent.lastTranscriptEntryKinds.get(childKey) === "error") continue;
+                if (subagent.transcriptTrailingErrorChildKeys.has(childKey)) continue;
+                if (failure.itemId === undefined) {
+                  if (subagent.projectedGenericFailureChildKeys.has(childKey)) continue;
+                  subagent.projectedGenericFailureChildKeys.add(childKey);
+                } else if (subagent.transcriptEntryFingerprints.has(failure.itemId)) {
+                  continue;
+                }
                 const itemId =
                   failure.itemId ??
                   `${childKey.length > 0 ? `${childKey}:` : ""}outliving-error:${subagent.lifecycleEpoch}:${index}`;
@@ -8256,6 +8281,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 subagent.assistantMessages.clear();
                 subagent.pendingAssistantMessages.clear();
                 subagent.lastTranscriptEntryKinds.clear();
+                subagent.transcriptTrailingErrorChildKeys.clear();
+                subagent.projectedGenericFailureChildKeys.clear();
                 subagent.transcriptExecutionEntryIds.clear();
                 context.subagents.set(taskId, subagent);
                 if (subagent.childSessionId !== null) {
@@ -8274,56 +8301,107 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               if (allowIdle && isRevivableOutliving(taskId, subagent) && !atWork.has(taskId)) {
                 const failureReport = workState.failed.get(taskId);
-                if (failureReport === undefined || failureReport.failures.length === 0) continue;
-                const failureKey = outlivingFailureReportKey(failureReport);
-                if (
-                  subagent.task.status === "failed" &&
-                  failureKey === subagent.lastOutlivingFailureKey
-                ) {
-                  continue;
-                }
-                yield* stopSubagentTranscriptFollower(subagent);
-                if (!(yield* isTurnActive)) return;
-                if (
-                  subagent.task.status !== candidate.status ||
-                  subagent.lifecycleEpoch !== candidate.epoch
-                ) {
-                  continue;
-                }
-                if (subagent.task.runId !== context.input.runId) {
+                if (failureReport !== undefined && failureReport.failures.length > 0) {
+                  const failureKey = outlivingFailureReportKey(failureReport);
+                  if (
+                    subagent.task.status === "failed" &&
+                    failureKey === subagent.lastOutlivingFailureKey
+                  ) {
+                    continue;
+                  }
+                  yield* stopSubagentTranscriptFollower(subagent);
+                  if (!(yield* isTurnActive)) return;
+                  if (
+                    subagent.task.status !== candidate.status ||
+                    subagent.lifecycleEpoch !== candidate.epoch
+                  ) {
+                    continue;
+                  }
+                  if (subagent.task.runId !== context.input.runId) {
+                    subagent.task = {
+                      ...subagent.task,
+                      runId: context.input.runId,
+                      parentNodeId: context.input.rootNodeId,
+                    };
+                    subagent.providerTurnId = context.providerTurnId;
+                    subagent.turnItemOrdinal = yield* resolveItemOrdinal(context, taskId);
+                  }
+                  subagent.lifecycleEpoch += 1;
                   subagent.task = {
                     ...subagent.task,
-                    runId: context.input.runId,
-                    parentNodeId: context.input.rootNodeId,
+                    completedAt: null,
                   };
-                  subagent.providerTurnId = context.providerTurnId;
-                  subagent.turnItemOrdinal = yield* resolveItemOrdinal(context, taskId);
+                  subagent.terminalStatusProjected = false;
+                  context.subagents.set(taskId, subagent);
+                  if (subagent.childSessionId !== null) {
+                    context.subagentsBySessionId.set(subagent.childSessionId, subagent);
+                  }
+                  yield* emitSubagent(
+                    context,
+                    {
+                      nativeTaskId: taskId,
+                      prompt: subagent.task.prompt,
+                      title: subagent.task.title,
+                      model: subagent.task.model,
+                      status: "failed",
+                      childSessionId: subagent.childSessionId,
+                      result: outlivingFailureReportMessage(failureReport),
+                    },
+                    { outlivingFailureReport: failureReport },
+                  );
+                  continue;
                 }
-                subagent.lifecycleEpoch += 1;
-                subagent.task = {
-                  ...subagent.task,
-                  completedAt: null,
-                };
-                subagent.terminalStatusProjected = false;
-                subagent.lastTranscriptEntryKinds.clear();
-                subagent.transcriptExecutionEntryIds.clear();
-                context.subagents.set(taskId, subagent);
-                if (subagent.childSessionId !== null) {
-                  context.subagentsBySessionId.set(subagent.childSessionId, subagent);
-                }
-                yield* emitSubagent(
-                  context,
-                  {
+                if (
+                  subagent.task.status === "failed" &&
+                  workState.settledClean?.has(taskId) === true
+                ) {
+                  yield* stopSubagentTranscriptFollower(subagent);
+                  if (!(yield* isTurnActive)) return;
+                  if (
+                    subagent.task.status !== candidate.status ||
+                    subagent.lifecycleEpoch !== candidate.epoch
+                  ) {
+                    continue;
+                  }
+                  if (subagent.task.runId !== context.input.runId) {
+                    subagent.task = {
+                      ...subagent.task,
+                      runId: context.input.runId,
+                      parentNodeId: context.input.rootNodeId,
+                    };
+                    subagent.providerTurnId = context.providerTurnId;
+                    subagent.turnItemOrdinal = yield* resolveItemOrdinal(context, taskId);
+                  }
+                  subagent.lifecycleEpoch += 1;
+                  subagent.lastOutlivingFailureKey = null;
+                  subagent.task = {
+                    ...subagent.task,
+                    result: null,
+                    completedAt: null,
+                  };
+                  subagent.terminalStatusProjected = false;
+                  yield* flushSubagentAssistant(subagent);
+                  subagent.assistantText = "";
+                  subagent.assistantMessages.clear();
+                  subagent.pendingAssistantMessages.clear();
+                  subagent.lastTranscriptEntryKinds.clear();
+                  subagent.transcriptTrailingErrorChildKeys.clear();
+                  subagent.projectedGenericFailureChildKeys.clear();
+                  subagent.transcriptExecutionEntryIds.clear();
+                  context.subagents.set(taskId, subagent);
+                  if (subagent.childSessionId !== null) {
+                    context.subagentsBySessionId.set(subagent.childSessionId, subagent);
+                  }
+                  yield* emitSubagent(context, {
                     nativeTaskId: taskId,
                     prompt: subagent.task.prompt,
                     title: subagent.task.title,
                     model: subagent.task.model,
-                    status: "failed",
+                    status: "idle",
                     childSessionId: subagent.childSessionId,
-                    result: outlivingFailureReportMessage(failureReport),
-                  },
-                  { outlivingFailureReport: failureReport },
-                );
+                    result: null,
+                  });
+                }
               }
             }
             if (hadDeferredWork && (yield* isTurnActive) && !hasDeferredBackgroundWork(context)) {

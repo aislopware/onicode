@@ -1974,8 +1974,8 @@ function compareInstant(left: MessageInstant, right: MessageInstant): number {
 
 const REPORT_KIND_TIE_PRIORITY: Readonly<Record<ChildReportKind, number>> = {
   idle: 0,
-  canceled: 1,
-  message: 2,
+  message: 1,
+  canceled: 2,
   error: 3,
 };
 
@@ -2017,6 +2017,7 @@ const isStopNotice = (message: ChildMessage) =>
 async function readParentInbox(profileRoot: string, rootSessionId: string) {
   const reported = new Map<string, ChildReport>();
   const systemHalts = new Map<string, ChildReport>();
+  const latestDatedMessage = new Map<string, MessageInstant>();
   let stoppedAt: number | undefined;
   await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
     const classified = classifyParentInboxChildReport(message);
@@ -2041,11 +2042,24 @@ async function readParentInbox(profileRoot: string, rootSessionId: string) {
         if (existingHalt === undefined || isNewerChildReport(next, existingHalt)) {
           systemHalts.set(classified.childId, next);
         }
+      } else if (next.kind === "message" && Number.isFinite(instant.ms)) {
+        const existingDated = latestDatedMessage.get(classified.childId);
+        if (existingDated === undefined || compareInstant(instant, existingDated) > 0) {
+          latestDatedMessage.set(classified.childId, instant);
+        }
       }
     }
     const noticeAt = isStopNotice(message) ? messageTime(message, Number.NaN) : Number.NaN;
     if (!Number.isNaN(noticeAt)) stoppedAt = Math.max(stoppedAt ?? noticeAt, noticeAt);
   });
+  // A strictly newer dated message from a worker proves it resumed past an earlier system halt,
+  // while undated board posts never shadow dated halts.
+  for (const [childId, halt] of systemHalts) {
+    const dated = latestDatedMessage.get(childId);
+    if (dated !== undefined && compareInstant(dated, halt) > 0) {
+      systemHalts.delete(childId);
+    }
+  }
   return { reported, systemHalts, stoppedAt };
 }
 
@@ -2155,10 +2169,10 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
       for (const convId of detachedChildIds ?? []) {
         childIds.add(convId);
       }
-      // Include tracked non-killed swarm members (including parked/failed) without letting
-      // historical rows crowd live working members past MAX_DETACHED_CHILDREN.
+      // Include tracked non-killed swarm members (including parked/failed, even if also marked
+      // STOPPED) without letting historical rows crowd live working members past MAX_DETACHED_CHILDREN.
       for (const [convId, member] of swarmMembers) {
-        if (member.killed || member.stopped) continue;
+        if (member.killed || (member.stopped && !member.failed)) continue;
         if (toolCallIdSet.has(`swarm:${convId}`) || taskIdsByChildSessionId.has(convId)) {
           childIds.add(convId);
         }
@@ -2233,32 +2247,19 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
         if (swarmMember?.failed === true) {
           const parentInbox = await getParent();
           const halt = parentInbox?.systemHalts.get(childId);
-          let childMessages: ReadonlyArray<ChildMessage> | undefined;
-          let detailFromNotice: AcpOutlivingSubagentFailure | undefined;
-          if (parentInbox !== null && halt?.kind === "error") {
-            childMessages = await readInbox(profileRoot, childId).catch(() => undefined);
-            if (
-              childMessages === undefined ||
-              !(await childAtWorkSinceReport(
-                profileRoot,
-                childId,
-                childMessages,
-                parentInbox.systemHalts,
-                input.rootSessionId,
-              ))
-            ) {
-              detailFromNotice = childReportToFailure(halt);
-            }
-          }
-          // Omit itemId on the generic roster fallback so a repeat failure after revival gets a fresh row.
-          const failure: AcpOutlivingSubagentFailure = detailFromNotice ?? {
-            message: "Swarm worker failed.",
-            childKey: childId,
-          };
-          recordFailure(await collectTaskIds(childId, swarmMember, childMessages), failure);
+          // While the roster itself marks FAILED, keep the latest error notice's detail & stable itemId
+          // instead of falling back to a generic failure if a routine board message arrived later.
+          const failure: AcpOutlivingSubagentFailure =
+            halt?.kind === "error"
+              ? childReportToFailure(halt)
+              : { message: "Swarm worker failed.", childKey: childId };
+          recordFailure(await collectTaskIds(childId, swarmMember, undefined), failure);
           continue;
         }
-        if (swarmMember?.stopped === true) continue;
+        if (swarmMember?.stopped === true) {
+          cleanCandidates.push([childId, swarmMember, undefined]);
+          continue;
+        }
         let childMessages: ReadonlyArray<ChildMessage> | undefined;
         // Swarm workers report board notices into the coordinator inbox while still active;
         // live roster state in members.json takes precedence over board messages, while an
@@ -2349,11 +2350,14 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
         (taskId) => !atWork.has(taskId),
       );
       const cleanSiblingTasks = new Set<string>();
-      if (failedPendingCleanCheck.length > 0) {
-        const failedTaskSet = new Set(failedPendingCleanCheck);
-        for (const [childId, swarmMember, messages] of cleanCandidates) {
-          for (const taskId of await collectTaskIds(childId, swarmMember, messages)) {
-            if (failedTaskSet.has(taskId)) cleanSiblingTasks.add(taskId);
+      const settledClean = new Set<string>();
+      const failedTaskSet = new Set(failedPendingCleanCheck);
+      for (const [childId, swarmMember, messages] of cleanCandidates) {
+        for (const taskId of await collectTaskIds(childId, swarmMember, messages)) {
+          if (failedTaskSet.has(taskId)) {
+            cleanSiblingTasks.add(taskId);
+          } else if (!atWork.has(taskId)) {
+            settledClean.add(taskId);
           }
         }
       }
@@ -2363,7 +2367,11 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
           ...(cleanSiblingTasks.has(taskId) ? { hasCleanSibling: true } : {}),
         });
       }
-      return { atWork: [...atWork], failed };
+      return {
+        atWork: [...atWork],
+        failed,
+        ...(settledClean.size > 0 ? { settledClean } : {}),
+      };
     };
     return yield* Effect.tryPromise({
       try: read,
@@ -2572,7 +2580,7 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     );
     const memberIds = [...swarmMembers.entries()]
       .flatMap(([conversationId, member]) =>
-        member.killed || member.stopped ? [] : [conversationId],
+        member.killed || (member.stopped && !member.failed) ? [] : [conversationId],
       )
       .sort();
     if (memberIds.length === 0 || memberIds.length > MAX_DETACHED_CHILDREN) return undefined;
@@ -2582,8 +2590,9 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     for (const conversationId of memberIds) {
       const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, conversationId);
       if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+      let workerInbox: ReadonlyArray<ChildMessage> | undefined;
       if (parentInbox !== null && parentInbox.systemHalts.has(conversationId)) {
-        const workerInbox = await readInbox(profileRoot, conversationId).catch(() => undefined);
+        workerInbox = await readInbox(profileRoot, conversationId).catch(() => undefined);
         if (
           workerInbox !== undefined &&
           !(await childAtWorkSinceReport(
@@ -2595,6 +2604,16 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
           ))
         ) {
           haltedByInbox.add(conversationId);
+        }
+      }
+      if (parentInbox !== null && parentInbox.stoppedAt !== undefined) {
+        workerInbox ??= await readInbox(profileRoot, conversationId).catch(() => undefined);
+        // A global stop notice stops both subagents and background tasks, so drop the worker completely.
+        if (
+          workerInbox !== undefined &&
+          (await stoppedByNotice(profileRoot, conversationId, workerInbox, parentInbox.stoppedAt))
+        ) {
+          continue;
         }
       }
       // Still read halted workers' transcripts so a live background command continues to hold the deadline.

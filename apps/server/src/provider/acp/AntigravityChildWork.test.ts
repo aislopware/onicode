@@ -2292,6 +2292,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         });
         expect(recoveredState.atWork).toEqual([]);
         expect(recoveredState.failed.size).toBe(0);
+        expect(recoveredState.settledClean?.has("call_child")).toBe(true);
 
         // An unread follow-up sent before a failed-to-start error does not keep the errored child stuck.
         const failedToStartFollowUp = yield* detachedChildProfile({
@@ -2830,6 +2831,62 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         });
         expect(afterGlobalStop.atWork).toEqual([]);
         expect(afterGlobalStop.failed.size).toBe(0);
+        expect(afterGlobalStop.settledClean?.has("call_stopped_swarm")).toBe(true);
+        // Watchdog also drops a stale working swarm worker stopped by a global stop notice.
+        expect(
+          yield* readAntigravityPromptBackgroundActivity({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            agentStartedAt,
+          }),
+        ).toBeUndefined();
+
+        // A worker marked desired_state: STOPPED + phase: FAILED without a subagents/ file still
+        // surfaces as failed, and keeps its real error notice detail even after a later board wake.
+        const stoppedAndFailedWorker = "88888888-8888-4000-8000-888888888888";
+        yield* writeJson([ROOT, ".system_generated", "swarm", "members.json"], {
+          title: "Stopped+Failed",
+          members: {
+            coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+            worker: {
+              conversation_id: stoppedAndFailedWorker,
+              role: "worker",
+              desired_state: "STOPPED",
+              phase: "FAILED",
+              wake_mode: "mentions",
+            },
+          },
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "sf-err.json"], {
+          id: "sf-err",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:00:04.000000Z",
+          content: `The subagent Swarm Worker (worker) (self) with id "${stoppedAndFailedWorker}" encountered an error and has either stopped or failed to start execution: PERMISSION_DENIED (code 403)`,
+          sourceMetadata: { conversationId: stoppedAndFailedWorker },
+        });
+        yield* writeJson([stoppedAndFailedWorker, ".system_generated", "messages", "board.json"], {
+          id: "board",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:05:00.000000Z",
+          content: "[swarm] new board message #9",
+        });
+        const stoppedAndFailedState = yield* readAntigravityChildrenWorkState({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_stopped_failed"],
+          childSessionIds: new Map([["call_stopped_failed", stoppedAndFailedWorker]]),
+        });
+        expect(stoppedAndFailedState.atWork).toEqual([]);
+        expect(stoppedAndFailedState.failed.get("call_stopped_failed")?.failures).toMatchObject([
+          {
+            childKey: stoppedAndFailedWorker,
+            itemId: `${stoppedAndFailedWorker}:error:sf-err`,
+            message: "PERMISSION_DENIED (code 403)",
+          },
+        ]);
       }),
   );
 
