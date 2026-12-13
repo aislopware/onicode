@@ -9236,3 +9236,4 @@ f4f8eb90b8	take	fix(server): respect workspace search filters while indexing (#5
 b8650b548c	take	Ported reportedByRunId contract & ProviderEventIngestor (with ServerConfig.layerTest provideMerge in test); adapted findLatestTaskList running-step normalization into shared packages/shared/src/orchestrationV2TaskList.ts (fixing both desktop and mobile while keeping latestTaskListPlan unchanged for server paging).
 af958dc882	skip	Already solved in Onicode shared C++ oni_terminal_core.cpp FormatSelection (GHOSTTY_FORMATTER_OPT_UNWRAP = true); upstream VTTerminalViewport.swift does not exist.
 421ccb9021	take	Adapted promptLinks.test.ts: excluded archived projects and kept explicit null archivedAt coverage with aislopware/onicode fixtures
+0b9d4c1d95	take	Preserved Onicode savingIndexes, beginSaveImage, endGallerySave, onDraw, and Pictures/Onicode paths

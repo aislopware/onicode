@@ -2,7 +2,7 @@ import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useState } from "react";
 import { Modal, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -170,7 +170,6 @@ type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
 
 const ImagePreviewContext = createContext<
   | (ImagePreviewProps & {
-      readonly getSaveImageSignal: () => AbortSignal;
       readonly savingIndexes: ReadonlySet<number>;
       readonly beginSaveImage: (imageIndex: number) => () => void;
     })
@@ -188,7 +187,7 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const mediaActions = useMediaActions(source?.actionsSource, props.onRequestClose, {
-    getSaveImageSignal: props.getSaveImageSignal,
+    keepSavingAfterClose: true,
     savingImage: props.savingIndexes.has(header.imageIndex),
     beginSaveImage: () => props.beginSaveImage(header.imageIndex),
     onAttachFile: props.onAttachFile,
@@ -225,13 +224,6 @@ function imageViewingProps(source: FilePreviewImages) {
 }
 
 function ImagePreview(props: ImagePreviewProps) {
-  const saveController = useRef<AbortController | null>(null);
-  const getSaveImageSignal = () => {
-    if (saveController.current === null) {
-      saveController.current = new AbortController();
-    }
-    return saveController.current.signal;
-  };
   const [savingIndexes, setSavingIndexes] = useState<ReadonlySet<number>>(new Set());
   const beginSaveImage = (imageIndex: number) => {
     setSavingIndexes((current) => new Set(current).add(imageIndex));
@@ -242,16 +234,8 @@ function ImagePreview(props: ImagePreviewProps) {
         return next;
       });
   };
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- saves survive a page change but stop when the gallery unmounts
-  useEffect(
-    () => () => {
-      saveController.current?.abort();
-      saveController.current = null;
-    },
-    [],
-  );
   return (
-    <ImagePreviewContext value={{ ...props, getSaveImageSignal, savingIndexes, beginSaveImage }}>
+    <ImagePreviewContext value={{ ...props, savingIndexes, beginSaveImage }}>
       <ImageViewing
         {...imageViewingProps(props.source)}
         visible
