@@ -1608,7 +1608,7 @@ type ShellThreadRow = {
 
 type ShellForkRow = {
   readonly thread_id: string;
-  readonly created_at: string;
+  readonly created_at: unknown;
   readonly fork_run_ids_json: string | null;
   readonly source_thread_id: string;
   readonly source_ordinal: number | null;
@@ -12910,18 +12910,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // A fork still has a marker if its source exists but the chosen run is empty or missing.
         let count = 1;
         if (fork.source_ordinal !== null) {
+          let membership: ReadonlySet<string> | null = null;
+          let createdAt: DateTime.Utc | null = null;
+          if (fork.fork_run_ids_json !== null) {
+            const decoded = yield* skipUnreadableThread(
+              fork.thread_id,
+              decodeForkRunIds(fork.fork_run_ids_json),
+            );
+            if (Option.isNone(decoded)) continue;
+            membership = new Set<string>(decoded.value);
+          } else {
+            const decoded = yield* skipUnreadableThread(
+              fork.thread_id,
+              decodeThreadUpdatedAt(fork.created_at),
+            );
+            if (Option.isNone(decoded)) continue;
+            createdAt = decoded.value;
+          }
           count += fork.runless_item_count;
-          const createdAt = DateTime.makeUnsafe(fork.created_at);
-          const membership =
-            fork.fork_run_ids_json === null
-              ? null
-              : new Set<string>(yield* decodeForkRunIds(fork.fork_run_ids_json));
           for (const run of bySource.get(fork.source_thread_id) ?? []) {
             if (run.ordinal > fork.source_ordinal) break;
             const inherited =
               membership?.has(run.run_id) ??
               (run.rolled_back_at === null ||
-                !isRolledBackBeforeFork(DateTime.makeUnsafe(run.rolled_back_at), createdAt));
+                !isRolledBackBeforeFork(DateTime.makeUnsafe(run.rolled_back_at), createdAt!));
             if (inherited) count += run.item_count;
           }
         }

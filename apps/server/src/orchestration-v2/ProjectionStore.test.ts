@@ -8977,6 +8977,102 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect(
+    "skips corrupt fork rows missing createdAt or fork_run_ids_json in shell snapshots",
+    () =>
+      Effect.gen(function* () {
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const projectId = ProjectId.make("project:corrupt-fork-shell");
+        const parentThreadId = ThreadId.make("thread:corrupt-fork-shell:parent");
+        const parentRunId = RunId.make("run:corrupt-fork-shell:parent:1");
+        const missingCreatedAtForkId = ThreadId.make(
+          "thread:corrupt-fork-shell:missing-created-at",
+        );
+        const badRunIdsForkId = ThreadId.make("thread:corrupt-fork-shell:bad-run-ids");
+
+        const createEvent = recordsThreadCreated(parentThreadId) as Extract<
+          Parameters<typeof projectionStore.apply>[0],
+          { type: "thread.created" }
+        >;
+        yield* projectionStore.apply({
+          ...createEvent,
+          payload: { ...createEvent.payload, projectId },
+        });
+        yield* projectionStore.apply({
+          id: EventId.make("event:corrupt-fork-shell:parent-run"),
+          type: "run.created",
+          threadId: parentThreadId,
+          runId: parentRunId,
+          nodeId: NodeId.make("node:corrupt-fork-shell:parent:1"),
+          driver,
+          occurredAt: now,
+          payload: {
+            id: parentRunId,
+            threadId: parentThreadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("message:corrupt-fork-shell:parent:1"),
+            rootNodeId: NodeId.make("node:corrupt-fork-shell:parent:1"),
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        for (const corruptId of [missingCreatedAtForkId, badRunIdsForkId]) {
+          const corruptEvent = recordsThreadCreated(corruptId) as Extract<
+            Parameters<typeof projectionStore.apply>[0],
+            { type: "thread.created" }
+          >;
+          yield* projectionStore.apply({
+            ...corruptEvent,
+            payload: { ...corruptEvent.payload, projectId },
+          });
+        }
+        const corruptForkPayload = JSON.stringify({
+          forkedFrom: { type: "run", threadId: parentThreadId, runId: parentRunId },
+        });
+        yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = ${corruptForkPayload}, fork_run_ids_json = NULL
+        WHERE thread_id = ${missingCreatedAtForkId}
+      `;
+        yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = ${corruptForkPayload}, fork_run_ids_json = 'not-json'
+        WHERE thread_id = ${badRunIdsForkId}
+      `;
+
+        const [snapshot, readSnapshot] = yield* Effect.all([
+          projectionStore.getShellSnapshot({ projectId, location: "active" }),
+          sql
+            .withTransaction(projectionStore.readShellSnapshot({ projectId, location: "active" }))
+            .pipe(Effect.flatten),
+        ]).pipe(
+          Effect.ensuring(
+            Effect.orDie(
+              sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id IN (${missingCreatedAtForkId}, ${badRunIdsForkId})`,
+            ),
+          ),
+        );
+        assert.deepEqual(
+          snapshot.threads.map((thread) => thread.id),
+          [parentThreadId],
+        );
+        assert.deepEqual(
+          readSnapshot.threads.map((thread) => thread.id),
+          [parentThreadId],
+        );
+      }),
+  );
+
   it.effect("reads shell runs and item counts without walking a thread's history", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

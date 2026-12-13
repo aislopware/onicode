@@ -2533,7 +2533,7 @@ const make = Effect.gen(function* () {
       }
     } else if (stat.type === "File") {
       total.files++;
-      total.bytes += Number(stat.size);
+      total.bytes += reclaimableFileBytes(stat);
     }
   });
 

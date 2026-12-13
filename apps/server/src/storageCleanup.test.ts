@@ -1020,6 +1020,9 @@ describe("checkpoint ref cleanup", () => {
           yield* write(roots.media, "archived", "x"),
           yield* write(roots.mcpDocs, "active", "x"),
         ];
+        // A hardlinked orphan file shares blocks with a live thread's file and frees 0 disk bytes.
+        const sharedHardlink = `${deletedSpills}/nested/shared.json`;
+        yield* fs.link(`${kept[0]!}/nested/out.json`, sharedHardlink);
 
         // Older builds: the type check's typings copy (left 0555), withdrawals and the npm cache.
         const typecheck = `${config.stateDir}/code-mode-typecheck/0123abcd`;
@@ -1059,12 +1062,23 @@ describe("checkpoint ref cleanup", () => {
           completed_at: timestamp,
         })}`;
 
+        const orphanSpillBytes =
+          (yield* allocatedBytes(fs, `${deletedSpills}/nested/out.json`)) +
+          (yield* allocatedBytes(fs, `${deletedMedia}/nested/out.json`)) +
+          (yield* allocatedBytes(fs, `${deletedMcpDocs}/nested/out.json`)) +
+          (yield* allocatedBytes(fs, `${unknownSpills}/nested/out.json`));
+        const oldBuildBytes =
+          (yield* allocatedBytes(fs, `${typecheck}/oni.d.ts`)) +
+          (yield* allocatedBytes(fs, withdrawn)) +
+          (yield* allocatedBytes(fs, `${npmCache}/zod/index.js`));
+
         const report = yield* service.runNow;
 
         for (const dir of [deletedSpills, deletedMedia, deletedMcpDocs, unknownSpills]) {
           expect(yield* fs.exists(dir)).toBe(false);
         }
         for (const dir of kept) expect(yield* fs.exists(dir)).toBe(true);
+        expect(yield* fs.readFileString(`${kept[0]!}/nested/out.json`)).toBe("x");
         for (const leftover of [
           `${config.stateDir}/code-mode-typecheck`,
           withdrawn,
@@ -1074,9 +1088,13 @@ describe("checkpoint ref cleanup", () => {
           expect(yield* fs.exists(leftover)).toBe(false);
         }
         expect(yield* fs.exists(`${blobs}/ab/${recorded}`)).toBe(true);
-        expect(report.codeModeSpills).toEqual({ bytes: 15, threads: 2, files: 4 });
+        expect(report.codeModeSpills).toEqual({
+          bytes: orphanSpillBytes,
+          threads: 2,
+          files: 5,
+        });
         expect(report.codeModeState).toEqual({ bytes: 7, threads: 1, blobs: 1 });
-        expect(report.bytesFreed).toBe(15 + 5 + 2 + 3 + 4);
+        expect(report.bytesFreed).toBe(orphanSpillBytes + oldBuildBytes + 4);
         const again = yield* service.runNow;
         expect(again.codeModeSpills).toBeUndefined();
         expect(again.bytesFreed).toBe(0);
