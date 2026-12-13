@@ -45,15 +45,14 @@ export function useIssueSummary(
     environmentId === null || input === null || capabilities?.issues !== true
       ? null
       : { environmentId, input };
+  const readsSummary =
+    capabilities?.issueSummaries === true ||
+    (input?.tracker === "gitlab" && capabilities?.gitLabIssueSummaries === true);
   const summary = useEnvironmentQuery(
-    target !== null && capabilities?.issueSummaries === true
-      ? issueEnvironment.summary(target, mountScope)
-      : null,
+    target !== null && readsSummary ? issueEnvironment.summary(target, mountScope) : null,
   ).data;
   const detail = useEnvironmentQuery(
-    target !== null && capabilities?.issueSummaries !== true
-      ? issueEnvironment.detail(target, mountScope)
-      : null,
+    target !== null && !readsSummary ? issueEnvironment.detail(target, mountScope) : null,
   ).data;
   return summary ?? detail;
 }
@@ -101,17 +100,22 @@ export function useSidebarLinkedIssue(
     links?.length ? environmentId : null,
     (config) => config?.environment.capabilities,
   );
+  const canReadSummary = (link: ThreadIssueLink) =>
+    capabilities?.issueSummaries === true ||
+    (link.tracker === "gitlab" && capabilities?.gitLabIssueSummaries === true);
+  const countedLinks = links?.slice(0, SIDEBAR_GROUP_STATUS_LINKS);
   // Without summaries a group would read every issue's full detail just to pick an icon.
   const readable =
-    capabilities?.issues === true && (capabilities.issueSummaries === true || links?.length === 1);
+    capabilities?.issues === true &&
+    (links?.length === 1 || countedLinks?.every(canReadSummary) === true);
   const aggregate =
-    links?.length && readable
+    countedLinks?.length && readable
       ? Atom.make((get): IssueSummary | null => {
-          const summaries = links.slice(0, SIDEBAR_GROUP_STATUS_LINKS).map((link) => {
+          const summaries = countedLinks.map((link) => {
             const target = { environmentId, input: linkedIssueRef(link) };
             return selectEnvironmentQueryData(
               get(
-                capabilities?.issueSummaries === true
+                canReadSummary(link)
                   ? issueEnvironment.summary(target, "sidebar")
                   : issueEnvironment.detail(target, "sidebar"),
               ),

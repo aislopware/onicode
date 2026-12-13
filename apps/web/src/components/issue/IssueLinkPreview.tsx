@@ -31,7 +31,8 @@ export function IssueLinkPreview({
   const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
   const summaryQuery = useEnvironmentQuery(open ? issueEnvironment.summary(target) : null);
   const summary = summaryQuery.data;
-  const showUrlTooltip = open && summaryQuery.error !== null && summary === null;
+  const showUrlTooltip =
+    open && (summaryQuery.error !== null || summaryQuery.isSuccess) && summary === null;
 
   return (
     <PreviewCard open={open} onOpenChange={setOpen} actionsRef={previewActionsRef}>
