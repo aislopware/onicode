@@ -738,7 +738,7 @@ const layerBase: Layer.Layer<
 
     // Live adapters report a resolved question from their own pending copy, which
     // never carries the user's answer. Keep the answer the orchestrator recorded.
-    const decodeStoredAnswers = Schema.decodeUnknownEffect(
+    const decodeStoredAnswers = Schema.decodeUnknownOption(
       Schema.fromJsonString(ProviderUserInputAnswers),
     );
     // The enclosing write span already traces this projection bookkeeping.
@@ -750,15 +750,24 @@ const layerBase: Layer.Layer<
         event.payload.kind === "user_input" &&
         event.payload.answers === undefined
       ) {
-        const rows = yield* sql<{ readonly answers: string | null }>`
-          SELECT json_extract(payload_json, '$.answers') AS answers
+        const rows = yield* sql<{
+          readonly payload_valid: number | null;
+          readonly answers: string | null;
+        }>`
+          SELECT
+            json_valid(payload_json) AS payload_valid,
+            CASE WHEN json_valid(payload_json)
+              THEN json_extract(payload_json, '$.answers') END AS answers
           FROM orchestration_v2_projection_runtime_requests
           WHERE thread_id = ${event.threadId} AND runtime_request_id = ${event.payload.id}
+          LIMIT 1
         `;
-        const stored = rows[0]?.answers;
-        if (stored != null) {
-          const answers = yield* decodeStoredAnswers(stored);
-          return { ...event, payload: { ...event.payload, answers } };
+        const stored = rows[0];
+        if (stored !== undefined && stored.payload_valid === 1 && stored.answers != null) {
+          const decoded = decodeStoredAnswers(stored.answers);
+          if (Option.isSome(decoded)) {
+            return { ...event, payload: { ...event.payload, answers: decoded.value } };
+          }
         }
       }
       if (

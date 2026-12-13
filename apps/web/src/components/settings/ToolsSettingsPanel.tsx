@@ -6,11 +6,15 @@ import {
   type AgentMcpServer,
   type AgentMcpServerSource,
   type EnvironmentId,
+  type ManagedPolicySummary,
   type McpGatewayServer,
   type McpServerConfig,
+  type McpStartupFailure,
   type ProjectId,
+  type ProviderInstanceId,
   type RepositoryMcpServer,
   type ServerSettings,
+  type ThreadId,
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
@@ -118,6 +122,115 @@ export function ToolsSettingsPanel() {
       environmentId={activeEnvironment.environmentId}
       onSelectRuntimeEnvironment={setRuntimeEnvId}
     />
+  );
+}
+
+export type McpStartupFailureRow = McpStartupFailure & {
+  readonly instanceId: ProviderInstanceId;
+  readonly provider: string;
+};
+
+export function McpStartupFailuresSection({
+  environmentId,
+  settings,
+  failures,
+  checkoutLabels,
+  policy,
+  managed,
+  canEdit,
+  canWriteSettings,
+  editDisabledReason,
+  onOpenThread,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly settings: ServerSettings;
+  readonly failures: ReadonlyArray<McpStartupFailureRow>;
+  readonly checkoutLabels: ReadonlyMap<ProjectId, { label: string; workspaceRoot: string }>;
+  readonly policy: ManagedPolicySummary | undefined;
+  readonly managed: string | undefined;
+  readonly canEdit: boolean;
+  readonly canWriteSettings: boolean;
+  readonly editDisabledReason: string | undefined;
+  readonly onOpenThread: (threadId: ThreadId) => void;
+}) {
+  const gt = useGT();
+  const configs = settings.mcpServers;
+  return (
+    <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
+      {failures.map(({ name, instanceId, provider, signIn, canDisable, definedBy, projectId }) => {
+        const checkout = projectId ? checkoutLabels.get(projectId) : undefined;
+        const projectTransport = projectId
+          ? settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport
+          : undefined;
+        const config = definedBy === "settings" ? mcpServerEntry(configs, name) : undefined;
+        const source = config
+          ? { transport: config.transport }
+          : definedBy === "project" && projectId && projectTransport
+            ? {
+                projectId,
+                projectLabel: checkout?.workspaceRoot ?? projectId,
+                transport: projectTransport,
+              }
+            : definedBy === "agent" && canDisable && !isOniMcpServer(settings, name)
+              ? ("agent" as const)
+              : null;
+        const path = definedBy === "agent" ? "disabledAgentMcpServers" : `mcpServers.${name}`;
+        const locked = isManagedSettingPath(policy, path) ? managed : undefined;
+        return (
+          <SettingsRow
+            key={JSON.stringify([instanceId, name, definedBy, projectId])}
+            title={
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+                  <span className="min-w-0 break-all">{name}</span>
+                </span>
+                {projectId ? (
+                  <span className="min-w-0 break-all text-xs text-muted-foreground">
+                    {checkout?.label ?? projectId}
+                  </span>
+                ) : null}
+              </span>
+            }
+            description={
+              signIn ? (
+                <span className="flex flex-wrap gap-x-2">
+                  {gt`${{ provider }} needs a sign-in`}
+                  <InlineButton onClick={() => onOpenThread(signIn.threadId)}>
+                    {gt`Open thread`}
+                  </InlineButton>
+                </span>
+              ) : (
+                gt`Failed to start in ${{ provider }}`
+              )
+            }
+            control={
+              <div className="flex items-center gap-3">
+                <McpSessionSignIn environmentId={environmentId} server={name} target={signIn} />
+                {source ? (
+                  <EditControl
+                    lockedReason={locked}
+                    disabledReason={
+                      definedBy === "project" && canWriteSettings ? undefined : editDisabledReason
+                    }
+                  >
+                    <RemoveMcpServer
+                      environmentId={environmentId}
+                      name={name}
+                      source={source}
+                      disabled={
+                        locked !== undefined ||
+                        (definedBy === "project" ? !canWriteSettings : !canEdit)
+                      }
+                    />
+                  </EditControl>
+                ) : null}
+              </div>
+            }
+          />
+        );
+      })}
+    </SettingsSection>
   );
 }
 
@@ -261,102 +374,26 @@ function ToolsSections({
         runtimeSelectorLabel={gt`Server status:`}
       />
       {canManage && settings && failures.length > 0 ? (
-        <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
-          {failures.map(
-            ({ name, instanceId, provider, signIn, canDisable, definedBy, projectId }) => {
-              const checkout = projectId ? checkoutLabels.get(projectId) : undefined;
-              const projectTransport = projectId
-                ? settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport
-                : undefined;
-              const config = definedBy === "settings" ? mcpServerEntry(configs, name) : undefined;
-              const source = config
-                ? { transport: config.transport }
-                : definedBy === "project" && projectId && projectTransport
-                  ? {
-                      projectId,
-                      projectLabel: checkout?.workspaceRoot ?? projectId,
-                      transport: projectTransport,
-                    }
-                  : definedBy === "agent" && canDisable && !isOniMcpServer(settings, name)
-                    ? ("agent" as const)
-                    : null;
-              const path =
-                definedBy === "agent"
-                  ? "disabledAgentMcpServers"
-                  : definedBy === "project"
-                    ? `projectSettingsOverrides.${projectId}.mcpServers.${name}`
-                    : `mcpServers.${name}`;
-              const locked = isManagedSettingPath(policy, path) ? managed : undefined;
-              return (
-                <SettingsRow
-                  key={JSON.stringify([instanceId, name, definedBy, projectId])}
-                  title={
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-                        <span className="min-w-0 break-all">{name}</span>
-                      </span>
-                      {projectId ? (
-                        <span className="min-w-0 break-all text-xs text-muted-foreground">
-                          {checkout?.label ?? projectId}
-                        </span>
-                      ) : null}
-                    </span>
-                  }
-                  description={
-                    signIn ? (
-                      <span className="flex flex-wrap gap-x-2">
-                        {gt`${{ provider }} needs a sign-in`}
-                        <InlineButton
-                          onClick={() => {
-                            const ref = scopeThreadRef(environmentId, signIn.threadId);
-                            void navigate({
-                              to: "/$environmentId/$threadId",
-                              params: buildThreadRouteParams(
-                                resolveThreadOpenRoute(ref, readThreadShell(ref), false),
-                              ),
-                            });
-                          }}
-                        >{gt`Open thread`}</InlineButton>
-                      </span>
-                    ) : (
-                      gt`Failed to start in ${{ provider }}`
-                    )
-                  }
-                  control={
-                    <div className="flex items-center gap-3">
-                      <McpSessionSignIn
-                        environmentId={environmentId}
-                        server={name}
-                        target={signIn}
-                      />
-                      {source ? (
-                        <EditControl
-                          lockedReason={locked}
-                          disabledReason={
-                            definedBy === "project" && canWriteSettings
-                              ? undefined
-                              : editDisabledReason
-                          }
-                        >
-                          <RemoveMcpServer
-                            environmentId={environmentId}
-                            name={name}
-                            source={source}
-                            disabled={
-                              locked !== undefined ||
-                              (definedBy === "project" ? !canWriteSettings : !canEdit)
-                            }
-                          />
-                        </EditControl>
-                      ) : null}
-                    </div>
-                  }
-                />
-              );
-            },
-          )}
-        </SettingsSection>
+        <McpStartupFailuresSection
+          environmentId={environmentId}
+          settings={settings}
+          failures={failures}
+          checkoutLabels={checkoutLabels}
+          policy={policy}
+          managed={managed}
+          canEdit={canEdit}
+          canWriteSettings={canWriteSettings}
+          editDisabledReason={editDisabledReason}
+          onOpenThread={(threadId) => {
+            const ref = scopeThreadRef(environmentId, threadId);
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(
+                resolveThreadOpenRoute(ref, readThreadShell(ref), false),
+              ),
+            });
+          }}
+        />
       ) : null}
       <SettingsSection
         id="mcp-servers"

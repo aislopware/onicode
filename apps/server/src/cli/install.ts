@@ -80,8 +80,12 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
   // Resolve fully so a link through a symlinked Onicode home still counts as ours; a dangling one
-  // (a pruned version) resolves through its deepest existing ancestor.
+  // (a pruned version or removed desktop launcher) resolves through its deepest existing ancestor.
+  const normalize = (value: string) =>
+    windows ? path.resolve(value).toLowerCase() : path.resolve(value);
   const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
+  const desktopLauncher = path.join(path.dirname(runtimeDir), "bin", name);
+  const realDesktopLauncher = yield* resolveExistingRealPath(desktopLauncher);
   const current = windows
     ? yield* fs.readFileString(link).pipe(
         Effect.map(generatedWindowsShimTarget),
@@ -92,15 +96,15 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
       )
     : yield* fs.readLink(link).pipe(
         Effect.flatMap((target) =>
-          fs.realPath(link).pipe(Effect.orElseSucceed(() => path.resolve(binDir, target))),
+          fs
+            .realPath(link)
+            .pipe(Effect.catch(() => resolveExistingRealPath(path.resolve(binDir, target)))),
         ),
         // Not a link: the script this command and the install scripts write, resolved the same way.
         Effect.catch(() =>
           readPosixLauncherTarget(link).pipe(
             Effect.flatMap((target) =>
-              target === undefined
-                ? Effect.undefined
-                : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
+              target === undefined ? Effect.undefined : resolveExistingRealPath(target),
             ),
           ),
         ),
@@ -120,7 +124,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
       (isVersionExecutable(path, versionsDir, current.value) ||
         isVersionExecutable(path, realVersionsDir, current.value) ||
         // This home's desktop launcher, which install.sh also replaces.
-        current.value === path.join(path.dirname(runtimeDir), "bin", name))
+        normalize(current.value) === normalize(desktopLauncher) ||
+        normalize(current.value) === normalize(realDesktopLauncher))
     )
   ) {
     return yield* new CliInstallError({
@@ -159,8 +164,6 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   );
 
   // resolve() drops trailing separators, so `~/.local/bin/` on PATH still matches.
-  const normalize = (value: string) =>
-    windows ? path.resolve(value).toLowerCase() : path.resolve(value);
   const same = (entry: string) => entry !== "" && normalize(entry) === normalize(binDir);
   const rawPath = environment.PATH ?? environment.Path ?? "";
   const entries = rawPath === "" ? [] : rawPath.split(windows ? ";" : ":");

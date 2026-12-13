@@ -1089,3 +1089,136 @@ it.effect("writeIfTurnItemUnchanged hydrates cold stubs before comparing payload
     );
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "keepRecordedAnswer preserves valid stored answers and tolerates malformed or schema-drifted runtime request rows",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:keep-recorded-answer");
+      const providerTurnId = ProviderTurnId.make("provider-turn:keep-recorded-answer");
+      const nodeId = NodeId.make("node:keep-recorded-answer");
+      const providerSessionId = ProviderSessionId.make("provider-session:keep-recorded-answer");
+      const later = DateTime.add(now, { seconds: 5 });
+      const baseRequest = (
+        id: RuntimeRequestId,
+        options?: {
+          readonly resolvedAt?: DateTime.Utc | null;
+          readonly answers?: { readonly [key: string]: string | ReadonlyArray<string> };
+        },
+      ): OrchestrationV2RuntimeRequest => ({
+        id,
+        nodeId,
+        providerTurnId,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "resolved",
+        responseCapability: { type: "live", providerSessionId },
+        createdAt: now,
+        resolvedAt: options?.resolvedAt ?? now,
+        ...(options?.answers === undefined ? {} : { answers: options.answers }),
+      });
+
+      const validId = RuntimeRequestId.make("req:valid");
+      const malformedId = RuntimeRequestId.make("req:malformed");
+      const driftedObjectId = RuntimeRequestId.make("req:drifted-object");
+      const driftedPrimitiveId = RuntimeRequestId.make("req:drifted-primitive");
+
+      yield* sink.write({
+        events: [
+          threadCreated(threadId, now),
+          {
+            id: EventId.make("evt:keep-answer:seed-valid"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: now,
+            payload: baseRequest(validId, { answers: { q1: "Yes" } }),
+          },
+          {
+            id: EventId.make("evt:keep-answer:seed-malformed"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: now,
+            payload: baseRequest(malformedId, { answers: { q1: "Before corruption" } }),
+          },
+          {
+            id: EventId.make("evt:keep-answer:seed-drifted-object"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: now,
+            payload: baseRequest(driftedObjectId, { answers: { q1: "Before drift" } }),
+          },
+          {
+            id: EventId.make("evt:keep-answer:seed-drifted-primitive"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: now,
+            payload: baseRequest(driftedPrimitiveId, { answers: { q1: "Before primitive drift" } }),
+          },
+        ],
+      });
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_runtime_requests
+        SET payload_json = ${"{not valid json"}
+        WHERE thread_id = ${threadId} AND runtime_request_id = ${malformedId}
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_projection_runtime_requests
+        SET payload_json = ${JSON.stringify({ answers: ["not-a-record"] })}
+        WHERE thread_id = ${threadId} AND runtime_request_id = ${driftedObjectId}
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_projection_runtime_requests
+        SET payload_json = ${JSON.stringify({ answers: 42 })}
+        WHERE thread_id = ${threadId} AND runtime_request_id = ${driftedPrimitiveId}
+      `;
+
+      // Adapter re-reports resolved requests without answers: valid answers survive, bad rows do not crash projection.
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:keep-answer:update-valid"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: later,
+            payload: baseRequest(validId, { resolvedAt: later }),
+          },
+          {
+            id: EventId.make("evt:keep-answer:update-malformed"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: later,
+            payload: baseRequest(malformedId, { resolvedAt: later }),
+          },
+          {
+            id: EventId.make("evt:keep-answer:update-drifted-object"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: later,
+            payload: baseRequest(driftedObjectId, { resolvedAt: later }),
+          },
+          {
+            id: EventId.make("evt:keep-answer:update-drifted-primitive"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: later,
+            payload: baseRequest(driftedPrimitiveId, { resolvedAt: later }),
+          },
+        ],
+      });
+
+      const projection = yield* projections.getThreadProjection(threadId);
+      const byId = new Map(projection.runtimeRequests.map((entry) => [entry.id, entry]));
+      assert.deepEqual(byId.get(validId)?.answers, { q1: "Yes" });
+      assert.deepEqual(byId.get(malformedId)?.resolvedAt, later);
+      assert.isUndefined(byId.get(malformedId)?.answers);
+      assert.deepEqual(byId.get(driftedObjectId)?.resolvedAt, later);
+      assert.isUndefined(byId.get(driftedObjectId)?.answers);
+      assert.deepEqual(byId.get(driftedPrimitiveId)?.resolvedAt, later);
+      assert.isUndefined(byId.get(driftedPrimitiveId)?.answers);
+    }).pipe(Effect.provide(layer)),
+);

@@ -14,9 +14,16 @@ import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } f
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { createCanvas, readImageColorSpace } from "../../lib/imageCanvas";
 import { encodeCanvas } from "../../lib/imageCompression";
+import {
+  isHtmlButtonElementOfAnyWindow,
+  isHtmlInputElementOfAnyWindow,
+  isSvgPathElementOfAnyWindow,
+  useOwnerWindow,
+} from "~/lib/ownerWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { usePortalContainer } from "../ui/portal-container";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { ZoomableImageNaturalSize } from "./ZoomableImage";
 
@@ -93,16 +100,17 @@ const LABEL_FONT_WEIGHT = 600;
 const PRIMARY_COLOR = "var(--primary)";
 const STROKE_COLORS = [PRIMARY_COLOR, "#ef4444", "#f59e0b", "#22c55e", "#ffffff", "#000000"];
 
-function resolveColor(color: string): string {
+function resolveColor(color: string, doc: Document = document): string {
   if (color !== PRIMARY_COLOR) return color;
+  const view = doc.defaultView ?? window;
   return (
-    getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#2563eb"
+    view.getComputedStyle(doc.documentElement).getPropertyValue("--primary").trim() || "#2563eb"
   );
 }
 
-function labelColors(swatch: string) {
+function labelColors(swatch: string, doc: Document = document) {
   return {
-    color: resolveColor(swatch),
+    color: resolveColor(swatch, doc),
     outline:
       swatch === "#000000" || swatch === PRIMARY_COLOR
         ? "rgba(255,255,255,0.85)"
@@ -269,6 +277,8 @@ export function ImageAnnotationOverlay({
   readonly onExit: () => void;
 }) {
   const gt = useGT();
+  const ownerWindow = useOwnerWindow();
+  const portalContainer = usePortalContainer();
   const naturalSize = use(ZoomableImageNaturalSize);
   const [tool, setTool] = useState<AnnotationTool>("draw");
   const [color, setColor] = useState(PRIMARY_COLOR);
@@ -362,7 +372,7 @@ export function ImageAnnotationOverlay({
       doneButtonRef.current?.focus({ preventScroll: true });
       return;
     }
-    if (event.target instanceof HTMLInputElement) return;
+    if (isHtmlInputElementOfAnyWindow(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
     const mod = isMac ? event.metaKey : event.ctrlKey;
     const otherMod = isMac ? event.ctrlKey : event.metaKey;
@@ -374,7 +384,7 @@ export function ImageAnnotationOverlay({
     }
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     // Enter on a focused button presses that button instead.
-    if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
+    if (event.key === "Enter" && !isHtmlButtonElementOfAnyWindow(event.target)) {
       event.preventDefault();
       void done();
       return;
@@ -384,18 +394,23 @@ export function ImageAnnotationOverlay({
   });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- listens for drawing keys anywhere in the preview and moves focus to Done so Enter saves
   useEffect(() => {
+    const doc =
+      doneButtonRef.current?.ownerDocument ??
+      liveLayerRef.current?.ownerDocument ??
+      portalContainer?.ownerDocument ??
+      ownerWindow.document;
     doneButtonRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: globalThis.KeyboardEvent) => handleKey(event);
     const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") handleKey(event);
     };
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("keydown", onEscape, true);
+    doc.addEventListener("keydown", onKeyDown);
+    doc.addEventListener("keydown", onEscape, true);
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("keydown", onEscape, true);
+      doc.removeEventListener("keydown", onKeyDown);
+      doc.removeEventListener("keydown", onEscape, true);
     };
-  }, []);
+  }, [ownerWindow, portalContainer]);
 
   const toViewPoint = (event: PointerEvent<SVGSVGElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -413,8 +428,9 @@ export function ImageAnnotationOverlay({
     event.preventDefault();
     const { x, y, scale } = toViewPoint(event);
     if (tool === "erase") {
-      const arrowId =
-        event.target instanceof SVGPathElement ? event.target.dataset.arrow : undefined;
+      const arrowId = isSvgPathElementOfAnyWindow(event.target)
+        ? event.target.dataset.arrow
+        : undefined;
       const index = marks.findLastIndex((mark) => {
         if (mark.kind === "arrow") return arrowId === String(mark.id);
         if (arrowId !== undefined) return false;
@@ -433,7 +449,7 @@ export function ImageAnnotationOverlay({
       finishLabel();
       setLabelDraft({
         anchor: { x, y },
-        ...labelColors(color),
+        ...labelColors(color, event.currentTarget.ownerDocument),
         size: LABEL_SCREEN_SIZE * scale,
         input: "",
         mark: null,
@@ -444,12 +460,13 @@ export function ImageAnnotationOverlay({
     const layer = liveLayerRef.current;
     if (!layer) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const strokeColor = resolveColor(color);
+    const svgDoc = layer.ownerDocument;
+    const strokeColor = resolveColor(color, svgDoc);
     const width = STROKE_SCREEN_WIDTH * scale;
-    const group = document.createElementNS(SVG_NS, "g");
+    const group = svgDoc.createElementNS(SVG_NS, "g");
     group.setAttribute("stroke", strokeColor);
     group.setAttribute("stroke-width", String(width));
-    const path = group.appendChild(document.createElementNS(SVG_NS, "path"));
+    const path = group.appendChild(svgDoc.createElementNS(SVG_NS, "path"));
     layer.appendChild(group);
     activeStrokeRef.current = {
       kind: tool,
@@ -478,7 +495,9 @@ export function ImageAnnotationOverlay({
     if (closedPath) {
       active.path.setAttribute("d", closedPath);
       active.closedPaths.push(closedPath);
-      active.path = active.group.appendChild(document.createElementNS(SVG_NS, "path"));
+      active.path = active.group.appendChild(
+        active.group.ownerDocument.createElementNS(SVG_NS, "path"),
+      );
     }
     active.path.setAttribute("d", openStrokePath(active.geometry));
   };
@@ -641,12 +660,13 @@ export function ImageAnnotationOverlay({
                 role="radio"
                 aria-checked={color === swatch}
                 aria-label={colorLabels[swatch]}
-                onClick={() => {
+                onClick={(event) => {
+                  const swatchDoc = event.currentTarget.ownerDocument;
                   setColor(swatch);
                   if (tool === "erase") setTool("draw");
                   setLabelDraft((current) => {
                     if (!current) return null;
-                    const colors = labelColors(swatch);
+                    const colors = labelColors(swatch, swatchDoc);
                     return {
                       ...current,
                       ...colors,

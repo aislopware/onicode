@@ -116,7 +116,21 @@ export const hashToolInput = (input: unknown): string => {
   return hashText(stableStringify(normalized));
 };
 
-type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
+export type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
+
+export function startupFailureScope(
+  session: McpProviderSessionConfig | undefined,
+  name: string,
+): Pick<McpStartupFailure, "definedBy" | "projectId"> {
+  const supplied = session?.tools?.servers.some((server) => server.name === name);
+  const definedBy: McpStartupFailure["definedBy"] = !supplied
+    ? "agent"
+    : session?.mcpProject?.servers.has(name)
+      ? "project"
+      : "settings";
+  const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+  return { definedBy, projectId };
+}
 
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
@@ -411,13 +425,7 @@ const make = Effect.gen(function* () {
       function* (threadId, instanceId, name, status) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const session = (yield* Ref.get(store)).sessions.get(threadId)?.config;
-        const supplied = session?.tools?.servers.some((server) => server.name === name);
-        const definedBy = !supplied
-          ? "agent"
-          : session?.mcpProject?.servers.has(name)
-            ? "project"
-            : "settings";
-        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+        const { definedBy, projectId } = startupFailureScope(session, name);
         yield* SubscriptionRef.updateSome(failures, (current) => {
           const index = current.findIndex(
             (entry) =>
@@ -432,6 +440,7 @@ const make = Effect.gen(function* () {
           if (index < 0) return Option.some([...current, failure]);
           const previous = current[index]!;
           return previous.canDisable === failure.canDisable &&
+            previous.signIn?.threadId === failure.signIn?.threadId &&
             previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
             ? Option.none()
             : Option.some(current.with(index, failure));

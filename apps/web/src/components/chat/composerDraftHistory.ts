@@ -1,6 +1,7 @@
 import { closeHistory, history, redo, redoDepth, undo, undoDepth } from "@tiptap/pm/history";
-import type { Schema } from "@tiptap/pm/model";
-import { EditorState, type Plugin, Selection } from "@tiptap/pm/state";
+import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
+import { EditorState, type Plugin, Selection, type Transaction } from "@tiptap/pm/state";
+import { Step } from "@tiptap/pm/transform";
 
 import { collapseDetachedMarkdownSource } from "../../composer-markdown-source";
 import { COMPOSER_UNDO_GROUP_DELAY } from "../../composer-undo-grouping";
@@ -23,6 +24,59 @@ interface CachedComposerDraftEntry {
 interface HistorySnapshot {
   readonly doc: Record<string, unknown>;
   readonly selection: Record<string, unknown>;
+}
+
+interface HistoryTransition {
+  readonly target: HistorySnapshot;
+  readonly steps: ReadonlyArray<Record<string, unknown>>;
+}
+
+/**
+ * Replaces only the minimal changed range between `state.doc` and `nextDoc` so
+ * unrelated nodes (such as citation chips edited out of history) stay outside
+ * the recorded step. Falls back to whole-document replacement if the schema
+ * rejects the narrowed slice.
+ */
+export function replaceChangedRange(state: EditorState, nextDoc: ProseMirrorNode): Transaction {
+  const diffStart = state.doc.content.findDiffStart(nextDoc.content);
+  const diffEnd = state.doc.content.findDiffEnd(nextDoc.content);
+  if (diffStart === null || diffEnd === null) return state.tr;
+
+  let toA = diffEnd.a;
+  let toB = diffEnd.b;
+  const overlap = diffStart - Math.min(toA, toB);
+  if (overlap > 0) {
+    toA += overlap;
+    toB += overlap;
+  }
+
+  try {
+    const narrowed = state.tr.replace(diffStart, toA, nextDoc.slice(diffStart, toB));
+    if (narrowed.doc.eq(nextDoc)) return narrowed;
+  } catch {
+    // Fall back to whole-document replacement when the narrowed slice is invalid.
+  }
+  return state.tr.replaceWith(0, state.doc.content.size, nextDoc.content);
+}
+
+function buildRehydratedTransaction(
+  state: EditorState,
+  nextDoc: ProseMirrorNode,
+  targetSchema: Schema,
+  steps: ReadonlyArray<Record<string, unknown>>,
+): Transaction {
+  if (steps.length > 0) {
+    try {
+      const tr = state.tr;
+      for (const stepJson of steps) {
+        tr.step(Step.fromJSON(targetSchema, stepJson));
+      }
+      if (tr.steps.length > 0 && tr.doc.eq(nextDoc)) return tr;
+    } catch {
+      // Fall back to changed-range replacement if a serialized step does not fit targetSchema.
+    }
+  }
+  return replaceChangedRange(state, nextDoc);
 }
 
 const draftHistoryByKey = new Map<string, CachedComposerDraftEntry>();
@@ -105,36 +159,45 @@ function rehydrateEditorState(
   const cleanState = collapsed.reconfigure({
     plugins: collapsed.plugins.filter((plugin) => !plugin.spec.appendTransaction),
   });
-  const past: HistorySnapshot[] = [];
-  const future: HistorySnapshot[] = [];
+  const pastTransitions: HistoryTransition[] = [];
+  const futureTransitions: HistoryTransition[] = [];
 
   let cursor = cleanState;
   const maxUndo = undoDepth(cursor);
   for (let step = 0; step < maxUndo && undoDepth(cursor) > 0; step += 1) {
+    const before = snapshotOf(cursor);
     let next: EditorState | null = null;
+    let forwardSteps: ReadonlyArray<Record<string, unknown>> = [];
     const applied = undo(cursor, (tr) => {
+      forwardSteps = tr.steps
+        .map(
+          (undoStep, index) => undoStep.invert(tr.docs[index]!).toJSON() as Record<string, unknown>,
+        )
+        .reverse();
       next = cursor.apply(tr);
     });
     if (!applied || !next) break;
     cursor = next;
-    past.push(snapshotOf(cursor));
+    pastTransitions.push({ target: before, steps: forwardSteps });
   }
+  const first = snapshotOf(cursor);
 
   cursor = cleanState;
   const maxRedo = redoDepth(cursor);
   for (let step = 0; step < maxRedo && redoDepth(cursor) > 0; step += 1) {
     let next: EditorState | null = null;
+    let forwardSteps: ReadonlyArray<Record<string, unknown>> = [];
     const applied = redo(cursor, (tr) => {
+      forwardSteps = tr.steps.map((redoStep) => redoStep.toJSON() as Record<string, unknown>);
       next = cursor.apply(tr);
     });
     if (!applied || !next) break;
     cursor = next;
-    future.push(snapshotOf(cursor));
+    futureTransitions.push({ target: snapshotOf(cursor), steps: forwardSteps });
   }
 
-  const timeline = [...past.reverse(), snapshotOf(cleanState), ...future];
-  const [first, ...rest] = timeline;
-  if (!first || rest.length === 0) return null;
+  const transitions = [...pastTransitions.reverse(), ...futureTransitions];
+  if (transitions.length === 0) return null;
 
   try {
     let replayed = EditorState.create({
@@ -144,18 +207,18 @@ function rehydrateEditorState(
     replayed = applySnapshotSelection(replayed, first);
 
     let replayedFutureSteps = 0;
-    const futureStartIndex = past.length;
-    for (let index = 0; index < rest.length; index += 1) {
-      const entry = rest[index]!;
-      const nextDoc = targetSchema.nodeFromJSON(entry.doc);
+    const futureStartIndex = pastTransitions.length;
+    for (let index = 0; index < transitions.length; index += 1) {
+      const transition = transitions[index]!;
+      const nextDoc = targetSchema.nodeFromJSON(transition.target.doc);
       if (!replayed.doc.eq(nextDoc)) {
         const tr = closeHistory(
-          replayed.tr.replaceWith(0, replayed.doc.content.size, nextDoc.content),
+          buildRehydratedTransaction(replayed, nextDoc, targetSchema, transition.steps),
         );
         replayed = replayed.apply(tr);
         if (index >= futureStartIndex) replayedFutureSteps += 1;
       }
-      replayed = applySnapshotSelection(replayed, entry);
+      replayed = applySnapshotSelection(replayed, transition.target);
     }
 
     // Undo through the editor's own plugins, so state such as the markdown source's
@@ -169,6 +232,8 @@ function rehydrateEditorState(
       if (!applied || !next) break;
       replayed = next;
     }
+    // Keep post-remount edits from merging into the final rehydrated undo group.
+    replayed = replayed.apply(closeHistory(replayed.tr));
 
     return replayed;
   } catch {

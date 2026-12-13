@@ -6,7 +6,7 @@ import {
   createHostPressuresAtom,
 } from "@onicode/client-runtime/state/presentation";
 import type { EnvironmentId, ServerConfig } from "@onicode/contracts";
-import { isAgentMcpServerOff } from "@onicode/shared/agentTools";
+import { isAgentMcpServerOff, isOniMcpServer } from "@onicode/shared/agentTools";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { shallow } from "zustand/shallow";
@@ -43,7 +43,11 @@ export const mcpFailuresByEnvironmentAtom = Atom.make((get) => {
         !provider.enabled
           ? []
           : (provider.mcpStartupFailures ?? [])
-              .filter(({ name }) => !isAgentMcpServerOff(settings, name))
+              .filter(
+                ({ name, definedBy }) =>
+                  definedBy !== "agent" ||
+                  (!isAgentMcpServerOff(settings, name) && !isOniMcpServer(settings, name)),
+              )
               .map((failure) => ({
                 ...failure,
                 instanceId: provider.instanceId,

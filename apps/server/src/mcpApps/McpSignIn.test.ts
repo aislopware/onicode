@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   type McpServerConfig,
   type ResolvedMcpServer,
   ProjectId,
@@ -43,7 +44,7 @@ const harness = (options: {
     codeModeChanged: [] as Array<string>,
   };
   const layer = McpSignIn.layer.pipe(
-    Layer.provide(McpProviderSessions.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
     Layer.provide(Layer.mock(McpSignInNotices.McpSignInNotices)({})),
     Layer.provide(
       Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
@@ -122,7 +123,7 @@ const harness = (options: {
       }),
     ),
   );
-  return { calls, signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)) };
+  return { calls, layer, signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)) };
 };
 
 const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
@@ -250,7 +251,7 @@ const toolsHarness = (
     },
   });
   const layer = McpSignIn.layer.pipe(
-    Layer.provide(McpProviderSessions.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
     Layer.provide(
       Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
         serverChanged: (name) => Effect.sync(() => void calls.codeModeChanged.push(name)),
@@ -705,4 +706,144 @@ it.effect(
       const after = yield* settings.getSettings;
       assert.deepStrictEqual(after.dismissedMcpSignIns, ["other"]);
     }).pipe(Effect.provide(toolsHarness({ dismissedMcpSignIns: ["logs", "other"] }).layer)),
+);
+
+it.effect(
+  "clears a coalesced MCP auth failure when another thread overwrote signIn before completion",
+  () =>
+    Effect.gen(function* () {
+      const signIn = yield* McpSignIn.McpSignIn;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const server = McpServerName.make("logs");
+      const projectA = ProjectId.make("project-a");
+      const projectB = ProjectId.make("project-b");
+      const otherInstance = ProviderInstanceId.make("claudeTeam");
+      const threadB = ThreadId.make("thread-b");
+      const providerThreadB = ProviderThreadId.make("provider-thread-b");
+      const threadOtherProject = ThreadId.make("thread-other-project");
+      const providerThreadOtherProject = ProviderThreadId.make("provider-thread-other-project");
+      const threadOtherInstance = ThreadId.make("thread-other-instance");
+      const providerThreadOtherInstance = ProviderThreadId.make("provider-thread-other-instance");
+      const serverConfig = {
+        name: server,
+        transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+      };
+
+      const registerSession = (
+        targetThreadId: ThreadId,
+        instanceId: ProviderInstanceId,
+        projectId: ProjectId,
+      ) =>
+        sessions.set({
+          environmentId: EnvironmentId.make("env"),
+          threadId: targetThreadId,
+          providerSessionId: `session-${targetThreadId}`,
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer token",
+          browserToolsAvailable: false,
+          mcpProject: { id: projectId, servers: new Set([server]) },
+          tools: { servers: [serverConfig], disabledSkills: [], fingerprint: targetThreadId },
+        });
+
+      yield* registerSession(threadId, claude, projectA);
+      yield* registerSession(threadB, claude, projectA);
+      yield* registerSession(threadOtherProject, claude, projectB);
+      yield* registerSession(threadOtherInstance, otherInstance, projectA);
+
+      // Thread A fails auth and the user opens its OAuth dialog.
+      yield* sessions.reportStartup(threadId, claude, server, {
+        canDisable: false,
+        signIn: { threadId, providerThreadId },
+      });
+      // Different project and different provider instance also fail auth on the same server name.
+      yield* sessions.reportStartup(threadOtherProject, claude, server, {
+        canDisable: false,
+        signIn: { threadId: threadOtherProject, providerThreadId: providerThreadOtherProject },
+      });
+      yield* sessions.reportStartup(threadOtherInstance, otherInstance, server, {
+        canDisable: false,
+        signIn: { threadId: threadOtherInstance, providerThreadId: providerThreadOtherInstance },
+      });
+
+      yield* signIn.start(input);
+
+      // While Thread A's OAuth dialog is open, Thread B on the same bucket reports the same auth failure.
+      yield* sessions.reportStartup(threadB, claude, server, {
+        canDisable: false,
+        signIn: { threadId: threadB, providerThreadId: providerThreadB },
+      });
+
+      // Completing Thread A's sign-in clears the coalesced (claude, logs, project, project-a) bucket,
+      // while preserving other projects and other provider instances.
+      yield* signIn.complete({ ...input, callbackUrl });
+      const remaining = (yield* sessions.startupFailures).map((entry) => [
+        entry.instanceId,
+        entry.definedBy,
+        entry.projectId,
+      ]);
+      assert.deepStrictEqual(remaining, [
+        [claude, "project", projectB],
+        [otherInstance, "project", projectA],
+      ]);
+    }).pipe(Effect.provide(harness({}).layer)),
+);
+
+it.effect(
+  "clears coalesced settings auth failures on code-mode sign-in even if another thread overwrote signIn after session teardown",
+  () =>
+    Effect.gen(function* () {
+      const signIn = yield* McpSignIn.McpSignIn;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const server = McpServerName.make("logs");
+      const otherInstance = ProviderInstanceId.make("claudeTeam");
+      const threadB = ThreadId.make("thread-b");
+      const providerThreadB = ProviderThreadId.make("provider-thread-b");
+      const threadCrash = ThreadId.make("thread-crash");
+      const serverConfig = {
+        name: server,
+        transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+      };
+
+      const registerSettingsSession = (targetThreadId: ThreadId, instanceId: ProviderInstanceId) =>
+        sessions.set({
+          environmentId: EnvironmentId.make("env"),
+          threadId: targetThreadId,
+          providerSessionId: `session-${targetThreadId}`,
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer token",
+          browserToolsAvailable: false,
+          tools: { servers: [serverConfig], disabledSkills: [], fingerprint: targetThreadId },
+        });
+
+      yield* registerSettingsSession(threadId, claude);
+      yield* registerSettingsSession(threadB, claude);
+      yield* registerSettingsSession(threadCrash, otherInstance);
+
+      yield* sessions.reportStartup(threadId, claude, server, {
+        canDisable: false,
+        signIn: { threadId, providerThreadId },
+      });
+      // Non-auth failure (no signIn target) on another instance must not be cleared by OAuth sign-in.
+      yield* sessions.reportStartup(threadCrash, otherInstance, server, {
+        canDisable: false,
+      });
+
+      yield* signIn.start(input);
+      // Thread A's session idles out while the user is in the browser, and Thread B overwrites signIn.
+      yield* sessions.clear(threadId);
+      yield* sessions.reportStartup(threadB, claude, server, {
+        canDisable: false,
+        signIn: { threadId: threadB, providerThreadId: providerThreadB },
+      });
+
+      yield* signIn.complete({ ...input, callbackUrl });
+      const remaining = (yield* sessions.startupFailures).map((entry) => [
+        entry.instanceId,
+        entry.definedBy,
+        entry.signIn !== undefined,
+      ]);
+      assert.deepStrictEqual(remaining, [[otherInstance, "settings", false]]);
+    }).pipe(Effect.provide(harness({ codeMode: true }).layer)),
 );

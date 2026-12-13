@@ -6812,6 +6812,8 @@ interface ActiveClaudeSubagent {
   lastAssistantMessageId: string | null;
   // The parent works on beside it: a background launch or move, or an early launch result.
   readonly background?: true;
+  // Launched by a slash command or Skill call (`context: fork`); its notification summary only echoes its name.
+  readonly forkedSkill?: true;
 }
 
 // A fresh CLI writes its session only after init, so exiting before then leaves nothing to resume.
@@ -7230,12 +7232,16 @@ function claudeCreatedTaskFromText(
 }
 
 const CLAUDE_TASK_TOOL_NAMES = new Set(["TaskCreate", "TaskUpdate", "TaskList"]);
-// A forked skill's or stopped agent's notification summary only repeats its title.
-function claudeNotificationResult(
-  summary: string | undefined,
-  title: string | null | undefined,
-): string | undefined {
-  return summary === title ? undefined : summary;
+// A forked skill's or non-completed subagent's notification summary only repeats its title.
+function claudeNotificationResult(input: {
+  readonly summary: string | undefined;
+  readonly title: string | null | undefined;
+  readonly status: string | undefined;
+  readonly forkedSkill: boolean;
+}): string | undefined {
+  return input.summary === input.title && (input.forkedSkill || input.status !== "completed")
+    ? undefined
+    : input.summary;
 }
 
 // A background fork's Skill result only acknowledges the launch; its notification settles it.
@@ -10684,6 +10690,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly processExited?: true;
           readonly onlyIfRunningInRun?: RunId | null;
           readonly background?: true;
+          readonly forkedSkill?: true;
         }) {
           const registeredSubagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(input.taskId);
           const existingSubagent =
@@ -10786,6 +10793,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             input.owner !== undefined ||
             (yield* isNestedSubagentTask(input.taskId)) ||
             (!isReopen && existingSubagent?.background === true);
+          const forkedSkill =
+            input.forkedSkill === true || (!isReopen && existingSubagent?.forkedSkill === true);
           const movesToCurrentRun =
             input.reopen === true && input.status === "running" && existingSubagent !== undefined;
           const task = {
@@ -10870,6 +10879,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             lastAssistantMessageId:
               input.reopen === true ? null : (existingSubagent?.lastAssistantMessageId ?? null),
             ...(background ? { background: true as const } : {}),
+            ...(forkedSkill ? { forkedSkill: true as const } : {}),
           } satisfies ActiveClaudeSubagent;
           // Ingestion can terminalize after lookup; reopen only that generation to preserve newer results.
           const accepted = yield* Ref.modify(sessionSubagentsByTaskId, (current) => {
@@ -12860,7 +12870,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ? {}
                 : {
                     workflowFrame: completion,
-                    result: claudeNotificationResult(completion.summary, subagent.task.title),
+                    result: claudeNotificationResult({
+                      summary: completion.summary,
+                      title: subagent.task.title,
+                      status: completion.status,
+                      forkedSkill:
+                        subagent.forkedSkill === true || forkedSkillToolUseIdsByTaskId.has(taskId),
+                    }),
                   }),
               processExited: true,
               onlyIfRunningInRun: subagent.task.runId,
@@ -13885,7 +13901,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...(message.tool_use_id === undefined ? {} : { toolUseId: message.tool_use_id }),
                   workflowFrame: message,
                   nativeOutcome: message,
-                  result: claudeNotificationResult(message.summary, registered.task.title),
+                  result: claudeNotificationResult({
+                    summary: message.summary,
+                    title: registered.task.title,
+                    status: message.status,
+                    forkedSkill:
+                      registered.forkedSkill === true ||
+                      forkedSkillToolUseIdsByTaskId.has(message.task_id),
+                  }),
                   status: claudeTaskOutcome(message.status),
                   onlyIfRunningInRun: registered.task.runId,
                 });
@@ -14855,6 +14878,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const isWorkflow =
                 claudeTaskTypeFromSdkMessage(message) === CLAUDE_WORKFLOW_TASK_TYPE;
               const workflowName = isWorkflow ? text(field(message, "workflow_name")) : undefined;
+              const forkedSkillToolUseId = claudeForkedSkillToolUseId(message);
+              const isForkedSkill =
+                forkedSkillToolUseId !== undefined ||
+                (message.tool_use_id !== undefined &&
+                  findToolCall(context, message.tool_use_id)?.toolName === "Skill");
 
               yield* updateClaudeSubagentNode({
                 context,
@@ -14865,6 +14893,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ...(model === undefined ? {} : { model }),
                 ...(launch?.effort === undefined ? {} : { effort: launch.effort }),
                 ...(owner === undefined ? {} : { owner }),
+                ...(isForkedSkill ? { forkedSkill: true as const } : {}),
                 ...(isWorkflow
                   ? {
                       workflowFrame: message,
@@ -14887,7 +14916,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ) {
                 yield* backgroundForegroundSubagents(liveQuery);
               }
-              const forkedSkillToolUseId = claudeForkedSkillToolUseId(message);
               if (forkedSkillToolUseId !== undefined) {
                 forkedSkillToolUseIdsByTaskId.set(message.task_id, forkedSkillToolUseId);
                 yield* Ref.update(sessionSubagentTaskIdsByToolUseId, (current) =>
@@ -15059,7 +15087,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
               const result = forkedSkillToolUseIdsByTaskId.delete(message.task_id)
                 ? (registered?.lastAssistantText ?? undefined)
-                : claudeNotificationResult(message.summary, registered?.task.title);
+                : claudeNotificationResult({
+                    summary: message.summary,
+                    title: registered?.task.title,
+                    status: message.status,
+                    forkedSkill: registered?.forkedSkill === true,
+                  });
               yield* updateClaudeSubagentNode({
                 context,
                 taskId: message.task_id,

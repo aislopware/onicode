@@ -319,14 +319,89 @@ function isGrepFilterWord(word: string): boolean {
   return word.endsWith("/") || word.startsWith("type:") || isGrepGlob(word);
 }
 
+interface CharClassState {
+  bracketDepth: number;
+  canNegate: boolean;
+  literalClose: boolean;
+}
+
+function advanceCharClassState(text: string, state: CharClassState): void {
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index]!;
+    if (ch === "\\") {
+      index += 1;
+      state.canNegate = false;
+      state.literalClose = false;
+      continue;
+    }
+    if (state.bracketDepth === 0) {
+      if (ch === "[") {
+        state.bracketDepth = 1;
+        state.canNegate = true;
+        state.literalClose = true;
+      }
+      continue;
+    }
+    if (state.canNegate && ch === "^") {
+      state.canNegate = false;
+      continue;
+    }
+    if (state.literalClose && ch === "]") {
+      state.canNegate = false;
+      state.literalClose = false;
+      continue;
+    }
+    if (ch === "[") {
+      state.bracketDepth += 1;
+      state.canNegate = true;
+      state.literalClose = true;
+      continue;
+    }
+    state.canNegate = false;
+    state.literalClose = false;
+    if (ch === "]") {
+      state.bracketDepth -= 1;
+    }
+  }
+}
+
 function buildCaseInsensitiveRegexQuery(query: string): string {
   const words = [...query.matchAll(/\S+/g)];
-  // fff greps a lone `src/` or `/src` folder word as text.
-  const lonePath = words.length === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(words[0]![0]);
-  const searchWord = lonePath ? words[0] : words.find(([word]) => !isGrepFilterWord(word));
-  if (!searchWord) return query;
-  const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
-  return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
+  if (words.length === 0) return query;
+  const searchWord = words.find(([word]) => !isGrepFilterWord(word));
+  if (searchWord !== undefined) {
+    const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
+    return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
+  }
+  // Every word looks like a file filter, so fff falls back to grepping the full query as text.
+  // Adding `(?i)` to the first word turns it into text, which would make fff parse later filter
+  // words as file filters unless each is also marked as regex text (outside a character class).
+  let result = "";
+  let cursor = 0;
+  const charClass: CharClassState = {
+    bracketDepth: 0,
+    canNegate: false,
+    literalClose: false,
+  };
+  for (let index = 0; index < words.length; index += 1) {
+    const match = words[index]!;
+    const word = match[0];
+    const start = match.index;
+    const gap = query.slice(cursor, start);
+    result += gap;
+    advanceCharClassState(gap, charClass);
+    if (index === 0) {
+      const flag = isGrepFilterWord(`(?i)${word}`) ? String.raw`\x00{0}(?i)` : "(?i)";
+      result += `${flag}${word}`;
+    } else if (charClass.bracketDepth === 0 && isGrepFilterWord(word)) {
+      result += `${String.raw`\x00{0}`}${word}`;
+    } else {
+      result += word;
+    }
+    advanceCharClassState(word, charClass);
+    cursor = start + word.length;
+  }
+  return result + query.slice(cursor);
 }
 
 function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">): {

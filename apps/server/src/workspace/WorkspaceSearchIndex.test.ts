@@ -64,6 +64,55 @@ it.live("keeps leading file filters in case-insensitive regex searches", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("runs filter-shaped constraint-only regex queries case-insensitively", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "oni-search-constraint-only-regex-",
+    });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "notes.txt"),
+      [
+        "!hello",
+        "!HELLO",
+        "TYPE:TS",
+        "!foo !bar",
+        "!FOO !BAR",
+        "!foo/bar",
+        "SRC/ DST/",
+        "src/ only",
+        "*.TS",
+        "FOO{A,B}",
+        "Z",
+        "F",
+      ].join("\n") + "\n",
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const lines = (query: string) =>
+      searchIndex
+        .searchContents({
+          query,
+          limit: 20,
+          caseSensitive: false,
+          wholeWord: false,
+          useRegex: true,
+        })
+        .pipe(Effect.map((result) => result.matches.map((match) => match.lineContent.trim())));
+
+    expect(yield* lines("!hello")).toEqual(["!hello", "!HELLO"]);
+    expect(yield* lines("!HELLO")).toEqual(["!hello", "!HELLO"]);
+    expect(yield* lines("type:ts")).toEqual(["TYPE:TS"]);
+    expect(yield* lines("!foo !bar")).toEqual(["!foo !bar", "!FOO !BAR"]);
+    expect(yield* lines("src/ dst/")).toEqual(["SRC/ DST/"]);
+    expect(yield* lines("*.ts")).toEqual(["*.TS"]);
+    expect(yield* lines("foo{a,b}")).toEqual(["FOO{A,B}"]);
+    expect(yield* lines("[a/b !foo]")).toContain("F");
+    expect(yield* lines("[a/b !foo]")).not.toContain("Z");
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("answers content searches with git grep while a slow content index builds", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

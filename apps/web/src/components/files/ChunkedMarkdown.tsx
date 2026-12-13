@@ -7,6 +7,7 @@ import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from 
 import { markdownFragmentSlug } from "~/components/chat/markdownFragments";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
 import {
   type MarkdownFileLinkMeta,
@@ -260,12 +261,13 @@ export function ChunkedMarkdown(props: {
       pieceHeading(piece, pendingHeading)?.scrollIntoView({ block: "start" });
       setPendingLink(null);
     };
+    const view = root.ownerDocument.defaultView ?? window;
     const observer = new MutationObserver(reveal);
     observer.observe(root, { childList: true, subtree: true });
-    const frame = requestAnimationFrame(reveal);
+    const frame = view.requestAnimationFrame(reveal);
     return () => {
       observer.disconnect();
-      cancelAnimationFrame(frame);
+      view.cancelAnimationFrame(frame);
     };
   }, [pendingHeading]);
   const dropPendingHeading = () => setPendingHeading(null);
@@ -274,8 +276,9 @@ export function ChunkedMarkdown(props: {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;
     }
-    const href =
-      event.target instanceof Element ? event.target.closest("a")?.getAttribute("href") : undefined;
+    const href = isElementOfAnyWindow(event.target)
+      ? event.target.closest("a")?.getAttribute("href")
+      : undefined;
     if (!href?.startsWith("#")) return;
     const slug = markdownFragmentSlug(href);
     const target = footnoteTarget(slug) ?? markdownHeadingPiece(chunks, slug);
@@ -377,11 +380,12 @@ export function ChunkedMarkdown(props: {
       onCopy={(event) => {
         // Select All only reaches rendered pieces; copying all of it copies the whole file.
         const list = event.currentTarget.firstElementChild;
-        const selection = window.getSelection();
+        const doc = event.currentTarget.ownerDocument;
+        const selection = (doc.defaultView ?? window).getSelection();
         if (!list || !selection?.rangeCount) return;
         // Chromium's containsNode says false for a list selected through its parent's children.
         const range = selection.getRangeAt(0);
-        const listRange = document.createRange();
+        const listRange = doc.createRange();
         listRange.selectNode(list);
         if (
           range.compareBoundaryPoints(Range.START_TO_START, listRange) > 0 ||

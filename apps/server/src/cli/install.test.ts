@@ -154,6 +154,32 @@ it.layer(NodeServices.layer)("onicode install", (it) => {
         yield* provide(installCli());
         assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
 
+        // This home's desktop launcher is also ours through a symlinked Onicode home (existing or dangling).
+        const aliasedDesktopLauncher = path.join(root, "home-alias/bin/onicode");
+        const realDesktopLauncher = path.join(root, ".onicode/bin/onicode");
+        const aliasedExecutable = path.join(
+          root,
+          "home-alias/runtime/versions",
+          VERSION,
+          "onicode",
+        );
+        yield* fs.makeDirectory(path.dirname(realDesktopLauncher), { recursive: true });
+        yield* fs.writeFileString(realDesktopLauncher, "#!/bin/sh\n");
+        yield* fs.remove(link);
+        yield* fs.symlink(aliasedDesktopLauncher, link);
+        yield* provide(
+          installCli().pipe(Effect.provideService(HostProcess.ExecutablePath, aliasedExecutable)),
+        );
+        assert.equal(yield* fs.readFileString(link), posixLauncherScript(aliasedExecutable));
+        yield* fs.remove(realDesktopLauncher);
+        yield* fs.remove(link);
+        yield* fs.symlink(aliasedDesktopLauncher, link);
+        yield* provide(installCli());
+        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+        yield* fs.writeFileString(link, posixLauncherScript(aliasedDesktopLauncher));
+        yield* provide(installCli());
+        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+
         // An empty spot is created exclusively: a file that appears first is kept.
         yield* fs.remove(link);
         const racing = installCli().pipe(
@@ -230,6 +256,28 @@ it.layer(NodeServices.layer)("onicode install", (it) => {
           );
           yield* windows(installCli());
           assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
+
+          // A desktop launcher shim under a junctioned Onicode home is ours too (existing or dangling).
+          const junctionDesktopShim = path.join(junction, "bin/onicode.cmd");
+          const realDesktopShim = path.join(root, ".onicode/bin/onicode.cmd");
+          const junctionExecutable = path.join(junction, "runtime/versions", VERSION, "onicode");
+          yield* fs.makeDirectory(path.dirname(realDesktopShim), { recursive: true });
+          yield* fs.writeFileString(realDesktopShim, "@echo off\r\n");
+          yield* fs.writeFileString(shim, `@echo off\r\n"${junctionDesktopShim}" %*`);
+          yield* windows(
+            installCli().pipe(
+              Effect.provideService(HostProcess.ExecutablePath, junctionExecutable),
+            ),
+          );
+          assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${junctionExecutable}" %*`);
+          yield* fs.remove(realDesktopShim);
+          yield* fs.writeFileString(shim, `@echo off\r\n"${junctionDesktopShim}" %*`);
+          yield* windows(
+            installCli().pipe(
+              Effect.provideService(HostProcess.ExecutablePath, junctionExecutable),
+            ),
+          );
+          assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${junctionExecutable}" %*`);
         }
         // Relative Path entries resolve against cwd, so they must not report binDir as onPath.
         const relativeBinDir = path.relative(process.cwd(), path.join(root, "bin"));
