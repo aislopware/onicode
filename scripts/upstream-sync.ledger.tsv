@@ -9098,3 +9098,4 @@ f8628b548a	take	clean port
 ea553a33d0	take	clean port
 fe47dec7ea	take	clean port
 0b8c248e0e	take	preserved canEditActions guard on importableScripts in ProjectScriptsControl.tsx
+c744ba5ba2	take	kept Onicode's stepPatchScan + eol/body CRLF handling in toolCallDiff.ts (also handles hunk counts and truncated multi-file headers); ported upstream twoFiles+acp CRLF regression test
