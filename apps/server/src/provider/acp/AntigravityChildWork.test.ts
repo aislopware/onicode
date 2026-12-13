@@ -13,6 +13,7 @@ import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
+  readAntigravityChildrenWorkState,
   readAntigravityChildWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityPendingReply,
@@ -2159,6 +2160,869 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       });
       expect(yield* childAtWork(revived)).toEqual(AT_WORK);
     }),
+  );
+
+  it.effect(
+    "treats agy subagent error, silent-idle, and explicit-cancel notices as stopped until a newer wake arrives",
+    () =>
+      Effect.gen(function* () {
+        const errorNotice = (
+          childId: string,
+          timestamp: string,
+          overrides?: Readonly<Record<string, unknown>>,
+        ) => ({
+          id: "1caba80d-8fc3-4114-948f-3f551b1de193",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp,
+          renderDetails: { messageTitle: "Error from Neon PR #1130 Reviewer (self)" },
+          content: `The subagent Neon PR #1130 Reviewer (self) with id "${childId}" encountered an error and has either stopped or failed to start execution: NOT_FOUND (code 404): Requested entity was not found.`,
+          sourceMetadata: {
+            conversationId: childId,
+            stepIndex: 79,
+            rootConversationId: ROOT,
+            contentKind: "CONTENT_KIND_CONVERSATION",
+          },
+          ...overrides,
+        });
+
+        const baseLastStep = {
+          step_index: 78,
+          type: "GENERIC",
+          status: "DONE",
+          created_at: "2026-12-12T15:00:02Z",
+          content: "Command exited with code 0.",
+        };
+
+        // Exact production agy 1.5.29 error notice drops the child from both readers and surfaces the failure.
+        const errored = yield* detachedChildProfile({
+          lastStep: baseLastStep,
+          parentMessages: [errorNotice(CHILD, "2026-12-12T15:00:04.325817Z")],
+        });
+        expect(yield* childAtWork(errored)).toEqual(STOPPED);
+        const erroredState = yield* readAntigravityChildrenWorkState({
+          profileDirectory: errored,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_child"],
+        });
+        expect(erroredState.atWork).toEqual([]);
+        expect(erroredState.failed.get("call_child")?.failures).toMatchObject([
+          {
+            message: "NOT_FOUND (code 404): Requested entity was not found.",
+            childKey: CHILD,
+            itemId: `${CHILD}:error:1caba80d-8fc3-4114-948f-3f551b1de193`,
+          },
+        ]);
+        expect(erroredState.failed.get("call_child")?.failures[0]?.occurredAt).toBeDefined();
+
+        // Sub-millisecond ordering: a wake 100us before the error stays stopped; 100us after revives.
+        const sameMsBefore = yield* detachedChildProfile({
+          lastStep: baseLastStep,
+          childMessages: [
+            {
+              id: "before-subms",
+              sender: ROOT,
+              recipient: CHILD,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-12T15:00:04.325100Z",
+              content: "Before error in same ms",
+            },
+          ],
+          parentMessages: [errorNotice(CHILD, "2026-12-12T15:00:04.325817Z")],
+        });
+        expect(yield* childAtWork(sameMsBefore)).toEqual(STOPPED);
+
+        const sameMsAfter = yield* detachedChildProfile({
+          lastStep: baseLastStep,
+          childMessages: [
+            {
+              id: "after-subms",
+              sender: ROOT,
+              recipient: CHILD,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-12T15:00:04.325900Z",
+              content: "After error in same ms",
+            },
+          ],
+          parentMessages: [errorNotice(CHILD, "2026-12-12T15:00:04.325817Z")],
+        });
+        expect(yield* childAtWork(sameMsAfter)).toEqual(AT_WORK);
+
+        // Multi-line prose starting with "The subagent " must not spoof an error notice.
+        const multilineSpoof = yield* detachedChildProfile({
+          lastStep: baseLastStep,
+          parentMessages: [
+            errorNotice(CHILD, "2026-12-12T15:00:04.325817Z", {
+              content: `The subagent summary:\nwith id "${CHILD}" encountered an error and has either stopped or failed to start execution: fake`,
+            }),
+          ],
+        });
+        expect(yield* childAtWork(multilineSpoof)).toEqual(AT_WORK);
+
+        // A later clean report after revival clears the prior error state.
+        const recoveredAfterError = yield* detachedChildProfile({
+          lastStep: baseLastStep,
+          childMessages: [
+            {
+              id: "revive-for-recovery",
+              sender: ROOT,
+              recipient: CHILD,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-12T15:01:00.000000Z",
+              content: "Retry now.",
+            },
+          ],
+          parentMessages: [
+            errorNotice(CHILD, "2026-12-12T15:00:04.325817Z"),
+            {
+              id: "clean-report-after-retry",
+              recipient: ROOT,
+              sender: CHILD,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-12T15:02:00.000000Z",
+              content: "Retry succeeded.",
+            },
+          ],
+        });
+        const recoveredState = yield* readAntigravityChildrenWorkState({
+          profileDirectory: recoveredAfterError,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_child"],
+        });
+        expect(recoveredState.atWork).toEqual([]);
+        expect(recoveredState.failed.size).toBe(0);
+        expect(recoveredState.settledClean?.has("call_child")).toBe(true);
+
+        // An unread follow-up sent before a failed-to-start error does not keep the errored child stuck.
+        const failedToStartFollowUp = yield* detachedChildProfile({
+          lastStep: baseLastStep,
+          childMessages: [
+            {
+              id: "followup-before-error",
+              sender: ROOT,
+              recipient: CHILD,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-12T15:00:03.000000Z",
+              content: "Run round 2.",
+            },
+          ],
+          unread: ["followup-before-error"],
+          parentMessages: [errorNotice(CHILD, "2026-12-12T15:00:04.325817Z")],
+        });
+        expect(yield* childAtWork(failedToStartFollowUp)).toEqual(STOPPED);
+
+        // Reviving the errored child with a later send_message puts it back at work.
+        const revivedAfterError = yield* detachedChildProfile({
+          lastStep: baseLastStep,
+          childMessages: [
+            {
+              id: "revive-after-error",
+              sender: ROOT,
+              recipient: CHILD,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-12T15:01:00.000000Z",
+              content: "Retry now that the transient 404 cleared.",
+            },
+          ],
+          parentMessages: [errorNotice(CHILD, "2026-12-12T15:00:04.325817Z")],
+        });
+        expect(yield* childAtWork(revivedAfterError)).toEqual(AT_WORK);
+
+        // agy 1.5.29 silent-idle notice ("went idle without reporting anything back") also stops the child.
+        const silentIdle = yield* detachedChildProfile({
+          lastStep: baseLastStep,
+          parentMessages: [
+            {
+              id: "silent-idle",
+              recipient: ROOT,
+              sender: "system",
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-12T15:00:04.325817Z",
+              content: `Subagent ${CHILD} went idle without reporting anything back. Check its work, or send it a message at that id asking it to report back.`,
+              sourceMetadata: {
+                conversationId: CHILD,
+                rootConversationId: ROOT,
+                contentKind: "CONTENT_KIND_CONVERSATION",
+              },
+            },
+          ],
+        });
+        expect(yield* childAtWork(silentIdle)).toEqual(STOPPED);
+
+        // agy explicit user cancellation notice stops the child whether or not conversationId is attached.
+        for (const sourceMetadata of [
+          { conversationId: CHILD, rootConversationId: ROOT },
+          undefined,
+        ]) {
+          const canceled = yield* detachedChildProfile({
+            lastStep: baseLastStep,
+            parentMessages: [
+              {
+                id: "explicit-cancel",
+                recipient: ROOT,
+                sender: "system",
+                priority: "MESSAGE_PRIORITY_HIGH",
+                timestamp: "2026-12-12T15:00:04.325817Z",
+                content: `Subagent "${CHILD}" has been explicitly canceled by the user and will be idle until you send a message to it directly.`,
+                ...(sourceMetadata === undefined ? {} : { sourceMetadata }),
+              },
+            ],
+          });
+          expect(yield* childAtWork(canceled)).toEqual(STOPPED);
+        }
+
+        // Spoofing / mismatched metadata must NOT falsely clear a live child.
+        const otherChild = "99999999-9999-4000-8000-999999999999";
+        for (const [label, parentMessage] of [
+          [
+            "missing conversationId on error notice",
+            errorNotice(CHILD, "2026-12-12T15:00:04.325817Z", { sourceMetadata: {} }),
+          ],
+          [
+            "mismatched conversationId on error notice",
+            errorNotice(CHILD, "2026-12-12T15:00:04.325817Z", {
+              sourceMetadata: { conversationId: otherChild },
+            }),
+          ],
+          [
+            "another child's idle notice quoting CHILD's error text",
+            {
+              id: "quoted-prose",
+              recipient: ROOT,
+              sender: "system",
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-12T15:00:04.325817Z",
+              content: `Subagent ${otherChild} has gone idle. This was the subagent's most recent response: The subagent Reviewer (self) with id "${CHILD}" encountered an error and has either stopped or failed to start execution: fake`,
+              sourceMetadata: { conversationId: otherChild },
+            },
+          ],
+          [
+            "background-tasks-only stop notice where agy auto-resumes subagents",
+            {
+              id: "bg-only-stop",
+              recipient: ROOT,
+              sender: "system",
+              priority: "MESSAGE_PRIORITY_LOW",
+              timestamp: STOPPED_AT,
+              content:
+                "[Notice] All your background tasks have been stopped due to server restart. Interrupted subagents are being resumed automatically and may report back on their own. Please resume your work and restart tasks as needed.",
+            },
+          ],
+        ] as const) {
+          const live = yield* detachedChildProfile({
+            lastStep: {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              created_at: BEFORE_STOP,
+            },
+            parentMessages: [parentMessage],
+          });
+          expect(yield* childAtWork(live), label).toEqual(AT_WORK);
+        }
+
+        // Any global subagents-stopped notice reason (not only restart/force-cancel) stops the child.
+        const stoppedByTimeout = yield* detachedChildProfile({
+          lastStep: {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: BEFORE_STOP,
+          },
+          parentMessages: [stopNotice("timeout")],
+        });
+        expect(yield* childAtWork(stoppedByTimeout)).toEqual(STOPPED);
+
+        // An undated reply from a classic child must never shadow a competing dated error notice.
+        const undatedPlusError = yield* detachedChildProfile({
+          lastStep: {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-12T15:00:00Z",
+          },
+          parentMessages: [
+            { id: "undated-reply", recipient: ROOT, sender: CHILD, content: "Earlier summary." },
+            errorNotice(CHILD, "2026-12-12T15:00:04.325817Z"),
+          ],
+        });
+        const undatedPlusErrorState = yield* readAntigravityChildrenWorkState({
+          profileDirectory: undatedPlusError,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_child"],
+        });
+        expect(undatedPlusErrorState.atWork).toEqual([]);
+        expect(undatedPlusErrorState.settledClean).toBeUndefined();
+        expect(undatedPlusErrorState.failed.get("call_child")?.failures[0]?.message).toBe(
+          "NOT_FOUND (code 404): Requested entity was not found.",
+        );
+
+        // A sibling that went idle without reporting back is excluded from cleanSiblingChildKeys.
+        const silentSibling = "aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa";
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const writeSilentBatch = (segments: ReadonlyArray<string>, value: unknown) => {
+          const file = path.join(undatedPlusError, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+        };
+        yield* writeSilentBatch([ROOT, ".system_generated", "subagents", `${silentSibling}.json`], {
+          conversationId: silentSibling,
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeSilentBatch([silentSibling, ".system_generated", "messages", "launch.json"], {
+          id: "launch",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T14:57:11.000000Z",
+          content: "Sibling launch",
+          sourceMetadata: {
+            tool: { conversationId: ROOT, toolCall: { id: "call_child", name: "invoke_subagent" } },
+          },
+        });
+        yield* writeSilentBatch([ROOT, ".system_generated", "messages", "silent-sib.json"], {
+          id: "silent-sib",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:00:05.000000Z",
+          content: `Subagent ${silentSibling} went idle without reporting anything back. Check its work, or send it a message at that id asking it to report back.`,
+          sourceMetadata: { conversationId: silentSibling },
+        });
+        const silentSiblingState = yield* readAntigravityChildrenWorkState({
+          profileDirectory: undatedPlusError,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_child"],
+        });
+        expect(silentSiblingState.failed.get("call_child")?.cleanSiblingChildKeys).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "handles failed, parked-errored, canceled, stopped, and mixed-batch swarm workers while keeping live background commands holding the watchdog",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-swarm-failed-" });
+        const failedPhaseWorker = "11111111-1111-4000-8000-111111111111";
+        const erroredNoticeWorker = "22222222-2222-4000-8000-222222222222";
+        const parkedFailedWorker = "33333333-3333-4000-8000-333333333333";
+        const parkedErroredWorker = "44444444-4444-4000-8000-444444444444";
+        const canceledWorker = "55555555-5555-4000-8000-555555555555";
+        const batchSibling = "66666666-6666-4000-8000-666666666666";
+        const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+        };
+        const writeTranscript = (convId: string, steps: ReadonlyArray<Record<string, unknown>>) => {
+          const file = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            convId,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          );
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fs.writeFileString(
+                  file,
+                  `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+        yield* writeJson([ROOT, ".system_generated", "swarm", "members.json"], {
+          title: "Swarm failures",
+          members: {
+            coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+            "failed-phase": {
+              conversation_id: failedPhaseWorker,
+              role: "worker",
+              phase: "FAILED",
+              wake_mode: "working",
+            },
+            "errored-notice": {
+              conversation_id: erroredNoticeWorker,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+            "parked-failed": {
+              conversation_id: parkedFailedWorker,
+              role: "worker",
+              phase: "FAILED",
+              wake_mode: "mentions",
+            },
+            "parked-errored": {
+              conversation_id: parkedErroredWorker,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "mentions",
+            },
+            "canceled-worker": {
+              conversation_id: canceledWorker,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+          },
+        });
+        for (const [convId, callId] of [
+          [erroredNoticeWorker, "call_swarm_errored"],
+          [parkedErroredWorker, "call_swarm_parked_errored"],
+          [canceledWorker, "call_swarm_canceled"],
+        ] as const) {
+          yield* writeJson([convId, ".system_generated", "messages", "launch.json"], {
+            id: "launch",
+            sender: ROOT,
+            priority: "MESSAGE_PRIORITY_HIGH",
+            timestamp: "2026-12-12T14:57:11.000000Z",
+            content: "Audit module",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: callId, name: "swarm" },
+              },
+            },
+          });
+        }
+        // An undated board notification from the worker must NOT shadow its dated system error notice.
+        yield* writeJson([ROOT, ".system_generated", "messages", "board-post.json"], {
+          id: "board-post",
+          recipient: ROOT,
+          sender: erroredNoticeWorker,
+          content: "[swarm] new board message #1",
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "worker-err.json"], {
+          id: "worker-err",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:00:04.325817Z",
+          content: `The subagent Swarm Worker (errored-notice) (self) with id "${erroredNoticeWorker}" encountered an error and has either stopped or failed to start execution: NOT_FOUND (code 404): Requested entity was not found.`,
+          sourceMetadata: {
+            conversationId: erroredNoticeWorker,
+            stepIndex: 12,
+            rootConversationId: ROOT,
+            contentKind: "CONTENT_KIND_CONVERSATION",
+          },
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "parked-err.json"], {
+          id: "parked-err",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:00:05.000000Z",
+          content: `The subagent Swarm Worker (parked-errored) (self) with id "${parkedErroredWorker}" encountered an error and has either stopped or failed to start execution: RESOURCE_EXHAUSTED (code 429)`,
+          sourceMetadata: {
+            conversationId: parkedErroredWorker,
+            stepIndex: 4,
+            rootConversationId: ROOT,
+            contentKind: "CONTENT_KIND_CONVERSATION",
+          },
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "canceled-worker.json"], {
+          id: "canceled-worker",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:00:06.000000Z",
+          content: `Subagent "${canceledWorker}" has been explicitly canceled by the user and will be idle until you send a message to it directly.`,
+          sourceMetadata: { conversationId: canceledWorker },
+        });
+
+        const swarmFailedState = yield* readAntigravityChildrenWorkState({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: [
+            "call_swarm_failed_phase",
+            "call_swarm_errored",
+            "call_swarm_parked_failed",
+            "call_swarm_parked_errored",
+            "call_swarm_canceled",
+          ],
+          childSessionIds: new Map([
+            ["call_swarm_failed_phase", failedPhaseWorker],
+            ["call_swarm_errored", erroredNoticeWorker],
+            ["call_swarm_parked_failed", parkedFailedWorker],
+            ["call_swarm_parked_errored", parkedErroredWorker],
+            ["call_swarm_canceled", canceledWorker],
+          ]),
+        });
+        expect(swarmFailedState.atWork).toEqual([]);
+        expect(swarmFailedState.failed.get("call_swarm_failed_phase")?.failures).toEqual([
+          { message: "Swarm worker failed.", childKey: failedPhaseWorker },
+        ]);
+        expect(swarmFailedState.failed.get("call_swarm_errored")?.failures[0]?.message).toBe(
+          "NOT_FOUND (code 404): Requested entity was not found.",
+        );
+        expect(swarmFailedState.failed.get("call_swarm_parked_failed")?.failures).toEqual([
+          { message: "Swarm worker failed.", childKey: parkedFailedWorker },
+        ]);
+        expect(swarmFailedState.failed.get("call_swarm_parked_errored")?.failures[0]?.message).toBe(
+          "RESOURCE_EXHAUSTED (code 429)",
+        );
+        expect(swarmFailedState.failed.has("call_swarm_canceled")).toBe(false);
+
+        // Before revival: none of these halted/failed workers hold prompt background activity
+        // when they have no active background command.
+        const agentStartedAt = Date.parse("2026-12-12T14:00:00Z");
+        expect(
+          yield* readAntigravityPromptBackgroundActivity({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            agentStartedAt,
+          }),
+        ).toBeUndefined();
+
+        // An errored worker that still has a live background command continues holding the watchdog
+        // deadline without emitting a working progress token.
+        const bgTaskId = `${erroredNoticeWorker}/task-188`;
+        yield* writeTranscript(erroredNoticeWorker, [
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            created_at: "2026-12-12T14:58:00Z",
+            status: "DONE",
+            tool_calls: [{ name: "run_command", args: { CommandLine: '"long-build"' } }],
+          },
+          {
+            step_index: 2,
+            type: "RUN_COMMAND",
+            created_at: "2026-12-12T14:58:01Z",
+            status: "RUNNING",
+            content: `Created At: 2026-12-12T14:58:01Z\nTool is running as a background task with task id: ${bgTaskId}`,
+          },
+        ]);
+        expect(
+          yield* readAntigravityPromptBackgroundActivity({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            agentStartedAt,
+          }),
+        ).toEqual({
+          holdsDeadline: true,
+          progressTokens: [],
+        });
+
+        // Once that background task finishes (and the worker gets revived by a newer waking message),
+        // it returns to atWork and resumes reporting working progress tokens.
+        yield* writeTranscript(erroredNoticeWorker, [
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            created_at: "2026-12-12T14:58:00Z",
+            status: "DONE",
+            content: "Resumed.",
+          },
+        ]);
+        yield* writeJson([erroredNoticeWorker, ".system_generated", "messages", "wake.json"], {
+          id: "wake",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:02:00.000000Z",
+          content: "[swarm] new board message #2",
+        });
+        const afterSwarmRevive = yield* readAntigravityChildrenWorkState({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_swarm_failed_phase", "call_swarm_errored"],
+          childSessionIds: new Map([
+            ["call_swarm_failed_phase", failedPhaseWorker],
+            ["call_swarm_errored", erroredNoticeWorker],
+          ]),
+        });
+        expect(afterSwarmRevive.atWork).toEqual(["call_swarm_errored"]);
+        expect(afterSwarmRevive.failed.has("call_swarm_errored")).toBe(false);
+        expect(afterSwarmRevive.failed.get("call_swarm_failed_phase")?.failures[0]?.message).toBe(
+          "Swarm worker failed.",
+        );
+        const activityAfterRevive = yield* readAntigravityPromptBackgroundActivity({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          agentStartedAt,
+        });
+        expect(activityAfterRevive?.holdsDeadline).toBe(false);
+        expect(activityAfterRevive?.progressTokens).toHaveLength(1);
+        expect(activityAfterRevive?.progressTokens[0]?.startsWith(`${erroredNoticeWorker}:`)).toBe(
+          true,
+        );
+
+        // Mixed multi-child batch: one errored child + one still-working sibling stays in atWork;
+        // once the sibling parks cleanly, the batch reports the failure with only clean siblings in
+        // cleanSiblingChildKeys (excluding canceled siblings).
+        const canceledSibling = "99999999-9999-4000-8000-999999999999";
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${erroredNoticeWorker}.json`], {
+          conversationId: erroredNoticeWorker,
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${batchSibling}.json`], {
+          conversationId: batchSibling,
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${canceledSibling}.json`], {
+          conversationId: canceledSibling,
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson([erroredNoticeWorker, ".system_generated", "messages", "launch.json"], {
+          id: "launch",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T14:57:11.000000Z",
+          content: "Batch task 1",
+          sourceMetadata: {
+            tool: { conversationId: ROOT, toolCall: { id: "call_mixed_batch", name: "swarm" } },
+          },
+        });
+        yield* writeJson([batchSibling, ".system_generated", "messages", "launch.json"], {
+          id: "launch",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T14:57:11.000000Z",
+          content: "Batch task 2",
+          sourceMetadata: {
+            tool: { conversationId: ROOT, toolCall: { id: "call_mixed_batch", name: "swarm" } },
+          },
+        });
+        yield* writeJson([canceledSibling, ".system_generated", "messages", "launch.json"], {
+          id: "launch",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T14:57:11.000000Z",
+          content: "Batch task 3",
+          sourceMetadata: {
+            tool: { conversationId: ROOT, toolCall: { id: "call_mixed_batch", name: "swarm" } },
+          },
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "worker-err-2.json"], {
+          id: "worker-err-2",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:03:00.000000Z",
+          content: `The subagent Swarm Worker (errored-notice) (self) with id "${erroredNoticeWorker}" encountered an error and has either stopped or failed to start execution: INTERNAL (code 500)`,
+          sourceMetadata: { conversationId: erroredNoticeWorker },
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "sibling-canceled.json"], {
+          id: "sibling-canceled",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:03:01.000000Z",
+          content: `Subagent "${canceledSibling}" has been explicitly canceled by the user and will be idle until you send a message to it directly.`,
+          sourceMetadata: { conversationId: canceledSibling },
+        });
+        yield* writeJson([ROOT, ".system_generated", "swarm", "members.json"], {
+          title: "Mixed batch",
+          members: {
+            coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+            "errored-notice": {
+              conversation_id: erroredNoticeWorker,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+            sibling: {
+              conversation_id: batchSibling,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+            canceled: {
+              conversation_id: canceledSibling,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+          },
+        });
+        const whileSiblingRuns = yield* readAntigravityChildrenWorkState({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_mixed_batch"],
+        });
+        expect(whileSiblingRuns.atWork).toEqual(["call_mixed_batch"]);
+        expect(whileSiblingRuns.failed.has("call_mixed_batch")).toBe(false);
+
+        yield* writeJson([ROOT, ".system_generated", "swarm", "members.json"], {
+          title: "Mixed batch",
+          members: {
+            coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+            "errored-notice": {
+              conversation_id: erroredNoticeWorker,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+            sibling: {
+              conversation_id: batchSibling,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "mentions",
+            },
+            canceled: {
+              conversation_id: canceledSibling,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+          },
+        });
+        const afterSiblingParks = yield* readAntigravityChildrenWorkState({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_mixed_batch"],
+        });
+        expect(afterSiblingParks.atWork).toEqual([]);
+        expect(afterSiblingParks.failed.get("call_mixed_batch")).toMatchObject({
+          cleanSiblingChildKeys: [batchSibling],
+          failures: [{ childKey: erroredNoticeWorker, message: "INTERNAL (code 500)" }],
+        });
+
+        // A batch with only an errored child and a canceled sibling reports no clean siblings.
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${batchSibling}.json`], {
+          conversationId: batchSibling,
+          state: "SUBAGENT_STATE_KILLED",
+        });
+        yield* writeJson([ROOT, ".system_generated", "swarm", "members.json"], {
+          title: "Failed + Canceled batch",
+          members: {
+            coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+            "errored-notice": {
+              conversation_id: erroredNoticeWorker,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+            canceled: {
+              conversation_id: canceledSibling,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+          },
+        });
+        const failedPlusCanceled = yield* readAntigravityChildrenWorkState({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_mixed_batch"],
+        });
+        expect(failedPlusCanceled.atWork).toEqual([]);
+        expect(failedPlusCanceled.failed.get("call_mixed_batch")).toMatchObject({
+          cleanSiblingChildKeys: [],
+          failures: [{ childKey: erroredNoticeWorker, message: "INTERNAL (code 500)" }],
+        });
+
+        // A global subagents-stopped notice also stops a stale working swarm worker.
+        const stoppedSwarmWorker = "77777777-7777-4000-8000-777777777777";
+        yield* writeJson([ROOT, ".system_generated", "swarm", "members.json"], {
+          title: "Global stop",
+          members: {
+            coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+            worker: {
+              conversation_id: stoppedSwarmWorker,
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: "working",
+            },
+          },
+        });
+        yield* writeJson([stoppedSwarmWorker, ".system_generated", "messages", "launch.json"], {
+          id: "launch",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-06T23:13:53.264Z",
+          content: "Work before stop",
+        });
+        yield* writeJson([stoppedSwarmWorker, ".system_generated", "messages", "read.json"], {
+          launch: true,
+        });
+        yield* writeTranscript(stoppedSwarmWorker, [
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: BEFORE_STOP,
+          },
+        ]);
+        yield* writeJson(
+          [ROOT, ".system_generated", "messages", "stop-notice.json"],
+          stopNotice("server restart"),
+        );
+        const afterGlobalStop = yield* readAntigravityChildrenWorkState({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_stopped_swarm"],
+          childSessionIds: new Map([["call_stopped_swarm", stoppedSwarmWorker]]),
+        });
+        expect(afterGlobalStop.atWork).toEqual([]);
+        expect(afterGlobalStop.failed.size).toBe(0);
+        expect(afterGlobalStop.settledClean?.has("call_stopped_swarm")).toBe(true);
+        // Watchdog also drops a stale working swarm worker stopped by a global stop notice.
+        expect(
+          yield* readAntigravityPromptBackgroundActivity({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            agentStartedAt,
+          }),
+        ).toBeUndefined();
+
+        // A worker marked desired_state: STOPPED + phase: FAILED without a subagents/ file still
+        // surfaces as failed, and keeps its real error notice detail even after a later board wake.
+        const stoppedAndFailedWorker = "88888888-8888-4000-8000-888888888888";
+        yield* writeJson([ROOT, ".system_generated", "swarm", "members.json"], {
+          title: "Stopped+Failed",
+          members: {
+            coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+            worker: {
+              conversation_id: stoppedAndFailedWorker,
+              role: "worker",
+              desired_state: "STOPPED",
+              phase: "FAILED",
+              wake_mode: "mentions",
+            },
+          },
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "sf-err.json"], {
+          id: "sf-err",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:00:04.000000Z",
+          content: `The subagent Swarm Worker (worker) (self) with id "${stoppedAndFailedWorker}" encountered an error and has either stopped or failed to start execution: PERMISSION_DENIED (code 403)`,
+          sourceMetadata: { conversationId: stoppedAndFailedWorker },
+        });
+        yield* writeJson([stoppedAndFailedWorker, ".system_generated", "messages", "board.json"], {
+          id: "board",
+          sender: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:05:00.000000Z",
+          content: "[swarm] new board message #9",
+        });
+        const stoppedAndFailedState = yield* readAntigravityChildrenWorkState({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_stopped_failed"],
+          childSessionIds: new Map([["call_stopped_failed", stoppedAndFailedWorker]]),
+        });
+        expect(stoppedAndFailedState.atWork).toEqual([]);
+        expect(stoppedAndFailedState.failed.get("call_stopped_failed")?.failures).toMatchObject([
+          {
+            childKey: stoppedAndFailedWorker,
+            itemId: `${stoppedAndFailedWorker}:error:sf-err`,
+            message: "PERMISSION_DENIED (code 403)",
+          },
+        ]);
+      }),
   );
 
   it.effect(

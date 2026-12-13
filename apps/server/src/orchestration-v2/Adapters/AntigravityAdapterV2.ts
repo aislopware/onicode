@@ -72,7 +72,7 @@ import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
-  readAntigravityChildrenAtWork,
+  readAntigravityChildrenWorkState,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
   readAntigravityPendingReply,
@@ -1243,7 +1243,7 @@ export function makeAntigravityAcpAdapterFlavor(
               isContinuationTurn,
             }),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
-            readAntigravityChildrenAtWork({
+            readAntigravityChildrenWorkState({
               profileDirectory,
               rootSessionId: sessionId,
               toolCallIds: nativeTaskIds,
