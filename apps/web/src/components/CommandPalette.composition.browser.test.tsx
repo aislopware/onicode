@@ -415,6 +415,69 @@ it("rejects a picked POSIX folder whose name ends in a space instead of moving a
   expect(scopes.moveWorkspace).not.toHaveBeenCalled();
 });
 
+it("offers the native folder picker when changing a thread workspace on the primary desktop machine and hides it on remote machines", async () => {
+  setup();
+  scopes.hasRemote = true;
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder: async () => "/workspace/moved",
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+  await act(() =>
+    dispatchCommandPalette({
+      _tag: "OpenWorkspaceFolder",
+      target: {
+        thread: scopeThreadRef(environmentId, ThreadId.make("thread-primary-workspace-pick")),
+        mode: "directory",
+      },
+    }),
+  );
+
+  const openInButton = page.getByRole("button", { name: /Open in/ });
+  await expect.element(openInButton).toBeVisible();
+  await act(() => (openInButton.element() as HTMLButtonElement).click());
+
+  await vi.waitFor(() =>
+    expect(scopes.moveWorkspace).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        threadId: ThreadId.make("thread-primary-workspace-pick"),
+        target: { type: "directory", path: "/workspace/moved" },
+      },
+    }),
+  );
+
+  await act(() =>
+    dispatchCommandPalette({
+      _tag: "OpenWorkspaceFolder",
+      target: {
+        thread: scopeThreadRef(
+          EnvironmentId.make("remote"),
+          ThreadId.make("thread-remote-workspace-pick"),
+        ),
+        mode: "directory",
+      },
+    }),
+  );
+
+  await expect.element(page.getByRole("button", { name: /Open in/ })).not.toBeInTheDocument();
+
+  // On Windows hosts browsing a Linux (WSL) primary backend, the native picker stays hidden.
+  using _winPlatform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  await act(() =>
+    dispatchCommandPalette({
+      _tag: "OpenWorkspaceFolder",
+      target: {
+        thread: scopeThreadRef(environmentId, ThreadId.make("thread-wsl-workspace-pick")),
+        mode: "directory",
+      },
+    }),
+  );
+
+  await expect.element(page.getByRole("button", { name: /Open in/ })).not.toBeInTheDocument();
+});
+
 it.each([
   {
     submits: ["next", "right"],

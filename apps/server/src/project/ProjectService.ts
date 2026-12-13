@@ -384,15 +384,27 @@ export const make = Effect.gen(function* () {
       );
 
   // Paths elsewhere on the wire trim, so git and terminals would run in the neighbouring folder.
-  const rejectUntrimmedWorkspaceRoot = (projectId: ProjectId, workspaceRoot: string) =>
-    workspaceRoot.trim() === workspaceRoot
-      ? Effect.void
-      : Effect.fail(
-          new ProjectInvalidError({
-            projectId,
-            detail: `Onicode cannot use a folder whose path starts or ends with a space: "${workspaceRoot}".`,
-          }),
-        );
+  const rejectUntrimmedWorkspaceRoot = Effect.fn("ProjectService.rejectUntrimmedWorkspaceRoot")(
+    function* (projectId: ProjectId, workspaceRoot: string) {
+      if (workspaceRoot.trim() !== workspaceRoot) {
+        return yield* new ProjectInvalidError({
+          projectId,
+          detail: `Onicode cannot use a folder whose path starts or ends with a space: "${workspaceRoot}".`,
+        });
+      }
+      // `foo /`, `foo /.`, and `~/` under a space-suffixed home resolve to a trailing-space root,
+      // which normalizing could otherwise create or stat before refusing.
+      const resolved = path.resolve(
+        expandHomePath(workspaceRoot, yield* HostProcess.HomeDirectory),
+      );
+      if (resolved.trim() !== resolved) {
+        return yield* new ProjectInvalidError({
+          projectId,
+          detail: `Onicode cannot use a folder whose path starts or ends with a space: "${resolved}".`,
+        });
+      }
+    },
+  );
 
   const rejectWorktreeContainer = Effect.fn("ProjectService.rejectWorktreeContainer")(function* (
     projectId: ProjectId,
@@ -778,8 +790,6 @@ export const make = Effect.gen(function* () {
         return yield* readCommitted(input.projectId);
       }
       yield* rejectUntrimmedWorkspaceRoot(input.projectId, input.workspaceRoot);
-      // `foo /` and `foo /.` resolve to `foo `, which normalizing may create.
-      yield* rejectUntrimmedWorkspaceRoot(input.projectId, path.resolve(input.workspaceRoot));
       yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
       const expandedWorkspaceRoot = path.resolve(
         expandHomePath(input.workspaceRoot, yield* HostProcess.HomeDirectory),

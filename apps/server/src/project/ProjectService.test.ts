@@ -1272,14 +1272,29 @@ it.effect("refuses a folder whose path ends in a space instead of using its neig
         workspaceRoot: `${fixture}/foo`,
       });
       assert.isTrue(Option.isNone(yield* service.getByWorkspaceRoot(`${fixture}/foo `)));
-      const moved = yield* service
-        .update({
-          commandId: CommandId.make("command:space:move"),
-          projectId,
-          workspaceRoot: `${fixture}/foo /`,
+      for (const target of [`${fixture}/foo /`, `${fixture}/missing /`, `${fixture}/missing /.`]) {
+        const moved = yield* service
+          .update({
+            commandId: CommandId.make(`command:space:move:${target}`),
+            projectId,
+            workspaceRoot: target,
+          })
+          .pipe(Effect.flip);
+        assert.equal(moved._tag, "ProjectInvalidError", target);
+      }
+
+      const trailingSpaceHome = `${fixture}/home `;
+      const homeRejected = yield* service
+        .create({
+          commandId: CommandId.make("command:space:create:home"),
+          projectId: ProjectId.make("project:space:home"),
+          title: "home",
+          workspaceRoot: "~/",
+          createWorkspaceRootIfMissing: true,
         })
-        .pipe(Effect.flip);
-      assert.equal(moved._tag, "ProjectInvalidError");
+        .pipe(Effect.provideService(HostProcess.HomeDirectory, trailingSpaceHome), Effect.flip);
+      assert.equal(homeRejected._tag, "ProjectInvalidError");
+      assert.isFalse(yield* fileSystem.exists(trailingSpaceHome));
     }).pipe(Effect.provide(layerTest));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

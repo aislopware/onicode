@@ -1,5 +1,6 @@
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
+  ISSUE_SUMMARY_KEY_MAX_LENGTH,
   WS_METHODS,
   type EnvironmentId,
   type IssueAssigneeCandidate,
@@ -338,28 +339,46 @@ export function createIssueEnvironmentAtoms<R, E>(
         );
         return;
       }
-      const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
-        JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
+      // Short-circuit keys that would fail IssueSummariesInput validation so one malformed key
+      // cannot reject the rest of the 64-key batch.
+      const validEntries: Array<{
+        readonly entry: (typeof entries)[number];
+        readonly trimmedKey: string;
+      }> = [];
+      for (const entry of entries) {
+        const trimmedKey = entry.request.ref.key.trim();
+        if (trimmedKey.length === 0 || trimmedKey.length > ISSUE_SUMMARY_KEY_MAX_LENGTH) {
+          entry.completeUnsafe(Exit.succeed(null));
+          continue;
+        }
+        validEntries.push({ entry, trimmedKey });
+      }
+      if (validEntries.length === 0) return;
+      const groups = Arr.groupBy(
+        validEntries,
+        ({
+          entry: {
+            request: { ref },
+          },
+        }) => JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
       yield* Effect.forEach(
         Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
         Effect.fnUntraced(function* (batch) {
-          const { projectId, tracker, host, scope } = batch[0].request.ref;
+          const { projectId, tracker, host, scope } = batch[0].entry.request.ref;
           const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
             projectId,
             tracker,
             ...(host === undefined ? {} : { host }),
             scope,
-            keys: [...new Set(batch.map(({ request }) => request.ref.key))],
+            keys: [...new Set(batch.map(({ trimmedKey }) => trimmedKey))],
           }).pipe(
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
             Effect.map((items) => new Map(items.map((item) => [item.key, item]))),
             Effect.exit,
           );
-          for (const entry of batch) {
-            entry.completeUnsafe(
-              Exit.map(result, (items) => items.get(entry.request.ref.key) ?? null),
-            );
+          for (const { entry, trimmedKey } of batch) {
+            entry.completeUnsafe(Exit.map(result, (items) => items.get(trimmedKey) ?? null));
           }
         }),
         { concurrency: 2, discard: true },
@@ -435,10 +454,14 @@ export function createIssueEnvironmentAtoms<R, E>(
             AsyncResult.AsyncResult<IssueSummary | null, unknown>
           >,
         );
-        if (result === undefined || result.waiting) return;
+        if (result === undefined || result.waiting || result._tag === "Initial") return;
+        // A successful `null` means no summary is available (unsupported server, oversized > 8 MB
+        // GitLab issue omitted from batch summaries, or absent key); refreshing would repeat it.
+        if (result._tag === "Success" && result.value === null) return;
         const current = AsyncResult.getOrElse(result, () => null);
         if (
-          current?.updatedAt !== issue.updatedAt ||
+          current === null ||
+          current.updatedAt !== issue.updatedAt ||
           current.state.category !== issue.state.category ||
           current.commentCount !== issue.commentCount
         ) {

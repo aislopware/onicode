@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { environmentTurnedOff } from "@onicode/client-runtime/state/connections";
+import { canFollowDepartedThread } from "@onicode/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@onicode/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
@@ -20,6 +20,7 @@ import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { resolveThreadHandoffFollowAction } from "./threadHandoffFollow";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 /** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
@@ -104,28 +105,37 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     title: thread.title,
   });
   const screenFocused = useIsFocused();
-  // A machine the user switched off is not followed; this copy stays.
-  const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
-  const follow = useEffectEvent((reachable: boolean, focused: boolean, off: boolean) => {
+  // A machine the user switched off is not followed; this copy stays. Wait for the catalog so a
+  // cached shell does not auto-pair a turned-off machine before its entry loads.
+  const canFollow = moved !== null && canFollowDepartedThread(catalog, moved.environmentId);
+  const follow = useEffectEvent((reachable: boolean, focused: boolean, allowed: boolean) => {
     // Another screen the user opened on top is theirs to keep; coming back follows then.
-    if (moved === null || !focused || off) return;
-    if (reachable) {
+    if (!allowed) return;
+    const action = resolveThreadHandoffFollowAction({
+      handoff: moved,
+      catalog,
+      focused,
+      connectedThere: reachable,
+      alreadyTried: moved !== null && followTried.has(moved.environmentId),
+    });
+    if (action.kind === "replace") {
       navigation.dispatch(
         StackActions.replace("Thread", {
-          environmentId: moved.environmentId,
-          threadId: moved.threadId,
+          environmentId: action.environmentId,
+          threadId: action.threadId,
         }),
       );
       return;
     }
-    if (followTried.has(moved.environmentId)) return;
-    followTried.add(moved.environmentId);
-    void connection.connect();
+    if (action.kind === "connect") {
+      followTried.add(action.environmentId);
+      void connection.connect();
+    }
   });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
   useEffect(() => {
-    if (movedId !== undefined) follow(connectedThere, screenFocused, turnedOff);
-  }, [movedId, connectedThere, screenFocused, turnedOff]);
+    if (movedId !== undefined) follow(connectedThere, screenFocused, canFollow);
+  }, [movedId, connectedThere, screenFocused, canFollow]);
   if (handoff === null && threadAwaitsAdoption(thread)) {
     return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
   }

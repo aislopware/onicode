@@ -267,7 +267,7 @@ const modelValidationCwd = Effect.fn("mcp.projectModelValidationCwd")(function* 
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const normalized = path.resolve(expandHomePath(workspaceRoot, yield* HostProcess.HomeDirectory));
-  if (workspaceRoot.trim() !== workspaceRoot) return undefined;
+  if (workspaceRoot.trim() !== workspaceRoot || normalized.trim() !== normalized) return undefined;
   const isDirectory = yield* fileSystem.stat(normalized).pipe(
     Effect.map((info) => info.type === "Directory"),
     Effect.orElseSucceed(() => false),
