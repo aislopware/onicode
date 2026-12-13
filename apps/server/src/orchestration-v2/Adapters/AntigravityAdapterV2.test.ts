@@ -4640,6 +4640,123 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const settledAfterRetry = subagents(turn2Tail).at(-1);
         assert.equal(settledAfterRetry?.status, "idle");
         assert.equal(settledAfterRetry?.result, "PR #1130 looks good.");
+
+        // Turn 3 sends a follow-up to the now-idle child that immediately fails to start before
+        // the next reconcile: idle -> failed must transition and emit a second error item.
+        const secondErrorDetail = "RESOURCE_EXHAUSTED (code 429): Individual quota reached.";
+        yield* startTurn(3, false);
+        yield* writeJson(records("child-1", "messages"), "retry-2.json", {
+          id: "retry-2",
+          sender: "mock-session-1",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-12T15:02:00.000000Z",
+          content: "One more pass",
+          sourceMetadata: { tool: { toolCall: { id: "call_retry_2", name: "send_message" } } },
+        });
+        yield* writeJson(
+          records("mock-session-1", "messages"),
+          "d7296b50-ceff-4392-bf75-8f49a867fe32.json",
+          {
+            id: "d7296b50-ceff-4392-bf75-8f49a867fe32",
+            recipient: "mock-session-1",
+            sender: "system",
+            priority: "MESSAGE_PRIORITY_HIGH",
+            timestamp: "2026-12-12T15:02:01.000000Z",
+            renderDetails: { messageTitle: "Error from Neon PR #1130 Reviewer (self)" },
+            content: `The subagent Neon PR #1130 Reviewer (self) with id "child-1" encountered an error and has either stopped or failed to start execution: ${secondErrorDetail}`,
+            sourceMetadata: {
+              conversationId: "child-1",
+              stepIndex: 5,
+              rootConversationId: "mock-session-1",
+              contentKind: "CONTENT_KIND_CONVERSATION",
+            },
+          },
+        );
+        yield* writeJson(records("mock-session-1", "messages"), "read.json", {
+          "1caba80d-8fc3-4114-948f-3f551b1de193": true,
+          "report-retry": true,
+          "d7296b50-ceff-4392-bf75-8f49a867fe32": true,
+        });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_retry_2",
+          kind: "other",
+          title: "Run send_message",
+          status: "completed",
+          rawInput: { Recipient: "child-1", Message: "One more pass" },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Reviewer hit quota." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn3Tail = yield* until((event) => event.type === "turn.terminal");
+        const turn3Terminal = turn3Tail.at(-1);
+        assert.equal(
+          turn3Terminal?.type === "turn.terminal" ? turn3Terminal.status : null,
+          "completed",
+        );
+        const failedFromIdle = subagents(turn3Tail).at(-1);
+        assert.equal(failedFromIdle?.status, "failed");
+        assert.equal(failedFromIdle?.result, secondErrorDetail);
+        const secondChildError = turn3Tail.find(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "error" &&
+            event.turnItem.failure.message === secondErrorDetail,
+        );
+        assert.isDefined(secondChildError);
+
+        // Turn 4: when the already-failed child immediately fails again with a new error notice,
+        // it projects the new error cleanly without getting suppressed by the prior failed status.
+        const thirdErrorDetail = "UNAVAILABLE (code 503): Service temporarily unavailable.";
+        yield* startTurn(4, false);
+        yield* writeJson(
+          records("mock-session-1", "messages"),
+          "33333333-ceff-4392-bf75-8f49a867fe33.json",
+          {
+            id: "33333333-ceff-4392-bf75-8f49a867fe33",
+            recipient: "mock-session-1",
+            sender: "system",
+            priority: "MESSAGE_PRIORITY_HIGH",
+            timestamp: "2026-12-12T15:03:01.000000Z",
+            renderDetails: { messageTitle: "Error from Neon PR #1130 Reviewer (self)" },
+            content: `The subagent Neon PR #1130 Reviewer (self) with id "child-1" encountered an error and has either stopped or failed to start execution: ${thirdErrorDetail}`,
+            sourceMetadata: {
+              conversationId: "child-1",
+              stepIndex: 6,
+              rootConversationId: "mock-session-1",
+              contentKind: "CONTENT_KIND_CONVERSATION",
+            },
+          },
+        );
+        yield* writeJson(records("mock-session-1", "messages"), "read.json", {
+          "1caba80d-8fc3-4114-948f-3f551b1de193": true,
+          "report-retry": true,
+          "d7296b50-ceff-4392-bf75-8f49a867fe32": true,
+          "33333333-ceff-4392-bf75-8f49a867fe33": true,
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Reviewer hit 503." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn4Tail = yield* until((event) => event.type === "turn.terminal");
+        const failedAgain = subagents(turn4Tail).at(-1);
+        assert.equal(failedAgain?.status, "failed");
+        assert.equal(failedAgain?.result, thirdErrorDetail);
+        assert.isDefined(
+          turn4Tail.find(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "error" &&
+              event.turnItem.failure.message === thirdErrorDetail,
+          ),
+        );
       }).pipe(Effect.provide(layerSession)),
   );
 
