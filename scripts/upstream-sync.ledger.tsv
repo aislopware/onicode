@@ -9134,3 +9134,4 @@ d6f2effc27	take	clean merge
 6e0f267fcf	take	clean port
 3c0fd36f4c	take	clean port
 618ec8a30f	take	kept Onicode's chunkHasUnmatchedBacktick in markdownStreamBlocks.ts: handles cross-block/autolink/HTML-attr/list/heading/insight backticks that upstream per-paragraph stripCodeSpans misses; added upstream's 2 regression cases
+c5043609b3	take	clean port
