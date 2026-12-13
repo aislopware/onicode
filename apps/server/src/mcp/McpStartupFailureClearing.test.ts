@@ -48,7 +48,9 @@ it.effect("clears agent-configured MCP startup failures when the server is added
     const sessions = yield* McpProviderSessions.McpProviderSessions;
     const instance = ProviderInstanceId.make("claudeAgent");
     const projectA = ProjectId.make("project-a");
+    const projectB = ProjectId.make("project-b");
     const threadA = ThreadId.make("thread-a");
+    const threadB = ThreadId.make("thread-b");
     const envServer = McpServerName.make("linear");
     const projectServer = McpServerName.make("figma");
     const unrelatedServer = McpServerName.make("jira");
@@ -56,12 +58,15 @@ it.effect("clears agent-configured MCP startup failures when the server is added
 
     const expectFailuresAfter = <A, E, R>(
       mutate: Effect.Effect<A, E, R>,
-      expected: ReadonlyArray<string>,
+      expected: ReadonlyArray<readonly [string, ProjectId | null]>,
     ) =>
       Effect.gen(function* () {
+        const beforeJson = JSON.stringify(
+          (yield* sessions.startupFailures).map((entry) => [entry.name, entry.projectId] as const),
+        );
         const waiter = yield* sessions.startupFailureChanges.pipe(
-          Stream.map((entries) => entries.map((entry) => entry.name)),
-          Stream.filter((names) => JSON.stringify(names) === JSON.stringify(expected)),
+          Stream.map((entries) => entries.map((entry) => [entry.name, entry.projectId] as const)),
+          Stream.filter((rows) => JSON.stringify(rows) !== beforeJson),
           Stream.runHead,
           Effect.forkScoped,
         );
@@ -100,21 +105,45 @@ it.effect("clears agent-configured MCP startup failures when the server is added
       },
     });
 
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env"),
+      threadId: threadB,
+      providerSessionId: "session-b",
+      providerInstanceId: instance,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      mcpProject: { id: projectB, servers: new Set() },
+      tools: {
+        servers: [],
+        disabledSkills: [],
+        fingerprint: "fp-b",
+      },
+    });
+
     for (const name of [envServer, projectServer, unrelatedServer, existingSettingsServer]) {
       yield* sessions.reportStartup(threadA, instance, name, { canDisable: true });
     }
+    yield* sessions.reportStartup(threadB, instance, envServer, { canDisable: true });
+    yield* sessions.reportStartup(threadB, instance, projectServer, { canDisable: true });
     assert.deepEqual(
-      (yield* sessions.startupFailures).map((entry) => [entry.name, entry.definedBy]),
+      (yield* sessions.startupFailures).map((entry) => [
+        entry.name,
+        entry.definedBy,
+        entry.projectId,
+      ]),
       [
-        [envServer, "agent"],
-        [projectServer, "agent"],
-        [unrelatedServer, "agent"],
-        [existingSettingsServer, "settings"],
+        [envServer, "agent", projectA],
+        [projectServer, "agent", projectA],
+        [unrelatedServer, "agent", projectA],
+        [existingSettingsServer, "settings", null],
+        [envServer, "agent", projectB],
+        [projectServer, "agent", projectB],
       ],
     );
 
-    // Adding `linear` to environment-level Onicode MCP servers clears its agent-defined failure,
-    // without disturbing unrelated failures.
+    // Adding `linear` to environment-level Onicode MCP servers clears its agent-defined failures
+    // across all projects, without disturbing unrelated failures.
     yield* expectFailuresAfter(
       settings.updateSettings({
         mcpServers: {
@@ -124,22 +153,35 @@ it.effect("clears agent-configured MCP startup failures when the server is added
           },
         },
       }),
-      [projectServer, unrelatedServer, existingSettingsServer],
+      [
+        [projectServer, projectA],
+        [unrelatedServer, projectA],
+        [existingSettingsServer, null],
+        [projectServer, projectB],
+      ],
     );
 
-    // Adding `figma` to project-level Onicode MCP servers clears its agent-defined failure too.
+    // Adding `figma` to projectA's Onicode MCP servers clears projectA's agent-defined failure
+    // while keeping projectB's agent-defined failure intact.
     yield* expectFailuresAfter(
       settings.updateProjectMcpServer(projectA, projectServer, {
         enabled: true,
         transport: { type: "http", url: "https://figma.example/mcp", headers: [] },
       }),
-      [unrelatedServer, existingSettingsServer],
+      [
+        [unrelatedServer, projectA],
+        [existingSettingsServer, null],
+        [projectServer, projectB],
+      ],
     );
 
     // Disabling `jira` as an agent server still clears it.
     yield* expectFailuresAfter(
       settings.updateSettings({ disabledAgentMcpServers: [unrelatedServer] }),
-      [existingSettingsServer],
+      [
+        [existingSettingsServer, null],
+        [projectServer, projectB],
+      ],
     );
 
     // Updating the settings-defined server's config still clears its settings failure.
@@ -152,7 +194,7 @@ it.effect("clears agent-configured MCP startup failures when the server is added
           },
         },
       }),
-      [],
+      [[projectServer, projectB]],
     );
   }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
 );

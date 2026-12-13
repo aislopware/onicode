@@ -14,7 +14,7 @@ function shouldClearStartupFailureOnSettingsChange(
 ): boolean {
   const { name, definedBy, projectId } = failure;
   if (definedBy === "agent") {
-    return isAgentMcpServerOff(current, name) || isOniMcpServer(current, name);
+    return isAgentMcpServerOff(current, name) || isOniMcpServer(current, name, projectId);
   }
   if (before === undefined) return false;
   const config = (value: ServerSettingsValue) =>

@@ -11,7 +11,7 @@ import {
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides, withThreadToolOverride } from "./agentTools.ts";
+import { applyThreadToolOverrides, isOniMcpServer, withThreadToolOverride } from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -197,5 +197,34 @@ describe("mcpServers patches", () => {
     expect(decodePatch({ mcpServers: { linear } })._tag).toBe("Success");
     const stored = decodeSettings({ mcpServers: { onicode: linear, linear } });
     expect(Object.keys(stored.mcpServers)).toEqual(["linear"]);
+  });
+
+  it("scopes project-level isOniMcpServer checks to that project while matching environment servers everywhere", () => {
+    const projectB = ProjectId.make("project-b");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: { linear },
+      projectSettingsOverrides: {
+        [projectId]: {
+          mcpServers: {
+            supabase,
+            toggleOnly: { enabled: false },
+          },
+        },
+      },
+    } satisfies ServerSettings;
+
+    expect(isOniMcpServer(settings, "linear")).toBe(true);
+    expect(isOniMcpServer(settings, "linear", projectId)).toBe(true);
+    expect(isOniMcpServer(settings, "linear", projectB)).toBe(true);
+    expect(isOniMcpServer(settings, "linear", null)).toBe(true);
+
+    expect(isOniMcpServer(settings, "supabase")).toBe(true);
+    expect(isOniMcpServer(settings, "supabase", projectId)).toBe(true);
+    expect(isOniMcpServer(settings, "supabase", projectB)).toBe(false);
+    expect(isOniMcpServer(settings, "supabase", null)).toBe(false);
+
+    expect(isOniMcpServer(settings, "toggleOnly")).toBe(false);
+    expect(isOniMcpServer(settings, "toggleOnly", projectId)).toBe(false);
   });
 });

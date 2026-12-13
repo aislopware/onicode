@@ -81,35 +81,89 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
         "!FOO !BAR",
         "!foo/bar",
         "SRC/ DST/",
+        "SRC/  DST/",
+        "SRC/\tDST/",
         "src/ only",
+        "SRC//A",
+        "SRC/ /A",
+        "SRC/XTS",
+        "SRC/   XTS",
+        "!FOO.TS",
+        "!FOO   .TS",
+        "!FOO/A",
+        "!FOO  /A",
+        "!FOO   /A",
+        "SRC/ !FOO",
+        "SRC !FOO",
+        "SRC/!FOO",
         "*.TS",
         "FOO{A,B}",
+        "C",
+        "S",
         "Z",
         "F",
       ].join("\n") + "\n",
     );
+    yield* fileSystem.writeFileString(path.join(cwd, "foo.txt"), "O\n");
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (query: string) =>
+      searchIndex.searchContents({
+        query,
+        limit: 50,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: true,
+      });
     const lines = (query: string) =>
-      searchIndex
-        .searchContents({
-          query,
-          limit: 20,
-          caseSensitive: false,
-          wholeWord: false,
-          useRegex: true,
-        })
-        .pipe(Effect.map((result) => result.matches.map((match) => match.lineContent.trim())));
+      search(query).pipe(
+        Effect.map((result) => result.matches.map((match) => match.lineContent.trim())),
+      );
 
     expect(yield* lines("!hello")).toEqual(["!hello", "!HELLO"]);
     expect(yield* lines("!HELLO")).toEqual(["!hello", "!HELLO"]);
     expect(yield* lines("type:ts")).toEqual(["TYPE:TS"]);
     expect(yield* lines("!foo !bar")).toEqual(["!foo !bar", "!FOO !BAR"]);
     expect(yield* lines("src/ dst/")).toEqual(["SRC/ DST/"]);
+    expect(yield* lines("src/  dst/")).toEqual(["SRC/  DST/"]);
+    expect(yield* lines("src/\tdst/")).toEqual(["SRC/\tDST/"]);
+    expect(yield* lines("src/ ?/a")).toEqual(["SRC//A", "SRC/ /A"]);
+    const spaceStarSrc = yield* search("src/ *.ts");
+    expect(spaceStarSrc.regexFallbackError).toBeUndefined();
+    expect(spaceStarSrc.matches.map((match) => match.lineContent.trim())).toEqual([
+      "SRC/XTS",
+      "SRC/   XTS",
+    ]);
+    const spaceStarBang = yield* search("!foo *.ts");
+    expect(spaceStarBang.regexFallbackError).toBeUndefined();
+    expect(spaceStarBang.matches.map((match) => match.lineContent.trim())).toEqual([
+      "!FOO.TS",
+      "!FOO   .TS",
+    ]);
+    expect(yield* lines("!foo {0,2}/a")).toEqual(["!FOO/A", "!FOO  /A"]);
+    expect(yield* lines("src/*\\ !foo")).toEqual(["SRC/ !FOO", "SRC !FOO"]);
+    expect(yield* lines("(?x)src/ !foo")).toEqual(["SRC/!FOO"]);
     expect(yield* lines("*.ts")).toEqual(["*.TS"]);
     expect(yield* lines("foo{a,b}")).toEqual(["FOO{A,B}"]);
     expect(yield* lines("[a/b !foo]")).toContain("F");
     expect(yield* lines("[a/b !foo]")).not.toContain("Z");
+    const bracketSrc = yield* search("[a/b src/ !bar]");
+    expect(
+      bracketSrc.matches.some(
+        (match) => match.path === "notes.txt" && match.lineContent.trim() === "C",
+      ),
+    ).toBe(true);
+    expect(
+      bracketSrc.matches.some(
+        (match) => match.path === "notes.txt" && match.lineContent.trim() === "S",
+      ),
+    ).toBe(true);
+    const bracketBang = yield* search("[a/b !foo !bar]");
+    expect(
+      bracketBang.matches.some(
+        (match) => match.path === "foo.txt" && match.lineContent.trim() === "O",
+      ),
+    ).toBe(true);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
