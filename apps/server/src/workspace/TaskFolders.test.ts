@@ -1400,6 +1400,59 @@ it.live("deletes the branch it made when cancelled during a checkout hook", () =
   ),
 );
 
+it.live(
+  "preserves a hook-relocked pre-claim checkout instead of deleting its files on cancel",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, tmp, path, repository, worktreeCount } = yield* fixture;
+        const api = yield* repository("shop/api");
+        const app = yield* repository("shop/app");
+        state.workspaceRoot = path.join(tmp, "shop");
+        state.trackedFolders = tracked(api, app);
+        const started = path.join(tmp, "relocked-hook-started");
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) =>
+              NodeChildProcess.execFile("mkfifo", [started], (error) =>
+                error ? reject(error) : resolve(),
+              ),
+            ),
+        );
+        const hook = path.join(app, ".git", "hooks", "post-checkout");
+        yield* fileSystem.writeFileString(
+          hook,
+          [
+            "#!/bin/sh",
+            'git worktree unlock "$PWD"',
+            'git worktree lock --reason "external-hook-lock" "$PWD"',
+            'echo keep > "$PWD/hook-note.txt"',
+            `echo started > "${started}"`,
+            "sleep 2",
+            "",
+          ].join("\n"),
+        );
+        yield* fileSystem.chmod(hook, 0o755);
+
+        const fiber = yield* create("feature", [{ path: api }, { path: app }]).pipe(
+          Effect.forkChild,
+        );
+        yield* Effect.promise(() => NodeFSP.readFile(started, "utf8"));
+        yield* Fiber.interrupt(fiber);
+
+        assert.equal(yield* worktreeCount(app), 2);
+        const remaining = yield* (yield* TaskFolderStore.TaskFolderStore).list;
+        assert.equal(remaining.length, 1);
+        const keptApp = remaining[0]!.repositories.find((entry) => entry.repositoryPath === app);
+        assert.isDefined(keptApp);
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(keptApp!.worktreePath, "hook-note.txt")),
+          "keep\n",
+        );
+      }),
+    ),
+);
+
 it.live("stops a multi-repository folder when interrupted while a submodule clones", () =>
   withState((state) =>
     Effect.gen(function* () {

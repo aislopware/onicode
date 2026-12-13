@@ -3364,6 +3364,22 @@ it.layer(
         subcommands.length = 0;
         yield* refresh.run;
         expect(subcommands).toEqual(["config"]);
+
+        // An instance whose own env sets HOMEBREW_NO_AUTO_UPDATE omits refreshLatestVersionSource
+        // so it cannot suppress an eligible sibling instance sharing the same brewPath.
+        const optedOutBinary = NodePath.join(tempDir, "Caskroom", "opted-out", "1.0.0", "tool");
+        writeExecutable(optedOutBinary);
+        const optedOut = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: optedOutBinary,
+          env: { PATH: "", HOMEBREW_NO_AUTO_UPDATE: "1" },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((_command, args) => (args[0] === "--prefix" ? `${tempDir}\n` : "")),
+          ),
+        );
+        expect(optedOut.refreshLatestVersionSource).toBeUndefined();
       }),
   );
 

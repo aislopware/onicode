@@ -1239,21 +1239,27 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
       }),
       // `brew info` reads local metadata that only `brew update` refreshes, as `brew upgrade`
       // does first. Every keg of this brew shares the one update lock, hence the one key.
-      refreshLatestVersionSource: {
-        key: ["homebrew-update", brewPath].join("\0"),
-        run: Effect.gen(function* () {
-          // Brew reports the opt-out itself, since brew.env can set it too.
-          const config = yield* runProbe(brewPath, ["config"], context.env);
-          if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
-          yield* runProbe(
-            brewPath,
-            ["update", "--auto-update"],
-            context.env,
-            [0],
-            HOMEBREW_UPDATE_TIMEOUT_MS,
-          );
-        }).pipe(Effect.provideContext(services)),
-      },
+      // Omit when the instance env itself opts out so an opted-out instance cannot overwrite an
+      // eligible instance's callback under the shared brewPath key.
+      ...(context.env.HOMEBREW_NO_AUTO_UPDATE
+        ? {}
+        : {
+            refreshLatestVersionSource: {
+              key: ["homebrew-update", brewPath].join("\0"),
+              run: Effect.gen(function* () {
+                // Brew reports the opt-out itself, since brew.env can set it too.
+                const config = yield* runProbe(brewPath, ["config"], context.env);
+                if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
+                yield* runProbe(
+                  brewPath,
+                  ["update", "--auto-update"],
+                  context.env,
+                  [0],
+                  HOMEBREW_UPDATE_TIMEOUT_MS,
+                );
+              }).pipe(Effect.provideContext(services)),
+            },
+          }),
     };
   },
 );

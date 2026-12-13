@@ -1595,20 +1595,35 @@ const make = Effect.gen(function* () {
                 names[taskPlan.repositories.indexOf(repository)]!.includes(branch),
                 (worktree) => Effect.sync(() => created.push(worktree)),
               ).pipe(
-                // A failed checkout removes its own folder; one that went is no longer the thread's.
-                Effect.onError(() =>
-                  occupied(mapped(empty, repository.path)).pipe(
-                    Effect.map((left) => {
+                // A failed checkout removes its own folder; one that went is no longer the thread's,
+                // while a valid checkout that survived cleanup (e.g. re-locked by a hook before
+                // claim) must stay recorded so outer rollback keeps its files and record intact.
+                Effect.onError(() => {
+                  const worktreePath = mapped(empty, repository.path);
+                  return occupied(worktreePath).pipe(
+                    Effect.flatMap((left) => {
                       if (!left) {
                         const index = created.findIndex(
                           (worktree) => worktree.repositoryPath === repository.path,
                         );
                         if (index !== -1) created.splice(index, 1);
+                        return Effect.void;
                       }
+                      if (created.some((worktree) => worktree.repositoryPath === repository.path)) {
+                        return Effect.void;
+                      }
+                      const checkout = { repositoryPath: repository.path, worktreePath };
+                      return linkedGitDir(checkout).pipe(
+                        Effect.map((gitDir) => {
+                          if (gitDir !== null) {
+                            created.push({ ...checkout, name: repository.name });
+                          }
+                        }),
+                      );
                     }),
                     Effect.ignoreCause({ log: true }),
-                  ),
-                ),
+                  );
+                }),
                 Effect.tap((worktree) =>
                   Effect.suspend(() => {
                     finished += 1;
