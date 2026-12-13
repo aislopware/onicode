@@ -320,10 +320,13 @@ function isGrepFilterWord(word: string): boolean {
 }
 
 const WHITE_SPACE_CHAR = /\p{White_Space}/u;
+const BRACED_LITERAL_ESCAPE = /^\\[xuUbB]\{[^}]*(?:\}|$)/;
+const BRACED_PROPERTY_ESCAPE = /^\\[pP]\{[^}]*(?:\}|$)/;
+const SPACED_HEX_ESCAPE = /^\\[xuU]\p{White_Space}+/u;
 const COUNTED_QUANTIFIER =
   /^\{\p{White_Space}*\d+\p{White_Space}*(?:,\p{White_Space}*\d*\p{White_Space}*)?\}/u;
 const INLINE_FLAG_GROUP = /^\(\?([A-Za-z-]+)([):])/;
-const SPACED_FLAG_HEADER = /^\(\?[A-Za-z-\p{White_Space}]+(?:[):]|$)/u;
+const SPACED_GROUP_HEADER = /^\(\?(?:P?<[^>\n)]*(?:>|$)|[A-Za-z-\p{White_Space}]+(?:[):]|$))/u;
 
 function escapeRegexWhitespaceChar(ch: string): string {
   const code = ch.codePointAt(0)!;
@@ -353,6 +356,27 @@ function collapseAllFilterRegexToken(core: string): string {
   for (let index = 0; index < core.length;) {
     const ch = codePointAt(core, index)!;
     if (ch === "\\") {
+      const rest = core.slice(index);
+      const literalEscape = BRACED_LITERAL_ESCAPE.exec(rest) ?? SPACED_HEX_ESCAPE.exec(rest);
+      if (literalEscape !== null) {
+        result += literalEscape[0].replace(/\p{White_Space}/gu, escapeRegexWhitespaceChar);
+        if (bracketDepth > 0) {
+          canNegate = false;
+          literalClose = false;
+        }
+        index += literalEscape[0].length;
+        continue;
+      }
+      const propertyEscape = BRACED_PROPERTY_ESCAPE.exec(rest);
+      if (propertyEscape !== null) {
+        result += propertyEscape[0].replace(/\p{White_Space}+/gu, "");
+        if (bracketDepth > 0) {
+          canNegate = false;
+          literalClose = false;
+        }
+        index += propertyEscape[0].length;
+        continue;
+      }
       const next = codePointAt(core, index + 1);
       if (next === undefined) {
         result += "\\";
@@ -442,13 +466,13 @@ function collapseAllFilterRegexToken(core: string): string {
         index += flagMatch[0].length;
         continue;
       }
-      const spacedFlag = SPACED_FLAG_HEADER.exec(core.slice(index));
-      if (spacedFlag !== null) {
-        if (spacedFlag[0].endsWith(":")) {
+      const spacedGroup = SPACED_GROUP_HEADER.exec(core.slice(index));
+      if (spacedGroup !== null) {
+        if (!spacedGroup[0].endsWith(")")) {
           freeSpacingStack.push(isFreeSpacing());
         }
-        result += spacedFlag[0].replace(/\p{White_Space}/gu, escapeRegexWhitespaceChar);
-        index += spacedFlag[0].length;
+        result += spacedGroup[0].replace(/\p{White_Space}/gu, escapeRegexWhitespaceChar);
+        index += spacedGroup[0].length;
         continue;
       }
       freeSpacingStack.push(isFreeSpacing());

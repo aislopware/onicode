@@ -103,6 +103,8 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
         "SRC/!FOO",
         "SRC/!FOO/",
         "SRC/OTHER",
+        "SRC/A/",
+        "SRC/\\X{ 41}/",
         "(?x)SRC/(?x )DST/",
         "SRC/{",
         "SRC/0",
@@ -180,6 +182,11 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
     expect(invalidFlagHeader.regexFallbackError).toBeDefined();
     expect(invalidFlagHeader.matches.map((match) => match.lineContent.trim())).toEqual([
       "(?x)SRC/(?x )DST/",
+    ]);
+    const invalidHexEscape = yield* search(String.raw`src/\x{ 41}/`);
+    expect(invalidHexEscape.regexFallbackError).toBeDefined();
+    expect(invalidHexEscape.matches.map((match) => match.lineContent.trim())).toEqual([
+      String.raw`SRC/\X{ 41}/`,
     ]);
     const countedSpaced = yield* search("src/{1, 2}/");
     expect(countedSpaced.regexFallbackError).toBeUndefined();
