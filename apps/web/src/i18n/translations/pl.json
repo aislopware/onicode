@@ -16985,18 +16985,6 @@
   "29fb3b6df867952f": "Skomentuj",
   "3b15f9504d621ef8": "Nie udało się przesłać przeglądu",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " zatwierdzony"
-  ],
   "ea920c951eb5d3d8": "Rozwiąż konflikty",
   "d5c847f276c0b2f0": [["label"], ": host scali to sam, gdy jego wymagania zostaną spełnione"],
   "087be4f220cd9c0d": "Włączanie…",
@@ -27657,5 +27645,7 @@
     ["skipped"],
     "."
   ],
-  "dcf10adbbd05b6be": "Kompresuj dane nieaktywnych wątków"
+  "dcf10adbbd05b6be": "Kompresuj dane nieaktywnych wątków",
+  "f398801cdffd7c63": "Zatwierdzono przez Ciebie",
+  "7a05b13179a956f4": "Bez uprawnień do zapisu Twoje zatwierdzenie jest widoczne, ale nie liczy się do wymaganych przeglądów."
 }
