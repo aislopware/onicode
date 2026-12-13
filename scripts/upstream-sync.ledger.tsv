@@ -9154,3 +9154,4 @@ c3d4c9456c	take	clean script port; regenerated AnnotationStyles.generated.ts via
 5c02dd6482	take	apply textDirection dir to tracked/suggested/browsed folder names in ProjectRepositoriesSettings
 b6450c94b2	take	apply textDirection dir to Spreadsheet sheet tab button while keeping panelTabVariants
 de3cb7a90a	take	clean port
+7175fda037	take	adapted local-images rule into Onicode compact Code Mode orchestrationInstructions.ts, updated agentContextBudget.json (+41B), and ported visual-preview.ndjson eval case
