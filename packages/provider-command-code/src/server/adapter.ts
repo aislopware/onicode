@@ -32,7 +32,7 @@ import type * as McpProviderSessions from "@onicode/provider-core/server/McpProv
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import type * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 
-import { CommandCodeSettings } from "../settings.ts";
+import type { CommandCodeSettings } from "../settings.ts";
 import {
   COMMAND_CODE_DRIVER_KIND,
   COMMAND_CODE_MODEL_CONFIG_ID,
@@ -43,8 +43,6 @@ import {
   makeCommandCodeAcpRuntime,
 } from "./acpSupport.ts";
 import { COMMAND_CODE_DEFAULT_MODEL_SLUG } from "./status.ts";
-
-const DEFAULT_COMMAND_CODE_SETTINGS = Schema.decodeSync(CommandCodeSettings)({});
 
 const CommandCodeProviderCapabilitiesV2 = {
   ...AcpProviderCapabilitiesV2,
@@ -182,9 +180,6 @@ export type CommandCodeAdapterV2DriverEnv =
 export const makeCommandCodeAdapterV2Driver = (
   catalog: SubscriptionRef.SubscriptionRef<CommandCodeCatalog>,
 ): ProviderAdapterDriver<CommandCodeSettings, CommandCodeAdapterV2DriverEnv> => ({
-  driverKind: COMMAND_CODE_DRIVER_KIND,
-  configSchema: CommandCodeSettings,
-  defaultConfig: (): CommandCodeSettings => DEFAULT_COMMAND_CODE_SETTINGS,
   create: Effect.fn("CommandCodeAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<CommandCodeSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;

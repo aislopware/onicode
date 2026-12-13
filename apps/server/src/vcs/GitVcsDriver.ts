@@ -609,7 +609,7 @@ export class GitVcsDriver extends Context.Service<
       input: GitWriteConfigValueInput,
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput,
+      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
     ) => Effect.Effect<void, GitCommandError>;
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
@@ -2538,7 +2538,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
       }
-      yield* recreateWorkspace;
       const clean = execute({
         operation,
         cwd: input.cwd,

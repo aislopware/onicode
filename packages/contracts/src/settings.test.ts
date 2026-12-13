@@ -9,7 +9,6 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
-  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_CLIENT_SETTINGS,
@@ -487,10 +486,9 @@ describe("zero-overlap unified settings and legacy client keys", () => {
     const serverKeys = new Set(Object.keys(ServerSettings.fields));
     const clientKeys = Object.keys(ClientSettingsSchema.fields);
     const serverPatchKeys = new Set(Object.keys(ServerSettingsPatch.fields));
-    const clientPatchKeys = Object.keys(ClientSettingsPatch.fields);
 
     expect(clientKeys.filter((key) => serverKeys.has(key))).toEqual([]);
-    expect(clientPatchKeys.filter((key) => serverPatchKeys.has(key))).toEqual([]);
+    expect(clientKeys.filter((key) => serverPatchKeys.has(key))).toEqual([]);
     expect(Object.hasOwn(DEFAULT_CLIENT_SETTINGS, "favorites")).toBe(false);
     expect(Object.hasOwn(DEFAULT_CLIENT_SETTINGS, "githubStarPromptDismissed")).toBe(false);
     expect(Object.hasOwn(DEFAULT_CLIENT_SETTINGS, "providerModelPreferences")).toBe(false);

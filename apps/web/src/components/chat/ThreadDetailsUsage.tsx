@@ -31,6 +31,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import {
   ContextUsageDetails,
@@ -477,7 +478,13 @@ export function UsageRow({
       <TooltipTrigger
         render={
           opensUsage ? (
-            <Link to="/usage" {...rowProps} />
+            <Link
+              to="/usage"
+              onClick={() =>
+                saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" })
+              }
+              {...rowProps}
+            />
           ) : (
             <div
               tabIndex={0}

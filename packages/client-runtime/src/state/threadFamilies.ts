@@ -146,11 +146,10 @@ export function createThreadFamilyAtoms<R, ER, E>(
     if (generation !== 0) registry.refresh(queryFor(environmentId, threadId, generation));
   };
 
-  const mountsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(EMPTY_MOUNTS).pipe(
-      Atom.keepAlive,
-      Atom.withLabel(`environment-thread-family-mounts:${environmentId}`),
-    ),
+  // Mounts can precede the first list subscriber. A debug label on this long-lived
+  // atom can retain the last merged snapshot through its captured stack.
+  const mountsAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make(EMPTY_MOUNTS).pipe(Atom.keepAlive),
   );
 
   const familyRowsAtom = Atom.family((key: string) =>
@@ -218,24 +217,29 @@ export function createThreadFamilyAtoms<R, ER, E>(
   // Maps each merged snapshot to the family snapshotSequence of rows added outside the shell.
   const rowSequences = new WeakMap<OrchestrationV2ShellSnapshot, ReadonlyMap<ThreadId, number>>();
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
-    let previous: {
+    interface FamilySnapshot {
       readonly snapshot: OrchestrationV2ShellSnapshot;
       readonly removedAt: ReadonlyMap<ThreadId, number>;
       readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
       readonly merged: OrchestrationV2ShellSnapshot;
       readonly sequences: ReadonlyMap<ThreadId, number>;
-    } | null = null;
-    return Atom.make((get): OrchestrationV2ShellSnapshot | null => {
+    }
+    const EMPTY_SEQUENCES: ReadonlyMap<ThreadId, number> = new Map();
+    const view = Atom.make((get): FamilySnapshot | null => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));
       const snapshot = state === null ? null : Option.getOrNull(state.snapshot);
       const mounts = get(mountsAtom(environmentId));
-      if (snapshot === null || state === null || mounts.size === 0) return snapshot;
+      if (snapshot === null || state === null) return null;
+      const previous = Option.getOrNull(get.self<FamilySnapshot | null>());
       // A read from before the latest authoritative snapshot can hold threads removed before it,
       // and that snapshot cleared those removals; such reads (a cached search) wait for new ones.
       const cut = snapshot.olderSettled?.asOfSequence ?? 0;
-      const families = [...mounts.values()].flatMap(({ rows }) =>
-        get(rows).filter((read) => read.snapshotSequence >= cut),
-      );
+      const families =
+        mounts.size === 0
+          ? EMPTY_READS
+          : [...mounts.values()].flatMap(({ rows }) =>
+              get(rows).filter((read) => read.snapshotSequence >= cut),
+            );
       // Most shell updates move only the cursor. With the same rows, removals and families, keep
       // the merged rows so thread lists skip their rebuild.
       const unchanged =
@@ -243,16 +247,15 @@ export function createThreadFamilyAtoms<R, ER, E>(
         previous.snapshot.threads === snapshot.threads &&
         previous.removedAt === state.removedAt &&
         arrayElementsEqual(previous.families, families);
-      if (unchanged && previous !== null && previous.snapshot === snapshot) return previous.merged;
-      let merged: OrchestrationV2ShellSnapshot;
-      let sequences: ReadonlyMap<ThreadId, number>;
+      if (unchanged && previous !== null && previous.snapshot === snapshot) return previous;
+      let merged: OrchestrationV2ShellSnapshot = snapshot;
+      let sequences: ReadonlyMap<ThreadId, number> = EMPTY_SEQUENCES;
       if (unchanged && previous !== null) {
         sequences = previous.sequences;
-        merged =
-          previous.merged === previous.snapshot
-            ? snapshot
-            : { ...snapshot, threads: previous.merged.threads };
-      } else {
+        if (previous.merged !== previous.snapshot) {
+          merged = { ...snapshot, threads: previous.merged.threads };
+        }
+      } else if (families.length > 0) {
         const extras = threadFamilyRowsMissingFromShell({
           shellThreads: snapshot.threads,
           removedAt: state.removedAt,
@@ -265,9 +268,12 @@ export function createThreadFamilyAtoms<R, ER, E>(
             : { ...snapshot, threads: [...snapshot.threads, ...extras.threads] };
       }
       if (sequences.size > 0) rowSequences.set(merged, sequences);
-      previous = { snapshot, removedAt: state.removedAt, families, merged, sequences };
-      return merged;
-    }).pipe(Atom.withLabel(`environment-snapshot-with-families:${environmentId}`));
+      return { snapshot, removedAt: state.removedAt, families, merged, sequences };
+    });
+    return view.pipe(
+      Atom.map((value) => value?.merged ?? null),
+      Atom.withLabel(`environment-snapshot-with-families:${environmentId}`),
+    );
   });
 
   const rowSequence = (

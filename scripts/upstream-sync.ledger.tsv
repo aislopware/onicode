@@ -9044,3 +9044,39 @@ cdf70de4ec	take	Ported cleanly
 8d5e206a61	take	Ported cleanly
 6b8dd783f8	skip	Guest links are permanently excluded from Onicode (GuestPage.tsx removed)
 abedeac924	take	Ported cleanly
+467de16fb7	take	adopted upstream's turnItemSchema(timestamp) over Onicode's manual OrchestrationV2TurnItemJson mirroring: single source of truth eliminates cache/wire drift while keeping Onicode-only fields and omitting removed feedback_request
+e14f1c2dbd	take	adapted for Onicode payloadField, t.updated_at, windowsNonAsciiWorktreePrefix, decodeShells null guard, awareness snapshot without guestShare, and updated Onicode-retained shell plan/batching tests
+1668edd358	take	adapted payloadField in openLocalTimeline hidden-runs query and aligned paged-scrollback test hunk
+fe8c68b7e4	take	clean port
+a8121c16bf	take	clean port
+12b85feed0	take	adapted BinaryViewer translatableError/Error error state and kept 320px/1280px SQLite test without JSZip
+a8c16f1c88	take	adapted Onicode's two retained backup-drop tests (slowRm/failRm -> NodeFSP.rename spies)
+c16ce2cd14	take	clean port
+8f5d6d6873	take	clean port
+41a9da3cef	take	adapted threadFamilies.ts to preserve rowSequences map with get.self() and dropped unused threadFollowsConnection import
+226f0959e9	take	clean port
+9d5b629c2b	take	adopted upstream single recreateWorkspace placement (removed duplicate call after sparse-checkout; Onicode 44b1c9a3d40 already had the early call) and ported core.ignoreCase test
+132a75594d	take	adopted upstream sharedObjects/pendingPack check in GitVcsDriver.test.ts; kept Onicode's direct foreground completion check in GitVcsDriverCore.test.ts (stronger, no unjoined fiber)
+035c796c62	take	adapted AuthorizedClientsSettings.tsx to preserve useFormattingLocale() and bot deviceType branch
+9d40ec64f8	take	resolved withheldTokens conflict; summary retains withheldTokens redaction
+97e2fa51f3	take	preserved FarmDeviceHostConfigs, SettingsPatchKeyOverlap guard, and updated PR #1139 settings.test.ts disjointness test
+adb10ec32b	take	kept export on isUnconfiguredDefaultInstanceEnabled in packages/contracts/src/settings.ts for Onicode's packages/shared/src/projectSettings.ts
+443f507501	take	combined upstream single rev-parse lookup with Onicode's settleIndexRefresh and extended paused-op set (CHERRY_PICK_HEAD, REVERT_HEAD, sequencer)
+076c668210	take	preserved withWorkspaceRemovalReservation, git.stopIndexRefresh, and TaskFolders branchMadeIn check
+72e9bf9378	take	clean port
+f1adf6a210	take	clean port
+ddba40bc44	take	clean port
+780715e38c	take	clean port
+a5de0f7ca4	take	combined Onicode's pending-sweep/raced-launch assertions with upstream's late-answer/deleted-thread rejection checks
+e3fa84f516	take	preserved resetCachedWorkHistory beside onlyOpenStatsChanged
+06ae492725	skip	kept Onicode's @onicode/client-runtime/terminal-input-writer-backed terminalPaste.ts (shared with desktop, supports TerminalInputTarget/allowInterrupt/not-dispatched) and omitted removed mobile-nitro surface
+08440a3209	skip	kept Onicode's PR #1112 pollFiberRef + retentionSemaphore + clearIdleCaches in PortScanner.ts: tears down idle poll fiber and clears stale PID/socket caches, strictly stronger than upstream Latch loop
+d62f2a25c6	take	clean port (PR #1142 retention recheck preserved)
+feb9328cb2	take	also removed duplicate driverKind/configSchema/defaultConfig from Onicode-only packages/provider-command-code/src/server/adapter.ts
+125fda8be4	take	clean port
+5f424b5de5	take	preserved generic holdRunAwaitingCapture(projection, settledRunIds), payloadField in ProjectionStore, and returned boolean from dispatchThreadMutation so PR #1138 archivedThreadIds never cancels crash recovery on unarchived busy side chats
+b4a938febc	take	preserved Onicode interactive div branch alongside Usage Limits link preference
+ff273bb91d	take	preserved Capy text-foreground/80 token in SidebarThreadTooltip
+c7cf6ecf7c	take	preserved ProjectFavicon fallbackProjects
+7986bf8a1a	take	clean port
+109a18efef	take	clean port

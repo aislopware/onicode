@@ -28,6 +28,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RuntimeRequestId,
   OrchestrationV2ThreadProjectionJson,
   ScheduledTaskId,
   type ServerProvider,
@@ -3090,8 +3091,8 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       (message) => message.id === queuedRun.userMessageId,
     );
     assert.isDefined(queuedMessage);
-    const file: ChatAttachment = {
-      type: "file",
+    const file = {
+      type: "file" as const,
       id: ChatAttachmentId.make(createPendingAttachmentId("pdf")),
       name: "queued.pdf",
       mimeType: "application/pdf",
@@ -3153,7 +3154,8 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     });
     yield* send;
     yield* afterPendingSweep(pendingPath, send);
-    assert.equal((yield* claimedFiles).length, 4);
+    const acceptedFiles = yield* claimedFiles;
+    assert.equal(acceptedFiles.length, 4);
     const final = yield* threads.getThreadProjection(input.threadId);
     assert.equal(final.messages.length, 3);
     for (const message of final.messages) {
@@ -3164,6 +3166,34 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       assert.isNotNull(path);
       assert.deepEqual(yield* fs.readFile(path), new Uint8Array([1, 2, 3, 4]));
     }
+
+    // Another client can close a question or delete the thread while the file uploads.
+    yield* dispatchIntakeCommand({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("intake-late-answer"),
+      threadId: input.threadId,
+      requestId: RuntimeRequestId.make("closed-question"),
+      answers: { q: ["See file"] },
+      attachmentsByQuestionId: { q: [file] },
+    }).pipe(Effect.flip);
+    yield* threads.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("intake-delete"),
+      threadId: input.threadId,
+    });
+    yield* dispatchIntakeCommand({
+      type: "message.dispatch",
+      commandId: CommandId.make("intake-late-send"),
+      threadId: input.threadId,
+      messageId: MessageId.make("intake-late"),
+      text: "See file",
+      attachments: [file],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    }).pipe(Effect.flip);
+    assert.sameMembers(yield* claimedFiles, acceptedFiles);
+    assert.deepEqual(yield* fs.readFile(filePath), new Uint8Array([5, 6, 7, 8]));
 
     // An earlier launch with this id created the thread without a message; the uploads still move.
     const createOnly = launchInput({ command: "intake-create-only", thread: "intake-create-only" });
