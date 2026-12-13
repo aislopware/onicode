@@ -366,7 +366,7 @@ const make = Effect.gen(function* () {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
         if (onExit) {
-          const age = (yield* Clock.currentTimeNanos) - target.requestedAt;
+          const age = (yield* Clock.monotonicTimeNanos) - target.requestedAt;
           if (age < 0n || age > Duration.toNanosUnsafe(Duration.minutes(5))) {
             return yield* new DatabaseRepairExpiredError({ path: databasePath });
           }

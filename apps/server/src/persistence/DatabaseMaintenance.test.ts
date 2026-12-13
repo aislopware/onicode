@@ -194,7 +194,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           yield* sql`INSERT INTO retained_data VALUES ('keep')`;
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
-        const requestedAt = yield* Clock.currentTimeNanos;
+        const requestedAt = yield* Clock.monotonicTimeNanos;
         const weekAgo = requestedAt - Duration.toNanosUnsafe(Duration.days(7));
         const original = yield* fs.stat(dbPath);
         // The launcher can stop this process while the final disk check is in flight.
@@ -401,7 +401,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
         yield* fs.writeFileString(dbPath, "");
         const file = yield* fs.stat(dbPath);
-        const requestedAt = yield* Clock.currentTimeNanos;
+        const requestedAt = yield* Clock.monotonicTimeNanos;
         const clock = yield* Clock.Clock;
         const sleeping = yield* Deferred.make<void>();
         const releaseSleep = yield* Deferred.make<void>();
@@ -462,7 +462,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         yield* fs.writeFileString(failure, "stale failure");
 
         const file = yield* fs.stat(dbPath);
-        const requestedAt = yield* Clock.currentTimeNanos;
+        const requestedAt = yield* Clock.monotonicTimeNanos;
         const clock = yield* Clock.Clock;
         const restarted = yield* Deferred.make<void>();
         const postRewriteStat = yield* Deferred.make<void>();
