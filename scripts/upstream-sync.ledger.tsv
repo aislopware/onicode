@@ -9120,3 +9120,4 @@ b99e944426	take	fix(desktop): stop retrying incompatible database migrations (pr
 8cce58541c	take	fix(web): search default font by displayed name and localized default label (preserved Capy text-muted-foreground)
 25363696f0	take	kept Onicode's #515 EffectWorker.ts steerMissedRunId / steerRunsAfterStop model (Claude Code TUI UX: Stop runs unread human steers while keeping queued messages and notices held) over upstream's drop-steer-on-Stop change; adapted steering-completion.story.ts regression test to verify held queue preservation under #515
 586c0fcf58	take	fix(server): Stop clears pending approvals on turn end (preserved Cold Payloads hydration, guardCommandStatusRegressions, updated ProviderTurnControlService.test.ts)
+a5b1bffa68	take	fix(server): only repair database on requested restart via in-memory ReclaimOnExit Deferred (preserved PR #1135/#1142 online reclaim & telemetry)
