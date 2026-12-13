@@ -58,8 +58,8 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { acknowledgeRpcRequest, trackRpcRequestSent } from "../rpc/requestLatencyState";
 import {
   desktopLocalConnectionId,
-  readDesktopSecondaryBootstrapsResult,
-  type DesktopSecondaryBootstrapsRead,
+  readDesktopBootstrapsResult,
+  type DesktopBootstrapsRead,
 } from "./desktopLocal";
 import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
@@ -595,10 +595,11 @@ export type PrimaryEnvironmentTargetRead =
     };
 
 export function readPrimaryEnvironmentTargetResult(
-  readTarget: () => PrimaryEnvironmentTarget | null = readPrimaryEnvironmentTarget,
+  topologyRead: DesktopBootstrapsRead,
 ): PrimaryEnvironmentTargetRead {
+  if (topologyRead._tag === "Failure") return topologyRead;
   try {
-    return { _tag: "Success", target: readTarget() };
+    return { _tag: "Success", target: readPrimaryEnvironmentTarget(topologyRead.primary) };
   } catch (cause) {
     return { _tag: "Failure", cause };
   }
@@ -674,7 +675,7 @@ function isRejectedBootstrapCredentialError(error: ConnectionAttemptError): bool
 
 export function secondaryRegistrationsToRetainAfterTopologyRead(
   previous: ReadonlyMap<string, CachedPlatformRegistration>,
-  topologyRead: DesktopSecondaryBootstrapsRead,
+  topologyRead: DesktopBootstrapsRead,
   nowEpochMs: number,
 ): ReadonlyMap<string, CachedPlatformRegistration> {
   if (topologyRead._tag === "Success") {
@@ -700,11 +701,10 @@ export interface SecondaryConnectionRegistrationLoad {
 }
 
 export interface PlatformRegistrationStreamOptions {
-  readonly readPrimaryTarget?: () => PrimaryEnvironmentTargetRead;
+  readonly readBootstraps?: () => DesktopBootstrapsRead;
   readonly loadPrimary?: (
     target: PrimaryEnvironmentTarget,
   ) => Effect.Effect<PrimaryConnectionRegistration, ConnectionAttemptError>;
-  readonly readSecondaryBootstraps?: () => DesktopSecondaryBootstrapsRead;
   readonly loadSecondary?: (
     entry: DesktopEnvironmentBootstrap,
   ) => Effect.Effect<SecondaryConnectionRegistrationLoad, ConnectionAttemptError>;
@@ -716,10 +716,8 @@ export interface PlatformRegistrationStreamOptions {
 export function createPlatformRegistrationStream(
   options?: PlatformRegistrationStreamOptions,
 ): Stream.Stream<ReadonlyArray<PlatformConnectionRegistration>> {
-  const readPrimaryTarget = options?.readPrimaryTarget ?? readPrimaryEnvironmentTargetResult;
+  const readBootstraps = options?.readBootstraps ?? readDesktopBootstrapsResult;
   const loadPrimary = options?.loadPrimary ?? loadPrimaryConnectionRegistration;
-  const readSecondaryBootstraps =
-    options?.readSecondaryBootstraps ?? readDesktopSecondaryBootstrapsResult;
   const loadSecondary = options?.loadSecondary ?? loadSecondaryConnectionRegistration;
 
   return Stream.unwrap(
@@ -735,7 +733,8 @@ export function createPlatformRegistrationStream(
         const registrations: Array<PlatformConnectionRegistration> = [];
         let nextHasPendingReadyTargets = false;
 
-        const primaryTopologyRead = readPrimaryTarget();
+        const topologyRead = readBootstraps();
+        const primaryTopologyRead = readPrimaryEnvironmentTargetResult(topologyRead);
         const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
           previous,
           primaryTopologyRead,
@@ -776,7 +775,6 @@ export function createPlatformRegistrationStream(
           }
         }
 
-        const topologyRead = readSecondaryBootstraps();
         for (const [id, cached] of secondaryRegistrationsToRetainAfterTopologyRead(
           previous,
           topologyRead,
@@ -793,7 +791,7 @@ export function createPlatformRegistrationStream(
         } else {
           const rejected = yield* Ref.get(rejectedRef);
           const nextRejected = new Map<string, RejectedSecondaryBootstrap>();
-          for (const bootstrap of topologyRead.bootstraps) {
+          for (const bootstrap of topologyRead.secondaries) {
             // Token rotation only controls exchange retries; dropping endpoint bearers also clears drafts.
             const endpointSignature = `${bootstrap.httpBaseUrl}|${bootstrap.wsBaseUrl}`;
             const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}`;

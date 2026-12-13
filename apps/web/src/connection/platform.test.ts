@@ -361,8 +361,9 @@ describe("desktop-local bearer cache", () => {
       registration,
     };
     const previous = new Map([[PRIMARY_LOCAL_ENVIRONMENT_ID, primary]]);
-    const failedRead = readPrimaryEnvironmentTargetResult(() => {
-      throw new Error("Could not read local environment bootstraps from desktop IPC.");
+    const failedRead = readPrimaryEnvironmentTargetResult({
+      _tag: "Failure",
+      cause: new Error("Could not read local environment bootstraps from desktop IPC."),
     });
 
     expect(failedRead._tag).toBe("Failure");
@@ -417,7 +418,7 @@ describe("desktop-local bearer cache", () => {
     expect(
       secondaryRegistrationsToRetainAfterTopologyRead(
         previous,
-        { _tag: "Success", bootstraps: [] },
+        { _tag: "Success", primary: null, secondaries: [] },
         10_000,
       ),
     ).toEqual(new Map());
@@ -672,8 +673,11 @@ describe("platform registration adaptive cadence", () => {
         const emissions = yield* Queue.unbounded<ReadonlyArray<PlatformConnectionRegistration>>();
         const fiber = yield* Effect.forkChild(
           createPlatformRegistrationStream({
-            readPrimaryTarget: () => ({ _tag: "Success", target: null }),
-            readSecondaryBootstraps: () => ({ _tag: "Success", bootstraps: currentBootstraps }),
+            readBootstraps: () => ({
+              _tag: "Success",
+              primary: null,
+              secondaries: currentBootstraps,
+            }),
             loadSecondary: (entry) =>
               Effect.gen(function* () {
                 const nowMs = yield* Clock.currentTimeMillis;
@@ -782,8 +786,11 @@ describe("platform registration adaptive cadence", () => {
         const emissions = yield* Queue.unbounded<ReadonlyArray<PlatformConnectionRegistration>>();
         const fiber = yield* Effect.forkChild(
           createPlatformRegistrationStream({
-            readPrimaryTarget: () => ({ _tag: "Success", target: null }),
-            readSecondaryBootstraps: () => ({ _tag: "Success", bootstraps: [readyUbuntu] }),
+            readBootstraps: () => ({
+              _tag: "Success",
+              primary: null,
+              secondaries: [readyUbuntu],
+            }),
             loadSecondary: (entry) =>
               Clock.currentTimeMillis.pipe(
                 Effect.map((nowMs) => {
@@ -844,7 +851,20 @@ describe("platform registration adaptive cadence", () => {
         const emissions = yield* Queue.unbounded<ReadonlyArray<PlatformConnectionRegistration>>();
         const fiber = yield* Effect.forkChild(
           createPlatformRegistrationStream({
-            readPrimaryTarget: () => ({ _tag: "Success", target: primaryTarget }),
+            readBootstraps: () => ({
+              _tag: "Success",
+              primary:
+                primaryTarget === null
+                  ? null
+                  : {
+                      id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+                      label: "Local",
+                      runningDistro: null,
+                      httpBaseUrl: primaryTarget.httpBaseUrl,
+                      wsBaseUrl: primaryTarget.wsBaseUrl,
+                    },
+              secondaries: [bootingSecondary],
+            }),
             loadPrimary: (target) =>
               Effect.gen(function* () {
                 primaryCalls += 1;
@@ -863,7 +883,6 @@ describe("platform registration adaptive cadence", () => {
                   }),
                 });
               }),
-            readSecondaryBootstraps: () => ({ _tag: "Success", bootstraps: [bootingSecondary] }),
             loadSecondary: () =>
               Effect.fail(
                 new ConnectionTransientError({
