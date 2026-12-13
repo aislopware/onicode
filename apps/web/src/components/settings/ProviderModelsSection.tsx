@@ -384,6 +384,7 @@ export function ProviderModelsSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         {showFilter ? (
           <Input
+            dir="auto"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             onKeyDown={(event) => clearSearchOnEscape(event, filter, () => setFilter(""))}
@@ -603,7 +604,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           render={
             <span tabIndex={0} className="flex min-w-0 items-baseline gap-2 overflow-hidden" />
           }
-          label={model.name}
+          label={<div dir="auto">{model.name}</div>}
           description={
             model.name !== model.slug ? (
               <code className="font-mono text-2xs">{model.slug}</code>
@@ -611,7 +612,9 @@ const ProviderModelRow = memo(function ProviderModelRow({
           }
           align="start"
         >
-          <span className={cn(nameClassName, "max-w-full shrink-0 truncate")}>{model.name}</span>
+          <span dir="auto" className={cn(nameClassName, "max-w-full shrink-0 truncate")}>
+            {model.name}
+          </span>
           {model.name !== model.slug ? (
             <code className="truncate font-mono text-2xs text-muted-foreground">{model.slug}</code>
           ) : null}
