@@ -226,6 +226,13 @@ describe("toolCallDiff", () => {
     expect(
       paths(toolCallDiff({ fileName: `${root}/a b.ts`, diffStr: gitCrlf }, root).patch),
     ).toEqual(["a b.ts"]);
+    // Windows line endings: the same headers change, and every line keeps its CRLF.
+    for (const diffStr of [twoFiles, acp]) {
+      const crlf = (text: string | undefined) => text?.replaceAll("\n", "\r\n");
+      expect(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: crlf(diffStr)! }, root).patch).toBe(
+        crlf(toolCallDiff({ fileName: `${root}/a.ts`, diffStr }, root).patch),
+      );
+    }
     // An unprefixed blank context line inside a hunk before `--- `/`+++ ` lines is not a file header.
     const inHunkMarkers = [
       `--- ${root}/docs/notes.md`,

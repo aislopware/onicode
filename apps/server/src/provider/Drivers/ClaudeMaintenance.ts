@@ -117,7 +117,7 @@ const resolveClaudeMaintenance = Effect.fn("ClaudeMaintenance.resolve")(function
   const { channel, autoUpdatesDisabled } = yield* readUpdateChannel();
   // Whoever turned Claude's updater off owns its version, so no release feed is asked.
   if (autoUpdatesDisabled) {
-    const { lookupLatestVersion: _, ...rest } = capabilities;
+    const { lookupLatestVersion: _, refreshLatestVersionSource: _refresh, ...rest } = capabilities;
     return { ...rest, latestVersion: null };
   }
   if (capabilities.update?.lockKey !== "claudeAgent-native") return capabilities;

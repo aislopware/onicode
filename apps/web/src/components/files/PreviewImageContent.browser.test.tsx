@@ -95,3 +95,87 @@ it("fits a retried TIFF to the pane and follows later resizes", async () => {
     expect(host.querySelector("img")?.getBoundingClientRect().width).toBeCloseTo(308);
   });
 });
+
+it("zooms the image on a trackpad pinch instead of the whole app", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  await using screen = await render(
+    <PreviewImageContent src={png(1600, 900)} name="wide.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const image = host.querySelector("img")!;
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeCloseTo(468));
+  await expect.element(screen.getByText("29%")).toBeVisible();
+
+  // A desktop thread pop-out creates wheel events in its own window, not this one.
+  const popOut = document.createElement("iframe");
+  document.body.append(popOut);
+  const PopOutWheelEvent = (popOut.contentWindow as Window & typeof globalThis).WheelEvent;
+  const scroll = new PopOutWheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
+  image.dispatchEvent(scroll);
+  expect(scroll.defaultPrevented).toBe(false);
+
+  // Chromium and Electron send a pinch as a ctrl wheel; events before a render must compound.
+  for (let step = 0; step < 2; step++) {
+    const pinch = new PopOutWheelEvent("wheel", {
+      deltaY: -25,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    image.dispatchEvent(pinch);
+    expect(pinch.defaultPrevented).toBe(true);
+  }
+  await vi.waitFor(() =>
+    expect(image.getBoundingClientRect().width).toBeCloseTo(468 * Math.E ** 0.5, 0),
+  );
+  popOut.remove();
+
+  // Safari sends gesture events with a cumulative scale.
+  const before = image.getBoundingClientRect().width;
+  for (const [type, scale] of [
+    ["gesturestart", 1],
+    ["gesturechange", 0.5],
+  ] as const) {
+    const gesture = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(gesture, { scale });
+    image.dispatchEvent(gesture);
+    expect(gesture.defaultPrevented).toBe(true);
+  }
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeLessThan(before));
+});
+
+it("does not enlarge a very tall image fitted below 5% on a zoom-out pinch", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  await using screen = await render(
+    <PreviewImageContent src={png(1000, 20000)} name="tall.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const image = host.querySelector("img")!;
+  await expect.element(screen.getByText("3%")).toBeVisible();
+  await vi.waitFor(() => expect(image.getBoundingClientRect().height).toBeLessThan(600));
+  const fitHeight = image.getBoundingClientRect().height;
+
+  const pinchOut = new WheelEvent("wheel", {
+    deltaY: 25,
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  image.dispatchEvent(pinchOut);
+  expect(pinchOut.defaultPrevented).toBe(true);
+
+  for (const [type, scale] of [
+    ["gesturestart", 1],
+    ["gesturechange", 0.5],
+  ] as const) {
+    const gesture = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(gesture, { scale });
+    image.dispatchEvent(gesture);
+    expect(gesture.defaultPrevented).toBe(true);
+  }
+
+  await expect.element(screen.getByText("3%")).toBeVisible();
+  expect(image.getBoundingClientRect().height).toBeCloseTo(fitHeight, 0);
+});

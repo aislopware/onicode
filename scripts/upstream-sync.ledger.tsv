@@ -9098,3 +9098,14 @@ f8628b548a	take	clean port
 ea553a33d0	take	clean port
 fe47dec7ea	take	clean port
 0b8c248e0e	take	preserved canEditActions guard on importableScripts in ProjectScriptsControl.tsx
+c744ba5ba2	take	kept Onicode's stepPatchScan + eol/body CRLF handling in toolCallDiff.ts (also handles hunk counts and truncated multi-file headers); ported upstream twoFiles+acp CRLF regression test
+d3a977ea51	take	clean port; preserved Onicode thrownErrorMessage/msg/useMessages imports
+c6297690f2	take	clean port; preserved graphemeFloor import and adopted normalizeFileMetadataPath in findByWorkspaceRoot
+58b59cda72	take	clean port; preserved 4-font test array in filePreview.test.ts
+833f3d49e5	take	clean port
+08e44ce7e9	take	clean port
+a0cca074c7	take	clean port
+1b9162fb3b	take	adapted to Onicode makingBranch + blockedOnTheWay/unadoptable adoption (wired onBranchCreated + onWorktreeClaimed + adopted onClaimed, gated madeIn on madeBranch, preserved TaskFolders.testkit hooks)
+6e60067ac0	take	clean port
+b55844a66c	take	clean port; preserved env: context.env in maintenanceResolver.ts and skills imports in ProviderRegistry.ts
+95b847df76	take	adapted restartSteerPrompt to Onicode isNativeCommandMessage, preserved promptedResume/usageEstimated/pluginsSupported/appContextDelivered

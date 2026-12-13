@@ -14,7 +14,6 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
-  withMessageSenderNote,
   type CheckpointId,
   type MessageId,
   type OrchestrationV2DomainEvent,
@@ -105,6 +104,7 @@ import {
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
+import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@onicode/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -1961,18 +1961,19 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
+        attempt,
+        attempts: projection.attempts,
+        providerMessage,
+        manualResume,
+        supportsReceipts: session.supportsRestartSteerReceipts?.() === true,
+        isNativeCommand: (candidate) =>
+          isNativeCommandMessage(session, candidate, { cwd: resolvedRuntimePolicy.cwd }),
+      }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Providers without native resume get the prompt Resume used to send.
       const promptedResume =
         manualResume && unsentResumeMessage === undefined && session.resumeTurn === undefined;
-      const messageText = promptedResume
-        ? MANUAL_RESUME_PROMPT
-        : withMessageSenderNote(
-            providerMessage,
-            projectComposerContextForProvider({
-              text: providerMessage.text,
-              records: providerMessage.context?.records ?? [],
-            }),
-          );
+      const messageText = promptedResume ? MANUAL_RESUME_PROMPT : promptText;
       const notesWait = (message: Parameters<typeof leavesNotesForNextPrompt>[1]) =>
         leavesNotesForNextPrompt(session, message);
       const goalDriver =
@@ -2306,7 +2307,7 @@ export const layer: Layer.Layer<
               tokenCap,
               modelContextWindow,
               userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
-              attachments: providerMessage.attachments,
+              attachments: promptAttachments,
               providerThread:
                 usageEstimated && usage != null
                   ? { ...budgetProviderThread, contextUsage: { ...usage, usedTokens: estimate } }
@@ -3914,7 +3915,8 @@ export const layer: Layer.Layer<
         message: {
           messageId: message.id,
           text: userText,
-          attachments: providerMessage.attachments,
+          attachments: promptAttachments,
+          ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
           createdBy: message.createdBy,
           // The buffered output stayed with the lost native session, so prompt the fresh one instead.
           creationSource:

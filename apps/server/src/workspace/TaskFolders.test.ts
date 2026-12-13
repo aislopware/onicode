@@ -1,5 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a clone needs a remote that never answers.
+import * as NodeHttp from "node:http";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hook signals through a FIFO.
+import * as NodeChildProcess from "node:child_process";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hook signals through a FIFO.
+import * as NodeFSP from "node:fs/promises";
+import type * as NodeNet from "node:net";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
@@ -462,6 +469,110 @@ it.live.each(["feature", "feature\u3000"])(
             name: "lib",
           },
         ]);
+      }),
+    ),
+);
+
+it.live("rolls back an adopted hook worktree when cancelled during its adoption check", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      const project = yield* repository("p");
+      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "vendor/\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "ignore vendor");
+      const lib = yield* repository("p/vendor/lib");
+      const hooks = path.join(tmp, "hooks");
+      yield* fileSystem.makeDirectory(hooks);
+      yield* fileSystem.writeFileString(
+        path.join(hooks, "post-checkout"),
+        [
+          "#!/bin/sh",
+          "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
+          'branch="$(git symbolic-ref --short HEAD)" && into="$(pwd)/vendor/lib"',
+          "mkdir -p vendor",
+          `git -C "${lib}" worktree add -q -b "$branch" "$into"`,
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      yield* run(project, "config", "core.hooksPath", hooks);
+      state.workspaceRoot = project;
+      state.trackedFolders = tracked(lib);
+
+      const enteredAdoption = yield* Deferred.make<void>();
+      const releaseAdoption = yield* Deferred.make<void>();
+      state.onCurrentBranch = () =>
+        Deferred.succeed(enteredAdoption, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseAdoption)),
+        );
+
+      const fiber = yield* create("feature").pipe(Effect.forkChild);
+      yield* Deferred.await(enteredAdoption);
+      const cancelling = yield* Fiber.interrupt(fiber).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(releaseAdoption, undefined);
+      yield* Fiber.join(cancelling);
+
+      assert.equal(yield* worktreeCount(lib), 1);
+      assert.equal(yield* run(lib, "branch", "--list", "feature"), "");
+      assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
+    }),
+  ),
+);
+
+it.live(
+  "rolls back an unvisited hook-created worktree when cancelled before its concurrency slot starts",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+        const project = yield* repository("p");
+        yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "vendor/\n");
+        yield* run(project, "add", ".");
+        yield* run(project, "commit", "-m", "ignore vendor");
+        const repos = yield* Effect.forEach(["r1", "r2", "r3", "r4", "r5"], (name) =>
+          repository(`p/vendor/${name}`),
+        );
+        const fifth = repos[4]!;
+        const hooks = path.join(tmp, "hooks");
+        yield* fileSystem.makeDirectory(hooks);
+        yield* fileSystem.writeFileString(
+          path.join(hooks, "post-checkout"),
+          [
+            "#!/bin/sh",
+            "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
+            'branch="$(git symbolic-ref --short HEAD)" && into="$(pwd)/vendor/r5"',
+            "mkdir -p vendor",
+            `git -C "${fifth}" worktree add -q -b "$branch" "$into"`,
+            "",
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        yield* run(project, "config", "core.hooksPath", hooks);
+        state.workspaceRoot = project;
+        state.trackedFolders = tracked(...repos);
+
+        const firstFour = new Set(repos.slice(0, 4));
+        const started = new Set<string>();
+        const allSlotsBusy = yield* Deferred.make<void>();
+        state.onCreateWorktree = (cwd) =>
+          firstFour.has(cwd)
+            ? Effect.suspend(() => {
+                started.add(cwd);
+                return started.size === firstFour.size
+                  ? Deferred.succeed(allSlotsBusy, undefined)
+                  : Effect.void;
+              }).pipe(Effect.andThen(Effect.never))
+            : Effect.void;
+
+        const fiber = yield* create("feature").pipe(Effect.forkChild);
+        yield* Deferred.await(allSlotsBusy);
+        yield* Fiber.interrupt(fiber);
+
+        assert.equal(yield* worktreeCount(fifth), 1);
+        assert.equal(yield* run(fifth, "branch", "--list", "feature"), "");
+        assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
       }),
     ),
 );
@@ -1278,6 +1389,188 @@ it.live("removes what it created when one repository fails", () =>
       assert.isTrue(Exit.hasInterrupts(stopped));
       assert.equal(yield* run(ctx, "branch", "--format=%(refname:short)"), "main");
       assert.equal(yield* worktreeCount(ctx), 1);
+    }),
+  ),
+);
+
+it.live("keeps a branch another process made while a cancelled checkout waited", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { tmp, path, run, repository } = yield* fixture;
+      const api = yield* repository("shop/api");
+      const app = yield* repository("shop/app");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(api, app);
+      const waiting = yield* Deferred.make<void>();
+      state.onCreateWorktree = (cwd) =>
+        cwd === app
+          ? Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.void;
+
+      const fiber = yield* create("feature", [{ path: api }, { path: app }]).pipe(Effect.forkChild);
+      yield* Deferred.await(waiting);
+      yield* run(app, "branch", "feature", "HEAD");
+      yield* Fiber.interrupt(fiber);
+
+      assert.equal(
+        yield* run(app, "branch", "--list", "feature", "--format=%(refname:short)"),
+        "feature",
+      );
+    }),
+  ),
+);
+
+it.live("deletes the branch it made when cancelled during a checkout hook", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, tmp, path, run, repository, worktreeCount } = yield* fixture;
+      const api = yield* repository("shop/api");
+      const app = yield* repository("shop/app");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(api, app);
+      // Unlocked, the registration no longer carries createWorktree's reason, so it cannot be
+      // released and the branch cannot be deleted while the checkout still holds it.
+      const started = path.join(tmp, "hook-started");
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) =>
+            NodeChildProcess.execFile("mkfifo", [started], (error) =>
+              error ? reject(error) : resolve(),
+            ),
+          ),
+      );
+      const hook = path.join(app, ".git", "hooks", "post-checkout");
+      yield* fileSystem.writeFileString(
+        hook,
+        `#!/bin/sh\ngit worktree unlock "$PWD"\necho started > "${started}"\nsleep 2\n`,
+      );
+      yield* fileSystem.chmod(hook, 0o755);
+
+      const fiber = yield* create("feature", [{ path: api }, { path: app }]).pipe(Effect.forkChild);
+      yield* Effect.promise(() => NodeFSP.readFile(started, "utf8"));
+      yield* Fiber.interrupt(fiber);
+
+      assert.equal(yield* run(app, "branch", "--list", "feature"), "");
+      assert.equal(yield* worktreeCount(app), 1);
+    }),
+  ),
+);
+
+it.live(
+  "preserves a hook-relocked pre-claim checkout instead of deleting its files on cancel",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, tmp, path, repository, worktreeCount } = yield* fixture;
+        const api = yield* repository("shop/api");
+        const app = yield* repository("shop/app");
+        state.workspaceRoot = path.join(tmp, "shop");
+        state.trackedFolders = tracked(api, app);
+        const started = path.join(tmp, "relocked-hook-started");
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) =>
+              NodeChildProcess.execFile("mkfifo", [started], (error) =>
+                error ? reject(error) : resolve(),
+              ),
+            ),
+        );
+        const hook = path.join(app, ".git", "hooks", "post-checkout");
+        yield* fileSystem.writeFileString(
+          hook,
+          [
+            "#!/bin/sh",
+            'git worktree unlock "$PWD"',
+            'git worktree lock --reason "external-hook-lock" "$PWD"',
+            'echo keep > "$PWD/hook-note.txt"',
+            `echo started > "${started}"`,
+            "sleep 2",
+            "",
+          ].join("\n"),
+        );
+        yield* fileSystem.chmod(hook, 0o755);
+
+        const fiber = yield* create("feature", [{ path: api }, { path: app }]).pipe(
+          Effect.forkChild,
+        );
+        yield* Effect.promise(() => NodeFSP.readFile(started, "utf8"));
+        yield* Fiber.interrupt(fiber);
+
+        assert.equal(yield* worktreeCount(app), 2);
+        const remaining = yield* (yield* TaskFolderStore.TaskFolderStore).list;
+        assert.equal(remaining.length, 1);
+        const keptApp = remaining[0]!.repositories.find((entry) => entry.repositoryPath === app);
+        assert.isDefined(keptApp);
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(keptApp!.worktreePath, "hook-note.txt")),
+          "keep\n",
+        );
+      }),
+    ),
+);
+
+it.live("stops a multi-repository folder when interrupted while a submodule clones", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      // A remote that accepts the clone's request and never answers, like a very large one.
+      let markRequested = () => {};
+      const requested = new Promise<void>((resolve) => {
+        markRequested = resolve;
+      });
+      const sockets = new Set<NodeNet.Socket>();
+      const server = NodeHttp.createServer(() => markRequested());
+      server.on("connection", (socket) => sockets.add(socket));
+      yield* Effect.acquireRelease(
+        Effect.callback<number>((resume) => {
+          server.listen(0, "127.0.0.1", () =>
+            resume(Effect.succeed((server.address() as NodeNet.AddressInfo).port)),
+          );
+        }),
+        () =>
+          Effect.sync(() => {
+            for (const socket of sockets) socket.destroy();
+            server.close();
+          }),
+      ).pipe(
+        Effect.tap((port) =>
+          Effect.gen(function* () {
+            const api = yield* repository("shop/api");
+            const app = yield* repository("shop/app");
+            yield* fileSystem.writeFileString(
+              path.join(app, ".gitmodules"),
+              `[submodule "big"]\n\tpath = vendor/big\n\turl = http://127.0.0.1:${port}/big.git\n`,
+            );
+            const head = yield* run(app, "rev-parse", "HEAD");
+            yield* run(app, "update-index", "--add", "--cacheinfo", `160000,${head},vendor/big`);
+            yield* run(app, "add", ".gitmodules");
+            yield* run(app, "commit", "-m", "big submodule");
+            state.workspaceRoot = path.join(tmp, "shop");
+            state.trackedFolders = tracked(api, app);
+          }),
+        ),
+      );
+
+      const fiber = yield* create("feature", [
+        { path: path.join(tmp, "shop", "api") },
+        { path: path.join(tmp, "shop", "app") },
+      ]).pipe(Effect.forkChild);
+      yield* Effect.promise(() => requested);
+
+      const stopped = yield* Fiber.interrupt(fiber).pipe(
+        Effect.timeoutOption("5 seconds"),
+        Effect.map(Option.isSome),
+      );
+      // Let the clone fail so the fiber can end either way.
+      for (const socket of sockets) socket.destroy();
+      server.close();
+      yield* Fiber.await(fiber);
+
+      assert.isTrue(stopped, "the clone kept the interrupt waiting");
+      for (const name of ["api", "app"]) {
+        assert.equal(yield* worktreeCount(path.join(tmp, "shop", name)), 1);
+      }
+      assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
     }),
   ),
 );
