@@ -2672,13 +2672,31 @@ function OpenCommandPaletteDialog(props: {
     if (!browseEnvironmentId) return;
     if (workspaceFolder !== null) {
       if (workspaceFolderSubmitting.current || !rawCwd.trim()) return;
-      const path = resolveProjectPathForDispatch(
-        rawCwd,
-        currentProjectCwdForBrowse,
-        browseEnvironmentPlatform,
-      );
-      if (path.length === 0) return;
       const { close, isCurrent } = projectView ?? captureProjectView();
+      // The trimmed path would name the folder's sibling and move the thread to the wrong workspace.
+      if (picked && isUnrepresentablePickedProjectPath(rawCwd, browseEnvironmentPlatform)) {
+        const message = gt`This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.`;
+        if (isCurrent()) {
+          setWorkspaceFolderError(message);
+        } else {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Could not change the workspace.`,
+              description: message,
+            }),
+          );
+        }
+        return;
+      }
+      const path = picked
+        ? rawCwd
+        : resolveProjectPathForDispatch(
+            rawCwd,
+            currentProjectCwdForBrowse,
+            browseEnvironmentPlatform,
+          );
+      if (path.length === 0) return;
       workspaceFolderSubmitting.current = true;
       setWorkspaceFolderPending(true);
       setWorkspaceFolderError(null);
