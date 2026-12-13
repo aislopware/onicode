@@ -1156,8 +1156,12 @@ describe("IssueService with a standalone tracker", () => {
         const batchCalls: Array<ReadonlyArray<string>> = [];
         let singleCalls = 0;
         let version = 1;
-        let holdGate: Deferred.Deferred<void> | null = null;
-        let gateEntered: Deferred.Deferred<void> | null = null;
+        let failNextBatch = false;
+        const omittedKeys = new Set<string>(["99"]);
+        const gates: Array<{
+          readonly entered: Deferred.Deferred<void>;
+          readonly release?: Deferred.Deferred<void>;
+        }> = [];
 
         const service = yield* makeService({
           projects: [
@@ -1178,14 +1182,27 @@ describe("IssueService with a standalone tracker", () => {
                 Effect.gen(function* () {
                   batchCalls.push([...input.keys]);
                   const capturedVersion = version;
-                  const gate = holdGate;
-                  const entered = gateEntered;
-                  if (entered !== null) yield* Deferred.succeed(entered, undefined);
-                  if (gate !== null) yield* Deferred.await(gate);
-                  return input.keys.map((key) => ({
-                    ...issue(key),
-                    updatedAt: `2026-04-0${capturedVersion}T00:00:00.000Z`,
-                  }));
+                  const shouldFail = failNextBatch;
+                  failNextBatch = false;
+                  const nextGate = gates.shift();
+                  if (nextGate !== undefined) {
+                    yield* Deferred.succeed(nextGate.entered, undefined);
+                    if (nextGate.release !== undefined) yield* Deferred.await(nextGate.release);
+                  }
+                  if (shouldFail) {
+                    return yield* new IssueTrackerError({
+                      tracker: GITLAB,
+                      operation: "getIssueSummaries",
+                      reason: "rate-limited",
+                      detail: "GitLab rate limited",
+                    });
+                  }
+                  return input.keys
+                    .filter((key) => !omittedKeys.has(key))
+                    .map((key) => ({
+                      ...issue(key),
+                      updatedAt: `2026-04-0${capturedVersion}T00:00:00.000Z`,
+                    }));
                 }),
               getIssue: (input) =>
                 Effect.sync(() => ({
@@ -1216,31 +1233,34 @@ describe("IssueService with a standalone tracker", () => {
         expect(secondBatch.map((item) => item.key)).toEqual(["10", "11"]);
         expect(batchCalls).toEqual([["11"]]);
 
+        // Case-insensitive duplicates within one batch deduplicate without self-deadlocking.
+        const deduped = yield* service.summaries({ ...base, keys: ["abc", "ABC"] });
+        expect(deduped.map((item) => item.key)).toEqual(["abc"]);
+        expect(batchCalls).toEqual([["11"], ["abc"]]);
+
         // Concurrent overlapping batches coalesce misses so key "12" is only fetched once.
-        const overlapGate = yield* Deferred.make<void>();
-        const overlapEntered = yield* Deferred.make<void>();
-        holdGate = overlapGate;
-        gateEntered = overlapEntered;
+        const overlapGate1 = yield* Deferred.make<void>();
+        const overlapEntered1 = yield* Deferred.make<void>();
+        const overlapEntered2 = yield* Deferred.make<void>();
+        gates.push(
+          { entered: overlapEntered1, release: overlapGate1 },
+          { entered: overlapEntered2 },
+        );
         const fiber1 = yield* Effect.forkChild(service.summaries({ ...base, keys: ["12", "13"] }));
-        yield* Deferred.await(overlapEntered);
-        holdGate = null;
-        gateEntered = null;
+        yield* Deferred.await(overlapEntered1);
         const fiber2 = yield* Effect.forkChild(service.summaries({ ...base, keys: ["12", "14"] }));
-        yield* Effect.yieldNow;
-        expect(batchCalls).toEqual([["11"], ["12", "13"], ["14"]]);
-        yield* Deferred.succeed(overlapGate, undefined);
+        yield* Deferred.await(overlapEntered2);
+        expect(batchCalls).toEqual([["11"], ["abc"], ["12", "13"], ["14"]]);
+        yield* Deferred.succeed(overlapGate1, undefined);
         expect((yield* Fiber.join(fiber1)).map((item) => item.key)).toEqual(["12", "13"]);
         expect((yield* Fiber.join(fiber2)).map((item) => item.key)).toEqual(["12", "14"]);
 
         // An invalidation while summaries is in flight prevents stale results from poisoning summaryCache.
         const staleGate = yield* Deferred.make<void>();
         const staleEntered = yield* Deferred.make<void>();
-        holdGate = staleGate;
-        gateEntered = staleEntered;
+        gates.push({ entered: staleEntered, release: staleGate });
         const staleFiber = yield* Effect.forkChild(service.summaries({ ...base, keys: ["20"] }));
         yield* Deferred.await(staleEntered);
-        holdGate = null;
-        gateEntered = null;
         version = 2;
         expect((yield* service.detail({ ...base, key: "20" })).updatedAt).toBe(
           "2026-04-02T00:00:00.000Z",
@@ -1254,16 +1274,74 @@ describe("IssueService with a standalone tracker", () => {
         // If the lead batch fiber is interrupted, a waiting fiber retries and still resolves its key.
         const interruptGate = yield* Deferred.make<void>();
         const interruptEntered = yield* Deferred.make<void>();
-        holdGate = interruptGate;
-        gateEntered = interruptEntered;
+        const waiterEntered = yield* Deferred.make<void>();
+        gates.push({ entered: interruptEntered, release: interruptGate });
         const leadFiber = yield* Effect.forkChild(service.summaries({ ...base, keys: ["30"] }));
         yield* Deferred.await(interruptEntered);
-        holdGate = null;
-        gateEntered = null;
-        const waiterFiber = yield* Effect.forkChild(service.summaries({ ...base, keys: ["30"] }));
-        yield* Effect.yieldNow;
+        gates.push({ entered: waiterEntered });
+        const waiterFiber = yield* Effect.forkChild(
+          service.summaries({ ...base, keys: ["30", "31"] }),
+        );
+        yield* Deferred.await(waiterEntered);
         yield* Fiber.interrupt(leadFiber);
-        expect((yield* Fiber.join(waiterFiber)).map((item) => item.key)).toEqual(["30"]);
+        expect((yield* Fiber.join(waiterFiber)).map((item) => item.key)).toEqual(["30", "31"]);
+
+        // A lead-fiber non-interrupt failure propagates to coalesced waiters and clears inFlightSummaries.
+        const errorGate = yield* Deferred.make<void>();
+        const errorEntered = yield* Deferred.make<void>();
+        const errorWaiterEntered = yield* Deferred.make<void>();
+        failNextBatch = true;
+        gates.push({ entered: errorEntered, release: errorGate }, { entered: errorWaiterEntered });
+        const failLead = yield* Effect.forkChild(service.summaries({ ...base, keys: ["40"] }));
+        yield* Deferred.await(errorEntered);
+        const failWaiter = yield* Effect.forkChild(
+          service.summaries({ ...base, keys: ["40", "41"] }),
+        );
+        yield* Deferred.await(errorWaiterEntered);
+        yield* Deferred.succeed(errorGate, undefined);
+        const leadErr = yield* Effect.flip(Fiber.join(failLead));
+        const waiterErr = yield* Effect.flip(Fiber.join(failWaiter));
+        expect(leadErr).toMatchObject({ _tag: "IssueOperationError", reason: "rate-limited" });
+        expect(waiterErr).toMatchObject({ _tag: "IssueOperationError", reason: "rate-limited" });
+        // Retry after the error succeeds cleanly without hanging on stale inFlightSummaries.
+        expect((yield* service.summaries({ ...base, keys: ["40"] })).map((i) => i.key)).toEqual([
+          "40",
+        ]);
+
+        // Omitted keys (e.g. oversized GitLab issues) wake coalesced waiters cleanly.
+        const omitGate = yield* Deferred.make<void>();
+        const omitEntered = yield* Deferred.make<void>();
+        const omitWaiterEntered = yield* Deferred.make<void>();
+        gates.push({ entered: omitEntered, release: omitGate }, { entered: omitWaiterEntered });
+        const omitLead = yield* Effect.forkChild(service.summaries({ ...base, keys: ["99"] }));
+        yield* Deferred.await(omitEntered);
+        const omitWaiter = yield* Effect.forkChild(
+          service.summaries({ ...base, keys: ["99", "50"] }),
+        );
+        yield* Deferred.await(omitWaiterEntered);
+        yield* Deferred.succeed(omitGate, undefined);
+        expect(yield* Fiber.join(omitLead)).toEqual([]);
+        expect((yield* Fiber.join(omitWaiter)).map((item) => item.key)).toEqual(["50"]);
+
+        // An older in-flight batch must not overwrite a newer single-summary read in summaryCache.
+        version = 1;
+        const raceGate = yield* Deferred.make<void>();
+        const raceEntered = yield* Deferred.make<void>();
+        gates.push({ entered: raceEntered, release: raceGate });
+        const slowBatch = yield* Effect.forkChild(service.summaries({ ...base, keys: ["60"] }));
+        yield* Deferred.await(raceEntered);
+        version = 2;
+        expect((yield* service.summary({ ...base, key: "60" })).updatedAt).toBe(
+          "2026-04-02T00:00:00.000Z",
+        );
+        yield* Deferred.succeed(raceGate, undefined);
+        expect((yield* Fiber.join(slowBatch))[0]?.updatedAt).toBe("2026-04-01T00:00:00.000Z");
+        expect((yield* service.summary({ ...base, key: "60" })).updatedAt).toBe(
+          "2026-04-02T00:00:00.000Z",
+        );
+        expect((yield* service.summaries({ ...base, keys: ["60"] }))[0]?.updatedAt).toBe(
+          "2026-04-02T00:00:00.000Z",
+        );
       }),
   );
 });

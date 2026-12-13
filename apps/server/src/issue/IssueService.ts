@@ -359,13 +359,13 @@ const make = Effect.gen(function* () {
   const inFlightSummaries = new Map<string, Deferred.Deferred<InFlightSummaryResult, IssueError>>();
   const activeSummaryReads = new Set<Set<string>>();
   const invalidateSummaryKey = (key: string) =>
-    Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never)).pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          inFlightSummaries.delete(key);
-          for (const invalidated of activeSummaryReads) invalidated.add(key);
-        }),
-      ),
+    Effect.uninterruptible(
+      // Mark active reads and drop in-flight entries BEFORE evicting summaryCache so a concurrent
+      // batch finishing between the two steps cannot write pre-invalidation data back into cache.
+      Effect.sync(() => {
+        inFlightSummaries.delete(key);
+        for (const invalidated of activeSummaryReads) invalidated.add(key);
+      }).pipe(Effect.andThen(Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never)))),
     );
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, input: IssueRef) => {
@@ -828,132 +828,168 @@ const make = Effect.gen(function* () {
     const project = yield* requireProject(input);
     const read = project.api.getIssueSummaries;
     if (!read) return yield* unsupported("summaries", "reading linked issues together");
-    const requestedKeys = [...new Set(input.keys)];
     const cacheKeyFor = (key: string) => detailCacheKey(project, { ...input, key });
+    // Deduplicate by case-insensitive cache key so variants like ["ENG-1", "eng-1"] cannot
+    // register one in `toFetch` and wait on themselves in `waiting`.
+    const requestedEntries: Array<{ readonly key: string; readonly cacheKey: string }> = [];
+    const seenRequested = new Set<string>();
+    for (const key of input.keys) {
+      const cacheKey = cacheKeyFor(key);
+      if (seenRequested.has(cacheKey)) continue;
+      seenRequested.add(cacheKey);
+      requestedEntries.push({ key, cacheKey });
+    }
     const resultsByCacheKey = new Map<string, TrackerIssueSummary | TrackerIssueDetail>();
-    let pendingKeys = requestedKeys;
+    let pendingEntries = requestedEntries;
 
-    while (pendingKeys.length > 0) {
-      const waiting: Array<{
-        readonly key: string;
-        readonly cacheKey: string;
-        readonly deferred: Deferred.Deferred<InFlightSummaryResult, IssueError>;
-      }> = [];
-      const toFetch: Array<{
-        readonly key: string;
-        readonly cacheKey: string;
-        readonly deferred: Deferred.Deferred<InFlightSummaryResult, IssueError>;
-      }> = [];
-
-      for (const key of pendingKeys) {
-        const cacheKey = cacheKeyFor(key);
-        if (resultsByCacheKey.has(cacheKey)) continue;
+    while (pendingEntries.length > 0) {
+      // Phase 1: check summaryCache for every pending key before mutating inFlightSummaries so an
+      // interruption during cache lookup can never leave an unresolved Deferred in the map.
+      const uncached: Array<{ readonly key: string; readonly cacheKey: string }> = [];
+      for (const entry of pendingEntries) {
+        if (resultsByCacheKey.has(entry.cacheKey)) continue;
         const cached = yield* Cache.getSuccess(
           summaryCache,
-          new TrackerRead(cacheKey, Effect.never),
+          new TrackerRead(entry.cacheKey, Effect.never),
         );
         if (Option.isSome(cached)) {
-          resultsByCacheKey.set(cacheKey, cached.value);
+          resultsByCacheKey.set(entry.cacheKey, cached.value);
           continue;
         }
-        const existing = inFlightSummaries.get(cacheKey);
-        if (existing !== undefined) {
-          waiting.push({ key, cacheKey, deferred: existing });
-          continue;
-        }
-        const deferred = Deferred.makeUnsafe<InFlightSummaryResult, IssueError>();
-        inFlightSummaries.set(cacheKey, deferred);
-        toFetch.push({ key, cacheKey, deferred });
+        uncached.push(entry);
       }
+      if (uncached.length === 0) break;
 
-      const cleanupToFetch = (outcome: "retry" | Cause.Cause<IssueError>) => {
-        for (const entry of toFetch) {
-          if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
-            inFlightSummaries.delete(entry.cacheKey);
+      // Phase 2: atomically register all missed keys in inFlightSummaries inside an
+      // uninterruptible mask whose ensuring finalizer guarantees cleanup on any exit path.
+      const waited = yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const waiting: Array<{
+            readonly key: string;
+            readonly cacheKey: string;
+            readonly deferred: Deferred.Deferred<InFlightSummaryResult, IssueError>;
+          }> = [];
+          const toFetch: Array<{
+            readonly key: string;
+            readonly cacheKey: string;
+            readonly deferred: Deferred.Deferred<InFlightSummaryResult, IssueError>;
+          }> = [];
+
+          for (const entry of uncached) {
+            const existing = inFlightSummaries.get(entry.cacheKey);
+            if (existing !== undefined) {
+              waiting.push({ ...entry, deferred: existing });
+              continue;
+            }
+            const deferred = Deferred.makeUnsafe<InFlightSummaryResult, IssueError>();
+            inFlightSummaries.set(entry.cacheKey, deferred);
+            toFetch.push({ ...entry, deferred });
           }
-          Deferred.doneUnsafe(
-            entry.deferred,
-            outcome === "retry" ? Exit.succeed("retry") : Exit.failCause(outcome),
-          );
-        }
-      };
 
-      const fetchMissing =
-        toFetch.length === 0
-          ? Effect.void
-          : Effect.uninterruptibleMask((restore) =>
-              Effect.gen(function* () {
-                const invalidatedDuringRead = new Set<string>();
-                activeSummaryReads.add(invalidatedDuringRead);
-                const exit = yield* Effect.exit(
-                  restore(
-                    read({
-                      cwd: project.project.workspaceRoot,
-                      host: project.host,
-                      scope: project.scope,
-                      keys: toFetch.map((entry) => entry.key),
-                    }).pipe(Effect.mapError(toIssueError("summaries"))),
-                  ),
-                );
-                activeSummaryReads.delete(invalidatedDuringRead);
-                if (Exit.isSuccess(exit)) {
-                  const byCacheKey = new Map<string, TrackerIssueSummary>();
-                  for (const item of exit.value) {
-                    const itemCacheKey = cacheKeyFor(item.key);
-                    byCacheKey.set(itemCacheKey, item);
-                    resultsByCacheKey.set(itemCacheKey, item);
-                    if (!invalidatedDuringRead.has(itemCacheKey)) {
-                      yield* Cache.set(
-                        summaryCache,
-                        new TrackerRead(itemCacheKey, Effect.never),
-                        item,
+          const cleanupToFetch = (outcome: "retry" | Cause.Cause<IssueError>) => {
+            for (const entry of toFetch) {
+              if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
+                inFlightSummaries.delete(entry.cacheKey);
+              }
+              Deferred.doneUnsafe(
+                entry.deferred,
+                outcome === "retry" ? Exit.succeed("retry") : Exit.failCause(outcome),
+              );
+            }
+          };
+
+          const fetchMissing =
+            toFetch.length === 0
+              ? Effect.void
+              : Effect.uninterruptibleMask((restoreFetch) =>
+                  Effect.gen(function* () {
+                    const invalidatedDuringRead = new Set<string>();
+                    activeSummaryReads.add(invalidatedDuringRead);
+                    return yield* Effect.gen(function* () {
+                      const exit = yield* Effect.exit(
+                        restoreFetch(
+                          Effect.suspend(() =>
+                            read({
+                              cwd: project.project.workspaceRoot,
+                              host: project.host,
+                              scope: project.scope,
+                              keys: toFetch.map((entry) => entry.key),
+                            }),
+                          ).pipe(Effect.mapError(toIssueError("summaries"))),
+                        ),
                       );
-                    }
-                  }
-                  for (const entry of toFetch) {
-                    if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
-                      inFlightSummaries.delete(entry.cacheKey);
-                    }
-                    Deferred.doneUnsafe(
-                      entry.deferred,
-                      Exit.succeed(Option.fromUndefinedOr(byCacheKey.get(entry.cacheKey))),
+                      if (Exit.isSuccess(exit)) {
+                        const byCacheKey = new Map<string, TrackerIssueSummary>();
+                        for (const item of exit.value) {
+                          const itemCacheKey = cacheKeyFor(item.key);
+                          byCacheKey.set(itemCacheKey, item);
+                          resultsByCacheKey.set(itemCacheKey, item);
+                          if (
+                            !invalidatedDuringRead.has(itemCacheKey) &&
+                            !(yield* Cache.has(
+                              summaryCache,
+                              new TrackerRead(itemCacheKey, Effect.never),
+                            ))
+                          ) {
+                            yield* Cache.set(
+                              summaryCache,
+                              new TrackerRead(itemCacheKey, Effect.never),
+                              item,
+                            );
+                          }
+                        }
+                        for (const entry of toFetch) {
+                          if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
+                            inFlightSummaries.delete(entry.cacheKey);
+                          }
+                          Deferred.doneUnsafe(
+                            entry.deferred,
+                            Exit.succeed(Option.fromUndefinedOr(byCacheKey.get(entry.cacheKey))),
+                          );
+                        }
+                        return;
+                      }
+                      cleanupToFetch(Cause.hasInterruptsOnly(exit.cause) ? "retry" : exit.cause);
+                      return yield* Effect.failCause(exit.cause);
+                    }).pipe(
+                      // Keep tracking invalidations until after the Cache.set loop settles.
+                      Effect.ensuring(
+                        Effect.sync(() => {
+                          activeSummaryReads.delete(invalidatedDuringRead);
+                        }),
+                      ),
                     );
-                  }
-                  return;
-                }
-                cleanupToFetch(Cause.hasInterruptsOnly(exit.cause) ? "retry" : exit.cause);
-                return yield* Effect.failCause(exit.cause);
-              }),
-            );
+                  }),
+                );
 
-      const awaitExisting = Effect.forEach(
-        waiting,
-        (entry) => Deferred.await(entry.deferred).pipe(Effect.map((result) => ({ entry, result }))),
-        { concurrency: "unbounded" },
+          const awaitExisting = Effect.forEach(
+            waiting,
+            (entry) =>
+              Deferred.await(entry.deferred).pipe(Effect.map((result) => ({ entry, result }))),
+            { concurrency: "unbounded" },
+          );
+
+          const [, results] = yield* restore(
+            Effect.all([fetchMissing, awaitExisting], { concurrency: "unbounded" }),
+          ).pipe(Effect.ensuring(Effect.sync(() => cleanupToFetch("retry"))));
+          return results;
+        }),
       );
 
-      const [, waited] = yield* Effect.all([fetchMissing, awaitExisting], {
-        concurrency: "unbounded",
-      }).pipe(Effect.ensuring(Effect.sync(() => cleanupToFetch("retry"))));
-
-      const retries: string[] = [];
+      const retries: Array<{ readonly key: string; readonly cacheKey: string }> = [];
       for (const { entry, result } of waited) {
         if (result === "retry") {
-          retries.push(entry.key);
+          retries.push({ key: entry.key, cacheKey: entry.cacheKey });
         } else if (Option.isSome(result)) {
           resultsByCacheKey.set(entry.cacheKey, result.value);
         }
       }
-      pendingKeys = retries;
+      pendingEntries = retries;
     }
 
     const ordered: IssueSummary[] = [];
-    const seen = new Set<string>();
-    for (const key of requestedKeys) {
-      const cacheKey = cacheKeyFor(key);
-      if (seen.has(cacheKey)) continue;
-      seen.add(cacheKey);
-      const item = resultsByCacheKey.get(cacheKey);
+    for (const entry of requestedEntries) {
+      const item = resultsByCacheKey.get(entry.cacheKey);
       if (item !== undefined) ordered.push(toIssueSummary(project, item));
     }
     return ordered;
@@ -984,12 +1020,19 @@ const make = Effect.gen(function* () {
     requireProject(input).pipe(
       Effect.flatMap((project) => {
         const target = issueTarget(project, input);
+        const key = detailCacheKey(project, input);
         return Cache.get(
           summaryCache,
           new TrackerRead(
-            detailCacheKey(project, input),
+            key,
             (project.api.getIssueSummary?.(target) ?? project.api.getIssue(target)).pipe(
               Effect.mapError(toIssueError("summary")),
+              // Prevent an older in-flight batch read from overwriting this newer single read.
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  for (const invalidated of activeSummaryReads) invalidated.add(key);
+                }),
+              ),
             ),
           ),
         ).pipe(Effect.map((issue) => toIssueSummary(project, issue)));
