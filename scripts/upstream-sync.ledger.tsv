@@ -9146,3 +9146,4 @@ c3d4c9456c	take	clean script port; regenerated AnnotationStyles.generated.ts via
 40b7b08468	take	adopted upstream batched GitLab issues.summaries (RequestResolver + truncation split) into Onicode's summary atom while keeping Onicode's issues.summary / issueSummaries for all trackers, with_labels_details=true label colours, workspace refs, and 10-link sidebar group cap
 4d68ff2b63	take	resolved import conflict in ProjectActionsSettings.tsx
 493b7b171b	take	clean port
+7002b81aa1	take	clean port
