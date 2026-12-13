@@ -154,10 +154,10 @@ directory and pair with the running server.
 
 ## If the desktop app does not start
 
-If the desktop app's server keeps failing at startup, Onicode shows a "Onicode
-could not start" window instead of the app. If a newer version is available,
-choose **Update** to install it. If not, the window links to the last version
-that started on your computer. Download and install it to go back. Use **Copy
+If the desktop app's server fails at startup, Onicode shows an "Onicode could
+not start" window instead of the app. If the window reports an incompatible
+migration history, use the build that last wrote to the database or install a
+compatible update. Choose **Update** if a newer version is available, or **Copy
 details** to include the error in a bug report.
 
 ## Registries and proxies

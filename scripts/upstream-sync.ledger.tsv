@@ -9114,3 +9114,4 @@ b55844a66c	take	clean port; preserved env: context.env in maintenanceResolver.ts
 14ecb95065	take	perf(server): compact digest IDs for runAttempt, rootNode, and pendingProviderThread
 bf4a56c8cd	take	fix(source-control): skip missing CLIs when refining unknown remotes
 a99e9f5ea6	take	perf(server): drop three unused projection indexes via migration 164_DropUnusedNodeAndTurnItemIndexes
+b99e944426	take	fix(desktop): stop retrying incompatible database migrations (preserved pendingInstallVersion, Onicode branding, 11-locale desktop i18n, docs/user/updating.md)

@@ -24,25 +24,21 @@
     ["percent"],
     " %). Onicode se reiniciará cuando termine la descarga."
   ],
-  "bf2b26aeee1552f1": [
-    "La versión ",
-    ["version"],
-    " se inició correctamente en este ordenador. Descárgala e instálala para volver a ella."
-  ],
-  "518893f91e445430": ["Descargar ", ["version"]],
-  "60372d4553a730fd": "Consigue otra versión en la página de versiones.",
+  "542df728e6d87def": "Busca actualizaciones en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
   "c81302b093142747": "La política gestionada de tu organización impidió que Onicode se iniciara. Envía los detalles de abajo a tu administrador de TI.",
-  "43f1997eaa91afc0": "Onicode no pudo iniciarse",
-  "2a1bb6d6e945a5e9": "Copiar detalles",
-  "36376190a4b2e0fa": "Salir",
-  "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
+  "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
   "726de9c1599df183": [
     "Versión ",
     ["version"],
     ". Onicode lo vuelve a intentar en segundo plano. Registros: ",
     ["logDir"]
   ],
+  "43f1997eaa91afc0": "Onicode no pudo iniciarse",
+  "2a1bb6d6e945a5e9": "Copiar detalles",
+  "36376190a4b2e0fa": "Salir",
+  "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
+  "0ccaa96aeffb8819": "Esta versión de Onicode no admite el historial de migraciones de la base de datos. Usa la compilación que escribió por última vez en la base de datos o instala una actualización compatible.",
   "4f12f349194f1c68": "El backend de WSL sigue sin estar disponible",
   "3427604c2e7dd385": "Onicode usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",
