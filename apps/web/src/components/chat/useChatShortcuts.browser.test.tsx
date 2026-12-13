@@ -678,3 +678,72 @@ it("lets the find input take Mod+Shift+G before the branch picker binding", asyn
   expect(steps).toEqual([]);
   expect(branchOpens).toEqual(["open", "open"]);
 });
+
+function SideChatWithFindBar(props: { finds: string[]; steps: number[] }) {
+  const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
+  useChatShortcuts({
+    enabled: false,
+    embedded: true,
+    composerElement,
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "mod+g", command: "chat.find" },
+      { key: "mod+shift+g", command: "chat.find" },
+    ]),
+    scriptKeybindings: [],
+    getShortcutContext: (target) => ({
+      ...shortcutContext,
+      editableFocus: isEditableFocused(target),
+      composerEmpty: true,
+    }),
+    threadFindActive: true,
+    composerRef: { current: null },
+    branchToolbarRef: { current: null },
+    closeThreadFind: () => {},
+    commands: {
+      "chat.find": () => void props.finds.push("side"),
+    },
+    fallback: () => undefined,
+  });
+  return (
+    <div data-side-chat-pane>
+      <ThreadFindBar
+        open
+        query="clamp"
+        matchCount={4}
+        status={null}
+        onRetry={() => {}}
+        activeIndex={0}
+        navigationId={1}
+        settled
+        focusRequestId={0}
+        onQueryChange={() => {}}
+        onNext={() => props.steps.push(1)}
+        onPrevious={() => props.steps.push(-1)}
+        onClose={() => {}}
+      />
+      <div tabIndex={0} aria-label="Side chat timeline">
+        Conversation
+      </div>
+      <div ref={setComposerElement}>
+        <textarea aria-label="Side chat composer" />
+      </div>
+    </div>
+  );
+}
+
+it("lets a side chat find input take Mod+G and Mod+Shift+G before side-chat bindings", async () => {
+  const finds: string[] = [];
+  const steps: number[] = [];
+  await using screen = await render(<SideChatWithFindBar finds={finds} steps={steps} />, options);
+
+  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+  expect(steps).toEqual([1, -1]);
+  expect(finds).toEqual([]);
+
+  await userEvent.click(screen.getByLabelText("Side chat timeline"));
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  expect(steps).toEqual([1, -1]);
+  expect(finds).toEqual(["side"]);
+});

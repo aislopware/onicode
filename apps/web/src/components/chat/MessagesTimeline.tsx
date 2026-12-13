@@ -42,6 +42,7 @@ import { resolveWorkGroupScrollAnchor } from "@onicode/client-runtime/work-log/s
 import type { WorkflowOpening } from "@onicode/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
@@ -1359,22 +1360,34 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // smooth scroll, so narrowing the timeline or shrinking its height pushes the live end away.
   // The scroll observer fires before Legend's item ResizeObserver, so also pin after rewrapped
   // rows finish measuring in the same frame before paint.
+  const ownerWindow = useOwnerWindow();
   const listViewportSizeRef = useRef<{ readonly width: number; readonly height: number } | null>(
     null,
   );
   const laneWidthRef = useRef<number | null>(null);
   const layoutResizedRef = useRef(false);
-  const layoutResizeResetFrameRef = useRef<number | null>(null);
+  const layoutResizeResetFrameRef = useRef<{ readonly view: Window; readonly id: number } | null>(
+    null,
+  );
   const pendingResizePinRef = useRef(false);
+  const cancelLayoutResizeResetFrame = () => {
+    const pending = layoutResizeResetFrameRef.current;
+    if (pending !== null) {
+      pending.view.cancelAnimationFrame(pending.id);
+      layoutResizeResetFrameRef.current = null;
+    }
+  };
   const markLayoutResized = () => {
     layoutResizedRef.current = true;
-    if (layoutResizeResetFrameRef.current !== null) {
-      cancelAnimationFrame(layoutResizeResetFrameRef.current);
-    }
-    layoutResizeResetFrameRef.current = requestAnimationFrame(() => {
-      layoutResizeResetFrameRef.current = null;
+    cancelLayoutResizeResetFrame();
+    const view = ownerWindow;
+    const id = view.requestAnimationFrame(() => {
+      if (layoutResizeResetFrameRef.current?.id === id) {
+        layoutResizeResetFrameRef.current = null;
+      }
       layoutResizedRef.current = false;
     });
+    layoutResizeResetFrameRef.current = { view, id };
   };
   const pinEndOnResize = useStableCallback((previousHeight?: number) => {
     if (maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH) return;
@@ -1671,10 +1684,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         cancelAnimationFrame(minimapRefreshFrameRef.current);
         minimapRefreshFrameRef.current = null;
       }
-      if (layoutResizeResetFrameRef.current !== null) {
-        cancelAnimationFrame(layoutResizeResetFrameRef.current);
-        layoutResizeResetFrameRef.current = null;
-      }
+      cancelLayoutResizeResetFrame();
       listViewportSizeRef.current = null;
       laneWidthRef.current = null;
       layoutResizedRef.current = false;
