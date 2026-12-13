@@ -503,8 +503,9 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
             [WS_METHODS.issuesSummary]: (input: IssueRef) =>
               Effect.gen(function* () {
                 summaryCalls += 1;
+                const capturedVersion = detailVersion;
                 if (summaryGate !== null) yield* Deferred.await(summaryGate);
-                return makeSummary(input, `2026-10-0${detailVersion}T00:00:00.000Z`);
+                return makeSummary(input, `2026-10-0${capturedVersion}T00:00:00.000Z`);
               }),
             [WS_METHODS.issuesComment]: () =>
               Effect.sync(() => {
@@ -609,6 +610,44 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
             "2026-10-03T00:00:00.000Z",
           );
           expect(summaryCalls).toBe(3);
+
+          // 4. Back-to-back mutations: a second write while the first summary refresh is still in flight
+          // supersedes the stale pre-mutation summary read so the badge settles on the latest version.
+          const staleGate = yield* Deferred.make<void>();
+          summaryGate = staleGate;
+          yield* mounted.issues.comment.run(mounted.registry, {
+            environmentId: ENV_ID,
+            input: { ...ghRef, body: "third" },
+          });
+          // First post-mutation summary (v4) is now in flight; commit v5 immediately before v4 finishes.
+          summaryGate = null;
+          yield* mounted.issues.comment.run(mounted.registry, {
+            environmentId: ENV_ID,
+            input: { ...ghRef, body: "fourth" },
+          });
+          yield* Deferred.succeed(staleGate, undefined);
+          expect((yield* readAtom(mounted.registry, mountedDetail)).updatedAt).toBe(
+            "2026-10-05T00:00:00.000Z",
+          );
+          expect((yield* readAtom(mounted.registry, mountedSummary))?.updatedAt).toBe(
+            "2026-10-05T00:00:00.000Z",
+          );
+
+          // 5. Closed hover card (idle-TTL node still in registry.getNodes()): mutation + detail.onAnswer
+          // marks it stale without evaluating it or firing any summary RPC.
+          unmountSummary();
+          const summaryCallsBeforeClosedMutation = summaryCalls;
+          const summaryCache = mountedSummary.initialValueTarget ?? mountedSummary;
+          expect(mounted.registry.getNodes().has(summaryCache)).toBe(true);
+          yield* mounted.issues.comment.run(mounted.registry, {
+            environmentId: ENV_ID,
+            input: { ...ghRef, body: "while-closed" },
+          });
+          expect((yield* readAtom(mounted.registry, mountedDetail)).updatedAt).toBe(
+            "2026-10-06T00:00:00.000Z",
+          );
+          expect(summaryCalls).toBe(summaryCallsBeforeClosedMutation);
+          expect(mounted.registry.getNodes().get(summaryCache)?.currentState()).toBe("stale");
         }),
       ),
   );

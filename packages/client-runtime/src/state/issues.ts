@@ -396,7 +396,11 @@ export function createIssueEnvironmentAtoms<R, E>(
     key,
     ...(workspace === undefined ? {} : { workspace }),
   });
-  const refreshCachedSummary = (registry: AtomRegistry.AtomRegistry, target: IssueTarget) => {
+  const refreshCachedSummary = (
+    registry: AtomRegistry.AtomRegistry,
+    target: IssueTarget,
+    options?: { readonly force?: boolean },
+  ) => {
     const linked = summary({
       environmentId: target.environmentId,
       input: detailRef(target.input),
@@ -404,10 +408,12 @@ export function createIssueEnvironmentAtoms<R, E>(
     const cache = linked.initialValueTarget ?? linked;
     const node = registry.getNodes().get(cache);
     if (node === undefined) return;
-    const result = Option.getOrUndefined(
-      node.valueOption() as Option.Option<AsyncResult.AsyncResult<IssueSummary | null, unknown>>,
-    );
-    if (result?.waiting === true) return;
+    if (options?.force !== true) {
+      const result = Option.getOrUndefined(
+        node.valueOption() as Option.Option<AsyncResult.AsyncResult<IssueSummary | null, unknown>>,
+      );
+      if (result?.waiting === true) return;
+    }
     registry.refresh(linked);
   };
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
@@ -461,9 +467,11 @@ export function createIssueEnvironmentAtoms<R, E>(
   ) =>
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
+      // Refresh any cached summary before detail so a fast/synchronous detail answer sees it is
+      // already in flight (or stale when idle) instead of starting a duplicate read first.
+      // Force supersedes any in-flight summary read that started before this mutation committed.
+      refreshCachedSummary(registry, target, { force: true });
       registry.refresh(detail(target));
-      // A closed card's cached value is only marked stale; nothing is created or read if absent.
-      refreshCachedSummary(registry, target);
     });
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
