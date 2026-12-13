@@ -9111,3 +9111,4 @@ b55844a66c	take	clean port; preserved env: context.env in maintenanceResolver.ts
 95b847df76	take	adapted restartSteerPrompt to Onicode isNativeCommandMessage, preserved promptedResume/usageEstimated/pluginsSupported/appContextDelivered
 3b2dd81590	take	perf(server): store execution node provider IDs only in payload_json
 4e3c367a66	take	adopted upstream's bounded row-returning PRAGMA incremental_vacuum([1-9]\d{0,3}) in nodeSqliteClient.ts over Onicode's db.exec() shortcut (returns exact freed-page rows and guards unbounded 0/overflow vacuums), while keeping Onicode's PR #1135/#1142 scaled/50ms-bounded/instrumented DatabaseStorage.ts (computeReclaimPageBudget, reclaimLock, backfill trigger, FeatureMetrics, true page_count shrinkage) and porting upstream's file=false/true + incremental_vacuum(8) row-count test
+14ecb95065	take	perf(server): compact digest IDs for runAttempt, rootNode, and pendingProviderThread
