@@ -323,6 +323,7 @@ const WHITE_SPACE_CHAR = /\p{White_Space}/u;
 const COUNTED_QUANTIFIER =
   /^\{\p{White_Space}*\d+\p{White_Space}*(?:,\p{White_Space}*\d*\p{White_Space}*)?\}/u;
 const INLINE_FLAG_GROUP = /^\(\?([A-Za-z-]+)([):])/;
+const SPACED_FLAG_HEADER = /^\(\?[A-Za-z-\p{White_Space}]+(?:[):]|$)/u;
 
 function escapeRegexWhitespaceChar(ch: string): string {
   const code = ch.codePointAt(0)!;
@@ -367,8 +368,12 @@ function collapseAllFilterRegexToken(core: string): string {
     }
 
     if (isFreeSpacing() && ch === "#") {
+      // fff converts literal `\n` to LF before regex compilation, so either ends a `#` comment.
       const newline = core.indexOf("\n", index + 1);
-      index = newline === -1 ? core.length : newline + 1;
+      const escapedNewline = core.indexOf("\\n", index + 1);
+      const newlineEnd = newline === -1 ? core.length : newline + 1;
+      const escapedEnd = escapedNewline === -1 ? core.length : escapedNewline + 2;
+      index = Math.min(newlineEnd, escapedEnd);
       continue;
     }
 
@@ -435,6 +440,15 @@ function collapseAllFilterRegexToken(core: string): string {
         }
         result += flagMatch[0];
         index += flagMatch[0].length;
+        continue;
+      }
+      const spacedFlag = SPACED_FLAG_HEADER.exec(core.slice(index));
+      if (spacedFlag !== null) {
+        if (spacedFlag[0].endsWith(":")) {
+          freeSpacingStack.push(isFreeSpacing());
+        }
+        result += spacedFlag[0].replace(/\p{White_Space}/gu, escapeRegexWhitespaceChar);
+        index += spacedFlag[0].length;
         continue;
       }
       freeSpacingStack.push(isFreeSpacing());

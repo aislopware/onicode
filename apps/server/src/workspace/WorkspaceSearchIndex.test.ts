@@ -101,6 +101,9 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
         "SRC/ !FOO",
         "SRC !FOO",
         "SRC/!FOO",
+        "SRC/!FOO/",
+        "SRC/OTHER",
+        "(?x)SRC/(?x )DST/",
         "SRC/{",
         "SRC/0",
         "SRC/}",
@@ -153,7 +156,7 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
     ]);
     expect(yield* lines("!foo {0,2}/a")).toEqual(["!FOO/A", "!FOO  /A"]);
     expect(yield* lines("src/*\\ !foo")).toEqual(["SRC/ !FOO", "SRC !FOO"]);
-    expect(yield* lines("(?x)src/ !foo")).toEqual(["SRC/!FOO"]);
+    expect(yield* lines("(?x)src/ !foo")).toEqual(["SRC/!FOO", "SRC/!FOO/"]);
     expect(yield* lines("src/ (?x)dst/")).toEqual(["SRC/ DST/"]);
     expect(yield* lines("(?:(?x)src/) !foo")).toEqual(["SRC/ !FOO"]);
     const classWithLiteralX = yield* search("[(?x)/ !foo]");
@@ -171,7 +174,13 @@ it.live("runs filter-shaped constraint-only regex queries case-insensitively", (
     expect(disabledFreeSpacingClass).not.toContain("SRC/0");
     expect(disabledFreeSpacingClass).not.toContain("SRC/}");
     expect(disabledFreeSpacingClass).toContain("SRC/!FOO");
-    expect(yield* lines("(?x)src/ #dst/\n!foo")).toEqual(["SRC/!FOO"]);
+    expect(yield* lines("(?x)src/ #dst/\n!foo")).toEqual(["SRC/!FOO", "SRC/!FOO/"]);
+    expect(yield* lines(String.raw`(?x)src/ #dst/\n!foo/`)).toEqual(["SRC/!FOO/"]);
+    const invalidFlagHeader = yield* search("(?x)src/(?x )dst/");
+    expect(invalidFlagHeader.regexFallbackError).toBeDefined();
+    expect(invalidFlagHeader.matches.map((match) => match.lineContent.trim())).toEqual([
+      "(?x)SRC/(?x )DST/",
+    ]);
     const countedSpaced = yield* search("src/{1, 2}/");
     expect(countedSpaced.regexFallbackError).toBeUndefined();
     expect(countedSpaced.matches.map((match) => match.lineContent.trim())).toEqual([
