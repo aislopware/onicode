@@ -15463,6 +15463,7 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       const cwd = yield* makeTmpDir("git-branch-totals-timeout-");
       yield* initRepoWithCommit(cwd);
       yield* git(cwd, ["branch", "-M", "main"]);
+      const mainBase = (yield* git(cwd, ["rev-parse", "main"])).trim();
       yield* git(cwd, ["checkout", "-b", "feature"]);
       yield* writeTextFile(cwd, "feature.txt", "one\n");
       yield* git(cwd, ["add", "feature.txt"]);
@@ -15474,11 +15475,11 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.suspend(() => {
-          // Status diffs the working tree against HEAD; the branch totals diff the merge base.
+          // Status diffs the working tree against pinned HEAD; the branch totals diff the merge base.
           if (
             !ChildProcess.isStandardCommand(command) ||
             !command.args.includes("diff-index") ||
-            command.args.includes("HEAD")
+            !command.args.includes(mainBase)
           ) {
             return delegate.spawn(command);
           }
