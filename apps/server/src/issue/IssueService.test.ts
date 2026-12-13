@@ -1059,4 +1059,90 @@ describe("IssueService with a standalone tracker", () => {
       });
     }),
   );
+
+  it.effect("batches tracker summaries when supported and rejects unsupported trackers", () =>
+    Effect.gen(function* () {
+      const GITLAB = IssueTrackerKind.make("gitlab");
+      const calls: Array<ReadonlyArray<string>> = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "gl", repository: "acme/gl", provider: "gitlab", host: "gitlab.com" }),
+          project({ id: "gh", repository: "acme/gh" }),
+        ],
+        trackers: [
+          fakeTracker({
+            kind: GITLAB,
+            getIssueSummaries: (input) =>
+              Effect.sync(() => {
+                calls.push(input.keys);
+                return input.keys.map((key) => issue(key));
+              }),
+          }),
+          fakeTracker({ kind: GITHUB }),
+        ],
+      });
+
+      const batch = yield* service.summaries({
+        projectId: "gl" as ProjectId,
+        tracker: GITLAB,
+        host: "gitlab.com",
+        scope: "acme/gl",
+        keys: ["10", "11"],
+      });
+      expect(calls).toEqual([["10", "11"]]);
+      expect(batch.map((item) => [item.tracker, item.host, item.scope, item.key])).toEqual([
+        [GITLAB, "gitlab.com", "acme/gl", "10"],
+        [GITLAB, "gitlab.com", "acme/gl", "11"],
+      ]);
+
+      const unsupported = yield* Effect.flip(
+        service.summaries({
+          projectId: "gh" as ProjectId,
+          tracker: GITHUB,
+          host: "github.com",
+          scope: "acme/gh",
+          keys: ["1"],
+        }),
+      );
+      expect(unsupported).toMatchObject({
+        _tag: "IssueOperationError",
+        operation: "summaries",
+      });
+    }),
+  );
+
+  it.effect("invalidates a cached summary when a fresh detail read misses the detail cache", () =>
+    Effect.gen(function* () {
+      let version = 1;
+      let summaryReads = 0;
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getIssueSummary: (input) =>
+              Effect.sync(() => {
+                summaryReads += 1;
+                return {
+                  ...issue(input.key),
+                  updatedAt: `2026-04-0${version}T00:00:00.000Z`,
+                };
+              }),
+            getIssue: (input) =>
+              Effect.sync(() => ({
+                ...issue(input.key),
+                updatedAt: `2026-04-0${version}T00:00:00.000Z`,
+              })),
+          }),
+        ],
+      });
+      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
+      // Sidebar warms summaryCache at version 1; then the issue updates externally before detail opens.
+      expect((yield* service.summary(ref)).updatedAt).toBe("2026-04-01T00:00:00.000Z");
+      version = 2;
+      expect((yield* service.detail(ref)).updatedAt).toBe("2026-04-02T00:00:00.000Z");
+      // Follow-up summary refresh triggered by detail.onAnswer must not read stale version 1 back.
+      expect((yield* service.summary(ref)).updatedAt).toBe("2026-04-02T00:00:00.000Z");
+      expect(summaryReads).toBe(2);
+    }),
+  );
 });

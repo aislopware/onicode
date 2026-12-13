@@ -45,14 +45,14 @@ export function useIssueSummary(
     environmentId === null || input === null || capabilities?.issues !== true
       ? null
       : { environmentId, input };
-  const useSummary =
+  const readsSummary =
     capabilities?.issueSummaries === true ||
     (input?.tracker === "gitlab" && capabilities?.gitLabIssueSummaries === true);
   const summary = useEnvironmentQuery(
-    target !== null && useSummary ? issueEnvironment.summary(target, mountScope) : null,
+    target !== null && readsSummary ? issueEnvironment.summary(target, mountScope) : null,
   ).data;
   const detail = useEnvironmentQuery(
-    target !== null && !useSummary ? issueEnvironment.detail(target, mountScope) : null,
+    target !== null && !readsSummary ? issueEnvironment.detail(target, mountScope) : null,
   ).data;
   return summary ?? detail;
 }

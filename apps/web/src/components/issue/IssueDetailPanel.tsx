@@ -788,7 +788,10 @@ export function IssueDetailPanel({
                     reportFailure: false,
                   }).finally(() =>
                     // The tab icon and linked rows read the summary; the owed read cleared its shared copy.
-                    registry.refresh(issueEnvironment.summary({ environmentId, input: reference })),
+                    issueEnvironment.refreshCachedSummary(registry, {
+                      environmentId,
+                      input: reference,
+                    }),
                   );
                 })
               }

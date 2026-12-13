@@ -334,7 +334,7 @@ export function createIssueEnvironmentAtoms<R, E>(
             );
             entry.completeUnsafe(result);
           }),
-          { concurrency: 2, discard: true },
+          { concurrency: 8, discard: true },
         );
         return;
       }
@@ -383,23 +383,54 @@ export function createIssueEnvironmentAtoms<R, E>(
           resolver,
         );
       }
+      const config = yield* session.initialConfig;
+      if (config.environment.capabilities.issueSummaries !== true) return null;
       return yield* requestInSession(session, WS_METHODS.issuesSummary, ref);
     }),
   });
+  const detailRef = ({ projectId, tracker, host, scope, key, workspace }: IssueRef): IssueRef => ({
+    projectId,
+    tracker,
+    ...(host === undefined ? {} : { host }),
+    scope,
+    key,
+    ...(workspace === undefined ? {} : { workspace }),
+  });
+  const refreshCachedSummary = (registry: AtomRegistry.AtomRegistry, target: IssueTarget) => {
+    const linked = summary({
+      environmentId: target.environmentId,
+      input: detailRef(target.input),
+    });
+    const cache = linked.initialValueTarget ?? linked;
+    const node = registry.getNodes().get(cache);
+    if (node === undefined) return;
+    const result = Option.getOrUndefined(
+      node.valueOption() as Option.Option<AsyncResult.AsyncResult<IssueSummary | null, unknown>>,
+    );
+    if (result?.waiting === true) return;
+    registry.refresh(linked);
+  };
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        // Refresh an existing badge when the panel sees a change. A detail read alone
-        // must not start a summary request (including on older environments).
+        // Refresh an existing badge when the panel sees a change. Inspect the node without
+        // evaluating it so a detail read never starts an unmounted or stale summary request.
         const linked = summary({
           environmentId: target.environmentId,
           input: detailRef(target.input),
         });
         const cache = linked.initialValueTarget ?? linked;
-        if (!registry.getNodes().has(cache)) return;
-        const current = AsyncResult.getOrElse(registry.get(cache), () => null);
+        const node = registry.getNodes().get(cache);
+        if (node === undefined || node.currentState() !== "valid") return;
+        const result = Option.getOrUndefined(
+          node.valueOption() as Option.Option<
+            AsyncResult.AsyncResult<IssueSummary | null, unknown>
+          >,
+        );
+        if (result === undefined || result.waiting) return;
+        const current = AsyncResult.getOrElse(result, () => null);
         if (
           current?.updatedAt !== issue.updatedAt ||
           current.state.category !== issue.state.category ||
@@ -424,14 +455,6 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
-  const detailRef = ({ projectId, tracker, host, scope, key, workspace }: IssueRef): IssueRef => ({
-    projectId,
-    tracker,
-    ...(host === undefined ? {} : { host }),
-    scope,
-    key,
-    ...(workspace === undefined ? {} : { workspace }),
-  });
   const refreshDetail = (
     { environmentId, input }: IssueTarget,
     registry: AtomRegistry.AtomRegistry,
@@ -439,8 +462,8 @@ export function createIssueEnvironmentAtoms<R, E>(
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
       registry.refresh(detail(target));
-      // A closed card's value is only marked stale; nothing is read until the next hover.
-      registry.refresh(summary(target));
+      // A closed card's cached value is only marked stale; nothing is created or read if absent.
+      refreshCachedSummary(registry, target);
     });
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
@@ -496,6 +519,8 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     detail,
     summary,
+    /** Refreshes an already-cached summary without creating an orphan node or duplicating an in-flight read. */
+    refreshCachedSummary,
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */

@@ -807,17 +807,20 @@ const make = Effect.gen(function* () {
       Effect.tap((project) =>
         input.refresh === true ? invalidateDetail(project, input) : Effect.void,
       ),
-      Effect.flatMap((project) =>
-        Cache.get(
+      Effect.flatMap((project) => {
+        const key = detailCacheKey(project, input);
+        return Cache.get(
           details,
           new TrackerRead(
-            detailCacheKey(project, input),
-            project.api
-              .getIssue(issueTarget(project, input))
-              .pipe(Effect.mapError(toIssueError("detail"))),
+            key,
+            project.api.getIssue(issueTarget(project, input)).pipe(
+              Effect.mapError(toIssueError("detail")),
+              // A fresh detail may reflect external changes; evict any older cached summary.
+              Effect.tap(() => Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never))),
+            ),
           ),
-        ).pipe(Effect.map((issue) => toDetail(project, issue))),
-      ),
+        ).pipe(Effect.map((issue) => toDetail(project, issue)));
+      }),
     );
 
   const summary: IssueService["Service"]["summary"] = (input) =>
