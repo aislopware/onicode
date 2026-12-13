@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Scheduler from "effect/Scheduler";
 import {
   IssueOperationError,
   IssueTrackerKind,
@@ -360,12 +361,15 @@ const make = Effect.gen(function* () {
   const activeSummaryReads = new Set<Set<string>>();
   const invalidateSummaryKey = (key: string) =>
     Effect.uninterruptible(
-      // Mark active reads and drop in-flight entries BEFORE evicting summaryCache so a concurrent
-      // batch finishing between the two steps cannot write pre-invalidation data back into cache.
+      // Mark active reads and drop in-flight entries BEFORE evicting summaryCache, without
+      // cooperative yields between steps, so a concurrent batch cannot slip in stale data.
       Effect.sync(() => {
         inFlightSummaries.delete(key);
         for (const invalidated of activeSummaryReads) invalidated.add(key);
-      }).pipe(Effect.andThen(Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never)))),
+      }).pipe(
+        Effect.andThen(Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never))),
+        Effect.provideService(Scheduler.PreventSchedulerYield, true),
+      ),
     );
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, input: IssueRef) => {
@@ -920,33 +924,35 @@ const make = Effect.gen(function* () {
                       );
                       if (Exit.isSuccess(exit)) {
                         const byCacheKey = new Map<string, TrackerIssueSummary>();
-                        for (const item of exit.value) {
-                          const itemCacheKey = cacheKeyFor(item.key);
-                          byCacheKey.set(itemCacheKey, item);
-                          resultsByCacheKey.set(itemCacheKey, item);
-                          if (
-                            !invalidatedDuringRead.has(itemCacheKey) &&
-                            !(yield* Cache.has(
-                              summaryCache,
-                              new TrackerRead(itemCacheKey, Effect.never),
-                            ))
-                          ) {
-                            yield* Cache.set(
-                              summaryCache,
-                              new TrackerRead(itemCacheKey, Effect.never),
-                              item,
+                        yield* Effect.gen(function* () {
+                          for (const item of exit.value) {
+                            const itemCacheKey = cacheKeyFor(item.key);
+                            byCacheKey.set(itemCacheKey, item);
+                            resultsByCacheKey.set(itemCacheKey, item);
+                            if (
+                              !invalidatedDuringRead.has(itemCacheKey) &&
+                              !(yield* Cache.has(
+                                summaryCache,
+                                new TrackerRead(itemCacheKey, Effect.never),
+                              ))
+                            ) {
+                              yield* Cache.set(
+                                summaryCache,
+                                new TrackerRead(itemCacheKey, Effect.never),
+                                item,
+                              );
+                            }
+                          }
+                          for (const entry of toFetch) {
+                            if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
+                              inFlightSummaries.delete(entry.cacheKey);
+                            }
+                            Deferred.doneUnsafe(
+                              entry.deferred,
+                              Exit.succeed(Option.fromUndefinedOr(byCacheKey.get(entry.cacheKey))),
                             );
                           }
-                        }
-                        for (const entry of toFetch) {
-                          if (inFlightSummaries.get(entry.cacheKey) === entry.deferred) {
-                            inFlightSummaries.delete(entry.cacheKey);
-                          }
-                          Deferred.doneUnsafe(
-                            entry.deferred,
-                            Exit.succeed(Option.fromUndefinedOr(byCacheKey.get(entry.cacheKey))),
-                          );
-                        }
+                        }).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true));
                         return;
                       }
                       cleanupToFetch(Cause.hasInterruptsOnly(exit.cause) ? "retry" : exit.cause);

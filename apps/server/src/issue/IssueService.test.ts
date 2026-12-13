@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Scheduler from "effect/Scheduler";
+import * as TestClock from "effect/testing/TestClock";
 import {
   IssueTrackerAccountId,
   IssueTrackerKind,
@@ -1342,6 +1344,53 @@ describe("IssueService with a standalone tracker", () => {
         expect((yield* service.summaries({ ...base, keys: ["60"] }))[0]?.updatedAt).toBe(
           "2026-04-02T00:00:00.000Z",
         );
+
+        // Even after the newer single-summary cache entry expires, activeSummaryReads marking
+        // prevents the older in-flight batch from repopulating stale version 1 into summaryCache.
+        version = 1;
+        const expiredGate = yield* Deferred.make<void>();
+        const expiredEntered = yield* Deferred.make<void>();
+        gates.push({ entered: expiredEntered, release: expiredGate });
+        const expiredBatch = yield* Effect.forkChild(service.summaries({ ...base, keys: ["61"] }));
+        yield* Deferred.await(expiredEntered);
+        version = 2;
+        expect((yield* service.summary({ ...base, key: "61" })).updatedAt).toBe(
+          "2026-04-02T00:00:00.000Z",
+        );
+        yield* TestClock.adjust("31 seconds");
+        yield* Deferred.succeed(expiredGate, undefined);
+        expect((yield* Fiber.join(expiredBatch))[0]?.updatedAt).toBe("2026-04-01T00:00:00.000Z");
+        version = 3;
+        expect((yield* service.summary({ ...base, key: "61" })).updatedAt).toBe(
+          "2026-04-03T00:00:00.000Z",
+        );
+
+        // Even under MaxOpsBeforeYield = 1, a concurrent detail invalidation cannot land between
+        // the batch's invalidation/Cache.has check and Cache.set to leave stale v1 cached.
+        const raceKeys = Array.from({ length: 12 }, (_, idx) => `${70 + idx}`);
+        version = 1;
+        const yieldGate = yield* Deferred.make<void>();
+        const yieldEntered = yield* Deferred.make<void>();
+        gates.push({ entered: yieldEntered, release: yieldGate });
+        const yieldBatch = yield* service
+          .summaries({ ...base, keys: raceKeys })
+          .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1), Effect.forkChild);
+        yield* Deferred.await(yieldEntered);
+        version = 2;
+        const detailFibers = yield* Effect.forEach(raceKeys, (key) =>
+          service
+            .detail({ ...base, key })
+            .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1), Effect.forkChild),
+        );
+        yield* Deferred.succeed(yieldGate, undefined);
+        yield* Fiber.join(yieldBatch);
+        yield* Effect.forEach(detailFibers, Fiber.join);
+        version = 3;
+        for (const key of raceKeys) {
+          expect((yield* service.summary({ ...base, key })).updatedAt).toBe(
+            "2026-04-03T00:00:00.000Z",
+          );
+        }
       }),
   );
 });
