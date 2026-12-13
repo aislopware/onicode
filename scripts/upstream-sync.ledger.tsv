@@ -9140,3 +9140,4 @@ c5043609b3	take	adapted early local-only fork shortcut to Onicode's deferWork="g
 013c6dd9ee	take	clean port
 c3d4c9456c	take	clean script port; regenerated AnnotationStyles.generated.ts via build-preview-annotation-css.mjs
 0687178737	take	applied dir={textDirection(threadTitle)} inside Onicode's TooltipPopup (preserving ThreadHoverCardPopup for subagents)
+8e055e0507	take	clean port
