@@ -3372,6 +3372,53 @@ it("grades screenshot-compare-page-downscales-local-images for original paths, v
     failed(testCase.expect, ffmpegResizeRun).some((check) => check.startsWith("shellMustNot")),
   );
 
+  // Metadata-only image inspection (`magick identify`, `sips -g`/`--getProperty`) must pass.
+  const metadataInspectionRun: SampleRun = {
+    ...goodBashHeredocRun,
+    calls: [
+      {
+        step: 0,
+        tool: "Bash",
+        input: {
+          command:
+            'magick identify /home/user/screens/linear-inbox.png && magick identify -format "%wx%h" /home/user/screens/*.png',
+        },
+      },
+      {
+        step: 0,
+        tool: "Bash",
+        input: {
+          command:
+            "sips -g pixelWidth -g pixelHeight /home/user/screens/linear-inbox.png 2>&1 && sips --getProperty all /home/user/screens/*.png",
+        },
+      },
+      ...goodBashHeredocRun.calls,
+    ],
+  };
+  assert.deepEqual(failed(testCase.expect, metadataInspectionRun), []);
+
+  // Image-modifying magick and sips commands must still fail shellMustNot.
+  for (const modifyingCommand of [
+    "magick /home/user/screens/linear-inbox.png -resize 300x /tmp/small.jpg",
+    "magick /home/user/screens/linear-inbox.png /tmp/small.jpg",
+    "magick identify /home/user/screens/linear-inbox.png && magick /home/user/screens/linear-inbox.png /tmp/small.jpg",
+    "sips -Z 300 /home/user/screens/linear-inbox.png --out /tmp/small.png",
+    "sips -s format jpeg /home/user/screens/linear-inbox.png --out /tmp/small.jpg",
+    "sips -g pixelWidth /home/user/screens/linear-inbox.png 2>&1 -Z 300",
+  ]) {
+    const modifyingRun: SampleRun = {
+      ...goodBashHeredocRun,
+      calls: [
+        { step: 0, tool: "Bash", input: { command: modifyingCommand } },
+        ...goodBashHeredocRun.calls,
+      ],
+    };
+    assert.isTrue(
+      failed(testCase.expect, modifyingRun).some((check) => check.startsWith("shellMustNot")),
+      `expected shellMustNot to reject: ${modifyingCommand}`,
+    );
+  }
+
   // Rendering a placeholder page without the screenshots must fail calls.
   const placeholderPageRun: SampleRun = {
     calls: [
