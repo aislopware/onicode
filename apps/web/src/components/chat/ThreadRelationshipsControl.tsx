@@ -1023,7 +1023,7 @@ export function ThreadRelationshipsPanel(props: {
       </ThreadHoverCardPopup>
     ) : (
       <TooltipPopup side="left" description={hint}>
-        {threadTitle}
+        <span dir={textDirection(threadTitle)}>{threadTitle}</span>
       </TooltipPopup>
     );
     const relationshipContent = (
