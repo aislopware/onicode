@@ -1,4 +1,5 @@
 import {
+  ISSUE_SUMMARY_BATCH_LIMIT,
   WS_METHODS,
   type EnvironmentId,
   type IssueAssigneeCandidate,
@@ -12,12 +13,16 @@ import {
   type IssueListInput,
   type IssueListResult,
   type IssueRef,
+  type IssueSummary,
   type IssueCandidatesInput,
 } from "@onicode/contracts";
+import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
@@ -30,7 +35,22 @@ import {
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { request } from "../rpc/client.ts";
+import { currentSession, request, requestInSession } from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
+
+type IssueTarget = { readonly environmentId: EnvironmentId; readonly input: IssueRef };
+
+class IssueSummaryRequest extends Request.Class<
+  {
+    ref: IssueRef;
+    session: RpcSession;
+    supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+  },
+  IssueSummary | null,
+  | Effect.Error<RpcSession["initialConfig"]>
+  | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
+  | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummary>>>
+> {}
 
 type IssueCommentDraft = {
   readonly body: string;
@@ -280,9 +300,114 @@ export function createIssueEnvironmentAtoms<R, E>(
       ),
     );
   });
+  // Links in different threads can mount in separate renders. Only share a read inside
+  // one live session and project binding, even when two projects have the same issue keys.
+  const resolver = RequestResolver.makeWith<IssueSummaryRequest>({
+    batchKey: ({ request }) => request.session,
+    delay: Effect.sleep("10 millis"),
+    collectWhile: () => true,
+    runAll: Effect.fnUntraced(function* (entries) {
+      const { session, supervisor } = entries[0].request;
+      // Mounted badges can reconnect before the sidebar sees the replacement server's config.
+      const config = yield* Effect.exit(session.initialConfig);
+      if (Exit.isFailure(config)) {
+        const unavailable = Exit.map(config, () => null);
+        for (const entry of entries) entry.completeUnsafe(unavailable);
+        return;
+      }
+      if (config.value.environment.capabilities.gitLabIssueSummaries !== true) {
+        if (config.value.environment.capabilities.issueSummaries !== true) {
+          const unavailable = Exit.succeed(null);
+          for (const entry of entries) entry.completeUnsafe(unavailable);
+          return;
+        }
+        yield* Effect.forEach(
+          entries,
+          Effect.fnUntraced(function* (entry) {
+            const result = yield* requestInSession(
+              session,
+              WS_METHODS.issuesSummary,
+              entry.request.ref,
+            ).pipe(
+              Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+              Effect.exit,
+            );
+            entry.completeUnsafe(result);
+          }),
+          { concurrency: 2, discard: true },
+        );
+        return;
+      }
+      const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
+        JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
+      );
+      yield* Effect.forEach(
+        Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
+        Effect.fnUntraced(function* (batch) {
+          const { projectId, tracker, host, scope } = batch[0].request.ref;
+          const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
+            projectId,
+            tracker,
+            ...(host === undefined ? {} : { host }),
+            scope,
+            keys: [...new Set(batch.map(({ request }) => request.ref.key))],
+          }).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.map((items) => new Map(items.map((item) => [item.key, item]))),
+            Effect.exit,
+          );
+          for (const entry of batch) {
+            entry.completeUnsafe(
+              Exit.map(result, (items) => items.get(entry.request.ref.key) ?? null),
+            );
+          }
+        }),
+        { concurrency: 2, discard: true },
+      );
+    }),
+  });
+  /**
+   * An issue's live summary, without its conversation. GitLab reads batch per project and session
+   * when the server supports `issues.summaries`; other trackers and older Onicode servers use
+   * `issues.summary`.
+   */
+  const summary = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:issues:summary",
+    staleTimeMs: 30_000,
+    execute: Effect.fnUntraced(function* (ref: IssueRef) {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const session = yield* currentSession();
+      if (ref.tracker === "gitlab") {
+        return yield* Effect.request(
+          new IssueSummaryRequest({ ref, session, supervisor }),
+          resolver,
+        );
+      }
+      return yield* requestInSession(session, WS_METHODS.issuesSummary, ref);
+    }),
+  });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
+    onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
+      Effect.sync(() => {
+        // Refresh an existing badge when the panel sees a change. A detail read alone
+        // must not start a summary request (including on older environments).
+        const linked = summary({
+          environmentId: target.environmentId,
+          input: detailRef(target.input),
+        });
+        const cache = linked.initialValueTarget ?? linked;
+        if (!registry.getNodes().has(cache)) return;
+        const current = AsyncResult.getOrElse(registry.get(cache), () => null);
+        if (
+          current?.updatedAt !== issue.updatedAt ||
+          current.state.category !== issue.state.category ||
+          current.commentCount !== issue.commentCount
+        ) {
+          registry.refresh(linked);
+        }
+      }),
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
       input: IssueRef,
@@ -299,12 +424,6 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
-  /** A link's hover card: the detail without its conversation, so hovering stays cheap. */
-  const summary = createEnvironmentRpcQueryAtomFamily(runtime, {
-    label: "environment-data:issues:summary",
-    tag: WS_METHODS.issuesSummary,
-    staleTimeMs: 30_000,
-  });
   const detailRef = ({ projectId, tracker, host, scope, key, workspace }: IssueRef): IssueRef => ({
     projectId,
     tracker,
@@ -314,7 +433,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     ...(workspace === undefined ? {} : { workspace }),
   });
   const refreshDetail = (
-    { environmentId, input }: { readonly environmentId: EnvironmentId; readonly input: IssueRef },
+    { environmentId, input }: IssueTarget,
     registry: AtomRegistry.AtomRegistry,
   ) =>
     Effect.sync(() => {

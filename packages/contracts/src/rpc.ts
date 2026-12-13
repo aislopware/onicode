@@ -377,6 +377,7 @@ import {
   IssueReactionInput,
   IssueRef,
   IssueSetStateInput,
+  IssueSummariesInput,
   IssueTemplateList,
   IssueTemplatesInput,
   IssueTrackerBindProjectInput,
@@ -1039,6 +1040,7 @@ export const WS_METHODS = {
   issuesList: "issues.list",
   issuesDetail: "issues.detail",
   issuesSummary: "issues.summary",
+  issuesSummaries: "issues.summaries",
   issuesComments: "issues.comments",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
@@ -1993,6 +1995,12 @@ const IssueRpcError = Schema.Union([
 const WsIssuesListRpc = Rpc.make(WS_METHODS.issuesList, {
   payload: IssueListInput,
   success: IssueListResult,
+  error: IssueRpcError,
+});
+
+const WsIssuesSummariesRpc = Rpc.make(WS_METHODS.issuesSummaries, {
+  payload: IssueSummariesInput,
+  success: Schema.Array(IssueSummary),
   error: IssueRpcError,
 });
 
@@ -3646,6 +3654,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 
 export const WsRpcGroup = RpcGroup.make(
   WsIssuesListRpc,
+  WsIssuesSummariesRpc,
   WsIssuesDetailRpc,
   WsIssuesSummaryRpc,
   WsIssuesCommentsRpc,

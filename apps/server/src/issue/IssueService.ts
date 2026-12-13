@@ -34,6 +34,7 @@ import {
   type IssueRef,
   type IssueScopeRef,
   type IssueSetStateInput,
+  type IssueSummariesInput,
   type IssueSummary,
   type IssueTemplateList,
   type IssueTemplatesInput,
@@ -191,6 +192,7 @@ function asFirstReachingAccount(
   });
   const {
     getIssueSummary,
+    getIssueSummaries,
     create,
     comment,
     update,
@@ -209,6 +211,7 @@ function asFirstReachingAccount(
     getIssue: (input) => reaching(api.getIssue(input)),
     getComments: (input) => reaching(api.getComments(input)),
     getIssueSummary: getIssueSummary && ((input) => reaching(getIssueSummary(input))),
+    getIssueSummaries: getIssueSummaries && ((input) => reaching(getIssueSummaries(input))),
     create: create && ((input) => reaching(create(input))),
     comment: comment && ((input) => reaching(comment(input))),
     update: update && ((input) => reaching(update(input))),
@@ -285,6 +288,9 @@ export class IssueService extends Context.Service<
   IssueService,
   {
     readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
+    readonly summaries: (
+      input: IssueSummariesInput,
+    ) => Effect.Effect<ReadonlyArray<IssueSummary>, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
     readonly summary: (input: IssueRef) => Effect.Effect<IssueSummary, IssueError>;
     readonly comments: (
@@ -343,7 +349,7 @@ const make = Effect.gen(function* () {
     cacheOptions,
   );
   // Linked rows and the tab icon poll the summary, so it shares reads the same way.
-  const summaries = yield* Cache.makeWith(
+  const summaryCache = yield* Cache.makeWith(
     (read: TrackerRead<TrackerIssueSummary | TrackerIssueDetail>) => read.lookup,
     cacheOptions,
   );
@@ -352,7 +358,7 @@ const make = Effect.gen(function* () {
     const key = detailCacheKey(project, input);
     return Effect.all([
       Cache.invalidate(details, new TrackerRead(key, Effect.never)),
-      Cache.invalidate(summaries, new TrackerRead(key, Effect.never)),
+      Cache.invalidate(summaryCache, new TrackerRead(key, Effect.never)),
     ]);
   };
 
@@ -782,6 +788,20 @@ const make = Effect.gen(function* () {
     capabilities: project.api.capabilities,
   });
 
+  const summaries = Effect.fn("IssueService.summaries")(function* (input: IssueSummariesInput) {
+    const project = yield* requireProject(input);
+    const read = project.api.getIssueSummaries;
+    if (!read) return yield* unsupported("summaries", "reading linked issues together");
+    const { tracker, host, scope } = project;
+    const items = yield* read({
+      cwd: project.project.workspaceRoot,
+      host,
+      scope,
+      keys: input.keys,
+    }).pipe(Effect.mapError(toIssueError("summaries")));
+    return items.map((item) => ({ ...item, tracker, host, scope }));
+  });
+
   const detail: IssueService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
       Effect.tap((project) =>
@@ -805,7 +825,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) => {
         const target = issueTarget(project, input);
         return Cache.get(
-          summaries,
+          summaryCache,
           new TrackerRead(
             detailCacheKey(project, input),
             (project.api.getIssueSummary?.(target) ?? project.api.getIssue(target)).pipe(
@@ -1235,6 +1255,7 @@ const make = Effect.gen(function* () {
 
   return IssueService.of({
     list,
+    summaries,
     detail: traced("detail", detail),
     summary: traced("summary", summary),
     comments: traced("comments", comments),
