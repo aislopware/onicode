@@ -45,6 +45,8 @@ export interface TaskFoldersTestState {
   onBranchListing?: Effect.Effect<void>;
   /** Runs when project shells are listed during worktree removal checks. */
   onListShells?: Effect.Effect<void>;
+  /** Runs before each worktree checkout reaches Git, in the fiber that asked. */
+  onCreateWorktree?: (cwd: string) => Effect.Effect<void>;
   /** Runs before each layout command starts, while it holds the project's turn. */
   onLayoutCommand?: Effect.Effect<void>;
   /** Runs in place of forgetting a task folder's record. */
@@ -75,6 +77,9 @@ export const layerTaskFoldersWithGit = (
       return Layer.mock(GitWorkflowService.GitWorkflowService)({
         createWorktree: (input, options) =>
           Effect.suspend(() => state.beforeCreateWorktree ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.suspend(() => state.onCreateWorktree?.(input.cwd) ?? Effect.void),
+            ),
             Effect.andThen(git.createWorktree(input, options)),
             Effect.tap(() => Effect.suspend(() => state.afterCreateWorktree ?? Effect.void)),
             Effect.tapError(() =>
