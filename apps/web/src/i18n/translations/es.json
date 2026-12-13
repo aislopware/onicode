@@ -15599,18 +15599,6 @@
   "29fb3b6df867952f": "Comentario",
   "3b15f9504d621ef8": "No se pudo enviar la revisión",
   "0f6d03b1323bca27": "Algo salió mal. Inténtalo de nuevo.",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitud de cambios",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " aprobada"
-  ],
   "ea920c951eb5d3d8": "Resolver conflictos",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -25792,5 +25780,7 @@
     ["skipped"],
     " conservadas."
   ],
-  "dcf10adbbd05b6be": "Comprimir cargas de hilos inactivos"
+  "dcf10adbbd05b6be": "Comprimir cargas de hilos inactivos",
+  "f398801cdffd7c63": "Aprobaste",
+  "7a05b13179a956f4": "Sin acceso de escritura, tu aprobación es visible, pero no cuenta para las revisiones requeridas."
 }

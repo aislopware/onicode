@@ -851,6 +851,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
       Effect.uninterruptible,
     );
+  // Closing a socket mid-handshake can take a second. Once the live socket answers,
+  // let its attempt own that cleanup without holding up the resume probe.
+  const cancelLosingReplacement = Effect.gen(function* () {
+    const losing = replacement;
+    if (losing === undefined) return;
+    replacement = undefined;
+    yield* closeReplacement(losing).pipe(
+      Effect.forkScoped({ startImmediately: true, uninterruptible: true }),
+    );
+  }).pipe(Effect.uninterruptible);
   const keepOrClearLease = Effect.suspend(() => (replacementReady ? Effect.void : clearLease));
   const dropReplacement = Effect.suspend(() => {
     const running = replacement;
@@ -862,6 +872,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.andThen(kept ? clearLease : Effect.void),
     );
   }).pipe(Effect.uninterruptible);
+  let wokeDuringSetup = false;
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
@@ -896,6 +907,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // An attempt that ran into a long suspension is likely stuck.
           if (next.reason === "application-active-long") {
             return true;
+          }
+          // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
+          if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
+            wokeDuringSetup = true;
           }
           break;
       }
@@ -1169,7 +1184,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             yield* Fiber.interrupt(replacementDue);
             replacementDue = undefined;
           }
-          yield* dropReplacement;
+          yield* cancelLosingReplacement;
           // A frame shows the socket still works, so its probe gets the usual resume time.
           if (longResume) {
             const aliveDeadline =
@@ -1208,7 +1223,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (silentSocket) yield* Fiber.interrupt(silentSocket);
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* Ref.set(probeUnanswered, null);
-            yield* dropReplacement;
+            yield* cancelLosingReplacement;
             if (mobileResume) yield* confirmResume;
           }
           yield* probeEvent.exit;
@@ -1482,16 +1497,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const run = Effect.fnUntraced(function* () {
     let failureCount = 0;
+    let retryAfterWake = false;
     let latestFailure: ConnectionAttemptError | null = null;
     const resetRetryLadder = () => {
       failureCount = 0;
+      retryAfterWake = false;
     };
     let replacing = false;
 
     for (;;) {
       const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
       if (retryRequested) {
-        failureCount = 0;
+        resetRetryLadder();
         latestFailure = null;
       }
       const currentIntent = yield* Ref.get(intent);
@@ -1518,6 +1535,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
+      wokeDuringSetup = false;
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
@@ -1597,9 +1615,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // still counts it, so a host that keeps dropping sessions backs off.
       const firstLoss = outcome.established && failureCount === 0;
       failureCount += 1;
+      // Use the first jittered delay once without resetting the ladder. Even a wake during
+      // every failed attempt must leave a full backoff between accelerated retries.
+      retryAfterWake =
+        wokeDuringSetup &&
+        !outcome.established &&
+        !retryAfterWake &&
+        failureCount > 1 &&
+        (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
       const delayMs = firstLoss
         ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
-        : retryDelayMs(failureCount - 1, yield* Random.next);
+        : retryDelayMs(retryAfterWake ? 0 : failureCount - 1, yield* Random.next);
       const failedIntent = yield* Ref.get(intent);
       yield* setState({
         desired: failedIntent.desired,

@@ -15655,17 +15655,6 @@
   "29fb3b6df867952f": "Commentaire",
   "3b15f9504d621ef8": "Impossible de soumettre la revue",
   "0f6d03b1323bca27": "Une erreur est survenue. Réessayez.",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Demande de modification approuvée",
-        "mr": "Merge request approuvée",
-        "other": "Pull request approuvée"
-      }
-    ]
-  ],
   "ea920c951eb5d3d8": "Résoudre les conflits",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -25898,5 +25887,7 @@
     ["skipped"],
     " conservées."
   ],
-  "dcf10adbbd05b6be": "Compresser les charges utiles des fils inactifs"
+  "dcf10adbbd05b6be": "Compresser les charges utiles des fils inactifs",
+  "f398801cdffd7c63": "Vous avez approuvé",
+  "7a05b13179a956f4": "Sans accès en écriture, votre approbation est visible mais ne compte pas pour les revues requises."
 }

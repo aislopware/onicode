@@ -19,7 +19,6 @@ import {
 import { PROJECT_FAVICON_EXTENSIONS } from "@onicode/shared/projectFavicon";
 import { resolveEditorCommand } from "@onicode/shared/editor";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { routineSpan } from "@onicode/shared/routineSpan";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -153,14 +152,10 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),
+  // The renderer reads this synchronously during topology refreshes. Skip tracing the call.
+  trace: false,
   handler: () =>
-    DesktopLocalBootstraps.DesktopLocalBootstraps.use(
-      (localBootstraps) => localBootstraps.read,
-    ).pipe(
-      Effect.withSpan("desktop.ipc.window.getLocalEnvironmentBootstraps", {
-        attributes: routineSpan,
-      }),
-    ),
+    DesktopLocalBootstraps.DesktopLocalBootstraps.use((localBootstraps) => localBootstraps.read),
 });
 
 export const installLocalEnvironmentBootstrapsForwarding = Effect.fn(

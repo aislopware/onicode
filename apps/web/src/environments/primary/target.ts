@@ -1,4 +1,4 @@
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@onicode/contracts";
+import { type DesktopEnvironmentBootstrap, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
@@ -51,13 +51,18 @@ export function isLoopbackHostname(hostname: string): boolean {
 }
 
 /** The desktop app's own server, or null while its local environment is off or not started. */
-export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null {
+export function readPrimaryEnvironmentTarget(
+  desktopBootstrap?: DesktopEnvironmentBootstrap | null,
+): PrimaryEnvironmentTarget | null {
   if (isLocalEnvironmentDisabled()) {
     return null;
   }
-  const bootstrap = window.desktopBridge
-    ?.getLocalEnvironmentBootstraps()
-    .find((entry) => entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
+  const bootstrap =
+    desktopBootstrap !== undefined
+      ? desktopBootstrap
+      : (window.desktopBridge
+          ?.getLocalEnvironmentBootstraps()
+          .find((entry) => entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID) ?? null);
   if (!bootstrap || (!bootstrap.httpBaseUrl && !bootstrap.wsBaseUrl)) {
     return null;
   }
