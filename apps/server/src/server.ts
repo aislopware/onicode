@@ -19,7 +19,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@onicode/contracts";
-import { isAgentMcpServerOff } from "@onicode/shared/agentTools";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as MacOsKeychain from "@onicode/shared/macosKeychain";
@@ -159,6 +158,7 @@ import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as RepositoryMcpServers from "./mcp/RepositoryMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
+import * as McpStartupFailureClearing from "./mcp/McpStartupFailureClearing.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as BrowserUseService from "./browserUse/BrowserUseService.ts";
 import * as ObuWorkerSessions from "./browserUse/ObuWorkerSessions.ts";
@@ -1318,31 +1318,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderHostPathRefresh,
   ProviderInstallation.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const settings = yield* ServerSettings.ServerSettingsService;
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      // A removed or disabled server won't start again to report recovery.
-      const changes = yield* settings.subscribeChanges;
-      let previous = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
-      yield* changes.pipe(
-        Stream.runForEach((current) => {
-          const before = previous;
-          previous = current;
-          return sessions.clearStartupFailures(({ name, definedBy, projectId }) => {
-            if (definedBy === "agent") return isAgentMcpServerOff(current, name);
-            if (before === undefined) return false;
-            const config = (value: typeof current) =>
-              projectId === null
-                ? value.mcpServers[name]
-                : value.projectSettingsOverrides[projectId]?.mcpServers?.[name];
-            return JSON.stringify(config(before)) !== JSON.stringify(config(current));
-          });
-        }),
-        Effect.forkScoped,
-      );
-    }),
-  ),
+  McpStartupFailureClearing.layer,
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.

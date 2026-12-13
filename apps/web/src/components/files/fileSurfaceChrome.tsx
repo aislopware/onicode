@@ -13,6 +13,11 @@ import { Spinner } from "~/components/ui/spinner";
 import { Button } from "~/components/ui/button";
 import { Toggle } from "~/components/ui/toggle";
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
+import {
+  isHtmlInputElementOfAnyWindow,
+  isHtmlTextAreaElementOfAnyWindow,
+  isNodeOfAnyWindow,
+} from "~/lib/ownerWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -209,7 +214,7 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
     (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
     !event.shiftKey &&
     !event.altKey &&
-    event.target instanceof Node &&
+    isNodeOfAnyWindow(event.target) &&
     event.currentTarget.contains(event.target)
   );
 }
@@ -217,14 +222,16 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
 /** Cmd/Ctrl+A inside a preview selects only that preview, not the whole app. */
 export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
   // composedPath()[0] sees inputs inside shadow roots, such as a code cell's Find bar.
-  const origin = event.nativeEvent.composedPath()[0];
+  const origin = event.nativeEvent.composedPath()[0] ?? null;
   if (
     !isScopedSelectAllEvent(event) ||
-    origin instanceof HTMLInputElement ||
-    origin instanceof HTMLTextAreaElement
+    isHtmlInputElementOfAnyWindow(origin) ||
+    isHtmlTextAreaElementOfAnyWindow(origin)
   ) {
     return;
   }
   event.preventDefault();
-  window.getSelection()?.selectAllChildren(event.currentTarget);
+  (event.currentTarget.ownerDocument.defaultView ?? window)
+    .getSelection()
+    ?.selectAllChildren(event.currentTarget);
 }

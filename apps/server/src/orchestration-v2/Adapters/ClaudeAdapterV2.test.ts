@@ -22449,6 +22449,170 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect(
+    "preserves a completed background Agent notification summary matching its title while suppressing stopped placeholders",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Case 1: completed background Agent whose report matches its short description ("pong") during an active turn.
+          const activeHarness = yield* makeWakeHarness;
+          yield* activeHarness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: activeHarness.threadId,
+              providerThread: activeHarness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("attempt-claude-bg-agent-same-title-active"),
+              text: "Launch a ping agent.",
+              attachments: [],
+            }),
+          );
+          yield* activeHarness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              uuid: "00000000-0000-4000-8000-0000000009e1",
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              message: {
+                id: "bg-agent-launch-active",
+                type: "message",
+                role: "assistant",
+                model: "claude-sonnet-4-6",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: "toolu-bg-pong-1",
+                    name: "Agent",
+                    input: {
+                      description: "pong",
+                      prompt: "Reply with pong.",
+                      run_in_background: true,
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+          yield* activeHarness.offerAndWait(
+            claudeSdkFrame({
+              ...makeSubagentTaskStartedFrame({
+                taskId: "agent-bg-pong-1",
+                toolUseId: "toolu-bg-pong-1",
+                uuid: "00000000-0000-4000-8000-0000000009e2",
+              }),
+              description: "pong",
+              is_backgrounded: true,
+            }),
+          );
+          yield* activeHarness.offerAndWait(
+            claudeSdkFrame({
+              ...makeSubagentNotificationFrame({
+                taskId: "agent-bg-pong-1",
+                toolUseId: "toolu-bg-pong-1",
+                summary: "pong",
+                uuid: "00000000-0000-4000-8000-0000000009e3",
+              }),
+              status: "completed",
+            }),
+          );
+          const activeSubagents = () =>
+            activeHarness.events.flatMap((event) =>
+              event.type === "subagent.updated" ? [event.subagent] : [],
+            );
+          yield* activeHarness.until(() => activeSubagents().at(-1)?.status === "completed");
+          assert.equal(activeSubagents().at(-1)?.result, "pong");
+
+          // Case 2: stopped background Agent whose notification merely echoes its title suppresses the placeholder.
+          const stoppedHarness = yield* makeWakeHarness;
+          yield* stoppedHarness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: stoppedHarness.threadId,
+              providerThread: stoppedHarness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("attempt-claude-bg-agent-same-title-stopped"),
+              text: "Launch and stop a ping agent.",
+              attachments: [],
+            }),
+          );
+          yield* stoppedHarness.offerAndWait(
+            claudeSdkFrame({
+              ...makeSubagentTaskStartedFrame({
+                taskId: "agent-bg-pong-2",
+                toolUseId: "toolu-bg-pong-2",
+                uuid: "00000000-0000-4000-8000-0000000009e4",
+              }),
+              description: "pong",
+              is_backgrounded: true,
+            }),
+          );
+          yield* stoppedHarness.offerAndWait(
+            claudeSdkFrame({
+              ...makeSubagentNotificationFrame({
+                taskId: "agent-bg-pong-2",
+                toolUseId: "toolu-bg-pong-2",
+                summary: "pong",
+                uuid: "00000000-0000-4000-8000-0000000009e5",
+              }),
+              status: "stopped",
+            }),
+          );
+          const stoppedSubagents = () =>
+            stoppedHarness.events.flatMap((event) =>
+              event.type === "subagent.updated" ? [event.subagent] : [],
+            );
+          yield* stoppedHarness.until(() => stoppedSubagents().at(-1)?.status === "cancelled");
+          assert.isNull(stoppedSubagents().at(-1)?.result);
+
+          // Case 3: completed post-settle background Agent notification preserves summary === title too.
+          const postSettleHarness = yield* makeWakeHarness;
+          yield* postSettleHarness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: postSettleHarness.threadId,
+              providerThread: postSettleHarness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("attempt-claude-bg-agent-same-title-idle"),
+              text: "Launch a background ping agent.",
+              attachments: [],
+            }),
+          );
+          yield* postSettleHarness.offerAndWait(
+            claudeSdkFrame({
+              ...makeSubagentTaskStartedFrame({
+                taskId: "agent-bg-pong-3",
+                toolUseId: "toolu-bg-pong-3",
+                uuid: "00000000-0000-4000-8000-0000000009e6",
+              }),
+              description: "pong",
+              is_backgrounded: true,
+            }),
+          );
+          yield* postSettleHarness.offerAndWait(
+            makeResultFrame({
+              uuid: "00000000-0000-4000-8000-0000000009e7",
+              result: "Launched.",
+            }),
+          );
+          yield* postSettleHarness.awaitTerminal(1);
+          yield* postSettleHarness.offerAndWait(
+            claudeSdkFrame({
+              ...makeSubagentNotificationFrame({
+                taskId: "agent-bg-pong-3",
+                toolUseId: "toolu-bg-pong-3",
+                summary: "pong",
+                uuid: "00000000-0000-4000-8000-0000000009e8",
+              }),
+              status: "completed",
+            }),
+          );
+          const idleSubagents = () =>
+            postSettleHarness.events.flatMap((event) =>
+              event.type === "subagent.updated" ? [event.subagent] : [],
+            );
+          yield* postSettleHarness.until(() => idleSubagents().at(-1)?.status === "completed");
+          assert.equal(idleSubagents().at(-1)?.result, "pong");
+        }).pipe(Effect.provide(layerAdapterTest)),
+      ),
+  );
+
   it.effect("releases the idle pin when a post-settle subagent stops without completing", () =>
     Effect.gen(function* () {
       const SUBAGENT_TASK_ID = "task-wake-subagent-stopped";

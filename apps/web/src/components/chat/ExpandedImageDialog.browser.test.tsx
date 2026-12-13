@@ -538,4 +538,218 @@ describe("ExpandedImageDialog", () => {
     });
     expect(popout.document.activeElement).toBe(popoutOpener);
   });
+
+  it("handles annotation shortcuts, label Escape, arrow erase, Undo, and Enter inside a thread pop-out", async () => {
+    using _platform = disposeWithTest(() => vi.restoreAllMocks());
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
+
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position: fixed; left: 0; top: 0; width: 900px; height: 700px; border: 0";
+    document.body.append(frame);
+    using _frame = disposeWithTest(() => frame.remove());
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    for (const style of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+      popout.document.head.append(popout.document.importNode(style, true));
+    }
+    const popups = popout.document.createElement("div");
+    popout.document.body.append(popups);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 300;
+    const src = canvas.toDataURL("image/png");
+    const file = new File([await (await fetch(src)).blob()], "popout-shot.png", {
+      type: "image/png",
+    });
+    const save = vi.fn(async (editedFile: File) => ({ src, file: editedFile }));
+    const onClose = vi.fn();
+
+    await using _screen = await render(
+      <OwnerWindowContext value={popout}>
+        <PortalContainerContext value={popups}>
+          <ExpandedImageDialog
+            preview={{
+              images: [
+                {
+                  src,
+                  name: "popout-shot.png",
+                  mimeType: "image/png",
+                  edit: { file, name: "popout-shot.png", mimeType: "image/png", save },
+                },
+              ],
+              index: 0,
+            }}
+            onClose={onClose}
+          />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      { router: false },
+    );
+
+    const drawButton = await vi.waitFor(() => {
+      const button = popout.document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Draw on image"]',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    await act(async () => {
+      drawButton.click();
+    });
+
+    const overlaySvg = await vi.waitFor(() => {
+      const svg = popout.document.querySelector<SVGSVGElement>(
+        'svg[aria-label="Draw on popout-shot.png"]',
+      );
+      expect(svg).not.toBeNull();
+      return svg!;
+    });
+    const toolButton = (label: string) =>
+      popout.document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    const dispatchPopoutKey = (target: EventTarget, key: string, init: KeyboardEventInit = {}) => {
+      target.dispatchEvent(
+        new popout.KeyboardEvent("keydown", {
+          key,
+          bubbles: true,
+          cancelable: true,
+          view: popout,
+          ...init,
+        }),
+      );
+    };
+
+    // Main-window keydown must not switch tools in the pop-out overlay.
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(toolButton("Draw freehand (D)").getAttribute("aria-pressed")).toBe("true");
+    expect(toolButton("Draw an arrow (A)").getAttribute("aria-pressed")).toBe("false");
+
+    // Pop-out keydown switches tools (A -> Arrow, T -> Text).
+    await act(async () => {
+      dispatchPopoutKey(overlaySvg, "a");
+    });
+    expect(toolButton("Draw an arrow (A)").getAttribute("aria-pressed")).toBe("true");
+
+    // Draw an arrow in the pop-out SVG.
+    const rect = overlaySvg.getBoundingClientRect();
+    expect(rect.width).toBeGreaterThan(0);
+    await act(async () => {
+      overlaySvg.dispatchEvent(
+        new popout.PointerEvent("pointerdown", {
+          button: 0,
+          pointerId: 1,
+          clientX: rect.left + rect.width * 0.2,
+          clientY: rect.top + rect.height * 0.2,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      overlaySvg.dispatchEvent(
+        new popout.PointerEvent("pointermove", {
+          button: 0,
+          pointerId: 1,
+          clientX: rect.left + rect.width * 0.7,
+          clientY: rect.top + rect.height * 0.7,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      overlaySvg.dispatchEvent(
+        new popout.PointerEvent("pointerup", {
+          button: 0,
+          pointerId: 1,
+          clientX: rect.left + rect.width * 0.7,
+          clientY: rect.top + rect.height * 0.7,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    const arrowPath = await vi.waitFor(() => {
+      const path = overlaySvg.querySelector<SVGPathElement>("path[data-arrow]");
+      expect(path).not.toBeNull();
+      return path!;
+    });
+    expect(arrowPath instanceof popout.SVGPathElement).toBe(true);
+
+    // Switch to Erase (`e`) and click the pop-out-realm SVGPathElement to erase the arrow.
+    await act(async () => {
+      dispatchPopoutKey(overlaySvg, "e");
+    });
+    expect(toolButton("Erase a stroke (E)").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      arrowPath.dispatchEvent(
+        new popout.PointerEvent("pointerdown", {
+          button: 0,
+          pointerId: 2,
+          clientX: rect.left + rect.width * 0.45,
+          clientY: rect.top + rect.height * 0.45,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(overlaySvg.querySelector("path[data-arrow]")).toBeNull();
+
+    // Mod+Z in the pop-out undoes the erase and restores the arrow.
+    await act(async () => {
+      dispatchPopoutKey(overlaySvg, "z", { ctrlKey: true });
+    });
+    expect(overlaySvg.querySelector("path[data-arrow]")).not.toBeNull();
+
+    // Switch to Text (`t`), open the text input, verify typing `d` inside a pop-out-realm input
+    // does not switch tools, and Escape cancels the label without closing the dialog.
+    await act(async () => {
+      dispatchPopoutKey(overlaySvg, "t");
+    });
+    expect(toolButton("Add a text label (T)").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      overlaySvg.dispatchEvent(
+        new popout.PointerEvent("pointerdown", {
+          button: 0,
+          pointerId: 3,
+          clientX: rect.left + rect.width * 0.3,
+          clientY: rect.top + rect.height * 0.3,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    const labelInput = popout.document.querySelector<HTMLInputElement>(
+      'input[aria-label="Text label"]',
+    );
+    expect(labelInput).not.toBeNull();
+    expect(labelInput instanceof popout.HTMLInputElement).toBe(true);
+
+    await act(async () => {
+      dispatchPopoutKey(labelInput!, "d");
+    });
+    expect(toolButton("Add a text label (T)").getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      dispatchPopoutKey(labelInput!, "Escape");
+    });
+    expect(popout.document.querySelector('input[aria-label="Text label"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Enter on a pop-out-realm button must NOT trigger Done/save.
+    const drawToolButton = toolButton("Draw freehand (D)");
+    expect(drawToolButton instanceof popout.HTMLButtonElement).toBe(true);
+    await act(async () => {
+      drawToolButton.focus();
+      dispatchPopoutKey(drawToolButton, "Enter");
+    });
+    expect(save).not.toHaveBeenCalled();
+
+    // Enter on a non-button pop-out target saves the drawing.
+    await act(async () => {
+      dispatchPopoutKey(overlaySvg, "Enter");
+    });
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+  });
 });

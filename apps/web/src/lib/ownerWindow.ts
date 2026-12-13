@@ -36,3 +36,47 @@ export function isHtmlElementOfAnyWindow(target: EventTarget | null): target is 
   const view = target.ownerDocument.defaultView;
   return target instanceof HTMLElement || (view !== null && target instanceof view.HTMLElement);
 }
+
+/** `instanceof HTMLInputElement` for an element of either window. */
+export function isHtmlInputElementOfAnyWindow(
+  target: EventTarget | null,
+): target is HTMLInputElement {
+  if (!isElementOfAnyWindow(target)) return false;
+  const view = target.ownerDocument.defaultView;
+  return (
+    target instanceof HTMLInputElement || (view !== null && target instanceof view.HTMLInputElement)
+  );
+}
+
+/** `instanceof HTMLTextAreaElement` for an element of either window. */
+export function isHtmlTextAreaElementOfAnyWindow(
+  target: EventTarget | null,
+): target is HTMLTextAreaElement {
+  if (!isElementOfAnyWindow(target)) return false;
+  const view = target.ownerDocument.defaultView;
+  return (
+    target instanceof HTMLTextAreaElement ||
+    (view !== null && target instanceof view.HTMLTextAreaElement)
+  );
+}
+
+/** `instanceof HTMLButtonElement` for an element of either window. */
+export function isHtmlButtonElementOfAnyWindow(
+  target: EventTarget | null,
+): target is HTMLButtonElement {
+  if (!isElementOfAnyWindow(target)) return false;
+  const view = target.ownerDocument.defaultView;
+  return (
+    target instanceof HTMLButtonElement ||
+    (view !== null && target instanceof view.HTMLButtonElement)
+  );
+}
+
+/** `instanceof SVGPathElement` for an element of either window. */
+export function isSvgPathElementOfAnyWindow(target: EventTarget | null): target is SVGPathElement {
+  if (!isElementOfAnyWindow(target)) return false;
+  const view = target.ownerDocument.defaultView;
+  return (
+    target instanceof SVGPathElement || (view !== null && target instanceof view.SVGPathElement)
+  );
+}

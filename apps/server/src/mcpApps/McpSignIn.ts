@@ -10,6 +10,7 @@ import {
   type McpServerTransport,
   type McpServerName,
   type ProjectId,
+  type ProviderInstanceId,
   type ServerSettings as ServerSettingsValue,
   mcpServerTransportSummary,
   mcpServerVariableRecord,
@@ -141,15 +142,68 @@ const make = Effect.gen(function* () {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   /** A sign-in clears the server's startup failure and turns its notice back on. */
   const signedIn = Effect.fn("McpSignIn.signedIn")(
-    function* (server: string, target?: ProviderMcpSignInStartInput) {
-      yield* mcpSessions.clearStartupFailures(
-        (entry) =>
-          entry.name === server &&
-          (target === undefined
-            ? entry.definedBy === "settings"
-            : entry.signIn?.threadId === target.threadId &&
-              entry.signIn.providerThreadId === target.providerThreadId),
-      );
+    function* (
+      server: string,
+      target?: ProviderMcpSignInStartInput & {
+        readonly owner: "onicode" | "agent";
+        readonly instanceId?: ProviderInstanceId;
+      },
+    ) {
+      if (target === undefined) {
+        yield* mcpSessions.clearStartupFailures(
+          (entry) => entry.name === server && entry.definedBy === "settings",
+        );
+      } else {
+        const session = yield* mcpSessions.read(target.threadId);
+        let scope =
+          session !== undefined
+            ? McpProviderSessions.startupFailureScope(session, server)
+            : undefined;
+        // A code-mode sign-in can finish after the thread's provider session idled out; recover
+        // the Onicode scope from the thread's project and current settings.
+        if (scope === undefined && target.owner === "onicode" && Option.isSome(settings)) {
+          const read = yield* Effect.all([
+            settings.value.getSettings,
+            projections.getThreadShell(target.threadId),
+          ]).pipe(Effect.option);
+          if (Option.isSome(read)) {
+            const [current, thread] = read.value;
+            const projectId = thread?.projectId ?? null;
+            const projectOwn =
+              projectId !== null &&
+              current.projectSettingsOverrides[projectId]?.mcpServers?.[server]?.transport !==
+                undefined;
+            scope = projectOwn
+              ? { definedBy: "project", projectId }
+              : { definedBy: "settings", projectId: null };
+          }
+        }
+        const effectiveScope = scope ?? McpProviderSessions.startupFailureScope(undefined, server);
+        const instanceId = target.instanceId ?? session?.providerInstanceId;
+        yield* mcpSessions.clearStartupFailures((entry) => {
+          if (entry.name !== server) return false;
+          if (
+            entry.signIn?.threadId === target.threadId &&
+            entry.signIn.providerThreadId === target.providerThreadId
+          ) {
+            return true;
+          }
+          if (entry.signIn === undefined) return false;
+          if (target.owner === "onicode") {
+            return (
+              scope !== undefined &&
+              entry.definedBy === scope.definedBy &&
+              entry.projectId === scope.projectId
+            );
+          }
+          return (
+            instanceId !== undefined &&
+            entry.instanceId === instanceId &&
+            entry.definedBy === effectiveScope.definedBy &&
+            entry.projectId === effectiveScope.projectId
+          );
+        });
+      }
       if (Option.isNone(settings)) return;
       const current = yield* settings.value.getSettings;
       if (current.dismissedMcpSignIns.includes(server)) {
@@ -233,7 +287,13 @@ const make = Effect.gen(function* () {
         providerThread,
         server: input.server,
       });
-      if (authorizationUrl === null) yield* signedIn(input.server, input);
+      if (authorizationUrl === null) {
+        yield* signedIn(input.server, {
+          ...input,
+          owner: "agent",
+          instanceId: providerThread.providerInstanceId,
+        });
+      }
       return {
         authorizationUrl,
         signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
@@ -263,7 +323,7 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
-        yield* signedIn(input.server, input);
+        yield* signedIn(input.server, { ...input, owner: "onicode" });
         // Code mode reads a fresh token for every request, so its agent session stays as it is.
         yield* codeModeServerChanged(input.server);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
@@ -274,7 +334,11 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
-      yield* signedIn(input.server, input);
+      yield* signedIn(input.server, {
+        ...input,
+        owner: "agent",
+        instanceId: providerThread.providerInstanceId,
+      });
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>
