@@ -9123,3 +9123,4 @@ b99e944426	take	fix(desktop): stop retrying incompatible database migrations (pr
 a5b1bffa68	take	fix(server): only repair database on requested restart via in-memory ReclaimOnExit Deferred (preserved PR #1135/#1142 online reclaim & telemetry)
 0d70732075	take	fix(mobile): stabilize dimmed View wrapper in ThreadListV2Row and simplify ThreadRowOutlineFrame so opacity changes never remount rows mid-tap
 9ba88d552f	take	perf(server): reuse Float32Array gain history in peakLimiter
+3bb732d804	take	fix(web): scale VirtualTablePreview rowHeader width with digit count
