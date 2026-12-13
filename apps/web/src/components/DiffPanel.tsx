@@ -1443,7 +1443,7 @@ export default function DiffPanel({
                                 closeOnClick
                               />
                             }
-                            label={commit.subject}
+                            label={<div dir={textDirection(commit.subject)}>{commit.subject}</div>}
                             side="right"
                           >
                             <span className="flex items-center gap-3">

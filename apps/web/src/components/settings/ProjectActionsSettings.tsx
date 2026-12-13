@@ -14,6 +14,7 @@ import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useOniProjectFileState } from "../../hooks/useOniProjectFileScripts";
 import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { textDirection } from "../../textDirection";
 import { useEnvironments } from "../../state/environments";
 import { projectScriptsPermissionsAtom } from "../../state/server";
 import {
@@ -171,7 +172,12 @@ export function ProjectActionsSettings() {
             >
               <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
               <div className="min-w-0 flex-1">
-                <div className="truncate font-medium">{fileScript.name}</div>
+                <div
+                  dir={textDirection(fileScript.name)}
+                  className="w-fit max-w-full truncate font-medium"
+                >
+                  {fileScript.name}
+                </div>
                 <div className="truncate font-mono text-muted-foreground">{fileScript.command}</div>
               </div>
             </MenuItem>

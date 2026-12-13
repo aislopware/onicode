@@ -9144,3 +9144,13 @@ c3d4c9456c	take	clean script port; regenerated AnnotationStyles.generated.ts via
 69332bfe51	take	clean port
 997eba651a	take	omitted removed apps/mobile-nitro/src/features/thread/ThreadHandoffCard.tsx; classic RN mobile + web + client-runtime ported cleanly
 40b7b08468	take	adopted upstream batched GitLab issues.summaries (RequestResolver + truncation split) into Onicode's summary atom while keeping Onicode's issues.summary / issueSummaries for all trackers, with_labels_details=true label colours, workspace refs, and 10-link sidebar group cap
+4d68ff2b63	take	resolved import conflict in ProjectActionsSettings.tsx
+493b7b171b	take	clean port
+7002b81aa1	take	clean port
+0293139ef5	take	preserved payloadField (PR #1135 cold payloads) and workPagePolicy + Onicode groups-mode fork test
+707d228c0f	take	adopted upstream isUnrepresentablePickedProjectPath + WSL parseWslUncPath trimStart + localized error toast into Onicode's CommandPalette picked?: boolean (covering native picker, WSL picker, and server folder listing)
+543fb334a9	take	clean port
+4686cc9ca9	take	clean port
+5c02dd6482	take	apply textDirection dir to tracked/suggested/browsed folder names in ProjectRepositoriesSettings
+b6450c94b2	take	apply textDirection dir to Spreadsheet sheet tab button while keeping panelTabVariants
+de3cb7a90a	take	clean port

@@ -2,12 +2,14 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@onicode/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
-import { EnvironmentId, ProjectId } from "@onicode/contracts";
-import { scopeProjectRef } from "@onicode/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
+import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
+import { dispatchCommandPalette } from "../commandPaletteStore";
 import { DraftId } from "../composerDraftStore";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
@@ -26,6 +28,11 @@ const scopes = vi.hoisted(() => ({
   findDirectories: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
+  desktopLocalBootstraps: [] as ReadonlyArray<{
+    readonly id: string;
+    readonly httpBaseUrl: string;
+  }>,
+  projects: [] as EnvironmentProject[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
@@ -44,6 +51,8 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
+  scopes.desktopLocalBootstraps = [];
+  scopes.projects = [];
   scopes.browse.mockClear();
   scopes.moveWorkspace.mockClear();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
@@ -78,7 +87,10 @@ vi.mock("../hooks/useSettings", async (original) => ({
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
 vi.mock("../hooks/useScratchProject", () => ({
-  useScratchProject: () => ({ scratchEnvironmentId: () => null }),
+  useScratchProject: () => ({
+    scratchEnvironmentId: () => null,
+    scratchWorkspaceRootFor: () => null,
+  }),
 }));
 vi.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
@@ -90,7 +102,9 @@ vi.mock("../hooks/useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => undefined,
 }));
 vi.mock("../hooks/useOpenPanelPullRequestUrl", () => ({ useOpenPanelPullRequestUrl: () => null }));
-vi.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBootstraps: () => [] }));
+vi.mock("../connection/useDesktopLocalBootstraps", () => ({
+  useDesktopLocalBootstraps: () => scopes.desktopLocalBootstraps,
+}));
 vi.mock("../state/use-atom-command", () => ({
   // The add-project destination step starts a clone and follows its project id.
   useAtomCommand: (command: unknown) =>
@@ -127,6 +141,26 @@ vi.mock("../state/environments", async (original) => ({
           },
         },
       },
+      ...(scopes.desktopLocalBootstraps.length > 0
+        ? [
+            {
+              environmentId: "desktop-local",
+              label: "Desktop Local",
+              displayUrl: scopes.desktopLocalBootstraps[0]!.httpBaseUrl,
+              connection: { phase: "connected" },
+              entry: {
+                target: {
+                  _tag: "BearerConnectionTarget",
+                  connectionId: `local:${scopes.desktopLocalBootstraps[0]!.id}`,
+                },
+              },
+              serverConfig: {
+                environment: { platform: { os: "linux" }, capabilities: {} },
+                settings: { addProjectBaseDirectory: "/workspace/" },
+              },
+            },
+          ]
+        : []),
       ...(scopes.hasRemote
         ? [
             {
@@ -148,7 +182,7 @@ vi.mock("../state/environments", async (original) => ({
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  useProjects: () => [],
+  useProjects: () => scopes.projects,
   useThreadShells: () => [],
   useVisibleThreadShells: () => [],
   useHiddenThreadKeys: () => new Set(),
@@ -308,6 +342,77 @@ const project = (name: string): EnvironmentProject => ({
   createdAt: "2026-03-01T00:00:00.000Z",
   updatedAt: "2026-03-01T00:00:00.000Z",
   scripts: [],
+});
+
+it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
+  setup();
+  scopes.projects = [
+    {
+      id: ProjectId.make("demo"),
+      environmentId,
+      title: "demo",
+      workspaceRoot: "/workspace/demo",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    },
+  ];
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder: async () => "/workspace/demo ",
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  using toast = vi.spyOn(toastManager, "add");
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await act(() =>
+    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+  );
+
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        description:
+          "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+      }),
+    ),
+  );
+  expect(scopes.addProject).not.toHaveBeenCalled();
+  expect(scopes.openDraft).not.toHaveBeenCalled();
+});
+
+it("rejects a picked POSIX folder whose name ends in a space instead of moving a thread workspace to its sibling", async () => {
+  setup();
+  scopes.desktopLocalBootstraps = [{ id: "desktop-local", httpBaseUrl: "http://127.0.0.1:4242" }];
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder: async () => "/workspace/demo ",
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() =>
+    dispatchCommandPalette({
+      _tag: "OpenWorkspaceFolder",
+      target: {
+        thread: scopeThreadRef(
+          EnvironmentId.make("desktop-local"),
+          ThreadId.make("thread-workspace-pick"),
+        ),
+        mode: "directory",
+      },
+    }),
+  );
+  await act(() =>
+    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+  );
+
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent(
+      "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+    );
+  expect(scopes.moveWorkspace).not.toHaveBeenCalled();
 });
 
 it.each([

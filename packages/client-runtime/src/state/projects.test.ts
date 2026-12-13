@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   findProjectByPath,
   inferProjectTitleFromPath,
+  isUnrepresentablePickedProjectPath,
   listedBrowseDirectoryPath,
   resolveProjectPathForDispatch,
 } from "./projects.ts";
@@ -38,5 +39,20 @@ describe("resolveProjectPathForDispatch", () => {
     );
     expect(inferProjectTitleFromPath("//server/share")).toBe("share");
     expect(resolveProjectPathForDispatch("///home/me/../other", null, "Linux")).toBe("/home/other");
+  });
+});
+
+describe("isUnrepresentablePickedProjectPath", () => {
+  it.each([
+    { value: "/srv/demo ", platform: "Linux", expected: true },
+    { value: "/srv/demo /", platform: "darwin", expected: true },
+    { value: "/srv/demo ///", platform: "Linux", expected: true },
+    { value: " /srv/demo", platform: "Linux", expected: true },
+    { value: "/srv/ demo", platform: "Linux", expected: false },
+    { value: "/", platform: "Linux", expected: false },
+    { value: "///", platform: "Linux", expected: false },
+    { value: "C:\\demo ", platform: "Win32", expected: false },
+  ])("returns $expected for $value on $platform", ({ value, platform, expected }) => {
+    expect(isUnrepresentablePickedProjectPath(value, platform)).toBe(expected);
   });
 });
