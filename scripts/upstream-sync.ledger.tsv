@@ -9097,3 +9097,4 @@ f8628b548a	take	clean port
 522e9aa9ce	take	kept Onicode PR #1128 push-driven DesktopLocalBootstraps + createPlatformRegistrationTriggers + routineSpan while adopting upstream single-IPC DesktopBootstrapsRead and trace:false on getLocalEnvironmentBootstraps
 ea553a33d0	take	clean port
 fe47dec7ea	take	clean port
+0b8c248e0e	take	preserved canEditActions guard on importableScripts in ProjectScriptsControl.tsx
