@@ -1572,6 +1572,18 @@ const make = Effect.gen(function* () {
       });
       return merged.exitCode === 0 ? null : "has commits that are not merged or pushed";
     });
+    const indexFingerprint = (adminDir: string | undefined) =>
+      adminDir === undefined
+        ? Effect.succeed<string | null>(null)
+        : fs.stat(path.join(adminDir, "index")).pipe(
+            Effect.map((info) => {
+              const ino = Option.getOrNull(info.ino);
+              const mtime = Option.getOrNull(info.mtime)?.getTime() ?? "";
+              const birthtime = Option.getOrNull(info.birthtime)?.getTime() ?? "";
+              return `${info.dev}:${ino ?? ""}:${info.size}:${mtime}:${birthtime}`;
+            }),
+            Effect.orElseSucceed(() => null),
+          );
     // The checks a single worktree passes before removal, for one checkout of a task folder.
     const inspectCheckout = Effect.fn("StorageCleanup.inspectCheckout")(
       function* (
@@ -1583,8 +1595,11 @@ const make = Effect.gen(function* () {
         unshippedReason: Effect.Effect<string | null, GitCommandError>,
         nestedCheckouts: ReadonlySet<string> = new Set(),
         mergedHead?: string,
+        adminDir?: string,
       ) {
         const gitlinks: Gitlink[] = [];
+        const indexBefore =
+          rules.worktreeKeepWhen === "tracked-changes" ? null : yield* indexFingerprint(adminDir);
         const reason =
           (yield* worktreePathReason(checkoutPath)) ??
           ((yield* branchChanged(checkoutPath, undefined, mergedHead))
@@ -1602,6 +1617,20 @@ const make = Effect.gen(function* () {
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
+        // Refresh root gitlinks if an external Git command replaced the index during measurement.
+        if (rules.worktreeKeepWhen !== "tracked-changes") {
+          const indexAfter = yield* indexFingerprint(adminDir);
+          if (indexBefore === null || indexAfter === null || indexBefore !== indexAfter) {
+            gitlinks.length = 0;
+            const refreshed = yield* localChangesReason(
+              checkoutPath,
+              rules,
+              nestedCheckouts,
+              gitlinks,
+            );
+            if (refreshed !== null) return { keep: refreshed, force: false, bytes };
+          }
+        }
         // Before anything is deleted: a submodule may be the reason this checkout stays whole.
         const submodules = yield* submoduleRemoval(
           checkoutPath,
@@ -2068,10 +2097,12 @@ const make = Effect.gen(function* () {
                     projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
                     inspect: (checkout, phase) =>
                       worktreeAdminDir(checkout.worktreePath).pipe(
-                        Effect.map((adminDir) => adminDirs.set(checkout.worktreePath, adminDir)),
-                        Effect.ignore,
-                        Effect.andThen(
-                          inspectCheckout(
+                        Effect.option,
+                        Effect.flatMap((adminDir) => {
+                          if (Option.isSome(adminDir)) {
+                            adminDirs.set(checkout.worktreePath, adminDir.value);
+                          }
+                          return inspectCheckout(
                             checkout.worktreePath,
                             phase,
                             settings,
@@ -2095,8 +2126,9 @@ const make = Effect.gen(function* () {
                             checkout.worktreePath === taskFolder.projectPath
                               ? mergedHead
                               : undefined,
-                          ),
-                        ),
+                            Option.getOrUndefined(adminDir),
+                          );
+                        }),
                         Effect.tap(({ bytes }) =>
                           Effect.sync(() => checkoutBytes.set(checkout.worktreePath, bytes)),
                         ),

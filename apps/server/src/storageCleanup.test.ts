@@ -1682,6 +1682,126 @@ it.live.each(["with", "without"])(
     ),
 );
 
+it.live(
+  "keeps files inside an uninitialized gitlink committed while measuring a task folder checkout",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const baseFs = yield* FileSystem.FileSystem;
+        let measuredPath = "";
+        let projectCheckout = "";
+        let injected = false;
+        let headCommit = "";
+        let notes = "";
+        let commitLateGitlink: Effect.Effect<void> = Effect.void;
+        const { service, fs, repo, command, setTaskFolders, setThreads, setDeletedThreads } =
+          yield* cleanupFixture({
+            ...ALL_OFF_STORAGE_CLEANUP,
+            worktreeOnDelete: true,
+            worktreeAfterDays: null,
+            worktreeSettledAfterDays: null,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...baseFs,
+              readDirectory: (directory, options) =>
+                Effect.gen(function* () {
+                  if (!injected && measuredPath !== "" && directory === measuredPath) {
+                    injected = true;
+                    yield* commitLateGitlink;
+                  }
+                  return yield* baseFs.readDirectory(directory, options);
+                }),
+            }),
+          );
+        const subRemote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-sub-remote-" });
+        yield* command(subRemote, ["init", "-b", "main"]);
+        yield* command(subRemote, ["config", "user.email", "cleanup@example.test"]);
+        yield* command(subRemote, ["config", "user.name", "Cleanup test"]);
+        yield* fs.writeFileString(`${subRemote}/sub.txt`, "sub\n");
+        yield* command(subRemote, ["add", "."]);
+        yield* command(subRemote, ["commit", "-m", "sub initial"]);
+        yield* command(repo, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          subRemote,
+          "sub",
+        ]);
+        yield* command(repo, ["commit", "-m", "add submodule"]);
+
+        const siblingRepo = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-sibling-" });
+        yield* command(siblingRepo, ["init", "-b", "main"]);
+        yield* command(siblingRepo, ["config", "user.email", "cleanup@example.test"]);
+        yield* command(siblingRepo, ["config", "user.name", "Cleanup test"]);
+        yield* fs.writeFileString(`${siblingRepo}/api.txt`, "api\n");
+        yield* command(siblingRepo, ["add", "."]);
+        yield* command(siblingRepo, ["commit", "-m", "sibling initial"]);
+
+        const context = yield* Layer.build(
+          layerTaskFoldersWithGit({
+            workspaceRoot: repo,
+            trackedFolders: [{ name: "api", path: siblingRepo }],
+            thread: null,
+          }).pipe(Layer.provide(NodeCrypto.layer)),
+        );
+        const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+        const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+        const { taskFolder } = yield* taskFolders.create({
+          plan: plan!,
+          branch: "task",
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        projectCheckout = taskFolder.projectPath;
+        yield* command(projectCheckout, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "update",
+          "--init",
+        ]);
+        headCommit = (yield* command(projectCheckout, ["rev-parse", "HEAD"])).stdout.trim();
+        notes = `${projectCheckout}/lib/notes.txt`;
+        measuredPath = yield* fs.realPath(projectCheckout);
+        commitLateGitlink = Effect.gen(function* () {
+          const existingModules = yield* baseFs.readFileString(`${projectCheckout}/.gitmodules`);
+          yield* baseFs.writeFileString(
+            `${projectCheckout}/.gitmodules`,
+            `${existingModules}\n[submodule "lib"]\n\tpath = lib\n\turl = ../lib\n`,
+          );
+          yield* command(projectCheckout, ["add", ".gitmodules"]);
+          yield* command(projectCheckout, [
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            `160000,${headCommit},lib`,
+          ]);
+          yield* command(projectCheckout, ["commit", "-m", "record late gitlink"]);
+          yield* baseFs.makeDirectory(`${projectCheckout}/lib`);
+          yield* baseFs.writeFileString(notes, "local work\n");
+        }).pipe(Effect.orDie);
+        setTaskFolders(taskFolders);
+        setThreads([]);
+        setDeletedThreads([
+          shell({ branch: "task", worktreePath: projectCheckout, deletedAt: at(-DAY_MS) }),
+        ]);
+
+        const first = yield* service.runNow;
+        expect(injected).toBe(true);
+        expect(first.entries.find((entry) => entry.path === projectCheckout)).toMatchObject({
+          outcome: "kept",
+        });
+        expect(yield* fs.readFileString(notes)).toBe("local work\n");
+
+        yield* fs.remove(notes);
+        yield* service.runNow;
+        expect(yield* fs.exists(taskFolder.root)).toBe(false);
+      }),
+    ),
+);
+
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
   runCleanupTest(
     Effect.gen(function* () {
