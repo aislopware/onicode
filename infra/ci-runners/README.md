@@ -108,6 +108,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.aislopware.onicode-m
 The `macbook` runner group admits only this repository and `release.yml`, `ios-dev-client.yml`,
 `scenarios.yml` and `ci.yml` on main; a workflow that starts using the MacBook needs an entry
 there, in `job-started.sh` and in the agent's routing. To refresh the image, for a new Xcode,
-clone the new Cirrus image to `onicode-mac-base` and provision it again; the cache disk stays.
+stop and delete the existing base (`tart stop onicode-mac-base`, `tart delete onicode-mac-base`),
+then clone the new Cirrus image to `onicode-mac-base` and provision it again; the cache disk stays.
 To stop using the MacBook, `launchctl bootout gui/$(id -u)/dev.aislopware.onicode-mac-agent`:
 the heartbeat goes stale and every Mac job runs hosted.

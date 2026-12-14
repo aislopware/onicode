@@ -30,6 +30,7 @@ final class OniLayoutMetricsView: ExpoView {
         guard next.changed else { return }
         self.hasHinge = next.hasHinge
         self.lastHingeStatus = next.status
+        self.setNeedsLayout()
         self.publishMetrics()
       })
       registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (view: OniLayoutMetricsView, _: UITraitCollection) in

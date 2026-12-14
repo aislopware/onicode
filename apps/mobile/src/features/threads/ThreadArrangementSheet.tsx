@@ -433,6 +433,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       visible
       animationType="slide"
       presentationStyle="fullScreen"
+      supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}
       onRequestClose={props.onClose}
     >
       <GestureHandlerRootView style={{ flex: 1 }}>

@@ -80,12 +80,13 @@ out_path.write_text(
 PYTHON
 
 "$compiler" -typecheck \
+  -module-cache-path "$output/module-cache" \
   -target "$(uname -m)-apple-ios18.0-simulator" \
   -sdk "$sim_sdk" \
   "$output/duo-typecheck.swift"
 echo "iOS Simulator ($sim_version) Duo native controls typecheck passed"
 
-# 2. Run UIKit unit tests for orientation and regular/compact hardware keyboard shortcuts.
+# 2. Run UIKit unit tests for orientation, share presentation, and hardware keyboard shortcuts.
 python3 - "$module_dir" "$output/main.swift" <<'PYTHON'
 import sys
 from pathlib import Path
@@ -100,6 +101,7 @@ orientation = strip_expo((module / "ios/OniWorkspaceOrientationSubscriber.swift"
 layout_metrics = strip_expo((module / "ios/OniLayoutMetricsView.swift").read_text())
 keyboard_raw = strip_expo((module / "ios/OniKeyboardCommandsModule.swift").read_text())
 keyboard_view = keyboard_raw[keyboard_raw.index("public final class OniKeyboardCommandsView") :]
+presentation = strip_expo((module / "ios/OniNativePresentation.swift").read_text())
 tests = (module / "tests/ios/main.swift").read_text()
 
 stubs = """
@@ -117,12 +119,30 @@ final class EventDispatcher {
   var payloads: [[String: Any]] = []
   func callAsFunction(_ payload: [String: Any] = [:]) { payloads.append(payload) }
 }
+struct Promise {
+  func resolve(_ value: Any? = nil) {}
+  func reject(_ error: Error) {}
+  func reject(_ code: String, _ message: String) {}
+}
 """
 
-out_path.write_text(stubs + "\n" + orientation + "\n" + layout_metrics + "\n" + keyboard_view + "\n" + tests)
+out_path.write_text(
+    stubs
+    + "\n"
+    + orientation
+    + "\n"
+    + layout_metrics
+    + "\n"
+    + keyboard_view
+    + "\n"
+    + presentation
+    + "\n"
+    + tests
+)
 PYTHON
 
-"$compiler" -target "$(uname -m)-apple-ios18.0-macabi" -sdk "$mac_sdk" \
+"$compiler" -module-cache-path "$output/module-cache" \
+  -target "$(uname -m)-apple-ios18.0-macabi" -sdk "$mac_sdk" \
   -F "$mac_sdk/System/iOSSupport/System/Library/Frameworks" \
   "$output/main.swift" -o "$output/native-controls-tests"
 "$output/native-controls-tests"

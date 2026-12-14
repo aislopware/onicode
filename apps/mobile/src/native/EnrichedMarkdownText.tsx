@@ -10,7 +10,8 @@ import {
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
+import { shareContent } from "../lib/shareContent";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
@@ -379,7 +380,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const performMenuAction = (url: string, actionId: string) => {
     if (actionId === "enriched-open-link") onLinkPress(url);
     else if (actionId === "enriched-copy-link") copyTextWithHaptic(url);
-    else if (actionId === "enriched-share-link") void Share.share({ message: url });
+    else if (actionId === "enriched-share-link") void shareContent({ message: url });
     else onFileContextMenuAction?.(url, actionId);
   };
   const linkContextMenuItems =

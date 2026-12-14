@@ -741,6 +741,7 @@ export function CommandPalette(props: {
       visible={visible}
       transparent
       animationType="fade"
+      supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}
       onShow={() => inputRef.current?.focus()}
       onRequestClose={() => close()}
       onDismiss={handleDismissed}

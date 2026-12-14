@@ -176,8 +176,8 @@ The workflow passes the planned fingerprint to the native build as
 compute it again during the native build; pass the same variable if the two must agree.
 
 macOS and iOS build on a maintainer's MacBook while it reports in, and on hosted `macos-26`
-runners otherwise ([CI runners](../../infra/ci-runners/README.md)). `release.yml` runs
-`apps/mobile/modules/*/tests/run-ios.sh` before building an iOS release.
+(macOS) / `xcode-27` (iOS) runners otherwise ([CI runners](../../infra/ci-runners/README.md)).
+`release.yml` runs `apps/mobile/modules/*/tests/run-ios.sh` before building an iOS release.
 
 Locally, from `apps/mobile`, whose `eas.json` holds the profiles:
 

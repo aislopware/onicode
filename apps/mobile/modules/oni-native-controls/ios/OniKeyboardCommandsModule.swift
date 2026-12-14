@@ -196,11 +196,30 @@ public final class OniKeyboardCommandsView: ExpoView {
   }
 }
 
-private extension UIView {
+extension UIWindow {
+  var oniFirstResponder: UIResponder? {
+    if let responder = rootViewController?.oniFirstResponder { return responder }
+    return oniSubviewFirstResponder
+  }
+}
+
+extension UIViewController {
   var oniFirstResponder: UIResponder? {
     if isFirstResponder { return self }
+    if let presented = presentedViewController?.oniFirstResponder { return presented }
+    for child in children {
+      if let responder = child.oniFirstResponder { return responder }
+    }
+    if isViewLoaded, let responder = view.oniSubviewFirstResponder { return responder }
+    return nil
+  }
+}
+
+extension UIView {
+  var oniSubviewFirstResponder: UIResponder? {
+    if isFirstResponder { return self }
     for subview in subviews {
-      if let responder = subview.oniFirstResponder { return responder }
+      if let responder = subview.oniSubviewFirstResponder { return responder }
     }
     return nil
   }
