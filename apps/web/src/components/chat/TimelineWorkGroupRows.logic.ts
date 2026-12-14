@@ -1,9 +1,5 @@
 import { toServerClock } from "@onicode/client-runtime/clock";
-import {
-  deferredWorkHiddenCount,
-  liveThoughtLine,
-  liveThoughtSteps,
-} from "@onicode/client-runtime/work-log/presentation";
+import { liveThoughtLine, liveThoughtSteps } from "@onicode/client-runtime/work-log/presentation";
 import type { EnvironmentId } from "@onicode/contracts";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
@@ -62,15 +58,9 @@ export function deriveLiveRecentSteps(input: {
   const maxVisible = Math.max(1, input.maxVisible ?? DEFAULT_MAX_LIVE_STEPS);
   const items: LiveRecentStep[] = [];
   let hiddenFromThoughtTail = 0;
-  let hiddenFromDeferred = 0;
 
   for (let index = 0; index < input.groupedEntries.length; index += 1) {
     const entry = input.groupedEntries[index]!;
-    const deferred = entry.projectedItem?.item.deferredWork;
-    if (deferred !== undefined) {
-      hiddenFromDeferred += deferredWorkHiddenCount(deferred);
-      continue;
-    }
     const isCurrentEntry = entry === input.activeEntry || entry.id === input.activeEntry.id;
 
     if (entry.itemType === "reasoning") {
@@ -130,8 +120,7 @@ export function deriveLiveRecentSteps(input: {
   }
 
   const visible = items.slice(-maxVisible);
-  const hiddenCount =
-    hiddenFromDeferred + hiddenFromThoughtTail + Math.max(0, items.length - visible.length);
+  const hiddenCount = hiddenFromThoughtTail + Math.max(0, items.length - visible.length);
   return { steps: visible, hiddenCount };
 }
 

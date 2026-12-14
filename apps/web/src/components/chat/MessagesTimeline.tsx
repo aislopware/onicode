@@ -84,7 +84,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
 } from "~/icons";
-import { useThreadHistory } from "../../state/entities";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -2302,39 +2301,32 @@ function useDeferredWorkLoading(
   const ctx = use(TimelineRowCtx);
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
   const ref = parseScopedThreadKey(ctx.routeThreadKey);
-  const history = useThreadHistory(ref);
   const environmentId = ref?.environmentId;
   const threadId = ref?.threadId;
-  const anchors = row.deferredWorkItemIds ?? [];
-  const anchorsKey = anchors.join("\n");
-  const load = (onlyUnloaded: boolean) => {
+  const anchorsKey = row.deferredWorkItemIds?.join("\n") ?? "";
+  const [failed, setFailed] = useState(false);
+  const load = () => {
     if (!anchorsKey || environmentId === undefined || threadId === undefined) return;
-    const toLoad = anchorsKey.split("\n").filter((anchorId) => {
-      const workState = history.work?.[anchorId];
-      if (workState?.loading === true) return false;
-      if (onlyUnloaded) {
-        return (workState?.pagesLoaded ?? 0) === 0 && workState?.error == null;
-      }
-      return true;
-    });
-    if (toLoad.length === 0) return;
     void Promise.all(
-      toLoad.map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
+      anchorsKey
+        .split("\n")
+        .map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
+    ).then((results) =>
+      setFailed(
+        results.some((result) => result._tag === "Failure" || result.value._tag === "error"),
+      ),
     );
   };
-  const loadOnExpand = useEffectEvent(() => load(true));
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Restored or newly expanded folds load their first deferred page on demand.
+  const loadOnExpand = useEffectEvent(load);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Restored expanded folds load their deferred server history on mount.
   useEffect(() => {
     if (row.expanded && anchorsKey && environmentId && threadId) loadOnExpand();
   }, [row.expanded, anchorsKey, environmentId, threadId]);
-  const hasError = anchors.some((anchorId) => history.work?.[anchorId]?.error != null);
-  const isFetching = anchors.some((anchorId) => history.work?.[anchorId]?.loading === true);
-  const isInitialPageLoad =
-    isFetching && anchors.every((anchorId) => (history.work?.[anchorId]?.pagesLoaded ?? 0) === 0);
-  const error = anchorsKey && hasError ? gt`Couldn't load work. Click to retry.` : null;
-  const loading = ref !== null && row.expanded && isInitialPageLoad;
+  const error = anchorsKey && failed ? gt`Couldn't load work. Click to retry.` : null;
+  const loading = ref !== null && row.expanded && anchorsKey !== "" && !failed;
   const toggle = () => {
-    if (error && row.expanded) load(false);
+    setFailed(false);
+    if (error && row.expanded) load();
     else onToggle();
   };
 

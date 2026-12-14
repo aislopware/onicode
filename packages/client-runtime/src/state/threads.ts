@@ -63,7 +63,6 @@ import {
   applyHistoryPageMeta,
   applyHistoryRangeMeta,
   clearActiveHistoryLoading,
-  clearWorkHistoryState,
   deferredWorkRequiresDeferredTurnPage,
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
@@ -74,9 +73,7 @@ import {
   mergeRestoredHistoryMessagesIntoProjection,
   nextEarlierHistoryContinuationBudget,
   oldestHistorySeam,
-  withWorkHistoryState,
   type ThreadHistoryMeta,
-  type ThreadWorkHistoryState,
 } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { makeThreadRequestsResolvedAnnouncer } from "./threadRequests.ts";
@@ -239,21 +236,6 @@ function matchesThreadSnapshot(
   );
 }
 
-function resetCachedWorkHistory(work: ThreadHistoryMeta["work"]): ThreadHistoryMeta["work"] {
-  if (work === undefined) return undefined;
-  let changed = false;
-  const next: Record<string, ThreadWorkHistoryState> = {};
-  for (const [anchorId, entry] of Object.entries(work)) {
-    if (entry.loading || entry.error !== null) {
-      changed = true;
-      next[anchorId] = { loading: false, error: null, pagesLoaded: entry.pagesLoaded };
-    } else {
-      next[anchorId] = entry;
-    }
-  }
-  return changed ? next : work;
-}
-
 // Search ranks come from the shell. On a warm reopen, keep the newer cursor in memory
 // and let the next cold resume replay the opens from the saved transcript's own cursor.
 function onlyOpenStatsChanged(
@@ -271,9 +253,7 @@ function onlyOpenStatsChanged(
         item.event.payload.lastVisitedAt?.epochMilliseconds === visitedAt),
   );
 }
-
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
-  const work = resetCachedWorkHistory(value.history.work);
   return {
     ...value,
     data: Option.map(value.data, restoreCachedProjectionVisibility),
@@ -282,12 +262,7 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
         ? value.status
         : statusWithoutLiveData(value.data),
     error: Option.none(),
-    history: {
-      ...value.history,
-      loading: false,
-      error: null,
-      ...(work === undefined ? {} : { work }),
-    },
+    history: { ...value.history, loading: false, error: null },
   };
 }
 
@@ -1129,7 +1104,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ? (gap?.cursor ?? null)
           : current.history.historyCursor;
     const jumping = workAnchorId === undefined && throughEntryId !== undefined;
-    const workJumping = workAnchorId !== undefined && throughEntryId !== undefined;
     const reachesTarget = (item: OrchestrationV2TurnItem) =>
       item.id === throughEntryId || ("messageId" in item && item.messageId === throughEntryId);
     if (current.status === "deleted" || Option.isNone(current.data)) return { _tag: "noop" };
@@ -1161,9 +1135,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       (workAnchorId !== undefined || fromGap || current.history.hasMoreHistory);
     if (!hasOlderHistory && deferredTurnAnchors.length === 0) return { _tag: "noop" };
     if (workAnchorId === undefined && current.history.loading) return { _tag: "busy" };
-    if (workAnchorId !== undefined && current.history.work?.[workAnchorId]?.loading === true) {
-      return { _tag: "busy" };
-    }
     let requestCursor: string | null = initialCursor;
     const holdsPosition = (history: ThreadHistoryMeta, cursor: string | null) =>
       snapshotGeneration === startGeneration &&
@@ -1179,35 +1150,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       workAnchorId !== undefined && workCursor(latest) !== null
         ? { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR }
         : { _tag: "noop" };
-    if (workAnchorId === undefined) {
+    if (workAnchorId === undefined)
       yield* patchHistoryMeta((history) =>
         holdsPosition(history, requestCursor)
           ? { ...history, loading: true, error: null }
           : history,
       );
-    } else {
-      yield* patchHistoryMeta((history) => {
-        const previous = history.work?.[workAnchorId];
-        return withWorkHistoryState(history, workAnchorId, {
-          loading: true,
-          error: null,
-          pagesLoaded: previous?.pagesLoaded ?? 0,
-        });
-      });
-    }
-    const clearStaleWorkLoading = (latest: EnvironmentThreadState): EnvironmentThreadState =>
-      snapshotGeneration === startGeneration &&
-      workAnchorId !== undefined &&
-      latest.history.work?.[workAnchorId]?.loading === true
-        ? {
-            ...latest,
-            history: withWorkHistoryState(latest.history, workAnchorId, {
-              loading: false,
-              error: latest.history.work[workAnchorId]!.error,
-              pagesLoaded: latest.history.work[workAnchorId]!.pagesLoaded,
-            }),
-          }
-        : latest;
     const failLoad = (message: string) =>
       SubscriptionRef.modify(
         state,
@@ -1225,14 +1173,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   history:
                     workAnchorId === undefined
                       ? { ...latest.history, loading: false, error: message }
-                      : withWorkHistoryState(latest.history, workAnchorId, {
-                          loading: false,
-                          error: message,
-                          pagesLoaded: latest.history.work?.[workAnchorId]?.pagesLoaded ?? 0,
-                        }),
+                      : latest.history,
                 },
               ]
-            : [staleResult(latest), clearStaleWorkLoading(latest)],
+            : [staleResult(latest), latest],
       );
     const clearLoadingIfCurrent = () =>
       patchHistoryMeta((history) =>
@@ -1258,7 +1202,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             return { _tag: "loaded" } as const;
           }
           if (workCursorOf(latest, anchorId) === null) continue;
-          const expanded = yield* loadEarlier(throughEntryId, anchorId);
+          const expanded = yield* loadEarlier(undefined, anchorId);
           if (expanded._tag === "error") return yield* failLoad(expanded.message);
           if (expanded._tag === "loaded") expandedAnyDeferredTurn = true;
           latest = yield* SubscriptionRef.get(state);
@@ -1326,11 +1270,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const applied = yield* applyLock.withPermits(1)(
               Effect.gen(function* () {
                 const latest = yield* SubscriptionRef.get(state);
-                if (!isCurrent(latest)) {
-                  const cleared = clearStaleWorkLoading(latest);
-                  if (cleared !== latest) yield* SubscriptionRef.set(state, cleared);
-                  return staleResult(latest);
-                }
+                if (!isCurrent(latest)) return staleResult(latest);
                 if (latest.status === "deleted") return { _tag: "noop" } as const;
                 attempt = undefined;
                 catchUp = [];
@@ -1367,7 +1307,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const reloadedDeferred = workDeferredOf(reloaded, workAnchorId);
             if (reloadedDeferred !== undefined) {
               if (!deferredWorkRequiresDeferredTurnPage(reloadedDeferred)) {
-                return yield* loadEarlier(throughEntryId, workAnchorId);
+                return yield* loadEarlier(undefined, workAnchorId);
               }
               return { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR } as const;
             }
@@ -1377,11 +1317,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             return yield* applyLock.withPermits(1)(
               Effect.gen(function* () {
                 const latest = yield* SubscriptionRef.get(state);
-                if (!isCurrent(latest)) {
-                  const cleared = clearStaleWorkLoading(latest);
-                  if (cleared !== latest) yield* SubscriptionRef.set(state, cleared);
-                  return staleResult(latest);
-                }
+                if (!isCurrent(latest)) return staleResult(latest);
                 yield* setDeleted();
                 return { _tag: "noop" } as const;
               }),
@@ -1404,9 +1340,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             : nextEarlierHistoryContinuationBudget(page, continuationBudget);
         const keepPaging =
           workAnchorId !== undefined
-            ? workJumping &&
-              page.nextCursor !== null &&
-              !page.items.some(({ item }) => reachesTarget(item))
+            ? page.nextCursor !== null
             : page.detached !== true &&
               page.hasMoreHistory &&
               (jumping ? !page.items.some(({ item }) => reachesTarget(item)) : nextBudget !== null);
@@ -1433,7 +1367,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 ThreadHistoryController.ThreadHistoryLoadEarlierResult,
                 EnvironmentThreadState,
               ] => {
-                if (!isCurrent(latest)) return [staleResult(latest), clearStaleWorkLoading(latest)];
+                if (!isCurrent(latest)) return [staleResult(latest), latest];
                 if (Option.isNone(latest.data) || latest.status === "deleted")
                   return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
                 let projection = latest.data.value;
@@ -1443,13 +1377,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   const placed = fromGap || entry.detached === true;
                   history =
                     workAnchorId !== undefined
-                      ? entry.nextCursor === null
-                        ? clearWorkHistoryState({ ...history, expanded: true }, workAnchorId)
-                        : withWorkHistoryState({ ...history, expanded: true }, workAnchorId, {
-                            loading: keepPaging,
-                            error: null,
-                            pagesLoaded: (history.work?.[workAnchorId]?.pagesLoaded ?? 0) + 1,
-                          })
+                      ? { ...history, expanded: true }
                       : placed
                         ? {
                             ...applyHistoryRangeMeta(
@@ -1482,18 +1410,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                     ),
                     entry.items,
                   );
-                  if (entry.deferredTurn === true && history.work !== undefined) {
-                    const activeAnchors = new Set(
-                      projection.visibleTurnItems.flatMap((row) =>
-                        row.item.deferredWork !== undefined ? [String(row.sourceItemId)] : [],
-                      ),
-                    );
-                    for (const trackedId of Object.keys(history.work)) {
-                      if (!activeAnchors.has(trackedId)) {
-                        history = clearWorkHistoryState(history, trackedId);
-                      }
-                    }
-                  }
                   pageCursor = entry.nextCursor ?? pageCursor;
                 }
                 return [
@@ -1522,21 +1438,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         SubscriptionRef.update(state, (latest) => ({
           ...latest,
           history:
-            snapshotGeneration !== startGeneration
+            workAnchorId !== undefined || snapshotGeneration !== startGeneration
               ? latest.history
-              : workAnchorId !== undefined
-                ? latest.history.work?.[workAnchorId]?.loading === true
-                  ? withWorkHistoryState(latest.history, workAnchorId, {
-                      loading: false,
-                      error: latest.history.work[workAnchorId]!.error,
-                      pagesLoaded: latest.history.work[workAnchorId]!.pagesLoaded,
-                    })
-                  : latest.history
-                : requestCursor !== null
-                  ? clearActiveHistoryLoading(requestCursor, latest.history)
-                  : latest.history.historyCursor === null && latest.history.loading
-                    ? { ...latest.history, loading: false }
-                    : latest.history,
+              : requestCursor !== null
+                ? clearActiveHistoryLoading(requestCursor, latest.history)
+                : latest.history.historyCursor === null && latest.history.loading
+                  ? { ...latest.history, loading: false }
+                  : latest.history,
         })),
       ),
     );
@@ -1812,12 +1720,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 ? {
                     acceptBoundedSnapshot: true as const,
                     acceptDeferredWork: true as const,
-                    ...(acceptDeferredTurns
-                      ? {
-                          acceptDeferredTurns: true as const,
-                          acceptDeferredWorkGroups: true as const,
-                        }
-                      : {}),
+                    ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
                     acceptCompactTurnItems: true as const,
                     acceptCompactIds: true as const,
                     acceptPrunedOffWindowMessages: true as const,
