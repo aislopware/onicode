@@ -3357,4 +3357,231 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect((yield* activity())?.holdsDeadline).toBe(false);
       }),
   );
+
+  it.effect(
+    "streams inbox messages over 1 MB without dropping active subagents, error notices, or unread wakes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({
+          prefix: "onicode-antigravity-large-inbox-",
+        });
+        const brain = path.join(profileDirectory, "antigravity-acp", "brain");
+        const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+          const file = path.join(brain, ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+        };
+
+        // 1. Live subagent with a >1 MB `sender: "user"` `stepPayload` message in the parent inbox.
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${CHILD}.json`], {
+          conversationId: CHILD,
+          state: "SUBAGENT_STATE_ALIVE",
+          subagentDescriptor: { role: "Wave I1 Builder" },
+        });
+        yield* writeJson([CHILD, ".system_generated", "messages", "launch.json"], {
+          id: "launch",
+          sender: ROOT,
+          recipient: CHILD,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T19:12:16.809771Z",
+          content: "Build Wave I1",
+          sourceMetadata: {
+            tool: {
+              conversationId: ROOT,
+              toolCall: {
+                id: "call_wave_i1",
+                name: "invoke_subagent",
+                argumentsJson: JSON.stringify({ Role: "Wave I1 Builder", Prompt: "Build Wave I1" }),
+              },
+            },
+          },
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "large-user.json"], {
+          id: "large-user",
+          recipient: ROOT,
+          sender: "user",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T18:53:00.822561Z",
+          stepPayload: "A".repeat(1_600_000),
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "read.json"], {
+          "large-user": true,
+        });
+
+        const workState = yield* readAntigravityChildrenWorkState({
+          profileDirectory,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_wave_i1"],
+        });
+        expect(workState.atWork).toEqual(["call_wave_i1"]);
+
+        const detached = yield* readAntigravityDetachedChildrenAtWork({
+          profileDirectory,
+          rootSessionId: ROOT,
+        });
+        expect(detached.map((entry) => entry.nativeTaskId)).toEqual(["call_wave_i1"]);
+
+        // 2. Unread high-priority message over 1 MB with `stepPayload` still marks a pending reply.
+        yield* writeJson([ROOT, ".system_generated", "messages", "large-unread-wake.json"], {
+          id: "large-unread-wake",
+          recipient: ROOT,
+          sender: "user",
+          stepPayload: `escaped \\"quote\\" ${"B".repeat(1_400_000)}`,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T19:15:00.000000Z",
+        });
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory,
+            sessionId: ROOT,
+          }),
+        ).toBe(true);
+
+        // 3. Oversized error notice (>1 MB `content` before `sourceMetadata`) still settles & fails the child.
+        yield* writeJson([ROOT, ".system_generated", "messages", "large-error.json"], {
+          id: "large-error",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T19:20:00.000000Z",
+          content: `The subagent Wave I1 Builder (self) with id "${CHILD}" encountered an error and has either stopped or failed to start execution: Error 500 \\"boom\\" ${"x".repeat(1_300_000)}`,
+          sourceMetadata: {
+            conversationId: CHILD,
+            rootConversationId: ROOT,
+          },
+        });
+        const failedState = yield* readAntigravityChildrenWorkState({
+          profileDirectory,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_wave_i1"],
+        });
+        expect(failedState.atWork).toEqual([]);
+        expect(failedState.failed.get("call_wave_i1")?.failures[0]?.message).toContain(
+          'Error 500 \\"boom\\"',
+        );
+      }),
+  );
+
+  it.effect(
+    "keeps a reported child at work while a descendant subagent it launched is still working",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({
+          prefix: "onicode-antigravity-descendant-",
+        });
+        const brain = path.join(profileDirectory, "antigravity-acp", "brain");
+        const GRANDCHILD = "33333333-3333-4000-8000-333333333333";
+        const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+          const file = path.join(brain, ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+        };
+
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${CHILD}.json`], {
+          conversationId: CHILD,
+          state: "SUBAGENT_STATE_ALIVE",
+          subagentDescriptor: { role: "Coordinator Child" },
+        });
+        yield* writeJson([CHILD, ".system_generated", "messages", "launch.json"], {
+          id: "launch-child",
+          sender: ROOT,
+          recipient: CHILD,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T10:00:00.000000Z",
+          content: "Coordinate",
+          sourceMetadata: {
+            tool: {
+              conversationId: ROOT,
+              toolCall: {
+                id: "call_tree",
+                name: "invoke_subagent",
+                argumentsJson: JSON.stringify({ Role: "Coordinator Child", Prompt: "Coordinate" }),
+              },
+            },
+          },
+        });
+        // Child sends an interim status update back to ROOT while its grandchild is still working.
+        yield* writeJson([ROOT, ".system_generated", "messages", "interim.json"], {
+          id: "interim",
+          sender: CHILD,
+          recipient: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T10:01:00.000000Z",
+          content: "Waiting for grandchild worker.",
+        });
+        yield* writeJson([CHILD, ".system_generated", "subagents", `${GRANDCHILD}.json`], {
+          conversationId: GRANDCHILD,
+          state: "SUBAGENT_STATE_ALIVE",
+          subagentDescriptor: { role: "Grandchild Worker" },
+        });
+        yield* writeJson([GRANDCHILD, ".system_generated", "messages", "launch.json"], {
+          id: "launch-grandchild",
+          sender: CHILD,
+          recipient: GRANDCHILD,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T10:00:30.000000Z",
+          content: "Do leaf work",
+          sourceMetadata: {
+            tool: {
+              conversationId: CHILD,
+              toolCall: { id: "call_leaf", name: "invoke_subagent" },
+            },
+          },
+        });
+
+        expect(
+          (yield* readAntigravityChildrenWorkState({
+            profileDirectory,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_tree"],
+          })).atWork,
+        ).toEqual(["call_tree"]);
+        expect(
+          (yield* readAntigravityDetachedChildrenAtWork({
+            profileDirectory,
+            rootSessionId: ROOT,
+          })).map((entry) => entry.nativeTaskId),
+        ).toEqual(["call_tree"]);
+
+        // Once the grandchild reports back to CHILD (waking CHILD), CHILD stays at work until it
+        // reports its final synthesis back to ROOT.
+        yield* writeJson([CHILD, ".system_generated", "messages", "grandchild-done.json"], {
+          id: "grandchild-done",
+          sender: GRANDCHILD,
+          recipient: CHILD,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T10:02:00.000000Z",
+          content: "Leaf work complete.",
+        });
+        expect(
+          (yield* readAntigravityChildrenWorkState({
+            profileDirectory,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_tree"],
+          })).atWork,
+        ).toEqual(["call_tree"]);
+
+        yield* writeJson([ROOT, ".system_generated", "messages", "child-final.json"], {
+          id: "child-final",
+          sender: CHILD,
+          recipient: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T10:03:00.000000Z",
+          content: "All leaf work integrated.",
+        });
+        expect(
+          (yield* readAntigravityChildrenWorkState({
+            profileDirectory,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_tree"],
+          })).atWork,
+        ).toEqual([]);
+      }),
+  );
 });
