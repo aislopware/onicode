@@ -55,6 +55,7 @@ const MAX_LARGE_INBOX_SCALAR_CHARS = 4_096;
 const MAX_LARGE_INBOX_CONTENT_CHARS = 65_536;
 const MAX_LARGE_INBOX_JSON_DEPTH = 64;
 const MAX_DESCENDANT_DEPTH = 4;
+const MAX_DESCENDANT_NODES = 128;
 const MAX_INVOKE_ROWS = 200;
 const MAX_SCAN_BYTES = 8 * 1024 * 1024;
 const MAX_CHILDREN = 16;
@@ -1356,6 +1357,7 @@ async function readLargeInboxMessageObject(
   let buf = "";
   let pos = 0;
   let eof = false;
+  let totalBytesRead = 0;
 
   const ensure = async (): Promise<boolean> => {
     while (pos >= buf.length) {
@@ -1367,6 +1369,10 @@ async function readLargeInboxMessageObject(
         pos = 0;
         if (buf.length === 0) return false;
       } else {
+        totalBytesRead += bytesRead;
+        if (totalBytesRead > MAX_LARGE_INBOX_MESSAGE_BYTES) {
+          throw new Error("Inbox message too large");
+        }
         buf = decoder.decode(chunkBuffer.subarray(0, bytesRead), { stream: true });
         pos = 0;
       }
@@ -1560,12 +1566,10 @@ async function readLargeInboxMessageObject(
       let escaped = false;
       while (depth > 0 && (await ensure())) {
         const chunkStart = pos;
-        let captureEnd = -1;
         while (depth > 0 && pos < buf.length) {
           const ch = buf[pos++]!;
           if (capturing && raw.length + (pos - chunkStart) > maxRawChars) {
             capturing = false;
-            captureEnd = chunkStart;
             raw = "";
           }
           if (inString) {
@@ -1586,7 +1590,7 @@ async function readLargeInboxMessageObject(
           }
         }
         if (capturing) {
-          raw += buf.slice(chunkStart, captureEnd === -1 ? pos : captureEnd);
+          raw += buf.slice(chunkStart, pos);
         }
       }
       if (depth !== 0) throw new Error("Unterminated JSON container");
@@ -1621,43 +1625,111 @@ async function readLargeInboxMessageObject(
     return JSON.parse(raw);
   };
 
-  await skipWhitespace();
-  if ((await next()) !== "{") throw new Error("Expected JSON object");
-  const result: Record<string, unknown> = {};
-  await skipWhitespace();
-  if ((await peek()) === "}") {
-    await next();
-  } else {
+  const readJsonObject = async (
+    onField: (key: string | typeof OVERSIZED_JSON_VALUE) => Promise<void>,
+  ): Promise<void> => {
+    await skipWhitespace();
+    if ((await next()) !== "{") throw new Error("Expected JSON object");
+    await skipWhitespace();
+    if ((await peek()) === "}") {
+      await next();
+      return;
+    }
     while (true) {
       await skipWhitespace();
       const key = await readString(MAX_LARGE_INBOX_KEY_CHARS, false);
       await skipWhitespace();
       if ((await next()) !== ":") throw new Error("Expected ':' after JSON object key");
       await skipWhitespace();
-      if (key === "id" || key === "sender" || key === "priority" || key === "timestamp") {
+      await onField(key);
+      await skipWhitespace();
+      const sep = await next();
+      if (sep === "}") return;
+      if (sep !== ",") throw new Error("Expected ',' or '}' in JSON object");
+    }
+  };
+
+  /**
+   * Parses `sourceMetadata` field-by-field so an oversized `tool.toolCall.argumentsJson` (e.g. a
+   * >1 MB launch prompt) never drops `toolCall.id`, `toolCall.name`, `conversationId`, or `stepIndex`.
+   */
+  const readSourceMetadataValue = async (): Promise<unknown> => {
+    await skipWhitespace();
+    if ((await peek()) !== "{") {
+      return await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+    }
+    const meta: Record<string, unknown> = {};
+    await readJsonObject(async (key) => {
+      if (key === "conversationId" || key === "stepIndex") {
         const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
-        if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
-      } else if (key === "content") {
-        const first = await peek();
-        if (first === '"') {
-          const value = await readString(MAX_LARGE_INBOX_CONTENT_CHARS, true);
-          if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
-        } else {
+        if (value === OVERSIZED_JSON_VALUE) throw new Error("Oversized sourceMetadata header");
+        meta[key] = value;
+      } else if (key === "tool") {
+        if ((await peek()) !== "{") {
           const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
-          if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
+          if (value !== OVERSIZED_JSON_VALUE) meta.tool = value;
+          return;
         }
-      } else if (key === "sourceMetadata") {
-        const value = await readBoundedValue(MAX_STEP_BYTES);
-        if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
+        const tool: Record<string, unknown> = {};
+        await readJsonObject(async (toolKey) => {
+          if (toolKey === "conversationId") {
+            const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+            if (value === OVERSIZED_JSON_VALUE) throw new Error("Oversized tool conversationId");
+            tool.conversationId = value;
+          } else if (toolKey === "toolCall") {
+            if ((await peek()) !== "{") {
+              const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+              if (value !== OVERSIZED_JSON_VALUE) tool.toolCall = value;
+              return;
+            }
+            const toolCall: Record<string, unknown> = {};
+            await readJsonObject(async (callKey) => {
+              if (callKey === "id" || callKey === "name") {
+                const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+                if (value === OVERSIZED_JSON_VALUE) throw new Error("Oversized toolCall field");
+                toolCall[callKey] = value;
+              } else if (callKey === "argumentsJson") {
+                const value = await readBoundedValue(MAX_STEP_BYTES);
+                if (value !== OVERSIZED_JSON_VALUE) toolCall.argumentsJson = value;
+              } else {
+                await skipValue();
+              }
+            });
+            tool.toolCall = toolCall;
+          } else {
+            await skipValue();
+          }
+        });
+        meta.tool = tool;
       } else {
         await skipValue();
       }
-      await skipWhitespace();
-      const sep = await next();
-      if (sep === "}") break;
-      if (sep !== ",") throw new Error("Expected ',' or '}' in JSON object");
+    });
+    return meta;
+  };
+
+  const result: Record<string, unknown> = {};
+  await readJsonObject(async (key) => {
+    if (key === "id" || key === "sender" || key === "priority" || key === "timestamp") {
+      const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+      if (value === OVERSIZED_JSON_VALUE) throw new Error("Oversized inbox header field");
+      result[key] = value;
+    } else if (key === "content") {
+      const first = await peek();
+      if (first === '"') {
+        const value = await readString(MAX_LARGE_INBOX_CONTENT_CHARS, true);
+        if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
+      } else {
+        const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+        if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
+      }
+    } else if (key === "sourceMetadata") {
+      const value = await readSourceMetadataValue();
+      if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
+    } else {
+      await skipValue();
     }
-  }
+  });
   await skipWhitespace();
   if ((await peek()) !== undefined) throw new Error("Trailing content after JSON object");
   return result;
@@ -2502,36 +2574,61 @@ async function childAtWorkSinceReport(
 /**
  * A reported child may only have sent an interim update while subagents it launched (recorded under
  * its own `subagents/`) still work; agy kills that whole tree when the root runtime recycles.
+ * Propagates ancestor `stoppedAt` notices down the tree and bounds total visited nodes per walk.
  */
 async function hasDescendantAtWork(
   profileRoot: string,
   parentId: string,
-  depth = 0,
-  visited: ReadonlySet<string> = new Set([parentId]),
+  options: {
+    readonly inheritedStoppedAt?: number | undefined;
+    readonly depth?: number;
+    readonly state?: { readonly visited: Set<string>; remaining: number };
+    readonly rootSessionId?: string;
+  } = {},
 ): Promise<boolean> {
+  const depth = options.depth ?? 0;
   if (depth >= MAX_DESCENDANT_DEPTH) return false;
+  const state = options.state ?? {
+    visited: new Set(
+      options.rootSessionId === undefined ? [parentId] : [options.rootSessionId, parentId],
+    ),
+    remaining: MAX_DESCENDANT_NODES,
+  };
+  if (state.remaining <= 0) return false;
   const childIds = await listDetachedChildIds(profileRoot, parentId);
   if (childIds === undefined || childIds.length === 0) return false;
   let parent: ParentInbox | undefined;
   for (const childId of childIds) {
-    if (visited.has(childId)) continue;
+    if (state.remaining <= 0) return false;
+    if (state.visited.has(childId)) continue;
+    state.visited.add(childId);
+    state.remaining -= 1;
     const record = await readDetachedSubagent(profileRoot, parentId, childId);
     if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
     parent ??= await readParentInbox(profileRoot, parentId).catch(() => undefined);
     if (parent === undefined) return false;
     const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
     if (childInbox === undefined) continue;
+    const effectiveStoppedAt =
+      options.inheritedStoppedAt === undefined
+        ? parent.stoppedAt
+        : parent.stoppedAt === undefined
+          ? options.inheritedStoppedAt
+          : Math.max(options.inheritedStoppedAt, parent.stoppedAt);
+    if (await stoppedByNotice(profileRoot, childId, childInbox, effectiveStoppedAt)) {
+      continue;
+    }
     const report = parent.reported.get(childId);
-    const nextVisited = new Set(visited);
-    nextVisited.add(childId);
     const working =
       (await childAtWorkSinceReport(profileRoot, childId, childInbox, parent.reported, parentId)) ||
       (report?.kind !== "error" &&
         report?.kind !== "canceled" &&
-        (await hasDescendantAtWork(profileRoot, childId, depth + 1, nextVisited)));
-    if (working && !(await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt))) {
-      return true;
-    }
+        (await hasDescendantAtWork(profileRoot, childId, {
+          inheritedStoppedAt: effectiveStoppedAt,
+          depth: depth + 1,
+          state,
+        })));
+    if (working) return true;
   }
   return false;
 }
@@ -2751,7 +2848,10 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
             )) ||
             (report?.kind !== "error" &&
               report?.kind !== "canceled" &&
-              (await hasDescendantAtWork(profileRoot, childId).catch(() => false)));
+              (await hasDescendantAtWork(profileRoot, childId, {
+                inheritedStoppedAt: stoppedAt,
+                rootSessionId: input.rootSessionId,
+              }).catch(() => false)));
           if (!working) {
             if (report?.kind === "error") {
               recordFailure(
@@ -2860,7 +2960,10 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
         )) ||
         (report?.kind !== "error" &&
           report?.kind !== "canceled" &&
-          (await hasDescendantAtWork(profileRoot, childId).catch(() => false)));
+          (await hasDescendantAtWork(profileRoot, childId, {
+            inheritedStoppedAt: parent.stoppedAt,
+            rootSessionId: input.rootSessionId,
+          }).catch(() => false)));
       if (!working) {
         continue;
       }

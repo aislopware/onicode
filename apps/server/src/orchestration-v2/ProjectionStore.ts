@@ -4373,7 +4373,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                               WHERE work_anchor.thread_id = ${threadId}
                                 AND work_anchor.run_id = eligible.run_id
                                 AND work_anchor.status = 'completed'
-                                AND work_anchor.inline_work_output = 0
+                                AND work_anchor.inline_work_output <> 1
                                 AND work_anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
                                 AND work_anchor.ordinal < eligible.ordinal
                             )
@@ -4496,7 +4496,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE anchor.thread_id = ${threadId}
                 AND anchor.run_id = candidate.run_id
                 AND anchor.status = 'completed'
-                AND anchor.inline_work_output = 0
+                AND anchor.inline_work_output <> 1
                 AND anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
             )
         `;
@@ -4715,7 +4715,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OVER (PARTITION BY run_id ORDER BY ordinal) AS segment,
                     CASE WHEN status = 'completed' AND (run_status = 'completed' OR attempt_status = 'superseded')
                       AND type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
-                      AND inline_work_output = 0
+                      AND inline_work_output <> 1
                       AND run_id NOT IN (SELECT run_id FROM blocked_runs)
                       THEN 1 ELSE 0 END AS can_defer
                   FROM eligible AS item
@@ -10606,7 +10606,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE anchor.thread_id = ${threadId}
                     AND anchor.run_id = wanted.value
                     AND anchor.status = 'completed'
-                    AND anchor.inline_work_output = 0
+                    AND anchor.inline_work_output <> 1
                     AND anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
                 )
                 AND (

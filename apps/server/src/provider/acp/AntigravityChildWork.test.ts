@@ -3462,6 +3462,48 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(failedState.failed.get("call_wave_i1")?.failures[0]?.message).toContain(
           'Error 500 \\"boom\\"',
         );
+
+        // 4. Launch message whose `sourceMetadata.tool.toolCall.argumentsJson` exceeds 1 MB still
+        // preserves `toolCall.id` and `toolCall.name` so the child stays tracked.
+        const hugePromptChild = "44444444-4444-4000-8000-444444444444";
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${hugePromptChild}.json`], {
+          conversationId: hugePromptChild,
+          state: "SUBAGENT_STATE_ALIVE",
+          subagentDescriptor: { role: "Huge Prompt Worker" },
+        });
+        yield* writeJson([hugePromptChild, ".system_generated", "messages", "launch.json"], {
+          id: "launch-huge",
+          sender: ROOT,
+          recipient: hugePromptChild,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T19:25:00.000000Z",
+          content: "Fallback prompt",
+          sourceMetadata: {
+            conversationId: ROOT,
+            tool: {
+              conversationId: ROOT,
+              toolCall: {
+                id: "call_huge_prompt",
+                name: "invoke_subagent",
+                argumentsJson: JSON.stringify({
+                  Role: "Huge Prompt Worker",
+                  Prompt: "P".repeat(1_200_000),
+                }),
+              },
+            },
+          },
+        });
+        const hugePromptState = yield* readAntigravityChildrenWorkState({
+          profileDirectory,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_huge_prompt"],
+        });
+        expect(hugePromptState.atWork).toEqual(["call_huge_prompt"]);
+        const hugeDetached = yield* readAntigravityDetachedChildrenAtWork({
+          profileDirectory,
+          rootSessionId: ROOT,
+        });
+        expect(hugeDetached.map((entry) => entry.nativeTaskId)).toContain("call_huge_prompt");
       }),
   );
 
@@ -3574,6 +3616,90 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           priority: "MESSAGE_PRIORITY_HIGH",
           timestamp: "2026-12-13T10:03:00.000000Z",
           content: "All leaf work integrated.",
+        });
+        expect(
+          (yield* readAntigravityChildrenWorkState({
+            profileDirectory,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_tree"],
+          })).atWork,
+        ).toEqual([]);
+
+        // A root-level stop notice propagates down to pre-stop grandchildren even when CHILD is
+        // revived and reports back without reviving or killing GRANDCHILD.
+        const STALE_GRANDCHILD = "55555555-5555-4000-8000-555555555555";
+        yield* writeJson([CHILD, ".system_generated", "subagents", `${STALE_GRANDCHILD}.json`], {
+          conversationId: STALE_GRANDCHILD,
+          state: "SUBAGENT_STATE_ALIVE",
+          subagentDescriptor: { role: "Pre-Stop Grandchild" },
+        });
+        yield* writeJson([STALE_GRANDCHILD, ".system_generated", "messages", "launch.json"], {
+          id: "launch-stale-grandchild",
+          sender: CHILD,
+          recipient: STALE_GRANDCHILD,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T10:03:10.000000Z",
+          content: "Pre-stop work",
+          sourceMetadata: {
+            tool: {
+              conversationId: CHILD,
+              toolCall: { id: "call_stale_leaf", name: "invoke_subagent" },
+            },
+          },
+        });
+        yield* writeJson([STALE_GRANDCHILD, ".system_generated", "messages", "read.json"], {
+          "launch-stale-grandchild": true,
+        });
+        const staleTranscript = path.join(
+          brain,
+          STALE_GRANDCHILD,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        );
+        yield* fs.makeDirectory(path.dirname(staleTranscript), { recursive: true });
+        yield* fs.writeFileString(
+          staleTranscript,
+          `${JSON.stringify({
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-13T10:03:20Z",
+          })}\n`,
+        );
+        // Before root stop, STALE_GRANDCHILD keeps CHILD at work.
+        expect(
+          (yield* readAntigravityChildrenWorkState({
+            profileDirectory,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_tree"],
+          })).atWork,
+        ).toEqual(["call_tree"]);
+        // Root stop notice stops all descendants; reviving CHILD alone does not revive STALE_GRANDCHILD.
+        yield* writeJson([ROOT, ".system_generated", "messages", "root-stop.json"], {
+          id: "root-stop",
+          sender: "system",
+          recipient: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T10:04:00.000000Z",
+          content:
+            "[Notice] All your subagents and background tasks have been stopped due to server restart.",
+        });
+        yield* writeJson([CHILD, ".system_generated", "messages", "revive-child.json"], {
+          id: "revive-child",
+          sender: ROOT,
+          recipient: CHILD,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T10:04:30.000000Z",
+          content: "Finish without grandchild.",
+        });
+        yield* writeJson([ROOT, ".system_generated", "messages", "child-after-stop.json"], {
+          id: "child-after-stop",
+          sender: CHILD,
+          recipient: ROOT,
+          priority: "MESSAGE_PRIORITY_HIGH",
+          timestamp: "2026-12-13T10:05:00.000000Z",
+          content: "Finished.",
         });
         expect(
           (yield* readAntigravityChildrenWorkState({

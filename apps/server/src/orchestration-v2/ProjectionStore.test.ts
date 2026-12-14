@@ -21224,3 +21224,223 @@ it.effect(
       assert.deepStrictEqual(nested, snapshot);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "treats legacy migration-161 inline_work_output = 2 rows as deferrable in both snapshot windows and history pages",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const threadId = ThreadId.make("thread:legacy-inline-work-output-2");
+      const projectId = ProjectId.make("project:legacy-inline-work-output-2");
+      const instanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId, model: "gpt-5.4" };
+      const run1 = RunId.make("run:legacy-inline-work-output-2:1");
+      const run2 = RunId.make("run:legacy-inline-work-output-2:2");
+      const node1 = NodeId.make("node:legacy-inline-work-output-2:1");
+      const node2 = NodeId.make("node:legacy-inline-work-output-2:2");
+      const msg1 = MessageId.make("message:legacy-inline-work-output-2:user:1");
+      const msg2 = MessageId.make("message:legacy-inline-work-output-2:user:2");
+      const reply1 = MessageId.make("message:legacy-inline-work-output-2:reply:1");
+      const reply2 = MessageId.make("message:legacy-inline-work-output-2:reply:2");
+
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: t0,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId,
+          title: "Legacy inline_work_output = 2",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: t0,
+          updatedAt: t0,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      for (const [runId, nodeId, userMessageId, ordinal] of [
+        [run1, node1, msg1, 1],
+        [run2, node2, msg2, 2],
+      ] as const) {
+        yield* store.apply({
+          id: EventId.make(`event:legacy-inline-2:run:${ordinal}`),
+          type: "run.updated",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal,
+            providerInstanceId: instanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId,
+            rootNodeId: nodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+      }
+
+      const baseItem = (id: string, runId: RunId, nodeId: NodeId, ordinal: number) =>
+        ({
+          id: TurnItemId.make(id),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: t0,
+          completedAt: t0,
+          updatedAt: t0,
+        }) as const;
+
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:user1"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run1,
+        occurredAt: t0,
+        payload: {
+          ...baseItem("item:legacy-inline-2:user1", run1, node1, 1),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: msg1,
+          inputIntent: "turn_start",
+          text: "First prompt",
+          attachments: [],
+        },
+      });
+      const cmdCount = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 3;
+      for (let i = 0; i < cmdCount; i++) {
+        yield* store.apply({
+          id: EventId.make(`event:legacy-inline-2:cmd:${i}`),
+          type: "turn-item.updated",
+          threadId,
+          runId: run1,
+          occurredAt: t0,
+          payload: {
+            ...baseItem(`item:legacy-inline-2:cmd:${i}`, run1, node1, 2 + i),
+            type: "command_execution",
+            input: `false # ${i}`,
+            output: "exit status 1",
+            exitCode: 1,
+          },
+        });
+      }
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:reply1"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run1,
+        occurredAt: t0,
+        payload: {
+          ...baseItem("item:legacy-inline-2:reply1", run1, node1, 2 + cmdCount),
+          type: "assistant_message",
+          messageId: reply1,
+          text: "First reply",
+          streaming: false,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:user2"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run2,
+        occurredAt: t0,
+        payload: {
+          ...baseItem("item:legacy-inline-2:user2", run2, node2, 100),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: msg2,
+          inputIntent: "turn_start",
+          text: "Second prompt",
+          attachments: [],
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:reply2"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run2,
+        occurredAt: t0,
+        payload: {
+          ...baseItem("item:legacy-inline-2:reply2", run2, node2, 101),
+          type: "assistant_message",
+          messageId: reply2,
+          text: "Second reply",
+          streaming: false,
+        },
+      });
+
+      // Simulate rows backfilled by preserved Migration 161.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET inline_work_output = 2
+        WHERE thread_id = ${threadId} AND type = 'command_execution'
+      `;
+
+      const window = yield* store.getThreadSnapshotWindow(threadId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        deferWork: "turn",
+      });
+      const windowAnchor = window.projection.visibleTurnItems.find(
+        (row) => row.sourceItemId === "item:legacy-inline-2:cmd:0",
+      );
+      assert.isDefined(windowAnchor?.item.deferredWork);
+      assert.strictEqual(windowAnchor?.item.deferredWork?.itemCount, cmdCount);
+      assert.isUndefined(
+        window.projection.visibleTurnItems.find(
+          (row) => row.sourceItemId === "item:legacy-inline-2:cmd:1",
+        ),
+      );
+
+      const page = yield* store.getThreadHistoryPage(
+        threadId,
+        encodeThreadHistoryCursor({
+          snapshotSequence: window.snapshotSequence,
+          sourceThreadId: threadId,
+          sourceItemId: TurnItemId.make("item:legacy-inline-2:user2"),
+          position: 100,
+        }),
+        undefined,
+        false,
+        "deferred-turns",
+      );
+      const pageAnchor = page.items.find(
+        (row) => row.sourceItemId === "item:legacy-inline-2:cmd:0",
+      );
+      assert.isDefined(pageAnchor?.item.deferredWork);
+      assert.strictEqual(pageAnchor?.item.deferredWork?.itemCount, cmdCount);
+    }).pipe(Effect.provide(layerTest)),
+);
