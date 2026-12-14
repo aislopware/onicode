@@ -198,19 +198,30 @@ public final class OniKeyboardCommandsView: ExpoView {
 
 extension UIWindow {
   var oniFirstResponder: UIResponder? {
-    if let responder = rootViewController?.oniFirstResponder { return responder }
+    if let responder = rootViewController?.oniControllerFirstResponder() { return responder }
     return oniSubviewFirstResponder
   }
 }
 
 extension UIViewController {
-  var oniFirstResponder: UIResponder? {
+  func oniControllerFirstResponder() -> UIResponder? {
+    var visited = Set<ObjectIdentifier>()
+    return oniControllerFirstResponder(visited: &visited)
+  }
+
+  private func oniControllerFirstResponder(visited: inout Set<ObjectIdentifier>) -> UIResponder? {
+    guard visited.insert(ObjectIdentifier(self)).inserted else { return nil }
     if isFirstResponder { return self }
-    if let presented = presentedViewController?.oniFirstResponder { return presented }
-    for child in children {
-      if let responder = child.oniFirstResponder { return responder }
+    // UIKit forwards presentedViewController from children to their presenting ancestor; visited deduplicates.
+    if let presented = presentedViewController,
+       let responder = presented.oniControllerFirstResponder(visited: &visited) {
+      return responder
     }
-    if isViewLoaded, let responder = view.oniSubviewFirstResponder { return responder }
+    for child in children {
+      if let responder = child.oniControllerFirstResponder(visited: &visited) {
+        return responder
+      }
+    }
     return nil
   }
 }

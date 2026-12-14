@@ -380,7 +380,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const performMenuAction = (url: string, actionId: string) => {
     if (actionId === "enriched-open-link") onLinkPress(url);
     else if (actionId === "enriched-copy-link") copyTextWithHaptic(url);
-    else if (actionId === "enriched-share-link") void shareContent({ message: url });
+    else if (actionId === "enriched-share-link")
+      void shareContent({ message: url }).catch(() => undefined);
     else onFileContextMenuAction?.(url, actionId);
   };
   const linkContextMenuItems =

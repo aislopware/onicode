@@ -50,9 +50,9 @@ private func runKeyboardCommandTests() {
   let rootVC = UIViewController()
   let childVC = StubFirstResponderVC()
   rootVC.addChild(childVC)
-  expect(rootVC.oniFirstResponder == nil, "no first responder when child VC is inactive")
+  expect(rootVC.oniControllerFirstResponder() == nil, "no first responder when child VC is inactive")
   childVC.fakeFirstResponder = true
-  expect(rootVC.oniFirstResponder === childVC, "controller first responder must be discovered through child hierarchy")
+  expect(rootVC.oniControllerFirstResponder() === childVC, "controller first responder must be discovered through child hierarchy")
 }
 
 @MainActor
