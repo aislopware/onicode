@@ -67,8 +67,6 @@ import {
   OLDER_THREAD_HISTORY_PAGE_POLICY,
   selectHistoryPageFromCursor,
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
-  THREAD_HISTORY_OUTLINE_PAGE_POLICY,
-  THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
@@ -5117,238 +5115,6 @@ it.effect(
           sqlText.includes("orchestration_v2_projection_runs_hidden_items_idx"),
         ),
       );
-    }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect(
-  "a fork in groups mode keeps inherited history when local work rows exceed 500 but fit the outline page, and skips parent reads once local conversation rows fill it",
-  () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const at = DateTime.makeUnsafe("2026-04-06T00:00:00.000Z");
-      const instanceId = ProviderInstanceId.make("codex");
-      const modelSelection = { instanceId, model: "gpt-5.4" };
-      const parentId = ThreadId.make("thread:fork-groups-parent");
-      const forkId = ThreadId.make("thread:fork-groups-child");
-      const parentRunId = RunId.make("run:fork-groups-parent:1");
-      const createThread = (threadId: ThreadId, forked: boolean) =>
-        store.apply({
-          id: EventId.make(`event:created:${threadId}`),
-          type: "thread.created",
-          threadId,
-          occurredAt: at,
-          payload: {
-            createdBy: "user",
-            creationSource: "web",
-            id: threadId,
-            projectId: ProjectId.make("project:fork-groups"),
-            title: String(threadId),
-            providerInstanceId: instanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: null,
-            lineage: forked
-              ? { parentThreadId: parentId, relationshipToParent: "fork", rootThreadId: parentId }
-              : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: forked ? { type: "run", threadId: parentId, runId: parentRunId } : null,
-            createdAt: at,
-            updatedAt: at,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-        });
-      const writeTurn = Effect.fn(function* (input: {
-        readonly threadId: ThreadId;
-        readonly runId: RunId;
-        readonly status: "completed" | "running";
-        readonly offset: number;
-        readonly interleavedGroups?: number;
-        readonly assistantRows?: number;
-      }) {
-        const nodeId = NodeId.make(`node:${input.runId}`);
-        const userMessageId = MessageId.make(`message:${input.runId}:user`);
-        yield* store.apply({
-          id: EventId.make(`event:${input.runId}`),
-          type: "run.updated",
-          threadId: input.threadId,
-          runId: input.runId,
-          occurredAt: at,
-          payload: {
-            id: input.runId,
-            threadId: input.threadId,
-            ordinal: input.offset + 1,
-            providerInstanceId: instanceId,
-            modelSelection,
-            providerThreadId: null,
-            userMessageId,
-            rootNodeId: nodeId,
-            activeAttemptId: null,
-            status: input.status,
-            requestedAt: at,
-            startedAt: at,
-            completedAt: input.status === "completed" ? at : null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        });
-        const base = (index: number) =>
-          ({
-            id: TurnItemId.make(`turn-item:${input.runId}:${index}`),
-            threadId: input.threadId,
-            runId: input.runId,
-            nodeId,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: input.offset + index,
-            status: "completed",
-            title: null,
-            startedAt: at,
-            completedAt: at,
-            updatedAt: at,
-          }) as const;
-        yield* store.apply({
-          id: EventId.make(`event:${input.runId}:user`),
-          type: "turn-item.updated",
-          threadId: input.threadId,
-          runId: input.runId,
-          occurredAt: at,
-          payload: {
-            ...base(0),
-            type: "user_message",
-            createdBy: "user",
-            creationSource: "web",
-            messageId: userMessageId,
-            inputIntent: "turn_start",
-            text: "Start",
-            attachments: [],
-          },
-        });
-        let cursor = 1;
-        for (let g = 0; g < (input.interleavedGroups ?? 0); g++) {
-          for (let w = 0; w < 3; w++) {
-            yield* store.apply({
-              id: EventId.make(`event:${input.runId}:work:${g}:${w}`),
-              type: "turn-item.updated",
-              threadId: input.threadId,
-              runId: input.runId,
-              occurredAt: at,
-              payload: {
-                ...base(cursor++),
-                type: "command_execution",
-                input: `echo ${g}-${w}`,
-                output: "",
-              },
-            });
-          }
-          yield* store.apply({
-            id: EventId.make(`event:${input.runId}:step:${g}`),
-            type: "turn-item.updated",
-            threadId: input.threadId,
-            runId: input.runId,
-            occurredAt: at,
-            payload: {
-              ...base(cursor++),
-              type: "assistant_message",
-              messageId: MessageId.make(`message:${input.runId}:step:${g}`),
-              text: `Step ${g}`,
-              streaming: false,
-            },
-          });
-        }
-        for (let i = 0; i < (input.assistantRows ?? 0); i++) {
-          yield* store.apply({
-            id: EventId.make(`event:${input.runId}:reply:${i}`),
-            type: "turn-item.updated",
-            threadId: input.threadId,
-            runId: input.runId,
-            occurredAt: at,
-            payload: {
-              ...base(cursor++),
-              type: "assistant_message",
-              messageId: MessageId.make(`message:${input.runId}:reply:${i}`),
-              text: `Reply ${i}`,
-              streaming: false,
-            },
-          });
-        }
-      });
-
-      yield* createThread(parentId, false);
-      yield* writeTurn({
-        threadId: parentId,
-        runId: parentRunId,
-        status: "completed",
-        offset: 0,
-        assistantRows: 5,
-      });
-      yield* createThread(forkId, true);
-      // 601 visible local rows (1 user prompt + 150 x [3 inline commands + 1 reply] = 151
-      // conversation items): exceeds default maxTurnItems (500), but stays below the outline
-      // policy's maxTurnItems (1,500) and maxConversationItems (500).
-      yield* writeTurn({
-        threadId: forkId,
-        runId: RunId.make("run:fork-groups-child:1"),
-        status: "running",
-        offset: 0,
-        interleavedGroups: 150,
-      });
-
-      const outlineWindow = yield* store.getThreadSnapshotWindow(forkId, {
-        rowLimit: THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT,
-        userTurnLimit: THREAD_HISTORY_OUTLINE_PAGE_POLICY.maxUserTurns,
-        deferWork: "groups",
-      });
-      const outlineBounded = buildBoundedThreadProjection({
-        ...outlineWindow,
-        policy: THREAD_HISTORY_OUTLINE_PAGE_POLICY,
-      });
-      assert.isTrue(
-        outlineBounded.projection.visibleTurnItems.some((row) => row.visibility === "inherited"),
-      );
-
-      // Once local conversation items exceed the outline page's 500-conversation cap, parent reads
-      // can be skipped because the outline page still emits a local cursor reaching inherited rows.
-      yield* writeTurn({
-        threadId: forkId,
-        runId: RunId.make("run:fork-groups-child:2"),
-        status: "completed",
-        offset: 700,
-        assistantRows: THREAD_HISTORY_OUTLINE_PAGE_POLICY.maxConversationItems + 5,
-      });
-      const filledOutline = yield* store.getThreadSnapshotWindow(forkId, {
-        rowLimit: THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT,
-        userTurnLimit: THREAD_HISTORY_OUTLINE_PAGE_POLICY.maxUserTurns,
-        deferWork: "groups",
-      });
-      assert.isTrue(
-        filledOutline.projection.visibleTurnItems.every((row) => row.visibility === "local"),
-      );
-      const recentOutline = buildBoundedThreadProjection({
-        ...filledOutline,
-        policy: THREAD_HISTORY_OUTLINE_PAGE_POLICY,
-      });
-      assert.isTrue(recentOutline.hasMoreHistory);
-      assert.isDefined(recentOutline.historyCursor);
-      assert.isDefined(decodeThreadHistoryCursor(recentOutline.historyCursor!).o);
-      let pageCursor: string | null = recentOutline.historyCursor;
-      let sawInherited = false;
-      while (pageCursor !== null) {
-        const page = yield* store.getThreadHistoryPage(forkId, pageCursor);
-        if (page.items.some((row) => row.visibility === "inherited")) {
-          sawInherited = true;
-          break;
-        }
-        pageCursor = page.hasMoreHistory ? page.nextCursor : null;
-      }
-      assert.isTrue(sawInherited);
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -19625,201 +19391,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isTrue(selExpandedIds.has(String(selIntermediate.itemId)));
         assert.isFalse(selExpandedIds.has(String(selSubstantive.itemId)));
         assert.isFalse(selExpandedIds.has(String(selSignoff.itemId)));
-
-        // 7. Conversation-first (`groups`) deferral on an active running turn with 250+ tools:
-        // keeps prior turns, active user prompt, failed completed command (exitCode=1), mid-turn
-        // reply, and live tail inline while deferring each contiguous tool stretch independently.
-        const groupsThread = ThreadId.make("thread:defer-inv:active-groups");
-        yield* createThread(groupsThread, "Active groups thread");
-        let gOrd = 1;
-        const gRun1 = RunId.make("run:defer-inv:grp:1");
-        const gNode1 = NodeId.make("node:defer-inv:grp:1");
-        const gPrompt1 = MessageId.make("msg:defer-inv:grp:1:u");
-        yield* createCompletedRun(groupsThread, gRun1, gNode1, gPrompt1, 1);
-        yield* addUserPrompt(groupsThread, gRun1, gNode1, gPrompt1, gOrd++, "First prompt");
-        for (let i = 0; i < 8; i += 1) {
-          yield* addWork(groupsThread, gRun1, gNode1, gOrd++);
-        }
-        yield* addAssistant(groupsThread, gRun1, gNode1, gOrd++, "First answer");
-
-        const gRun2 = RunId.make("run:defer-inv:grp:2");
-        const gNode2 = NodeId.make("node:defer-inv:grp:2");
-        const gPrompt2 = MessageId.make("msg:defer-inv:grp:2:u");
-        yield* store.apply({
-          id: EventId.make(`evt:run-active:${gRun2}`),
-          threadId: groupsThread,
-          runId: gRun2,
-          nodeId: gNode2,
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          occurredAt: DateTime.makeUnsafe("2026-06-20T00:05:00.000Z"),
-          type: "run.created",
-          payload: {
-            id: gRun2,
-            threadId: groupsThread,
-            ordinal: 2,
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("codex"),
-              model: "gpt-5.4",
-            },
-            providerThreadId: null,
-            userMessageId: gPrompt2,
-            rootNodeId: gNode2,
-            activeAttemptId: null,
-            status: "running",
-            requestedAt: DateTime.makeUnsafe("2026-06-20T00:05:00.000Z"),
-            startedAt: DateTime.makeUnsafe("2026-06-20T00:05:00.000Z"),
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        });
-        yield* addUserPrompt(groupsThread, gRun2, gNode2, gPrompt2, gOrd++, "Long running prompt");
-        const activeGroup1AnchorOrd = gOrd;
-        for (let i = 0; i < 120; i += 1) {
-          yield* addWork(groupsThread, gRun2, gNode2, gOrd++);
-        }
-        // Failed command that reports status="completed" with exitCode=1 must stay inline (inline_work_output=2).
-        const failedCmdOrd = gOrd++;
-        const failedCmdId = TurnItemId.make(`item:${groupsThread}:failed-cmd:${failedCmdOrd}`);
-        yield* store.apply({
-          id: EventId.make(`evt:failed-cmd:${failedCmdOrd}`),
-          threadId: groupsThread,
-          runId: gRun2,
-          nodeId: gNode2,
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          occurredAt: DateTime.makeUnsafe("2026-06-20T00:06:00.000Z"),
-          type: "turn-item.updated",
-          payload: {
-            id: failedCmdId,
-            threadId: groupsThread,
-            runId: gRun2,
-            nodeId: gNode2,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: failedCmdOrd,
-            status: "completed",
-            title: "Failing test",
-            startedAt: DateTime.makeUnsafe("2026-06-20T00:06:00.000Z"),
-            completedAt: DateTime.makeUnsafe("2026-06-20T00:06:00.000Z"),
-            updatedAt: DateTime.makeUnsafe("2026-06-20T00:06:00.000Z"),
-            type: "command_execution",
-            input: "vp test",
-            output: "FAIL",
-            exitCode: 1,
-          },
-        });
-        const midReply = yield* addAssistant(
-          groupsThread,
-          gRun2,
-          gNode2,
-          gOrd++,
-          "Found the failure, fixing now.",
-        );
-        const activeGroup2AnchorOrd = gOrd;
-        for (let i = 0; i < 100; i += 1) {
-          yield* addWork(groupsThread, gRun2, gNode2, gOrd++);
-        }
-        const runningSearchOrd = gOrd++;
-        const runningSearchId = TurnItemId.make(`item:${groupsThread}:search:${runningSearchOrd}`);
-        yield* store.apply({
-          id: EventId.make(`evt:running-search:${runningSearchOrd}`),
-          threadId: groupsThread,
-          runId: gRun2,
-          nodeId: gNode2,
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          occurredAt: DateTime.makeUnsafe("2026-06-20T00:07:00.000Z"),
-          type: "turn-item.updated",
-          payload: {
-            id: runningSearchId,
-            threadId: groupsThread,
-            runId: gRun2,
-            nodeId: gNode2,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: runningSearchOrd,
-            status: "running",
-            title: "Search codebase",
-            startedAt: DateTime.makeUnsafe("2026-06-20T00:07:00.000Z"),
-            completedAt: null,
-            updatedAt: DateTime.makeUnsafe("2026-06-20T00:07:00.000Z"),
-            type: "file_search",
-            pattern: "deferredWork",
-            results: [],
-          },
-        });
-
-        const groupsSnap = yield* store.getThreadSnapshotWindow(groupsThread, {
-          rowLimit: 1_502,
-          userTurnLimit: 30,
-          deferWork: "groups",
-        });
-        const groupsVisibleIds = new Set(
-          groupsSnap.projection.visibleTurnItems.map((row) => String(row.sourceItemId)),
-        );
-        // Prior turn + active prompt + failed command + mid-turn reply + running search are all visible.
-        assert.isTrue(groupsVisibleIds.has(`item:${groupsThread}:u:1`));
-        assert.isTrue(groupsVisibleIds.has(`item:${groupsThread}:u:11`));
-        assert.isTrue(groupsVisibleIds.has(String(failedCmdId)));
-        assert.isTrue(groupsVisibleIds.has(String(midReply.itemId)));
-        assert.isTrue(groupsVisibleIds.has(String(runningSearchId)));
-
-        const group1Anchor = groupsSnap.projection.visibleTurnItems.find(
-          (row) => row.sourceItemId === `item:${groupsThread}:cmd:${activeGroup1AnchorOrd}`,
-        );
-        assert.equal(group1Anchor?.item.deferredWork?.itemCount, 119);
-        assert.deepEqual(group1Anchor?.item.deferredWork?.group?.counts, {
-          command_execution: 119,
-        });
-        assert.isUndefined(group1Anchor?.item.deferredWork?.deferredTurn);
-
-        const group2Anchor = groupsSnap.projection.visibleTurnItems.find(
-          (row) => row.sourceItemId === `item:${groupsThread}:cmd:${activeGroup2AnchorOrd}`,
-        );
-        // Trailing live stretch retains 16 completed tail items + running file_search -> defers 84.
-        assert.equal(group2Anchor?.item.deferredWork?.itemCount, 84);
-        assert.deepEqual(group2Anchor?.item.deferredWork?.group?.counts, {
-          command_execution: 84,
-        });
-
-        // Work-group page loads 60 items on page 1, then remaining 24 on page 2.
-        const gPage1 = yield* store.getThreadHistoryPage(
-          groupsThread,
-          group2Anchor!.item.deferredWork!.cursor,
-          String(group2Anchor!.sourceItemId),
-          false,
-          "work-group",
-        );
-        assert.equal(gPage1.items.length, 60);
-        assert.isNotNull(gPage1.nextCursor);
-        const gPage2 = yield* store.getThreadHistoryPage(
-          groupsThread,
-          gPage1.nextCursor!,
-          String(group2Anchor!.sourceItemId),
-          false,
-          "work-group",
-        );
-        assert.equal(gPage2.items.length, 24);
-        assert.isNull(gPage2.nextCursor);
-
-        // Legacy clients (deferWork="turn") still receive zero active-run deferredWork anchors.
-        const legacyActiveSnap = yield* store.getThreadSnapshotWindow(groupsThread, {
-          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
-          deferWork: "turn",
-        });
-        assert.isFalse(
-          legacyActiveSnap.projection.visibleTurnItems.some(
-            (row) => row.item.runId === gRun2 && row.item.deferredWork !== undefined,
-          ),
-        );
       }),
   );
 
@@ -20698,11 +20269,6 @@ it.effect(
           thread: store.getThread(threadId),
           projection: store.getThreadProjection(threadId),
           snapshot: store.getThreadSnapshot(threadId),
-          windowGroups: store.getThreadSnapshotWindow(threadId, {
-            rowLimit: 50,
-            userTurnLimit: 10,
-            deferWork: "groups",
-          }),
           windowTurn: store.getThreadSnapshotWindow(threadId, {
             rowLimit: 50,
             userTurnLimit: 10,
@@ -20719,7 +20285,7 @@ it.effect(
             historyCursor,
             undefined,
             false,
-            "deferred-groups",
+            "deferred-turns",
           ),
           cmdItem: store.getTurnItem({ threadId, itemId: cmdItemId }),
           failedCmdItem: store.getTurnItem({ threadId, itemId: failedCmdItemId }),
@@ -21656,5 +21222,225 @@ it.effect(
 
       const nested = yield* sql.withTransaction(store.readShellSnapshot()).pipe(Effect.flatten);
       assert.deepStrictEqual(nested, snapshot);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "treats legacy migration-161 inline_work_output = 2 rows as deferrable in both snapshot windows and history pages",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const threadId = ThreadId.make("thread:legacy-inline-work-output-2");
+      const projectId = ProjectId.make("project:legacy-inline-work-output-2");
+      const instanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId, model: "gpt-5.4" };
+      const run1 = RunId.make("run:legacy-inline-work-output-2:1");
+      const run2 = RunId.make("run:legacy-inline-work-output-2:2");
+      const node1 = NodeId.make("node:legacy-inline-work-output-2:1");
+      const node2 = NodeId.make("node:legacy-inline-work-output-2:2");
+      const msg1 = MessageId.make("message:legacy-inline-work-output-2:user:1");
+      const msg2 = MessageId.make("message:legacy-inline-work-output-2:user:2");
+      const reply1 = MessageId.make("message:legacy-inline-work-output-2:reply:1");
+      const reply2 = MessageId.make("message:legacy-inline-work-output-2:reply:2");
+
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: t0,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId,
+          title: "Legacy inline_work_output = 2",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: t0,
+          updatedAt: t0,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      for (const [runId, nodeId, userMessageId, ordinal] of [
+        [run1, node1, msg1, 1],
+        [run2, node2, msg2, 2],
+      ] as const) {
+        yield* store.apply({
+          id: EventId.make(`event:legacy-inline-2:run:${ordinal}`),
+          type: "run.updated",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal,
+            providerInstanceId: instanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId,
+            rootNodeId: nodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+      }
+
+      const baseItem = (id: string, runId: RunId, nodeId: NodeId, ordinal: number) =>
+        ({
+          id: TurnItemId.make(id),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: t0,
+          completedAt: t0,
+          updatedAt: t0,
+        }) as const;
+
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:user1"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run1,
+        occurredAt: t0,
+        payload: {
+          ...baseItem("item:legacy-inline-2:user1", run1, node1, 1),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: msg1,
+          inputIntent: "turn_start",
+          text: "First prompt",
+          attachments: [],
+        },
+      });
+      const cmdCount = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 3;
+      for (let i = 0; i < cmdCount; i++) {
+        yield* store.apply({
+          id: EventId.make(`event:legacy-inline-2:cmd:${i}`),
+          type: "turn-item.updated",
+          threadId,
+          runId: run1,
+          occurredAt: t0,
+          payload: {
+            ...baseItem(`item:legacy-inline-2:cmd:${i}`, run1, node1, 2 + i),
+            type: "command_execution",
+            input: `false # ${i}`,
+            output: "exit status 1",
+            exitCode: 1,
+          },
+        });
+      }
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:reply1"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run1,
+        occurredAt: t0,
+        payload: {
+          ...baseItem("item:legacy-inline-2:reply1", run1, node1, 2 + cmdCount),
+          type: "assistant_message",
+          messageId: reply1,
+          text: "First reply",
+          streaming: false,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:user2"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run2,
+        occurredAt: t0,
+        payload: {
+          ...baseItem("item:legacy-inline-2:user2", run2, node2, 100),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: msg2,
+          inputIntent: "turn_start",
+          text: "Second prompt",
+          attachments: [],
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:legacy-inline-2:reply2"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run2,
+        occurredAt: t0,
+        payload: {
+          ...baseItem("item:legacy-inline-2:reply2", run2, node2, 101),
+          type: "assistant_message",
+          messageId: reply2,
+          text: "Second reply",
+          streaming: false,
+        },
+      });
+
+      // Simulate rows backfilled by preserved Migration 161.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET inline_work_output = 2
+        WHERE thread_id = ${threadId} AND type = 'command_execution'
+      `;
+
+      const window = yield* store.getThreadSnapshotWindow(threadId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        deferWork: "turn",
+      });
+      const windowAnchor = window.projection.visibleTurnItems.find(
+        (row) => row.sourceItemId === "item:legacy-inline-2:cmd:0",
+      );
+      assert.isDefined(windowAnchor?.item.deferredWork);
+      assert.strictEqual(windowAnchor?.item.deferredWork?.itemCount, cmdCount);
+      assert.isUndefined(
+        window.projection.visibleTurnItems.find(
+          (row) => row.sourceItemId === "item:legacy-inline-2:cmd:1",
+        ),
+      );
+
+      const page = yield* store.getThreadHistoryPage(
+        threadId,
+        encodeThreadHistoryCursor({
+          snapshotSequence: window.snapshotSequence,
+          sourceThreadId: threadId,
+          sourceItemId: TurnItemId.make("item:legacy-inline-2:user2"),
+          position: 100,
+        }),
+        undefined,
+        false,
+        "deferred-turns",
+      );
+      const pageAnchor = page.items.find(
+        (row) => row.sourceItemId === "item:legacy-inline-2:cmd:0",
+      );
+      assert.isDefined(pageAnchor?.item.deferredWork);
+      assert.strictEqual(pageAnchor?.item.deferredWork?.itemCount, cmdCount);
     }).pipe(Effect.provide(layerTest)),
 );

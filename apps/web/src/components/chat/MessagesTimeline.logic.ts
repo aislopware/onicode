@@ -38,7 +38,6 @@ import {
   summarizeToolGroup,
   toolGroupAction,
   toolGroupSummaryKind,
-  workGroupTotalItemCount,
   contextCompactionTokenCounts,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
@@ -300,9 +299,6 @@ export function workEntryIsVisibleInGroup(
   entry: WorkLogEntry,
   expandedToolGroupEntry = false,
 ): boolean {
-  if (entry.projectedItem?.item.deferredWork !== undefined) {
-    return true;
-  }
   if (entry.itemType === "reasoning") {
     return Boolean(
       entry.detail?.trim() ||
@@ -630,7 +626,6 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "work-toggle";
-      deferredWorkItemIds?: ReadonlyArray<string>;
       id: string;
       createdAt: string;
       runId?: RunId | null;
@@ -949,13 +944,11 @@ function deriveSupersededAttemptFolds(
     const attempt = firstEntry?.attempt;
     if (firstEntry === undefined || attempt === undefined) continue;
     foldsByAnchorEntryId.set(firstEntry.id, {
-      deferredWorkItemIds: entries.flatMap((entry) => {
-        if (entry.kind !== "work") return [];
-        const deferred = entry.entry.projectedItem?.item.deferredWork;
-        return deferred !== undefined && deferred.group === undefined
-          ? [String(entry.entry.projectedItem!.sourceItemId)]
-          : [];
-      }),
+      deferredWorkItemIds: entries.flatMap((entry) =>
+        entry.kind === "work" && entry.entry.projectedItem?.item.deferredWork
+          ? [String(entry.entry.projectedItem.sourceItemId)]
+          : [],
+      ),
       runId: attempt.runId,
       attemptId: attempt.id,
       anchorEntryId: firstEntry.id,
@@ -1051,16 +1044,12 @@ export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
 
 function timelineEntryEnd(entry: TimelineEntry): string {
   if (entry.kind === "message") return entry.message.updatedAt;
-  const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
-  let end = entry.createdAt;
-  if (item?.deferredWork?.endedAt !== undefined) {
-    end = maxIsoTimestamp(end, DateTime.formatIso(item.deferredWork.endedAt)) ?? end;
-  }
   // Work cut short by Stop or a restart ends when it stopped, not when it started.
-  if (item?.completedAt && (item.status === "interrupted" || item.status === "cancelled")) {
-    end = maxIsoTimestamp(end, DateTime.formatIso(item.completedAt)) ?? end;
+  const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
+  if (!item?.completedAt || (item.status !== "interrupted" && item.status !== "cancelled")) {
+    return entry.createdAt;
   }
-  return end;
+  return maxIsoTimestamp(entry.createdAt, DateTime.formatIso(item.completedAt)) ?? entry.createdAt;
 }
 
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
@@ -1831,18 +1820,13 @@ function timelineRowEntries(
       );
     });
   } else if (visibility !== "showAll") {
-    shown = entries.filter((entry) => {
-      if (entry.kind !== "work") return true;
-      if (!workEntryHiddenByToolCallVisibility(entry.entry, visibility)) return true;
-      const deferred = entry.entry.projectedItem?.item.deferredWork;
-      // Keep deferred-turn / deferred-reasoning anchors so their fold stays reachable, and keep
-      // tool-anchored groups that hide reasoning steps when tool calls are filtered out.
-      return (
-        deferred?.deferredTurn === true ||
-        deferred?.deferredReasoning === true ||
-        (deferred?.group?.counts.reasoning ?? 0) > 0
-      );
-    });
+    shown = entries.filter(
+      (entry) =>
+        entry.kind !== "work" ||
+        !workEntryHiddenByToolCallVisibility(entry.entry, visibility) ||
+        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
+        entry.entry.projectedItem?.item.deferredWork?.deferredTurn === true,
+    );
   }
   return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
 }
@@ -2092,27 +2076,11 @@ export function deriveMessagesTimelineRows(
     }
   }
 
-  const isHiddenDeferredTurnAnchor = (entry: WorkLogEntry) => {
-    if (
-      input.toolCallVisibility === undefined ||
-      input.toolCallVisibility === "showAll" ||
-      input.toolCallVisibility === "zen"
-    ) {
-      return false;
-    }
-    if (!workEntryHiddenByToolCallVisibility(entry, input.toolCallVisibility)) return false;
-    const deferred = entry.projectedItem?.item.deferredWork;
-    // Once page 1 of a multi-page deferredTurn fold loads (`remainingCount !== undefined`),
-    // or when a tool-anchored group holds deferred reasoning, keep the anchor visible so
-    // `<DeferredWorkLoadMoreRow>` can load remaining pages without leaking the hidden tool label.
-    if (
-      (deferred?.deferredTurn === true || deferred?.deferredReasoning === true) &&
-      deferred.remainingCount !== undefined
-    )
-      return false;
-    if ((deferred?.group?.counts.reasoning ?? 0) > 0) return false;
-    return true;
-  };
+  const isHiddenDeferredTurnAnchor = (entry: WorkLogEntry) =>
+    input.toolCallVisibility !== undefined &&
+    input.toolCallVisibility !== "showAll" &&
+    input.toolCallVisibility !== "zen" &&
+    workEntryHiddenByToolCallVisibility(entry, input.toolCallVisibility);
 
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
   if (
@@ -2155,14 +2123,9 @@ export function deriveMessagesTimelineRows(
     workEntryIsVisibleInGroup(entry.entry, true),
   );
   const activeWorkAnchor = activeToolEntries[0];
-  const latestVisibleToolEntry =
-    visibleActiveToolEntries.findLast(
-      (entry) => entry.entry.projectedItem?.item.deferredWork === undefined,
-    ) ?? visibleActiveToolEntries.at(-1);
-  const latestRunningToolEntry = visibleActiveToolEntries.findLast(
-    (entry) =>
-      entry.entry.projectedItem?.item.deferredWork === undefined &&
-      workEntryIsActiveTurnActivity(entry.entry),
+  const latestVisibleToolEntry = visibleActiveToolEntries.at(-1);
+  const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
+    workEntryIsActiveTurnActivity(entry.entry),
   );
   const latestToolKeepsActivityLive =
     latestRunningToolEntry !== undefined ||
@@ -2176,10 +2139,7 @@ export function deriveMessagesTimelineRows(
     workEntryDisplayIndicatesToolFailure(latestVisibleToolEntry.entry);
 
   const latestThoughtEntry = visibleActiveToolEntries.findLast(
-    (entry) =>
-      entry.entry.projectedItem?.item.deferredWork === undefined &&
-      entry.entry.itemType === "reasoning" &&
-      (entry.entry.detail?.trim() ?? "") !== "",
+    (entry) => entry.entry.itemType === "reasoning" && (entry.entry.detail?.trim() ?? "") !== "",
   );
   const activeWorkPlacementEntryId = latestVisibleToolEntry?.id;
   const activeWorkRow =
@@ -2343,15 +2303,10 @@ export function deriveMessagesTimelineRows(
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
       const deferredWorkItemIds = [...turnFold.entryIds].flatMap((entryId) => {
         const entry = timelineEntryById.get(entryId);
-        const deferred =
-          entry?.kind === "work" ? entry.entry.projectedItem?.item.deferredWork : undefined;
-        // Per-group anchors already have their own inline tail and in-group pagination control,
-        // so expanding a run that settled while open does not fire extra fetches per group.
         return entry?.kind === "work" &&
-          deferred !== undefined &&
-          deferred.group === undefined &&
-          !supersededWorkItemIds.has(String(entry.entry.projectedItem!.sourceItemId))
-          ? [String(entry.entry.projectedItem!.sourceItemId)]
+          entry.entry.projectedItem?.item.deferredWork &&
+          !supersededWorkItemIds.has(String(entry.entry.projectedItem.sourceItemId))
+          ? [String(entry.entry.projectedItem.sourceItemId)]
           : [];
       });
       nextRows.push({
@@ -2492,23 +2447,6 @@ export function deriveMessagesTimelineRows(
         });
         continue;
       }
-      const isStandaloneDeferredTurnControl = (entry: WorkLogEntry) => {
-        const deferred = entry.projectedItem?.item.deferredWork;
-        return (
-          (deferred?.deferredTurn === true || deferred?.deferredReasoning === true) &&
-          deferred.remainingCount !== undefined
-        );
-      };
-      if (isStandaloneDeferredTurnControl(timelineEntry.entry)) {
-        nextRows.push({
-          kind: "work",
-          id: timelineEntry.id,
-          createdAt: timelineEntry.createdAt,
-          groupedEntries: [timelineEntry.entry],
-          isExpandedToolGroup: false,
-        });
-        continue;
-      }
       const groupedEntries = [timelineEntry.entry];
       let cursor = index + 1;
       if (!standaloneTrailingWorkEntryIds.has(timelineEntry.id)) {
@@ -2519,7 +2457,6 @@ export function deriveMessagesTimelineRows(
             nextEntry.kind !== "work" ||
             standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
             isHiddenDeferredTurnAnchor(nextEntry.entry) ||
-            isStandaloneDeferredTurnControl(nextEntry.entry) ||
             nextEntry.entry.sourceActivityKind === "context-compaction" ||
             (nextEntry.entry.itemType === "error" &&
               nextEntry.entry.toolLifecycleStatus === "failed") ||
@@ -2578,7 +2515,6 @@ export function deriveMessagesTimelineRows(
           }
         } else if (
           visibleGroupedEntries.length === 1 &&
-          visibleGroupedEntries[0]!.projectedItem?.item.deferredWork?.group === undefined &&
           workLogEntryIsToolLike(visibleGroupedEntries[0]!)
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
@@ -2601,13 +2537,8 @@ export function deriveMessagesTimelineRows(
           const primarySourceEntry = visibleGroupedEntries.find(
             (entry) => entry.toolSource !== undefined,
           );
-          const hasDeferredWork = visibleGroupedEntries.some(
-            (entry) => entry.projectedItem?.item.deferredWork !== undefined,
-          );
           const singleEntry =
-            !hasDeferredWork && visibleGroupedEntries.length === 1
-              ? (visibleGroupedEntries[0] ?? null)
-              : null;
+            visibleGroupedEntries.length === 1 ? (visibleGroupedEntries[0] ?? null) : null;
           const primarySourceKey =
             primarySourceEntry?.toolSource?.key ??
             (singleEntry !== null
@@ -2625,14 +2556,9 @@ export function deriveMessagesTimelineRows(
           const groupToolIcon =
             primarySourceIcon ??
             visibleGroupedEntries.findLast((entry) => entry.toolIcon !== undefined)?.toolIcon;
-          const latestToolEntry =
-            visibleGroupedEntries.findLast(
-              (entry) =>
-                entry.projectedItem?.item.deferredWork === undefined &&
-                workLogEntryIsToolLike(entry),
-            ) ?? visibleGroupedEntries.findLast(workLogEntryIsToolLike);
+          const latestToolEntry = visibleGroupedEntries.findLast(workLogEntryIsToolLike);
           const reasoningDurationMs =
-            !hasDeferredWork && summaryKind === "reasoning"
+            summaryKind === "reasoning"
               ? visibleGroupedEntries.reduce<number | null>((total, entry) => {
                   const item = entry.projectedItem?.item ?? entry.structuredPayload;
                   if (!item?.startedAt || !item.completedAt) return total;
@@ -2643,20 +2569,14 @@ export function deriveMessagesTimelineRows(
                   return (total ?? 0) + delta;
                 }, null)
               : null;
-          const deferredWorkItemIds = visibleGroupedEntries.flatMap((entry) =>
-            entry.projectedItem?.item.deferredWork !== undefined
-              ? [String(entry.projectedItem.sourceItemId)]
-              : [],
-          );
           nextRows.push({
             kind: "work-toggle",
-            ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
             id: `work-toggle:${timelineEntry.id}`,
             historyEndOrdinal: visibleGroupedEntries.at(-1)?.projectedItem?.item.ordinal,
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
             groupId,
-            hiddenCount: workGroupTotalItemCount(visibleGroupedEntries),
+            hiddenCount: visibleGroupedEntries.length,
             expanded,
             summary:
               summaryKind === "reasoning" &&
@@ -3440,8 +3360,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "work-toggle": {
       const bw = b as typeof a;
-      const anchors = a.deferredWorkItemIds ?? [];
-      const nextAnchors = bw.deferredWorkItemIds ?? [];
       return (
         a.createdAt === bw.createdAt &&
         a.runId === bw.runId &&
@@ -3452,9 +3370,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.summaryKind === bw.summaryKind &&
         a.toolSurface === bw.toolSurface &&
         Equal.equals(a.toolIcon, bw.toolIcon) &&
-        a.hasFailure === bw.hasFailure &&
-        anchors.length === nextAnchors.length &&
-        anchors.every((id, index) => id === nextAnchors[index])
+        a.hasFailure === bw.hasFailure
       );
     }
 

@@ -106,7 +106,6 @@ const CLIENT_BOUNDED_OPT_INS = {
   pruneOffWindowMessages: "1",
   deferWork: "1",
   deferTurns: "1",
-  deferWorkGroups: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
   dedupeBodies: "1",
@@ -114,7 +113,6 @@ const CLIENT_HISTORY_OPT_INS = {
   compactItemBodies: "1",
   deferWork: "1",
   deferTurns: "1",
-  deferWorkGroups: "1",
 } satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
@@ -132,7 +130,6 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptBoundedSnapshot: true,
   acceptDeferredWork: true,
   acceptDeferredTurns: true,
-  acceptDeferredWorkGroups: true,
   acceptCompactTurnItems: true,
   acceptCompactIds: true,
   acceptDedupedBodies: true,
@@ -544,18 +541,16 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             ),
           );
 
-          // A turn that is still running defers completed work per group, keeping its prompt and
-          // prior turns in the cold open while older clients still page in 75-row windows.
+          // A turn that is still running cannot defer its work, so it loads in row-budget windows.
           const [finishLongTurn, ...longTurnHistory] = longTurnThreadBatches(provider).toReversed();
           for (const events of longTurnHistory.toReversed()) yield* sink.write({ events });
           const longTurnRunningColdOpenLegacy = yield* readColdOpen("compactTurnItems=1");
           const longTurnRunningColdOpen = yield* readColdOpen(CLIENT_BOUNDED_QUERY);
-          const historyCursor =
-            longTurnRunningColdOpen.cursor ?? longTurnRunningColdOpenLegacy.cursor;
-          if (historyCursor === null) return yield* Effect.die("Expected older long-turn history");
-          const longTurnRunningHistoryPageLegacy = yield* readHistoryPage(historyCursor, "", false);
+          const { cursor } = longTurnRunningColdOpen;
+          if (cursor === null) return yield* Effect.die("Expected older long-turn history");
+          const longTurnRunningHistoryPageLegacy = yield* readHistoryPage(cursor, "", false);
           const longTurnRunningHistoryPage = yield* readHistoryPage(
-            historyCursor,
+            cursor,
             CLIENT_HISTORY_QUERY,
             false,
           );
@@ -568,7 +563,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             return yield* Effect.die("Expected the finished long turn to defer its work");
           const longTurnWorkPage = yield* readHistoryPage(
             workAnchor.item.deferredWork.cursor,
-            `view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1&deferWorkGroups=1`,
+            `view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1`,
             true,
           );
           // Mobile opens a thread over the socket alone.
@@ -662,11 +657,6 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             `/api/orchestration/threads/${STALE_TODO_THREAD_ID}/bounded?${CLIENT_BOUNDED_QUERY}`,
           );
           const staleTodo = (yield* decodeBoundedSnapshot(decoded(staleTodoHttp))).projection;
-          // Conversation-first deferral keeps user prompts visible even during a 600-tool live turn.
-          assert.isAtLeast(
-            staleTodo.visibleTurnItems.filter((row) => row.item.type === "user_message").length,
-            25,
-          );
           // Clients show the diff of the last finished turn from this record.
           assert.include(
             staleTodo.checkpoints.map((checkpoint) => checkpoint.id),

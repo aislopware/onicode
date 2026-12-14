@@ -46,6 +46,16 @@ const INVOKE_SUBAGENT_STEP_TYPE = 127;
 
 // One open reads at most this much; past any bound the batch view stays as it was.
 const MAX_STEP_BYTES = 1024 * 1024;
+// Large inbox files (such as user messages carrying multi-megabyte base64 `stepPayload`
+// attachments) are streamed in bounded chunks while skipping unused fields like `stepPayload`.
+const MAX_LARGE_INBOX_MESSAGE_BYTES = 64 * 1024 * 1024;
+const INBOX_STREAM_CHUNK_BYTES = 64 * 1024;
+const MAX_LARGE_INBOX_KEY_CHARS = 128;
+const MAX_LARGE_INBOX_SCALAR_CHARS = 4_096;
+const MAX_LARGE_INBOX_CONTENT_CHARS = 65_536;
+const MAX_LARGE_INBOX_JSON_DEPTH = 64;
+const MAX_DESCENDANT_DEPTH = 4;
+const MAX_DESCENDANT_NODES = 128;
 const MAX_INVOKE_ROWS = 200;
 const MAX_SCAN_BYTES = 8 * 1024 * 1024;
 const MAX_CHILDREN = 16;
@@ -1329,6 +1339,442 @@ async function readManagedChildFile(
   }
 }
 
+const OVERSIZED_JSON_VALUE = Symbol("OVERSIZED_JSON_VALUE");
+
+const isJsonWhitespace = (ch: string): boolean =>
+  ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
+
+/**
+ * Streams a top-level JSON object from an already-opened inbox message file in bounded chunks,
+ * retaining only the fields read by `ChildMessageSchema` / unread-priority checks and skipping
+ * oversized payloads such as `stepPayload` in O(1) memory.
+ */
+async function readLargeInboxMessageObject(
+  handle: NodeFSP.FileHandle,
+): Promise<Record<string, unknown>> {
+  const chunkBuffer = Buffer.allocUnsafe(INBOX_STREAM_CHUNK_BYTES);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let buf = "";
+  let pos = 0;
+  let eof = false;
+  let totalBytesRead = 0;
+
+  const ensure = async (): Promise<boolean> => {
+    while (pos >= buf.length) {
+      if (eof) return false;
+      const { bytesRead } = await handle.read(chunkBuffer, 0, chunkBuffer.length, null);
+      if (bytesRead === 0) {
+        eof = true;
+        buf = decoder.decode();
+        pos = 0;
+        if (buf.length === 0) return false;
+      } else {
+        totalBytesRead += bytesRead;
+        if (totalBytesRead > MAX_LARGE_INBOX_MESSAGE_BYTES) {
+          throw new Error("Inbox message too large");
+        }
+        buf = decoder.decode(chunkBuffer.subarray(0, bytesRead), { stream: true });
+        pos = 0;
+      }
+    }
+    return true;
+  };
+
+  const peek = async (): Promise<string | undefined> => ((await ensure()) ? buf[pos] : undefined);
+
+  const next = async (): Promise<string | undefined> => {
+    if (!(await ensure())) return undefined;
+    const ch = buf[pos];
+    pos += 1;
+    return ch;
+  };
+
+  const skipWhitespace = async (): Promise<void> => {
+    while (await ensure()) {
+      while (pos < buf.length && isJsonWhitespace(buf[pos]!)) {
+        pos += 1;
+      }
+      if (pos < buf.length) return;
+    }
+  };
+
+  const readString = async (
+    maxRawChars: number,
+    truncate: boolean,
+  ): Promise<string | typeof OVERSIZED_JSON_VALUE> => {
+    if ((await next()) !== '"') throw new Error("Expected JSON string");
+    let raw = "";
+    let capturing = true;
+    let truncated = false;
+    let escaped = false;
+    let unicodeLeft = 0;
+    let closed = false;
+    while (!closed && (await ensure())) {
+      if (!capturing) {
+        while (pos < buf.length) {
+          const ch = buf[pos++]!;
+          if (escaped) {
+            escaped = false;
+          } else if (ch === "\\") {
+            escaped = true;
+          } else if (ch === '"') {
+            closed = true;
+            break;
+          }
+        }
+        continue;
+      }
+      const chunkStart = pos;
+      let captureEnd = -1;
+      while (pos < buf.length) {
+        const ch = buf[pos++]!;
+        if (!escaped && ch === '"') {
+          captureEnd = pos - 1;
+          closed = true;
+          break;
+        }
+        if (
+          capturing &&
+          !escaped &&
+          unicodeLeft === 0 &&
+          raw.length + (pos - 1 - chunkStart) >= maxRawChars
+        ) {
+          captureEnd = pos - 1;
+          capturing = false;
+          truncated = true;
+        }
+        if (escaped) {
+          escaped = false;
+          if (ch === "u") unicodeLeft = 4;
+        } else if (unicodeLeft > 0) {
+          unicodeLeft -= 1;
+        } else if (ch === "\\") {
+          escaped = true;
+        }
+        if (!capturing) {
+          while (pos < buf.length) {
+            const skipCh = buf[pos++]!;
+            if (escaped) {
+              escaped = false;
+            } else if (skipCh === "\\") {
+              escaped = true;
+            } else if (skipCh === '"') {
+              closed = true;
+              break;
+            }
+          }
+          break;
+        }
+      }
+      raw += buf.slice(chunkStart, captureEnd === -1 ? pos : captureEnd);
+    }
+    if (!closed) throw new Error("Unterminated JSON string");
+    if (truncated && !truncate) return OVERSIZED_JSON_VALUE;
+    const parsed: unknown = JSON.parse(`"${raw}"`);
+    if (typeof parsed !== "string") throw new Error("Invalid JSON string");
+    if (truncated && parsed.length > 0) {
+      const last = parsed.charCodeAt(parsed.length - 1);
+      if (last >= 0xd800 && last <= 0xdbff) {
+        return parsed.slice(0, -1);
+      }
+    }
+    return parsed;
+  };
+
+  const skipValue = async (): Promise<void> => {
+    await skipWhitespace();
+    const first = await peek();
+    if (first === undefined) throw new Error("Unexpected EOF in JSON value");
+    if (first === '"') {
+      await next();
+      let escaped = false;
+      while (await ensure()) {
+        while (pos < buf.length) {
+          const ch = buf[pos++]!;
+          if (escaped) {
+            escaped = false;
+          } else if (ch === "\\") {
+            escaped = true;
+          } else if (ch === '"') {
+            return;
+          }
+        }
+      }
+      throw new Error("Unterminated JSON string");
+    }
+    if (first === "{" || first === "[") {
+      await next();
+      let depth = 1;
+      let inString = false;
+      let escaped = false;
+      while (depth > 0 && (await ensure())) {
+        while (depth > 0 && pos < buf.length) {
+          const ch = buf[pos++]!;
+          if (inString) {
+            if (escaped) {
+              escaped = false;
+            } else if (ch === "\\") {
+              escaped = true;
+            } else if (ch === '"') {
+              inString = false;
+            }
+          } else if (ch === '"') {
+            inString = true;
+          } else if (ch === "{" || ch === "[") {
+            depth += 1;
+            if (depth > MAX_LARGE_INBOX_JSON_DEPTH) throw new Error("JSON nesting too deep");
+          } else if (ch === "}" || ch === "]") {
+            depth -= 1;
+          }
+        }
+      }
+      if (depth !== 0) throw new Error("Unterminated JSON container");
+      return;
+    }
+    let consumed = 0;
+    while (await ensure()) {
+      let stopped = false;
+      while (pos < buf.length) {
+        const ch = buf[pos]!;
+        if (isJsonWhitespace(ch) || ch === "," || ch === "}" || ch === "]") {
+          stopped = true;
+          break;
+        }
+        pos += 1;
+        consumed += 1;
+      }
+      if (stopped) break;
+    }
+    if (consumed === 0) throw new Error("Invalid JSON primitive");
+  };
+
+  const readBoundedValue = async (
+    maxRawChars: number,
+  ): Promise<unknown | typeof OVERSIZED_JSON_VALUE> => {
+    await skipWhitespace();
+    const first = await peek();
+    if (first === undefined) throw new Error("Unexpected EOF in JSON value");
+    if (first === '"') {
+      return await readString(maxRawChars, false);
+    }
+    if (first === "{" || first === "[") {
+      await next();
+      let raw = first;
+      let capturing = true;
+      let depth = 1;
+      let inString = false;
+      let escaped = false;
+      while (depth > 0 && (await ensure())) {
+        const chunkStart = pos;
+        while (depth > 0 && pos < buf.length) {
+          const ch = buf[pos++]!;
+          if (capturing && raw.length + (pos - chunkStart) > maxRawChars) {
+            capturing = false;
+            raw = "";
+          }
+          if (inString) {
+            if (escaped) {
+              escaped = false;
+            } else if (ch === "\\") {
+              escaped = true;
+            } else if (ch === '"') {
+              inString = false;
+            }
+          } else if (ch === '"') {
+            inString = true;
+          } else if (ch === "{" || ch === "[") {
+            depth += 1;
+            if (depth > MAX_LARGE_INBOX_JSON_DEPTH) throw new Error("JSON nesting too deep");
+          } else if (ch === "}" || ch === "]") {
+            depth -= 1;
+          }
+        }
+        if (capturing) {
+          raw += buf.slice(chunkStart, pos);
+        }
+      }
+      if (depth !== 0) throw new Error("Unterminated JSON container");
+      return capturing ? JSON.parse(raw) : OVERSIZED_JSON_VALUE;
+    }
+    let raw = "";
+    let oversized = false;
+    while (await ensure()) {
+      const chunkStart = pos;
+      let stopped = false;
+      while (pos < buf.length) {
+        const ch = buf[pos]!;
+        if (isJsonWhitespace(ch) || ch === "," || ch === "}" || ch === "]") {
+          stopped = true;
+          break;
+        }
+        pos += 1;
+      }
+      if (!oversized) {
+        const slice = buf.slice(chunkStart, pos);
+        if (raw.length + slice.length <= maxRawChars) {
+          raw += slice;
+        } else {
+          oversized = true;
+          raw = "";
+        }
+      }
+      if (stopped) break;
+    }
+    if (oversized) return OVERSIZED_JSON_VALUE;
+    if (raw.length === 0) throw new Error("Invalid JSON primitive");
+    return JSON.parse(raw);
+  };
+
+  const readJsonObject = async (
+    onField: (key: string | typeof OVERSIZED_JSON_VALUE) => Promise<void>,
+  ): Promise<void> => {
+    await skipWhitespace();
+    if ((await next()) !== "{") throw new Error("Expected JSON object");
+    await skipWhitespace();
+    if ((await peek()) === "}") {
+      await next();
+      return;
+    }
+    while (true) {
+      await skipWhitespace();
+      const key = await readString(MAX_LARGE_INBOX_KEY_CHARS, false);
+      await skipWhitespace();
+      if ((await next()) !== ":") throw new Error("Expected ':' after JSON object key");
+      await skipWhitespace();
+      await onField(key);
+      await skipWhitespace();
+      const sep = await next();
+      if (sep === "}") return;
+      if (sep !== ",") throw new Error("Expected ',' or '}' in JSON object");
+    }
+  };
+
+  /**
+   * Parses `sourceMetadata` field-by-field so an oversized `tool.toolCall.argumentsJson` (e.g. a
+   * >1 MB launch prompt) never drops `toolCall.id`, `toolCall.name`, `conversationId`, or `stepIndex`.
+   */
+  const readSourceMetadataValue = async (): Promise<unknown> => {
+    await skipWhitespace();
+    if ((await peek()) !== "{") {
+      return await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+    }
+    const meta: Record<string, unknown> = {};
+    await readJsonObject(async (key) => {
+      if (key === "conversationId" || key === "stepIndex") {
+        const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+        if (value === OVERSIZED_JSON_VALUE) throw new Error("Oversized sourceMetadata header");
+        meta[key] = value;
+      } else if (key === "tool") {
+        if ((await peek()) !== "{") {
+          const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+          if (value !== OVERSIZED_JSON_VALUE) meta.tool = value;
+          return;
+        }
+        const tool: Record<string, unknown> = {};
+        await readJsonObject(async (toolKey) => {
+          if (toolKey === "conversationId") {
+            const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+            if (value === OVERSIZED_JSON_VALUE) throw new Error("Oversized tool conversationId");
+            tool.conversationId = value;
+          } else if (toolKey === "toolCall") {
+            if ((await peek()) !== "{") {
+              const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+              if (value !== OVERSIZED_JSON_VALUE) tool.toolCall = value;
+              return;
+            }
+            const toolCall: Record<string, unknown> = {};
+            await readJsonObject(async (callKey) => {
+              if (callKey === "id" || callKey === "name") {
+                const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+                if (value === OVERSIZED_JSON_VALUE) throw new Error("Oversized toolCall field");
+                toolCall[callKey] = value;
+              } else if (callKey === "argumentsJson") {
+                const value = await readBoundedValue(MAX_STEP_BYTES);
+                if (value !== OVERSIZED_JSON_VALUE) toolCall.argumentsJson = value;
+              } else {
+                await skipValue();
+              }
+            });
+            tool.toolCall = toolCall;
+          } else {
+            await skipValue();
+          }
+        });
+        meta.tool = tool;
+      } else {
+        await skipValue();
+      }
+    });
+    return meta;
+  };
+
+  const result: Record<string, unknown> = {};
+  await readJsonObject(async (key) => {
+    if (key === "id" || key === "sender" || key === "priority" || key === "timestamp") {
+      const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+      if (value === OVERSIZED_JSON_VALUE) throw new Error("Oversized inbox header field");
+      result[key] = value;
+    } else if (key === "content") {
+      const first = await peek();
+      if (first === '"') {
+        const value = await readString(MAX_LARGE_INBOX_CONTENT_CHARS, true);
+        if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
+      } else {
+        const value = await readBoundedValue(MAX_LARGE_INBOX_SCALAR_CHARS);
+        if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
+      }
+    } else if (key === "sourceMetadata") {
+      const value = await readSourceMetadataValue();
+      if (value !== OVERSIZED_JSON_VALUE) result[key] = value;
+    } else {
+      await skipValue();
+    }
+  });
+  await skipWhitespace();
+  if ((await peek()) !== undefined) throw new Error("Trailing content after JSON object");
+  return result;
+}
+
+/**
+ * Reads one inbox JSON message inside an already-verified managed directory without following links.
+ * Files up to `MAX_STEP_BYTES` parse directly; larger files (e.g., user prompts with multi-megabyte
+ * `stepPayload` attachments) stream in bounded chunks so they never poison inbox reconciliation.
+ */
+async function readManagedInboxMessage(
+  directoryPath: string,
+  name: string,
+): Promise<unknown | undefined> {
+  const filePath = NodePath.join(directoryPath, name);
+  const info = await NodeFSP.lstat(filePath).catch(() => undefined);
+  if (
+    info === undefined ||
+    info.isSymbolicLink() ||
+    !info.isFile() ||
+    info.size > MAX_LARGE_INBOX_MESSAGE_BYTES
+  ) {
+    return undefined;
+  }
+  const handle = await NodeFSP.open(
+    filePath,
+    NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  ).catch(() => undefined);
+  if (handle === undefined) return undefined;
+  try {
+    const stat = await handle.stat().catch(() => undefined);
+    if (stat === undefined || !stat.isFile() || stat.size > MAX_LARGE_INBOX_MESSAGE_BYTES) {
+      return undefined;
+    }
+    if (stat.size <= MAX_STEP_BYTES) {
+      const raw = await handle.readFile("utf8").catch(() => undefined);
+      if (raw === undefined) return undefined;
+      return JSON.parse(raw);
+    }
+    return await readLargeInboxMessageObject(handle);
+  } finally {
+    await handle.close();
+  }
+}
+
 type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
 
 /**
@@ -1351,9 +1797,8 @@ async function forEachInboxMessage(
   for (let offset = 0; offset < names.length; offset += INBOX_READ_CONCURRENCY) {
     const batch = await Promise.all(
       names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
-        const raw = await readManagedChildFile(inbox.path, name);
-        if (raw === undefined) throw new Error("Unreadable");
-        const parsed: unknown = JSON.parse(raw);
+        const parsed = await readManagedInboxMessage(inbox.path, name);
+        if (parsed === undefined) throw new Error("Unreadable");
         return Option.getOrUndefined(decodeChildMessage(parsed));
       }),
     );
@@ -1656,12 +2101,10 @@ const decodeReadReceipts = Schema.decodeUnknownOption(
 );
 
 const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      id: Schema.optional(Schema.String),
-      priority: Schema.optional(Schema.String),
-    }),
-  ),
+  Schema.Struct({
+    id: Schema.optional(Schema.String),
+    priority: Schema.optional(Schema.String),
+  }),
 );
 
 /** Whether a high-priority message waits unread; `undefined` when the inbox cannot be read in full. */
@@ -1694,8 +2137,8 @@ async function readUnreadWakingInboxMessage(
   if (unreadNames.length > MAX_MESSAGE_FILES) return undefined;
   let unreadable = false;
   for (const name of unreadNames) {
-    const raw = await readManagedChildFile(inbox.path, name);
-    const decoded = raw === undefined ? Option.none() : decodeInboxPriorityMessage(raw);
+    const parsed = await readManagedInboxMessage(inbox.path, name).catch(() => undefined);
+    const decoded = parsed === undefined ? Option.none() : decodeInboxPriorityMessage(parsed);
     if (Option.isNone(decoded)) {
       unreadable = true;
       continue;
@@ -2128,6 +2571,68 @@ async function childAtWorkSinceReport(
   return await hasUnreadWakingInboxMessage(profileRoot, childId, false);
 }
 
+/**
+ * A reported child may only have sent an interim update while subagents it launched (recorded under
+ * its own `subagents/`) still work; agy kills that whole tree when the root runtime recycles.
+ * Propagates ancestor `stoppedAt` notices down the tree and bounds total visited nodes per walk.
+ */
+async function hasDescendantAtWork(
+  profileRoot: string,
+  parentId: string,
+  options: {
+    readonly inheritedStoppedAt?: number | undefined;
+    readonly depth?: number;
+    readonly state?: { readonly visited: Set<string>; remaining: number };
+    readonly rootSessionId?: string;
+  } = {},
+): Promise<boolean> {
+  const depth = options.depth ?? 0;
+  if (depth >= MAX_DESCENDANT_DEPTH) return false;
+  const state = options.state ?? {
+    visited: new Set(
+      options.rootSessionId === undefined ? [parentId] : [options.rootSessionId, parentId],
+    ),
+    remaining: MAX_DESCENDANT_NODES,
+  };
+  if (state.remaining <= 0) return false;
+  const childIds = await listDetachedChildIds(profileRoot, parentId);
+  if (childIds === undefined || childIds.length === 0) return false;
+  let parent: ParentInbox | undefined;
+  for (const childId of childIds) {
+    if (state.remaining <= 0) return false;
+    if (state.visited.has(childId)) continue;
+    state.visited.add(childId);
+    state.remaining -= 1;
+    const record = await readDetachedSubagent(profileRoot, parentId, childId);
+    if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
+    parent ??= await readParentInbox(profileRoot, parentId).catch(() => undefined);
+    if (parent === undefined) return false;
+    const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+    if (childInbox === undefined) continue;
+    const effectiveStoppedAt =
+      options.inheritedStoppedAt === undefined
+        ? parent.stoppedAt
+        : parent.stoppedAt === undefined
+          ? options.inheritedStoppedAt
+          : Math.max(options.inheritedStoppedAt, parent.stoppedAt);
+    if (await stoppedByNotice(profileRoot, childId, childInbox, effectiveStoppedAt)) {
+      continue;
+    }
+    const report = parent.reported.get(childId);
+    const working =
+      (await childAtWorkSinceReport(profileRoot, childId, childInbox, parent.reported, parentId)) ||
+      (report?.kind !== "error" &&
+        report?.kind !== "canceled" &&
+        (await hasDescendantAtWork(profileRoot, childId, {
+          inheritedStoppedAt: effectiveStoppedAt,
+          depth: depth + 1,
+          state,
+        })));
+    if (working) return true;
+  }
+  return false;
+}
+
 const EMPTY_OUTLIVING_WORK_STATE: AcpOutlivingSubagentState = {
   atWork: [],
   failed: new Map(),
@@ -2332,16 +2837,22 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
           } catch {
             continue;
           }
-          if (
-            !(await childAtWorkSinceReport(
+          const report = reported.get(childId);
+          const working =
+            (await childAtWorkSinceReport(
               profileRoot,
               childId,
               childMessages,
               reported,
               input.rootSessionId,
-            ))
-          ) {
-            const report = reported.get(childId);
+            )) ||
+            (report?.kind !== "error" &&
+              report?.kind !== "canceled" &&
+              (await hasDescendantAtWork(profileRoot, childId, {
+                inheritedStoppedAt: stoppedAt,
+                rootSessionId: input.rootSessionId,
+              }).catch(() => false)));
+          if (!working) {
             if (report?.kind === "error") {
               recordFailure(
                 await collectTaskIds(childId, undefined, childMessages),
@@ -2438,15 +2949,22 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       parent ??= await readParentInbox(profileRoot, input.rootSessionId);
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
-      if (
-        !(await childAtWorkSinceReport(
+      const report = parent.reported.get(childId);
+      const working =
+        (await childAtWorkSinceReport(
           profileRoot,
           childId,
           childInbox,
           parent.reported,
           input.rootSessionId,
-        ))
-      ) {
+        )) ||
+        (report?.kind !== "error" &&
+          report?.kind !== "canceled" &&
+          (await hasDescendantAtWork(profileRoot, childId, {
+            inheritedStoppedAt: parent.stoppedAt,
+            rootSessionId: input.rootSessionId,
+          }).catch(() => false)));
+      if (!working) {
         continue;
       }
       if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;

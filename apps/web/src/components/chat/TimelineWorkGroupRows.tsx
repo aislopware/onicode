@@ -15,17 +15,7 @@ import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import {
-  memo,
-  use,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { memo, use, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
@@ -75,10 +65,7 @@ import {
   withLiveToolItem,
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
-import { parseScopedThreadKey } from "@onicode/client-runtime/environment";
-import { useThreadHistory, useTurnItemOutput } from "../../state/entities";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { threadEnvironment } from "../../state/threads";
+import { useTurnItemOutput } from "../../state/entities";
 import {
   deriveLiveRecentSteps,
   formatWorkingTimerNow,
@@ -104,14 +91,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   );
 
   if (nonEmptyEntries.length === 0) return null;
-  const hasDeferredWork = nonEmptyEntries.some(
-    (entry) => entry.projectedItem?.item.deferredWork !== undefined,
-  );
-  if (
-    isExpandedToolGroup &&
-    !hasDeferredWork &&
-    nonEmptyEntries.every((entry) => entry.itemType === "reasoning")
-  ) {
+  if (isExpandedToolGroup && nonEmptyEntries.every((entry) => entry.itemType === "reasoning")) {
     return <ReasoningTraceContent entries={nonEmptyEntries} />;
   }
   if (isExpandedToolGroup) {
@@ -761,7 +741,6 @@ export function LiveWorkEntryTimelineRow({
   const canRevealChevron =
     row.expanded ||
     row.groupedEntries.length > 1 ||
-    row.groupedEntries.some((item) => item.projectedItem?.item.deferredWork !== undefined) ||
     showRecentStepsRail ||
     workEntryIsVisibleInGroup(entry);
 
@@ -1132,38 +1111,6 @@ function LiveRecentStepsRail({
   );
 }
 
-function DeferredWorkGroupAutoLoader({
-  environmentId,
-  threadId,
-  anchorsKey,
-}: {
-  environmentId: NonNullable<ReturnType<typeof parseScopedThreadKey>>["environmentId"];
-  threadId: NonNullable<ReturnType<typeof parseScopedThreadKey>>["threadId"];
-  anchorsKey: string;
-}) {
-  const history = useThreadHistory({ environmentId, threadId });
-  const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
-  const loadFirstPage = useEffectEvent(() => {
-    const toLoad = anchorsKey.split("\n").filter((anchorId) => {
-      const workState = history.work?.[anchorId];
-      return (
-        workState?.loading !== true &&
-        (workState?.pagesLoaded ?? 0) === 0 &&
-        workState?.error == null
-      );
-    });
-    if (toLoad.length === 0) return;
-    void Promise.all(
-      toLoad.map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
-    );
-  });
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Expanding a settled deferred work group loads its first page on demand.
-  useEffect(() => {
-    if (anchorsKey) loadFirstPage();
-  }, [anchorsKey]);
-  return null;
-}
-
 export function WorkGroupToggleTimelineRow({
   row,
 }: {
@@ -1171,28 +1118,17 @@ export function WorkGroupToggleTimelineRow({
 }) {
   const ctx = use(TimelineRowCtx);
   const serverIcon = useMcpServerIcon(row.toolSourceKey);
-  const ref = parseScopedThreadKey(ctx.routeThreadKey);
-  const anchorsKey = row.deferredWorkItemIds?.join("\n") ?? "";
   return (
-    <>
-      {row.expanded && anchorsKey && ref !== null ? (
-        <DeferredWorkGroupAutoLoader
-          environmentId={ref.environmentId}
-          threadId={ref.threadId}
-          anchorsKey={anchorsKey}
-        />
-      ) : null}
-      <WorkGroupHeader
-        label={row.summary}
-        iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
-        toolIcon={row.toolIcon ?? serverIcon}
-        failed={row.hasFailure}
-        expanded={row.expanded}
-        createdAt={row.createdAt}
-        timestampFormat={ctx.timestampFormat}
-        onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
-      />
-    </>
+    <WorkGroupHeader
+      label={row.summary}
+      iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
+      toolIcon={row.toolIcon ?? serverIcon}
+      failed={row.hasFailure}
+      expanded={row.expanded}
+      createdAt={row.createdAt}
+      timestampFormat={ctx.timestampFormat}
+      onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+    />
   );
 }
 
