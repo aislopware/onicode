@@ -163,7 +163,6 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Pressable,
-  Share,
   StyleSheet,
   Text as RNText,
   type ColorValue,
@@ -171,6 +170,7 @@ import {
   View,
   type ViewInstance,
 } from "react-native";
+import { shareContent } from "../../lib/shareContent";
 import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -655,7 +655,7 @@ function AssistantShareButton(props: {
       accessibilityLabel={gt`Share response`}
       onPress={() => {
         void Haptics.selectionAsync();
-        Share.share({ message: props.text }).catch((cause: unknown) =>
+        shareContent({ message: props.text }).catch((cause: unknown) =>
           console.error("Failed to share response.", cause),
         );
       }}

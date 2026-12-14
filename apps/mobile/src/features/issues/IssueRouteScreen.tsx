@@ -29,7 +29,8 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
-import { Platform, Pressable, Share, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
+import { shareContent } from "../../lib/shareContent";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
@@ -708,11 +709,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                         id: "share",
                         title: gt`Share…`,
                         icon: "square.and.arrow.up",
-                        onPress: () =>
-                          // Android ignores `url`; iOS shows a `message` URL as plain text.
-                          void Share.share(
-                            Platform.OS === "ios" ? { url } : { message: url },
-                          ).catch(() => undefined),
+                        onPress: () => void shareContent({ url }).catch(() => undefined),
                       },
                     ]
                   : []),

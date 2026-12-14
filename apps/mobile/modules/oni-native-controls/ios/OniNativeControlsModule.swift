@@ -166,6 +166,10 @@ public final class OniNativeControlsModule: Module {
       try self.shareFile(url: url, title: title, sourceIdentifier: identifier, promise: promise)
     }.runOnQueue(.main)
 
+    AsyncFunction("shareContent") { (message: String?, url: String?, title: String?, promise: Promise) in
+      try self.shareContent(message: message, url: url, title: title, promise: promise)
+    }.runOnQueue(.main)
+
     // Photos names the asset itself, so iOS ignores the Android display name.
     AsyncFunction("saveToMediaLibrary") { (url: URL, mimeType: String, name: String, promise: Promise) in
       Self.saveToMediaLibrary(url: url, mimeType: mimeType, name: name, promise: promise)
@@ -411,6 +415,23 @@ public final class OniNativeControlsModule: Module {
       url: url,
       title: title,
       source: presentationSources.view(for: sourceIdentifier),
+      presenter: presenter,
+      promise: promise
+    )
+  }
+
+  private func shareContent(message: String?, url: String?, title: String?, promise: Promise) throws {
+    guard let presenter = appContext?.utilities?.currentViewController() else {
+      throw NSError(
+        domain: "OniNativePresentation",
+        code: 2,
+        userInfo: [NSLocalizedDescriptionKey: "The presenting screen is no longer open."]
+      )
+    }
+    try presentContentShare(
+      message: message,
+      url: url,
+      title: title,
       presenter: presenter,
       promise: promise
     )

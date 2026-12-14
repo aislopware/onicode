@@ -3,11 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   GCE,
   HOSTED,
+  IOS_HOSTED,
   MAC,
   MAC_HOSTED,
   idleGceRunners,
   macRunsOn,
   overrideFor,
+  parseJobArgs,
   parseRunnerVms,
   plan,
   syncAndWakeGceVms,
@@ -221,6 +223,42 @@ describe("route-runners", () => {
         ...change,
       }),
     ).toEqual(expected);
+  });
+
+  it("routes iOS jobs to xcode-27 when self-hosted Mac is unavailable and to MAC when fresh", () => {
+    expect(
+      macRunsOn({
+        repository,
+        ref: "refs/heads/main",
+        eventName: "workflow_dispatch",
+        heartbeat: undefined,
+        now: 1000,
+        hosted: IOS_HOSTED,
+      }),
+    ).toBe("xcode-27");
+    expect(
+      macRunsOn({
+        repository,
+        ref: "refs/heads/main",
+        eventName: "workflow_dispatch",
+        heartbeat: "940",
+        now: 1000,
+        hosted: IOS_HOSTED,
+      }),
+    ).toEqual(MAC);
+  });
+
+  it("splits positional Linux, --mac, and --ios job flags cleanly", () => {
+    expect(parseJobArgs(["test_server-1", "--mac", "macos", "--ios", "ios", "build"])).toEqual({
+      jobs: ["test_server-1"],
+      macJobs: ["macos"],
+      iosJobs: ["ios", "build"],
+    });
+    expect(parseJobArgs(["--ios", "mobile_native_ios"])).toEqual({
+      jobs: [],
+      macJobs: [],
+      iosJobs: ["mobile_native_ios"],
+    });
   });
 
   it("keeps another repository off GCE runners", () => {

@@ -74,6 +74,7 @@ import {
   consumeInitialAppURL,
   fileLinkPath,
   restoreDraftLinkState,
+  rootLinkResetAction,
   shouldHandleAppLink,
 } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
@@ -122,6 +123,7 @@ import {
 import {
   prepareWorkspaceDetailLink,
   workspaceDetailLinkAction,
+  workspaceDetailOfLinkState,
 } from "./features/layout/workspace/workspace-detail-selection";
 import { startOpeningDetail } from "./features/layout/workspace/useSelectWorkspaceDetail";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
@@ -170,6 +172,15 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+function defaultLinkAction(
+  state: Parameters<typeof getActionFromState>[0],
+  options: Parameters<typeof getActionFromState>[1],
+  current: NavigationState | undefined,
+): ReturnType<typeof getActionFromState> {
+  const action = getActionFromState(state, options);
+  return action?.type === "RESET" ? (rootLinkResetAction(state, current) ?? action) : action;
+}
+
 const appLinking = {
   prefixes: [Linking.createURL("/"), "onicode://", "onicode-dev://", "onicode-preview://"],
   config: { initialRouteName: "Home" },
@@ -187,20 +198,22 @@ const appLinking = {
   ): ReturnType<typeof getActionFromState> => {
     const current = rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined;
     const selection = workspaceDetailLinkAction(state);
-    if (selection) {
-      if (!prepareWorkspaceDetailLink(selection.payload.detail)) {
-        // Cold start before AdaptiveWorkspaceLayout mounts: clear reopened marker and preload thread.
-        if (selection.payload.detail.name === "Thread") markWorkspaceThreadReopened(undefined);
-        startOpeningDetail(selection.payload.detail);
-      }
-    }
-    return (
+    const special = pairingFormLinkAction(state, current) ?? settingsLinkAction(state, current);
+    const action =
       // Our router handles the selection; React Navigation's type only lists its own actions.
       (selection as ReturnType<typeof getActionFromState>) ??
-      pairingFormLinkAction(state, current) ??
-      settingsLinkAction(state, current) ??
-      getActionFromState(state, options)
-    );
+      special ??
+      defaultLinkAction(state, options, current);
+    const detail =
+      selection?.payload.detail ?? (special ? undefined : workspaceDetailOfLinkState(state));
+    if (detail) {
+      if (!prepareWorkspaceDetailLink(detail)) {
+        // Cold start before AdaptiveWorkspaceLayout mounts: clear reopened marker and preload thread.
+        if (detail.name === "Thread") markWorkspaceThreadReopened(undefined);
+        startOpeningDetail(detail);
+      }
+    }
+    return action;
   },
   getStateFromPath: getAppStateFromPath,
 };

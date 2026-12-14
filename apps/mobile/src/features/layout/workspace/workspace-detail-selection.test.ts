@@ -6,6 +6,7 @@ import {
   selectWorkspaceDetail,
   setNativelyPoppingWorkspaceRoute,
   workspaceDetailLinkAction,
+  workspaceDetailOfLinkState,
   workspaceDetailRouter,
   workspacePageStillShows,
   type WorkspaceDetail,
@@ -141,6 +142,25 @@ describe("workspaceDetailLinkAction", () => {
     );
     expect(
       workspaceDetailLinkAction({
+        routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAppearance" }],
+      }),
+    ).toBeUndefined();
+  });
+
+  it("extracts the base detail route for multi-route links such as draft sub-pages", () => {
+    const draft = { name: "Thread", params: { draft: { environmentId: "env" } } } as const;
+    expect(
+      workspaceDetailOfLinkState({
+        routes: [{ name: "Home" }, draft, { name: "ThreadFiles", params: { path: "README.md" } }],
+      }),
+    ).toEqual(draft);
+    expect(
+      workspaceDetailLinkAction({
+        routes: [{ name: "Home" }, draft, { name: "ThreadFiles", params: { path: "README.md" } }],
+      }),
+    ).toBeUndefined();
+    expect(
+      workspaceDetailOfLinkState({
         routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAppearance" }],
       }),
     ).toBeUndefined();

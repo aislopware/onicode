@@ -91,6 +91,89 @@ final class OniContextSheetSizeView: ExpoView {
   }
 }
 
+struct SharePresentationContext {
+  let isPad: Bool
+  let presenterSizeClass: UIUserInterfaceSizeClass
+  let windowSizeClass: UIUserInterfaceSizeClass?
+  let sourceAttached: Bool
+
+  init(
+    isPad: Bool,
+    presenterSizeClass: UIUserInterfaceSizeClass,
+    windowSizeClass: UIUserInterfaceSizeClass?,
+    sourceAttached: Bool
+  ) {
+    self.isPad = isPad
+    self.presenterSizeClass = presenterSizeClass
+    self.windowSizeClass = windowSizeClass
+    self.sourceAttached = sourceAttached
+  }
+
+  init(presenter: UIViewController, source: UIView?) {
+    let attached = source?.window != nil
+    let window = (attached ? source?.window : nil) ?? presenter.viewIfLoaded?.window
+    self.init(
+      isPad: presenter.traitCollection.userInterfaceIdiom == .pad,
+      presenterSizeClass: presenter.traitCollection.horizontalSizeClass,
+      windowSizeClass: window?.traitCollection.horizontalSizeClass,
+      sourceAttached: attached
+    )
+  }
+}
+
+func shareActivityItems(message: String?, url: String?) -> [Any] {
+  var items: [Any] = []
+  if let message, !message.isEmpty {
+    items.append(message)
+  }
+  if let url, !url.isEmpty {
+    if let parsed = URL(string: url), parsed.scheme != nil {
+      items.append(parsed)
+    } else {
+      items.append(url)
+    }
+  }
+  return items
+}
+
+func configureShareActivity(
+  _ activity: UIActivityViewController,
+  title: String?,
+  source: UIView?,
+  presenter: UIViewController,
+  context: SharePresentationContext? = nil
+) throws {
+  let resolved = context ?? SharePresentationContext(presenter: presenter, source: source)
+  let attachedSource = resolved.sourceAttached ? source : nil
+  guard let origin = attachedSource ?? presenter.view else {
+    throw NSError(
+      domain: "OniNativePresentation",
+      code: 2,
+      userInfo: [NSLocalizedDescriptionKey: "The presenting screen is no longer open."]
+    )
+  }
+  if let title, !title.isEmpty {
+    activity.title = title
+  }
+  activity.overrideUserInterfaceStyle = attachedSource?.traitCollection.userInterfaceStyle
+    ?? presenter.traitCollection.userInterfaceStyle
+
+  // Compact phone windows adapt the share scene as a sheet. Regular-width windows (iPad,
+  // unfolded iPhone Duo, or a compact sheet inside a regular window) need an attached popover anchor.
+  if !resolved.isPad && resolved.presenterSizeClass == .compact && resolved.windowSizeClass == .compact {
+    activity.modalPresentationStyle = .automatic
+    return
+  }
+  if let popover = activity.popoverPresentationController {
+    popover.sourceView = origin
+    popover.sourceRect = attachedSource?.bounds
+      ?? CGRect(x: origin.bounds.midX, y: origin.bounds.midY, width: 1, height: 1)
+    if attachedSource == nil {
+      popover.permittedArrowDirections = []
+    }
+  }
+}
+
 func presentFileShare(
   url: URL,
   title: String,
@@ -106,26 +189,30 @@ func presentFileShare(
     )
   }
 
-  guard let origin = source ?? presenter.view else {
+  let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+  try configureShareActivity(activity, title: title, source: source, presenter: presenter)
+  activity.completionWithItemsHandler = { _, _, _, _ in promise.resolve(nil) }
+  presenter.present(activity, animated: true)
+}
+
+func presentContentShare(
+  message: String?,
+  url: String?,
+  title: String?,
+  presenter: UIViewController,
+  promise: Promise
+) throws {
+  let items = shareActivityItems(message: message, url: url)
+  guard !items.isEmpty else {
     throw NSError(
       domain: "OniNativePresentation",
-      code: 2,
-      userInfo: [NSLocalizedDescriptionKey: "The presenting screen is no longer open."]
+      code: 3,
+      userInfo: [NSLocalizedDescriptionKey: "There is nothing to share."]
     )
   }
 
-  let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-  activity.title = title
-  activity.overrideUserInterfaceStyle = source?.traitCollection.userInterfaceStyle
-    ?? presenter.traitCollection.userInterfaceStyle
+  let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+  try configureShareActivity(activity, title: title, source: nil, presenter: presenter)
   activity.completionWithItemsHandler = { _, _, _, _ in promise.resolve(nil) }
-  if presenter.traitCollection.userInterfaceIdiom == .pad {
-    activity.popoverPresentationController?.sourceView = origin
-    activity.popoverPresentationController?.sourceRect = source?.bounds
-      ?? CGRect(x: origin.bounds.midX, y: origin.bounds.midY, width: 1, height: 1)
-  } else {
-    // Let UIKit adapt the remote share scene to the phone, not an anchored popover.
-    activity.modalPresentationStyle = .automatic
-  }
   presenter.present(activity, animated: true)
 }

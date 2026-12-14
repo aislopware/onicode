@@ -301,6 +301,7 @@ function ImageAnnotationEditor(props: {
     <Modal
       animationType="slide"
       presentationStyle="fullScreen"
+      supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}
       onRequestClose={cancel}
       statusBarTranslucent
       navigationBarTranslucent

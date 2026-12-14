@@ -162,7 +162,7 @@ jobs:
         id: route
         env:
           MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
-        run: node .github/scripts/route-runners.cjs --mac ios
+        run: node .github/scripts/route-runners.cjs --ios ios
 
   # One stack serves a run's scenarios one after another, so the suite is split across runners
   # instead: each shard starts its own app. PRs run the thin Tier-1 + impacted set across 3 Linux
@@ -322,6 +322,9 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Select Xcode 27.1+ for iOS
+        run: .github/scripts/select-ios-xcode.sh
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps

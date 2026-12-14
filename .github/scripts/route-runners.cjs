@@ -1,13 +1,13 @@
-// Routes Linux jobs to idle GCE Spot runners (waking stopped VMs via WIF, with per-shard cache
-// affinity) or hosted ubuntu-26.04, and --mac jobs to the MacBook or hosted macos-26. GitHub never
-// moves a queued job to another label, so this checks real GCE VM state and wakes stopped VMs first.
-// Usage: node route-runners.cjs <job>... [--mac <job>...] -> writes `runners` JSON output.
+// Routes Linux jobs to GCE Spot or ubuntu-26.04, --mac jobs to onicode-mac or macos-26, and --ios
+// jobs to onicode-mac or xcode-27 (iOS 27.1+ Duo SDK). Checks real GCE VM state and wakes stopped VMs first.
+// Usage: node route-runners.cjs <job>... [--mac <job>...] [--ios <job>...] -> writes `runners` JSON output.
 const fs = require("node:fs");
 
 const GCE = ["self-hosted", "gce-linux"];
 const HOSTED = "ubuntu-26.04";
 const MAC = ["self-hosted", "macOS", "ARM64", "onicode-mac"];
 const MAC_HOSTED = "macos-26";
+const IOS_HOSTED = "xcode-27";
 // The MacBook's agent writes the MAC_RUNNER_HEARTBEAT variable every minute while it can take jobs.
 const MAC_HEARTBEAT_SECONDS = 180;
 const RUNNERS_PER_GCE_VM = 3;
@@ -86,14 +86,31 @@ function overrideFor({ repository, eventName, event, paused = false }) {
  * The MacBook takes only main's own runs (its runner group admits nothing else) and only while
  * its agent's heartbeat is fresh; a job sent to it waits for it, so a stale one goes hosted.
  */
-function macRunsOn({ repository, ref, eventName, heartbeat, now }) {
+function macRunsOn({ repository, ref, eventName, heartbeat, now, hosted = MAC_HOSTED }) {
   const ours =
     repository === "aislopware/onicode" &&
     ref === "refs/heads/main" &&
     ["workflow_dispatch", "schedule"].includes(eventName);
   const beat = Number(heartbeat);
   const alive = Number.isFinite(beat) && beat > 0 && now - beat <= MAC_HEARTBEAT_SECONDS;
-  return ours && alive ? MAC : MAC_HOSTED;
+  return ours && alive ? MAC : hosted;
+}
+
+function parseJobArgs(args) {
+  const jobs = [];
+  const macJobs = [];
+  const iosJobs = [];
+  let bucket = jobs;
+  for (const arg of args) {
+    if (arg === "--mac") {
+      bucket = macJobs;
+    } else if (arg === "--ios") {
+      bucket = iosJobs;
+    } else {
+      bucket.push(arg);
+    }
+  }
+  return { jobs, macJobs, iosJobs };
 }
 
 /** Parses `project/zone/instance,...` from GCE_RUNNER_VMS. */
@@ -343,9 +360,7 @@ async function waitForGceRunners({
 }
 
 async function main(args) {
-  const split = args.indexOf("--mac");
-  const jobs = split === -1 ? args : args.slice(0, split);
-  const macJobs = split === -1 ? [] : args.slice(split + 1);
+  const { jobs, macJobs, iosJobs } = parseJobArgs(args);
   const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   const override = overrideFor({
     repository: process.env.GITHUB_REPOSITORY,
@@ -405,25 +420,37 @@ async function main(args) {
     }
   }
 
+  const now = Math.floor(Date.now() / 1000);
   const mac = macRunsOn({
     repository: process.env.GITHUB_REPOSITORY,
     ref: process.env.GITHUB_REF,
     eventName: process.env.GITHUB_EVENT_NAME,
     heartbeat: process.env.MAC_RUNNER_HEARTBEAT,
-    now: Math.floor(Date.now() / 1000),
+    now,
+    hosted: MAC_HOSTED,
+  });
+  const ios = macRunsOn({
+    repository: process.env.GITHUB_REPOSITORY,
+    ref: process.env.GITHUB_REF,
+    eventName: process.env.GITHUB_EVENT_NAME,
+    heartbeat: process.env.MAC_RUNNER_HEARTBEAT,
+    now,
+    hosted: IOS_HOSTED,
   });
   const runners = {
     ...plan({ jobs, idle, idleShards, override }),
     ...Object.fromEntries(macJobs.map((job) => [job, mac])),
+    ...Object.fromEntries(iosJobs.map((job) => [job, ios])),
   };
-  const all = [...jobs, ...macJobs];
+  const all = [...jobs, ...macJobs, ...iosJobs];
+  const hasAppleJobs = macJobs.length > 0 || iosJobs.length > 0;
   const summary = [
     ...(jobs.length > 0
       ? [
           `GCE idle runners: ${override === "hosted" ? "not asked (hosted)" : idle}${wokeVms > 0 ? ` (woke ${wokeVms} VM${wokeVms > 1 ? "s" : ""})` : ""}`,
         ]
       : []),
-    ...(macJobs.length > 0 ? [`MacBook: ${mac === MAC ? "taking jobs" : "not reporting in"}`] : []),
+    ...(hasAppleJobs ? [`MacBook: ${mac === MAC ? "taking jobs" : "not reporting in"}`] : []),
     ...all.map((job) => `- ${job}: ${[runners[job]].flat().join(", ")}`),
   ].join("\n");
   console.log(summary);
@@ -443,6 +470,7 @@ module.exports = {
   plan,
   overrideFor,
   macRunsOn,
+  parseJobArgs,
   parseRunnerVms,
   idleGceRunners,
   syncAndWakeGceVms,
@@ -451,4 +479,5 @@ module.exports = {
   HOSTED,
   MAC,
   MAC_HOSTED,
+  IOS_HOSTED,
 };

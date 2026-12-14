@@ -120,16 +120,28 @@ export function workspaceDetailRouter<Action extends NavigationAction>(
   };
 }
 
+/**
+ * The workspace detail route (`Thread`, `PullRequest`, or `Issue`) at the base of a parsed link,
+ * even when the link opens a child page above it (such as `/new/draft/files`).
+ */
+export function workspaceDetailOfLinkState(
+  state: PartialState<NavigationState> | NavigationState,
+): WorkspaceDetail | undefined {
+  const first = state.routes.find((route) => route.name !== "Home");
+  if (!first || first.state) return undefined;
+  if (first.name !== "Thread" && first.name !== "PullRequest" && first.name !== "Issue")
+    return undefined;
+  return { name: first.name, params: first.params } as WorkspaceDetail;
+}
+
 /** A link to a single thread, pull request or issue selects it, like its list row would. */
 export function workspaceDetailLinkAction(
   state: PartialState<NavigationState> | NavigationState,
 ): SelectWorkspaceDetailAction | undefined {
   const pages = state.routes.filter((route) => route.name !== "Home");
-  const [page] = pages;
-  if (pages.length !== 1 || !page || page.state) return undefined;
-  if (page.name !== "Thread" && page.name !== "PullRequest" && page.name !== "Issue")
-    return undefined;
-  return selectWorkspaceDetail({ name: page.name, params: page.params } as WorkspaceDetail);
+  if (pages.length !== 1) return undefined;
+  const detail = workspaceDetailOfLinkState(state);
+  return detail ? selectWorkspaceDetail(detail) : undefined;
 }
 
 type WorkspaceDetailLinkPreparer = (detail: WorkspaceDetail) => void;

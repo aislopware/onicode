@@ -9,6 +9,7 @@ import {
   findLinkedRoute,
   findStackRoute,
   restoreDraftLinkState,
+  rootLinkResetAction,
   shouldHandleAppLink,
   updateLinkedRoute,
 } from "./appLinking";
@@ -286,5 +287,64 @@ describe("findStackRoute", () => {
       routeKey: "new-task",
       focused: true,
     });
+  });
+});
+
+describe("rootLinkResetAction", () => {
+  const requireFromNative = NodeModule.createRequire(
+    NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+  );
+  const { getStateFromPath } = requireFromNative("@react-navigation/core") as {
+    readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+  };
+  const { StackRouter } = NodeModule.createRequire(
+    requireFromNative.resolve("@react-navigation/core/package.json"),
+  )("@react-navigation/routers") as {
+    readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
+  };
+
+  it("opens a draft page link sent to the running app without rebuilding the root stack", () => {
+    const screens = {
+      Home: "",
+      Settings: "settings",
+      Thread: "new/draft",
+      NewTaskFiles: "new/draft/files",
+    };
+    const router = StackRouter({});
+    const options = { routeNames: Object.keys(screens), routeParamList: {}, routeGetIdList: {} };
+    const open = router.getRehydratedState(
+      { index: 1, routes: [{ name: "Home" }, { name: "Settings" }] },
+      options,
+    );
+    const path = "/new/draft/files?projectId=project-1";
+    const link = restoreDraftLinkState(
+      getStateFromPath(path, { initialRouteName: "Home", screens }),
+      path,
+    )!;
+    const next = router.getStateForAction(open, rootLinkResetAction(link, open)!, options)!;
+
+    expect(next.key).toBe(open.key);
+    expect(next.routes[0]?.key).toBe(open.routes[0]?.key);
+    expect(next.routes.map((route) => route.name)).toEqual(["Home", "Thread", "NewTaskFiles"]);
+    expect(next.index).toBe(2);
+  });
+
+  it("returns undefined without an open Home route or when the link does not start at Home", () => {
+    expect(rootLinkResetAction({ routes: [{ name: "Home" }] }, undefined)).toBeUndefined();
+    const current = {
+      key: "root",
+      index: 0,
+      routeNames: ["Settings"],
+      routes: [{ key: "settings-1", name: "Settings" }],
+      stale: false,
+      type: "stack",
+    } as NavigationState;
+    expect(rootLinkResetAction({ routes: [{ name: "Home" }] }, current)).toBeUndefined();
+    const withHome = {
+      ...current,
+      routeNames: ["Home"],
+      routes: [{ key: "home-1", name: "Home" }],
+    } as NavigationState;
+    expect(rootLinkResetAction({ routes: [{ name: "Settings" }] }, withHome)).toBeUndefined();
   });
 });

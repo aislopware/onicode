@@ -62,7 +62,7 @@ gh api -X POST orgs/aislopware/actions/runners/registration-token --jq .token \
 
 The Mac jobs (release builds, nightly iOS scenarios, the iOS dev client, the iOS native module
 tests) go to a maintainer's MacBook Pro (M2 Pro, 32 GB) while it reports in, and to hosted
-`macos-26` otherwise. Hosted macOS is slower (a cold iOS dev client build took 395 s on the
+`macos-26` (macOS desktop) / `xcode-27` (iOS 27.1+ / iPhone Duo SDK) otherwise. Hosted macOS is slower (a cold iOS dev client build took 395 s on the
 MacBook and over 26 minutes hosted) and often has no capacity for arm64 jobs.
 
 [`agent.sh`](macbook/agent.sh), a LaunchAgent on the MacBook, watches for queued `onicode-mac`
@@ -92,7 +92,7 @@ brew trust openai/tools && brew install openai/tools/tart gh jq
 gh auth login -h github.com -p https -w -s admin:org
 mkdir -p ~/onicode-mac && cp agent.sh job-started.sh provision-base.sh ~/onicode-mac/
 mkfile -n 150g ~/onicode-mac/cache.img
-tart clone zot.jmango360.dev/cirruslabs/macos-tahoe-xcode:26.5 onicode-mac-base
+tart clone zot.jmango360.dev/cirruslabs/macos-golden-gate-xcode:27.2 onicode-mac-base
 tart set onicode-mac-base --cpu 8 --memory 20480
 tart run onicode-mac-base --no-graphics --disk="$HOME/onicode-mac/cache.img" &
 tart exec -i onicode-mac-base sh -c 'cat > /tmp/job-started.sh' < ~/onicode-mac/job-started.sh
@@ -108,6 +108,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.aislopware.onicode-m
 The `macbook` runner group admits only this repository and `release.yml`, `ios-dev-client.yml`,
 `scenarios.yml` and `ci.yml` on main; a workflow that starts using the MacBook needs an entry
 there, in `job-started.sh` and in the agent's routing. To refresh the image, for a new Xcode,
-clone the new Cirrus image to `onicode-mac-base` and provision it again; the cache disk stays.
+stop and delete the existing base (`tart stop onicode-mac-base`, `tart delete onicode-mac-base`),
+then clone the new Cirrus image to `onicode-mac-base` and provision it again; the cache disk stays.
 To stop using the MacBook, `launchctl bootout gui/$(id -u)/dev.aislopware.onicode-mac-agent`:
 the heartbeat goes stale and every Mac job runs hosted.
