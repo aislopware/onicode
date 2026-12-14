@@ -74,7 +74,7 @@ jobs:
       - id: route
         env:
           MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
-        run: node .github/scripts/route-runners.cjs --mac macos ios
+        run: node .github/scripts/route-runners.cjs --mac macos --ios ios
 
   macos:
     name: Build macOS
@@ -210,6 +210,10 @@ jobs:
             echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
             echo "CCACHE_MAXSIZE=5G" >> "$GITHUB_ENV"
           fi
+      # iPhone Duo layout requires linking against iOS 27.1+ SDK (UIHingeInteraction / UIVerticalBarEdge).
+      - name: Select Xcode 27.1+ for iOS
+        if: matrix.platform == 'ios'
+        run: .github/scripts/select-ios-xcode.sh
       # Verify Apple SDK swiftc module tests before installing or building an iOS release.
       - name: Test iOS native modules
         if: matrix.platform == 'ios'

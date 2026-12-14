@@ -878,9 +878,11 @@ private class DiffCanvasView(context: Context) : View(context) {
       field = value
       invalidate()
     }
+
   fun setFormattingLocale(tag: String) {
     if (headerCounts.setLocaleTag(tag)) rebuildOffsets()
   }
+
   var theme: DiffTheme = DiffTheme.fallback("light")
     set(value) {
       field = value

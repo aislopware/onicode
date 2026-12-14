@@ -74,6 +74,7 @@ import {
   consumeInitialAppURL,
   fileLinkPath,
   restoreDraftLinkState,
+  rootLinkResetAction,
   shouldHandleAppLink,
 } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
@@ -170,6 +171,15 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+function defaultLinkAction(
+  state: Parameters<typeof getActionFromState>[0],
+  options: Parameters<typeof getActionFromState>[1],
+  current: NavigationState | undefined,
+): ReturnType<typeof getActionFromState> {
+  const action = getActionFromState(state, options);
+  return action?.type === "RESET" ? (rootLinkResetAction(state, current) ?? action) : action;
+}
+
 const appLinking = {
   prefixes: [Linking.createURL("/"), "onicode://", "onicode-dev://", "onicode-preview://"],
   config: { initialRouteName: "Home" },
@@ -199,7 +209,7 @@ const appLinking = {
       (selection as ReturnType<typeof getActionFromState>) ??
       pairingFormLinkAction(state, current) ??
       settingsLinkAction(state, current) ??
-      getActionFromState(state, options)
+      defaultLinkAction(state, options, current)
     );
   },
   getStateFromPath: getAppStateFromPath,

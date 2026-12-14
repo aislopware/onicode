@@ -4,6 +4,7 @@ export const GCE: ReadonlyArray<string>;
 export const HOSTED: string;
 export const MAC: ReadonlyArray<string>;
 export const MAC_HOSTED: string;
+export const IOS_HOSTED: string;
 
 export function plan(options: {
   jobs: ReadonlyArray<string>;
@@ -30,7 +31,14 @@ export function macRunsOn(options: {
   eventName: string | undefined;
   heartbeat: string | undefined;
   now: number;
+  hosted?: string;
 }): RunsOn;
+
+export function parseJobArgs(args: ReadonlyArray<string>): {
+  jobs: ReadonlyArray<string>;
+  macJobs: ReadonlyArray<string>;
+  iosJobs: ReadonlyArray<string>;
+};
 
 export function parseRunnerVms(
   raw: string | undefined,

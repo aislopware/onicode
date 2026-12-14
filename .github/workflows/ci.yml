@@ -84,7 +84,7 @@ jobs:
           gate() { [[ "$(jq -r --arg k "$1" '.[$k]' <<< "$OUTPUTS")" != false ]]; }
           jobs=()
           gate test_server && jobs+=(test_server-{1..6})
-          node .github/scripts/route-runners.cjs "${jobs[@]}" --mac mobile_native_ios
+          node .github/scripts/route-runners.cjs "${jobs[@]}" --ios mobile_native_ios
 
   # Lint and the desktop build each get a runner so they run side by side.
   # Lint always runs: it formats every file, docs included, and type checks
@@ -810,8 +810,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
+            /.github/scripts/select-ios-xcode.sh
             /apps/mobile/modules/
           sparse-checkout-cone-mode: false
+
+      - name: Select Xcode 27.1+ for iOS
+        run: .github/scripts/select-ios-xcode.sh
 
       # Each compiles a module's real Swift with swiftc and runs it, no simulator.
       - name: Test mobile native iOS modules

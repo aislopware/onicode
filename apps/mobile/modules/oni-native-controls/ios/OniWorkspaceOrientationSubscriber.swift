@@ -22,12 +22,26 @@ public final class OniWorkspaceOrientationSubscriber: ExpoAppDelegateSubscriber 
     window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
   }
 
-  public func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-    if UIDevice.current.userInterfaceIdiom == .pad {
-      let orientations = Bundle.main.object(forInfoDictionaryKey: "UISupportedInterfaceOrientations~ipad") as? [String] ?? []
-      return orientations == ["UIInterfaceOrientationPortrait"] ? .portrait : .all
+  static func supportedOrientations(
+    isPad: Bool,
+    padOrientations: [String],
+    freeRotation: Bool,
+    isHingeWindow: Bool
+  ) -> UIInterfaceOrientationMask {
+    if isPad {
+      return padOrientations == ["UIInterfaceOrientationPortrait"] ? .portrait : .all
     }
-    if Self.freeRotation { return .allButUpsideDown }
-    return window.map { Self.hingeWindows.contains($0) } == true ? .allButUpsideDown : .portrait
+    if freeRotation { return .allButUpsideDown }
+    return isHingeWindow ? .allButUpsideDown : .portrait
+  }
+
+  public func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+    let orientations = Bundle.main.object(forInfoDictionaryKey: "UISupportedInterfaceOrientations~ipad") as? [String] ?? []
+    return Self.supportedOrientations(
+      isPad: UIDevice.current.userInterfaceIdiom == .pad,
+      padOrientations: orientations,
+      freeRotation: Self.freeRotation,
+      isHingeWindow: window.map { Self.hingeWindows.contains($0) } == true
+    )
   }
 }
