@@ -9167,3 +9167,4 @@ ecc513af14	take	kept Onicode text-muted-foreground contrast token
 7a07df6a5a	take	preserved Onicode focus-visible:outline-ring-inset class
 da89351987	take	kept Onicode escaped-quote remote test case alongside new UTF-8 BOM test
 04497843fb	take	fix(web): copying a compact raw HTML div after text keeps it on its own line (#54831)
+3fef0d0625	take	fix(web): Tab and Shift+Tab indent every selected list line in the composer (#54832)
