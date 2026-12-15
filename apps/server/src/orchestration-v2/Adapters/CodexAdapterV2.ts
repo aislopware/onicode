@@ -75,6 +75,7 @@ import { parseSemver } from "@onicode/shared/semver";
 import { quoteGitPatchPath } from "@onicode/shared/gitPatchPath";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import { mcpToolResultOutput } from "@onicode/shared/toolOutput";
+import { terminalOutputPlainText } from "@onicode/shared/terminalOutput";
 import { oauthCallbackUrl } from "@onicode/shared/oauthCallback";
 import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import type {
@@ -6303,7 +6304,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const entryText = (kind: string) =>
               payload.run.entries
                 .filter((entry) => entry.kind === kind)
-                .map((entry) => entry.text.trim())
+                .map((entry) => terminalOutputPlainText(entry.text).trim())
                 .filter(Boolean)
                 .join("\n");
             const source = payload.run.source === undefined ? "" : ` (${payload.run.source})`;
