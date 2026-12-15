@@ -9334,3 +9334,4 @@ ade55e2c2f	take	Kept Onicode virtualized LegendList<LinkedItem> and watchStartin
 4c5e6bf2e8	skip	Kept Onicode fileSurfaceChrome.tsx (already has ownerDocument.defaultView selection and cross-window guards)
 f65f5ae260	take	Kept Onicode sameApartFromStreamedContent with upstream lastSeen hint
 d673dd10a9	take	test(web): timeline end-follow test ignores the initial pin's queued scroll event (#55192)
+f45ca9beb7	take	fix(web): PR footnotes after lifted media in a table cell link and number correctly (#55173)
