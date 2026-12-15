@@ -9262,3 +9262,4 @@ c665700549	take	Kept Onicode Schema/TestClock/contracts imports alongside ChildP
 12de944f25	take	Dropped 10 mobile-nitro files; moved resolveThreadListV2SwipeActions and swipe preference helpers into packages/client-runtime/src/state/threadList.ts; preserved threadTitleText, providerInstance, PullRequestListControls, and 11-locale i18n keys
 8513fc2efc	take	Dropped removed mobile-nitro files; applied all 3 classic RN files cleanly
 4819838c06	take	perf(server): stored agent events skip a second full decode (#55066)
+7a42ea8c94	skip	Retired PR #968 surface: t3-code__tool_call MCP proxy does not exist in Onicode (uses Bun Unified Code Mode)
