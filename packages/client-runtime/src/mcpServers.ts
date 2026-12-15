@@ -11,6 +11,7 @@ import {
 } from "@onicode/contracts";
 import { fileDisplayName } from "@onicode/shared/path";
 import { secretDestination } from "@onicode/shared/secretDestination";
+import { parseUrl } from "@onicode/shared/url";
 import * as Schema from "effect/Schema";
 
 /** An environment variable or header being edited. */
@@ -149,6 +150,11 @@ const VARIABLE_NAME = /^[^\s=:]+$/;
 // The server expands `${NAME}`, `${NAME:-default}` and `${env:NAME}` when a session starts.
 const ENVIRONMENT_REFERENCE = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/g;
 
+function isWebUrl(value: string) {
+  const parsed = parseUrl(value);
+  return parsed !== null && (parsed.protocol === "http:" || parsed.protocol === "https:");
+}
+
 /** Whether `url` is an http(s) URL once expanded. A leading reference can supply the scheme. */
 function isHttpUrl(url: string) {
   if (url.search(ENVIRONMENT_REFERENCE) === 0) return true;
@@ -156,7 +162,7 @@ function isHttpUrl(url: string) {
   const filled = url.replace(ENVIRONMENT_REFERENCE, (_, offset: number) =>
     /:\d*$/.test(url.slice(0, offset)) ? "0" : "x",
   );
-  return URL.canParse(filled) && /^https?:$/.test(new URL(filled).protocol);
+  return isWebUrl(filled);
 }
 
 function callbackPortOf(oauth: McpOAuthDraft) {
@@ -186,7 +192,7 @@ export function draftProblem(
       for (const field of ["issuer", "tokenEndpoint"] as const) {
         const value = oauth[field].trim();
         if (value.length === 0) continue;
-        if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) {
+        if (!isWebUrl(value)) {
           return { field, reason: "invalid" };
         }
       }
