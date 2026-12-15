@@ -46,6 +46,8 @@ const isUnreadableRepositoryStderr = (stderr: string) =>
   isNonRepositoryGitStderr(stderr) || stderr.toLowerCase().includes("dubious ownership");
 // Patterns per listing: a sweep can name thousands of scopes, and Windows caps a command line.
 const REF_PATTERN_BATCH = 128;
+// Rows leave in short transactions so a large backlog never holds the writer for long.
+const CHECKPOINT_ROW_BATCH_SIZE = 50;
 
 /**
  * A dev server's database may be a copy of real data whose threads, and maybe copied settings,
@@ -86,6 +88,7 @@ export const make = Effect.gen(function* () {
       workspaceRoot: string | null;
       scopeId: string | null;
       cwd: string | null;
+      repositoryScope: number | null;
     }>`
     WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
       SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
@@ -98,7 +101,8 @@ export const make = Effect.gen(function* () {
     SELECT t.thread_id AS "threadId",
       json_extract(t.payload_json, '$.worktreePath') AS "worktreePath",
       p.workspace_root AS "workspaceRoot", s.scope_id AS "scopeId",
-      json_extract(s.payload_json, '$.cwd') AS cwd
+      json_extract(s.payload_json, '$.cwd') AS cwd,
+      json_type(s.payload_json, '$.repositoryPath') = 'text' AS "repositoryScope"
     FROM orchestration_v2_projection_threads t
     LEFT JOIN projection_projects p ON p.project_id = t.project_id
     LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
@@ -138,26 +142,63 @@ export const make = Effect.gen(function* () {
     rows: Effect.Success<ReturnType<typeof ownerRows>>,
   ) {
     const targets = new Map<string, Set<string>>();
+    // A scope's rows are the only record of its ref prefix, so they go only once a complete
+    // listing of the repository holding its refs has been cleaned. Git answers from an enclosing
+    // repository when a nested one is gone, so that repository must be the checkout rooted at
+    // the scope's cwd or, for a thread worktree that no longer exists, at the project's.
+    const scopeIdByPrefix = new Map<string, string>();
+    const checkouts = new Map<
+      string,
+      Array<{ scopeId: string; removedWorktree: string | null }>
+    >();
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
       // another Onicode home can own refs in the same Git repository.
       const prefixes = [`refs/onicode/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
       if (row.scopeId !== null) {
-        prefixes.push(yield* scopeRefPrefix(CheckpointScopeId.make(row.scopeId)));
+        const prefix = yield* scopeRefPrefix(CheckpointScopeId.make(row.scopeId));
+        prefixes.push(prefix);
+        scopeIdByPrefix.set(prefix, row.scopeId);
+        if (row.cwd !== null && !isWslSharePath(row.cwd)) {
+          const scopeCwd = path.resolve(row.cwd);
+          const own = checkouts.get(scopeCwd) ?? [];
+          own.push({ scopeId: row.scopeId, removedWorktree: null });
+          checkouts.set(scopeCwd, own);
+          if (
+            !row.repositoryScope &&
+            row.worktreePath !== null &&
+            row.workspaceRoot !== null &&
+            !isWslSharePath(row.workspaceRoot) &&
+            path.resolve(row.worktreePath) === scopeCwd
+          ) {
+            const root = path.resolve(row.workspaceRoot);
+            const shared = checkouts.get(root) ?? [];
+            shared.push({ scopeId: row.scopeId, removedWorktree: scopeCwd });
+            checkouts.set(root, shared);
+          }
+        }
       }
       // A worktree may already be gone; its refs live in the shared repository.
       for (const cwd of [row.cwd, row.worktreePath, row.workspaceRoot]) {
         if (cwd !== null && !isWslSharePath(cwd)) addTarget(targets, cwd, prefixes);
       }
     }
-    return targets;
+    return { targets, scopeIdByPrefix, checkouts };
   });
 
   // Counts the repositories that may hold the refs and could not be inspected or cleaned.
   const removeOwnedRefs = Effect.fn("CheckpointRefCleanup.removeOwnedRefs")(function* (
     targets: ReadonlyMap<string, ReadonlySet<string>>,
+    cleanScopes?: {
+      readonly scopeIdByPrefix: ReadonlyMap<string, string>;
+      readonly checkouts: ReadonlyMap<
+        string,
+        ReadonlyArray<{ scopeId: string; removedWorktree: string | null }>
+      >;
+    },
   ) {
     let failures = 0;
+    const cleanedScopeIds = new Set<string>();
     const failed = (message: string, repository: string) => (cause: unknown) =>
       Effect.logWarning(message, { repository, cause }).pipe(
         Effect.andThen(
@@ -166,7 +207,10 @@ export const make = Effect.gen(function* () {
           }),
         ),
       );
-    const repositories = new Map<string, { cwd: string; prefixes: Set<string> }>();
+    const repositories = new Map<
+      string,
+      { cwd: string; prefixes: Set<string>; scopeIds: Set<string> }
+    >();
     for (const [cwd, prefixes] of targets) {
       yield* Effect.gen(function* () {
         // A folder that is gone, is no folder, or holds no repository has no refs a run there
@@ -187,16 +231,36 @@ export const make = Effect.gen(function* () {
           return yield* Effect.fail(result.stderr.trim());
         }
         const commonDir = yield* fs.realPath(result.stdout.trim());
-        const repository = repositories.get(commonDir) ?? { cwd, prefixes: new Set<string>() };
+        const repository = repositories.get(commonDir) ?? {
+          cwd,
+          prefixes: new Set<string>(),
+          scopeIds: new Set<string>(),
+        };
         for (const prefix of prefixes) repository.prefixes.add(prefix);
         repositories.set(commonDir, repository);
+        const scopes = cleanScopes?.checkouts.get(cwd);
+        if (scopes === undefined) return;
+        const root = yield* git.execute({
+          operation: "CheckpointRefCleanup.checkpointCheckoutRoot",
+          cwd,
+          args: ["rev-parse", "--path-format=absolute", "--show-toplevel"],
+          allowNonZeroExit: true,
+        });
+        if (root.exitCode !== 0 || root.stdoutTruncated) return;
+        if ((yield* fs.realPath(root.stdout.trim())) !== (yield* fs.realPath(cwd))) return;
+        for (const { scopeId, removedWorktree } of scopes) {
+          if (removedWorktree === null || !(yield* fs.exists(removedWorktree))) {
+            repository.scopeIds.add(scopeId);
+          }
+        }
       }).pipe(Effect.catch(failed("checkpoint repository inspection failed", cwd)));
     }
-    for (const [commonDir, { cwd, prefixes }] of repositories) {
+    for (const [commonDir, { cwd, prefixes, scopeIds }] of repositories) {
       yield* Effect.gen(function* () {
         yield* CheckpointCaptureIndex.removeForScopes(fs, path, commonDir, prefixes);
         const patterns = [...prefixes];
         const refs: string[] = [];
+        let truncated = false;
         for (let start = 0; start < patterns.length; start += REF_PATTERN_BATCH) {
           // A pattern ending in a slash lists the refs below it, so only owned refs are read.
           const result = yield* git.execute({
@@ -209,6 +273,7 @@ export const make = Effect.gen(function* () {
             ],
             maxOutputBytes: 16 * 1024 * 1024,
           });
+          if (result.stdoutTruncated) truncated = true;
           for (const ref of result.stdout.split("\n")) {
             const ordinalStart = ref.lastIndexOf("/") + 1;
             if (
@@ -219,18 +284,27 @@ export const make = Effect.gen(function* () {
             }
           }
         }
-        if (refs.length === 0) return;
-        yield* git.execute({
-          operation: "CheckpointRefCleanup.deleteCheckpointRefs",
-          cwd,
-          // Remove a symbolic checkpoint itself, never its branch/tag target.
-          args: ["update-ref", "--no-deref", "-z", "--stdin"],
-          stdin: refs.map((ref) => `delete ${ref}\0\0`).join(""),
-        });
-        yield* Effect.logInfo("removed checkpoint refs", { refCount: refs.length });
+        if (refs.length > 0) {
+          yield* git.execute({
+            operation: "CheckpointRefCleanup.deleteCheckpointRefs",
+            cwd,
+            // Remove a symbolic checkpoint itself, never its branch/tag target.
+            args: ["update-ref", "--no-deref", "-z", "--stdin"],
+            stdin: refs.map((ref) => `delete ${ref}\0\0`).join(""),
+          });
+          yield* Effect.logInfo("removed checkpoint refs", { refCount: refs.length });
+        }
+        // A cut-off listing can hide refs of any scope; the next sweep lists what is left.
+        if (truncated || cleanScopes === undefined) return;
+        for (const scopeId of scopeIds) cleanedScopeIds.add(scopeId);
+        // Refs found here prove this repository held the scope, wherever its cwd sat in it.
+        for (const ref of refs) {
+          const scopeId = cleanScopes.scopeIdByPrefix.get(ref.slice(0, ref.lastIndexOf("/") + 1));
+          if (scopeId !== undefined) cleanedScopeIds.add(scopeId);
+        }
       }).pipe(Effect.catch(failed("checkpoint ref cleanup failed", commonDir)));
     }
-    return failures;
+    return { failures, cleanedScopeIds };
   });
 
   // A sweep reads which threads are deleted long before it removes their refs; a restore in
@@ -243,7 +317,36 @@ export const make = Effect.gen(function* () {
         // A thread deleted in a seeded copy is still alive in the real home that owns its refs.
         if (yield* isDevHome) return;
         yield* lock.withPermits(1)(
-          ownerRows(undefined).pipe(Effect.flatMap(ownedTargets), Effect.flatMap(removeOwnedRefs)),
+          Effect.gen(function* () {
+            const { targets, scopeIdByPrefix, checkouts } = yield* ownedTargets(
+              yield* ownerRows(undefined),
+            );
+            const { cleanedScopeIds } = yield* removeOwnedRefs(targets, {
+              scopeIdByPrefix,
+              checkouts,
+            });
+            const cleaned = [...cleanedScopeIds];
+            for (let start = 0; start < cleaned.length; start += CHECKPOINT_ROW_BATCH_SIZE) {
+              const batch = cleaned.slice(start, start + CHECKPOINT_ROW_BATCH_SIZE);
+              // A re-import can restore the thread while Git runs; its rows then stay.
+              const stillDeleted = sql`thread_id IN (
+                SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+              )`;
+              yield* sql.withTransaction(
+                Effect.gen(function* () {
+                  yield* sql`
+                    DELETE FROM orchestration_v2_projection_checkpoints
+                    WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
+                  `;
+                  yield* sql`
+                    DELETE FROM orchestration_v2_projection_checkpoint_scopes
+                    WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
+                  `;
+                }),
+              );
+              yield* Effect.yieldNow;
+            }
+          }),
         );
       },
     ),
@@ -257,13 +360,13 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             // The real home's live thread still uses them; this copy's runs already share them.
             if (!(yield* isDevHome)) {
-              const targets = yield* ownedTargets(yield* ownerRows(input.threadId));
+              const { targets } = yield* ownedTargets(yield* ownerRows(input.threadId));
               // Most repository snapshots have no scope row: a turn that leaves a repository as
               // it found it records nothing, though its baseline may hold uncommitted work.
               for (const repository of input.repositories) {
                 addTarget(targets, repository.cwd, [yield* scopeRefPrefix(repository.id)]);
               }
-              if ((yield* removeOwnedRefs(targets)) > 0) return Option.none<A>();
+              if ((yield* removeOwnedRefs(targets)).failures > 0) return Option.none<A>();
             }
             return Option.some(yield* input.restore);
           }),

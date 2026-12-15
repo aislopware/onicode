@@ -9304,3 +9304,4 @@ fc42d986a7	take	perf(client-runtime): unchanged threads keep their inbox sort ke
 712e5dd348	take	Migrated CodexAdapterV2.test.ts to AdapterHarness/CodexFakeClient, adapted MCP config test to Onicode PR #968 Unified MCP Hub (no user MCP injection, native servers off, mcp_servers.onicode + computerMcpServer), dropped retired mcpApps tests, and preserved all 47 Onicode-only regression test cases in CodexAdapterV2.onicode.test.ts
 b862a41d6e	take	Preserved usePreviewMiniPlayerGestureActive import and ported WorkLogRow compaction notice
 f37452af9b	take	Ported packages/shared/src/codexFileCitations.{ts,test.ts}; dropped removed mobile-nitro hunks (classic RN already handles sandbox:C:/ via parseMarkdownFileLink)
+3857713af5	take	take-adapted: remapped deleted-thread checkpoint row cleanup into CheckpointRefCleanup.ts (preserving isDevHome, lock, restoreThread, REF_PATTERN_BATCH truncation tracking)
