@@ -919,6 +919,15 @@ export class ProfileLedger extends Context.Service<
       readonly signPrivDer: Uint8Array;
       readonly bypassMinProtocolCheck?: boolean;
     }) => Effect.Effect<ReadonlyArray<SignedLedgerEntry>, ProfileLedgerWriteError>;
+    readonly authorBatchDetailed: (input: {
+      readonly items: ReadonlyArray<AuthorBatchItem>;
+      readonly wallNowMs: number;
+      readonly signPrivDer: Uint8Array;
+      readonly bypassMinProtocolCheck?: boolean;
+    }) => Effect.Effect<
+      ReadonlyArray<{ readonly entry: SignedLedgerEntry; readonly mutated: boolean }>,
+      ProfileLedgerWriteError
+    >;
     readonly mergeEntry: (
       entry: SignedLedgerEntry,
       options: MergeEntryOptions,
@@ -2281,7 +2290,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     }),
   );
 
-  const authorBatch = Effect.fn("ProfileSync.authorBatch")(
+  const authorBatchDetailed = Effect.fn("ProfileSync.authorBatchDetailed")(
     (input: {
       readonly items: ReadonlyArray<AuthorBatchItem>;
       readonly wallNowMs: number;
@@ -2296,7 +2305,10 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
               throw new ProfileNotInitializedError({ operation: "authorBatch" });
             }
             let rosterState = readRosterStateSync(profile);
-            const authored: Array<SignedLedgerEntry> = [];
+            const authored: Array<{
+              readonly entry: SignedLedgerEntry;
+              readonly mutated: boolean;
+            }> = [];
             for (const item of input.items) {
               const step = authorOneInTxSync(
                 item,
@@ -2306,7 +2318,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
                 input.bypassMinProtocolCheck === true,
                 rosterState,
               );
-              authored.push(step.entry);
+              authored.push({ entry: step.entry, mutated: step.mutated });
               profile = step.nextProfile;
               if (step.mutated && item.ns === MEMBER_NAMESPACE) {
                 rosterState = readRosterStateSync(profile);
@@ -2316,6 +2328,15 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           }),
         catch: wrapWriteError("authorBatch"),
       }),
+  );
+
+  const authorBatch = Effect.fn("ProfileSync.authorBatch")(
+    (input: {
+      readonly items: ReadonlyArray<AuthorBatchItem>;
+      readonly wallNowMs: number;
+      readonly signPrivDer: Uint8Array;
+      readonly bypassMinProtocolCheck?: boolean;
+    }) => authorBatchDetailed(input).pipe(Effect.map((steps) => steps.map((step) => step.entry))),
   );
 
   const applyWithdrawalStateTransitionInTxSync = (
@@ -4272,6 +4293,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     isBelowMinProtocol,
     authorEntry,
     authorBatch,
+    authorBatchDetailed,
     mergeEntry,
     mergeBatch,
     authorWithdrawWithReplacements,

@@ -1309,13 +1309,19 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     }
                   }
                   const existingProjectMcp = existingProjectOverride?.mcpServers;
-                  if (isRecord(payload.overrides.mcpServers) && existingProjectMcp !== undefined) {
-                    // Merge shared MCP switches onto existing per-project overrides so Class B
-                    // `repo-exec` transports and local `.mcp.json` repository pins are preserved.
-                    const mergedMcp: Record<string, unknown> = { ...existingProjectMcp };
-                    for (const [name, incomingOverride] of Object.entries(
-                      payload.overrides.mcpServers,
-                    )) {
+                  if (existingProjectMcp !== undefined) {
+                    const incomingMcp = isRecord(payload.overrides.mcpServers)
+                      ? payload.overrides.mcpServers
+                      : {};
+                    // Clear omitted shared MCP switch overrides while strictly preserving Class B
+                    // `repo-exec` transports and local `.mcp.json` repository pins.
+                    const mergedMcp: Record<string, unknown> = {};
+                    for (const [name, existing] of Object.entries(existingProjectMcp)) {
+                      if (existing.repository !== undefined || existing.transport !== undefined) {
+                        mergedMcp[name] = existing;
+                      }
+                    }
+                    for (const [name, incomingOverride] of Object.entries(incomingMcp)) {
                       const existing = existingProjectMcp[name as McpServerName];
                       if (existing !== undefined && isRecord(incomingOverride)) {
                         mergedMcp[name] = { ...existing, ...incomingOverride };
@@ -1323,7 +1329,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                         mergedMcp[name] = incomingOverride;
                       }
                     }
-                    effectiveChanges.mcpServers = mergedMcp;
+                    effectiveChanges.mcpServers =
+                      Object.keys(mergedMcp).length > 0 ? mergedMcp : null;
                   }
                   yield* serverSettingsOpt.value.updateProjectSettingsOverride(
                     projectId,
@@ -3087,34 +3094,20 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         let publishedCount = batch.length;
         let insertedKeys: ReadonlySet<string> | null = null;
         if (batch.length > 0) {
-          const itemsToAuthor =
-            input.absentOnly === true
-              ? batch.map((item) => ({ ...item, absentOnly: true }))
-              : batch;
-          const profileBefore =
-            input.absentOnly === true
-              ? yield* ledger
-                  .getProfile()
-                  .pipe(Effect.mapError(mapCauseToProfileSyncError("getProfileBeforeAuthorBatch")))
-              : null;
-          const startOriginSeq = profileBefore?.nextOriginSeq ?? 1;
-          const authoredEntries = yield* ledger
-            .authorBatch({
-              items: itemsToAuthor,
-              wallNowMs,
-              signPrivDer: ctx.keys.signPrivDer,
-            })
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSettingsItems")));
           if (input.absentOnly === true) {
+            const steps = yield* ledger
+              .authorBatchDetailed({
+                items: batch.map((item) => ({ ...item, absentOnly: true })),
+                wallNowMs,
+                signPrivDer: ctx.keys.signPrivDer,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSettingsItems")));
             const newlyInserted = new Set<string>();
             const insertedBatch: Array<AuthorBatchItem> = [];
-            for (let i = 0; i < authoredEntries.length; i += 1) {
-              const entry = authoredEntries[i]!;
-              if (
-                entry.originMemberId === ctx.profile.memberId &&
-                entry.originSeq >= startOriginSeq
-              ) {
-                newlyInserted.add(`${entry.ns}/${entry.key}`);
+            for (let i = 0; i < steps.length; i += 1) {
+              const step = steps[i]!;
+              if (step.mutated) {
+                newlyInserted.add(`${step.entry.ns}/${step.entry.key}`);
                 insertedBatch.push(batch[i]!);
               }
             }
@@ -3124,6 +3117,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               yield* countAuthoredItems(insertedBatch);
             }
           } else {
+            yield* ledger
+              .authorBatch({
+                items: batch,
+                wallNowMs,
+                signPrivDer: ctx.keys.signPrivDer,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSettingsItems")));
             yield* countAuthoredItems(batch);
           }
         }

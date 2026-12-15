@@ -3454,4 +3454,116 @@ describe("ProfileSyncService", () => {
         expect((yield* ledger.getEntry("repo-exec", execKey))?.deleted).toBe(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "clears omitted shared MCP switches on repo-settings projection while preserving local pins/transports, and authorBatchDetailed reports mutated=false on absentOnly collisions",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const persistLayer = Layer.mergeAll(RepoBindings.layer, ProjectStore.layer).pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        );
+        const persistCtx = yield* Layer.build(persistLayer);
+        const repoBindings = Context.get(persistCtx, RepoBindings.RepoBindingRepository);
+        const settingsCtx = yield* Layer.build(ServerSettingsModule.layerTest());
+        const settingsService = Context.get(
+          settingsCtx,
+          ServerSettingsModule.ServerSettingsService,
+        );
+
+        const projectId = ProjectId.make("proj-mcp-switch-clear");
+        const repoScopeKey = "github.com/acme/mcp-switch-repo";
+        yield* repoBindings.bind({
+          projectId,
+          repoScopeKey,
+          boundVia: "manual",
+          remoteUrlAtBind: "https://github.com/acme/mcp-switch-repo.git",
+        });
+
+        const sync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-mcp-switch-clear"),
+          label: "Switch Host",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+              Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+            ),
+          ),
+        );
+        yield* sync.createProfile({ profileName: "Switch Fleet" });
+
+        // Seed local project overrides with: 1 shared switch, 1 .mcp.json pin, 1 local transport.
+        yield* settingsService.updateProjectSettingsOverride(
+          projectId,
+          {
+            mcpServers: {
+              ["docs" as McpServerName]: { enabled: false },
+              ["pinned" as McpServerName]: {
+                enabled: true,
+                repository: { name: "pinned", sha256: "abc123" },
+              },
+              ["local-exec" as McpServerName]: {
+                enabled: true,
+                transport: { type: "stdio", command: "node", args: ["srv.js"], env: [] },
+              },
+            },
+          },
+          { origin: "internal" },
+        );
+
+        // Project a repo-settings snapshot that omits the shared "docs" switch.
+        const keys = Option.getOrThrow(yield* crypto.loadMemberKeys());
+        const nowMs = yield* Clock.currentTimeMillis;
+        yield* ledger.authorEntry({
+          ns: "repo-settings",
+          key: repoScopeKey,
+          value: encodeEntryJsonPayload({ overrides: { defaultAutoPull: true } }),
+          wallNowMs: nowMs + 10,
+          signPrivDer: keys.signPrivDer,
+        });
+        yield* sync.reconcileNow({ force: true });
+
+        const projectedMcp = (yield* settingsService.getSettings).projectSettingsOverrides[
+          projectId
+        ]?.mcpServers;
+        expect(projectedMcp?.["docs" as McpServerName]).toBeUndefined();
+        expect(projectedMcp?.["pinned" as McpServerName]?.repository).toEqual({
+          name: "pinned",
+          sha256: "abc123",
+        });
+        expect(projectedMcp?.["local-exec" as McpServerName]?.transport).toBeDefined();
+
+        // authorBatchDetailed returns exact transactional mutated=false on absentOnly collision.
+        const steps = yield* ledger.authorBatchDetailed({
+          items: [
+            {
+              ns: "repo-settings",
+              key: repoScopeKey,
+              value: encodeEntryJsonPayload({ overrides: { defaultAutoPull: false } }),
+              absentOnly: true,
+            },
+            {
+              ns: "settings",
+              key: "branchNamePrefix",
+              value: encodeEntryJsonPayload("fresh-prefix"),
+              absentOnly: true,
+            },
+          ],
+          wallNowMs: nowMs + 20,
+          signPrivDer: keys.signPrivDer,
+        });
+        expect(steps[0]?.mutated).toBe(false);
+        expect(steps[1]?.mutated).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
