@@ -9176,3 +9176,4 @@ e10e6d3f8f	take	kept comment alongside new side-chat RTL tooltip mock
 5569499d2e	take	fix(web): a right-to-left usage source label reads in order in provider settings (#54847)
 1d416fab14	take	kept Onicode profileSync imports and Capy heading styles in settingsLayout.tsx
 8bf2df568e	take	kept export makeNodeSampler and Onicode stall classification/ActiveSpanTracker/hostCpuLoad; appended makeLagTracker test and migrated 7 delayMaxNs fixtures to delayMaxMs in existing EventLoopMonitor.test.ts
+b9cf6132ed	take	omitted removed CloudEnvironmentConnectList.tsx and T3 Connect node block in EnvironmentsMap.tsx
