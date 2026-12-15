@@ -9979,3 +9979,4 @@ a63d17a330	take	fix(web): right-to-left agent titles keep their opening words in
 f55844c0cb	take	fix(web): right-to-left project names keep their opening words in the project icon picker (#56554)
 9a97fececf	take	Ported Bitbucket missing-credentials error preserving useEnvironmentQueryError and Relay-free test
 f217caf54d	take	Ported multi-server workflowRunsAboutEverywhere preserving secretBrokerGrants and omitting removed mobile-nitro
+5b0a0a88c4	take	fix(web): right-to-left titles keep their opening words in the expanded HTML render (#56552)
