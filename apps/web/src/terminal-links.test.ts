@@ -336,6 +336,16 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it.each([
+    ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh:3"],
+    ['./deploy: 12: Syntax error: "fi" unexpected (expecting "then")', "./deploy:12"],
+    ["./app.log: 3: not found in cache", "./app.log"],
+    ["./app.log: 3: started", "./app.log"],
+  ])("reads a line from the number after a path only in a dash error: %j", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: line.indexOf(":") },
+    ]);
+  });
   it("finds Windows absolute paths with forward slashes", () => {
     const line = "see C:/Users/someone/project/src/file.ts:42 for details";
     const path = "C:/Users/someone/project/src/file.ts:42";

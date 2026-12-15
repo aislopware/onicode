@@ -9890,3 +9890,4 @@ e575d0165d	take	Preserved draftThreadHasTerminal alongside sendingDraftsByThread
 0725763bd2	take	Kept all NUL-interleaved and character-erase notebookOutput test cases
 2a1b5e565f	take	Kept Schema import in WorkspaceEntries.test.ts and added PASSIVE_REFRESH_ACTIVE_WINDOW without moved symlink constants
 7125f83582	take	Ported Fastlane and version pin text previews (included earlier version pins cleanly for merge with Waves 126-130)
+a96d2185e8	take	Ported dash shell error line extraction in terminal path links
