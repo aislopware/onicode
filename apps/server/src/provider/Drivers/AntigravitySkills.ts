@@ -282,6 +282,20 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     path,
     path.join(input.userHome, ".gemini"),
   );
+  const [profileConfigSkills, profileCliSkills] = antigravityUserSkillDirectories(
+    path,
+    input.profileDirectory,
+  );
+  // Profile setup links the global roots over empty placeholders but preserves nonempty directories.
+  const userSkillRoot = Effect.fn("antigravityUserSkillRoot")(function* (
+    profile: string,
+    global: string,
+  ) {
+    const info = yield* readIfPresent(fileSystem.lstat(profile), profile);
+    if (info?.type !== "Directory") return global;
+    const entries = yield* readIfPresent(fileSystem.readDirectory(profile), profile);
+    return entries?.length ? profile : global;
+  });
   const resolvedCwd = path.resolve(input.cwd);
   const extraWorkspaceRoots = [
     ...new Set((input.extraRoots ?? []).map((root) => path.resolve(root))),
@@ -294,8 +308,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       { directory: path.resolve(root, ".agent", "skills"), scope: "project" },
       { directory: path.resolve(root, ".agents", "skills"), scope: "project" },
     ]),
-    { directory: cliSkills, scope: "user" },
-    { directory: configSkills, scope: "user" },
+    { directory: yield* userSkillRoot(profileCliSkills, cliSkills), scope: "user" },
+    { directory: yield* userSkillRoot(profileConfigSkills, configSkills), scope: "user" },
   ];
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
