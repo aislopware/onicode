@@ -2,6 +2,7 @@ package expo.modules.onibiometricvault
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 import java.util.concurrent.Executor
 
 /**
@@ -32,6 +33,40 @@ internal class OniVaultSyncCoordinator(
 
   private fun nowUnixSecs(): Long = (System.currentTimeMillis() / 1000L).coerceAtLeast(0L)
 
+  companion object {
+    private const val HTTPS_DEFAULT_PORT = 443
+    private const val HTTP_DEFAULT_PORT = 80
+    private val CLOUD_ORIGIN_ALIASES =
+      mapOf(
+        "vault.bitwarden.com" to "https://vault.bitwarden.com",
+        "bitwarden.com" to "https://vault.bitwarden.com",
+        "vault.bitwarden.eu" to "https://vault.bitwarden.eu",
+        "bitwarden.eu" to "https://vault.bitwarden.eu"
+      )
+  }
+
+  private fun isDefaultPort(scheme: String, port: Int): Boolean =
+    port == -1 ||
+      (scheme == "https" && port == HTTPS_DEFAULT_PORT) ||
+      (scheme == "http" && port == HTTP_DEFAULT_PORT)
+
+  private fun canonicalBitwardenOrigin(raw: String): String {
+    val trimmed = raw.trim().trimEnd('/')
+    val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+    val parsed = if (trimmed.isEmpty()) null else runCatching { URI(withScheme) }.getOrNull()
+    val host = parsed?.host?.lowercase()
+    return when {
+      trimmed.isEmpty() -> ""
+      parsed == null || host == null -> trimmed.lowercase()
+      else -> {
+        val scheme = (parsed.scheme ?: "https").lowercase()
+        val defaultPort = isDefaultPort(scheme, parsed.port)
+        val cloudAlias = if (scheme == "https" && defaultPort) CLOUD_ORIGIN_ALIASES[host] else null
+        cloudAlias ?: if (defaultPort) "$scheme://$host" else "$scheme://$host:${parsed.port}"
+      }
+    }
+  }
+
   fun syncVault(
     req: AndroidSyncVaultRequest,
     onSuccess: (Map<String, Any?>) -> Unit,
@@ -40,7 +75,8 @@ internal class OniVaultSyncCoordinator(
     signer.probeKeyProtection()?.let { store.verifyOrRecordKeyProtection(it) }
     val state = store.loadState()
     val serverChanged =
-      !state.serverUrl.isNullOrEmpty() && !state.serverUrl.equals(req.serverUrl, ignoreCase = true)
+      !state.serverUrl.isNullOrEmpty() &&
+        canonicalBitwardenOrigin(state.serverUrl) != canonicalBitwardenOrigin(req.serverUrl)
     val incomingEmail = extractAuthEmail(req.authJson)
     val accountChanged =
       !state.vaultEmail.isNullOrEmpty() &&
@@ -169,7 +205,8 @@ internal class OniVaultSyncCoordinator(
           "Scope pins changed while vault sync was in progress; retry sync to apply updated pins."
         )
       current.activeSyncGeneration != initial.activeSyncGeneration ||
-        !(current.serverUrl ?: "").equals(initial.serverUrl ?: "", ignoreCase = true) ->
+        canonicalBitwardenOrigin(current.serverUrl ?: "") !=
+        canonicalBitwardenOrigin(initial.serverUrl ?: "") ->
         MobileVaultEngineException(
           "SYNC_CONFLICT",
           "Vault state changed while sync was in progress; retry sync."

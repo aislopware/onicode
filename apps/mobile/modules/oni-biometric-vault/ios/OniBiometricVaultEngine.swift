@@ -496,12 +496,37 @@ public final class OniBiometricVaultEngine: Sendable {
     }
   }
 
+  private func canonicalBitwardenOrigin(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    guard !trimmed.isEmpty else { return "" }
+    let withScheme = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+    guard let comps = URLComponents(string: withScheme), let host = comps.host?.lowercased() else {
+      return trimmed.lowercased()
+    }
+    let scheme = (comps.scheme ?? "https").lowercased()
+    let port = comps.port
+    let isDefaultPort = port == nil || (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+    if scheme == "https" && isDefaultPort {
+      if host == "vault.bitwarden.com" || host == "bitwarden.com" {
+        return "https://vault.bitwarden.com"
+      }
+      if host == "vault.bitwarden.eu" || host == "bitwarden.eu" {
+        return "https://vault.bitwarden.eu"
+      }
+    }
+    if let port, !isDefaultPort {
+      return "\(scheme)://\(host):\(port)"
+    }
+    return "\(scheme)://\(host)"
+  }
+
   private func detectSyncVaultSwitch(
     state: PersistedMobileVaultState,
     input: MobileSyncVaultInput
   ) -> (vaultSwitched: Bool, reason: String?) {
     let serverChanged = state.serverUrl.map { existing in
-      !existing.isEmpty && existing.caseInsensitiveCompare(input.serverUrl) != .orderedSame
+      !existing.isEmpty && canonicalBitwardenOrigin(existing) != canonicalBitwardenOrigin(input.serverUrl)
     } ?? false
     let incomingEmail = input.auth.email.trimmingCharacters(in: .whitespacesAndNewlines)
     let accountChanged = state.vaultEmail.map { existing in
@@ -555,10 +580,10 @@ public final class OniBiometricVaultEngine: Sendable {
       if stateRef.pinsRevision != initialState.pinsRevision {
         throw MobileVaultEngineError.pinsConflict
       }
-      let currentServer = stateRef.serverUrl ?? ""
-      let initialServer = initialState.serverUrl ?? ""
+      let currentServer = canonicalBitwardenOrigin(stateRef.serverUrl ?? "")
+      let initialServer = canonicalBitwardenOrigin(initialState.serverUrl ?? "")
       if stateRef.activeSyncGeneration != initialState.activeSyncGeneration
-        || currentServer.caseInsensitiveCompare(initialServer) != .orderedSame {
+        || currentServer != initialServer {
         throw MobileVaultEngineError.syncConflict(
           "Vault state changed while sync was in progress; retry sync."
         )
@@ -785,7 +810,13 @@ public final class OniBiometricVaultEngine: Sendable {
   }
 
   private func loadScopeSnapshot(throwOnDecryptError: Bool) throws -> ScopeSnapshot {
-    guard let sealedScope = try store.loadSealedScopeB64(), !sealedScope.isEmpty else {
+    let sealedScopeOpt: String?
+    if throwOnDecryptError {
+      sealedScopeOpt = try store.loadSealedScopeB64()
+    } else {
+      sealedScopeOpt = try? store.loadSealedScopeB64()
+    }
+    guard let sealedScope = sealedScopeOpt, !sealedScope.isEmpty else {
       return ScopeSnapshot(sealedScope: nil, kScope: nil, items: [])
     }
     if throwOnDecryptError {
@@ -887,6 +918,18 @@ public final class OniBiometricVaultEngine: Sendable {
     )
   }
 
+  private func asciiEqualIgnoreCase(_ lhs: String, _ rhs: String) -> Bool {
+    let leftBytes = Array(lhs.utf8)
+    let rightBytes = Array(rhs.utf8)
+    guard leftBytes.count == rightBytes.count else { return false }
+    for idx in 0..<leftBytes.count {
+      let lb = (leftBytes[idx] >= 65 && leftBytes[idx] <= 90) ? leftBytes[idx] &+ 32 : leftBytes[idx]
+      let rb = (rightBytes[idx] >= 65 && rightBytes[idx] <= 90) ? rightBytes[idx] &+ 32 : rightBytes[idx]
+      if lb != rb { return false }
+    }
+    return true
+  }
+
   private func validateExactFieldSelection(
     preview: MobileResolvedApprovalPreview,
     targetItems: [CatalogItemSummary],
@@ -895,30 +938,29 @@ public final class OniBiometricVaultEngine: Sendable {
     guard let requestedFields = normalizedFieldNames, !requestedFields.isEmpty else {
       return
     }
-    var allowedAcrossItems = Set<String>()
+    var allowedAcrossItems = Set<Data>()
     for (itemReq, scopeItem) in zip(preview.verified.descriptor.items, targetItems) {
       let reqFields = itemReq.fields.map(\.name).filter { !$0.isEmpty }
-      let permittedForItem = Set(
-        scopeItem.fields
-          .map(\.name)
-          .filter { scopeName in
-            reqFields.isEmpty
-              || reqFields.contains { $0.caseInsensitiveCompare(scopeName) == .orderedSame }
-          }
-      )
-      let matched = requestedFields.filter { permittedForItem.contains($0) }
+      let permittedNames = scopeItem.fields
+        .map(\.name)
+        .filter { scopeName in
+          reqFields.isEmpty || reqFields.contains { asciiEqualIgnoreCase($0, scopeName) }
+        }
+      let permittedBytes = Set(permittedNames.map { Data($0.utf8) })
+      let matched = requestedFields.filter { permittedBytes.contains(Data($0.utf8)) }
       if matched.isEmpty {
         throw MobileVaultEngineError.boundFieldMismatch(
-          bound: Array(permittedForItem).sorted(),
+          bound: permittedNames.sorted(),
           selected: requestedFields
         )
       }
-      allowedAcrossItems.formUnion(permittedForItem)
+      allowedAcrossItems.formUnion(permittedBytes)
     }
-    let disallowed = requestedFields.filter { !allowedAcrossItems.contains($0) }
+    let disallowed = requestedFields.filter { !allowedAcrossItems.contains(Data($0.utf8)) }
     if !disallowed.isEmpty {
+      let allowedLabels = allowedAcrossItems.compactMap { String(data: $0, encoding: .utf8) }.sorted()
       throw MobileVaultEngineError.boundFieldMismatch(
-        bound: Array(allowedAcrossItems).sorted(),
+        bound: allowedLabels,
         selected: requestedFields
       )
     }
@@ -995,9 +1037,10 @@ public final class OniBiometricVaultEngine: Sendable {
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .nilIfEmpty
 
-    // Load ONE atomic scope snapshot so preview, Face ID WYSIWYS prompt, membership checks,
-    // field checks, and Rust sealing all describe the exact same scope generation.
-    let snapshot = try loadScopeSnapshot(throwOnDecryptError: input.verdict == 1)
+    // Signed declines (verdict == 0) do not depend on the sealed-scope file.
+    let snapshot = input.verdict == 1
+      ? try loadScopeSnapshot(throwOnDecryptError: true)
+      : ScopeSnapshot(sealedScope: nil, kScope: nil, items: [])
     let preview = try previewDescriptorWithScope(
       brokerIdHex: input.brokerIdHex,
       signedDescriptorB64: input.signedDescriptorB64,

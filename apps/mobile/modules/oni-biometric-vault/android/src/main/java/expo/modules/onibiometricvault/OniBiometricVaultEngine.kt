@@ -274,7 +274,12 @@ internal class OniBiometricVaultEngine(
   )
 
   private fun loadScopeSnapshot(throwOnDecryptError: Boolean): ScopeSnapshot {
-    val sealedScope = store.loadSealedScopeB64()
+    val sealedScope =
+      if (throwOnDecryptError) {
+        store.loadSealedScopeB64()
+      } else {
+        runCatching { store.loadSealedScopeB64() }.getOrNull()
+      }
     if (sealedScope.isNullOrEmpty()) {
       return ScopeSnapshot(null, null, emptyList())
     }
@@ -445,9 +450,13 @@ internal class OniBiometricVaultEngine(
         cleaned
       }
     val trimmedCipherId = req.selectedCipherId?.trim()?.ifEmpty { null }
-    // Load ONE atomic scope snapshot so preview, WYSIWYS prompt, membership checks, field checks,
-    // and Rust sealing all describe the exact same scope generation.
-    val snapshot = loadScopeSnapshot(throwOnDecryptError = req.verdict == 1)
+    // Signed declines (verdict == 0) do not depend on the sealed-scope file.
+    val snapshot =
+      if (req.verdict == 1) {
+        loadScopeSnapshot(throwOnDecryptError = true)
+      } else {
+        ScopeSnapshot(null, null, emptyList())
+      }
     val preview =
       previewDescriptorWithScope(
         brokerIdHex = req.brokerIdHex,

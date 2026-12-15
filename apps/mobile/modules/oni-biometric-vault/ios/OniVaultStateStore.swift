@@ -282,8 +282,13 @@ public final class OniVaultStateStore: @unchecked Sendable {
       try handle.write(contentsOf: data)
       try handle.synchronize()
       try handle.close()
-      _ = try fm.replaceItemAt(url, withItemAt: tempURL, backupItemName: nil, options: [])
-      try fm.setAttributes(attrs, ofItemAtPath: url.path)
+      try fm.setAttributes(attrs, ofItemAtPath: tempURL.path)
+      _ = try fm.replaceItemAt(
+        url,
+        withItemAt: tempURL,
+        backupItemName: nil,
+        options: [.usingNewMetadataOnly]
+      )
     } catch {
       try? fm.removeItem(at: tempURL)
       throw OniVaultStateStoreError.ioFailure(error.localizedDescription)
