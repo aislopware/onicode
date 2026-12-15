@@ -9795,3 +9795,4 @@ fa17dd505d	take	Consolidated server document/textGen tests; omitted removed Agen
 035e7ef2e7	skip	Removed mobile-nitro/src/index.tsx only; classic RN already imports initializeI18n in #4118
 247c16c08a	take	Ported parallel pull_request_read cache warmup preserving continuesDiff fallback and updated all GitManager test doubles
 608bee29b9	take	perf(client-runtime): parse each snooze wake time once when sorting the sidebar (#56218)
+2672935bcc	take	fix(server): an offline provider update shows npm's network error, not its proxy hint (#56212)
