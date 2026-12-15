@@ -9615,3 +9615,4 @@ a580c09578	skip	T3 Connect AgentAwarenessRelay removed in Onicode
 775c6d0792	take	perf(web): index long CSV and TSV fields in runs (#55733)
 5a762b26e7	take	fix(server): keep whole-word regex matches while indexing (#55758)
 28e50c819d	take	fix(web): select the first visible cell in spreadsheet previews (#55746)
+ede60c8ad0	take	Skip unnecessary full-patch scans in relativeHeaderPaths while keeping Onicode trimTruncatedMultiFileHeader
