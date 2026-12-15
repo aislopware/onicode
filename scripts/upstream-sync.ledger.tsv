@@ -10034,3 +10034,4 @@ b9368d147a	take	Ported onicode mcp url CLI command adapted to Onicode PublicAcce
 4486ca2462	take	fix(shared): find no longer matches a plain letter inside a decomposed accented one (#56905)
 d09f113f26	take	Ported bare dotfile markdown links keeping existing wordsHast tests
 ef4275c255	take	feat(server): SvelteKit projects show their favicon (#56750)
+b47725a2a2	take	Ported Lua error and traceback terminal links
