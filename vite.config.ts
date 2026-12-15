@@ -620,7 +620,7 @@ export default defineConfig({
         // Ban vi.mock / vi.doMock / Layer.mock in all new tests and story helpers; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
         files: [
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
-          "apps/server/testkit/story/**/*.{ts,tsx}",
+          "**/testkit/**/*.{ts,tsx}",
         ],
         excludeFiles: legacyMockSoupAllowlist,
         rules: { "onicode/no-mock-soup-in-tests": "error" },

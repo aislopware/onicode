@@ -9913,3 +9913,4 @@ e0ac5b27ba	take	Ported run-based frontmatter masking preserving leadingFrontmatt
 5f94171778	take	Hybrid worktreeContentsWorker: ported dangling-junction unlink and existsSync retry preserving async worker
 4cd9e4ca30	take	perf(web): skip delimiter tracking for terminal links without trailing brackets (#56633)
 238227010f	take	perf(client-runtime): skip import matching on unquoted diff lines (#56631)
+07c10c2f87	take	Ported 1-line vite.config.ts **/testkit glob widening; omitted 57 removed relay files
