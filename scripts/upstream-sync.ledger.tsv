@@ -9621,3 +9621,4 @@ c9d2e740b7	take	Failed earlier-turns load hides raw request URL and cursor
 150eccf13a	take	test(web): timeline end-follow test ignores the inset shrink's queued clamp scroll (#55777)
 851fd5c092	take	Reuse PDF page text while refining a search
 e683277d6f	take	Decode embedded EPUB assets via base64Bytes preserving OfficeArchive/fflate
+bc9b51d0e1	take	Use recovery/status indexes in getRuntimeRecoveryProjection preserving Cold Payloads payloadField
