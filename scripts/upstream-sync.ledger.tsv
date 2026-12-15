@@ -9919,3 +9919,4 @@ fa3b1f6edc	take	fix(web): copy large tables without exceeding the argument limit
 f8d2c1c586	take	Ported SvelteKit param matcher terminal links preserving combining-mark apostrophe guard
 d92852d9e0	take	Adapted ghostty row decoder optimization to libghostty-vt 1.0.3 dynamic layout
 ba20e03593	take	perf(oxlint): batch rule fixtures by test file (#56436)
+10f8963c67	take	fix(shared): read aloud keeps nested closing quotes with their Chinese or Japanese sentence (#56333)
