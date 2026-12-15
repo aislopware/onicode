@@ -10026,3 +10026,4 @@ a2c72d28c8	skip	Upstream .github/TRIAGE_EXEMPTIONS.td triage list not used on On
 27042197a0	take	fix(client-runtime): Gradle, C++ header, EDN and Mustache files get syntax colours (#56873)
 b9368d147a	take	Ported onicode mcp url CLI command adapted to Onicode PublicAccess Tailscale Funnel and local HTTPS/loopback URLs
 838d546c45	take	Ported workflow delegated-work wait docs with oni.workflows.submitOutput
+73accd3c59	take	Ported useSideChatParentId avoiding non-lineage citation re-renders (assistantCitationNavigation.test.ts arrives with 126-130)
