@@ -9160,3 +9160,4 @@ a38e8c9583	take	clean port
 7f4d872e93	take	added dir='auto' to filter input, tooltip label, and row span while keeping Onicode's SharedTooltipTrigger description prop
 89870612ff	take	clean port
 26a2b1b44a	skip	kept Onicode's PR #1155 hasDescendantAtWork in AntigravityChildWork.ts: strictly stronger with MAX_DESCENDANT_NODES=128 cycle/fan-out cap, inheritedStoppedAt stop propagation, error/canceled short-circuit, and childAtWorkSinceReport waking-message handling
+103f22442c	take	ported micromark-extension-gfm-footnote@2.1.0 patch and regenerated pnpm-lock.yaml; omitted micromark-core-commonmark@2.0.3 patch because Onicode's micromark-core-commonmark@2.0.4 already uses O(1) self._labelStarts
