@@ -9766,3 +9766,4 @@ c630a067e7	skip	Adopt-vs-Keep: kept Onicode cached formatDiffCount + useFormatti
 f3e166da56	skip	Removed T3 Connect Relay surface (AgentAwarenessRelay / cloud/config)
 f5ddf59a31	take	fix(web): Files panel retries a save that failed while disconnected once it reconnects (#56115)
 0127abf642	take	perf(shared): scan only the current line when expanding Markdown list tabs (#56080)
+94fc14678a	take	Keep all tracked repos in scheduled worktree runs and add Onicode desktop scenario
