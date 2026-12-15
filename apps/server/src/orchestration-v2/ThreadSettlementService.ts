@@ -930,7 +930,8 @@ export const make = Effect.gen(function* () {
         waiting !== undefined && DateTime.Equivalence(waiting.queuedAt, queuedAt)
           ? waiting.worktreePath
           : undefined;
-      waitingScripts.delete(threadId);
+      // Cleared before the queue check: a newer settlement leaves this one unqueued but still waiting.
+      if (waitedIn !== undefined) waitingScripts.delete(threadId);
       // Leaving the script queued instead runs it again after a restart.
       const dequeue = pendingSettleScripts.settle(threadId, queuedAt);
       // Another thread's script in the same worktree already covered this one.
