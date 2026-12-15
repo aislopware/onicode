@@ -9784,3 +9784,4 @@ c5aa9501ab	take	Render ODP slide name fields using TestArchive (no JSZip)
 eb75b8a225	take	Match inline Windows paths in thread find preserving ColdPayloadStore and displayedPlanMarkdown
 f3738bbef3	take	fix(voice): dictation adds a space after the Hindi and Bangla full stop (#56128)
 0aadebfd3a	take	Skip retainedMessageIds pass in mobile threadActivity.ts when anchoredMessages is empty
+6f457bc4f7	take	fix(web): keep diff comments available after switching to stacked view (#56158)
