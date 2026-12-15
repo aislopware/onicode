@@ -32,21 +32,30 @@
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "3ac1574351d15696": "Faller tillbaka på Windows-backend så att Onicode kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
   "1e370129c7274934": "En annan Onicode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `onicode update`. Om den äldre startaren inte kan uppdatera kör du `onicode service uninstall` och installerar eventuellt om med `onicode service install` från ett aktuellt CLI. Använd `npx onicode@latest` om `onicode` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens Onicode-hemkatalog till varje kommando. Öppna sedan Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs.",
-  "ee6d4e12581b4f9b": [
+  "7e55399013c7a563": [
+    "En annan Onicode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `onicode update`. Om den äldre startaren inte kan uppdatera kör du `onicode service uninstall` och installerar eventuellt om med `onicode service install` från ett aktuellt CLI. Använd `npx onicode@latest` om `onicode` saknas eller är inaktuellt, och skicka med `",
+    ["flag"],
+    "` till varje kommando. Öppna sedan Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
+  ],
+  "d1293a27d8fa6131": [
     "Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stoppa den med `onicode service uninstall`, med `--base-dir` satt till den här Onicode-hemkatalogen, och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `",
+    ["command"],
+    "` och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
   ],
-  "1d0190acb2c1d240": [
+  "85de206186a1e0de": [
     "Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stoppa den med `onicode service uninstall`, med `--base-dir` satt till den här Onicode-hemkatalogen, och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `",
+    ["command"],
+    "` och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
   ],
   "f03554c441c995b1": [
     "En annan Onicode-server (till exempel `onicode serve` eller en som startats över SSH) använder den här Onicode-hemkatalogen (PID ",

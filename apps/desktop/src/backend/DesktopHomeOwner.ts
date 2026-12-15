@@ -223,14 +223,26 @@ export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable
   return true;
 });
 
-export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
-  Option.match(owner, {
-    onNone: () =>
-      m(
+/**
+ * For a home whose owner is unknown. `baseDir` is the Onicode home itself (not its `userdata`), or null
+ * when the backend's home is not known here, as for a WSL distro without an absolute ONICODE_HOME.
+ */
+export const unknownHomeOwnerMessage = (baseDir: string | null): string =>
+  baseDir === null
+    ? m(
         msg(
           "Another Onicode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `onicode update`. If the older launcher cannot update, run `onicode service uninstall` and optionally reinstall with `onicode service install` from a current CLI. Use `npx onicode@latest` if `onicode` is missing or outdated, and pass `--base-dir` with the service's Onicode home to each command. Then reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.",
         ),
-      ),
+      )
+    : m(
+        msg`Another Onicode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`onicode update\`. If the older launcher cannot update, run \`onicode service uninstall\` and optionally reinstall with \`onicode service install\` from a current CLI. Use \`npx onicode@latest\` if \`onicode\` is missing or outdated, and pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
+      );
+
+/** `baseDir` is the Onicode home itself, not its `userdata` state directory. */
+export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: string): string => {
+  const uninstallCommand = `onicode service uninstall --base-dir "${baseDir}"`;
+  return Option.match(owner, {
+    onNone: () => unknownHomeOwnerMessage(baseDir),
     onSome: (owner) => {
       const pid = String(owner.pid);
       const port = String(owner.port);
@@ -238,10 +250,10 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
       if (owner.serviceManaged) {
         return owner.serverVersion
           ? m(
-              msg`The Onicode background service is using this Onicode home (PID ${{ pid }}, port ${{ port }}, version ${{ version }}). Stop it with \`onicode service uninstall\`, passing \`--base-dir\` with this Onicode home, and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
+              msg`The Onicode background service is using this Onicode home (PID ${{ pid }}, port ${{ port }}, version ${{ version }}). Stop it with \`${{ command: uninstallCommand }}\` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
             )
           : m(
-              msg`The Onicode background service is using this Onicode home (PID ${{ pid }}, port ${{ port }}). Stop it with \`onicode service uninstall\`, passing \`--base-dir\` with this Onicode home, and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
+              msg`The Onicode background service is using this Onicode home (PID ${{ pid }}, port ${{ port }}). Stop it with \`${{ command: uninstallCommand }}\` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.`,
             );
       }
       return owner.serverVersion
@@ -253,3 +265,4 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
           );
     },
   });
+};

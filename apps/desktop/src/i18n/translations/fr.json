@@ -32,21 +32,30 @@
   "1d2cdba7f33a334f": "Le backend WSL n’a pas pu démarrer",
   "3ac1574351d15696": "Retour au backend Windows pour que Onicode puisse s’ouvrir. Réactivez le backend WSL depuis Paramètres > Partage et accès une fois la distribution WSL réparée.",
   "1e370129c7274934": "Un autre serveur Onicode, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `onicode update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `onicode service uninstall` puis, si besoin, réinstallez avec `onicode service install` depuis une CLI à jour. Utilisez `npx onicode@latest` si `onicode` est absent ou obsolète, et passez `--base-dir` avec le home Onicode du service à chaque commande. Rouvrez ensuite Onicode. Vous pouvez aussi définir un ONICODE_HOME distinct et vous appairer avec le serveur en cours d’exécution.",
-  "ee6d4e12581b4f9b": [
+  "7e55399013c7a563": [
+    "Un autre serveur Onicode, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `onicode update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `onicode service uninstall` puis, si besoin, réinstallez avec `onicode service install` depuis une CLI à jour. Utilisez `npx onicode@latest` si `onicode` est absent ou obsolète, et passez `",
+    ["flag"],
+    "` à chaque commande. Rouvrez ensuite Onicode. Vous pouvez aussi définir un ONICODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+  ],
+  "d1293a27d8fa6131": [
     "Le service en arrière-plan de Onicode utilise ce home Onicode (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Arrêtez-le avec `onicode service uninstall` en passant `--base-dir` avec ce home Onicode, puis rouvrez Onicode. Vous pouvez aussi définir un ONICODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Arrêtez-le avec `",
+    ["command"],
+    "`, puis rouvrez Onicode. Vous pouvez aussi définir un ONICODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
-  "1d0190acb2c1d240": [
+  "85de206186a1e0de": [
     "Le service en arrière-plan de Onicode utilise ce home Onicode (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Arrêtez-le avec `onicode service uninstall` en passant `--base-dir` avec ce home Onicode, puis rouvrez Onicode. Vous pouvez aussi définir un ONICODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Arrêtez-le avec `",
+    ["command"],
+    "`, puis rouvrez Onicode. Vous pouvez aussi définir un ONICODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
   "f03554c441c995b1": [
     "Un autre serveur Onicode (par exemple `onicode serve`, ou un serveur démarré via SSH) utilise ce home Onicode (PID ",

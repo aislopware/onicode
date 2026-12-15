@@ -28,21 +28,30 @@
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
   "3ac1574351d15696": "Usando o backend do Windows para que o Onicode possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
   "1e370129c7274934": "Outro servidor do Onicode, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `onicode update`. Se o inicializador mais antigo não conseguir atualizar, execute `onicode service uninstall` e, se quiser, reinstale com `onicode service install` a partir de uma CLI atual. Use `npx onicode@latest` se o `onicode` estiver ausente ou desatualizado e passe `--base-dir` com o Onicode home do serviço em cada comando. Depois, reabra o Onicode. Você também pode definir um ONICODE_HOME separado e parear com o servidor em execução.",
-  "ee6d4e12581b4f9b": [
+  "7e55399013c7a563": [
+    "Outro servidor do Onicode, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `onicode update`. Se o inicializador mais antigo não conseguir atualizar, execute `onicode service uninstall` e, se quiser, reinstale com `onicode service install` a partir de uma CLI atual. Use `npx onicode@latest` se o `onicode` estiver ausente ou desatualizado e passe `",
+    ["flag"],
+    "` em cada comando. Depois, reabra o Onicode. Você também pode definir um ONICODE_HOME separado e parear com o servidor em execução."
+  ],
+  "d1293a27d8fa6131": [
     "O serviço em segundo plano do Onicode está usando este Onicode home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
     ", versão ",
     ["version"],
-    "). Pare-o com `onicode service uninstall`, passando `--base-dir` com este Onicode home, e reabra o Onicode. Você também pode definir um ONICODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `",
+    ["command"],
+    "` e reabra o Onicode. Você também pode definir um ONICODE_HOME separado e parear com o servidor em execução."
   ],
-  "1d0190acb2c1d240": [
+  "85de206186a1e0de": [
     "O serviço em segundo plano do Onicode está usando este Onicode home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
-    "). Pare-o com `onicode service uninstall`, passando `--base-dir` com este Onicode home, e reabra o Onicode. Você também pode definir um ONICODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `",
+    ["command"],
+    "` e reabra o Onicode. Você também pode definir um ONICODE_HOME separado e parear com o servidor em execução."
   ],
   "f03554c441c995b1": [
     "Outro servidor do Onicode (por exemplo, `onicode serve` ou um iniciado por SSH) está usando este Onicode home (PID ",

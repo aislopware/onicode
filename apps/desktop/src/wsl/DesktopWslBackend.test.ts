@@ -153,7 +153,7 @@ describe("DesktopWslBackend", () => {
       assert.isFalse(yield* recordFailure({ reason: "Node.js not found", fatal: true }));
       assert.deepEqual(yield* backend.lastPreflightError, Option.some("Node.js not found"));
 
-      yield* recordOwnershipFailure();
+      yield* recordOwnershipFailure({});
       const refusal = yield* backend.lastPreflightError;
       assert.include(Option.getOrThrow(refusal), "Another Onicode server");
       yield* backend.reconcile;
@@ -162,7 +162,7 @@ describe("DesktopWslBackend", () => {
 
       yield* clearFailure(new URL("http://127.0.0.1:41773"), 123);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
-      yield* recordOwnershipFailure();
+      yield* recordOwnershipFailure({});
       const settings = yield* DesktopAppSettings.DesktopAppSettings;
       yield* settings.setWslDistro("Debian");
       yield* backend.reconcile;
