@@ -9673,3 +9673,4 @@ e16f45617e	take	Ctrl+Tab recent-thread switcher without when:isDesktop, Capy sty
 5f58713105	skip	Adopt-vs-Keep: kept Onicode stronger 4-level ownerDocument fallback & iframe test in ImageAnnotationOverlay/ExpandedImageDialog
 af46f77010	take	Count all visible pull requests in thread groups with ~/icons, threadList.ts update, and 11-locale i18n
 14813f466e	take	fix(acp): keep the active selection in long option lists (#55927)
+6de65bc95a	take	Ctrl+V pastes in terminal on Windows preserving isImeKeyDown, blur test, and mobile terminal docs

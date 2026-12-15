@@ -51,6 +51,8 @@ the previous one on macOS. On Windows and Linux, use `Ctrl+Alt+]` and `Ctrl+Alt+
 wraps through tabs and split panes in the focused drawer or right panel. Rebind these
 shortcuts in Settings > Keybindings.
 
+To paste on desktop, use `Cmd+V` on macOS, `Ctrl+V` on Windows, and `Ctrl+Shift+V` on Linux.
+
 On iPhone and iPad, long-press the terminal to paste or to choose Select Text.
 Select Text shows the visible output, where you can copy text or tap a link.
 
