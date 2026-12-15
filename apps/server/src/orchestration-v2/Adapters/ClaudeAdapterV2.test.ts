@@ -3292,8 +3292,8 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
       ];
       yield* fileSystem.writeFileString(sourcePath, `${transcript[0]}\n`);
 
-      const realRunner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.pipe(
-        Effect.provide(
+      const realRunner = Context.get(
+        yield* Layer.build(
           ClaudeAdapterV2.layerQueryRunner.pipe(
             Layer.provide(PortScanner.layerTest),
             Layer.provide(
@@ -3304,6 +3304,7 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
             ),
           ),
         ),
+        ClaudeAdapterV2.ClaudeAgentSdkQueryRunner,
       );
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },

@@ -149,7 +149,7 @@ const RENDER_ALLOCATION_BUDGETS: Record<string, number> = {
   "src/components/ComposerEditor.tsx#ComposerEditor": 3,
   "src/state/use-thread-composer-state.ts#useThreadComposerState": 0,
   "src/features/threads/thread-list-items.tsx#ThreadListRow": 24,
-  "src/features/threads/thread-list-items.tsx#ThreadListPendingRow": 30,
+  "src/features/threads/thread-list-items.tsx#ThreadListPendingRow": 10,
 };
 
 const isFunctionNode = (node: AstNode) =>

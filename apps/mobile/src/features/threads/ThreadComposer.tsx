@@ -39,15 +39,7 @@ import { voiceMessageDuration } from "@onicode/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
-import {
-  use,
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { AccessibilityInfo, Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
@@ -387,8 +379,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   } = useComposerDraft(composerDraftKey);
   const recallingPrompt = useComposerPromptRecallActive(composerDraftKey, draftMessage);
   const queuedEdit = props.queuedEdit ?? null;
-  const queuedEditHoldsAttachments =
-    queuedEdit !== null && keptQueuedEditAttachments(queuedEdit.edit, draftContext).length > 0;
+  const queuedEditAttachmentCount =
+    queuedEdit === null ? 0 : keptQueuedEditAttachments(queuedEdit.edit, draftContext).length;
+  const queuedEditHoldsAttachments = queuedEditAttachmentCount > 0;
   const imagesConverting = useNativeImagesConverting(composerDraftKey);
   const pendingNativeImageCount = useNativeImagesConvertingCount(composerDraftKey);
   const hasContent =
@@ -437,6 +430,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const selectedProviderStatus =
     workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
     null;
+  const selectedModelSupportsAudio =
+    findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
+      ?.supportsAudioInput === true;
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -491,7 +487,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     messages,
   );
   const sendLabel = sendPresentation.label;
-  const openUsageLimits = useCallback(() => {
+  const openUsageLimits = () => {
     const report = collectProviderUsageLimits(
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
@@ -507,7 +503,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     }
     return report !== null;
-  }, [currentModelSelection, props.serverConfig, onShowUsageLimits, gt]);
+  };
 
   const mentionableEnvironments = useMentionableEnvironments();
   const canManageInstructions = useCanManageInstructions(props.environmentId);
@@ -574,10 +570,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const maxAudioBytes =
     props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const acceptsAudio =
-    hasEnvironmentVoiceCapture &&
-    maxAudioBytes !== undefined &&
-    findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
-      ?.supportsAudioInput === true;
+    hasEnvironmentVoiceCapture && maxAudioBytes !== undefined && selectedModelSupportsAudio;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
@@ -590,7 +583,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               uri,
               signal,
               maxBytes: maxAudioBytes,
-              existingCount: queuedEditAttachments.length,
+              existingCount: queuedEditAttachmentCount,
             })
         : null,
     label: threadTitleText(props.selectedThread.title, messages),
@@ -947,7 +940,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ? undefined
     : currentModelSelection.instanceId;
   const modelOptions = buildModelOptions(
-    workspaceConfig,
+    serverConfigForCwd(props.serverConfig, props.projectCwd),
     currentModelSelection,
     lockedProviderInstanceId,
     props.selectedThread.projectId,

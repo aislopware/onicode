@@ -729,6 +729,8 @@ function ThreadDetailBody(
     return () => clearTimeout(timer);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Re-arm if timer clamping fires before the wake time.
   }, [snoozed, snoozedUntil, lifecycleNow]);
+  const [goalCommandPending, setGoalCommandPending] = useState(false);
+  const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
   // The usage-limit recovery card shows this snooze and its Wake now.
   const lifecycleSnoozed = snoozed && !threadLimitRecoveryOwnsSnooze(props.selectedThread);
   const settled = configLoaded && props.selectedThread.settledOverride === "settled";
@@ -783,8 +785,6 @@ function ThreadDetailBody(
       Dialog.alert(gt`Could not update thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
     }
   };
-  const [goalCommandPending, setGoalCommandPending] = useState(false);
-  const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
   const runGoalCommand = async (command: string) => {
     if (goalCommandPending || !props.canOperateThread) return;
     setGoalCommandPending(true);
@@ -837,45 +837,63 @@ function ThreadDetailBody(
       );
     }
   };
+  // The background line shows only while its toggle is on; the user's line always shows.
   // One Stop interrupts the whole run, so only one line offers it.
-  const workLine = (
-    key: "user-action" | "background",
-    work: typeof background,
-    showStop: boolean,
-  ): ThreadStatusLineModel | null => {
-    if (work === null || contentPresentationKind !== "ready") return null;
-    return {
-      key,
-      icon: key === "user-action" ? "user.exclamation" : work.waiting ? "person.2" : "terminal",
-      label: work.title,
-      // The user's title already names its tasks.
-      accessibilityLabel:
-        key === "user-action"
-          ? work.title
-          : `${work.title}: ${compactBackgroundWorkLabels(work.items, messages)
-              .map((item) => item.label)
-              .join(", ")}`,
-      onOpen: () => {
-        Keyboard.dismiss();
-        onCloseBackground?.();
-        navigation.navigate("ThreadBackgroundWork", {
-          environmentId: props.environmentId,
-          threadId: props.selectedThread.id,
-        });
-      },
-      action: showStop
-        ? {
+  const backgroundLine: ThreadStatusLineModel | null =
+    onCloseBackground && background !== null && contentPresentationKind === "ready"
+      ? {
+          key: "background",
+          icon: background.waiting ? "person.2" : "terminal",
+          label: background.title,
+          accessibilityLabel: `${background.title}: ${compactBackgroundWorkLabels(
+            background.items,
+            messages,
+          )
+            .map((item) => item.label)
+            .join(", ")}`,
+          onOpen: () => {
+            Keyboard.dismiss();
+            onCloseBackground();
+            navigation.navigate("ThreadBackgroundWork", {
+              environmentId: props.environmentId,
+              threadId: props.selectedThread.id,
+            });
+          },
+          action: {
             label: statusPending ? gt`Stopping…` : gt({ context: "verb, button" })`Stop`,
             accessibilityLabel: gt`Stop background work`,
             disabled: !props.canOperateThread || statusPending,
             onPress: () => void runStatusAction("stop"),
-          }
-        : undefined,
-    };
-  };
-  // The background line shows only while its toggle is on; the user's line always shows.
-  const backgroundLine = onCloseBackground ? workLine("background", background, true) : null;
-  const userActionLine = workLine("user-action", userAction, backgroundLine === null);
+          },
+        }
+      : null;
+  const userActionLine: ThreadStatusLineModel | null =
+    userAction !== null && contentPresentationKind === "ready"
+      ? {
+          key: "user-action",
+          icon: "user.exclamation",
+          label: userAction.title,
+          // The user's title already names its tasks.
+          accessibilityLabel: userAction.title,
+          onOpen: () => {
+            Keyboard.dismiss();
+            onCloseBackground?.();
+            navigation.navigate("ThreadBackgroundWork", {
+              environmentId: props.environmentId,
+              threadId: props.selectedThread.id,
+            });
+          },
+          action:
+            backgroundLine === null
+              ? {
+                  label: statusPending ? gt`Stopping…` : gt({ context: "verb, button" })`Stop`,
+                  accessibilityLabel: gt`Stop background work`,
+                  disabled: !props.canOperateThread || statusPending,
+                  onPress: () => void runStatusAction("stop"),
+                }
+              : undefined,
+        }
+      : null;
   const lifecycleLine = ((): ThreadStatusLineModel | null => {
     if (contentPresentationKind !== "ready" || !(lifecycleSnoozed || settled || woke)) return null;
     const actionLabel = lifecycleSnoozed
