@@ -1245,6 +1245,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                       : Effect.succeed(childProjection),
                   getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
                   listAppOwnedChildThreadIds: () => Effect.succeed([]),
+                  delegatedTaskAwaitsCapture: () => Effect.succeed(false),
                   delegatedTaskResultPending: () => Effect.succeed(false),
                   stopDelegatedTasks: () => Effect.void,
                   cancelDelegatedTask: ({ command }) =>
@@ -1916,11 +1917,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           yield* service.waitForThread(scope, { threadId: parentThreadId });
           assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
         } else {
-          const overCap = yield* service
-            .waitForThread(scope, { threadId: parentThreadId, timeoutMs: scenario.timeoutMs })
-            .pipe(Effect.flip);
-          assert.equal(overCap.code, "invalid_request");
-          assert.include(overCap.message, "45000");
           const nonPositive = yield* service
             .waitForThread(scope, { threadId: parentThreadId, timeoutMs: 0 })
             .pipe(Effect.flip);
@@ -1928,12 +1924,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.include(nonPositive.message, "45000");
           assert.deepEqual(yield* Ref.get(threadWaitBudgets), []);
 
-          yield* service.waitForThread(scope, {
+          const overCap = yield* service.waitForThread(scope, {
+            threadId: parentThreadId,
+            timeoutMs: scenario.timeoutMs,
+          });
+          assert.equal(overCap.clampedTimeoutMs, 45_000);
+
+          const exact = yield* service.waitForThread(scope, {
             threadId: parentThreadId,
             timeoutMs: scenario.budgetMs,
           });
+          assert.isUndefined(exact.clampedTimeoutMs);
           // Older linked peers still send 50 s slices and stay compatible.
-          yield* service.waitForThread(
+          const linkedWait = yield* service.waitForThread(
             {
               ...scope,
               thread: undefined,
@@ -1941,7 +1944,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             },
             { threadId: parentThreadId, timeoutMs: 50_000 },
           );
+          assert.equal(linkedWait.clampedTimeoutMs, 45_000);
           assert.deepEqual(yield* Ref.get(threadWaitBudgets), [
+            scenario.budgetMs,
             scenario.budgetMs,
             scenario.budgetMs,
           ]);
@@ -1995,6 +2000,92 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         ),
       );
     }),
+  );
+
+  it.effect.each([
+    { acknowledge: true, onTimeout: ["delegated_task.wake-policy"] },
+    { acknowledge: false, onTimeout: [] },
+  ])(
+    "task_status waits up to 45 s and wakes on completion (acknowledge $acknowledge)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const subscriptions = yield* Queue.unbounded<void>();
+        const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+        const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+        let task = makeSubagent({
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          providerInstanceId: codexInstanceId,
+          childThreadId,
+          model: "gpt-5.4",
+          status: "running",
+          completionDelivery: { state: "pending", observedByRunId: null },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const { acknowledge } = scenario;
+          const timingOut = yield* service
+            .taskStatus(scope, { taskId, acknowledge, timeoutMs: 3_600_000 })
+            .pipe(Effect.forkChild);
+          yield* Queue.take(subscriptions);
+          yield* TestClock.adjust(Duration.millis(44_999));
+          assert.isUndefined(timingOut.pollUnsafe());
+          yield* TestClock.adjust(Duration.millis(1));
+          const timedOut = yield* Fiber.join(timingOut);
+          assert.include(timedOut, { status: "running", waitTimedOut: true, wakesCaller: true });
+          assert.deepEqual(
+            (yield* Ref.get(dispatched)).map((command) => command.type),
+            scenario.onTimeout,
+          );
+
+          yield* Ref.set(dispatched, []);
+          const waking = yield* service
+            .taskStatus(scope, { taskId, acknowledge, timeoutMs: 10_000 })
+            .pipe(Effect.forkChild);
+          yield* Queue.take(subscriptions);
+          task = { ...task, status: "completed", result: "Reviewed." };
+          yield* Queue.offer(events, subagentUpdatedEvent(2, task));
+          const woken = yield* Fiber.join(waking);
+          assert.include(woken, { status: "completed", waitTimedOut: false, wakesCaller: false });
+          // A read acknowledges nothing and leaves the wake policy alone.
+          assert.deepEqual(
+            (yield* Ref.get(dispatched)).map((command) => command.type),
+            acknowledge ? ["delegated_task.completion-delivery.acknowledge"] : [],
+          );
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              adapterInstanceIds: [codexInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  hasReceipt: () => Effect.succeed(false),
+                  getThreadRecords: (threadId) =>
+                    Effect.sync(() =>
+                      threadId === parentThreadId ? parentProjection([task]) : childProjection,
+                    ),
+                  getThreadEventSequence: () => Effect.succeed(0),
+                  streamStoredEventsFrom: () =>
+                    Stream.fromEffect(Queue.offer(subscriptions, undefined)).pipe(
+                      Stream.drain,
+                      Stream.concat(Stream.fromQueue(events)),
+                    ),
+                  dispatch: (command) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                      Effect.as(emptyDispatchResult),
+                    ),
+                }),
+              wrapProjects: (real) =>
+                ProjectService.ProjectService.of({
+                  ...real,
+                  getById: () => Effect.succeedNone,
+                }),
+            }),
+          ),
+        );
+      }),
   );
 
   it.effect("keeps a secret request pending for its ten-minute default", () =>
@@ -2688,14 +2779,196 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  it.effect("rejects delegation to a provider without a registered adapter", () =>
+    Effect.gen(function* () {
+      const forkOnlyInstanceId = ProviderInstanceId.make("forkOnly");
+      const forkShadow = yield* buildUnavailableProviderSnapshot({
+        driverKind: "forkOnly",
+        instanceId: forkOnlyInstanceId,
+        reason: "Driver 'forkOnly' is not registered in this build.",
+        checkedAt: "2026-09-13T00:00:00.000Z",
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const byInstance = yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { providerInstanceId: forkOnlyInstanceId },
+            mode: "async",
+            clientRequestId: "delegate-fork-1",
+          })
+          .pipe(Effect.flip);
+        assert.equal(byInstance.code, "provider_unavailable");
+        assert.isTrue(byInstance.message.includes("No V2 provider adapter is registered."));
+
+        const byDriver = yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { driverKind: ProviderDriverKind.make("forkOnly") },
+            mode: "async",
+            clientRequestId: "delegate-fork-2",
+          })
+          .pipe(Effect.flip);
+        assert.equal(byDriver.code, "provider_unavailable");
+        assert.isTrue(
+          byDriver.message.includes("No V2 provider adapter is registered for driver forkOnly."),
+        );
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+              forkShadow,
+            ],
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
+              }),
+            wrapProjects: (real) =>
+              ProjectService.ProjectService.of({
+                ...real,
+                getById: () => Effect.succeedNone,
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("reports the dispatch cause instead of the generic wrapper when delegating fails", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            mode: "async",
+            clientRequestId: "delegate-dispatch-cause",
+          })
+          .pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
+                dispatch: (command) =>
+                  Effect.fail(
+                    new Orchestrator.OrchestratorDispatchError({
+                      commandId: command.commandId,
+                      commandType: command.type,
+                      cause: new Error("refused by the orchestrator"),
+                    }),
+                  ),
+              }),
+            wrapProjects: (real) =>
+              ProjectService.ProjectService.of({
+                ...real,
+                getById: () => Effect.succeedNone,
+              }),
+          }),
+        ),
+      );
+      assert.equal(error.code, "orchestration_error");
+      assert.equal(error.message, "Unable to create delegated task: refused by the orchestrator");
+    }),
+  );
+
+  it.effect.each([
+    { failingType: "thread.create", prefix: "Unable to create thread 1: " },
+    { failingType: "message.dispatch", prefix: "Unable to start thread 1: " },
+    {
+      failingType: "thread.created.record",
+      prefix: "Unable to record thread 1 in the parent timeline: ",
+    },
+  ] as const)(
+    "reports the dispatch cause instead of the generic wrapper when create_threads' $failingType dispatch fails",
+    ({ failingType, prefix }) =>
+      Effect.gen(function* () {
+        const createdChildId = ThreadId.make("thread:mcp-providers-create-child");
+        const childShell = makeThreadProjection(createdChildId, {
+          thread: {
+            title: "Child",
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          },
+        });
+        const error = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .createThreads(scope, {
+              threads: [{ prompt: "Summarize the diff." }],
+              clientRequestId: `create-threads-dispatch-cause-${failingType}`,
+            })
+            .pipe(Effect.flip);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers: [
+                providerSnapshot({
+                  instanceId: codexInstanceId,
+                  driver: ProviderDriverKind.make("codex"),
+                  model: "gpt-5.4",
+                }),
+              ],
+              adapterInstanceIds: [codexInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  hasReceipt: () => Effect.succeed(false),
+                  assertProviderInstanceEnabled: () => Effect.void,
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childShell),
+                  dispatch: (command) =>
+                    command.type === failingType
+                      ? Effect.fail(
+                          new Orchestrator.OrchestratorDispatchError({
+                            commandId: command.commandId,
+                            commandType: command.type,
+                            cause: new Error("refused by the orchestrator"),
+                          }),
+                        )
+                      : Effect.succeed(emptyDispatchResult),
+                }),
+              wrapProjects: (real) =>
+                ProjectService.ProjectService.of({
+                  ...real,
+                  getById: () => Effect.succeedNone,
+                }),
+            }),
+          ),
+        );
+        assert.equal(error.code, "orchestration_error");
+        assert.equal(error.message, `${prefix}refused by the orchestrator`);
+      }),
+  );
+
   it.effect("model refusals tell the agent what to retry with", () =>
     Effect.gen(function* () {
+      const now = yield* DateTime.now;
       const codex = providerSnapshot({
         instanceId: codexInstanceId,
         driver: ProviderDriverKind.make("codex"),
       });
       const opusUsedUp: NonNullable<ServerProvider["usageLimits"]> = {
-        checkedAt: "1970-01-01T00:00:00.000Z",
+        checkedAt: DateTime.formatIso(now),
         windows: [
           {
             id: "opus-weekly",
@@ -2711,7 +2984,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             kind: "weekly",
             label: "Last week",
             usedPercent: 100,
-            resetsAt: "1970-01-01T00:00:00.000Z",
+            resetsAt: DateTime.formatIso(now),
           },
         ],
       };
@@ -2817,7 +3090,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.include(unconfirmed.message, "does not offer runtime mode full-access");
         assert.equal(usageRefreshes, 1);
 
-        refreshUsage = (current) => ({ ...current, checkedAt: "1970-01-01T00:06:00.000Z" });
+        refreshUsage = (current) => ({
+          ...current,
+          checkedAt: DateTime.formatIso(DateTime.add(now, { minutes: 6 })),
+        });
         const confirmed = yield* refuse("claude-opus-5-5", "full-access");
         assert.include(confirmed.message, "Opus weekly usage limit is used up");
         assert.equal(usageRefreshes, 2);
@@ -3293,6 +3569,42 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       makeProject({ id: projectId, title: "parent", workspaceRoot }),
                     ),
                 }),
+              wrapManagedFolders: (real) =>
+                ManagedProjectFolders.ManagedProjectFolders.of({
+                  ...real,
+                  namedProjectsRoot: "/projects",
+                  isScratchProject: () => Effect.succeed(false),
+                }),
+              wrapTaskFolders: (real) =>
+                TaskFolders.TaskFolders.of({
+                  ...real,
+                  plan: () =>
+                    Effect.succeed({
+                      projectId,
+                      projectRoot: workspaceRoot,
+                      projectIsRepository: false,
+                      laysOutFolder: true,
+                      anchor: workspaceRoot,
+                      repositories: [{ name: "a", path: `${workspaceRoot}/a` }],
+                      trackedRepositories: [`${workspaceRoot}/a`],
+                    }),
+                  find: () =>
+                    Effect.succeed({
+                      root: "/work/task-folders/parent/several-repos",
+                      projectId,
+                      projectRoot: workspaceRoot,
+                      anchor: workspaceRoot,
+                      projectPath: "/work/task-folders/parent/several-repos",
+                      projectIsWorktree: false,
+                      repositories: [
+                        {
+                          name: "a",
+                          repositoryPath: `${workspaceRoot}/a`,
+                          worktreePath: "/work/task-folders/parent/several-repos/a",
+                        },
+                      ],
+                    }),
+                }),
               wrapThreadLaunch: (real) =>
                 ThreadLaunchService.ThreadLaunchService.of({
                   ...real,
@@ -3398,6 +3710,26 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       Effect.succeedSome(
                         makeProject({ id: projectId, title: "parent", workspaceRoot }),
                       ),
+                  }),
+                wrapManagedFolders: (real) =>
+                  ManagedProjectFolders.ManagedProjectFolders.of({
+                    ...real,
+                    namedProjectsRoot: "/projects",
+                    isScratchProject: () => Effect.succeed(false),
+                  }),
+                wrapTaskFolders: (real) =>
+                  TaskFolders.TaskFolders.of({
+                    ...real,
+                    plan: () =>
+                      Effect.succeed({
+                        projectId,
+                        projectRoot: workspaceRoot,
+                        projectIsRepository: true,
+                        laysOutFolder: false,
+                        anchor: workspaceRoot,
+                        repositories: [{ name: "b", path: `${workspaceRoot}/b` }],
+                        trackedRepositories: [`${workspaceRoot}/b`],
+                      }),
                   }),
                 wrapThreadLaunch: (real) =>
                   ThreadLaunchService.ThreadLaunchService.of({

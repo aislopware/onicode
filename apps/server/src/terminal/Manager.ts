@@ -867,6 +867,13 @@ const probeShellExecutable = (paths: ReadonlyArray<string>) =>
       }),
   );
 
+export const ShellExecutableProbe = Context.Reference<typeof probeShellExecutable>(
+  "@onicode/server/terminal/Manager/ShellExecutableProbe",
+  {
+    defaultValue: () => probeShellExecutable,
+  },
+);
+
 const resolveShellCandidates = Effect.fn("terminal.resolveShellCandidates")(function* (
   shellResolver: () => string,
   platform: NodeJS.Platform,
@@ -2155,6 +2162,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const architecture = yield* HostProcess.Architecture;
   const agentScope = yield* AgentScope;
   const resolveExecutable = yield* SpawnExecutableResolution;
+  const probeExecutable = yield* ShellExecutableProbe;
   // Inherit the full environment minus createTerminalSpawnEnv's blocklist; allowlists silently drop user tooling variables.
   const baseEnv = options.env ?? process.env;
   const shellResolver = options.shellResolver ?? (() => defaultShellResolver(platform, baseEnv));
@@ -3360,7 +3368,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         : yield* withShellPreparationTimeout(
             // The default resolver's fs promises cannot be aborted; an injected resolver is kept as given.
             resolveExecutable === SpawnExecutableResolution.defaultValue()
-              ? probeShellExecutable(
+              ? probeExecutable(
                   explicitPath
                     ? [shellCommand]
                     : searchDirectories.map((directory) => path.join(directory, shellCommand)),

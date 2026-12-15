@@ -265,6 +265,40 @@ const failureDetail = <A, E extends { readonly _tag: string }, R>(effect: Effect
   );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowService", (it) => {
+  it.effect("names core.worktree when a redirected work tree blocks a command", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-git-redirect-" });
+      const cwd = `${root}/project`;
+      const other = `${root}/other`;
+      yield* fs.makeDirectory(cwd);
+      yield* fs.makeDirectory(other);
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      for (const args of [["init"], ["config", "--local", "core.worktree", other]]) {
+        yield* git.execute({ operation: "test.setupRepo", cwd, args });
+      }
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      assert.isFalse((yield* workflow.listRefs({ cwd })).isRepo);
+      const commitError = yield* workflow.hasCommit({ cwd, refName: "HEAD" }).pipe(Effect.flip);
+      assert.include(commitError.message, "core.worktree");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(VcsDriverRegistry.layer),
+          Layer.provideMerge(GitVcsDriver.layer),
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-redirect-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("finds a name among the refs of every namespace", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -298,6 +332,82 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
             ),
           ),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("removes a worktree of a project the registry cannot resolve, such as a bare one", () =>
+    Effect.gen(function* () {
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      yield* workflow.removeWorktree({ cwd: "/repo.git", path: "/wt/feature", force: true });
+    }).pipe(
+      Effect.provide(
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(
+            Layer.effect(
+              VcsDriverRegistry.VcsDriverRegistry,
+              Effect.map(VcsDriverRegistry.VcsDriverRegistry, (registry) =>
+                VcsDriverRegistry.VcsDriverRegistry.of({
+                  ...registry,
+                  resolve: () => Effect.die("a bare repository has no work tree to resolve"),
+                }),
+              ),
+            ).pipe(Layer.provide(VcsDriverRegistry.layer)),
+          ),
+          Layer.provide(
+            Layer.effect(
+              GitVcsDriver.GitVcsDriver,
+              Effect.map(GitVcsDriver.GitVcsDriver, (driver) =>
+                GitVcsDriver.GitVcsDriver.of({
+                  ...driver,
+                  removeWorktree: () => Effect.void,
+                }),
+              ),
+            ).pipe(Layer.provide(GitVcsDriver.layer)),
+          ),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-bare-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("reads no HEAD path from a removed worktree without spawning Git", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-removed-wt-" });
+      const removed = `${parent}/removed`;
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      assert.strictEqual(yield* workflow.headPath(removed), null);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(VcsDriverRegistry.layer),
+          Layer.provide(
+            Layer.effect(
+              GitVcsDriver.GitVcsDriver,
+              Effect.map(GitVcsDriver.GitVcsDriver, (driver) =>
+                GitVcsDriver.GitVcsDriver.of({
+                  ...driver,
+                  execute: (input) => Effect.die(`spawned Git in ${input.cwd}`),
+                }),
+              ),
+            ).pipe(Layer.provide(GitVcsDriver.layer)),
+          ),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "oni-removed-wt-cfg-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
     ),

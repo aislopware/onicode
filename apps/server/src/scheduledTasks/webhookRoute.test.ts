@@ -152,6 +152,43 @@ describe("webhook route", () => {
     ),
   );
 
+  it.effect("keeps a browser's session cookie out of the request a task or workflow reads", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const received: Array<WebhookTriggerRequest> = [];
+        const { handler, workflowDeliveries } = yield* makeWebhookRouteHarness((request) => {
+          received.push(request);
+          return Effect.succeed({
+            _tag: "accepted",
+            deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
+            outcome: "accepted",
+          });
+        });
+        const taskResponse = yield* Effect.promise(() =>
+          handler(
+            new Request("http://env.local/api/hooks/id/tok", {
+              headers: { Cookie: "oni_session=session-secret", "x-github-event": "push" },
+            }),
+          ),
+        );
+        expect(taskResponse.status).toBe(202);
+        expect(received[0]?.headers).not.toHaveProperty("cookie");
+        expect(received[0]?.headers["x-github-event"]).toBe("push");
+
+        const workflowResponse = yield* Effect.promise(() =>
+          handler(
+            new Request("http://env.local/api/hooks/wf-inbound.push/tok", {
+              headers: { Cookie: "oni_session=session-secret", "x-github-event": "push" },
+            }),
+          ),
+        );
+        expect(workflowResponse.status).toBe(202);
+        expect(workflowDeliveries[0]?.request.headers).not.toHaveProperty("cookie");
+        expect(workflowDeliveries[0]?.request.headers["x-github-event"]).toBe("push");
+      }),
+    ),
+  );
+
   it.effect("rejects oversized bodies and malformed paths before reaching the service", () =>
     Effect.scoped(
       Effect.gen(function* () {
