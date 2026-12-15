@@ -9938,3 +9938,4 @@ b73163302f	take	fix(web): terminal path links open dash built-in errors at their
 5e84c54fe7	take	fix(shared): preview Lisp, Vim, CMake, Jsonnet, Verilog, assembly and Fortran files as text (#56673)
 f3c09214a4	take	Ported keyboard focus preservation on next question preserving Capy text-foreground
 b51b43fd19	skip	Removed T3 infra (relay/task-cache/alchemy); origin/main already ahead on effect@4.2.1 and workers-types@5.20261214.1
+773f2d32c3	take	Ported settings unavailable-reason fix using exported PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE and Capy tokens
