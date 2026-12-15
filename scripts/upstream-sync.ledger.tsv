@@ -9305,3 +9305,4 @@ fc42d986a7	take	perf(client-runtime): unchanged threads keep their inbox sort ke
 b862a41d6e	take	Preserved usePreviewMiniPlayerGestureActive import and ported WorkLogRow compaction notice
 f37452af9b	take	Ported packages/shared/src/codexFileCitations.{ts,test.ts}; dropped removed mobile-nitro hunks (classic RN already handles sandbox:C:/ via parseMarkdownFileLink)
 3857713af5	take	take-adapted: remapped deleted-thread checkpoint row cleanup into CheckpointRefCleanup.ts (preserving isDevHome, lock, restoreThread, REF_PATTERN_BATCH truncation tracking)
+6d320717c8	take	perf(web): the command palette reuses cached thread search subjects (#55120)
