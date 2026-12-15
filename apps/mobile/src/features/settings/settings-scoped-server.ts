@@ -85,23 +85,21 @@ export function planMobileScopedSettingsPatch(
 ) {
   if (!projectSelected) {
     const patchKeys = Object.keys(patch);
-    const isSharedStorageCleanupPatch = (value: unknown): boolean => {
-      if (!value || typeof value !== "object") return false;
-      const keys = Object.keys(value as Record<string, unknown>).filter(
-        (k) => (value as Record<string, unknown>)[k] !== undefined,
-      );
-      return (
-        keys.length > 0 &&
-        keys.every((k) => k !== "defaultsGraceUntil" && k !== "defaultsNoticeDismissed")
-      );
-    };
+    // Keep keys that 0.40.0 servers treat as machine-local out of single-member write dedupe
+    // so mixed-version fleets still apply "All machines" edits to lagging 0.40.0 peers.
+    const NEWLY_SHARED_SERVER_KEYS = new Set<string>([
+      "workflowsEnabled",
+      "disabledAgentMcpServers",
+      "fastWorktreeCheckout",
+      "storageCleanup",
+    ]);
     const allSharedKeys =
       patchKeys.length > 0 &&
       patchKeys.every(
         (key) =>
           Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
-          (SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared" ||
-            (key === "storageCleanup" && isSharedStorageCleanupPatch(patch.storageCleanup))),
+          SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared" &&
+          !NEWLY_SHARED_SERVER_KEYS.has(key),
       );
     if (!allSharedKeys || targets.length <= 1) {
       return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));

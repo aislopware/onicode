@@ -1652,7 +1652,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
     readonly onMcpOAuthMetaUpdate?: (
       secretKey: string,
       meta: McpOAuthSyncMeta,
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<boolean | void>;
     readonly onMcpOAuthEpochRejected?: (secretKey: string) => Effect.Effect<void>;
     readonly onRelayS3Creds?: (creds: {
       readonly accessKeyId: string;
@@ -1753,24 +1753,30 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
                     epoch: Math.max(incomingEpoch, localEpoch),
                     updatedAtMs: cred.originUpdatedAtMs ?? nowMs,
                   })
-                  .pipe(Effect.ignore)
-              : Effect.void;
+                  .pipe(Effect.map((saved) => saved !== false))
+              : Effect.succeed(true);
           const existing = yield* input.secretStore.get(secretKey).pipe(
             Effect.map(Option.getOrNull),
             Effect.orElseSucceed(() => null),
           );
           const nextBytes = UTF8_ENCODER.encode(cred.tokenJson);
-          // Higher fencing epoch supersedes unconditionally; same epoch or legacy peer uses freshness checks.
+          // Only bypass freshness checks when an established local epoch fence is superseded by a
+          // strictly higher failover epoch; when local metadata is absent (first sync after upgrade)
+          // or incoming omits epoch (0.40.0 peer), preserve isIncomingOAuthNewer protection.
+          const establishedHigherEpoch =
+            localMeta !== undefined && hasIncomingEpoch && incomingEpoch > localEpoch;
           if (existing !== null && existing.byteLength > 0) {
             if (
               existing.byteLength === nextBytes.byteLength &&
               Buffer.compare(existing, nextBytes) === 0
             ) {
-              yield* recordMeta();
-              settledIndexes.add(index);
+              const metaSaved = yield* recordMeta();
+              if (metaSaved) {
+                settledIndexes.add(index);
+              }
               break;
             }
-            if (!hasIncomingEpoch || incomingEpoch === localEpoch) {
+            if (!establishedHigherEpoch) {
               const localMtime = secretFileMtimeMs(input.secretStore, secretKey);
               if (
                 !isIncomingOAuthNewer({
@@ -1788,9 +1794,11 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           }
           const writeRes = yield* Effect.result(input.secretStore.set(secretKey, nextBytes));
           if (writeRes._tag === "Success") {
-            yield* recordMeta();
+            const metaSaved = yield* recordMeta();
             appliedCount += 1;
-            settledIndexes.add(index);
+            if (metaSaved) {
+              settledIndexes.add(index);
+            }
           }
           break;
         }

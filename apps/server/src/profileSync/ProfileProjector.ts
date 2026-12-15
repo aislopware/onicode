@@ -383,8 +383,8 @@ export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<stri
   }
 }
 
-function isEntryPolicyLocked(
-  entry: SignedLedgerEntry,
+export function isEntryPolicyLocked(
+  entry: Pick<SignedLedgerEntry, "ns" | "key">,
   payload: unknown,
   summary: ManagedPolicySummary | undefined,
 ): boolean {
@@ -612,6 +612,18 @@ export function evaluateProjectionDetailed(
       return { held: null, execHash, autoAcceptedSkillUpdate: false };
     }
 
+    const rejectedHash = input.rejectedApprovals?.get(`${entry.ns}/${entry.key}`);
+    const rejectedByUser =
+      rejectedHash !== undefined && (rejectedHash === execHash || rejectedHash === "*");
+    if (rejectedByUser) {
+      return {
+        held: "approval",
+        execHash,
+        autoAcceptedSkillUpdate: false,
+        rejectedByUser: true,
+      };
+    }
+
     if (
       entry.ns === "skill" &&
       existingApproval !== undefined &&
@@ -630,14 +642,10 @@ export function evaluateProjectionDetailed(
       }
     }
 
-    const rejectedHash = input.rejectedApprovals?.get(`${entry.ns}/${entry.key}`);
-    const rejectedByUser =
-      rejectedHash !== undefined && (rejectedHash === execHash || rejectedHash === "*");
     return {
       held: "approval",
       execHash,
       autoAcceptedSkillUpdate: false,
-      ...(rejectedByUser ? { rejectedByUser: true } : {}),
     };
   }
 
@@ -2599,6 +2607,12 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             };
             settingsPatch.storageCleanup = mergedCleanup;
             workingSettings.storageCleanup = mergedCleanup;
+            // Clear legacy global worktreeCleanup compatibility shim so shared storageCleanup
+            // retention rules take effect via resolveWorktreeCleanup (per-project overrides stay).
+            if (workingSettings.worktreeCleanup != null) {
+              settingsPatch.worktreeCleanup = null;
+              workingSettings.worktreeCleanup = null;
+            }
             settingsMutated = true;
             pendingSettingsAppliedHashes.push(hashRecord);
             continue;
@@ -4017,6 +4031,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             };
             settingsPatch.storageCleanup = mergedCleanup;
             nextSettings = { ...nextSettings, storageCleanup: mergedCleanup };
+            if (nextSettings.worktreeCleanup != null) {
+              settingsPatch.worktreeCleanup = null;
+              nextSettings = { ...nextSettings, worktreeCleanup: null };
+            }
             settingsMutated = true;
           }
         }

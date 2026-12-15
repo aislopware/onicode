@@ -165,6 +165,7 @@ import {
   extractSyncableServerSettings,
   isClassBApprovalTarget,
   isEntryMachineOverridden,
+  isEntryPolicyLocked,
   type MassDeleteBreakerResult,
   type NativeShadowState,
   parseRepoExecKey,
@@ -1153,6 +1154,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly atMs: number;
     }
   >();
+  const mcpOAuthFirstDeferralByKey = new Map<string, number>();
   const completedBackfillCursors = new Set<string>();
   const cachedRepoIdentities = new Map<
     string,
@@ -1597,8 +1599,17 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         : {}),
       ...(Option.isSome(skillStoreOpt)
         ? {
-            applySkill: (input) =>
-              skillStoreOpt.value
+            applySkill: Effect.fn("ProfileSync.applySkill")(function* (input) {
+              // Record echo marker BEFORE store mutation so synchronous/async PubSub delivery
+              // inside applySyncedSkill is already recognized as a projection echo.
+              const prevEcho = recentlyProjectedSkills.get(input.slug);
+              const nowMs = yield* Clock.currentTimeMillis;
+              recentlyProjectedSkills.set(input.slug, {
+                deleted: false,
+                contentHash: input.payload.contentHash,
+                atMs: nowMs,
+              });
+              yield* skillStoreOpt.value
                 .applySyncedSkill({
                   slug: input.slug,
                   manifest: input.payload.manifest,
@@ -1619,36 +1630,35 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     ),
                 })
                 .pipe(
-                  Effect.tap(() =>
-                    Clock.currentTimeMillis.pipe(
-                      Effect.map((nowMs) => {
-                        recentlyProjectedSkills.set(input.slug, {
-                          deleted: false,
-                          contentHash: input.payload.contentHash,
-                          atMs: nowMs,
-                        });
-                      }),
-                    ),
+                  Effect.tapError(() =>
+                    Effect.sync(() => {
+                      if (prevEcho === undefined) recentlyProjectedSkills.delete(input.slug);
+                      else recentlyProjectedSkills.set(input.slug, prevEcho);
+                    }),
                   ),
                   Effect.asVoid,
                   Effect.mapError(mapCauseToProfileSyncError("applySkill")),
-                ),
-            removeSkill: (slug) =>
-              skillStoreOpt.value.removeSyncedSkill(slug).pipe(
-                Effect.tap(() =>
-                  Clock.currentTimeMillis.pipe(
-                    Effect.map((nowMs) => {
-                      recentlyProjectedSkills.set(slug, {
-                        deleted: true,
-                        contentHash: null,
-                        atMs: nowMs,
-                      });
-                    }),
-                  ),
+                );
+            }),
+            removeSkill: Effect.fn("ProfileSync.removeSkill")(function* (slug) {
+              const prevEcho = recentlyProjectedSkills.get(slug);
+              const nowMs = yield* Clock.currentTimeMillis;
+              recentlyProjectedSkills.set(slug, {
+                deleted: true,
+                contentHash: null,
+                atMs: nowMs,
+              });
+              yield* skillStoreOpt.value.removeSyncedSkill(slug).pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    if (prevEcho === undefined) recentlyProjectedSkills.delete(slug);
+                    else recentlyProjectedSkills.set(slug, prevEcho);
+                  }),
                 ),
                 Effect.asVoid,
                 Effect.mapError(mapCauseToProfileSyncError("removeSkill")),
-              ),
+              );
+            }),
           }
         : {}),
       ...(Option.isSome(pluginServiceOpt)
@@ -1749,59 +1759,68 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         : {}),
       ...(Option.isSome(themeServiceOpt)
         ? {
-            applyTheme: (input) =>
-              themeServiceOpt.value.applySyncedTheme(input).pipe(
-                Effect.tap(() =>
-                  Clock.currentTimeMillis.pipe(
-                    Effect.map((nowMs) => {
-                      const prev = recentlyProjectedThemes.get(input.themeId);
-                      recentlyProjectedThemes.set(input.themeId, {
-                        deleted: false,
-                        themeJson: canonicalizeJson(input.theme),
-                        cssSuppressed: prev !== undefined ? prev.cssSuppressed : true,
-                        atMs: nowMs,
-                      });
-                    }),
-                  ),
+            applyTheme: Effect.fn("ProfileSync.applyTheme")(function* (input) {
+              // Record echo marker BEFORE applySyncedTheme because applySyncedTheme emits
+              // PubSub.publish before writing background files.
+              const prev = recentlyProjectedThemes.get(input.themeId);
+              const nowMs = yield* Clock.currentTimeMillis;
+              recentlyProjectedThemes.set(input.themeId, {
+                deleted: false,
+                themeJson: canonicalizeJson(input.theme),
+                cssSuppressed: prev !== undefined ? prev.cssSuppressed : true,
+                atMs: nowMs,
+              });
+              yield* themeServiceOpt.value.applySyncedTheme(input).pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    if (prev === undefined) recentlyProjectedThemes.delete(input.themeId);
+                    else recentlyProjectedThemes.set(input.themeId, prev);
+                  }),
                 ),
                 Effect.asVoid,
                 Effect.mapError(mapCauseToProfileSyncError("applyTheme")),
-              ),
-            removeTheme: (themeId) =>
-              themeServiceOpt.value.removeSyncedTheme(themeId).pipe(
-                Effect.tap(() =>
-                  Clock.currentTimeMillis.pipe(
-                    Effect.map((nowMs) => {
-                      recentlyProjectedThemes.set(themeId, {
-                        deleted: true,
-                        themeJson: null,
-                        cssSuppressed: false,
-                        atMs: nowMs,
-                      });
-                    }),
-                  ),
+              );
+            }),
+            removeTheme: Effect.fn("ProfileSync.removeTheme")(function* (themeId) {
+              const prev = recentlyProjectedThemes.get(themeId);
+              const nowMs = yield* Clock.currentTimeMillis;
+              recentlyProjectedThemes.set(themeId, {
+                deleted: true,
+                themeJson: null,
+                cssSuppressed: false,
+                atMs: nowMs,
+              });
+              yield* themeServiceOpt.value.removeSyncedTheme(themeId).pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    if (prev === undefined) recentlyProjectedThemes.delete(themeId);
+                    else recentlyProjectedThemes.set(themeId, prev);
+                  }),
                 ),
                 Effect.asVoid,
                 Effect.mapError(mapCauseToProfileSyncError("removeTheme")),
-              ),
-            applyThemeCss: (themeId, css) =>
-              themeServiceOpt.value.applyApprovedSyncedThemeCss({ themeId, css }).pipe(
-                Effect.tap(() =>
-                  Clock.currentTimeMillis.pipe(
-                    Effect.map((nowMs) => {
-                      const prev = recentlyProjectedThemes.get(themeId);
-                      recentlyProjectedThemes.set(themeId, {
-                        deleted: false,
-                        themeJson: prev?.themeJson ?? null,
-                        cssSuppressed: false,
-                        atMs: nowMs,
-                      });
-                    }),
-                  ),
+              );
+            }),
+            applyThemeCss: Effect.fn("ProfileSync.applyThemeCss")(function* (themeId, css) {
+              const prev = recentlyProjectedThemes.get(themeId);
+              const nowMs = yield* Clock.currentTimeMillis;
+              recentlyProjectedThemes.set(themeId, {
+                deleted: false,
+                themeJson: prev?.themeJson ?? null,
+                cssSuppressed: false,
+                atMs: nowMs,
+              });
+              yield* themeServiceOpt.value.applyApprovedSyncedThemeCss({ themeId, css }).pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    if (prev === undefined) recentlyProjectedThemes.delete(themeId);
+                    else recentlyProjectedThemes.set(themeId, prev);
+                  }),
                 ),
                 Effect.asVoid,
                 Effect.mapError(mapCauseToProfileSyncError("applyThemeCss")),
-              ),
+              );
+            }),
             applyAtomicThemeDefault: (input) =>
               themeServiceOpt.value
                 .applyAtomicThemeDefault(input)
@@ -2164,14 +2183,21 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     meta: McpOAuthSyncMeta,
   ) {
     const nowMs = yield* Clock.currentTimeMillis;
-    yield* ledger
+    const saved = yield* ledger
       .setLocalDecision({
         kind: MCP_OAUTH_META_DECISION_KIND,
         targetId: secretKey,
         decision: encodeUnknownJsonSync(meta),
         decidedAt: isoFromMs(nowMs),
       })
-      .pipe(Effect.ignore);
+      .pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+    if (saved) {
+      mcpOAuthFirstDeferralByKey.delete(secretKey);
+    }
+    return saved;
   });
 
   const electDefaultMcpOAuthRefresher = (
@@ -6603,6 +6629,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     rolledBackSkillContentHashBySlug.clear();
     recentlyProjectedSkills.clear();
     recentlyProjectedThemes.clear();
+    mcpOAuthFirstDeferralByKey.clear();
     cachedDialer = null;
     cachedRelay = null;
     yield* resetVolatileProfileCaches;
@@ -7321,13 +7348,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           .pipe(Effect.ignore);
       }
       // Run three-way startup/upgrade drift anti-entropy only once this host has pulled fresh
-      // fleet state (or when standalone / forced), preventing stale offline upgrades from
-      // clobbering newer edits already published by peers.
-      const allowDriftReconcile =
-        !hasOtherActiveMembers ||
-        syncedPeers > 0 ||
-        relayPullSucceeded ||
-        reconcileOpts?.force === true;
+      // fleet state (or when standalone), never letting manual "Sync now" (`force: true`) bypass
+      // the online gate or re-run completed drift cursors against stale offline state.
+      const allowDriftReconcile = !hasOtherActiveMembers || syncedPeers > 0 || relayPullSucceeded;
       const localIdentityForDrift = allowDriftReconcile
         ? yield* resolveLocalIdentity().pipe(Effect.orElseSucceed(() => null))
         : null;
@@ -7415,7 +7438,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 }
               : {}),
             managedPolicySummary: policySummary,
-            ...(reconcileOpts?.force === true ? { force: true } : {}),
           }).pipe(
             Effect.catch((error) =>
               Effect.logWarning("Failed to run startup drift anti-entropy reconcile", {
@@ -7440,7 +7462,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             createdAt: nowIso,
           })
           .pipe(Effect.ignore);
-      } else if (driftResult !== null) {
+      } else if (driftResult !== null && driftResult.scheduleScanSucceeded) {
         yield* ledger.deleteAttention(scheduleBreakerAttentionId).pipe(Effect.ignore);
       }
     }
@@ -8115,6 +8137,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const rollbackSkill = Effect.fn("ProfileSync.rollbackSkill")(function* (input: {
     readonly skillSlug: string;
   }) {
+    yield* assertPolicyAllows("profileSync");
     yield* requireActiveContext();
     const restoreEntries = yield* ledger
       .listSettingsRestoreLog(SKILL_ROLLBACK_NS, input.skillSlug)
@@ -8186,21 +8209,20 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         detail: `${input.ns}/${input.key} is not a revertible Class B target.`,
       });
     }
+    yield* assertPolicyAllows("profileSync");
     if (input.ns === "skill") {
       const res = yield* rollbackSkill({ skillSlug: input.key });
       return { reverted: true as const, ns: input.ns, key: input.key, execHash: res.execHash };
     }
-    yield* assertPolicyAllows("profileSync");
     const ctx = yield* requireActiveContext();
-    if (
-      policySummary !== undefined &&
-      policyPathsForEntry(input.ns, input.key).some((path) =>
-        isManagedSettingPath(policySummary, path),
-      )
-    ) {
+    const overrideRows = yield* ledger
+      .listMachineOverrideKeys()
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("listOverridesForRevert")));
+    const overrideSet = new Set(overrideRows.map((row) => `${row.ns}/${row.key}`));
+    if (isEntryMachineOverridden(overrideSet, input.ns, input.key)) {
       return yield* new ProfileSyncError({
-        reason: "policy_denied",
-        detail: `${input.ns}/${input.key} is locked by managed policy and cannot be reverted.`,
+        reason: "invalid_input",
+        detail: `Remove the local machine override on ${input.ns}/${input.key} before reverting.`,
       });
     }
     const restoreEntries = yield* ledger
@@ -8214,6 +8236,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       });
     }
     const payload = decodeEntryJsonPayload(candidate.prevValue);
+    if (isEntryPolicyLocked({ ns: input.ns, key: input.key }, payload, policySummary)) {
+      return yield* new ProfileSyncError({
+        reason: "policy_denied",
+        detail: `${input.ns}/${input.key} is locked by managed policy and cannot be reverted.`,
+      });
+    }
     const blobHashes: ReadonlyArray<string> =
       isRecord(payload) && Array.isArray(payload.manifest)
         ? payload.manifest.flatMap((entry) =>
@@ -8673,14 +8701,25 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           (!Number.isNaN(ownerLastSyncedMs) &&
             nowMs - ownerLastSyncedMs < MCP_OAUTH_OWNER_REACHABLE_MS);
         // Never race a reachable owner (even on 401 while the owner's rotation may be in flight),
-        // unless the token has stayed expired past the idle-owner deadlock window.
+        // unless the token has stayed expired or deferred/refused past the idle-owner deadlock window.
         if (ownerRecentlyReachable) {
-          if (input.expiredMsAgo < MCP_OAUTH_IDLE_OWNER_DEADLOCK_MS) {
+          if (input.refused || input.expiredMsAgo > 0) {
+            const firstDeferredAt = mcpOAuthFirstDeferralByKey.get(input.secretKey) ?? nowMs;
+            if (!mcpOAuthFirstDeferralByKey.has(input.secretKey)) {
+              mcpOAuthFirstDeferralByKey.set(input.secretKey, firstDeferredAt);
+            }
+            const stalledMs = Math.max(input.expiredMsAgo, nowMs - firstDeferredAt);
+            if (stalledMs < MCP_OAUTH_IDLE_OWNER_DEADLOCK_MS) {
+              return "defer" as const;
+            }
+            mcpOAuthFirstDeferralByKey.delete(input.secretKey);
+          } else {
             return "defer" as const;
           }
         } else if (!input.refused && input.expiredMsAgo < MCP_OAUTH_TAKEOVER_GRACE_MS) {
           return "defer" as const;
         }
+        mcpOAuthFirstDeferralByKey.delete(input.secretKey);
         yield* FeatureMetrics.count(FeatureMetrics.profileSyncGrantRefreshGuard, {
           action: "takeover",
         });
@@ -9260,11 +9299,18 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             const existingTheme = yield* ledger
               .getEntry("theme", input.themeId)
               .pipe(Effect.mapError(mapCauseToProfileSyncError("getExistingThemeEntry")));
+            const matchesProjectedThemeEcho =
+              recentThemeEcho !== undefined &&
+              !recentThemeEcho.deleted &&
+              recentThemeEcho.themeJson !== null &&
+              canonicalizeJson(input.theme) === recentThemeEcho.themeJson &&
+              input.background === undefined;
             const themeUnchanged =
-              existingTheme !== null &&
-              existingTheme.deleted === 0 &&
-              canonicalizeJson(decodeEntryJsonPayload(existingTheme.value)) ===
-                canonicalizeJson(nextThemePayload);
+              matchesProjectedThemeEcho ||
+              (existingTheme !== null &&
+                existingTheme.deleted === 0 &&
+                canonicalizeJson(decodeEntryJsonPayload(existingTheme.value)) ===
+                  canonicalizeJson(nextThemePayload));
             if (!themeUnchanged) {
               batch.push({
                 ns: "theme",

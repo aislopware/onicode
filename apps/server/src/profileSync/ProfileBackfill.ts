@@ -983,6 +983,7 @@ export interface ReconcileLocalDriftResult {
   readonly tombstonedSettings: number;
   readonly tombstonedSchedules: number;
   readonly scheduleBreakerBlocked: boolean;
+  readonly scheduleScanSucceeded: boolean;
 }
 
 const driftMetricNs = (
@@ -1030,6 +1031,7 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
       tombstonedSettings: 0,
       tombstonedSchedules: 0,
       scheduleBreakerBlocked: false,
+      scheduleScanSucceeded: false,
     } satisfies ReconcileLocalDriftResult;
   }
 
@@ -1037,6 +1039,8 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
   let tombstonedSettings = 0;
   let tombstonedSchedules = 0;
   let scheduleBreakerBlocked = false;
+  let settingsScanSucceeded = false;
+  let scheduleScanSucceeded = false;
 
   const isLocked = (ns: string, key: string): boolean => {
     if (input.managedPolicySummary === undefined) return false;
@@ -1073,6 +1077,7 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
       if (runSettingsDrift && input.getServerSettings !== undefined) {
         const localSettingsRes = yield* Effect.result(input.getServerSettings());
         if (localSettingsRes._tag === "Success") {
+          settingsScanSucceeded = true;
           const localSettings = localSettingsRes.success;
           const rawStoredSettings =
             input.readRawUserSettings !== undefined
@@ -1109,6 +1114,13 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
           );
           const localItems = allLocalItems.filter((item) => {
             if (item.ns === "settings" && policyDefaultOmittedKeys.has(item.key)) return false;
+            if (
+              item.ns === "settings" &&
+              item.key.startsWith("sourceControlHost.") &&
+              policyDefaultOmittedKeys.has("sourceControlHosts")
+            ) {
+              return false;
+            }
             if (item.ns === "model-favorite" && policyDefaultOmittedKeys.has("favorites")) {
               return false;
             }
@@ -1216,19 +1228,22 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
             if (isEntryMachineOverridden(machineOverrideKeys, entry.ns, entry.key)) continue;
             if (isLocked(entry.ns, entry.key)) continue;
             if (entry.originMemberId !== input.localMemberId) continue;
-            // Only tombstone if the local collection is explicitly populated (never wipe on empty default).
+            // Only tombstone if the local collection is explicitly populated (never wipe on empty default
+            // or when values came from an unlocked ManagedPolicy default absent from raw settings.json).
             if (
               entry.ns === "model-favorite" &&
-              Equal.equals(localSettings.favorites, DEFAULT_SERVER_SETTINGS.favorites)
+              (policyDefaultOmittedKeys.has("favorites") ||
+                Equal.equals(localSettings.favorites, DEFAULT_SERVER_SETTINGS.favorites))
             ) {
               continue;
             }
             if (
               entry.ns === "model-pref" &&
-              Equal.equals(
-                localSettings.providerModelPreferences,
-                DEFAULT_SERVER_SETTINGS.providerModelPreferences,
-              )
+              (policyDefaultOmittedKeys.has("providerModelPreferences") ||
+                Equal.equals(
+                  localSettings.providerModelPreferences,
+                  DEFAULT_SERVER_SETTINGS.providerModelPreferences,
+                ))
             ) {
               continue;
             }
@@ -1242,6 +1257,7 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
       if (runScheduleDrift && input.listLocalScheduleIds !== undefined) {
         const liveIdsRes = yield* Effect.result(input.listLocalScheduleIds());
         if (liveIdsRes._tag === "Success") {
+          scheduleScanSucceeded = true;
           const liveIds = liveIdsRes.success;
           const prefix = `${input.localMemberId}/`;
           const selfLiveSchedules = allEntries.filter(
@@ -1294,12 +1310,12 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
   );
 
   const doneAtMs = Math.max(1, yield* Clock.currentTimeMillis);
-  if (runSettingsDrift) {
+  if (runSettingsDrift && settingsScanSucceeded) {
     yield* input.ledger
       .setCursor(settingsCursorKey, doneAtMs)
       .pipe(Effect.mapError(toStorageError("setDriftReconcileCursor")));
   }
-  if (runScheduleDrift && !scheduleBreakerBlocked) {
+  if (runScheduleDrift && scheduleScanSucceeded && !scheduleBreakerBlocked) {
     yield* input.ledger
       .setCursor(scheduleCursorKey, doneAtMs)
       .pipe(Effect.mapError(toStorageError("setScheduleDriftReconcileCursor")));
@@ -1310,5 +1326,6 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
     tombstonedSettings,
     tombstonedSchedules,
     scheduleBreakerBlocked,
+    scheduleScanSucceeded,
   } satisfies ReconcileLocalDriftResult;
 });
