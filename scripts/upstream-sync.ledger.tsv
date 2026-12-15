@@ -9774,3 +9774,4 @@ aa63ac3d70	take	Consolidated server integration tests preserving PR #966 taskSta
 18abbaf5f6	take	fix(web,server): open files follow the checked-out commit, not just the branch (#56167)
 7908b84ef9	take	fix(web): keybindings search finds commands with no shortcut (#56164)
 93b0187137	take	Preserved Onicode $ lookahead on </?br and block tags in markdownDocument.ts
+eab2c642e1	take	test(web): keybindings search test resolves messages with mSource (#56196)
