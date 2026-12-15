@@ -1,3 +1,4 @@
+import { rendersEmptyMarkdown } from "@onicode/shared/markdownComments";
 import { trimOptionalString as trimmed } from "@onicode/source-control-core/server/pullRequestUtils";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
@@ -81,6 +82,10 @@ import type {
   ViewerPermissions,
 } from "./pullRequestReads.graphql.ts";
 import type {
+  ConversationComment,
+  ConversationThreads,
+  ConversationThreadComments,
+  PullRequestConversation,
   ReactionGroup,
   ReviewDismissals,
   ReviewThreadComments,
@@ -1477,7 +1482,7 @@ export function reviewThreadConversation(
 }
 
 function toDismissalEntries(
-  connection: ReviewThreadsPullRequest["reviewDismissals"],
+  connection: ReviewThreadsPullRequest["reviewDismissals"] | undefined,
 ): Map<string, string> {
   const entries = new Map<string, string>();
   for (const node of nodesOf(connection)) {
@@ -1501,8 +1506,11 @@ export function toReviewDismissalsPage(result: ReviewDismissals.Result): {
   };
 }
 
-function toThreadComment(comment: ThreadComment, viewer: string | null): PullRequestThreadComment {
-  const reviewUrl = trimmed(comment.pullRequestReview?.url);
+function toThreadComment(
+  comment: ThreadComment | ConversationComment,
+  viewer: string | null,
+): PullRequestThreadComment {
+  const reviewUrl = "pullRequestReview" in comment ? trimmed(comment.pullRequestReview?.url) : null;
   return {
     id: comment.id,
     author: toActor(comment.author),
@@ -1511,7 +1519,9 @@ function toThreadComment(comment: ThreadComment, viewer: string | null): PullReq
     editedAt: comment.lastEditedAt,
     url: trimmed(comment.url),
     ...(reviewUrl === null ? {} : { reviewUrl }),
-    reactions: toReactions(comment.reactionGroups, viewer),
+    ...("reactionGroups" in comment
+      ? { reactions: toReactions(comment.reactionGroups, viewer) }
+      : {}),
   };
 }
 
@@ -1520,7 +1530,10 @@ type ReviewThreadsPullRequest = NonNullable<
 >;
 
 /** A page of threads and the people commenting on them, whichever query carried it. */
-function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null) {
+function toReviewThreadEntries(
+  threads: ReviewThreadPage | ConversationThreads,
+  viewer: string | null,
+) {
   const threadNodes = nodesOf(threads);
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
     const path = thread.path && thread.path.trim().length > 0 ? thread.path : null;
@@ -1643,13 +1656,41 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
   };
 }
 
-export function toReviewThreadCommentsPage(result: ReviewThreadComments.Result): {
+export function toConversationPage(result: PullRequestConversation.Result) {
+  const pr = result.repository?.pullRequest;
+  if (pr == null) return null;
+  return {
+    missingCursor: [pr.comments, pr.reviews, pr.reviewThreads, pr.reviewDismissals].some(
+      (connection) => connection?.pageInfo.hasNextPage && !trimmed(connection.pageInfo.endCursor),
+    ),
+    remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }),
+    threads: pr.reviewThreads ? toReviewThreadEntries(pr.reviewThreads, null).entries : [],
+    dismissals: toDismissalEntries(pr.reviewDismissals),
+    commentsAfter: nextCursorOf(pr.comments?.pageInfo),
+    reviewsAfter: nextCursorOf(pr.reviews?.pageInfo),
+    threadsAfter: nextCursorOf(pr.reviewThreads?.pageInfo),
+    dismissalsAfter: nextCursorOf(pr.reviewDismissals?.pageInfo),
+  };
+}
+
+export function reviewBody(comment: PullRequestComment, dismissals: ReadonlyMap<string, string>) {
+  // GitHub stores dismissal reasons on timeline events. Some bot reviews contain only HTML comments.
+  return comment.kind === "review" &&
+    comment.reviewState?.toUpperCase() === "DISMISSED" &&
+    rendersEmptyMarkdown(comment.body)
+    ? (dismissals.get(comment.id) ?? comment.body)
+    : comment.body;
+}
+
+export function toReviewThreadCommentsPage(
+  result: ReviewThreadComments.Result | ConversationThreadComments.Result,
+): {
   readonly belongsToPullRequest: boolean;
   readonly comments: ReadonlyArray<PullRequestThreadComment>;
   readonly hiddenCount: number;
   readonly nextCursor: string | null;
 } {
-  const viewer = trimmed(result.viewer.login);
+  const viewer = "viewer" in result ? trimmed(result.viewer.login) : null;
   const thread = result.node?.__typename === "PullRequestReviewThread" ? result.node : null;
   const pullRequestId = result.repository?.pullRequest?.id;
   const loaded = nodesOf(thread?.comments);

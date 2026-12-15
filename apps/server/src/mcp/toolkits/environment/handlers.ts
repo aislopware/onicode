@@ -1617,7 +1617,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           yield* plugins.discardStaging(stagingId, outcome);
           return { kind: "discarded" as const };
         }),
-      { what: "manage this environment's plugins" },
+      { linkedCallers: { refused: "manage this environment's plugins" } },
     ),
     McpToolAccess.writesEnvironment(({ action, source, id, stagingId, userConfig }) =>
       Effect.gen(function* () {

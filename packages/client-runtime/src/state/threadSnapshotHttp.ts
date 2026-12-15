@@ -13,6 +13,7 @@ export type ThreadSnapshotHistoryMeta = {
   readonly hasMoreHistory: boolean;
   readonly latestLocalTurnOrdinal?: number | null;
   readonly historyGaps?: ReadonlyArray<OrchestrationV2ThreadHistoryGap> | undefined;
+  readonly historyGapCursor?: string;
 };
 
 export type ThreadSnapshotLoadResult =
@@ -24,12 +25,18 @@ export type ThreadSnapshotLoadResult =
   | { readonly _tag: "missing" }
   | { readonly _tag: "unavailable" };
 
+export type ThreadSnapshotLoadOptions = {
+  /** Ask for `historyGapCursor`; see `TimelineHistoryGaps`. */
+  readonly historyGap?: boolean;
+};
+
 export class ThreadSnapshotLoader extends Context.Service<
   ThreadSnapshotLoader,
   {
     readonly load: (
       prepared: PreparedConnection,
       threadId: ThreadId,
+      options?: ThreadSnapshotLoadOptions,
     ) => Effect.Effect<ThreadSnapshotLoadResult>;
   }
 >()("@onicode/client-runtime/state/threadSnapshotHttp/ThreadSnapshotLoader") {}

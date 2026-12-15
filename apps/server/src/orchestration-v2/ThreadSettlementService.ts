@@ -247,6 +247,43 @@ function canFastSettleDelegated(
 
 export const isSnoozed = ProjectionStore.isSnoozed;
 
+function worktreeBlockingThreadIds(
+  threadId: ThreadId,
+  worktree: {
+    readonly threads: ReadonlyArray<
+      Pick<OrchestrationV2ThreadShell, "id" | "settledOverride" | "lineage">
+    >;
+    readonly archivedThreads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>;
+  },
+): ReadonlyArray<ThreadId> {
+  const ids = new Set([...worktree.threads, ...worktree.archivedThreads].map(({ id }) => id));
+  return worktree.threads
+    .filter(
+      (other) =>
+        other.id !== threadId &&
+        other.settledOverride !== "settled" &&
+        (other.lineage.parentThreadId === null || !ids.has(other.lineage.parentThreadId)),
+    )
+    .map((other) => other.id);
+}
+
+/**
+ * Another open thread in the worktree may still need what a settle script tears down, so only the
+ * last one to leave runs it. Children that leave cleanup to a parent there, archived or not, don't
+ * hold it back.
+ */
+export function worktreeUsedByOtherThread(
+  threadId: ThreadId,
+  worktree: {
+    readonly threads: ReadonlyArray<
+      Pick<OrchestrationV2ThreadShell, "id" | "settledOverride" | "lineage">
+    >;
+    readonly archivedThreads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>;
+  },
+): boolean {
+  return worktreeBlockingThreadIds(threadId, worktree).length > 0;
+}
+
 export function resolveAutoSettlementAt(input: {
   readonly thread: ProjectionStore.ProjectionSettlementCandidate;
   readonly pullRequest: SettlementPullRequest | null;
@@ -888,56 +925,82 @@ export const make = Effect.gen(function* () {
   // Skip settle scripts in shared checkouts where other threads may still work.
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
     function* (threadId: ThreadId, queuedAt: DateTime.Utc) {
+      const waiting = waitingScripts.get(threadId);
+      const waitedIn =
+        waiting !== undefined && DateTime.Equivalence(waiting.queuedAt, queuedAt)
+          ? waiting.worktreePath
+          : undefined;
       waitingScripts.delete(threadId);
       // Leaving the script queued instead runs it again after a restart.
       const dequeue = pendingSettleScripts.settle(threadId, queuedAt);
+      // Another thread's script in the same worktree already covered this one.
+      if (!pendingSettleScripts.isQueued(threadId, queuedAt)) return;
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
       const queued = yield* projections.getThread(threadId);
       if (queued.deletedAt !== null || queued.settledOverride !== "settled") return yield* dequeue;
       const worktreePath = queued.worktreePath;
       if (worktreePath === null) return yield* dequeue;
+      // A held script tears down the worktree that held it, never the one its thread moved to.
+      if (
+        waitedIn !== undefined &&
+        normalizeProjectPathForComparison(waitedIn) !==
+          normalizeProjectPathForComparison(worktreePath)
+      ) {
+        return yield* dequeue;
+      }
       // The run that started this settlement's script dequeues it once its command is written.
       if (settleActionRunAt.get(threadId) === toMillis(queued.settledAt)) return;
       // Threads share a worktree whatever their lineage (subagents, forks, side chats, handoffs):
-      // the last of them to settle runs the script once, covering the others already settled.
-      const readSharing = () =>
-        projections
-          .getShellSnapshot({ worktreePath, location: "active" })
-          .pipe(Effect.map(({ threads }) => threads.filter((thread) => thread.id !== threadId)));
-      const waitsForSharing = (
-        threads: ReadonlyArray<{ readonly id: ThreadId; readonly settledOverride: unknown }>,
-      ) => {
-        const blockers = threads.filter((thread) => thread.settledOverride !== "settled");
+      // the last open thread runs the script once, covering the others already settled.
+      const readWorktree = () => projections.getShellSnapshot({ worktreePath });
+      const waitsForSharing = (worktree: Effect.Success<ReturnType<typeof readWorktree>>) => {
+        const blockers = worktreeBlockingThreadIds(threadId, worktree);
         if (blockers.length === 0) return false;
         waitingScripts.set(threadId, {
           worktreePath,
-          blockers: new Set(blockers.map((thread) => thread.id)),
+          blockers: new Set(blockers),
           queuedAt,
         });
         return true;
       };
-      let sharing = yield* readSharing();
-      if (waitsForSharing(sharing)) return;
-      const coverSharing = () => {
-        for (const thread of sharing) {
-          waitingScripts.delete(thread.id);
-          const sharedSettledAtMs = toMillis(thread.settledAt);
-          if (sharedSettledAtMs !== null) settleActionRunAt.set(thread.id, sharedSettledAtMs);
+      let worktree = yield* readWorktree();
+      if (waitsForSharing(worktree)) return;
+      const coverSharing = (snapshot: typeof worktree) => {
+        const covered: Array<{
+          readonly id: ThreadId;
+          readonly settledAt: DateTime.Utc;
+          readonly settledAtMs: number;
+        }> = [];
+        for (const other of [...snapshot.threads, ...snapshot.archivedThreads]) {
+          if (other.id === threadId) continue;
+          waitingScripts.delete(other.id);
+          if (
+            other.settledAt !== null &&
+            pendingSettleScripts.isQueued(other.id, other.settledAt)
+          ) {
+            const sharedSettledAtMs = DateTime.toEpochMillis(other.settledAt);
+            settleActionRunAt.set(other.id, sharedSettledAtMs);
+            covered.push({
+              id: other.id,
+              settledAt: other.settledAt,
+              settledAtMs: sharedSettledAtMs,
+            });
+          }
         }
+        return covered;
       };
-      const dequeueSharing = (threads: typeof sharing) =>
+      const dequeueSharing = (
+        covered: ReadonlyArray<{ readonly id: ThreadId; readonly settledAt: DateTime.Utc }>,
+      ) =>
         Effect.forEach(
-          threads,
-          (shared) =>
-            shared.settledAt !== null
-              ? pendingSettleScripts.settle(shared.id, shared.settledAt)
-              : Effect.void,
+          covered,
+          (shared) => pendingSettleScripts.settle(shared.id, shared.settledAt),
           { discard: true },
         );
       if (!(yield* fileSystem.exists(worktreePath))) {
-        coverSharing();
+        const covered = coverSharing(worktree);
         yield* dequeue;
-        yield* dequeueSharing(sharing);
+        yield* dequeueSharing(covered);
         // A settle script that tears something down would otherwise be skipped with no trace.
         const project = Option.getOrUndefined(yield* projectStore.getShell(queued.projectId));
         if (
@@ -954,14 +1017,20 @@ export const make = Effect.gen(function* () {
       // Recheck after worktree I/O; only live, settled threads may run scripts.
       const thread = yield* projections.getThread(threadId);
       if (thread.deletedAt !== null || thread.settledOverride !== "settled") return yield* dequeue;
-      if (thread.worktreePath !== worktreePath) return yield* dequeue;
+      if (
+        thread.worktreePath === null ||
+        normalizeProjectPathForComparison(thread.worktreePath) !==
+          normalizeProjectPathForComparison(worktreePath)
+      ) {
+        return yield* dequeue;
+      }
       const settledAt = thread.settledAt;
       const settledAtMs = toMillis(settledAt);
       if (settledAt === null || settledAtMs === null) return yield* dequeue;
       // The run that started this settlement's script dequeues it once its command is written.
       if (settleActionRunAt.get(threadId) === settledAtMs) return;
-      sharing = yield* readSharing();
-      if (waitsForSharing(sharing)) return;
+      worktree = yield* readWorktree();
+      if (waitsForSharing(worktree)) return;
       const run = yield* projectScripts.runForThread({
         threadId,
         projectId: thread.projectId,
@@ -970,8 +1039,7 @@ export const make = Effect.gen(function* () {
         observeCompletion: {},
       });
       settleActionRunAt.set(threadId, settledAtMs);
-      const coveredSharing = sharing;
-      coverSharing();
+      const coveredSharing = coverSharing(worktree);
       yield* (
         run.status === "started"
           ? (run.commandWritten ?? Effect.succeed(true))
@@ -989,11 +1057,7 @@ export const make = Effect.gen(function* () {
                   settleActionRunAt.delete(threadId);
                 }
                 for (const shared of coveredSharing) {
-                  const sharedSettledAtMs = toMillis(shared.settledAt);
-                  if (
-                    sharedSettledAtMs !== null &&
-                    settleActionRunAt.get(shared.id) === sharedSettledAtMs
-                  ) {
+                  if (settleActionRunAt.get(shared.id) === shared.settledAtMs) {
                     settleActionRunAt.delete(shared.id);
                   }
                 }
@@ -1085,7 +1149,10 @@ export const make = Effect.gen(function* () {
     const foreground = isForegroundItem(event);
     switch (event.type) {
       case "thread.settled":
-        return cleanUpSettledThread(event.threadId).pipe(Effect.andThen(enqueueFullSweep()));
+        return cleanUpSettledThread(event.threadId).pipe(
+          Effect.andThen(releaseWaitingScripts(event.threadId, null)),
+          Effect.andThen(enqueueFullSweep()),
+        );
       case "thread.archived":
       case "thread.deleted":
         return releaseWaitingScripts(event.threadId, null).pipe(Effect.andThen(enqueueFullSweep()));

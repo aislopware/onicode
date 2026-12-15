@@ -49,10 +49,12 @@
     "'s policy does not allow project worktree layout commands."
   ],
   "8c98e3bc48894bde": [["organization"], "'s policy does not allow linked environments."],
-  "7f077a6f7a5a8548": [
+  "29ca71aaec1a2e0f": [
     "Prepare context while the agent works with ",
     ["providers"],
-    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time Onicode starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
@@ -14546,11 +14548,8 @@
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "aa485acaeb072b16": "Drag to reorder, pin, or settle. Changes save when you drop.",
   "c0ba1ec68e4e3faf": "Command",
-  "56a4f42d7088ad75": "Monitor",
-  "51501c6c2d5a471e": "Background task",
   "a3a757da09429992": "Background work",
   "5fd3e9d8430ef53c": "Queued",
-  "f23bdd9e60895d3b": ["Open subagent ", ["label"]],
   "c3ae82e703d6e80b": "Nothing running in the background.",
   "ece450a743ee54dc": [
     "Waiting on you · ",
@@ -15209,16 +15208,6 @@
       {
         "one": [["shown"], " thread"],
         "other": [["shown"], " threads"]
-      }
-    ]
-  ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread with a pull request"],
-        "other": [["shown"], " threads with a pull request"]
       }
     ]
   ],
@@ -16561,5 +16550,12 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "025dcc42eb22e58a": "Open threads at your last message",
+  "3b2d9ef9d4799c03": "Opening threads",
+  "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
+  "9aea90dd2673afd1": "Resize command output",
+  "a97a2bca7216d622": "Open approval",
+  "820ab9da43259b4a": "Open question",
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
 }

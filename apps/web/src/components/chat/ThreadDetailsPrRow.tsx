@@ -1,3 +1,4 @@
+import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 import { resolvePullRequestDetailChecks } from "@onicode/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
@@ -374,8 +375,8 @@ export function ThreadDetailsPrRow({
                     {gt`${plural(
                       { count: detail.changedFiles },
                       {
-                        one: gtPart`${{ formatted: detail.changedFiles.toLocaleString(locale) }} file`,
-                        other: gtPart`${{ formatted: detail.changedFiles.toLocaleString(locale) }} files`,
+                        one: gtPart`${{ formatted: formatDiffCount(detail.changedFiles, locale) }} file`,
+                        other: gtPart`${{ formatted: formatDiffCount(detail.changedFiles, locale) }} files`,
                       },
                     )}`}
                     <PullRequestDiffStat

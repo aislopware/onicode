@@ -1,4 +1,5 @@
 import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@onicode/contracts";
+import { expandHomePath } from "@onicode/shared/fileLinks";
 import {
   isAbsolutePath,
   isNetworkPath,
@@ -230,8 +231,13 @@ function cdOperands(script: string): Array<string> {
   return operands;
 }
 
-function literalDirectory(operand: string): string | null {
-  const path = /^["']/.test(operand) ? operand.slice(1, -1) : operand;
+function literalDirectory(operand: string, workspaceRoot: string): string | null {
+  // The shell keeps a quoted `~/` as written, so only a bare one means the home folder.
+  const path = /^["']/.test(operand)
+    ? operand.slice(1, -1)
+    : operand.startsWith("~/")
+      ? (expandHomePath(operand, workspaceRoot) ?? operand)
+      : operand;
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
   // Search roots are local directories; the server stats each one.
@@ -244,11 +250,11 @@ const DESCENDANT_OPERAND =
   /^(?!\.\.?(?:\/|$))(?!.*\/\.\.?(?:\/|$))[^-~/\\$`*?[\]{}"'][^\\$`*?[\]{}"']*$/;
 
 /** The folders `cd` operands changed into, in order; a relative one joins the folder before it. */
-function literalDirectories(operands: ReadonlyArray<string>): Array<string> {
+function literalDirectories(operands: ReadonlyArray<string>, workspaceRoot: string): Array<string> {
   const directories: Array<string> = [];
   let current: string | null = null;
   for (const operand of operands) {
-    const absolute = literalDirectory(operand);
+    const absolute = literalDirectory(operand, workspaceRoot);
     if (absolute !== null) current = absolute;
     else if (current !== null && DESCENDANT_OPERAND.test(operand)) {
       const parent: string = current;
@@ -276,6 +282,7 @@ export function agentWorkingDirectories(
     TimelineItemSource & { readonly item: { readonly type: string; readonly input?: unknown } }
   >,
   reply: TimelineItemSource,
+  workspaceRoot: string,
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
   const replyIndex = items.findIndex(
@@ -284,7 +291,7 @@ export function agentWorkingDirectories(
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
-    for (const directory of literalDirectories(cdOperands(item.input)).reverse()) {
+    for (const directory of literalDirectories(cdOperands(item.input), workspaceRoot).reverse()) {
       directories.add(directory);
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
     }

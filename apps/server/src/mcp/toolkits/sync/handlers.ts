@@ -55,6 +55,6 @@ export const layer = McpToolAccess.toLayer(SyncToolkit, {
         const sync = yield* ProfileSyncService.ProfileSyncService;
         return yield* sync.reconcileNow().pipe(Effect.mapError(mapProfileSyncError));
       }),
-    { what: "reconcile this environment's profile sync" },
+    { linkedCallers: { refused: "reconcile this environment's profile sync" } },
   ),
 });

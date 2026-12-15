@@ -1,22 +1,27 @@
 import { useSyncExternalStore } from "react";
 
-const subscribeToViewport = (onChange: () => void) => {
-  window.addEventListener("resize", onChange);
-  return () => window.removeEventListener("resize", onChange);
-};
-const readViewportWidth = () => window.innerWidth;
-const readViewportHeight = () => window.innerHeight;
+import { useOwnerWindow } from "../lib/ownerWindow";
 
 /** The window's CSS viewport, re-read on every resize. */
 export function useViewportSize() {
-  const width = useSyncExternalStore(subscribeToViewport, readViewportWidth);
-  const height = useSyncExternalStore(subscribeToViewport, readViewportHeight);
+  const view = useOwnerWindow();
+  const subscribe = (onChange: () => void) => {
+    view.addEventListener("resize", onChange);
+    return () => view.removeEventListener("resize", onChange);
+  };
+  const width = useSyncExternalStore(subscribe, () => view.innerWidth);
+  const height = useSyncExternalStore(subscribe, () => view.innerHeight);
   return { width, height };
 }
 
 /** A value derived from the viewport. Return a primitive: a resize re-renders only when it changes. */
 export function useViewportValue<T>(select: (viewport: { width: number; height: number }) => T): T {
-  return useSyncExternalStore(subscribeToViewport, () =>
-    select({ width: window.innerWidth, height: window.innerHeight }),
+  const view = useOwnerWindow();
+  const subscribe = (onChange: () => void) => {
+    view.addEventListener("resize", onChange);
+    return () => view.removeEventListener("resize", onChange);
+  };
+  return useSyncExternalStore(subscribe, () =>
+    select({ width: view.innerWidth, height: view.innerHeight }),
   );
 }

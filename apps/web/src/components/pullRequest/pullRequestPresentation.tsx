@@ -10,7 +10,8 @@ import type {
   PullRequestState,
   ScopedThreadRef,
 } from "@onicode/contracts";
-import { formatCompactDiffCount } from "../chat/DiffStatLabel";
+import { formatDiffCount } from "@onicode/client-runtime/diff-count";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -574,6 +575,7 @@ export function PullRequestDiffStat({
   className?: string;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   if (additions === 0 && deletions === 0) {
     return null;
   }
@@ -584,10 +586,10 @@ export function PullRequestDiffStat({
       className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
     >
       <span aria-hidden="true" className="text-diff-addition-foreground">
-        +{formatCompactDiffCount(additions)}
+        +{formatDiffCount(additions, locale)}
       </span>
       <span aria-hidden="true" className="text-diff-deletion-foreground">
-        −{formatCompactDiffCount(deletions)}
+        −{formatDiffCount(deletions, locale)}
       </span>
     </span>
   );

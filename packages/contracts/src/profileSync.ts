@@ -164,6 +164,8 @@ export const SERVER_SETTINGS_SYNC = {
   defaultThemeSetAt: "shared",
   defaultAppearance: "shared",
   defaultAppearanceSetAt: "shared",
+  defaultSidebarRowLayout: "shared",
+  defaultSidebarRowLayoutSetAt: "shared",
   defaultThreadEnvMode: "shared",
   newWorktreesStartFromOrigin: "shared",
   worktreeSubmodules: "shared",
@@ -361,6 +363,8 @@ export const SERVER_SETTINGS_PATCH_TARGET_KEYS = {
   defaultThemeSetAt: ["defaultThemeSetAt"],
   defaultAppearance: ["defaultAppearance"],
   defaultAppearanceSetAt: ["defaultAppearanceSetAt"],
+  defaultSidebarRowLayout: ["defaultSidebarRowLayout"],
+  defaultSidebarRowLayoutSetAt: ["defaultSidebarRowLayoutSetAt"],
   environmentIcon: ["environmentIcon"],
   environmentName: ["environmentName"],
   defaultThreadEnvMode: ["defaultThreadEnvMode"],
@@ -456,7 +460,9 @@ export const CLIENT_SETTINGS_SYNC = {
   threadDetailsItems: "shared",
   threadDetailsOrder: "shared",
   sidebarRowLayout: "shared",
+  sidebarRowLayoutSetAt: "shared",
   sidebarWorkingShelfEnabled: "shared",
+  sidebarThreadGroupTint: "shared",
   sidebarProjectGroupingMode: "shared",
   sidebarProjectGroupingOverrides: "shared",
   sidebarProjectSortOrder: "shared",
@@ -474,6 +480,7 @@ export const CLIENT_SETTINGS_SYNC = {
   wordWrap: "shared",
   mathRenderingEnabled: "shared",
   sendShortcut: "shared",
+  openThreadsAtLastUserMessage: "shared",
 
   // Device-local (never synced — 34 fields)
   // Kept device-local so profile sync cannot remotely toggle outbound IP/weather requests or break older servers.

@@ -134,7 +134,7 @@ vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({
     environment: { platform: {}, capabilities: {} },
   }),
-  useThreadShell: () => null,
+  useQuietThreadShell: () => null,
 }));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({

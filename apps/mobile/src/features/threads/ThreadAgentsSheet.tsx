@@ -538,9 +538,11 @@ function AgentElapsed(props: {
   );
 }
 
-function useSubagentElapsed(
+export function useSubagentElapsed(
   environmentId: EnvironmentId,
-  timing: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt" | "updatedAt">,
+  timing: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt"> & {
+    readonly updatedAt?: DateTime.Utc | null | undefined;
+  },
   tickSeconds: boolean,
 ): string | null {
   const running = isOrchestrationV2WorkActive(timing.status);
@@ -554,7 +556,10 @@ function useSubagentElapsed(
       status: timing.status,
       startedAt: timing.startedAt === null ? null : DateTime.formatIso(timing.startedAt),
       completedAt: timing.completedAt === null ? null : DateTime.formatIso(timing.completedAt),
-      updatedAt: timing.updatedAt === null ? null : DateTime.formatIso(timing.updatedAt),
+      updatedAt:
+        timing.updatedAt === undefined || timing.updatedAt === null
+          ? null
+          : DateTime.formatIso(timing.updatedAt),
     },
     toServerClock(environmentId, nowMs),
   );

@@ -7,6 +7,8 @@ import { useProject, useQuietThreadShell } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { BACKGROUND_WORK_TOOLTIP } from "./threadDetailsPanelStyles";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -202,23 +204,9 @@ export function V2LifecycleRow(props: {
   }
   if (item.type === "subagent") {
     return (
-      <SubagentTimelineLink
+      <SubagentTurnItemLink
         parentRef={scopeThreadRef(props.environmentId, item.threadId)}
-        subagentId={item.subagentId}
-        providerInstanceId={item.providerInstanceId}
-        origin={item.origin}
-        status={item.status}
-        driver={item.driver}
-        title={formatSubagentDisplayTitle(item.title ?? gt`Subagent`)}
-        result={item.result}
-        progress={item.progress}
-        startedAt={item.startedAt}
-        completedAt={item.completedAt}
-        updatedAt={item.updatedAt}
-        threadId={item.childThreadId}
-        remote={item.remoteChild}
-        model={item.model}
-        modelSelection={item.modelSelection}
+        item={item}
         onOpenThread={props.onOpenThread}
       />
     );
@@ -455,9 +443,57 @@ export function SubagentNotificationLink(props: {
   );
 }
 
+export function SubagentTurnItemLink({
+  parentRef,
+  item,
+  onOpenThread,
+  background,
+}: {
+  parentRef: ScopedThreadRef;
+  item: Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
+  onOpenThread: Parameters<typeof SubagentTimelineLink>[0]["onOpenThread"];
+  background?: {
+    childThreadId: ThreadId | null | undefined;
+    fallbackTitle: string;
+    action: ReactNode;
+    onOpen: () => void;
+  };
+}) {
+  const gt = useGT();
+  return (
+    <SubagentTimelineLink
+      parentRef={parentRef}
+      subagentId={item.subagentId}
+      providerInstanceId={item.providerInstanceId}
+      origin={item.origin}
+      status={item.status}
+      driver={item.driver}
+      title={formatSubagentDisplayTitle(item.title || background?.fallbackTitle || gt`Subagent`)}
+      result={item.result}
+      progress={item.progress}
+      startedAt={item.startedAt}
+      completedAt={item.completedAt}
+      updatedAt={item.updatedAt}
+      threadId={background?.childThreadId ?? item.childThreadId}
+      remote={item.remoteChild}
+      model={item.model}
+      modelSelection={item.modelSelection}
+      onOpenThread={onOpenThread}
+      background={background ? { ...background, prompt: item.prompt } : undefined}
+    />
+  );
+}
+
 const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
 
 function SubagentTimelineLink(props: {
+  readonly background?:
+    | {
+        readonly prompt: string;
+        readonly action: ReactNode;
+        readonly onOpen: () => void;
+      }
+    | undefined;
   readonly parentRef: ScopedThreadRef;
   readonly subagentId: NodeId;
   readonly providerInstanceId: ProviderInstanceId;
@@ -494,7 +530,7 @@ function SubagentTimelineLink(props: {
   const remote = props.remote ?? agent?.remoteChild;
   const gt = useGT();
   const m = useMessages();
-  const threadId = props.threadId;
+  const threadId = props.threadId ?? agent?.childThreadId ?? null;
   // A task in a linked environment opens there, or read-only through this one.
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
   const trigger = useSideThreadTrigger();
@@ -508,7 +544,7 @@ function SubagentTimelineLink(props: {
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx).subagentRequests;
+  const requests = use(TimelineRowCtx)?.subagentRequests;
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
@@ -516,7 +552,7 @@ function SubagentTimelineLink(props: {
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = isSettledSubagentStatus(status ?? liveStatus);
   const rawDetail = settled ? result || progress : progress || result;
-  const detail = subagentCardDetail(rawDetail);
+  const detail = subagentCardDetail(rawDetail || props.background?.prompt.slice(0, 500));
   const failed = status === "failed";
   // The record's model and selection go together, so a row's older copy cannot mix with them.
   const modelSource =
@@ -527,6 +563,74 @@ function SubagentTimelineLink(props: {
     completedAt: isoOrNull(agent?.completedAt ?? props.completedAt),
     updatedAt: isoOrNull(agent?.updatedAt ?? props.updatedAt),
   };
+  const tooltip = (
+    <SubagentTimelineTooltip
+      {...props}
+      threadId={threadId}
+      remote={remote}
+      elapsed={<AgentElapsed environmentId={props.parentRef.environmentId} agent={timing} />}
+      model={modelSource?.model ?? null}
+      modelSelection={modelSource?.modelSelection}
+      status={liveStatus}
+      result={agent?.result ?? props.result}
+      progress={agent?.progress ?? props.progress}
+    />
+  );
+  if (props.background) {
+    const { action, onOpen } = props.background;
+    const showDetail = detail && detail !== props.title;
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <ThreadDetailsControl
+              part="backgroundAgent"
+              data-v2-item-type="subagent"
+              aria-label={open && !action ? `${gt`Open subagent`}: ${props.title}` : undefined}
+              aria-description={statusLabel}
+              {...(open
+                ? trigger(
+                    (intent) => {
+                      onOpen();
+                      open(intent);
+                    },
+                    { panel },
+                  )
+                : { render: <div /> })}
+            />
+          }
+        >
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+            <span
+              className={cn("truncate text-foreground", showDetail && "sm:max-w-3/5 sm:shrink-0")}
+            >
+              {props.title}
+            </span>
+            {showDetail ? (
+              <span className="truncate text-xs font-normal text-muted-foreground max-sm:hidden">
+                {detail}
+              </span>
+            ) : null}
+          </span>
+          <span
+            className={cn(
+              "shrink-0 text-xs font-normal text-muted-foreground",
+              failed && "text-destructive-foreground",
+            )}
+          >
+            {open && action ? action : statusLabel}
+          </span>
+          {timing.startedAt ? (
+            <span className="min-w-9 shrink-0 text-end text-xs font-normal text-muted-foreground tabular-nums">
+              <AgentElapsed environmentId={props.parentRef.environmentId} agent={timing} compact />
+            </span>
+          ) : null}
+        </TooltipTrigger>
+        <ThreadHoverCardPopup {...BACKGROUND_WORK_TOOLTIP}>{tooltip}</ThreadHoverCardPopup>
+      </Tooltip>
+    );
+  }
+
   const row = {
     "data-v2-item-type": "subagent",
     "aria-description": statusLabel,
@@ -612,18 +716,7 @@ function SubagentTimelineLink(props: {
           )
         }
       />
-      <ThreadHoverCardPopup>
-        <SubagentTimelineTooltip
-          {...props}
-          remote={remote}
-          elapsed={<AgentElapsed environmentId={props.parentRef.environmentId} agent={timing} />}
-          model={modelSource?.model ?? null}
-          modelSelection={modelSource?.modelSelection}
-          status={liveStatus}
-          result={agent?.result ?? props.result}
-          progress={agent?.progress ?? props.progress}
-        />
-      </ThreadHoverCardPopup>
+      <ThreadHoverCardPopup>{tooltip}</ThreadHoverCardPopup>
     </Tooltip>
   );
 }

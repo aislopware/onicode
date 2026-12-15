@@ -218,7 +218,10 @@ describe("exemptLongUploadsFromRequestTimeout", () => {
 describe("rejectRequestsUntilServing", () => {
   it("rejects early HTTP and upgrades, then hands each off to its serving handler", async () => {
     const writeErrors: unknown[] = [];
-    let progress: { current: number; total: number } | null = { current: 2, total: 7 };
+    let progress: { current: number; total: number; long?: boolean } | null = {
+      current: 2,
+      total: 7,
+    };
     const server = HttpResponseErrorGuard.rejectRequestsUntilServing(
       guardHttpResponseWriteErrors(NodeHttp.createServer(), (error) => writeErrors.push(error)),
       () => progress,
@@ -235,7 +238,7 @@ describe("rejectRequestsUntilServing", () => {
       status: "starting",
       migration: { current: 2, total: 7 },
     });
-    progress = { current: 3, total: 7 };
+    progress = { current: 3, total: 7, long: true };
     const step = await fetchResponse(port, "/.well-known/onicode/environment");
     expect(JSON.parse(step.body)).toEqual({ status: "starting", migration: progress });
     progress = null;

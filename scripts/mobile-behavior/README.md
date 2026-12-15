@@ -25,7 +25,7 @@ A case fails when half or more of its graded samples fail, and is `incomplete` w
 - **Renders.** How often a component rendered in a window, from the render counter. The budgets sit well above what a correct build does and far below one render per update, so they fail on lost memoization, not on noise.
 - **Idle.** What still wakes the app while the screen shows nothing new, or only a label that ticks each second: the display frames the UI runtime asks for, the JS timers due within a second, and on iOS the display frames React Native's timer clock ran on the JS thread. A correct build asks for almost none; a per-frame loop asks for hundreds in the five-second window.
 - **Composer.** The draft store, the editor's text from the accessibility tree, whether it expanded, and whether the keyboard is up.
-- **Status.** Each Home row's status from the app's own `resolveThreadListV2Status`, and the Working shelf count, against server state.
+- **Status.** Each Home row's status from the app's own `resolveThreadListStatus`, and the Working shelf count, against server state.
 
 ## Add a case
 

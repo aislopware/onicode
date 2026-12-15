@@ -247,7 +247,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   const rows = Array.from(
     event.currentTarget.querySelectorAll<HTMLElement>("[data-effort-row]:not(:disabled)"),
   );
-  const active = rows.find((row) => row === document.activeElement);
+  const active = rows.find((row) => row === event.currentTarget.ownerDocument.activeElement);
   if (!active) return;
   const controlOf = (row: HTMLElement) => row.closest('[role="radiogroup"]') ?? row;
   const stopsOf = (control: Element) => rows.filter((row) => controlOf(row) === control);
