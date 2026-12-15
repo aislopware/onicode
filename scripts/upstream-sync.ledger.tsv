@@ -9904,3 +9904,4 @@ f67be411f9	take	Ported RTF MACROBUTTON preview with Unicode/braces
 c89cf6ea57	take	fix(web): right-to-left thread titles keep their opening words in Read thread rows (#56577)
 af0b270cbe	take	Ported Terraform error line link preserving Onicode combining-mark regex
 e38bc730d7	take	fix(web): a wrapped paragraph in a Word text box copies as one line (#56622)
+25fa26fa16	take	perf(shared): skip ASCII lookups when detecting legacy text encodings (#56629)
