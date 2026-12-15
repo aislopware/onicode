@@ -10031,3 +10031,4 @@ b9368d147a	take	Ported onicode mcp url CLI command adapted to Onicode PublicAcce
 9422b58c8e	take	Ported Escape selection/stop separation preserving isImeKeyDown
 5799114a4f	take	fix(shared): preview C++ sources with .cxx, .hh and template extensions as text (#56896)
 9893d18273	take	fix(client-runtime): SVG, .csproj, plist and other XML files get syntax colours (#56903)
+4486ca2462	take	fix(shared): find no longer matches a plain letter inside a decomposed accented one (#56905)
