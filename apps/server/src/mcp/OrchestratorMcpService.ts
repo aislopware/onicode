@@ -3597,43 +3597,40 @@ const make = Effect.gen(function* () {
       );
       const machineProviders = unhealthy.length > 0 ? yield* loadProviders : cachedProviders;
       const startedAt = yield* Clock.currentTimeMillis;
+      const workspaceModelInstanceIds = Option.isSome(providerInstances)
+        ? new Set(
+            (yield* providerInstances.value.listInstances)
+              .filter((instance) => instance.listsWorkspaceModels === true)
+              .map((instance) => instance.instanceId),
+          )
+        : undefined;
       const toScan =
         cwd === undefined
           ? []
           : machineProviders.filter(
               (provider) =>
                 provider.enabled &&
+                (workspaceModelInstanceIds === undefined ||
+                  workspaceModelInstanceIds.has(provider.instanceId)) &&
                 (input.refresh === true ||
                   !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)),
             );
       const staleUsage = machineProviders.filter(
         (provider) => provider.enabled && usageIsStale(provider.usageLimits, startedAt),
       );
+      // `scanWorkspace` passes `modelsOnly: true`, so `fresh: true` refreshes only the target
+      // workspace-model instance without dropping siblings' cached snapshots.
       const scanWorkspaces =
         cwd === undefined || toScan.length === 0
           ? Effect.void
-          : input.refresh === true
-            ? Effect.gen(function* () {
-                // `fresh: true` drops sibling snapshots for `cwd`; run it once first so concurrent scans don't drop each other.
-                const [first, ...rest] = toScan;
-                if (first !== undefined) {
-                  yield* scanWorkspace(first.instanceId, cwd, true);
-                }
-                if (rest.length > 0) {
-                  yield* Effect.forEach(
-                    rest,
-                    (provider) => scanWorkspace(provider.instanceId, cwd, false),
-                    {
-                      concurrency: "unbounded",
-                      discard: true,
-                    },
-                  );
-                }
-              })
-            : Effect.forEach(toScan, (provider) => scanWorkspace(provider.instanceId, cwd, false), {
+          : Effect.forEach(
+              toScan,
+              (provider) => scanWorkspace(provider.instanceId, cwd, input.refresh === true),
+              {
                 concurrency: "unbounded",
                 discard: true,
-              });
+              },
+            );
       yield* Effect.all(
         [
           scanWorkspaces,

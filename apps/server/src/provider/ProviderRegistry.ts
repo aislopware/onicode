@@ -105,7 +105,10 @@ export class ProviderRegistry extends Context.Service<
       /** Directory the driver scans; the snapshot stays keyed by `cwd`. Defaults to `cwd`. */
       readonly scanCwd?: string;
       readonly fresh?: boolean;
-      /** Scan only instances whose folder snapshot can list models of its own. */
+      /**
+       * Scan only instances whose folder snapshot can list models of its own, and when combined
+       * with `fresh`, refresh only this instance without dropping siblings' snapshots.
+       */
       readonly modelsOnly?: boolean;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
@@ -1509,7 +1512,12 @@ export const layer = Layer.effect(
         ? (yield* Ref.get(workspaceRefreshesRef)).get(input.rescan)?.get(input.cwd)
         : undefined;
       if (runningScan) yield* Deferred.await(runningScan);
-      if (input.fresh) {
+      const instance = yield* instanceRegistry.getInstance(input.instanceId);
+      const snapshotForCwd = instance?.snapshotForCwd;
+      if (input.modelsOnly && (!instance || !snapshotForCwd || !instance.listsWorkspaceModels)) {
+        return yield* Ref.get(providersRef);
+      }
+      if (input.fresh && !input.modelsOnly) {
         yield* updateProviders((providers) =>
           providers.map((candidate) =>
             candidate.instanceId === input.instanceId
@@ -1535,10 +1543,7 @@ export const layer = Layer.effect(
       }
       // Use scan start for TTL, not checkedAt inherited from the machine health check.
       const scannedAt = DateTime.formatIso(now);
-      const instance = yield* instanceRegistry.getInstance(input.instanceId);
-      const snapshotForCwd = instance?.snapshotForCwd;
       if (!instance || !snapshotForCwd) return providers;
-      if (input.modelsOnly && !instance.listsWorkspaceModels) return providers;
       // A report never enrolls a cwd nobody requested, nor outlives the instance that made it.
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
         return providers;

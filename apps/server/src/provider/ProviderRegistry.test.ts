@@ -3579,6 +3579,207 @@ it.layer(
       }),
     );
 
+    it.effect(
+      "a fresh models-only refresh preserves cached workspace snapshots for non-workspace-model providers and sibling instances",
+      () =>
+        Effect.gen(function* () {
+          const scanned = yield* Ref.make<ReadonlyArray<string>>([]);
+          const openCodeModels = yield* Ref.make<ReadonlyArray<ServerProvider["models"][number]>>([
+            { slug: "opencode/v1", name: "V1", isCustom: false, capabilities: null },
+          ]);
+          const openCodeSecondModels = yield* Ref.make<
+            ReadonlyArray<ServerProvider["models"][number]>
+          >([{ slug: "opencode-2/v1", name: "V1", isCustom: false, capabilities: null }]);
+
+          const makeInstance = (input: {
+            readonly id: string;
+            readonly kind: "claudeAgent" | "codex" | "opencode";
+            readonly listsWorkspaceModels?: boolean;
+            readonly workspaceModelsRef?: Ref.Ref<ReadonlyArray<ServerProvider["models"][number]>>;
+          }): ProviderInstance => {
+            const driver = ProviderDriverKind.make(input.kind);
+            const instanceId = ProviderInstanceId.make(input.id);
+            const provider = {
+              instanceId,
+              driver,
+              status: "ready",
+              enabled: true,
+              installed: true,
+              auth: { status: "authenticated" },
+              checkedAt: "2026-06-10T00:00:00.000Z",
+              version: "1.0.0",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            } as const satisfies ServerProvider;
+            return {
+              instanceId,
+              driverKind: driver,
+              continuationIdentity: { driverKind: driver, continuationKey: `${input.id}:instance` },
+              displayName: undefined,
+              enabled: true,
+              snapshot: {
+                resolveMaintenance: () =>
+                  Effect.succeed(
+                    makeManualOnlyProviderMaintenanceCapabilities({
+                      provider: driver,
+                      packageName: null,
+                    }),
+                  ),
+                getSnapshot: Effect.succeed(provider),
+                refresh: Effect.succeed(provider),
+                streamChanges: Stream.empty,
+                applyUsageLimits: () => Effect.void,
+              },
+              ...(input.listsWorkspaceModels ? { listsWorkspaceModels: true } : {}),
+              snapshotForCwd: () =>
+                Effect.gen(function* () {
+                  yield* Ref.update(scanned, (ids) => [...ids, input.id]);
+                  const workspaceModels =
+                    input.workspaceModelsRef === undefined
+                      ? undefined
+                      : yield* Ref.get(input.workspaceModelsRef);
+                  return {
+                    ...provider,
+                    skills: [
+                      {
+                        name: `${input.id}-skill`,
+                        path: `/workspace/${input.id}/SKILL.md`,
+                        enabled: true,
+                      },
+                    ],
+                    ...(workspaceModels === undefined ? {} : { workspaceModels }),
+                  };
+                }),
+              orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+              textGeneration: {} as ProviderInstance["textGeneration"],
+            };
+          };
+
+          const instances = [
+            makeInstance({ id: "claudeAgent", kind: "claudeAgent" }),
+            makeInstance({ id: "codex", kind: "codex" }),
+            makeInstance({
+              id: "opencode",
+              kind: "opencode",
+              listsWorkspaceModels: true,
+              workspaceModelsRef: openCodeModels,
+            }),
+            makeInstance({
+              id: "opencode-2",
+              kind: "opencode",
+              listsWorkspaceModels: true,
+              workspaceModelsRef: openCodeSecondModels,
+            }),
+          ];
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (requestedId) =>
+                Effect.succeed(instances.find((instance) => instance.instanceId === requestedId)),
+              listInstances: Effect.succeed(instances),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+            },
+          );
+          const scope = yield* Scope.make();
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+          const runtimeServices = yield* Layer.build(
+            ProviderRegistry.layer.pipe(
+              Layer.provide(layerUnusedMutator),
+              Layer.provideMerge(layerInstanceRegistry),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "oni-provider-registry-models-only-fresh-",
+                }),
+              ),
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ).pipe(Scope.provide(scope));
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            // Populate initial workspace snapshots (skills + models) for every provider.
+            for (const instance of instances) {
+              yield* registry.refreshWorkspaceSnapshot({
+                instanceId: instance.instanceId,
+                cwd: "/workspace",
+              });
+            }
+            assert.deepStrictEqual(yield* Ref.get(scanned), [
+              "claudeAgent",
+              "codex",
+              "opencode",
+              "opencode-2",
+            ]);
+            yield* Ref.set(scanned, []);
+
+            // Update workspace models on both workspace-model providers, then run fresh modelsOnly scans.
+            yield* Ref.set(openCodeModels, [
+              { slug: "opencode/v2", name: "V2", isCustom: false, capabilities: null },
+            ]);
+            yield* Ref.set(openCodeSecondModels, [
+              { slug: "opencode-2/v2", name: "V2", isCustom: false, capabilities: null },
+            ]);
+            yield* Effect.forEach(
+              instances,
+              (instance) =>
+                registry.refreshWorkspaceSnapshot({
+                  instanceId: instance.instanceId,
+                  cwd: "/workspace",
+                  fresh: true,
+                  modelsOnly: true,
+                }),
+              { concurrency: "unbounded", discard: true },
+            );
+
+            // Only workspace-model instances rescan, and every provider keeps its cached snapshot.
+            assert.deepStrictEqual((yield* Ref.get(scanned)).toSorted(), [
+              "opencode",
+              "opencode-2",
+            ]);
+            const providers = yield* registry.getProviders;
+            const snapshotOf = (id: string) =>
+              providers
+                .find((provider) => provider.instanceId === ProviderInstanceId.make(id))
+                ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === "/workspace");
+            assert.deepStrictEqual(
+              snapshotOf("claudeAgent")?.skills.map((skill) => skill.name),
+              ["claudeAgent-skill"],
+            );
+            assert.deepStrictEqual(
+              snapshotOf("codex")?.skills.map((skill) => skill.name),
+              ["codex-skill"],
+            );
+            assert.deepStrictEqual(
+              snapshotOf("opencode")?.models?.map((model) => model.slug),
+              ["opencode/v2"],
+            );
+            assert.deepStrictEqual(
+              snapshotOf("opencode-2")?.models?.map((model) => model.slug),
+              ["opencode-2/v2"],
+            );
+
+            // A full (non-modelsOnly) fresh scan still drops sibling snapshots for cwd.
+            yield* registry.refreshWorkspaceSnapshot({
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              cwd: "/workspace",
+              fresh: true,
+            });
+            const afterFullFresh = yield* registry.getProviders;
+            const fullSnapshotOf = (id: string) =>
+              afterFullFresh
+                .find((provider) => provider.instanceId === ProviderInstanceId.make(id))
+                ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === "/workspace");
+            assert.isDefined(fullSnapshotOf("claudeAgent"));
+            assert.isUndefined(fullSnapshotOf("codex"));
+            assert.isUndefined(fullSnapshotOf("opencode"));
+            assert.isUndefined(fullSnapshotOf("opencode-2"));
+          }).pipe(Effect.provide(runtimeServices));
+        }),
+    );
+
     it.effect("publishes workspace skills while machine health is in error", () =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("codex");

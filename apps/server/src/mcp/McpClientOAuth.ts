@@ -106,6 +106,10 @@ interface PendingSignIn {
 const REFRESH_MARGIN_MS = 5 * 60_000;
 /** The background refresh waits at least this long, so a short-lived or unrefreshable token never spins. */
 const BACKGROUND_RETRY_MS = 60_000;
+/** Upper bound on exponential backoff between background refresh retries during an issuer outage. */
+const BACKGROUND_RETRY_MAX_MS = 30 * 60_000;
+const backgroundRetryDelayMs = (failures: number) =>
+  Math.min(BACKGROUND_RETRY_MS * 2 ** Math.min(failures - 1, 10), BACKGROUND_RETRY_MAX_MS);
 const PENDING_TTL_MS = 10 * 60_000;
 /** RFC 6749 token error codes; anything else an upstream sends is not shown. */
 const OAUTH_ERROR_CODES: ReadonlySet<string> = new Set([
@@ -375,9 +379,14 @@ const make = Effect.gen(function* () {
    * The grant each background refresh waits on and the latest config to refresh it with. A read
    * that finds the grant unusable under newer settings removes it, so none goes out stale.
    */
+  let nextGrantId = 0;
   const backgroundGrants = new Map<
     string,
-    { readonly server: ResolvedMcpServer; readonly expiresAt: number }
+    {
+      readonly server: ResolvedMcpServer;
+      readonly expiresAt: number;
+      readonly grantId: number;
+    }
   >();
   const backgroundRefreshes = yield* FiberMap.make<string>();
 
@@ -821,7 +830,7 @@ const make = Effect.gen(function* () {
     };
     // Under the refresh lock: a refresh already running must not overwrite the new grant. The
     // attempt must still be the current one, or a sign-out or a newer sign-in came meanwhile.
-    yield* refreshLock.withLock(
+    const signOutCount = yield* refreshLock.withLock(
       key,
       Effect.gen(function* () {
         if (pending.get(key) !== attempt) {
@@ -839,27 +848,54 @@ const make = Effect.gen(function* () {
         unsaved.delete(key);
         // A newer sign-in may have started while this one saved; leave its attempt alone.
         if (pending.get(key) === attempt) pending.delete(key);
+        return signOuts.get(key) ?? 0;
       }),
     );
-    yield* keepFresh(key, server, grant);
+    yield* keepFresh(key, server, grant, { replace: true, signOutCount, fromBackground: false });
   }, signInStage("completed"));
 
+  type TokenResolution =
+    | {
+        readonly _tag: "fresh" | "refreshed";
+        readonly token: StoredToken;
+        readonly signOutCount: number;
+      }
+    | {
+        readonly _tag: "transientFailure";
+        readonly usable: StoredToken | undefined;
+        readonly retained: StoredToken;
+        readonly signOutCount: number;
+      }
+    | {
+        readonly _tag: "none";
+        readonly usable: StoredToken | undefined;
+        readonly signOutCount: number;
+      };
+
   /**
-   * A token good for a few more minutes, refreshed when it isn't or when the upstream just
-   * refused it; none once it can't be.
+   * Resolves a token good for a few more minutes, refreshing when it isn't or when the upstream
+   * just refused it, while preserving whether a refreshable grant remains stored after an outage.
    */
-  const freshToken = (
+  const resolveToken = (
     server: ResolvedMcpServer,
-    refused?: string,
-  ): Effect.Effect<StoredToken | undefined> =>
+    refused: string | undefined,
+    fromBackground: boolean,
+  ): Effect.Effect<TokenResolution> =>
     keyOf(server).pipe(
       Effect.flatMap((key) =>
         refreshLock
           .withLock(
             key,
             Effect.gen(function* () {
+              const currentSignOuts = () => signOuts.get(key) ?? 0;
               const stored = yield* readStored(server);
-              if (Option.isNone(stored)) return undefined;
+              if (Option.isNone(stored)) {
+                return {
+                  _tag: "none",
+                  usable: undefined,
+                  signOutCount: currentSignOuts(),
+                } satisfies TokenResolution;
+              }
               const token = stored.value;
               if (unsaved.has(key)) {
                 yield* writeStored(server, token).pipe(
@@ -873,14 +909,27 @@ const make = Effect.gen(function* () {
                 !rejected &&
                 (token.expiresAt === undefined || token.expiresAt - now > REFRESH_MARGIN_MS)
               ) {
-                return token;
+                return {
+                  _tag: "fresh",
+                  token,
+                  signOutCount: currentSignOuts(),
+                } satisfies TokenResolution;
               }
               if (token.refreshToken === undefined) {
                 // A token that still works lasts until it expires; then the user signs in again.
-                if (!rejected && token.expiresAt !== undefined && token.expiresAt > now)
-                  return token;
+                if (!rejected && token.expiresAt !== undefined && token.expiresAt > now) {
+                  return {
+                    _tag: "none",
+                    usable: token,
+                    signOutCount: currentSignOuts(),
+                  } satisfies TokenResolution;
+                }
                 yield* forget(server);
-                return undefined;
+                return {
+                  _tag: "none",
+                  usable: undefined,
+                  signOutCount: currentSignOuts(),
+                } satisfies TokenResolution;
               }
               const refreshToken = token.refreshToken;
               const resolvedServer = yield* resolveServerClientSecret(server);
@@ -907,10 +956,22 @@ const make = Effect.gen(function* () {
                       ? token
                       : undefined;
                   // Only a refused grant is forgotten; an outage keeps it for the next try.
-                  if (refreshed.failure.rejected === true && usable === undefined) {
-                    yield* forget(server);
+                  if (refreshed.failure.rejected === true) {
+                    if (usable === undefined) {
+                      yield* forget(server);
+                    }
+                    return {
+                      _tag: "none",
+                      usable,
+                      signOutCount: currentSignOuts(),
+                    } satisfies TokenResolution;
                   }
-                  return usable;
+                  return {
+                    _tag: "transientFailure",
+                    usable,
+                    retained: token,
+                    signOutCount: currentSignOuts(),
+                  } satisfies TokenResolution;
                 }
                 // A refresh without `expires_in` leaves no expiry, not the old token's.
                 const { expiresAt: _previous, ...kept } = token;
@@ -934,44 +995,134 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
-                return next;
+                return {
+                  _tag: "refreshed",
+                  token: next,
+                  signOutCount: currentSignOuts(),
+                } satisfies TokenResolution;
               }).pipe(Effect.uninterruptible);
             }),
           )
-          .pipe(Effect.tap((token) => keepFresh(key, server, token))),
+          .pipe(
+            Effect.tap((resolved) => {
+              switch (resolved._tag) {
+                case "fresh":
+                  return keepFresh(key, server, resolved.token, {
+                    signOutCount: resolved.signOutCount,
+                    fromBackground,
+                  });
+                case "refreshed":
+                  return keepFresh(key, server, resolved.token, {
+                    replace: true,
+                    signOutCount: resolved.signOutCount,
+                    fromBackground,
+                  });
+                case "transientFailure":
+                  return keepFresh(key, server, resolved.retained, {
+                    initialFailures: 1,
+                    signOutCount: resolved.signOutCount,
+                    fromBackground,
+                  });
+                case "none":
+                  return keepFresh(key, server, undefined, {
+                    signOutCount: resolved.signOutCount,
+                    fromBackground,
+                  });
+              }
+            }),
+          ),
       ),
+    );
+
+  /**
+   * A token good for a few more minutes, refreshed when it isn't or when the upstream just
+   * refused it; none once it can't be.
+   */
+  const freshToken = (
+    server: ResolvedMcpServer,
+    refused?: string,
+  ): Effect.Effect<StoredToken | undefined> =>
+    resolveToken(server, refused, false).pipe(
+      Effect.map((resolved) => {
+        switch (resolved._tag) {
+          case "fresh":
+          case "refreshed":
+            return resolved.token;
+          case "transientFailure":
+          case "none":
+            return resolved.usable;
+        }
+      }),
     );
 
   /**
    * Refreshes a grant ahead of its expiry even while nothing calls the server, so a request
    * rarely waits on the issuer and an idle refresh token doesn't lapse. One per server, timed
-   * to the newest grant; it ends when the grant can no longer be refreshed, and a sign-out stops it.
+   * to the newest grant; it keeps retrying with backoff across transient outages while a refresh
+   * token stays stored, and ends when the grant is rejected, unrefreshable, or signed out.
    */
-  const keepFresh = (key: string, server: ResolvedMcpServer, token: StoredToken | undefined) =>
+  const keepFresh = (
+    key: string,
+    server: ResolvedMcpServer,
+    token: StoredToken | undefined,
+    options: {
+      readonly replace?: boolean;
+      readonly initialFailures?: number;
+      readonly signOutCount: number;
+      readonly fromBackground: boolean;
+    },
+  ) =>
     Effect.suspend(() => {
+      if ((signOuts.get(key) ?? 0) !== options.signOutCount) return Effect.void;
       if (token?.refreshToken === undefined || token.expiresAt === undefined) {
         backgroundGrants.delete(key);
+        return options.fromBackground ? Effect.void : FiberMap.remove(backgroundRefreshes, key);
+      }
+      const existing = backgroundGrants.get(key);
+      if (existing !== undefined && existing.expiresAt === token.expiresAt && !options.replace) {
+        backgroundGrants.set(key, { ...existing, server });
         return Effect.void;
       }
-      const waitingOn = backgroundGrants.get(key)?.expiresAt;
-      backgroundGrants.set(key, { server, expiresAt: token.expiresAt });
-      if (waitingOn === token.expiresAt) return Effect.void;
+      const grantId = ++nextGrantId;
+      backgroundGrants.set(key, { server, expiresAt: token.expiresAt, grantId });
       // Replaces the refresh timed to an older grant, even when this runs inside it.
-      return FiberMap.run(backgroundRefreshes, key, refreshAhead(key, token.expiresAt)).pipe(
-        Effect.asVoid,
-      );
+      return FiberMap.run(
+        backgroundRefreshes,
+        key,
+        refreshAhead(key, grantId, token.expiresAt, options.initialFailures ?? 0),
+      ).pipe(Effect.asVoid);
     });
 
   // Untraced: one span would last as long as the sign-in.
-  const refreshAhead = Effect.fnUntraced(function* (key: string, expiresAt: number) {
+  const refreshAhead = Effect.fnUntraced(function* (
+    key: string,
+    grantId: number,
+    expiresAt: number,
+    initialFailures: number,
+  ) {
+    let failures = initialFailures;
     for (;;) {
-      const due = expiresAt - REFRESH_MARGIN_MS - (yield* Clock.currentTimeMillis);
-      yield* Effect.sleep(Duration.millis(Math.max(due, BACKGROUND_RETRY_MS)));
+      const now = yield* Clock.currentTimeMillis;
+      const delayMs =
+        failures > 0
+          ? backgroundRetryDelayMs(failures)
+          : Math.max(expiresAt - REFRESH_MARGIN_MS - now, BACKGROUND_RETRY_MS);
+      yield* Effect.sleep(Duration.millis(delayMs));
       const grant = backgroundGrants.get(key);
-      if (grant?.expiresAt !== expiresAt) return;
-      // Only an unchanged grant (the issuer was unreachable) is retried here; a new one has
-      // its own refresh, and a lapsed one has none.
-      if ((yield* freshToken(grant.server))?.expiresAt !== expiresAt) return;
+      if (grant?.grantId !== grantId) return;
+      const resolved = yield* resolveToken(grant.server, undefined, true);
+      if (resolved._tag === "transientFailure") {
+        if (backgroundGrants.get(key)?.grantId !== grantId) return;
+        failures += 1;
+        continue;
+      }
+      if (resolved._tag === "fresh" && backgroundGrants.get(key)?.grantId === grantId) {
+        failures = 0;
+        continue;
+      }
+      // A refreshed grant already replaced this fiber via `keepFresh`, and a removed or
+      // terminally rejected grant has no background refresh to continue.
+      return;
     }
   });
 
@@ -1043,6 +1194,9 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(() => fail(server, `Couldn't sign out of ${server.name}.`)));
         // Only now: if the removal failed, a rotated grant held here is still the current one.
         unsaved.delete(key);
+        // Also clear any fiber re-armed by an in-flight refresh that released the lock before us.
+        backgroundGrants.delete(key);
+        yield* FiberMap.remove(backgroundRefreshes, key);
       }),
     );
   });
