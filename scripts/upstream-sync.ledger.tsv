@@ -9892,3 +9892,4 @@ e575d0165d	take	Preserved draftThreadHasTerminal alongside sendingDraftsByThread
 7125f83582	take	Ported Fastlane and version pin text previews (included earlier version pins cleanly for merge with Waves 126-130)
 a96d2185e8	take	Ported dash shell error line extraction in terminal path links
 812201944e	take	Ported folded prompt scrollbar clip preserving formatAttachmentSize and Capy focus ring
+49a0894438	take	Ported cloud speech HTTP error body trace preserving cloudTranscribeTimeout
