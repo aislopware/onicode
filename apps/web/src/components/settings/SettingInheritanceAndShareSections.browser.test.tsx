@@ -16,7 +16,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { TieredInstructionsEditors } from "../InstructionsEditor";
 import { ShareSectionsDialog } from "../ShareSectionsDialog";
-import { SettingInheritance } from "./SettingInheritance";
+import { resolveMachineOverrideTarget, SettingInheritance } from "./SettingInheritance";
 import { SettingsRow } from "./settingsLayout";
 import type { ScopedSettingsTarget } from "./scopedSettings";
 
@@ -228,6 +228,7 @@ describe("SettingInheritance with Profile Sync", () => {
     expect(onSetMachineOverride).toHaveBeenCalledExactlyOnceWith(
       laptopEnvId,
       "defaultModelSelection",
+      { ns: "settings", key: "defaultModelSelection", scope: "machine" },
     );
 
     await screen.rerender(
@@ -246,7 +247,11 @@ describe("SettingInheritance with Profile Sync", () => {
     );
 
     await userEvent.click(page.getByRole("button", { name: "Reset to shared" }));
-    expect(onResetToShared).toHaveBeenCalledExactlyOnceWith(laptopEnvId, "defaultModelSelection");
+    expect(onResetToShared).toHaveBeenCalledExactlyOnceWith(laptopEnvId, "defaultModelSelection", {
+      ns: "settings",
+      key: "defaultModelSelection",
+      scope: "machine",
+    });
   });
 
   it("scopes managed-policy provenance to the row field while keeping whole-key override locks", async () => {
@@ -409,6 +414,7 @@ describe("SettingInheritance with Profile Sync", () => {
     expect(onSetMachineOverride).toHaveBeenCalledExactlyOnceWith(
       desktopEnvId,
       "sourceControlWritingStyle",
+      { ns: "settings", key: "sourceControlWritingStyle", scope: "machine" },
     );
 
     const desktopDiffEnv = makeEnvironment(desktopDifferentField, undefined, {
@@ -610,6 +616,68 @@ describe("TieredInstructionsEditors", () => {
         expectedUpdatedAt: null,
       },
     });
+  });
+
+  it("resolves override targets for Class A shared, Class B settings-exec, and bound-repo shared/exec settings", () => {
+    const repoProjectId = ProjectId.make("proj-bound");
+    const repoKey = "github.com/aislopware/onicode";
+
+    expect(resolveMachineOverrideTarget("defaultModelSelection", null, null)).toEqual({
+      ns: "settings",
+      key: "defaultModelSelection",
+      scope: "machine",
+    });
+    expect(resolveMachineOverrideTarget("defaultProjectScripts", null, null)).toEqual({
+      ns: "settings-exec",
+      key: "defaultProjectScripts",
+      scope: "machine",
+    });
+    expect(resolveMachineOverrideTarget("worktreeCleanup", null, null)).toBeNull();
+    expect(resolveMachineOverrideTarget("defaultModelSelection", repoProjectId, repoKey)).toEqual({
+      ns: "repo-settings",
+      key: repoKey,
+      scope: "checkout",
+    });
+    expect(resolveMachineOverrideTarget("defaultProjectScripts", repoProjectId, repoKey)).toEqual({
+      ns: "repo-exec",
+      key: `${repoKey}/defaultProjectScripts`,
+      scope: "checkout",
+    });
+    expect(resolveMachineOverrideTarget("defaultModelSelection", repoProjectId, null)).toBeNull();
+  });
+
+  it("exposes local override controls for Class B settings-exec rows", async () => {
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultProjectScripts: [
+        { id: "dev", name: "Dev", command: "vp run dev", icon: "play", runOnWorktreeCreate: false },
+      ],
+    };
+    const onSetMachineOverride = vi.fn();
+
+    await using screen = await render(
+      <SettingInheritance
+        state="inherited"
+        summary="Inherited from shared profile"
+        targets={[makeTarget(settings)]}
+        environments={[makeEnvironment(settings)]}
+        keys={["defaultProjectScripts"]}
+        onSetMachineOverride={onSetMachineOverride}
+      />,
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: /Inherited from shared profile\. Show where this value comes from/,
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "This machine" }));
+
+    expect(onSetMachineOverride).toHaveBeenCalledExactlyOnceWith(
+      laptopEnvId,
+      "defaultProjectScripts",
+      { ns: "settings-exec", key: "defaultProjectScripts", scope: "machine" },
+    );
   });
 
   it("renders empty This repo, all machines editor for bound checkouts on a joined profile and hides synced editors when unjoined", async () => {

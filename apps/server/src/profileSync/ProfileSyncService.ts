@@ -158,6 +158,7 @@ import {
   evaluateProjectionDetailed,
   extractSyncableServerSettings,
   isClassBApprovalTarget,
+  isEntryMachineOverridden,
   type MassDeleteBreakerResult,
   type NativeShadowState,
   parseRepoExecKey,
@@ -2821,7 +2822,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 if (entry.deleted > 0) continue;
                 if (keyPredicate !== undefined && !keyPredicate(entry.key)) continue;
                 if (extractedKeySet.has(`${entry.ns}/${entry.key}`)) continue;
-                if (overrideSet.has(`${entry.ns}/${entry.key}`)) continue;
+                if (isEntryMachineOverridden(overrideSet, entry.ns, entry.key)) continue;
                 if (
                   policySummary !== undefined &&
                   policyPathsForEntry(entry.ns, entry.key).some((p) =>
@@ -4202,6 +4203,529 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         );
         if (cursorRes._tag === "Success") {
           completedBackfillCursors.add(modelPrefsCursor);
+        }
+      }
+    }
+
+    // 2c-2f. One-time converge-then-union absent-only backfill for pre-existing local skills,
+    // custom themes, keybinding deltas, and owned scheduled tasks (never overwrites or tombstones).
+    const allowConvergedResourceBackfill = opts?.allowModelPrefsBackfill ?? true;
+
+    // 2c. Skills (absent-only, self-approved for locally authored entries).
+    if (Option.isSome(skillStoreOpt) && allowConvergedResourceBackfill) {
+      const skillCursor = backfillCursorKey("skill", ctx.profile.profileId, "v1");
+      if (!(yield* isBackfillCursorDone(skillCursor, opts?.force))) {
+        const exportedSkillsRes = yield* Effect.result(skillStoreOpt.value.exportSyncableSkills());
+        if (exportedSkillsRes._tag === "Failure") {
+          yield* Effect.logWarning("Failed to export local skills during profile backfill", {
+            error: exportedSkillsRes.failure,
+          });
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+            ns: "skill",
+            outcome: "failed",
+          });
+        } else {
+          const backfillRes = yield* Effect.result(
+            publishSemaphore.withPermits(1)(
+              Effect.gen(function* () {
+                const wallNowMs = yield* Clock.currentTimeMillis;
+                const nowIso = isoFromMs(wallNowMs);
+                const batch: Array<AuthorBatchItem> = [];
+                const selfApproveSkills: Array<{
+                  readonly slug: string;
+                  readonly execHash: string;
+                  readonly encoded: Uint8Array;
+                }> = [];
+
+                for (const skill of exportedSkillsRes.success) {
+                  const existing = yield* ledger
+                    .getEntry("skill", skill.slug)
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSkillCheck")));
+                  if (existing !== null) continue;
+
+                  const bytesByPath = new Map(skill.files.map((file) => [file.path, file.bytes]));
+                  const blobHashes: Array<string> = [];
+                  for (const entry of skill.manifest) {
+                    const bytes = bytesByPath.get(entry.path);
+                    if (bytes !== undefined) {
+                      const stored = yield* ledger
+                        .putBlob(bytes, wallNowMs)
+                        .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSkillBlob")));
+                      blobHashes.push(stored.hash);
+                    } else {
+                      blobHashes.push(entry.sha256);
+                    }
+                  }
+                  const payload: SyncedSkillPayload = {
+                    slug: skill.slug,
+                    manifest: skill.manifest,
+                    contentHash: skill.contentHash,
+                    ...(skill.description !== undefined ? { description: skill.description } : {}),
+                  };
+                  const encoded = encodeEntryJsonPayload(payload);
+                  batch.push({
+                    ns: "skill",
+                    key: skill.slug,
+                    value: encoded,
+                    blobHashes,
+                    absentOnly: true,
+                  });
+                  selfApproveSkills.push({
+                    slug: skill.slug,
+                    execHash: computeExecHash("skill", skill.slug, payload, blobHashes),
+                    encoded,
+                  });
+                }
+
+                let insertedCount = 0;
+                const insertedSlugs = new Set<string>();
+                if (batch.length > 0) {
+                  const steps = yield* ledger
+                    .authorBatchDetailed({
+                      items: batch,
+                      wallNowMs,
+                      signPrivDer: ctx.keys.signPrivDer,
+                    })
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSkills")));
+                  const insertedBatch: Array<AuthorBatchItem> = [];
+                  for (let idx = 0; idx < steps.length; idx += 1) {
+                    const step = steps[idx]!;
+                    if (step.mutated) {
+                      insertedBatch.push(batch[idx]!);
+                      insertedSlugs.add(step.entry.key);
+                    }
+                  }
+                  insertedCount = insertedBatch.length;
+                  if (insertedBatch.length > 0) {
+                    yield* countAuthoredItems(insertedBatch);
+                  }
+                }
+                for (const approved of selfApproveSkills) {
+                  if (!insertedSlugs.has(approved.slug)) continue;
+                  yield* ledger
+                    .putApproval({
+                      ns: "skill",
+                      key: approved.slug,
+                      execHash: approved.execHash,
+                      snapshot: approved.encoded,
+                      approvedAt: nowIso,
+                    })
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveBackfillSkill")));
+                }
+                return insertedCount;
+              }),
+            ),
+          );
+          if (backfillRes._tag === "Success") {
+            if (backfillRes.success > 0) {
+              yield* FeatureMetrics.count(
+                FeatureMetrics.profileSyncBackfill,
+                { ns: "skill", outcome: "written" },
+                backfillRes.success,
+              );
+            }
+            const doneAtMs = yield* Clock.currentTimeMillis;
+            const cursorRes = yield* Effect.result(
+              ledger.setCursor(skillCursor, Math.max(1, doneAtMs)),
+            );
+            if (cursorRes._tag === "Success") {
+              completedBackfillCursors.add(skillCursor);
+            }
+          } else {
+            yield* Effect.logWarning("Failed to backfill local skills", {
+              error: backfillRes.failure,
+            });
+            yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+              ns: "skill",
+              outcome: "failed",
+            });
+          }
+        }
+      }
+    }
+
+    // 2d. Custom themes + theme-css (absent-only, self-approved for locally authored CSS).
+    if (Option.isSome(themeServiceOpt) && allowConvergedResourceBackfill) {
+      const themeCursor = backfillCursorKey("theme", ctx.profile.profileId, "v1");
+      if (!(yield* isBackfillCursorDone(themeCursor, opts?.force))) {
+        const exportedThemesRes = yield* Effect.result(
+          themeServiceOpt.value.exportSyncableThemes(),
+        );
+        if (exportedThemesRes._tag === "Failure") {
+          yield* Effect.logWarning("Failed to export local themes during profile backfill", {
+            error: exportedThemesRes.failure,
+          });
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+            ns: "theme",
+            outcome: "failed",
+          });
+        } else {
+          const backfillRes = yield* Effect.result(
+            publishSemaphore.withPermits(1)(
+              Effect.gen(function* () {
+                const wallNowMs = yield* Clock.currentTimeMillis;
+                const nowIso = isoFromMs(wallNowMs);
+                const themeBatch: Array<AuthorBatchItem> = [];
+                const pendingCssByThemeId = new Map<
+                  string,
+                  {
+                    readonly item: AuthorBatchItem;
+                    readonly execHash: string;
+                    readonly encoded: Uint8Array;
+                  }
+                >();
+
+                for (const item of exportedThemesRes.success) {
+                  const existingTheme = yield* ledger
+                    .getEntry("theme", item.themeId)
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCheck")));
+                  if (existingTheme !== null) continue;
+
+                  const blobHashes: Array<string> = [];
+                  let bgRef: {
+                    readonly extension: EnvironmentTheme.SyncedThemeBackground["extension"];
+                    readonly sha256: string;
+                  } | null = null;
+                  if (item.background !== undefined) {
+                    const stored = yield* ledger
+                      .putBlob(item.background.bytes, wallNowMs)
+                      .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeBgBlob")));
+                    blobHashes.push(stored.hash);
+                    bgRef = { extension: item.background.extension, sha256: stored.hash };
+                  }
+                  themeBatch.push({
+                    ns: "theme",
+                    key: item.themeId,
+                    value: encodeEntryJsonPayload({
+                      theme: item.theme,
+                      ...(item.background !== undefined ? { background: bgRef } : {}),
+                    }),
+                    blobHashes,
+                    absentOnly: true,
+                  });
+
+                  if (item.css !== undefined && item.css.length > 0) {
+                    const existingCss = yield* ledger
+                      .getEntry("theme-css", item.themeId)
+                      .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCssCheck")));
+                    if (existingCss === null) {
+                      const cssPayload = { css: item.css };
+                      const encodedCss = encodeEntryJsonPayload(cssPayload);
+                      pendingCssByThemeId.set(item.themeId, {
+                        item: {
+                          ns: "theme-css",
+                          key: item.themeId,
+                          value: encodedCss,
+                          absentOnly: true,
+                        },
+                        execHash: computeExecHash("theme-css", item.themeId, cssPayload, []),
+                        encoded: encodedCss,
+                      });
+                    }
+                  }
+                }
+
+                let insertedCount = 0;
+                const insertedThemeIds = new Set<string>();
+                if (themeBatch.length > 0) {
+                  const themeSteps = yield* ledger
+                    .authorBatchDetailed({
+                      items: themeBatch,
+                      wallNowMs,
+                      signPrivDer: ctx.keys.signPrivDer,
+                    })
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemes")));
+                  const insertedThemes: Array<AuthorBatchItem> = [];
+                  for (let idx = 0; idx < themeSteps.length; idx += 1) {
+                    const step = themeSteps[idx]!;
+                    if (step.mutated) {
+                      insertedThemes.push(themeBatch[idx]!);
+                      insertedThemeIds.add(step.entry.key);
+                    }
+                  }
+                  insertedCount += insertedThemes.length;
+                  if (insertedThemes.length > 0) {
+                    yield* countAuthoredItems(insertedThemes);
+                  }
+                }
+
+                const cssBatch: Array<AuthorBatchItem> = [];
+                const cssApprovals: Array<{
+                  readonly themeId: string;
+                  readonly execHash: string;
+                  readonly encoded: Uint8Array;
+                }> = [];
+                for (const [themeId, candidate] of pendingCssByThemeId) {
+                  if (!insertedThemeIds.has(themeId)) continue;
+                  cssBatch.push(candidate.item);
+                  cssApprovals.push({
+                    themeId,
+                    execHash: candidate.execHash,
+                    encoded: candidate.encoded,
+                  });
+                }
+                const insertedCssIds = new Set<string>();
+                if (cssBatch.length > 0) {
+                  const cssSteps = yield* ledger
+                    .authorBatchDetailed({
+                      items: cssBatch,
+                      wallNowMs,
+                      signPrivDer: ctx.keys.signPrivDer,
+                    })
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCss")));
+                  const insertedCss: Array<AuthorBatchItem> = [];
+                  for (let idx = 0; idx < cssSteps.length; idx += 1) {
+                    const step = cssSteps[idx]!;
+                    if (step.mutated) {
+                      insertedCss.push(cssBatch[idx]!);
+                      insertedCssIds.add(step.entry.key);
+                    }
+                  }
+                  insertedCount += insertedCss.length;
+                  if (insertedCss.length > 0) {
+                    yield* countAuthoredItems(insertedCss);
+                  }
+                }
+                for (const approved of cssApprovals) {
+                  if (!insertedCssIds.has(approved.themeId)) continue;
+                  yield* ledger
+                    .putApproval({
+                      ns: "theme-css",
+                      key: approved.themeId,
+                      execHash: approved.execHash,
+                      snapshot: approved.encoded,
+                      approvedAt: nowIso,
+                    })
+                    .pipe(
+                      Effect.mapError(mapCauseToProfileSyncError("selfApproveBackfillThemeCss")),
+                    );
+                }
+                return insertedCount;
+              }),
+            ),
+          );
+          if (backfillRes._tag === "Success") {
+            if (backfillRes.success > 0) {
+              yield* FeatureMetrics.count(
+                FeatureMetrics.profileSyncBackfill,
+                { ns: "theme", outcome: "written" },
+                backfillRes.success,
+              );
+            }
+            const doneAtMs = yield* Clock.currentTimeMillis;
+            const cursorRes = yield* Effect.result(
+              ledger.setCursor(themeCursor, Math.max(1, doneAtMs)),
+            );
+            if (cursorRes._tag === "Success") {
+              completedBackfillCursors.add(themeCursor);
+            }
+          } else {
+            yield* Effect.logWarning("Failed to backfill local themes", {
+              error: backfillRes.failure,
+            });
+            yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+              ns: "theme",
+              outcome: "failed",
+            });
+          }
+        }
+      }
+    }
+
+    // 2e. User keybinding deltas (absent-only, bucketed by local platform).
+    if (Option.isSome(keybindingsOpt) && allowConvergedResourceBackfill) {
+      const hostPlatform = yield* HostProcess.Platform;
+      const bucket: Keybindings.KeybindingSyncPlatform =
+        hostPlatform === "darwin" ? "mac" : "other";
+      const keybindingCursor = backfillCursorKey("keybinding", ctx.profile.profileId, bucket);
+      if (!(yield* isBackfillCursorDone(keybindingCursor, opts?.force))) {
+        const exportedDeltasRes = yield* Effect.result(
+          keybindingsOpt.value.exportUserKeybindingDeltas(hostPlatform),
+        );
+        if (exportedDeltasRes._tag === "Failure") {
+          yield* Effect.logWarning("Failed to export local keybindings during profile backfill", {
+            error: exportedDeltasRes.failure,
+          });
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+            ns: "shortcuts",
+            outcome: "failed",
+          });
+        } else {
+          const backfillRes = yield* Effect.result(
+            publishSemaphore.withPermits(1)(
+              Effect.gen(function* () {
+                const wallNowMs = yield* Clock.currentTimeMillis;
+                const batch: Array<AuthorBatchItem> = [];
+                for (const delta of exportedDeltasRes.success) {
+                  const key = `${bucket}/${delta.ruleKey}`;
+                  const existing = yield* ledger
+                    .getEntry("keybinding", key)
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillKeybindingCheck")));
+                  if (existing !== null) continue;
+                  batch.push({
+                    ns: "keybinding",
+                    key,
+                    value: encodeEntryJsonPayload(delta.rule),
+                    deleted: 0,
+                    absentOnly: true,
+                  });
+                }
+                let insertedCount = 0;
+                if (batch.length > 0) {
+                  const steps = yield* ledger
+                    .authorBatchDetailed({
+                      items: batch,
+                      wallNowMs,
+                      signPrivDer: ctx.keys.signPrivDer,
+                    })
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillKeybindings")));
+                  const insertedBatch = batch.filter((_, idx) => steps[idx]?.mutated === true);
+                  insertedCount = insertedBatch.length;
+                  if (insertedBatch.length > 0) {
+                    yield* countAuthoredItems(insertedBatch);
+                  }
+                }
+                return insertedCount;
+              }),
+            ),
+          );
+          if (backfillRes._tag === "Success") {
+            if (backfillRes.success > 0) {
+              yield* FeatureMetrics.count(
+                FeatureMetrics.profileSyncBackfill,
+                { ns: "shortcuts", outcome: "written" },
+                backfillRes.success,
+              );
+            }
+            const doneAtMs = yield* Clock.currentTimeMillis;
+            const cursorRes = yield* Effect.result(
+              ledger.setCursor(keybindingCursor, Math.max(1, doneAtMs)),
+            );
+            if (cursorRes._tag === "Success") {
+              completedBackfillCursors.add(keybindingCursor);
+            }
+          } else {
+            yield* Effect.logWarning("Failed to backfill local keybindings", {
+              error: backfillRes.failure,
+            });
+            yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+              ns: "shortcuts",
+              outcome: "failed",
+            });
+          }
+        }
+      }
+    }
+
+    // 2f. Owned scheduled task replicas (absent-only, member-scoped keys).
+    if (
+      Option.isSome(scheduledTasksOpt) &&
+      scheduledTasksOpt.value.exportOwnedScheduleReplicas !== undefined &&
+      allowConvergedResourceBackfill
+    ) {
+      const scheduleCursor = backfillCursorKey(
+        "schedule",
+        ctx.profile.profileId,
+        ctx.profile.memberId,
+      );
+      if (!(yield* isBackfillCursorDone(scheduleCursor, opts?.force))) {
+        const localIdentity = yield* resolveLocalIdentity();
+        const memoryConfig = Option.isSome(memoryStoreOpt)
+          ? yield* memoryStoreOpt.value.config.pipe(
+              Effect.orElseSucceed((): MemoryStore.MemoryConfig => ({})),
+            )
+          : ({} as MemoryStore.MemoryConfig);
+        const memoryConsolidationTaskIds = new Set<string>(
+          Object.values(memoryConfig.consolidation ?? {}),
+        );
+        const repoBindings = Option.isSome(repoBindingsOpt)
+          ? yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []))
+          : [];
+        const repoScopeKeyByProjectId = new Map<ProjectId, string>();
+        for (const binding of repoBindings) {
+          if (binding.boundVia !== "unlinked" && binding.repoScopeKey !== null) {
+            repoScopeKeyByProjectId.set(binding.projectId, binding.repoScopeKey);
+          }
+        }
+        const exportedSchedulesRes = yield* Effect.result(
+          scheduledTasksOpt.value.exportOwnedScheduleReplicas({
+            ownerMemberId: ctx.profile.memberId,
+            ownerLabel: localIdentity.label,
+            repoScopeKeyForProject: (projectId) => repoScopeKeyByProjectId.get(projectId),
+            memoryConsolidationTaskIds,
+          }),
+        );
+        if (exportedSchedulesRes._tag === "Failure") {
+          yield* Effect.logWarning("Failed to export local schedules during profile backfill", {
+            error: exportedSchedulesRes.failure,
+          });
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+            ns: "schedule",
+            outcome: "failed",
+          });
+        } else {
+          const backfillRes = yield* Effect.result(
+            publishSemaphore.withPermits(1)(
+              Effect.gen(function* () {
+                const wallNowMs = yield* Clock.currentTimeMillis;
+                const batch: Array<AuthorBatchItem> = [];
+                for (const replica of exportedSchedulesRes.success) {
+                  if (replica.ownerMemberId !== ctx.profile.memberId) continue;
+                  const key = `${ctx.profile.memberId}/${replica.taskId}`;
+                  const existing = yield* ledger
+                    .getEntry("schedule", key)
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillScheduleCheck")));
+                  if (existing !== null) continue;
+                  batch.push({
+                    ns: "schedule",
+                    key,
+                    value: encodeEntryJsonPayload(replica),
+                    absentOnly: true,
+                  });
+                }
+                let insertedCount = 0;
+                if (batch.length > 0) {
+                  const steps = yield* ledger
+                    .authorBatchDetailed({
+                      items: batch,
+                      wallNowMs,
+                      signPrivDer: ctx.keys.signPrivDer,
+                    })
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSchedules")));
+                  const insertedBatch = batch.filter((_, idx) => steps[idx]?.mutated === true);
+                  insertedCount = insertedBatch.length;
+                  if (insertedBatch.length > 0) {
+                    yield* countAuthoredItems(insertedBatch);
+                  }
+                }
+                return insertedCount;
+              }),
+            ),
+          );
+          if (backfillRes._tag === "Success") {
+            if (backfillRes.success > 0) {
+              yield* FeatureMetrics.count(
+                FeatureMetrics.profileSyncBackfill,
+                { ns: "schedule", outcome: "written" },
+                backfillRes.success,
+              );
+            }
+            const doneAtMs = yield* Clock.currentTimeMillis;
+            const cursorRes = yield* Effect.result(
+              ledger.setCursor(scheduleCursor, Math.max(1, doneAtMs)),
+            );
+            if (cursorRes._tag === "Success") {
+              completedBackfillCursors.add(scheduleCursor);
+            }
+          } else {
+            yield* Effect.logWarning("Failed to backfill local schedules", {
+              error: backfillRes.failure,
+            });
+            yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+              ns: "schedule",
+              outcome: "failed",
+            });
+          }
         }
       }
     }

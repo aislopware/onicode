@@ -392,6 +392,10 @@
       "types": "./src/state/previewTunnel.ts",
       "default": "./src/state/previewTunnel.ts"
     },
+    "./instructions/share-sections": {
+      "types": "./src/instructions/shareSections.ts",
+      "default": "./src/instructions/shareSections.ts"
+    },
     "./state/instructions": {
       "types": "./src/state/instructions.ts",
       "default": "./src/state/instructions.ts"

@@ -10,6 +10,7 @@ import {
   PROJECT_FILE_BACKED_SETTINGS,
   PROJECT_SCOPED_SYNC_RULES,
   type ProjectFileBackedSettingKey,
+  type ProjectId,
   ProviderInstanceId,
   resolveEnvironmentMachineKind,
   SERVER_SETTINGS_SYNC,
@@ -259,6 +260,43 @@ export function isEnvironmentSettingCustomized(
   );
 }
 
+const SETTINGS_EXEC_OVERRIDE_KEYS: ReadonlySet<keyof ServerSettings> = new Set([
+  "defaultProjectScripts",
+  "cloudSpeechCredentials",
+]);
+
+interface MachineOverrideTarget {
+  readonly ns: "settings" | "settings-exec" | "repo-settings" | "repo-exec";
+  readonly key: string;
+  readonly scope: "machine" | "checkout";
+}
+
+/** Resolves the profile-sync override `(ns, key)` target for a setting row, or `null` when machine-local. */
+export function resolveMachineOverrideTarget(
+  key: keyof ServerSettings,
+  projectId: ProjectId | null,
+  boundRepoKey: string | null,
+): MachineOverrideTarget | null {
+  if (projectId === null) {
+    if (SERVER_SETTINGS_SYNC[key] === "shared") {
+      return { ns: "settings", key: String(key), scope: "machine" };
+    }
+    if (SETTINGS_EXEC_OVERRIDE_KEYS.has(key)) {
+      return { ns: "settings-exec", key: String(key), scope: "machine" };
+    }
+    return null;
+  }
+  if (boundRepoKey === null || !isProjectScopedSettingKey(key)) return null;
+  const repoRule = PROJECT_SCOPED_SYNC_RULES[key];
+  if (repoRule === "shared") {
+    return { ns: "repo-settings", key: boundRepoKey, scope: "checkout" };
+  }
+  if (repoRule === "approval") {
+    return { ns: "repo-exec", key: `${boundRepoKey}/${String(key)}`, scope: "checkout" };
+  }
+  return null;
+}
+
 /** Matches resolveProjectSettings + Profile Sync precedence order. */
 export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
@@ -285,13 +323,14 @@ export function settingInheritanceLayers(
   const fileBacked = isProjectFileBackedSettingKey(key);
   const managedLocked = syncContext?.managedLocked === true;
   const profileActive =
-    syncContext?.profileActive === true && SERVER_SETTINGS_SYNC[key] === "shared";
+    syncContext?.profileActive === true &&
+    (SERVER_SETTINGS_SYNC[key] === "shared" || SETTINGS_EXEC_OVERRIDE_KEYS.has(key));
   const machineOverridden = syncContext?.machineOverridden === true;
   const sharedRepoActive =
     syncContext?.sharedRepoActive === true &&
     target.projectId !== null &&
     isProjectScopedSettingKey(key) &&
-    PROJECT_SCOPED_SYNC_RULES[key] === "shared";
+    (PROJECT_SCOPED_SYNC_RULES[key] === "shared" || PROJECT_SCOPED_SYNC_RULES[key] === "approval");
 
   const layers: InheritanceLayer[] = [];
   if (managedLocked) {
@@ -403,6 +442,7 @@ export interface SettingOverridingProject extends ProjectOverrideEntry {
 function MachineOverrideControls({
   environmentId,
   settingKey,
+  overrideTarget,
   overridden,
   machineLabel,
   onSetMachineOverride,
@@ -410,15 +450,18 @@ function MachineOverrideControls({
 }: {
   readonly environmentId: EnvironmentId;
   readonly settingKey: keyof ServerSettings;
+  readonly overrideTarget: MachineOverrideTarget;
   readonly overridden: boolean;
   readonly machineLabel?: string | undefined;
   readonly onSetMachineOverride?: (
     environmentId: EnvironmentId,
     key: keyof ServerSettings,
+    target?: MachineOverrideTarget,
   ) => Promise<void> | void;
   readonly onResetToShared?: (
     environmentId: EnvironmentId,
     key: keyof ServerSettings,
+    target?: MachineOverrideTarget,
   ) => Promise<void> | void;
 }) {
   const gt = useGT();
@@ -439,19 +482,22 @@ function MachineOverrideControls({
   const handleSetThisMachine = async () => {
     setBusy(true);
     if (onSetMachineOverride) {
-      await onSetMachineOverride(environmentId, settingKey);
+      await onSetMachineOverride(environmentId, settingKey, overrideTarget);
       setBusy(false);
       return;
     }
     const result = await setMachineOverrideCommand({
       environmentId,
-      input: { ns: "settings", key: String(settingKey), enabled: true },
+      input: { ns: overrideTarget.ns, key: overrideTarget.key, enabled: true },
     });
     setBusy(false);
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: gt`Could not override on this machine`,
+        title:
+          overrideTarget.scope === "checkout"
+            ? gt`Could not override on this checkout`
+            : gt`Could not override on this machine`,
       });
     }
   };
@@ -459,19 +505,22 @@ function MachineOverrideControls({
   const handleResetToShared = async () => {
     setBusy(true);
     if (onResetToShared) {
-      await onResetToShared(environmentId, settingKey);
+      await onResetToShared(environmentId, settingKey, overrideTarget);
       setBusy(false);
       return;
     }
     const result = await resetToSharedCommand({
       environmentId,
-      input: { ns: "settings", key: String(settingKey) },
+      input: { ns: overrideTarget.ns, key: overrideTarget.key },
     });
     setBusy(false);
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: gt`Could not reset to shared profile`,
+        title:
+          overrideTarget.scope === "checkout"
+            ? gt`Could not reset to shared repo`
+            : gt`Could not reset to shared profile`,
       });
     }
   };
@@ -497,7 +546,7 @@ function MachineOverrideControls({
           disabled={busy || (!onSetMachineOverride && !canSetOverride)}
           onClick={() => void handleSetThisMachine()}
         >
-          <T>This machine</T>
+          {overrideTarget.scope === "checkout" ? <T>This checkout</T> : <T>This machine</T>}
         </Button>
       )}
     </div>
@@ -531,10 +580,12 @@ export function SettingInheritance({
   onSetMachineOverride?: (
     environmentId: EnvironmentId,
     key: keyof ServerSettings,
+    target?: MachineOverrideTarget,
   ) => Promise<void> | void;
   onResetToShared?: (
     environmentId: EnvironmentId,
     key: keyof ServerSettings,
+    target?: MachineOverrideTarget,
   ) => Promise<void> | void;
   machineOverrideKeysByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
 }) {
@@ -596,11 +647,13 @@ export function SettingInheritance({
         ? AsyncResult.getOrElse(overrideResult, () => null)?.overrides
         : undefined;
     const explicitOverrideSet = machineOverrideKeysByEnvironment?.get(target.environmentId);
+    const machineOverrideNs = SETTINGS_EXEC_OVERRIDE_KEYS.has(key) ? "settings-exec" : "settings";
     const machineOverridden =
       explicitOverrideSet !== undefined
-        ? explicitOverrideSet.has(String(key))
+        ? explicitOverrideSet.has(String(key)) ||
+          explicitOverrideSet.has(`${machineOverrideNs}/${String(key)}`)
         : (overridesFromQuery?.some(
-            (record) => record.ns === "settings" && record.key === String(key),
+            (record) => record.ns === machineOverrideNs && record.key === String(key),
           ) ?? false);
     const repoSyncIndex = projectSyncEnvIds.indexOf(target.environmentId);
     const repoBindingsResult = repoSyncIndex >= 0 ? repoBindingsLists[repoSyncIndex] : undefined;
@@ -618,14 +671,18 @@ export function SettingInheritance({
           )
         : undefined;
     const boundRepoKey = boundRecord?.repoScopeKey ?? null;
+    const overrideTarget = resolveMachineOverrideTarget(key, target.projectId, boundRepoKey);
     const checkoutOverridden =
       boundRepoKey !== null &&
       (overridesFromQuery?.some(
         (record) =>
-          record.ns === "repo-settings" &&
-          (record.key === `${boundRepoKey}/${String(key)}` || record.key === String(key)),
+          (record.ns === "repo-settings" &&
+            (record.key === boundRepoKey || record.key === `${boundRepoKey}/${String(key)}`)) ||
+          (record.ns === "repo-exec" && record.key === `${boundRepoKey}/${String(key)}`),
       ) ??
         false);
+    const activeOverridden =
+      overrideTarget?.scope === "checkout" ? checkoutOverridden : machineOverridden;
     const managedPolicy = environment.serverConfig.managedPolicy;
     const managedLocked = settingFieldPaths(String(key), field).some((path) =>
       isManagedSettingPath(managedPolicy, path),
@@ -680,11 +737,9 @@ export function SettingInheritance({
         winningLayer,
         profileActive,
         machineOverridden,
-        canOverrideLocally:
-          profileActive &&
-          !wholeKeyManagedLocked &&
-          target.projectId === null &&
-          SERVER_SETTINGS_SYNC[key] === "shared",
+        activeOverridden,
+        overrideTarget,
+        canOverrideLocally: profileActive && !wholeKeyManagedLocked && overrideTarget !== null,
         modelNotice,
         resolution: {
           winner: winningLayer?.key,
@@ -860,17 +915,20 @@ export function SettingInheritance({
                     <span>{modelNotice}</span>
                   </p>
                 ) : null}
-                {overrideableMembers.map((member) => (
-                  <MachineOverrideControls
-                    key={member.id}
-                    environmentId={member.target.environmentId}
-                    settingKey={key}
-                    overridden={member.machineOverridden}
-                    machineLabel={members.length > 1 ? member.machineLabel : undefined}
-                    {...(onSetMachineOverride ? { onSetMachineOverride } : {})}
-                    {...(onResetToShared ? { onResetToShared } : {})}
-                  />
-                ))}
+                {overrideableMembers.map((member) =>
+                  member.overrideTarget ? (
+                    <MachineOverrideControls
+                      key={member.id}
+                      environmentId={member.target.environmentId}
+                      settingKey={key}
+                      overrideTarget={member.overrideTarget}
+                      overridden={member.activeOverridden}
+                      machineLabel={members.length > 1 ? member.machineLabel : undefined}
+                      {...(onSetMachineOverride ? { onSetMachineOverride } : {})}
+                      {...(onResetToShared ? { onResetToShared } : {})}
+                    />
+                  ) : null,
+                )}
                 {(() => {
                   const overriding = overridingProjects.filter((project) =>
                     members.some((member) => member.target.environmentId === project.environmentId),

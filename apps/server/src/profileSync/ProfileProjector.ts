@@ -1557,6 +1557,20 @@ export interface ExtractSyncableServerSettingsInput {
   readonly explicitlyChangedKeys?: ReadonlySet<string>;
 }
 
+export function isEntryMachineOverridden(
+  overrides: ReadonlySet<string> | undefined,
+  ns: string,
+  key: string,
+): boolean {
+  if (overrides === undefined || overrides.size === 0) return false;
+  if (overrides.has(`${ns}/${key}`)) return true;
+  if (ns === "provider-exec" && overrides.has(`provider/${key}`)) return true;
+  if (ns === "model-favorite" && overrides.has("settings/favorites")) return true;
+  if (ns === "model-pref" && overrides.has("settings/providerModelPreferences")) return true;
+  if (ns === "mcp-switch" && overrides.has(`mcp/${key}`)) return true;
+  return false;
+}
+
 /**
  * Extracts syncable settings strictly from pre-overlay user state (Spec v6 §4.1).
  * Never emits policy-locked keys or reset tombstones for keys omitted because they match a policy default.
@@ -1604,7 +1618,7 @@ export function extractSyncableServerSettings(
   const split = splitServerSettingsForSync(input.userSettings, { onlyKeys: eligibleKeys });
   const overrides = input.machineOverrideKeys;
   return split.filter((item) => {
-    if (overrides !== undefined && overrides.has(`${item.ns}/${item.key}`)) {
+    if (isEntryMachineOverridden(overrides, item.ns, item.key)) {
       return false;
     }
     if (lockedSummary !== undefined) {
@@ -2226,6 +2240,14 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       readyEntries.push({ entry, detail });
     }
 
+    // Track provider-exec entries held pending approval so providerPools does not activate
+    // unapproved, non-existent provider instances before their Class B execution config is approved.
+    const heldProviderExecIds = new Set<string>(
+      heldEntries
+        .filter((item) => item.entry.ns === "provider-exec" && item.entry.deleted === 0)
+        .map((item) => item.entry.key),
+    );
+
     // Group server-settings mutations so settings.json writes happen cleanly with MCP secret preservation.
     let currentSettings: ServerSettings | null = null;
     if (hooks.getServerSettings !== undefined) {
@@ -2362,7 +2384,59 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               );
               continue;
             }
-            const validated = decodedField.value;
+            let validated = decodedField.value;
+            let providerPoolsDeferred = false;
+            if (
+              entry.key === "providerPools" &&
+              heldProviderExecIds.size > 0 &&
+              isRecord(validated)
+            ) {
+              const existingInstances = currentSettings?.providerInstances ?? {};
+              const filteredPools: Record<string, unknown> = {};
+              for (const [poolId, rawPool] of Object.entries(validated)) {
+                if (!isRecord(rawPool) || !Array.isArray(rawPool.members)) {
+                  filteredPools[poolId] = rawPool;
+                  continue;
+                }
+                const keptMembers = rawPool.members.filter((member) => {
+                  const id =
+                    isRecord(member) && typeof member.instanceId === "string"
+                      ? member.instanceId
+                      : null;
+                  if (
+                    id === null ||
+                    !heldProviderExecIds.has(id) ||
+                    (typeof rawPool.driver === "string" && id === rawPool.driver)
+                  ) {
+                    return true;
+                  }
+                  if (input.approvals?.has(`provider-exec/${id}`) === true) {
+                    return true;
+                  }
+                  const existing = existingInstances[id as ProviderInstanceId];
+                  if (
+                    existing !== undefined &&
+                    splitProviderInstanceForSync(id, existing).exec !== null
+                  ) {
+                    return true;
+                  }
+                  providerPoolsDeferred = true;
+                  return false;
+                });
+                filteredPools[poolId] = { ...rawPool, members: keptMembers };
+              }
+              if (providerPoolsDeferred) {
+                validated = filteredPools;
+              }
+            }
+            if (
+              providerPoolsDeferred &&
+              workingSettings !== null &&
+              canonicalizeJson(validated) === canonicalizeJson(workingSettings.providerPools)
+            ) {
+              yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+              continue;
+            }
             // Shared maps merged per-entry by applyServerSettingsPatch require explicit `null`
             // tombstones so removals propagate when ProfileSyncService applies settingsPatch.
             if (
@@ -2397,13 +2471,22 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               }
             }
             settingsMutated = true;
-            pendingSettingsAppliedHashes.push(hashRecord);
+            if (providerPoolsDeferred) {
+              yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+            } else {
+              pendingSettingsAppliedHashes.push(hashRecord);
+            }
           }
         }
         continue;
       }
 
       if (entry.ns === "settings-exec") {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (alreadyApplied) continue;
         if (entry.key === "defaultProjectScripts") {
           let scripts: ServerSettings["defaultProjectScripts"];
@@ -2528,6 +2611,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "provider-exec") {
+        if (isEntryMachineOverridden(overrides, entry.ns, entry.key)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (!isValidProviderInstanceId(entry.key)) {
           yield* holdMalformedEntry(entry, "Invalid provider-exec instance ID.");
           continue;
@@ -2560,7 +2648,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "model-favorite") {
-        if (overrides.has("settings/favorites") || overrides.has(compositeKey)) {
+        if (isEntryMachineOverridden(overrides, entry.ns, entry.key)) {
           skippedOverrideCount += 1;
           yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
@@ -2582,7 +2670,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "model-pref") {
-        if (overrides.has("settings/providerModelPreferences")) {
+        if (isEntryMachineOverridden(overrides, entry.ns, entry.key)) {
           skippedOverrideCount += 1;
           yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
@@ -2608,6 +2696,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "mcp") {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (!isValidMcpServerName(entry.key)) {
           yield* holdMalformedEntry(entry, "Invalid MCP server name.");
           continue;
@@ -2632,7 +2725,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "mcp-switch") {
-        if (overrides.has(compositeKey)) {
+        if (isEntryMachineOverridden(overrides, entry.ns, entry.key)) {
           skippedOverrideCount += 1;
           yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
@@ -2660,6 +2753,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "text-generator" && workingSettings !== null) {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (alreadyApplied) continue;
         if (!isValidProviderInstanceId(entry.key)) {
           yield* holdMalformedEntry(entry, "Invalid text-generator ID.");
@@ -2698,6 +2796,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "usage-source" && workingSettings !== null) {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (alreadyApplied) continue;
         if (!isValidUsageLimitSourceId(entry.key)) {
           yield* holdMalformedEntry(entry, "Invalid usage-source ID.");
@@ -2741,6 +2844,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "secret-provider" && workingSettings !== null) {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (alreadyApplied) continue;
         if (!isValidSecretProviderId(entry.key)) {
           yield* holdMalformedEntry(entry, "Invalid secret-provider ID.");
@@ -2772,6 +2880,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "source-control-exec" && workingSettings !== null) {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (alreadyApplied) continue;
         if (entry.deleted > 0) {
           yield* recordAppliedHash(hashRecord);
@@ -2809,6 +2922,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "device-host" && workingSettings !== null) {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (alreadyApplied) continue;
         if (entry.key.startsWith("ssh/")) {
           const id = entry.key.slice("ssh/".length);

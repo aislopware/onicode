@@ -409,6 +409,7 @@ export function planScopedSettingsPatch(
   const clientPatch = Object.fromEntries(
     refusesClientKeys ? [] : Object.entries(patch).filter(([key]) => clientKeys.includes(key)),
   ) as ClientSettingsPatch;
+  const overriddenSharedLabels: string[] = [];
   const serverWrites: ScopedServerWrite[] =
     serverKeys.length === 0
       ? []
@@ -480,13 +481,15 @@ export function planScopedSettingsPatch(
                     Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
                     SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared",
                 );
-              // Write once per Sync Profile so server-to-server sync propagates instead of legacy client fan-out.
-              // Prefer a writable member that does NOT have a machine_override_key for any edited key so the
-              // shared edit is always published to the profile ledger.
+              // Write once per Sync Profile via a writable non-overridden member so server sync propagates.
+              // If every connected writable member in a profile overrides the key locally, write to each
+              // connected member and surface a warning that the shared profile was not updated.
               const targetEnvironments = allSharedKeys
                 ? (() => {
                     const writableIds = options?.writableEnvironmentIds;
                     const overridesByEnv = options?.machineOverridesByEnvironment;
+                    const isWritable = (envId: EnvironmentId) =>
+                      writableIds === undefined || writableIds.has(envId);
                     const hasOverrideForPatch = (envId: EnvironmentId) => {
                       const set = overridesByEnv?.get(envId);
                       return (
@@ -495,22 +498,41 @@ export function planScopedSettingsPatch(
                       );
                     };
                     const score = (env: ScopedSettingsEnvironment) =>
-                      (writableIds === undefined || writableIds.has(env.environmentId) ? 0 : 2) +
+                      (isWritable(env.environmentId) ? 0 : 2) +
                       (hasOverrideForPatch(env.environmentId) ? 1 : 0);
                     const ordered = [...connectedEnvironments].sort((a, b) => score(a) - score(b));
                     const chosen: ScopedSettingsEnvironment[] = [];
                     let remaining = ordered;
                     while (remaining.length > 0) {
                       const leader = remaining[0]!;
+                      const leaderProfileId =
+                        options.profileIdByEnvironment?.get(leader.environmentId) ?? null;
+                      const leaderCanPublishShared =
+                        leaderProfileId !== null &&
+                        isWritable(leader.environmentId) &&
+                        !hasOverrideForPatch(leader.environmentId);
                       chosen.push(leader);
-                      const filtered = filterLegacySharedSettingsTargets(
-                        remaining,
-                        leader,
-                        options.profileIdByEnvironment,
-                      );
-                      remaining = filtered.filter(
-                        (candidate) => candidate.environmentId !== leader.environmentId,
-                      );
+                      if (leaderCanPublishShared) {
+                        const filtered = filterLegacySharedSettingsTargets(
+                          remaining,
+                          leader,
+                          options.profileIdByEnvironment,
+                        );
+                        remaining = filtered.filter(
+                          (candidate) => candidate.environmentId !== leader.environmentId,
+                        );
+                      } else {
+                        if (
+                          leaderProfileId !== null &&
+                          isWritable(leader.environmentId) &&
+                          hasOverrideForPatch(leader.environmentId)
+                        ) {
+                          overriddenSharedLabels.push(leader.label);
+                        }
+                        remaining = remaining.filter(
+                          (candidate) => candidate.environmentId !== leader.environmentId,
+                        );
+                      }
                     }
                     return chosen;
                   })()
@@ -569,7 +591,13 @@ export function planScopedSettingsPatch(
             : scope.kind === "environment"
               ? m(msg`Connect ${{ environment: scope.label }} to save this setting.`)
               : m(msg("Connect an environment to save this setting."));
-  return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
+  const sharedSyncWarning =
+    overriddenSharedLabels.length > 0
+      ? m(
+          msg`Updated locally on ${{ environments: overriddenSharedLabels.join(", ") }}, but the shared profile was not updated because every connected machine overrides this setting locally. Reset local overrides to sync.`,
+        )
+      : null;
+  return { clientPatch, hasClientWrite, serverWrites, unavailableReason, sharedSyncWarning };
 }
 
 /** The fields of an object setting a row edits: one, or several (the rest belong to other rows). */
@@ -649,6 +677,7 @@ export function planScopedSettingsClear(
               "Connect the selected checkouts, or update their environments, to reset this override.",
             ),
           ),
+    sharedSyncWarning: null,
   };
 }
 
@@ -705,6 +734,7 @@ export function planProjectOverridesClear(
     serverWrites,
     unavailableReason:
       serverWrites.length > 0 ? null : m(msg("Connect the environments to reset these overrides.")),
+    sharedSyncWarning: null,
   };
 }
 
