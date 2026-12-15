@@ -9196,3 +9196,4 @@ d4a4ac1e65	take	fix(server): keep fork history pages stable across cache hits (#
 5e0bf72c0b	take	Pruned mock soup across ThreadLaunchService, ThreadManagementService, and ThreadSettlementService tests with real SQLite/Orchestrator layers while preserving Onicode-only restart/eviction/retry, deleted-thread checkpoint, expired-retained-branch, and shared-worktree settle script regression tests (0 mocks).
 9734cba6ce	take	Clean port of DST weekday scheduling fix.
 bde3b7372e	take	Dropped mobile-nitro CommandPalette; preserved font-oni-bold.
+96c6ba2089	take	Clean port preserving onicode/no-unreasoned-state-sync.
