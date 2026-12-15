@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as SentryCore from "@sentry/core";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
@@ -215,5 +216,47 @@ describe("scrubSentryPayload", () => {
       data: { from: "/#/threads/1", to: "/#/new" },
       plain: "a?b",
     });
+  });
+
+  it("shares untouched subtrees by reference and handles keys, toJSON, dates, and cycles", () => {
+    const largeStylesheet = {
+      type: 2,
+      tagName: "style",
+      textContent:
+        'svg { background: url("http://www.w3.org/2000/svg"); color: #fff; content: "?"; }',
+    };
+    const clean = { meta: largeStylesheet, values: [1, true, null, "ok"] };
+    expect(scrubSentryPayload(clean, "")).toBe(clean);
+
+    const snapshot = {
+      type: 4,
+      data: { href: "onicode://app/#/threads/1?prompt=secret" },
+      node: largeStylesheet,
+    };
+    const scrubbedSnapshot = scrubSentryPayload(snapshot, "");
+    expect(scrubbedSnapshot).not.toBe(snapshot);
+    expect(scrubbedSnapshot.data.href).toBe("onicode://app/");
+    expect(scrubbedSnapshot.node).toBe(largeStylesheet);
+
+    const date = DateTime.toDate(DateTime.makeUnsafe("2026-12-15T00:00:00.000Z"));
+    const bytes = new Uint8Array([1, 2, 3]);
+    const keyed = {
+      "/Users/ada/repo": new URL("https://example.com/a?token=secret"),
+      date,
+      bytes,
+    };
+    const scrubbedKeyed = scrubSentryPayload(keyed, "/Users/ada");
+    expect(scrubbedKeyed).toEqual({
+      "~/repo": "https://example.com/a",
+      date,
+      bytes,
+    });
+    expect(scrubbedKeyed.date).toBe(date);
+    expect(scrubbedKeyed.bytes).toBe(bytes);
+
+    const cyclic: { self?: unknown; url: string } = { url: "https://example.com/p?x=1" };
+    cyclic.self = cyclic;
+    const scrubbedCyclic = scrubSentryPayload(cyclic, "");
+    expect(scrubbedCyclic.url).toBe("https://example.com/p");
   });
 });

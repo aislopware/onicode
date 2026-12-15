@@ -657,12 +657,15 @@ function LiveActivityContent({
       label={
         <span
           className={cn(
-            "block truncate",
+            "relative block truncate",
             highlighted && "text-foreground",
-            active && "live-tool-shine",
+            active && "overflow-hidden",
           )}
         >
           {label}
+          {active ? (
+            <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
+          ) : null}
         </span>
       }
       trailing={

@@ -45,7 +45,7 @@ export function startCrashReporting(): CaughtErrorHandler {
   // Replay events, with the page URLs they list, reach Sentry through event processors only.
   Sentry.addEventProcessor(scrub);
   if (replay) {
-    const hold = createReplayHold(replay, addressIsPrivate);
+    const hold = createReplayHold(replay, addressIsPrivate, documentIsHidden);
     replayHold = hold;
     // The router's hash history uses pushState, which fires no hashchange. Sentry can restart an
     // expired replay a few microtasks after the address changed, so check once more after that.
@@ -53,6 +53,7 @@ export function startCrashReporting(): CaughtErrorHandler {
       hold.syncAddress();
       setTimeout(hold.syncAddress);
     });
+    document.addEventListener("visibilitychange", hold.syncAddress);
     hold.syncAddress();
   }
   const report = reactErrorHandler((error: unknown, _errorInfo, eventId) => {
@@ -95,6 +96,7 @@ function makeReplayIntegration(): ReplayIntegration | undefined {
 }
 
 const addressIsPrivate = () => addressHasQuery(window.location.hash, window.location.search);
+const documentIsHidden = () => document.visibilityState === "hidden";
 
 export interface BugReport {
   readonly message: string;

@@ -66,6 +66,7 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { environmentShell } from "./state/shell";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
+import { syncDocumentHiddenAnimationAttribute } from "./lib/visibleAnimation";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { m } from "./i18n/messages";
 import { onUnrestoredQuestionAttachments } from "./questionAttachments";
@@ -287,6 +288,7 @@ export function startAppServices(): AppRouter {
   syncDocumentWindowControlsOverlayClass();
 
   syncDocumentPinchZoomAttribute();
+  syncDocumentHiddenAnimationAttribute();
   installDesktopPasteAsText(window.desktopBridge, window);
 
   startClientAppearance();

@@ -593,12 +593,20 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
     ),
 );
 
+const linkSummaryCache = new WeakMap<
+  ThreadPullRequestLink,
+  { readonly projectId: ProjectId; readonly summary: PullRequestSummary }
+>();
+const linkKeySuffixCache = new WeakMap<ThreadPullRequestLink, string>();
+
 export function threadPullRequestLinkToSummary(
   link: ThreadPullRequestLink,
   projectId: ProjectId,
 ): PullRequestSummary | null {
   if (link.snapshot === null) return null;
-  return {
+  const cached = linkSummaryCache.get(link);
+  if (cached !== undefined && cached.projectId === projectId) return cached.summary;
+  const summary: PullRequestSummary = {
     ...link.snapshot,
     provider: (
       sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined)
@@ -610,6 +618,8 @@ export function threadPullRequestLinkToSummary(
     // Undated links supply fallback fields and can still establish a final merged state.
     updatedAt: link.snapshot.updatedAt ?? UNDATED_PULL_REQUEST_UPDATED_AT,
   };
+  linkSummaryCache.set(link, { projectId, summary });
+  return summary;
 }
 
 function savedPullRequestKey(
@@ -621,13 +631,26 @@ function savedPullRequestKey(
     : `${environmentId}:${threadPullRequestKeyOf({ ...reference, host: reference.host })}`;
 }
 
+function savedLinkPullRequestKey(
+  environmentId: EnvironmentId,
+  link: ThreadPullRequestLink,
+): string {
+  let suffix = linkKeySuffixCache.get(link);
+  if (suffix === undefined) {
+    suffix = threadPullRequestKeyOf(link);
+    linkKeySuffixCache.set(link, suffix);
+  }
+  return `${environmentId}:${suffix}`;
+}
+
 const savedPullRequestSummariesAtom = Atom.make((get) => {
   const summaries = new Map<string, PullRequestSummary>();
-  for (const thread of get(environmentThreadShells.threadShellsAtom)) {
+  for (const thread of get(environmentThreadShells.quietThreadShellsAtom)) {
+    if (thread.pullRequests.length === 0) continue;
     for (const link of visibleThreadPullRequests(thread.pullRequests)) {
       const summary = threadPullRequestLinkToSummary(link, thread.projectId);
       if (summary === null) continue;
-      const key = savedPullRequestKey(thread.environmentId, link);
+      const key = savedLinkPullRequestKey(thread.environmentId, link);
       summaries.set(key, newestPullRequestSummary(summaries.get(key) ?? null, summary) ?? summary);
     }
   }
@@ -636,7 +659,11 @@ const savedPullRequestSummariesAtom = Atom.make((get) => {
 
 const savedPullRequestSummaryAtom = Atom.family((key: string) =>
   Atom.make((get) => get(savedPullRequestSummariesAtom).get(key) ?? null).pipe(
-    Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
+    Atom.withEquality(
+      (previous, next) =>
+        previous === next ||
+        (previous !== null && next !== null && JSON.stringify(previous) === JSON.stringify(next)),
+    ),
     Atom.setIdleTTL(5 * 60_000),
   ),
 );

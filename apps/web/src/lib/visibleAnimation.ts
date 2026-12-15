@@ -21,6 +21,18 @@ function updateAnimations() {
   for (const animation of animations.values()) updateAnimation(animation);
 }
 
+export function syncDocumentHiddenAnimationAttribute(doc: Document = document): () => void {
+  const apply = () => {
+    doc.documentElement.toggleAttribute("data-document-hidden", doc.visibilityState !== "visible");
+  };
+  apply();
+  doc.addEventListener("visibilitychange", apply);
+  return () => {
+    doc.removeEventListener("visibilitychange", apply);
+    doc.documentElement.removeAttribute("data-document-hidden");
+  };
+}
+
 export function observeVisibleAnimation(element: HTMLElement | SVGElement | null) {
   if (element === null) return;
   element.style.setProperty("--visible-animation-state", "paused");

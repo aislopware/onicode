@@ -169,10 +169,10 @@ export function useDelegatedUnderParent(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.delegatedUnderParentAtom);
 }
 
-export function useThreadShellsForProjectRefs(
+export function useQuietThreadShellsForProjectRefs(
   refs: ReadonlyArray<ScopedProjectRef>,
 ): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.threadShellsForProjectRefsAtom(refs));
+  return useAtomValue(environmentThreadShells.quietThreadShellsForProjectRefsAtom(refs));
 }
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {
@@ -533,7 +533,7 @@ const relationshipShellsAtomFamily = Atom.family((key: string) => {
     const next = selectThreadRelationshipShells(
       ref.threadId,
       get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
-      get(environmentThreadShells.environmentThreadsAtom(ref.environmentId)),
+      get(environmentThreadShells.quietEnvironmentThreadsAtom(ref.environmentId)),
     ).map(
       (thread) =>
         get(

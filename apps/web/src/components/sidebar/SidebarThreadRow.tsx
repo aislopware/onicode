@@ -1125,21 +1125,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onSnooze(threadRef, preset);
   };
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
+  // Legacy servers omit `queuedUserRun`, so only they need a clock-driven grace gate.
   // The React Compiler caches render results on their inputs, so a clock read
   // here would stay frozen until `thread` changes and a queued-turn gate would
   // never reopen. The gate's clock is state, reset with the thread.
+  const needsSnoozeGateClock = thread.queuedUserRun === undefined;
   const [snoozeGateClock, setSnoozeGateClock] = useState(() => ({
     thread,
     now: new Date().toISOString(),
   }));
-  if (snoozeGateClock.thread !== thread) {
+  if (needsSnoozeGateClock && snoozeGateClock.thread !== thread) {
     // The clock is read inside the updater: the compiler may cache a call made in render.
     setSnoozeGateClock(() => ({ thread, now: new Date().toISOString() }));
   }
   const snoozeGateNow = snoozeGateClock.now;
-  const snoozeGateExpiryMs = hasQueuedTurnStart(thread, { now: snoozeGateNow })
-    ? Date.parse(thread.latestUserMessageAt ?? "") + QUEUED_TURN_START_GRACE_MS
-    : Number.NaN;
+  const snoozeGateExpiryMs =
+    needsSnoozeGateClock && hasQueuedTurnStart(thread, { now: snoozeGateNow })
+      ? Date.parse(thread.latestUserMessageAt ?? "") + QUEUED_TURN_START_GRACE_MS
+      : Number.NaN;
   // A gate still closed past its expiry is held by runtime status, not time,
   // so no clock tick can open it.
   const snoozeGateOpensAt =
@@ -1147,7 +1150,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ? snoozeGateExpiryMs + 50
       : null;
   const snoozeGateOpened = useDeadlinePassed(snoozeGateOpensAt);
-  if (snoozeGateOpened && snoozeGateOpensAt !== null) {
+  if (needsSnoozeGateClock && snoozeGateOpened && snoozeGateOpensAt !== null) {
     setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
   }
   const showSnoozeButton =

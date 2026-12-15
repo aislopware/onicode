@@ -104,7 +104,8 @@ it.effect("posts input and keeps its window only while the main window is hostin
           ).rejects.toBeDefined(),
         );
         yield* call("desktop:remote-desktop-set-hosting", main, true);
-        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+        // Idle hosting (zero viewers, no active capture) keeps background throttling enabled.
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
 
         native.trusted.mockReturnValue(false);
         yield* call("desktop:remote-desktop-input", main, press);
@@ -137,6 +138,7 @@ it.effect("posts input and keeps its window only while the main window is hostin
         const readClipboard = call("desktop:remote-desktop-read-clipboard", main);
         copy("before");
         yield* call("desktop:remote-desktop-set-viewers", main, 1);
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
         expect(native.blocker.start).toHaveBeenCalledWith("prevent-display-sleep");
         expect(native.clipboard.wakes).toBe(1);
         expect(yield* readClipboard).toBeNull();
@@ -159,6 +161,7 @@ it.effect("posts input and keeps its window only while the main window is hostin
         expect(native.clipboard.text).toBe("secret");
         native.trusted.mockReturnValue(true);
         yield* call("desktop:remote-desktop-set-viewers", main, 0);
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
         expect(native.blocker.stop).toHaveBeenCalledWith(7);
 
         expect(close()).toBe(true);
@@ -167,6 +170,7 @@ it.effect("posts input and keeps its window only while the main window is hostin
         expect(close()).toBe(false);
 
         // Releasing remote desktop hosting must not re-throttle while another hold is active.
+        yield* call("desktop:remote-desktop-set-viewers", main, 1);
         holdBackgroundThrottlingOff(
           window.webContents as unknown as Electron.WebContents,
           "thread-popouts",

@@ -15,7 +15,13 @@ const HORIZON = 64;
 const SUN_CLIMB = 16;
 const BODY_RADIUS = 5;
 const DOT_PITCH = 2.5;
-const IDLE_FRAMES_PER_SECOND = 2;
+const IDLE_FRAMES_PER_SECOND = 1;
+const DOT_SCREEN_BUCKETS = 16;
+const DOT_BUCKET_STYLES = Array.from(
+  { length: DOT_SCREEN_BUCKETS },
+  (_, index) =>
+    `rgb(255 255 255 / ${(0.08 + 0.18 * ((index + 0.5) / DOT_SCREEN_BUCKETS)).toFixed(3)})`,
+);
 
 export interface SkyScene {
   readonly width: number;
@@ -43,6 +49,42 @@ const farRidgeAt = (x: number) =>
 
 const nearRidgeAt = (x: number) =>
   HORIZON + 12 - 7 * Math.sin(x / 44 + 4.2) - 3 * Math.sin(x / 15 + 1);
+
+const round3 = (value: number) => Math.round(value * 1000) / 1000;
+
+interface CachedRidgePaths {
+  readonly width: number;
+  readonly farClip: Path2D;
+  readonly farFill: Path2D;
+  readonly nearFill: Path2D;
+}
+
+let cachedRidgePaths: CachedRidgePaths | null = null;
+
+function ridgePathsFor(width: number): CachedRidgePaths | null {
+  if (typeof Path2D === "undefined") return null;
+  if (cachedRidgePaths !== null && cachedRidgePaths.width === width) return cachedRidgePaths;
+  const farClip = new Path2D();
+  farClip.moveTo(0, 0);
+  farClip.lineTo(width, 0);
+  for (let x = width; x >= 0; x--) farClip.lineTo(x, farRidgeAt(x));
+  farClip.closePath();
+
+  const farFill = new Path2D();
+  farFill.moveTo(0, SKY_HEIGHT);
+  for (let x = 0; x <= width; x++) farFill.lineTo(x, farRidgeAt(x));
+  farFill.lineTo(width, SKY_HEIGHT);
+  farFill.closePath();
+
+  const nearFill = new Path2D();
+  nearFill.moveTo(0, SKY_HEIGHT);
+  for (let x = 0; x <= width; x++) nearFill.lineTo(x, nearRidgeAt(x));
+  nearFill.lineTo(width, SKY_HEIGHT);
+  nearFill.closePath();
+
+  cachedRidgePaths = { width, farClip, farFill, nearFill };
+  return cachedRidgePaths;
+}
 
 function traceRidge(painter: Painter, width: number, ridgeAt: (x: number) => number) {
   painter.beginPath();
@@ -134,23 +176,69 @@ function paintMoon(painter: Painter, x: number, y: number, phase: number) {
 }
 
 /** A screen of white dots, larger where the picture under them is brighter. */
-function paintDotScreen(painter: Painter, width: number) {
+function paintDotScreen(
+  painter: Painter,
+  width: number,
+  bounds?: {
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minY: number;
+    readonly maxY: number;
+  },
+) {
   const pixelsPerPoint = painter.canvas.width / width;
-  const picture = painter.getImageData(0, 0, painter.canvas.width, painter.canvas.height);
-  for (let y = DOT_PITCH / 2; y < SKY_HEIGHT; y += DOT_PITCH) {
-    for (let x = DOT_PITCH / 2; x < width; x += DOT_PITCH) {
-      const pixel =
-        (Math.floor(y * pixelsPerPoint) * picture.width + Math.floor(x * pixelsPerPoint)) * 4;
+  const minX = Math.max(0, bounds?.minX ?? 0);
+  const maxX = Math.min(width, bounds?.maxX ?? width);
+  const minY = Math.max(0, bounds?.minY ?? 0);
+  const maxY = Math.min(SKY_HEIGHT, bounds?.maxY ?? SKY_HEIGHT);
+  const pxStart = Math.max(0, Math.floor(minX * pixelsPerPoint));
+  const pyStart = Math.max(0, Math.floor(minY * pixelsPerPoint));
+  const pxWidth = Math.max(
+    1,
+    Math.min(painter.canvas.width - pxStart, Math.ceil(maxX * pixelsPerPoint) - pxStart),
+  );
+  const pyHeight = Math.max(
+    1,
+    Math.min(painter.canvas.height - pyStart, Math.ceil(maxY * pixelsPerPoint) - pyStart),
+  );
+  const picture = painter.getImageData(pxStart, pyStart, pxWidth, pyHeight);
+  const buckets: Array<Array<number>> = Array.from({ length: DOT_SCREEN_BUCKETS }, () => []);
+  const firstY =
+    DOT_PITCH / 2 + Math.max(0, Math.floor((minY - DOT_PITCH / 2) / DOT_PITCH)) * DOT_PITCH;
+  const firstX =
+    DOT_PITCH / 2 + Math.max(0, Math.floor((minX - DOT_PITCH / 2) / DOT_PITCH)) * DOT_PITCH;
+  for (let y = firstY; y < maxY; y += DOT_PITCH) {
+    const py = Math.min(pyHeight - 1, Math.max(0, Math.floor(y * pixelsPerPoint) - pyStart));
+    const rowOffset = py * picture.width;
+    for (let x = firstX; x < maxX; x += DOT_PITCH) {
+      const px = Math.min(pxWidth - 1, Math.max(0, Math.floor(x * pixelsPerPoint) - pxStart));
+      const pixel = (rowOffset + px) * 4;
       const brightness =
         ((picture.data[pixel] ?? 0) * 0.3 +
           (picture.data[pixel + 1] ?? 0) * 0.59 +
           (picture.data[pixel + 2] ?? 0) * 0.11) /
         255;
-      painter.fillStyle = `rgb(255 255 255 / ${0.08 + 0.18 * brightness})`;
-      painter.beginPath();
-      painter.arc(x, y, (0.25 + 0.75 * brightness) * DOT_PITCH * 0.42, 0, Math.PI * 2);
-      painter.fill();
+      const bucket = Math.min(
+        DOT_SCREEN_BUCKETS - 1,
+        Math.max(0, Math.floor(brightness * DOT_SCREEN_BUCKETS)),
+      );
+      const radius = (0.25 + 0.75 * brightness) * DOT_PITCH * 0.42;
+      buckets[bucket]!.push(x, y, radius);
     }
+  }
+  for (let bucket = 0; bucket < DOT_SCREEN_BUCKETS; bucket++) {
+    const dots = buckets[bucket]!;
+    if (dots.length === 0) continue;
+    painter.fillStyle = DOT_BUCKET_STYLES[bucket]!;
+    painter.beginPath();
+    for (let i = 0; i < dots.length; i += 3) {
+      const x = dots[i]!;
+      const y = dots[i + 1]!;
+      const r = dots[i + 2]!;
+      painter.moveTo(x + r, y);
+      painter.arc(x, y, r, 0, Math.PI * 2);
+    }
+    painter.fill();
   }
 }
 
@@ -167,22 +255,32 @@ export function skyControlColors(scene: SkyScene): Record<string, string> {
   const nightStep = palette.night * (scene.dark ? 0.08 : -0.04);
   return {
     "--sky-ridge": oklch(
-      lifted(scene, ridgeLightness) - (scene.dark ? 0 : 0.06) + nightStep,
-      ridgeChroma,
-      ridgeHue,
+      round3(lifted(scene, ridgeLightness) - (scene.dark ? 0 : 0.06) + nightStep),
+      round3(ridgeChroma),
+      round3(ridgeHue),
       0.9,
     ),
     "--sky-body": sun ? oklch(0.93, 0.11, 80) : oklch(0.95, 0.03, 95),
     "--sky-body-glow": sun ? oklch(0.9, 0.14, 70, 0.7) : oklch(0.9, 0.05, 250, 0.6),
     "--sky-ink": oklch(
-      Math.min(0.32, lifted(scene, topLightness) * 0.75),
-      Math.min(0.12, topChroma),
-      topHue,
+      round3(Math.min(0.32, lifted(scene, topLightness) * 0.75)),
+      round3(Math.min(0.12, topChroma)),
+      round3(topHue),
     ),
   };
 }
 
-function paintBackdrop(painter: Painter, scene: SkyScene, withBody: boolean) {
+function paintBackdrop(
+  painter: Painter,
+  scene: SkyScene,
+  withBody: boolean,
+  dotBounds?: {
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minY: number;
+    readonly maxY: number;
+  },
+) {
   const palette = skyPaletteAt(scene.hour);
   const sky = painter.createLinearGradient(0, 0, 0, HORIZON + 10);
   const stops = [0, 0.4, 0.68, 0.88, 1];
@@ -196,13 +294,18 @@ function paintBackdrop(painter: Painter, scene: SkyScene, withBody: boolean) {
   if (withBody && !body.sun) paintMoon(painter, body.x, body.y, moonPhaseAt(scene.epochMs));
 
   const [ridgeLightness, ridgeChroma, ridgeHue] = palette.farRidge;
-  traceRidge(painter, scene.width, farRidgeAt);
+  const cachedPaths = ridgePathsFor(scene.width);
   painter.fillStyle = oklch(
     lifted(scene, ridgeLightness) - (scene.dark ? 0 : 0.06),
     ridgeChroma,
     ridgeHue,
   );
-  painter.fill();
+  if (cachedPaths) {
+    painter.fill(cachedPaths.farFill);
+  } else {
+    traceRidge(painter, scene.width, farRidgeAt);
+    painter.fill();
+  }
 
   const [hazeLightness, hazeChroma, hazeHue] = palette.sky[3] ?? palette.farRidge;
   const haze = painter.createLinearGradient(0, HORIZON - 4, 0, HORIZON + 16);
@@ -215,7 +318,7 @@ function paintBackdrop(painter: Painter, scene: SkyScene, withBody: boolean) {
   // To the foot of the picture: the near ridge dips below where the haze stops thickening.
   painter.fillRect(0, HORIZON - 4, scene.width, SKY_HEIGHT - HORIZON + 4);
 
-  paintDotScreen(painter, scene.width);
+  paintDotScreen(painter, scene.width, dotBounds);
 }
 
 /** The part that changes at most once a minute: sky, sun or moon, the far ridge and its haze. */
@@ -228,8 +331,14 @@ export function paintSkyBackdrop(painter: Painter, scene: SkyScene) {
  * fill their outline with it first, so they cover the body instead of fading into its light.
  */
 export function paintSkyBehindBody(painter: Painter, scene: SkyScene) {
-  paintBackdrop(painter, scene, false);
   const body = bodyOf(scene);
+  const pad = DOT_PITCH * 2;
+  paintBackdrop(painter, scene, false, {
+    minX: body.x - body.reach - pad,
+    maxX: body.x + body.reach + pad,
+    minY: body.y - body.reach - pad,
+    maxY: body.y + body.reach + pad,
+  });
   painter.globalCompositeOperation = "destination-in";
   painter.beginPath();
   painter.arc(body.x, body.y, body.reach, 0, Math.PI * 2);
@@ -577,7 +686,7 @@ const paintDrift =
       painter.fill();
       painter.restore();
     }
-    return 20;
+    return 10;
   };
 
 const paintLanterns: EventPainter = (painter, { scene, age, random }) => {
@@ -676,7 +785,7 @@ const paintFireworks: EventPainter = (painter, { scene, age, random }) => {
     });
   }
   painter.globalCompositeOperation = "source-over";
-  return 30;
+  return 15;
 };
 
 /** Events that belong to the sky and are hidden by the far ridge. */
@@ -735,13 +844,18 @@ export function paintSkyLife(
   const epochSeconds = scene.epochMs / 1000;
   const palette = skyPaletteAt(scene.hour);
 
+  const cachedPaths = ridgePathsFor(scene.width);
   painter.save();
-  painter.beginPath();
-  painter.moveTo(0, 0);
-  painter.lineTo(scene.width, 0);
-  for (let x = scene.width; x >= 0; x--) painter.lineTo(x, farRidgeAt(x));
-  painter.closePath();
-  painter.clip();
+  if (cachedPaths) {
+    painter.clip(cachedPaths.farClip);
+  } else {
+    painter.beginPath();
+    painter.moveTo(0, 0);
+    painter.lineTo(scene.width, 0);
+    for (let x = scene.width; x >= 0; x--) painter.lineTo(x, farRidgeAt(x));
+    painter.closePath();
+    painter.clip();
+  }
   paintStars(painter, scene, palette.night, epochSeconds);
   const skyFrames = paintEvents(painter, scene, SKY_PAINTERS, events, epochSeconds, behindBody);
   paintClouds(painter, scene, palette, epochSeconds, behindBody);
@@ -750,9 +864,13 @@ export function paintSkyLife(
   const airFrames = paintEvents(painter, scene, AIR_PAINTERS, events, epochSeconds, behindBody);
 
   painter.globalCompositeOperation = "destination-out";
-  traceRidge(painter, scene.width, nearRidgeAt);
   painter.fillStyle = "#000";
-  painter.fill();
+  if (cachedPaths) {
+    painter.fill(cachedPaths.nearFill);
+  } else {
+    traceRidge(painter, scene.width, nearRidgeAt);
+    painter.fill();
+  }
   painter.globalCompositeOperation = "source-over";
 
   // Stars twinkle and clouds drift; a cloudless day with nothing in the air holds still.
