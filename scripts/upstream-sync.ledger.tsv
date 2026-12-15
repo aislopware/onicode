@@ -9343,3 +9343,4 @@ cbacaf9f69	take	Merged cleanly; verified PR #1012 bucket.disabled and keyring is
 824692b4bc	take	test(web): pass the chat loader in the pop-out copy test (#55211)
 cb31afc216	skip	mobile-nitro removed; classic RN ComposerModelControl already displays reasoning level for all providers
 a5268f66b0	take	Kept existing fullDetail declaration; translated oxlint directive to onicode/no-unreasoned-state-sync
+1a33460ae8	take	fix(shared): keep parenthesized and styled math after amounts or skills intact (#55196)
