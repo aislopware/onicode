@@ -9623,3 +9623,4 @@ c9d2e740b7	take	Failed earlier-turns load hides raw request URL and cursor
 e683277d6f	take	Decode embedded EPUB assets via base64Bytes preserving OfficeArchive/fflate
 bc9b51d0e1	take	Use recovery/status indexes in getRuntimeRecoveryProjection preserving Cold Payloads payloadField
 8a83968cde	take	fix(mobile): start iOS voice recording without waiting on audio interruption (#55774) (omitted removed: apps/mobile-nitro/Modules/OniVoice/ios/HybridOniVoice.swift)
+b9c7ec2907	take	Use run status index for includeLatestRun preserving Cold Payloads payloadField
