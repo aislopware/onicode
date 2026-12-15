@@ -38,6 +38,7 @@ import {
   type ThreadListV2GroupListItem,
   projectFolderListItemsAreEqual,
   resolveThreadListSection,
+  resolveThreadListV2SwipeActions,
   searchThreadList,
   spliceProjectFolderListItems,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -46,6 +47,7 @@ import {
   type ThreadListV2ProjectFolderListItem,
   type ThreadListV2ProjectFolderMoreListItem,
   type ThreadListV2ProjectFolders,
+  type ThreadListV2SwipeAction,
   type ThreadListV2Variant,
 } from "@onicode/client-runtime/state/thread-list";
 import {
@@ -94,7 +96,6 @@ export function resolveThreadListV2ProviderStack(
 }
 
 export type ThreadListV2Status = ThreadListStatus;
-export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
 /**
  * Presets for a row's snooze menu, read at the list's minute instead of the
@@ -186,29 +187,7 @@ export function resolveThreadListV2SnoozeMenuSelection(
   return preset ? { _tag: "selected", preset } : { _tag: "expired" };
 }
 
-export function resolveThreadListV2SwipeActions(input: {
-  readonly variant: ThreadListV2Variant;
-  readonly settlementSupported: boolean;
-  readonly snoozeSupported: boolean;
-  readonly snoozable: boolean;
-  readonly snoozed?: boolean;
-}): {
-  readonly primary: Exclude<ThreadListV2SwipeAction, "snooze">;
-  readonly secondary: "snooze" | null;
-} {
-  if (input.snoozed === true) {
-    return { primary: "unsnooze", secondary: null };
-  }
-  const primary = input.settlementSupported
-    ? input.variant === "slim"
-      ? "unsettle"
-      : "settle"
-    : "archive";
-  return {
-    primary,
-    secondary: input.snoozeSupported && input.snoozable ? "snooze" : null,
-  };
-}
+export { resolveThreadListV2SwipeActions, type ThreadListV2SwipeAction };
 
 function submenuOrSingle(
   group: { readonly id: string; readonly title: string; readonly image: string },

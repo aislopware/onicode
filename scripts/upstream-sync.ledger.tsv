@@ -9259,3 +9259,4 @@ d34f179498	take	fix(server): keep-awake holds while background subagents outlive
 fa870f6098	take	Omitted hostedPairing/hostedAppUrl, kept Onicode continue-elsewhere menu item and onicode CLI in thread-sidebar.md, updated 11-locale web i18n keys
 c665700549	take	Kept Onicode Schema/TestClock/contracts imports alongside ChildProcessSpawner
 8b3ebb8721	take	Omitted stageClerkPasskeyNativeBinaries (Clerk removed); preserved Onicode resolveBuildOptions tests alongside GVS guard tests
+12de944f25	take	Dropped 10 mobile-nitro files; moved resolveThreadListV2SwipeActions and swipe preference helpers into packages/client-runtime/src/state/threadList.ts; preserved threadTitleText, providerInstance, PullRequestListControls, and 11-locale i18n keys

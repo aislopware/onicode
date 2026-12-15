@@ -1,5 +1,10 @@
 import { threadSearchMatchKey } from "@onicode/client-runtime/state/thread-search";
 import {
+  changeThreadSwipe,
+  DEFAULT_THREAD_SWIPES,
+  resolveThreadSwipeButtons,
+} from "@onicode/client-runtime/state/thread-list";
+import {
   areAllVisibleThreadsSelected,
   beginThreadSelectionDelete,
   enterThreadSelection,
@@ -67,6 +72,29 @@ function makeThread(
 }
 
 const NOW = "2026-06-02T00:00:00.000Z";
+
+it("swaps Snooze into full swipe without promoting the second button when snooze is gated", () => {
+  const active = makeThread({ id: ThreadId.make("active"), title: "Active thread" });
+  const swipes = changeThreadSwipe(DEFAULT_THREAD_SWIPES, "full", "snooze");
+  expect(swipes).toEqual({ full: "snooze", secondary: "settle" });
+  const defaults = { primary: "settle", secondary: "snooze" } as const;
+  expect(resolveThreadSwipeButtons(defaults, swipes, active, true, true)).toEqual({
+    primary: "snooze",
+    secondary: "settle",
+  });
+  const copy = changeThreadSwipe(swipes, "secondary", "copy-thread");
+  const gated = { primary: "settle", secondary: null } as const;
+  expect(resolveThreadSwipeButtons(gated, copy, active, true, true)).toEqual({
+    primary: null,
+    secondary: "copy-thread",
+  });
+  expect(resolveThreadSwipeButtons(gated, copy, active, false, true)).toEqual({
+    primary: null,
+    secondary: null,
+  });
+  const wake = { primary: "unsnooze", secondary: null } as const;
+  expect(resolveThreadSwipeButtons(wake, swipes, active, true, true)).toEqual(wake);
+});
 
 describe("resolveThreadListV2SnoozePresets", () => {
   it.each([
