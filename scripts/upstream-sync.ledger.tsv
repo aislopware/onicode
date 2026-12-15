@@ -9331,3 +9331,4 @@ d9feff2b48	take	perf(client-runtime): streamed text no longer rebuilds checkpoin
 1c4d1f4164	take	Took ChatMarkdown pop-out selection fix and browser test; kept Onicode already-fixed ChunkedMarkdown.tsx
 6d3c53d6ad	take	Kept ~/icons, onicode:thread-details:collapsed-limits key, and Onicode ContextUsageDetails/breakdown in ThreadDetailsContext
 ade55e2c2f	take	Kept Onicode virtualized LegendList<LinkedItem> and watchStarting alongside sharedRepositoryLabel/showRepository; merged web i18n delta across 11 locales
+4c5e6bf2e8	skip	Kept Onicode fileSurfaceChrome.tsx (already has ownerDocument.defaultView selection and cross-window guards)
