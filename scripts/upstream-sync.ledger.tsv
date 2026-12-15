@@ -9270,3 +9270,4 @@ f044320ed9	take	perf(client-runtime): place history gap seams in one pass (#5506
 d941bc89d7	skip	Removed apps/mobile-nitro surface; classic RN already routes remote audio away from image embeds
 f0378d9fbf	take	Moved Onicode inline ThreadDetailsControl toggle above expanded list
 f16f82a2cf	take	perf(client-runtime): skip interleaving history pages that share no rows (#55082)
+8f36f38c16	skip	Removed apps/mobile-nitro surface; classic RN ThreadFeed uses recycleItems=false with stable keys
