@@ -321,7 +321,10 @@ export const CLIENT_SETTINGS_SYNC = {
   wordWrap: "shared",
   mathRenderingEnabled: "shared",
 
-  // Device-local (never synced — 32 fields)
+  // Device-local (never synced — 34 fields)
+  // Kept device-local so profile sync cannot remotely toggle outbound IP/weather requests or break older servers.
+  sidebarSkyWeatherEnabled: "local",
+  sidebarSkyWeatherLocation: "local",
   notificationMode: "local",
   inAppNotificationsEnabled: "local",
   panelAnimationDurationMs: "local",

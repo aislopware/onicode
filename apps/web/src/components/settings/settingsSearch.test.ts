@@ -112,6 +112,48 @@ describe("searchSettings", () => {
     expect(searchPaths).toContain("/settings/tools");
   });
 
+  it("routes hidden sidebar weather search items to their visible prerequisite controls", () => {
+    const baseAvailability = {
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    };
+
+    const allVisible = filterAvailableSettingsSearchItems({
+      ...baseAvailability,
+      showsSidebarScenery: true,
+      sidebarSkyWeatherEnabled: true,
+    });
+    expect(allVisible.find((item) => item.id === "sidebar-sky-weather")?.targetId).toBeUndefined();
+    expect(
+      allVisible.find((item) => item.id === "sidebar-sky-weather-location")?.targetId,
+    ).toBeUndefined();
+
+    const weatherOff = filterAvailableSettingsSearchItems({
+      ...baseAvailability,
+      showsSidebarScenery: true,
+      sidebarSkyWeatherEnabled: false,
+    });
+    expect(weatherOff.find((item) => item.id === "sidebar-sky-weather")?.targetId).toBeUndefined();
+    expect(weatherOff.find((item) => item.id === "sidebar-sky-weather-location")?.targetId).toBe(
+      "sidebar-sky-weather",
+    );
+
+    const sceneryOff = filterAvailableSettingsSearchItems({
+      ...baseAvailability,
+      showsSidebarScenery: false,
+      sidebarSkyWeatherEnabled: false,
+    });
+    expect(sceneryOff.find((item) => item.id === "sidebar-sky-weather")?.targetId).toBe(
+      "environment-identification",
+    );
+    expect(sceneryOff.find((item) => item.id === "sidebar-sky-weather-location")?.targetId).toBe(
+      "environment-identification",
+    );
+  });
+
   it("finds settings by the section heading they sit under", () => {
     const ids = (query: string) => searchSettings(query).map((item) => item.id);
     expect(ids("creation")).toEqual(

@@ -233,6 +233,18 @@ export const currentEnvironmentIdentificationMode = (
 ): Exclude<EnvironmentIdentificationMode, "dev-artwork"> =>
   mode === "dev-artwork" ? "artwork" : mode;
 
+export const SidebarSkyWeatherLocation = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  country: Schema.optionalKey(TrimmedNonEmptyString),
+  latitude: Schema.Number.check(Schema.isFinite(), Schema.isBetween({ minimum: -90, maximum: 90 })),
+  longitude: Schema.Number.check(
+    Schema.isFinite(),
+    Schema.isBetween({ minimum: -180, maximum: 180 }),
+  ),
+  timezone: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type SidebarSkyWeatherLocation = typeof SidebarSkyWeatherLocation.Type;
+
 export const SnapShotKeyChord = KeybindingShortcut.check(
   Schema.makeFilter(
     (shortcut) =>
@@ -519,6 +531,10 @@ export const ClientSettingsSchema = Schema.Struct({
   diffLayout: DiffLayout.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_DIFF_LAYOUT))),
   environmentIdentificationMode: EnvironmentIdentificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE)),
+  ),
+  sidebarSkyWeatherEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  sidebarSkyWeatherLocation: Schema.NullOr(SidebarSkyWeatherLocation).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
