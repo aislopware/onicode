@@ -52,6 +52,25 @@ export class SkillFetcher extends Context.Service<
 >()("onicode/skills/SkillFetcher") {}
 
 const REGISTRY_ID = /^[\w.-]+\/[\w.-]+@[\w.:-]+$/;
+const URL_IN_WARNING = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
+
+/** Strips embedded credentials, query parameters, and fragments from URLs before logging warnings. */
+export function sanitizeWarningMessage(message: string): string {
+  return message.replace(URL_IN_WARNING, (match) => {
+    const trailing = match.match(/[.,;:)\]]+$/)?.[0] ?? "";
+    const candidate = trailing.length > 0 ? match.slice(0, -trailing.length) : match;
+    try {
+      const parsed = new URL(candidate);
+      parsed.username = "";
+      parsed.password = "";
+      parsed.search = "";
+      parsed.hash = "";
+      return `${parsed.toString()}${trailing}`;
+    } catch {
+      return `<redacted-url>${trailing}`;
+    }
+  });
+}
 
 const failure = (reason: SkillsError["reason"], fallback: string) => (cause: unknown) =>
   new SkillsError({
@@ -134,9 +153,9 @@ const makeLive = Effect.gen(function* () {
       });
       for (const warning of resolveWarnings) {
         yield* Effect.logWarning("Skill source warning", {
-          source: input,
+          sourceType: resolved.source.type,
           code: warning.code,
-          message: warning.message,
+          message: sanitizeWarningMessage(warning.message),
         });
       }
       const dispose = Effect.promise(() => resolved.dispose()).pipe(Effect.ignore);
@@ -173,9 +192,9 @@ const makeLive = Effect.gen(function* () {
           });
           for (const warning of installWarnings) {
             yield* Effect.logWarning("Skill install warning", {
-              source: input,
+              sourceType: resolved.source.type,
               code: warning.code,
-              message: warning.message,
+              message: sanitizeWarningMessage(warning.message),
             });
           }
           const [failed] = result.failed;

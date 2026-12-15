@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifySkillSource } from "./SkillFetcher.ts";
+import { classifySkillSource, sanitizeWarningMessage } from "./SkillFetcher.ts";
 import {
   buildSkillManifest,
   canonicalTreeManifestHash,
@@ -101,6 +101,22 @@ describe("classifySkillSource", () => {
         url: "/home/user/skills",
       } as Parameters<typeof classifySkillSource>[1]),
     ).toEqual({ _tag: "local", path: "/home/user/skills" });
+  });
+});
+
+describe("sanitizeWarningMessage", () => {
+  it("strips userinfo, query parameters, and fragments from URLs in warnings", () => {
+    expect(
+      sanitizeWarningMessage(
+        "Skipping Git submodule: https://user:pass@other.example/repo.git?token=secret#ref.",
+      ),
+    ).toBe("Skipping Git submodule: https://other.example/repo.git.");
+    expect(sanitizeWarningMessage("Malformed https://[::1:bad?token=secret")).toBe(
+      "Malformed <redacted-url>",
+    );
+    expect(sanitizeWarningMessage("Skipped /tmp/bad/SKILL.md — YAML parse error")).toBe(
+      "Skipped /tmp/bad/SKILL.md — YAML parse error",
+    );
   });
 });
 
