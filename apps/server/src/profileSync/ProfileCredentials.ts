@@ -4,6 +4,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  type IssueTrackerAccountId,
+  type IssueTrackerKind,
   type McpServerConfig,
   type McpServerOAuth,
   type McpServerProjectOverride,
@@ -21,6 +23,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import {
+  decodeIssueTrackerCredential,
+  encodeIssueTrackerCredential,
+  issueTrackerSecretName,
+} from "../issue/IssueTrackerHostLive.ts";
 import {
   EAS_DEVICE_HOST_SECRET_FIELDS,
   FARM_DEVICE_HOST_SECRET_FIELDS,
@@ -43,6 +50,7 @@ import {
   tryBase64ToBytes,
   type EncryptedCredentialEnvelope,
 } from "./ProfileCrypto.ts";
+import { issueTrackerAccountKey } from "./ProfileProjector.ts";
 
 export const CREDENTIAL_NAMESPACE = "credential";
 export const PROFILE_CREDENTIAL_SYNC_KEY = "credential-sync";
@@ -376,6 +384,18 @@ export type SyncedCredentialPayload =
       readonly instanceId: string;
       readonly destination: string;
       readonly files: Readonly<Record<string, string>>;
+      /** SHA-256 digest of refresh token(s) inside `files`, so access-token refreshes do not ping-pong. */
+      readonly refreshTokenDigest?: string;
+      readonly originUpdatedAtMs?: number;
+      readonly originMemberId?: string;
+    }
+  | {
+      readonly kind: "issue-tracker-credential";
+      readonly tracker: string;
+      readonly accountId: string | null;
+      readonly token: string;
+      readonly fields: Readonly<Record<string, string>>;
+      readonly destination: string;
       readonly originUpdatedAtMs?: number;
       readonly originMemberId?: string;
     }
@@ -438,6 +458,80 @@ function relayS3DestinationFingerprint(relayTarget: RelayS3TargetInfo | null | u
   const prefix = (relayTarget.prefix ?? "").trim().replace(/^\/+|\/+$/g, "");
   if (endpoint.length === 0 || bucket.length === 0) return "";
   return `s3:${endpoint}:${bucket}:${prefix}`;
+}
+
+export function issueTrackerDestinationFingerprint(
+  tracker: string,
+  accountId: string | null,
+  fields: Readonly<Record<string, string>>,
+): string {
+  const normalizedTracker = tracker.trim();
+  if (normalizedTracker.length === 0) return "";
+  const normalizedFields: Record<string, string> = {};
+  for (const key of Object.keys(fields).sort()) {
+    const raw = fields[key];
+    if (typeof raw !== "string") continue;
+    const isUrlField =
+      key.toLowerCase().includes("url") ||
+      key.toLowerCase().includes("host") ||
+      key.toLowerCase().includes("endpoint");
+    normalizedFields[key] = isUrlField ? normalizeUrlDestination(raw) : raw.trim();
+  }
+  return `issue-tracker:${sha256Hex(
+    canonicalizeJson({
+      tracker: normalizedTracker,
+      accountId: accountId ?? null,
+      fields: normalizedFields,
+    }),
+  )}`;
+}
+
+function collectRefreshTokensFromJson(
+  value: unknown,
+  prefix: string,
+  out: Array<readonly [string, string]>,
+  depth = 0,
+): void {
+  if (depth > 4 || value === null || typeof value !== "object" || Array.isArray(value)) return;
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const path = prefix.length > 0 ? `${prefix}.${key}` : key;
+    if (
+      typeof entry === "string" &&
+      entry.trim().length > 0 &&
+      (key === "refresh_token" || key === "refreshToken")
+    ) {
+      out.push([path, entry.trim()]);
+    } else if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+      collectRefreshTokensFromJson(entry, path, out, depth + 1);
+    }
+  }
+}
+
+/**
+ * Extracts a stable SHA-256 digest of any OAuth refresh token(s) contained in Antigravity's
+ * file-backed token JSON so hourly access-token refreshes do not churn the sync ledger.
+ * Returns `null` when token files are opaque/non-JSON or contain no refresh token field.
+ */
+export function extractAntigravityRefreshTokenDigest(
+  files: Readonly<Record<string, string>>,
+): string | null {
+  const collected: Array<readonly [string, string]> = [];
+  for (const fileName of ANTIGRAVITY_SYNC_TOKEN_FILES) {
+    const contentB64 = files[fileName];
+    if (typeof contentB64 !== "string" || contentB64.length === 0) continue;
+    const bytes = tryBase64ToBytes(contentB64);
+    if (bytes === null) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      continue;
+    }
+    collectRefreshTokensFromJson(parsed, fileName, collected);
+  }
+  if (collected.length === 0) return null;
+  collected.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return sha256Hex(canonicalizeJson(collected));
 }
 
 function providerDestinationFingerprint(instance: ProviderInstanceConfig | undefined): string {
@@ -687,6 +781,10 @@ export function credentialOwningClassBTargets(
     case "provider-auth-store":
     case "provider-auth-files":
       return [`provider-exec/${payload.instanceId}`];
+    case "issue-tracker-credential":
+      return [
+        `issue-tracker-account/${issueTrackerAccountKey(payload.tracker, payload.accountId)}`,
+      ];
     case "relay-s3-creds":
       return ["relay/s3"];
     case "settings-secret": {
@@ -802,6 +900,10 @@ export function credentialOverrideKeys(payload: SyncedCredentialPayload): Readon
     case "provider-auth-store":
     case "provider-auth-files":
       return [`provider/${payload.instanceId}`, `provider-exec/${payload.instanceId}`];
+    case "issue-tracker-credential":
+      return [
+        `issue-tracker-account/${issueTrackerAccountKey(payload.tracker, payload.accountId)}`,
+      ];
     case "relay-s3-creds":
       return ["relay/s3"];
     case "settings-secret": {
@@ -1019,6 +1121,10 @@ export const extractLocalSyncableCredentials = Effect.fn(
   readonly originMemberId?: string;
   readonly defaultMcpOAuthRefresherMemberId?: string;
   readonly mcpOAuthMetaBySecretKey?: ReadonlyMap<string, McpOAuthSyncMeta>;
+  readonly issueTrackerAccounts?: ReadonlyArray<{
+    readonly tracker: IssueTrackerKind;
+    readonly accountId: IssueTrackerAccountId | null;
+  }>;
 }) {
   const items: Array<ExtractedCredentialItem> = [];
   const seenKeys = new Set<string>();
@@ -1234,12 +1340,14 @@ export const extractLocalSyncableCredentials = Effect.fn(
     if (instance.driver === "antigravity" && input.stateDir !== undefined) {
       const read = readAntigravityTokenFiles(input.stateDir, instanceId);
       if (read !== null) {
+        const refreshTokenDigest = extractAntigravityRefreshTokenDigest(read.files);
         pushItem(`provider-auth-files/antigravity/${b64url(instanceId)}`, {
           kind: "provider-auth-files",
           driver: "antigravity",
           instanceId,
           destination: providerDest,
           files: read.files,
+          ...(refreshTokenDigest !== null ? { refreshTokenDigest } : {}),
           originUpdatedAtMs: read.maxMtimeMs > 0 ? read.maxMtimeMs : nowMs,
         });
       }
@@ -1269,7 +1377,35 @@ export const extractLocalSyncableCredentials = Effect.fn(
     }
   }
 
-  // 4. BYO S3 Relay credentials (bound to endpoint + bucket + prefix)
+  // 4. Standalone issue tracker account tokens (bound strictly to tracker + accountId + non-secret fields)
+  if (input.issueTrackerAccounts !== undefined && input.issueTrackerAccounts.length > 0) {
+    for (const acct of input.issueTrackerAccounts) {
+      const secretName = issueTrackerSecretName(acct.tracker, acct.accountId);
+      const accountKey = issueTrackerAccountKey(acct.tracker, acct.accountId);
+      const credKey = `issue-tracker/${b64url(accountKey)}`;
+      const rawRes = yield* readSecretBytes(secretName);
+      if (rawRes.kind === "error") {
+        unreadableKeys.add(credKey);
+        continue;
+      }
+      if (rawRes.kind !== "ok" || rawRes.value.byteLength === 0) continue;
+      const decoded = decodeIssueTrackerCredential(rawRes.value);
+      if (decoded.token.trim().length === 0) continue;
+      const dest = issueTrackerDestinationFingerprint(acct.tracker, acct.accountId, decoded.fields);
+      const mtime = secretFileMtimeMs(input.secretStore, secretName);
+      pushItem(credKey, {
+        kind: "issue-tracker-credential",
+        tracker: acct.tracker,
+        accountId: acct.accountId,
+        token: decoded.token,
+        fields: decoded.fields,
+        destination: dest,
+        originUpdatedAtMs: mtime ?? nowMs,
+      });
+    }
+  }
+
+  // 5. BYO S3 Relay credentials (bound to endpoint + bucket + prefix)
   const s3Dest = relayS3DestinationFingerprint(input.relayS3Target);
   if (
     s3Dest.length > 0 &&
@@ -1480,6 +1616,38 @@ export function parseSyncedCredentialPayload(
             instanceId: record.instanceId,
             destination: record.destination,
             files: record.files as Readonly<Record<string, string>>,
+            ...(typeof record.refreshTokenDigest === "string" &&
+            record.refreshTokenDigest.length > 0
+              ? { refreshTokenDigest: record.refreshTokenDigest }
+              : {}),
+            ...provenance,
+          };
+        }
+        return null;
+      case "issue-tracker-credential":
+        if (
+          typeof record.tracker === "string" &&
+          record.tracker.length > 0 &&
+          (record.accountId === null || typeof record.accountId === "string") &&
+          typeof record.token === "string" &&
+          typeof record.destination === "string" &&
+          record.fields !== null &&
+          typeof record.fields === "object" &&
+          !Array.isArray(record.fields)
+        ) {
+          const cleanFields: Record<string, string> = {};
+          for (const [k, v] of Object.entries(record.fields as Record<string, unknown>)) {
+            if (isSafeRecordKey(k) && typeof v === "string") {
+              cleanFields[k] = v;
+            }
+          }
+          return {
+            kind: "issue-tracker-credential",
+            tracker: record.tracker,
+            accountId: record.accountId,
+            token: record.token,
+            fields: cleanFields,
+            destination: record.destination,
             ...provenance,
           };
         }
@@ -1645,6 +1813,18 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
       readonly accessKeyId: string;
       readonly secretAccessKey: string;
       readonly sessionToken?: string;
+    }) => Effect.Effect<void>;
+    readonly approvedIssueTrackerAccounts?: ReadonlyMap<
+      string,
+      {
+        readonly tracker: string;
+        readonly accountId: string | null;
+        readonly fields: Readonly<Record<string, string>>;
+      }
+    >;
+    readonly onEnsureIssueTrackerAccount?: (input: {
+      readonly tracker: IssueTrackerKind;
+      readonly accountId: IssueTrackerAccountId;
     }) => Effect.Effect<void>;
   }) {
     let appliedCount = 0;
@@ -1851,6 +2031,12 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           const localDest = providerDestinationFingerprint(instance);
           if (!destinationMatchesStrict(cred.destination, localDest)) break;
           const existingFiles = readAntigravityTokenFiles(input.stateDir, cred.instanceId);
+          const localRtDigest =
+            existingFiles !== null
+              ? extractAntigravityRefreshTokenDigest(existingFiles.files)
+              : null;
+          const incomingRtDigest =
+            cred.refreshTokenDigest ?? extractAntigravityRefreshTokenDigest(cred.files);
           // Evaluate freshness per file so a partial write failure on file 2 retries file 2
           // instead of being masked by file 1's newer local mtime.
           const filesToWrite: Record<string, string> = {};
@@ -1874,6 +2060,19 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
                   localMtimeMs: localFileMtime > 0 ? localFileMtime : null,
                   nowMs,
                 })
+              ) {
+                continue;
+              }
+              // When both sides already hold the exact same refresh token, avoid overwriting a
+              // locally valid token file unless the incoming access token is genuinely newer.
+              if (
+                localRtDigest !== null &&
+                incomingRtDigest !== null &&
+                localRtDigest === incomingRtDigest &&
+                existingBytes !== null &&
+                extractOAuthExpiryMs(existingBytes) !== null &&
+                extractOAuthExpiryMs(incomingBytes) !== null &&
+                extractOAuthExpiryMs(incomingBytes)! <= extractOAuthExpiryMs(existingBytes)!
               ) {
                 continue;
               }
@@ -1901,6 +2100,49 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             if (writeRes.success) {
               appliedCount += 1;
             }
+            settledIndexes.add(index);
+          }
+          break;
+        }
+        case "issue-tracker-credential": {
+          if (input.secretStore === undefined) break;
+          const accountKey = issueTrackerAccountKey(cred.tracker, cred.accountId);
+          const approvedMeta = input.approvedIssueTrackerAccounts?.get(accountKey);
+          if (approvedMeta === undefined) break;
+          const localDest = issueTrackerDestinationFingerprint(
+            approvedMeta.tracker,
+            approvedMeta.accountId,
+            approvedMeta.fields,
+          );
+          if (!destinationMatchesStrict(cred.destination, localDest)) break;
+          const tracker = approvedMeta.tracker as IssueTrackerKind;
+          const accountId =
+            approvedMeta.accountId !== null
+              ? (approvedMeta.accountId as IssueTrackerAccountId)
+              : null;
+          if (accountId !== null && input.onEnsureIssueTrackerAccount !== undefined) {
+            const ensureRes = yield* Effect.result(
+              input.onEnsureIssueTrackerAccount({ tracker, accountId }),
+            );
+            if (ensureRes._tag === "Failure") break;
+          }
+          const secretName = issueTrackerSecretName(tracker, accountId);
+          const encodedBytes = encodeIssueTrackerCredential({
+            token: cred.token,
+            fields: approvedMeta.fields,
+          });
+          const existingRes = yield* Effect.result(input.secretStore.get(secretName));
+          if (existingRes._tag === "Failure") break;
+          if (
+            Option.isSome(existingRes.success) &&
+            Buffer.compare(Buffer.from(existingRes.success.value), Buffer.from(encodedBytes)) === 0
+          ) {
+            settledIndexes.add(index);
+            break;
+          }
+          const writeRes = yield* Effect.result(input.secretStore.set(secretName, encodedBytes));
+          if (writeRes._tag === "Success") {
+            appliedCount += 1;
             settledIndexes.add(index);
           }
           break;

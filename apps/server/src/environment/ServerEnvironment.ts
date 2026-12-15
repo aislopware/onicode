@@ -356,6 +356,7 @@ export const make = Effect.gen(function* () {
       clientPrefsStream: true,
       profileSyncMemberDigests: true,
       profileSyncVouchSession: true,
+      profileSyncMemberExecTrust: true,
       profilePipe: true,
     },
   };

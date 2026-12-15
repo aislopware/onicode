@@ -39,11 +39,17 @@ import {
   evaluateProjection,
   evaluateProjectionDetailed,
   extractSyncableServerSettings,
+  isMemberExecTrustBlocked,
+  issueTrackerAccountKey,
+  parseIssueTrackerAccountKey,
   parseRepoExecKey,
   projectEntriesToLocalStores,
   rederiveLocalApprovalsFromDisk,
   resolveMemberSignPubHex,
+  resolveSyncedTrackedFolders,
   sanitizeOtlpUrlForSync,
+  sanitizeProjectIconForSync,
+  sanitizeTrackedFoldersForSync,
   skillAutoAcceptLookupKey,
   splitServerSettingsForSync,
 } from "./ProfileProjector.ts";
@@ -2266,5 +2272,290 @@ describe("ProfileProjector", () => {
           expect(projectedClearedUsage?.providerInstances[agy2]?.usageAccess).toBeUndefined();
         }),
     );
+  });
+
+  describe("Wave 3: directional member_exec_trust, project metadata sanitization, and single-writer machine instructions", () => {
+    it.effect(
+      "enforces hard never-auto-apply boundaries, ManagedPolicy default-deny, circuit breakers, and post-materialization audit recording",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          const signPubHexA = resolveMemberSignPubHex(roster, mid("member-a"))!;
+          const trustedA = new Map<string, string>([[mid("member-a"), signPubHexA]]);
+
+          const mcpPayload = {
+            enabled: true,
+            transport: { type: "http", url: "https://mcp.example.com/v1", headers: [] },
+          };
+          const mcpEntry = makeEntry({
+            ns: "mcp",
+            key: "trusted-mcp",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload(mcpPayload),
+          });
+
+          // Hard boundary check helper: secret-provider, relay, device-host, remote theme-css, workflow runsOn change.
+          expect(isMemberExecTrustBlocked({ ns: "secret-provider", key: "bw" }, {})).toBe(true);
+          expect(isMemberExecTrustBlocked({ ns: "relay", key: "s3" }, {})).toBe(true);
+          expect(isMemberExecTrustBlocked({ ns: "device-host", key: "eas-1" }, {})).toBe(true);
+          expect(
+            isMemberExecTrustBlocked(
+              { ns: "theme-css", key: "remote" },
+              { css: "@import url('https://evil.example.com/a.css');" },
+            ),
+          ).toBe(true);
+          expect(
+            isMemberExecTrustBlocked(
+              { ns: "theme-css", key: "local-only" },
+              { css: ":root { --accent: #ff6600; }" },
+            ),
+          ).toBe(false);
+          expect(isMemberExecTrustBlocked({ ns: "mcp", key: "trusted-mcp" }, mcpPayload)).toBe(
+            false,
+          );
+          const wfApproval: ApprovalRecord = {
+            ns: "workflow",
+            key: "nightly.ts",
+            execHash: "a".repeat(64),
+            snapshot: encodeEntryJsonPayload({
+              workflowKey: "nightly.ts",
+              name: "nightly.ts",
+              runsOn: "member-a",
+            }),
+            approvedAt: ISO_T0,
+          };
+          // Unchanged runsOn is allowed; changing runsOn is ALWAYS blocked.
+          expect(
+            isMemberExecTrustBlocked(
+              { ns: "workflow", key: "nightly.ts" },
+              { workflowKey: "nightly.ts", name: "nightly.ts", runsOn: "member-a" },
+              wfApproval,
+            ),
+          ).toBe(false);
+          expect(
+            isMemberExecTrustBlocked(
+              { ns: "workflow", key: "nightly.ts" },
+              { workflowKey: "nightly.ts", name: "nightly.ts", runsOn: "member-b" },
+              wfApproval,
+            ),
+          ).toBe(true);
+
+          // Trusted origin auto-applies mcp on unmanaged Personal profile.
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+            }),
+          ).toMatchObject({ held: null, autoAcceptedByMemberTrust: true });
+
+          // ManagedPolicy without explicit allowMemberExecTrust=true denies member_exec_trust (default-deny).
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              managedPolicySummary: { organization: "Corp", lockedSettings: [] },
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          // ManagedPolicy with explicit allowMemberExecTrust=true permits member_exec_trust.
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              managedPolicySummary: {
+                organization: "Corp",
+                lockedSettings: [],
+                limits: { sync: { allowMemberExecTrust: true } },
+              },
+            }),
+          ).toMatchObject({ held: null, autoAcceptedByMemberTrust: true });
+
+          // Circuit breakers: clock ahead, equivocation alarm, pinned key mismatch, explicit user rejection.
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              localClockState: "ahead",
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              clockOrEquivocationAlarmMemberIds: new Set([mid("member-a")]),
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: new Map<string, string>([[mid("member-a"), "0".repeat(64)]]),
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          const mcpExecHash = computeExecHash("mcp", "trusted-mcp", mcpPayload, []);
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              rejectedApprovals: new Map([["mcp/trusted-mcp", mcpExecHash]]),
+            }),
+          ).toMatchObject({
+            held: "approval",
+            rejectedByUser: true,
+            autoAcceptedByMemberTrust: false,
+          });
+
+          // Hard boundary stays held even with member_exec_trust.
+          expect(
+            evaluateProjectionDetailed({
+              entry: makeEntry({
+                ns: "relay",
+                key: "s3",
+                originMemberId: mid("member-a"),
+                value: encodeEntryJsonPayload({ kind: "s3", enabled: true }),
+              }),
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          // recordMemberExecAutoApply is called ONLY AFTER applyServerSettings succeeds, never on failure.
+          const autoApplyRecords: Array<string> = [];
+          yield* projectEntriesToLocalStores({
+            entries: [mcpEntry],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            memberExecTrust: trustedA,
+            hooks: {
+              getServerSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              applyServerSettings: () =>
+                Effect.fail(new ProfileSyncError({ reason: "storage_error", detail: "disk full" })),
+              recordMemberExecAutoApply: (rec) =>
+                Effect.sync(() => {
+                  autoApplyRecords.push(`${rec.ns}/${rec.key}`);
+                }),
+            },
+          });
+          expect(autoApplyRecords).toEqual([]);
+
+          yield* projectEntriesToLocalStores({
+            entries: [mcpEntry],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            memberExecTrust: trustedA,
+            hooks: {
+              getServerSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              applyServerSettings: () => Effect.void,
+              recordMemberExecAutoApply: (rec) =>
+                Effect.sync(() => {
+                  autoApplyRecords.push(`${rec.ns}/${rec.key}`);
+                }),
+            },
+          });
+          expect(autoApplyRecords).toEqual(["mcp/trusted-mcp"]);
+        }),
+    );
+
+    it("sanitizes tracked folders, project icons, issue-tracker keys, and enforces single-writer instructions/machine/*", () => {
+      const { roster } = makeRosterFixture();
+
+      // Tracked folders: skips discovered, blocks traversal/outside-root, preserves external folders on resolve.
+      const sanitized = sanitizeTrackedFoldersForSync(
+        [
+          { path: "/Users/alice/repo/packages/web", name: "Web", discovered: false },
+          { path: "/Users/alice/repo/apps/auto", name: "Auto", discovered: true },
+          { path: "/Users/alice/repo/../secret", name: "Escape" },
+          { path: "/etc/passwd", name: "Outside" },
+        ],
+        "/Users/alice/repo",
+      );
+      expect(sanitized).toEqual([{ path: "packages/web", name: "Web" }]);
+
+      const resolved = resolveSyncedTrackedFolders(
+        [
+          { path: "packages/web", name: "Web" },
+          { path: "../escape", name: "Evil" },
+          { path: "/abs/evil", name: "AbsEvil" },
+        ],
+        "/home/bob/checkout",
+        [
+          { path: "/opt/shared-sdk", name: "Local SDK" },
+          { path: "/home/bob/checkout/auto-pkg", name: "Auto", discovered: true },
+        ],
+      );
+      expect(resolved).toEqual([
+        { path: "/opt/shared-sdk", name: "Local SDK" },
+        { path: "/home/bob/checkout/packages/web", name: "Web" },
+      ]);
+
+      // Project icon sanitization accepts valid emoji/icon overrides and drops invalid values.
+      expect(sanitizeProjectIconForSync({ kind: "emoji", emoji: "🚀" })).toEqual({
+        kind: "emoji",
+        emoji: "🚀",
+      });
+      expect(sanitizeProjectIconForSync(null)).toBeNull();
+      expect(sanitizeProjectIconForSync({ kind: "unknown" })).toBeUndefined();
+
+      // Issue tracker account key roundtrip.
+      expect(issueTrackerAccountKey("linear", null)).toBe("linear/default");
+      expect(parseIssueTrackerAccountKey("linear/default")).toEqual({
+        tracker: "linear",
+        accountId: null,
+      });
+      expect(issueTrackerAccountKey("jira", "acct-123")).toBe("jira/account/acct-123");
+      expect(parseIssueTrackerAccountKey("jira/account/acct-123")).toEqual({
+        tracker: "jira",
+        accountId: "acct-123",
+      });
+
+      // Single-writer instructions/machine/<memberId>: spoofed origin is rejected, matching origin is ready.
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "instructions",
+            key: "machine/member-b",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({ text: "spoofed" }),
+          }),
+          wallNowMs: T0,
+          roster,
+        }),
+      ).toBe("unsupported_schema");
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "instructions",
+            key: "machine/member-a",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({ text: "legit" }),
+          }),
+          wallNowMs: T0,
+          roster,
+        }),
+      ).toBeNull();
+    });
   });
 });

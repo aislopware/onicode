@@ -23,10 +23,12 @@ import {
   type ProfileSyncHeldReason,
   type ProfileSyncPendingApproval,
   PROJECT_SCOPED_SYNC_RULES,
+  type ProjectIconOverride,
   ProjectScript,
   type ProjectProviderInstanceOverride,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
+  type ProjectTrackedFolder,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceEnvironmentVariableName,
@@ -36,6 +38,7 @@ import {
   ServerSettings,
   type ServerSettingsPatch,
   SshDeviceHostConfig,
+  StoredProjectIcon,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
@@ -267,6 +270,7 @@ export interface EvaluateProjectionInput {
   readonly wallNowMs: number;
   readonly clockToleranceMs?: number;
   readonly roster: ResolvedRoster;
+  readonly localMemberId?: ProfileMemberId;
   readonly duplicateReplicaIds?: ReadonlySet<string>;
   readonly duplicateMemberIds?: ReadonlySet<string>;
   /** When true (clean join / resetAllToShared), reset unlisted Class A shared settings to defaults. */
@@ -279,6 +283,8 @@ export interface EvaluateProjectionInput {
   readonly approvals?: ReadonlyMap<string, ApprovalRecord>;
   /** Local per-entry rejected approval hashes (`${ns}/${key}` -> rejected `execHash`, or `"*"` legacy). */
   readonly rejectedApprovals?: ReadonlyMap<string, string>;
+  /** Directional receiver-local execution trust (`originMemberId` -> pinned lowercase `originSignPubHex`). */
+  readonly memberExecTrust?: ReadonlyMap<string, string>;
   readonly skillAutoAccepts?: ReadonlySet<string>;
   readonly clockOrEquivocationAlarmMemberIds?: ReadonlySet<string>;
   readonly localClockState?: "ok" | "ahead" | "behind_suspected";
@@ -288,6 +294,8 @@ export interface EvaluateProjectionResult {
   readonly held: ProfileSyncHeldReason | null;
   readonly execHash: string | null;
   readonly autoAcceptedSkillUpdate: boolean;
+  /** True when a Class B entry was auto-approved via directional receiver-local `member_exec_trust`. */
+  readonly autoAcceptedByMemberTrust?: boolean;
   /** True when the current `execHash` was explicitly rejected locally (suppressed from pendingApprovals until changed). */
   readonly rejectedByUser?: boolean;
 }
@@ -320,6 +328,64 @@ export function resolveMemberSignPubHex(
   if (identity === undefined) return null;
   const raw = parseRaw32PublicKey(identity.signPubKeyB64);
   return raw === null ? null : bytesToHex(raw);
+}
+
+const MEMBER_EXEC_TRUST_NEVER_AUTO_APPLY_NAMESPACES: ReadonlySet<string> = new Set([
+  "secret-provider",
+  "relay",
+  "device-host",
+  MEMBER_NAMESPACE,
+  PROFILE_NAMESPACE,
+]);
+
+function extractThemeCssText(payload: unknown): string | null {
+  if (typeof payload === "string") return payload;
+  if (isRecord(payload) && typeof payload.css === "string") return payload.css;
+  return null;
+}
+
+function extractWorkflowRunsOn(payload: unknown): string | null {
+  if (!isRecord(payload)) return null;
+  return typeof payload.runsOn === "string" && payload.runsOn.trim().length > 0
+    ? payload.runsOn.trim()
+    : null;
+}
+
+/**
+ * Hard security boundary: namespaces/mutations that MUST ALWAYS require explicit local approval
+ * even when the originating member is trusted in local `member_exec_trust`.
+ */
+export function isMemberExecTrustBlocked(
+  entry: Pick<SignedLedgerEntry, "ns" | "key">,
+  payload: unknown,
+  existingApproval?: ApprovalRecord,
+  localMemberId?: ProfileMemberId,
+): boolean {
+  if (MEMBER_EXEC_TRUST_NEVER_AUTO_APPLY_NAMESPACES.has(entry.ns)) {
+    return true;
+  }
+  if (entry.ns === "theme-css") {
+    const css = extractThemeCssText(payload);
+    if (css !== null && themeCssLoadsRemoteFiles(css)) {
+      return true;
+    }
+  }
+  if (entry.ns === "workflow") {
+    const incomingRunsOn = extractWorkflowRunsOn(payload);
+    if (existingApproval !== undefined) {
+      const previousPayload = decodeEntryJsonPayload(existingApproval.snapshot);
+      const previousRunsOn = extractWorkflowRunsOn(previousPayload);
+      if (incomingRunsOn !== previousRunsOn) {
+        return true;
+      }
+    } else if (
+      incomingRunsOn !== null &&
+      (localMemberId === undefined || incomingRunsOn === localMemberId)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<string> {
@@ -577,6 +643,15 @@ export function evaluateProjectionDetailed(
     return { held: "unsupported_schema", execHash: null, autoAcceptedSkillUpdate: false };
   }
 
+  // Machine-local instruction mirrors are strictly single-writer by their own member ID.
+  if (
+    entry.ns === "instructions" &&
+    entry.key.startsWith("machine/") &&
+    entry.key !== `machine/${entry.originMemberId}`
+  ) {
+    return { held: "unsupported_schema", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
   // Tombstones skip content-only gates (shadowed_native, too_large, approval).
   if (entry.deleted > 0) {
     return { held: null, execHash: null, autoAcceptedSkillUpdate: false };
@@ -616,8 +691,37 @@ export function evaluateProjectionDetailed(
         held: "approval",
         execHash,
         autoAcceptedSkillUpdate: false,
+        autoAcceptedByMemberTrust: false,
         rejectedByUser: true,
       };
+    }
+
+    // Directional receiver-local execution trust (`member_exec_trust`), bounded by ManagedPolicy
+    // (default-deny on managed profiles), clock/equivocation/duplicate circuit breakers, pinned
+    // Ed25519 key match, and the hard never-auto-apply boundary.
+    const trustedPubHex = input.memberExecTrust?.get(entry.originMemberId);
+    if (
+      trustedPubHex !== undefined &&
+      managedCapabilityDenial(input.managedPolicySummary, "profileSyncMemberExecTrust") ===
+        undefined &&
+      input.localClockState !== "ahead" &&
+      !(input.clockOrEquivocationAlarmMemberIds?.has(entry.originMemberId) ?? false) &&
+      !(input.duplicateMemberIds?.has(entry.originMemberId) ?? false) &&
+      !(input.duplicateReplicaIds?.has(entry.originReplicaId) ?? false) &&
+      !isMemberExecTrustBlocked(entry, payload, existingApproval, input.localMemberId)
+    ) {
+      const originSignPubHex = resolveMemberSignPubHex(roster, entry.originMemberId);
+      if (
+        originSignPubHex !== null &&
+        originSignPubHex.toLowerCase() === trustedPubHex.toLowerCase()
+      ) {
+        return {
+          held: null,
+          execHash,
+          autoAcceptedSkillUpdate: false,
+          autoAcceptedByMemberTrust: true,
+        };
+      }
     }
 
     if (
@@ -634,7 +738,12 @@ export function evaluateProjectionDetailed(
         (input.skillAutoAccepts?.has(skillAutoAcceptLookupKey(entry.key, originSignPubHex)) ??
           false)
       ) {
-        return { held: null, execHash, autoAcceptedSkillUpdate: true };
+        return {
+          held: null,
+          execHash,
+          autoAcceptedSkillUpdate: true,
+          autoAcceptedByMemberTrust: false,
+        };
       }
     }
 
@@ -642,6 +751,7 @@ export function evaluateProjectionDetailed(
       held: "approval",
       execHash,
       autoAcceptedSkillUpdate: false,
+      autoAcceptedByMemberTrust: false,
     };
   }
 
@@ -1712,6 +1822,8 @@ export interface SyncedWorkflowPayload {
   readonly workflowKey: string;
   readonly name: string;
   readonly closure: WorkflowImportClosure;
+  /** Optional designated member ID whose host fires triggers; non-designated hosts keep triggers disabled. */
+  readonly runsOn?: ProfileMemberId | null;
 }
 
 export interface SyncedThemePayload {
@@ -1731,9 +1843,197 @@ export interface SyncedMemoryPayload {
 
 export interface SyncedRepoSettingsPayload {
   readonly overrides: ProjectSettingsOverrides;
-  readonly projectIcon?: unknown;
+  readonly projectIcon?: ProjectIconOverride | null;
   readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
   readonly issueTrackerBinding?: PortableIssueTrackerRepoBinding | null;
+}
+
+const decodeStoredProjectIconOption = Schema.decodeUnknownOption(StoredProjectIcon);
+
+/** Validates and normalizes a synced `projectIcon` override (`null` clears; invalid values return `undefined`). */
+export function sanitizeProjectIconForSync(icon: unknown): ProjectIconOverride | null | undefined {
+  if (icon === undefined) return undefined;
+  if (icon === null) return null;
+  const decoded = decodeStoredProjectIconOption(icon);
+  return Option.isSome(decoded) ? decoded.value : undefined;
+}
+
+function normalizePathSlash(raw: string): string {
+  return raw.replaceAll("\\", "/");
+}
+
+function canonicalizeAbsolutePath(rawPath: string): {
+  readonly prefix: string;
+  readonly segments: ReadonlyArray<string>;
+} | null {
+  const replaced = normalizePathSlash(rawPath).trim();
+  if (replaced.length === 0 || replaced.includes("\0")) return null;
+  let prefix = "";
+  let rest = replaced;
+  if (/^[A-Za-z]:\//.test(replaced)) {
+    prefix = replaced.slice(0, 3);
+    rest = replaced.slice(3);
+  } else if (replaced.startsWith("//")) {
+    prefix = "//";
+    rest = replaced.slice(2);
+  } else if (replaced.startsWith("/")) {
+    prefix = "/";
+    rest = replaced.slice(1);
+  } else {
+    return null;
+  }
+  const segments: Array<string> = [];
+  for (const part of rest.split("/")) {
+    if (part.length === 0 || part === ".") continue;
+    if (part === "..") {
+      if (segments.length === 0) return null;
+      segments.pop();
+    } else {
+      segments.push(part);
+    }
+  }
+  return { prefix, segments };
+}
+
+function posixBasename(relPath: string): string {
+  const idx = relPath.lastIndexOf("/");
+  return idx >= 0 ? relPath.slice(idx + 1) : relPath;
+}
+
+function normalizeRelativeRepoFolderPath(rawPath: string): string | null {
+  const replaced = normalizePathSlash(rawPath).trim();
+  if (
+    replaced.length === 0 ||
+    replaced.includes("\0") ||
+    replaced.startsWith("/") ||
+    /^[A-Za-z]:/.test(replaced)
+  ) {
+    return null;
+  }
+  const segments = replaced.split("/").filter((seg) => seg.length > 0);
+  if (segments.length === 0) return null;
+  for (const seg of segments) {
+    if (seg === "." || seg === "..") return null;
+  }
+  return segments.join("/");
+}
+
+function pathWithinWorkspaceRoot(workspaceRoot: string, targetPath: string): string | null {
+  const root = canonicalizeAbsolutePath(workspaceRoot);
+  if (root === null) return null;
+  const target = canonicalizeAbsolutePath(targetPath);
+  if (target === null) return null;
+  if (root.prefix.toLowerCase() !== target.prefix.toLowerCase()) return null;
+  if (target.segments.length <= root.segments.length) return null;
+  const caseInsensitive = /^[A-Za-z]:\//.test(root.prefix);
+  for (let i = 0; i < root.segments.length; i += 1) {
+    const a = root.segments[i]!;
+    const b = target.segments[i]!;
+    if (caseInsensitive ? a.toLowerCase() !== b.toLowerCase() : a !== b) {
+      return null;
+    }
+  }
+  const relSegments = target.segments.slice(root.segments.length);
+  return normalizeRelativeRepoFolderPath(relSegments.join("/"));
+}
+
+function joinWorkspaceRootAndRelative(workspaceRoot: string, relPosixPath: string): string | null {
+  const root = canonicalizeAbsolutePath(workspaceRoot);
+  const rel = normalizeRelativeRepoFolderPath(relPosixPath);
+  if (root === null || rel === null) return null;
+  const useBackslash = workspaceRoot.includes("\\") && !workspaceRoot.includes("/");
+  const sep = useBackslash ? "\\" : "/";
+  const prefix = useBackslash ? root.prefix.replaceAll("/", "\\") : root.prefix;
+  const allSegments = [...root.segments, ...rel.split("/")];
+  return `${prefix}${allSegments.join(sep)}`;
+}
+
+/**
+ * Extracts portable repo-relative POSIX tracked folders strictly inside `workspaceRoot`,
+ * omitting auto-discovered (`discovered: true`) and external-path folders.
+ */
+export function sanitizeTrackedFoldersForSync(
+  folders: ReadonlyArray<ProjectTrackedFolder> | undefined,
+  workspaceRoot: string,
+): ReadonlyArray<{ readonly path: string; readonly name: string }> {
+  if (!Array.isArray(folders) || folders.length === 0 || workspaceRoot.trim().length === 0) {
+    return [];
+  }
+  const byRel = new Map<string, { readonly path: string; readonly name: string }>();
+  for (const folder of folders) {
+    if (folder.discovered === true) continue;
+    const rel = pathWithinWorkspaceRoot(workspaceRoot, folder.path);
+    if (rel === null) continue;
+    const name = folder.name.trim().length > 0 ? folder.name.trim() : posixBasename(rel);
+    byRel.set(rel, { path: rel, name });
+  }
+  return Array.from(byRel.values()).sort((a, b) => compareLex(a.path, b.path));
+}
+
+/**
+ * Resolves synced repo-relative tracked folders onto a local checkout's `workspaceRoot`,
+ * preserving any existing machine-local user-added folders outside `workspaceRoot`.
+ */
+export function resolveSyncedTrackedFolders(
+  relativeFolders: ReadonlyArray<{ readonly path: string; readonly name: string }>,
+  workspaceRoot: string,
+  existingFolders: ReadonlyArray<ProjectTrackedFolder> = [],
+): ReadonlyArray<Omit<ProjectTrackedFolder, "discovered">> {
+  const byAbs = new Map<string, Omit<ProjectTrackedFolder, "discovered">>();
+
+  // Preserve locally added folders pointing outside this checkout root.
+  for (const existing of existingFolders) {
+    if (existing.discovered === true) continue;
+    if (pathWithinWorkspaceRoot(workspaceRoot, existing.path) === null) {
+      const canonical = canonicalizeAbsolutePath(existing.path);
+      const dedupeKey =
+        canonical !== null ? `${canonical.prefix}${canonical.segments.join("/")}` : existing.path;
+      byAbs.set(dedupeKey, { path: existing.path, name: existing.name });
+    }
+  }
+
+  for (const incoming of relativeFolders) {
+    const rel = normalizeRelativeRepoFolderPath(incoming.path);
+    if (rel === null) continue;
+    const abs = joinWorkspaceRootAndRelative(workspaceRoot, rel);
+    if (abs === null || pathWithinWorkspaceRoot(workspaceRoot, abs) === null) continue;
+    const canonical = canonicalizeAbsolutePath(abs);
+    const dedupeKey =
+      canonical !== null ? `${canonical.prefix}${canonical.segments.join("/")}` : abs;
+    const name =
+      typeof incoming.name === "string" && incoming.name.trim().length > 0
+        ? incoming.name.trim()
+        : posixBasename(rel);
+    byAbs.set(dedupeKey, { path: abs, name });
+  }
+
+  return Array.from(byAbs.values());
+}
+
+/** Canonical `issue-tracker-account` ledger key for a tracker's default or named account. */
+export function issueTrackerAccountKey(tracker: string, accountId: string | null): string {
+  return accountId === null ? `${tracker}/default` : `${tracker}/account/${accountId}`;
+}
+
+/** Parses an `issue-tracker-account` ledger key back into `{ tracker, accountId }`. */
+export function parseIssueTrackerAccountKey(
+  key: string,
+): { readonly tracker: string; readonly accountId: string | null } | null {
+  const defaultSuffix = "/default";
+  if (key.endsWith(defaultSuffix) && key.length > defaultSuffix.length) {
+    const tracker = key.slice(0, -defaultSuffix.length);
+    if (!tracker.includes("/")) return { tracker, accountId: null };
+  }
+  const sep = "/account/";
+  const idx = key.indexOf(sep);
+  if (idx > 0 && idx + sep.length < key.length) {
+    const tracker = key.slice(0, idx);
+    const accountId = key.slice(idx + sep.length);
+    if (!tracker.includes("/") && !accountId.includes("/")) {
+      return { tracker, accountId };
+    }
+  }
+  return null;
 }
 
 const DEFAULT_PROJECT_SCRIPTS_SUFFIX = "/defaultProjectScripts";
@@ -1836,6 +2136,7 @@ export interface ProjectorStoreHooks {
   readonly applyWorkflow?: (input: {
     readonly workflowKey: string;
     readonly payload: SyncedWorkflowPayload;
+    readonly localMemberId: ProfileMemberId;
     readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array | null>;
   }) => Effect.Effect<void, ProfileSyncError>;
   readonly removeWorkflow?: (
@@ -1882,6 +2183,15 @@ export interface ProjectorStoreHooks {
     readonly originMemberId: ProfileMemberId;
     readonly approvedAt: string;
   }) => Effect.Effect<void>;
+  readonly recordMemberExecAutoApply?: (input: {
+    readonly ns: string;
+    readonly key: string;
+    readonly execHash: string;
+    readonly snapshot: Uint8Array;
+    readonly previousSnapshot: Uint8Array | null;
+    readonly originMemberId: ProfileMemberId;
+    readonly approvedAt: string;
+  }) => Effect.Effect<void>;
   readonly upsertAttention?: (record: AttentionRecord) => Effect.Effect<void>;
 }
 
@@ -1905,6 +2215,7 @@ export interface ProjectEntriesInput {
   readonly shadowedNatives?: ReadonlyMap<string, NativeShadowState>;
   readonly approvals?: ReadonlyMap<string, ApprovalRecord>;
   readonly rejectedApprovals?: ReadonlyMap<string, string>;
+  readonly memberExecTrust?: ReadonlyMap<string, string>;
   readonly skillAutoAccepts?: ReadonlySet<string>;
   readonly clockOrEquivocationAlarmMemberIds?: ReadonlySet<string>;
   readonly localClockState?: "ok" | "ahead" | "behind_suspected";
@@ -2235,9 +2546,34 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
     });
 
+    const memberTrustAutoApplyByKey = new Map<
+      string,
+      {
+        readonly entry: SignedLedgerEntry;
+        readonly execHash: string;
+      }
+    >();
+
     const recordAppliedHash = Effect.fnUntraced(function* (record: PendingAppliedHash) {
       if (onAppliedHashChange !== undefined) {
         yield* onAppliedHashChange.set(record.ns, record.key, record.entryId, record.contentHash);
+      }
+      const autoApplyKey = `${record.ns}/${record.key}`;
+      const memberTrustAutoApply = memberTrustAutoApplyByKey.get(autoApplyKey);
+      if (memberTrustAutoApply !== undefined) {
+        memberTrustAutoApplyByKey.delete(autoApplyKey);
+        if (hooks.recordMemberExecAutoApply !== undefined) {
+          const prevApproval = input.approvals?.get(autoApplyKey);
+          yield* hooks.recordMemberExecAutoApply({
+            ns: record.ns,
+            key: record.key,
+            execHash: memberTrustAutoApply.execHash,
+            snapshot: memberTrustAutoApply.entry.value ?? new Uint8Array(),
+            previousSnapshot: prevApproval?.snapshot ?? null,
+            originMemberId: memberTrustAutoApply.entry.originMemberId,
+            approvedAt: nowIso,
+          });
+        }
       }
     });
 
@@ -2269,6 +2605,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           ? { clockToleranceMs: input.clockToleranceMs }
           : {}),
         roster,
+        localMemberId: input.localMemberId,
         ...(input.duplicateReplicaIds !== undefined
           ? { duplicateReplicaIds: input.duplicateReplicaIds }
           : {}),
@@ -2283,6 +2620,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         ...(input.rejectedApprovals !== undefined
           ? { rejectedApprovals: input.rejectedApprovals }
           : {}),
+        ...(input.memberExecTrust !== undefined ? { memberExecTrust: input.memberExecTrust } : {}),
         ...(input.skillAutoAccepts !== undefined
           ? { skillAutoAccepts: input.skillAutoAccepts }
           : {}),
@@ -2303,6 +2641,12 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           );
         }
         continue;
+      }
+      if (detail.autoAcceptedByMemberTrust === true && detail.execHash !== null) {
+        memberTrustAutoApplyByKey.set(`${entry.ns}/${entry.key}`, {
+          entry,
+          execHash: detail.execHash,
+        });
       }
       readyEntries.push({ entry, detail });
     }
@@ -3154,17 +3498,25 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             currentSettings,
           );
           const lockedOverrides = managedSettings.applyRepoLocks(sanitizedOverrides);
+          const sanitizedProjectIcon = sanitizeProjectIconForSync(payload.projectIcon);
+          const sanitizedTrackedFolders = Array.isArray(payload.trackedFolders)
+            ? payload.trackedFolders.flatMap((folder) => {
+                if (!isRecord(folder) || typeof folder.path !== "string") return [];
+                const rel = normalizeRelativeRepoFolderPath(folder.path);
+                if (rel === null) return [];
+                const name =
+                  typeof folder.name === "string" && folder.name.trim().length > 0
+                    ? folder.name.trim()
+                    : posixBasename(rel);
+                return [{ path: rel, name }];
+              })
+            : undefined;
           const applyRes = yield* Effect.result(
             hooks.applyRepoSettings(entry.key, {
               overrides: lockedOverrides,
-              ...(payload.projectIcon !== undefined ? { projectIcon: payload.projectIcon } : {}),
-              ...(Array.isArray(payload.trackedFolders)
-                ? {
-                    trackedFolders: payload.trackedFolders as ReadonlyArray<{
-                      readonly path: string;
-                      readonly name: string;
-                    }>,
-                  }
+              ...(sanitizedProjectIcon !== undefined ? { projectIcon: sanitizedProjectIcon } : {}),
+              ...(sanitizedTrackedFolders !== undefined
+                ? { trackedFolders: sanitizedTrackedFolders }
                 : {}),
               ...(payload.issueTrackerBinding !== undefined
                 ? {
@@ -3463,6 +3815,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             hooks.applyWorkflow({
               workflowKey: entry.key,
               payload: payload as unknown as SyncedWorkflowPayload,
+              localMemberId,
               readBlob: input.readBlob,
             }),
           );

@@ -17,6 +17,7 @@ import {
   type ProfileMemberId,
   ProfileReplicaId,
   ProfileSyncError,
+  PluginId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -406,7 +407,7 @@ describe("ProfileSyncService", () => {
         yield* nodeA.sync.createProfile({ profileName: "Approval Test" });
         const candB = yield* nodeB.sync.prepareJoin();
         const bundle = yield* nodeA.sync.admitMember({ candidate: candB });
-        yield* nodeB.sync.completeJoin(bundle);
+        yield* nodeB.sync.completeJoin(bundle, { trustAdmitter: false });
 
         // Node B holds linear MCP for explicit human approval — NOT materialized yet!
         expect(nodeB.getSettings().mcpServers["linear" as McpServerName]).toBeUndefined();
@@ -457,7 +458,7 @@ describe("ProfileSyncService", () => {
         const bundleP = yield* nodeA.sync.admitMember({
           candidate: yield* nodePolicyBlocked.sync.prepareJoin(),
         });
-        yield* nodeB.sync.completeJoin(bundleB);
+        yield* nodeB.sync.completeJoin(bundleB, { trustAdmitter: false });
         yield* nodePolicyBlocked.sync.completeJoin(bundleP);
 
         const blobV1 = UTF8_ENCODER.encode("# Skill v1");
@@ -933,7 +934,7 @@ describe("ProfileSyncService", () => {
         const nodeB = yield* makeNode({ environmentId: "env-b", label: "Host B" });
         const candidate = yield* nodeB.sync.prepareJoin();
         const bundle = yield* nodeA.sync.admitMember({ candidate });
-        yield* nodeB.sync.completeJoin(bundle);
+        yield* nodeB.sync.completeJoin(bundle, { trustAdmitter: false });
         yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
 
         // Node B has NOT approved mcp1/mcp2. Publishing mcpLocalB on B must NOT tombstone A's unapproved mcp1/mcp2.
@@ -1047,7 +1048,7 @@ describe("ProfileSyncService", () => {
         const nodeB = yield* makeNode({ environmentId: "env-skill-b", label: "Skill B" });
         const candidate = yield* nodeB.sync.prepareJoin();
         const bundle = yield* nodeA.sync.admitMember({ candidate });
-        yield* nodeB.sync.completeJoin(bundle);
+        yield* nodeB.sync.completeJoin(bundle, { trustAdmitter: false });
 
         const makeSkill = (
           content: string,
@@ -1202,7 +1203,7 @@ describe("ProfileSyncService", () => {
         const nodeB = yield* makeNode({ environmentId: "env-r2-b", label: "Host B" });
         const candB = yield* nodeB.sync.prepareJoin();
         const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
-        const statusB = yield* nodeB.sync.completeJoin(bundleB);
+        const statusB = yield* nodeB.sync.completeJoin(bundleB, { trustAdmitter: false });
 
         // Incremental projection: repeated reconcileNow({ force: true }) skips unchanged settings & skills.
         const settingsCallsAfterJoin = nodeB.getApplySettingsCalls();
@@ -3797,7 +3798,7 @@ describe("ProfileSyncService", () => {
         yield* nodeA.sync.createProfile({ profileName: "Pool Fleet" });
         const preparedB = yield* nodeB.sync.prepareJoin();
         const admitted = yield* nodeA.sync.admitMember({ candidate: preparedB });
-        yield* nodeB.sync.completeJoin(admitted);
+        yield* nodeB.sync.completeJoin(admitted, { trustAdmitter: false });
 
         // Author two adjacent Class B provider-exec entries (tilde homePath), a Class A
         // providerPools referencing both, and a Class B settings-exec/defaultProjectScripts on Node A.
@@ -4008,7 +4009,7 @@ describe("ProfileSyncService", () => {
         });
         const candB = yield* nodeB.sync.prepareJoin();
         const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
-        yield* nodeB.sync.completeJoin(bundleB);
+        yield* nodeB.sync.completeJoin(bundleB, { trustAdmitter: false });
         yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
         yield* nodeB.sync.reconcileNow({ force: true });
 
@@ -4607,6 +4608,325 @@ describe("ProfileSyncService", () => {
           revokeSessions: true,
         });
         expect((yield* nodeA.sync.status()).connectedPeerCount).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Wave 3: directional member_exec_trust, 1-click revert after trusted auto-apply, peer-link ceiling, removeMember rollback & revoke checklist, default syncCredentials, and half-wired resource publishers",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_760_000_000_000);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDirA = yield* fs.makeTempDirectoryScoped({ prefix: "oni-w3-a-" });
+        const baseDirB = yield* fs.makeTempDirectoryScoped({ prefix: "oni-w3-b-" });
+        const configLayerA = Layer.fresh(ServerConfig.layerTest(baseDirA, baseDirA));
+        const configLayerB = Layer.fresh(ServerConfig.layerTest(baseDirB, baseDirB));
+
+        const appliedPluginsB: Array<string> = [];
+        const appliedWorkflowsB: Array<{
+          readonly key: string;
+          readonly triggersEnabled: boolean;
+        }> = [];
+        const appliedKeybindingsB: Array<string> = [];
+
+        const claudeId = ProviderInstanceId.make("claude-w3");
+        const mcpFromA = "linear" as McpServerName;
+        const mcpStaticA = "github-mcp" as McpServerName;
+        const mcpFromB = "laptop-mcp" as McpServerName;
+        const initialSettingsA: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [claudeId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              displayName: "Claude W3",
+              enabled: true,
+              environment: [
+                {
+                  name: "ANTHROPIC_API_KEY",
+                  value: "sk-ant-top-secret-never-leak",
+                  sensitive: true,
+                },
+              ],
+            },
+          },
+          mcpServers: {
+            [mcpFromA]: {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/v1",
+                headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
+              },
+            },
+            [mcpStaticA]: {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: "https://api.githubcopilot.com/mcp",
+                headers: [
+                  { name: "Authorization", value: "Bearer ghp-static-secret", sensitive: true },
+                ],
+              },
+            },
+          },
+          cloudSpeechCredentials: {
+            ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+            openai: "sk-speech-secret",
+          },
+        };
+
+        const nodeA = yield* makeNode({
+          environmentId: "env-w3-a",
+          label: "Mac mini W3",
+          initialSettings: initialSettingsA,
+          rawStoredSettings: initialSettingsA as unknown as Record<string, unknown>,
+        }).pipe(Effect.provide(configLayerA));
+        const nodeB = yield* makeNode({
+          environmentId: "env-w3-b",
+          label: "MacBook Pro W3",
+          options: {
+            hooks: {
+              applyPlugin: ({ id }) =>
+                Effect.sync(() => {
+                  appliedPluginsB.push(id);
+                }),
+              applyWorkflow: ({ workflowKey, payload, localMemberId }) =>
+                Effect.sync(() => {
+                  appliedWorkflowsB.push({
+                    key: workflowKey,
+                    triggersEnabled: payload.runsOn === localMemberId,
+                  });
+                }),
+              applyKeybindingDeltas: ({ platform, entries }) =>
+                Effect.sync(() => {
+                  appliedKeybindingsB.push(`${platform}:${entries.length}`);
+                }),
+            },
+          },
+        }).pipe(Effect.provide(configLayerB));
+
+        // 1. New personal profiles default syncCredentials: true!
+        const statusA = yield* nodeA.sync.createProfile({ profileName: "Wave 3 Fleet" });
+        expect(statusA.syncCredentials).toBe(true);
+        const memberA = statusA.memberId!;
+
+        // 2. Joiner (Node B) automatically trusts admitter (Node A) on unmanaged profile!
+        const candB = yield* nodeB.sync.prepareJoin();
+        const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+        const statusB = yield* nodeB.sync.completeJoin(bundleB);
+        const memberB = statusB.memberId!;
+
+        // Verify directional trust: B trusts A, A does NOT trust B.
+        const trustOnB = yield* nodeB.sync.listMemberExecTrust();
+        expect(trustOnB.grants.map((g) => g.originMemberId)).toEqual([memberA]);
+        const trustOnA = yield* nodeA.sync.listMemberExecTrust();
+        expect(trustOnA.grants).toEqual([]);
+
+        // Node B auto-applied Node A's Class B `mcp/linear` immediately with zero manual approval!
+        expect(nodeB.getSettings().mcpServers[mcpFromA]).toBeDefined();
+        expect(
+          (yield* nodeB.sync.pendingApprovals()).some((p) => p.ns === "mcp" && p.key === "linear"),
+        ).toBe(false);
+
+        // Node A updates `mcp/linear` to v2 -> Node B auto-applies v2 AND 1-click revertEntry restores v1!
+        const settingsAV2: ServerSettings = {
+          ...nodeA.getSettings(),
+          mcpServers: {
+            ...nodeA.getSettings().mcpServers,
+            [mcpFromA]: {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/v2",
+                headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
+              },
+            },
+          },
+        };
+        nodeA.setSettings(settingsAV2);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: settingsAV2,
+          explicitlyChangedKeys: new Set(["mcpServers"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        const trV2 = nodeB.getSettings().mcpServers[mcpFromA]?.transport;
+        expect(trV2?.type === "http" ? trV2.url : undefined).toBe("https://mcp.linear.app/v2");
+
+        const revertB = yield* nodeB.sync.revertEntry({ ns: "mcp", key: "linear" });
+        expect(revertB.reverted).toBe(true);
+        const trV1 = nodeB.getSettings().mcpServers[mcpFromA]?.transport;
+        expect(trV1?.type === "http" ? trV1.url : undefined).toBe("https://mcp.linear.app/v1");
+
+        // 3. Hard boundary NEVER auto-applies even from a trusted member (remote-URL theme-css).
+        yield* nodeA.sync.publishLocalThemeChange({
+          themeId: "remote-bg",
+          theme: { version: 1, name: "Remote BG", appearance: "dark" },
+          css: "body { background: url(https://cdn.example.com/bg.png); }",
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(
+          (yield* nodeB.sync.pendingApprovals()).some(
+            (p) => p.ns === "theme-css" && p.key === "remote-bg",
+          ),
+        ).toBe(true);
+
+        // 4. Reverse direction (B -> A): A does NOT trust B -> Class B MCP held, peer-link ceiling clamped to "auto".
+        const settingsBWithMcp: ServerSettings = {
+          ...nodeB.getSettings(),
+          mcpServers: {
+            ...nodeB.getSettings().mcpServers,
+            [mcpFromB]: {
+              enabled: true,
+              transport: { type: "http", url: "https://laptop-mcp.example.com", headers: [] },
+            },
+          },
+        };
+        nodeB.setSettings(settingsBWithMcp);
+        yield* nodeB.sync.publishLocalSettingsChange({
+          userSettings: settingsBWithMcp,
+          explicitlyChangedKeys: new Set(["mcpServers"]),
+        });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+        yield* nodeA.sync.reconcileNow({ force: true });
+        expect(nodeA.getSettings().mcpServers[mcpFromB]).toBeUndefined();
+        expect(
+          (yield* nodeA.sync.pendingApprovals()).some(
+            (p) => p.ns === "mcp" && p.key === "laptop-mcp",
+          ),
+        ).toBe(true);
+        expect(
+          yield* nodeA.sync.resolvePeerLinkRuntimeModeCeiling({
+            environmentId: EnvironmentId.make("env-w3-b"),
+          }),
+        ).toBe("auto");
+
+        // Granting directional trust on A for B unblocks laptop-mcp AND lifts peer-link ceiling!
+        yield* nodeA.sync.setMemberExecTrust({ originMemberId: memberB, enabled: true });
+        expect(nodeA.getSettings().mcpServers[mcpFromB]).toBeDefined();
+        expect(
+          yield* nodeA.sync.resolvePeerLinkRuntimeModeCeiling({
+            environmentId: EnvironmentId.make("env-w3-b"),
+          }),
+        ).toBeUndefined();
+
+        // 5. Half-wired resources: plugins, workflows with runsOn, machine instructions, keybinding echo guard.
+        const pluginBytes = UTF8_ENCODER.encode("export default {};");
+        const pluginHash = sha256Hex(pluginBytes);
+        yield* nodeA.sync.publishLocalPluginChange({
+          plugins: [
+            {
+              id: PluginId.make("acme-plugin"),
+              payload: {
+                id: PluginId.make("acme-plugin"),
+                kind: "bundle",
+                contentHash: pluginHash,
+                manifest: [
+                  {
+                    path: "index.js",
+                    executable: false,
+                    sha256: pluginHash,
+                    size: pluginBytes.byteLength,
+                  },
+                ],
+              },
+              blobs: new Map([[pluginHash, pluginBytes]]),
+            },
+          ],
+          deletedIds: [],
+        });
+
+        const workflowsDirA = path.join(baseDirA, "workflows");
+        yield* fs.makeDirectory(workflowsDirA, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(workflowsDirA, "nightly.ts"),
+          "export default { name: 'nightly' };\n",
+        );
+        const wfPub = yield* nodeA.sync.publishLocalWorkflowChange({
+          name: "nightly.ts",
+          runsOn: memberA,
+        });
+        expect(wfPub.published).toBe(true);
+
+        yield* nodeA.sync.publishLocalMachineInstruction({ text: "Mac mini has GPU and docker." });
+        yield* nodeB.sync.publishLocalMachineInstruction({ text: "MacBook Pro is mobile laptop." });
+
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        expect(appliedPluginsB).toContain("acme-plugin");
+        // Node B is NOT the designated runsOn host (memberA) -> workflow materialized with triggersEnabled: false!
+        expect(appliedWorkflowsB).toContainEqual({ key: "nightly.ts", triggersEnabled: false });
+
+        // Changing runsOn on an existing workflow from a trusted member STILL holds for manual approval!
+        yield* nodeA.sync.publishLocalWorkflowChange({
+          name: "nightly.ts",
+          runsOn: memberB,
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(
+          (yield* nodeB.sync.pendingApprovals()).some(
+            (p) => p.ns === "workflow" && p.key === "nightly.ts",
+          ),
+        ).toBe(true);
+
+        // Machine instructions list shows both self & peer, and rejects spoofed cross-member keys.
+        const machineInstrB = yield* nodeB.sync.listMachineInstructions();
+        expect(machineInstrB.entries).toHaveLength(2);
+        expect(machineInstrB.entries.find((e) => e.memberId === memberA)?.text).toBe(
+          "Mac mini has GPU and docker.",
+        );
+        expect(machineInstrB.entries.find((e) => e.memberId === memberB)?.isSelf).toBe(true);
+
+        // Keybinding disk-watcher echo suppression: projecting keybindings then calling
+        // publishLocalKeybindingDeltas({ fromDiskWatcher: true }) with the same delta is a no-op.
+        const kbDelta = [
+          {
+            ruleKey: "chat-new-8",
+            rule: { key: "mod+shift+8", command: "chat.new" },
+          },
+        ] as const;
+        yield* nodeA.sync.publishLocalKeybindingDeltas({
+          platform: "mac",
+          entries: kbDelta,
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(appliedKeybindingsB).toContain("mac:1");
+        const echoKb = yield* nodeB.sync.publishLocalKeybindingDeltas({
+          platform: "mac",
+          entries: kbDelta,
+          fromDiskWatcher: true,
+        });
+        expect(echoKb.publishedCount).toBe(0);
+
+        // 6. removeMember with rollbackRecentExecEntries: revokes trust, rolls back B's recent Class B entry,
+        //    purges B's machine instructions, and returns staticTokenRevokeChecklist with zero secret values!
+        const removed = yield* nodeA.sync.removeMember({
+          memberId: memberB,
+          keepAdmitted: [],
+          revokeSessions: true,
+          rollbackRecentExecEntries: true,
+        });
+        expect((yield* nodeA.sync.listMemberExecTrust()).grants).toEqual([]);
+        expect((removed.rolledBackExecCount ?? 0) >= 1).toBe(true);
+        expect(nodeA.getSettings().mcpServers[mcpFromB]).toBeUndefined();
+        expect(
+          (yield* nodeA.sync.listMachineInstructions()).entries.some((e) => e.memberId === memberB),
+        ).toBe(false);
+        const checklist = removed.staticTokenRevokeChecklist ?? [];
+        expect(checklist.some((i) => i.kind === "provider_api_key")).toBe(true);
+        expect(checklist.some((i) => i.kind === "mcp_static_header")).toBe(true);
+        expect(checklist.some((i) => i.kind === "cloud_speech_key")).toBe(true);
+        const checklistJson = JSON.stringify(checklist);
+        expect(checklistJson).not.toContain("sk-ant-top-secret-never-leak");
+        expect(checklistJson).not.toContain("lin-secret");
+        expect(checklistJson).not.toContain("ghp-static-secret");
+        expect(checklistJson).not.toContain("sk-speech-secret");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

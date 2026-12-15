@@ -50,6 +50,7 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
@@ -410,6 +411,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const profileSync = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   const readiness = yield* Effect.serviceOption(McpBridgeReadiness.McpBridgeReadiness);
   // Auth runs once per request, so a response that streams on ends when the outside client's
@@ -512,7 +514,17 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       request,
     );
     if (asked === undefined) return invalidModeLimit;
-    const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
+    const limitedBase = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
+    const peerTrustCeiling =
+      Option.isSome(profileSync) &&
+      limitedBase.client?.linked === true &&
+      limitedBase.client.access === "full-access"
+        ? yield* profileSync.value.resolvePeerLinkRuntimeModeCeiling({
+            environmentId: limitedBase.client.senderThread?.environmentId,
+            label: limitedBase.client.label,
+          })
+        : undefined;
+    const limited = McpInvocationContext.withRuntimeModeCeiling(limitedBase, peerTrustCeiling);
     const { workflows, threadGroups } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;

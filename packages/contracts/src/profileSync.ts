@@ -926,14 +926,33 @@ export const ProfileSyncCompleteJoinInput = Schema.Struct({
    * compatibility with older mobile clients), preserves legacy adopt-with-overrides behavior.
    */
   keepLocalOverrides: Schema.optionalKey(Schema.Boolean),
+  /**
+   * When `true` or omitted on an unmanaged personal profile, the joiner grants directional
+   * receiver-local execution trust (`member_exec_trust`) to the admitting member(s). Set `false`
+   * to keep all Class B entries from the admitter held for manual approval. Ignored under
+   * ManagedPolicy unless `limits.sync.allowMemberExecTrust === true`.
+   */
+  trustAdmitter: Schema.optionalKey(Schema.Boolean),
 });
 export type ProfileSyncCompleteJoinInput = typeof ProfileSyncCompleteJoinInput.Type;
+
+export const ProfileSyncStaticTokenRevokeItem = Schema.Struct({
+  kind: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  target: Schema.optionalKey(TrimmedNonEmptyString),
+  revokeUrl: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ProfileSyncStaticTokenRevokeItem = typeof ProfileSyncStaticTokenRevokeItem.Type;
 
 export const ProfileSyncRemoveMemberInput = Schema.Struct({
   memberId: ProfileMemberId,
   keepAdmitted: Schema.Array(ProfileMemberId),
   reason: Schema.optionalKey(Schema.String),
   revokeSessions: Schema.optionalKey(Schema.Boolean),
+  /** When true, roll back recent Class B exec entries authored by the removed member. */
+  rollbackRecentExecEntries: Schema.optionalKey(Schema.Boolean),
+  /** Lookback window (ms) for `rollbackRecentExecEntries`; defaults to 24 hours. */
+  rollbackWindowMs: Schema.optionalKey(PositiveInt),
 });
 export type ProfileSyncRemoveMemberInput = typeof ProfileSyncRemoveMemberInput.Type;
 
@@ -945,6 +964,8 @@ export const ProfileSyncRemoveMemberResult = Schema.Struct({
   revokedPeerLink: Schema.Boolean,
   revokedSessionCount: NonNegativeInt,
   rotatedRelayKey: Schema.Boolean,
+  rolledBackExecCount: Schema.optionalKey(NonNegativeInt),
+  staticTokenRevokeChecklist: Schema.optionalKey(Schema.Array(ProfileSyncStaticTokenRevokeItem)),
 });
 export type ProfileSyncRemoveMemberResult = typeof ProfileSyncRemoveMemberResult.Type;
 
@@ -1088,6 +1109,48 @@ export const ProfileSyncTrustSkillOriginResult = Schema.Struct({
   enabled: Schema.Boolean,
 });
 export type ProfileSyncTrustSkillOriginResult = typeof ProfileSyncTrustSkillOriginResult.Type;
+
+export const ProfileSyncMemberExecTrustGrant = Schema.Struct({
+  originMemberId: ProfileMemberId,
+  originSignPubHex: TrimmedNonEmptyString,
+  label: Schema.optionalKey(TrimmedNonEmptyString),
+  grantedAt: IsoDateTime,
+});
+export type ProfileSyncMemberExecTrustGrant = typeof ProfileSyncMemberExecTrustGrant.Type;
+
+export const ProfileSyncListMemberExecTrustResult = Schema.Struct({
+  grants: Schema.Array(ProfileSyncMemberExecTrustGrant),
+  policyDeniedReason: Schema.optionalKey(Schema.String),
+});
+export type ProfileSyncListMemberExecTrustResult = typeof ProfileSyncListMemberExecTrustResult.Type;
+
+export const ProfileSyncSetMemberExecTrustInput = Schema.Struct({
+  originMemberId: ProfileMemberId,
+  enabled: Schema.Boolean,
+});
+export type ProfileSyncSetMemberExecTrustInput = typeof ProfileSyncSetMemberExecTrustInput.Type;
+
+export const ProfileSyncSetMemberExecTrustResult = Schema.Struct({
+  originMemberId: ProfileMemberId,
+  originSignPubHex: Schema.String,
+  enabled: Schema.Boolean,
+});
+export type ProfileSyncSetMemberExecTrustResult = typeof ProfileSyncSetMemberExecTrustResult.Type;
+
+export const ProfileSyncMachineInstructionEntry = Schema.Struct({
+  memberId: ProfileMemberId,
+  label: TrimmedNonEmptyString,
+  text: Schema.String,
+  updatedAt: IsoDateTime,
+  isSelf: Schema.Boolean,
+});
+export type ProfileSyncMachineInstructionEntry = typeof ProfileSyncMachineInstructionEntry.Type;
+
+export const ProfileSyncListMachineInstructionsResult = Schema.Struct({
+  entries: Schema.Array(ProfileSyncMachineInstructionEntry),
+});
+export type ProfileSyncListMachineInstructionsResult =
+  typeof ProfileSyncListMachineInstructionsResult.Type;
 
 export const ProfileSyncRollbackSkillInput = Schema.Struct({
   skillSlug: TrimmedNonEmptyString,

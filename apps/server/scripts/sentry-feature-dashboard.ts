@@ -204,6 +204,11 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         ["provider", "part"],
         "categorical_bar",
       ),
+    ],
+  },
+  {
+    title: `${DASHBOARD_TITLE}: Profile Sync`,
+    widgets: [
       widget(
         "Profile sync sessions",
         FeatureMetrics.profileSyncSessions,
@@ -269,6 +274,12 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         "Profile sync session lifecycle",
         FeatureMetrics.profileSyncSessionFallback,
         ["reason"],
+        "categorical_bar",
+      ),
+      widget(
+        "Profile sync member execution trust",
+        FeatureMetrics.profileSyncMemberExecTrust,
+        ["action", "namespace"],
         "categorical_bar",
       ),
     ],

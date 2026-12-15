@@ -3214,7 +3214,26 @@ export const layerWsRpc = (
         [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
         [WS_METHODS.issuesReact]: (input) => issues.react(input),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
-        [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
+        [WS_METHODS.issueTrackersConnect]: Effect.fnUntraced(function* (input) {
+          const result = yield* issueTrackers.connect(input);
+          if (Option.isSome(profileSyncOpt)) {
+            yield* profileSyncOpt.value
+              .publishLocalIssueTrackerAccount({
+                tracker: input.tracker,
+                accountId: result.accountId ?? input.accountId ?? null,
+                deleted: input.token === null,
+              })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    "Failed to publish issue tracker account change to profile sync",
+                    { tracker: input.tracker, error },
+                  ),
+                ),
+              );
+          }
+          return result;
+        }),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) => {
           const dispatchClientCommand = (client: OrchestrationV2Command) =>
@@ -3722,9 +3741,36 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsCancel]: (input) =>
           workflows.cancel(input.runId, input.reason).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsGetDefinition]: (_input) => workflowDefinitions.read,
-        [WS_METHODS.workflowsSaveDefinition]: (input) =>
-          workflowDefinitions.save(input.name, input.source),
-        [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.workflowsSaveDefinition]: Effect.fnUntraced(function* (input) {
+          const result = yield* workflowDefinitions.save(input.name, input.source);
+          if (Option.isSome(profileSyncOpt) && result.problems.length === 0) {
+            yield* profileSyncOpt.value.publishLocalWorkflowChange({ name: input.name }).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to publish saved workflow definition to profile sync", {
+                  name: input.name,
+                  error,
+                }),
+              ),
+            );
+          }
+          return result;
+        }),
+        [WS_METHODS.workflowsDeleteDefinition]: Effect.fnUntraced(function* (input) {
+          const result = yield* workflowDefinitions.remove(input.name);
+          if (Option.isSome(profileSyncOpt) && result.problems.length === 0) {
+            yield* profileSyncOpt.value
+              .publishLocalWorkflowChange({ name: input.name, deleted: true })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    "Failed to publish deleted workflow definition to profile sync",
+                    { name: input.name, error },
+                  ),
+                ),
+              );
+          }
+          return result;
+        }),
         [WS_METHODS.workflowsGetControlState]: (input) =>
           Option.isSome(workflowTriggerControlOpt)
             ? Effect.gen(function* () {
@@ -4762,7 +4808,22 @@ export const layerWsRpc = (
           }),
         [WS_METHODS.threadScriptStateClear]: () => Effect.succeed({}),
         [WS_METHODS.instructionsRead]: (input) => instructions.read(input),
-        [WS_METHODS.instructionsWrite]: (input) => instructions.write(input),
+        [WS_METHODS.instructionsWrite]: Effect.fnUntraced(function* (input) {
+          const written = yield* instructions.write(input);
+          if (input.scope.type === "environment" && Option.isSome(profileSyncOpt)) {
+            yield* profileSyncOpt.value
+              .publishLocalMachineInstruction({ text: written.entry.text })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    "Failed to publish local machine instructions mirror to profile sync",
+                    { error },
+                  ),
+                ),
+              );
+          }
+          return written;
+        }),
         [WS_METHODS.instructionsSubscribe]: () => Stream.unwrap(instructions.subscribeChanges),
         [WS_METHODS.instructionsReadShared]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -4855,6 +4916,9 @@ export const layerWsRpc = (
                 ...(input.origins !== undefined ? { origins: input.origins } : {}),
                 ...(input.keepLocalOverrides !== undefined
                   ? { keepLocalOverrides: input.keepLocalOverrides }
+                  : {}),
+                ...(input.trustAdmitter !== undefined
+                  ? { trustAdmitter: input.trustAdmitter }
                   : {}),
               }),
             ),
@@ -5004,6 +5068,12 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.profileSyncListMemberDigests]: () =>
           requireProfileSync.pipe(Effect.flatMap((sync) => sync.listMemberDigests())),
+        [WS_METHODS.profileSyncListMemberExecTrust]: () =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.listMemberExecTrust())),
+        [WS_METHODS.profileSyncSetMemberExecTrust]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.setMemberExecTrust(input))),
+        [WS_METHODS.profileSyncListMachineInstructions]: () =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.listMachineInstructions())),
         [WS_METHODS.profileSyncVouchClientSession]: (input) =>
           requireProfileSync.pipe(
             Effect.flatMap((sync) =>
@@ -5514,6 +5584,21 @@ export const layerWsRpc = (
                 projectId: mutation.projectId,
               },
               bindingHookDeps,
+            );
+          }
+          if (
+            mutation.type === "project.update" &&
+            result !== undefined &&
+            Option.isSome(profileSyncOpt) &&
+            (mutation.projectIcon !== undefined || mutation.trackedFolders !== undefined)
+          ) {
+            yield* profileSyncOpt.value.publishLocalProjectMetadataForProject(result.id).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to publish synced project metadata (icon/folders)", {
+                  projectId: result.id,
+                  error,
+                }),
+              ),
             );
           }
           return result;

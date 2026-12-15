@@ -142,8 +142,10 @@ import {
   ProfileSyncImportBackupResult,
   ProfileSyncLeaveInput,
   ProfileSyncLeaveResult,
+  ProfileSyncListMachineInstructionsResult,
   ProfileSyncListMachineOverridesResult,
   ProfileSyncListMemberDigestsResult,
+  ProfileSyncListMemberExecTrustResult,
   ProfileSyncMachineOverrideResult,
   ProfileSyncMembersResult,
   ProfileSyncOfferRouteInput,
@@ -167,6 +169,8 @@ import {
   ProfileSyncRevertEntryResult,
   ProfileSyncSetCredentialSyncInput,
   ProfileSyncSetCredentialSyncResult,
+  ProfileSyncSetMemberExecTrustInput,
+  ProfileSyncSetMemberExecTrustResult,
   ProfileSyncResolveDisputeInput,
   ProfileSyncResolveDisputeResult,
   ProfileSyncRollbackSkillInput,
@@ -996,6 +1000,9 @@ export const WS_METHODS = {
   profileSyncWriteClientPrefsV2: "profileSync.writeClientPrefsV2",
   profileSyncSubscribeClientPrefs: "profileSync.subscribeClientPrefs",
   profileSyncListMemberDigests: "profileSync.listMemberDigests",
+  profileSyncListMemberExecTrust: "profileSync.listMemberExecTrust",
+  profileSyncSetMemberExecTrust: "profileSync.setMemberExecTrust",
+  profileSyncListMachineInstructions: "profileSync.listMachineInstructions",
   profileSyncVouchClientSession: "profileSync.vouchClientSession",
   profileSyncConfigureRelay: "profileSync.configureRelay",
   profileSyncExportBackup: "profileSync.exportBackup",
@@ -3476,6 +3483,27 @@ const WsProfileSyncListMemberDigestsRpc = Rpc.make(WS_METHODS.profileSyncListMem
   error: ProfileSyncRpcError,
 });
 
+const WsProfileSyncListMemberExecTrustRpc = Rpc.make(WS_METHODS.profileSyncListMemberExecTrust, {
+  payload: Schema.Struct({}),
+  success: ProfileSyncListMemberExecTrustResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncSetMemberExecTrustRpc = Rpc.make(WS_METHODS.profileSyncSetMemberExecTrust, {
+  payload: ProfileSyncSetMemberExecTrustInput,
+  success: ProfileSyncSetMemberExecTrustResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncListMachineInstructionsRpc = Rpc.make(
+  WS_METHODS.profileSyncListMachineInstructions,
+  {
+    payload: Schema.Struct({}),
+    success: ProfileSyncListMachineInstructionsResult,
+    error: ProfileSyncRpcError,
+  },
+);
+
 const WsProfileSyncVouchClientSessionRpc = Rpc.make(WS_METHODS.profileSyncVouchClientSession, {
   payload: ProfileSyncVouchClientSessionInput,
   success: ProfileSyncVouchClientSessionResult,
@@ -3979,6 +4007,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProfileSyncWriteClientPrefsV2Rpc,
   WsProfileSyncSubscribeClientPrefsRpc,
   WsProfileSyncListMemberDigestsRpc,
+  WsProfileSyncListMemberExecTrustRpc,
+  WsProfileSyncSetMemberExecTrustRpc,
+  WsProfileSyncListMachineInstructionsRpc,
   WsProfileSyncVouchClientSessionRpc,
   WsProfileSyncConfigureRelayRpc,
   WsProfileSyncExportBackupRpc,

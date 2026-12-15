@@ -165,6 +165,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncStartCleanEpoch]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncConfigureRelay]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncSetCredentialSync]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncSetMemberExecTrust]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncExportBackup]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncImportBackup]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncVouchClientSession]: AuthAccessWriteScope,

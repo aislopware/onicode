@@ -307,6 +307,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   profileSyncMemberDigests: Schema.optionalKey(Schema.Boolean),
   /** Server supports member-vouched client session exchange (`/api/profile-sync/vouch-exchange`). */
   profileSyncVouchSession: Schema.optionalKey(Schema.Boolean),
+  /** Server supports directional receiver-local member execution trust (`member_exec_trust`). */
+  profileSyncMemberExecTrust: Schema.optionalKey(Schema.Boolean),
   /** Server accepts `/profile-sync/pipe` blind E2E SIGMA-I pipes for remote-only desktops. */
   profilePipe: Schema.optionalKey(Schema.Boolean),
 });
