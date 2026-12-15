@@ -246,8 +246,18 @@ function wrapCommandForCompletion(
 ): string {
   const body = command.replace(/\r?\n/g, "\r");
   switch (shell) {
-    case "powershell":
-      return `$global:LASTEXITCODE = $null; & {\r${body}\r}; if ($null -ne $LASTEXITCODE) { $__oniExit = $LASTEXITCODE } elseif ($?) { $__oniExit = 0 } else { $__oniExit = 1 }; Write-Host "${sentinel}$__oniExit"`;
+    case "powershell": {
+      // PowerShell also reads typographic apostrophes as single quotes.
+      const script = `\r${body}\r`.replace(/['\u2018-\u201b]/g, "$&$&");
+      return [
+        `$global:LASTEXITCODE = $null; $global:__oniok = $null; $__onis = '${script}'`,
+        // Parse the script at run time: a syntax error or a throw would otherwise drop the sentinel.
+        // Only the script itself sees its `$?`: record it at the end of its last block, inside a named block's braces.
+        // A native success leaves `$LASTEXITCODE` at 0 through a later cmdlet failure, so a zero code defers to `$?`.
+        "try { $__onia = [scriptblock]::Create($__onis).Ast; $__onie = @($__onia.EndBlock, $__onia.ProcessBlock, $__onia.BeginBlock) | Where-Object { $_ } | Select-Object -First 1; if ($__onie) { $__onis = $__onis.Insert($__onie.Extent.EndOffset - [int](-not $__onie.Unnamed), [char]13 + '$global:__oniok = $?' + [char]13) }; & ([scriptblock]::Create($__onis)); $__onic = if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $__oniok) { 1 } else { 0 } } catch { $_ | Out-Host; $__onic = 1 }",
+        `Write-Host "${sentinel}$__onic"`,
+      ].join("; ");
+    }
     case "fish":
       return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
