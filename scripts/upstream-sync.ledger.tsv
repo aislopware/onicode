@@ -9638,3 +9638,4 @@ ed917ee4b8	take	perf(cli): skip the message page for thread show --messages 0 (#
 8a6dda0df6	skip	Revert Pair B: bit-for-bit revert of skipped #3763+#3806; preserves PR #1012/#1117/#1120 pooled usage UI
 3c28bc5062	take	Replace project icon with multi-select checkbox in place on mobile thread rows preserving ThreadSelectionCheckbox and style
 da61353566	take	Add scrollbar-gutter-stable to HtmlRenderDialog preserving Capy ring-border
+96b8ff602d	take	fix(client-runtime): thread cache write order no longer keeps tickets after saves finish (#55806) (omitted removed: apps/mobile-nitro/src/connection/cache.ts)
