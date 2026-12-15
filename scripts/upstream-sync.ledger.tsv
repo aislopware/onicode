@@ -9512,3 +9512,4 @@ f899b4e929	take	Ported PendingHandoffIndex as Migration 170 on (thread_id) only 
 dc0603efba	take	perf(vcs): keep the untracked totals backoff while roots change (#55531)
 597f909ce7	take	fix(mobile): iOS read aloud plays above 1× and follows mid-reply speed changes (#55554)
 9689dc60b0	take	perf(shared): speed up large plain-text command output (#55519)
+aed12d0bd4	skip	Upstream contributor vouch list .github/VOUCHED.td absent on Onicode
