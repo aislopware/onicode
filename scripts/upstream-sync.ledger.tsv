@@ -9283,3 +9283,4 @@ f492c28a59	take	Hybrid Adopt-vs-Keep: kept Onicode icon-in-footer placement, kin
 d6f205312c	skip	Adopt-vs-Keep: Onicode already uses IDLE_SIDEBAR_SORTING_STRATEGY in Sidebar.drag.ts + Sidebar.tsx preserving Sidebar React Compiler memoization
 cdbe14b522	take	perf(server): commit diffs open with one fewer git spawn (#55095)
 094af77839	take	Kept Onicode up.test.ts cases alongside multiline punctuation key test with ONICODE_LAN
+80eaf356b2	take	Kept IconComponent from ~/icons and showFrom handoff guard

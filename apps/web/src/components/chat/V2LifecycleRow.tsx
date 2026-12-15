@@ -753,10 +753,9 @@ export function HandoffRow(props: {
     <TimelineSystemDivider
       label={label}
       icon={ArrowRightLeftIcon}
-      showDetailSeparator={false}
       tone={props.failed ? "danger" : "neutral"}
       detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
           {showFrom
             ? fromEndpoints.map((endpoint, index) => (
                 <span
