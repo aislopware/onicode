@@ -1,7 +1,8 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { managedUpdatesDenial } from "@onicode/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState, EnvironmentId } from "@onicode/contracts";
-import { TriangleAlertIcon } from "~/icons";
+import { desktopDownloadPage } from "@onicode/shared/cliRelease";
+import { CircleArrowUpIcon, TriangleAlertIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
@@ -41,14 +42,22 @@ import {
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
   isThreadBusyForRestart,
+  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
 import { showDesktopUpdatePrompt } from "../desktopUpdate.toast";
-import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
+import { providerUpdateCheckFailedAtom, useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
-import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Button } from "../ui/button";
+import {
+  Popover,
+  PopoverCreateHandle,
+  PopoverPopup,
+  PopoverTitle,
+  PopoverTrigger,
+} from "../ui/popover";
 import { SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -249,6 +258,50 @@ export async function installLocalUpdateWithNotice(
   return installed;
 }
 
+function ManualUpdateNotice({ version }: { version: string }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [dismissed, dismiss] = useLocalStorage(
+    "onicode:dismissed-manual-update",
+    "",
+    Schema.String,
+  );
+  if (dismissed === version) return null;
+  const title = gt`Update ${{ version }} available`;
+  return (
+    <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button
+              variant="warning-outline"
+              size="icon-sm-pill"
+              aria-label={gt`Manual update required`}
+            />
+          }
+        >
+          <CircleArrowUpIcon />
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="end" width="md">
+          <PopoverTitle>{title}</PopoverTitle>
+          <p className="mt-2 text-sm text-muted-foreground">{messages(manualUpdateGuidance)}</p>
+          <div className="mt-3 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => dismiss(version)}>
+              <T>Dismiss</T>
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void ensureLocalApi().shell.openExternal(desktopDownloadPage())}
+            >
+              <T>Open downloads</T>
+            </Button>
+          </div>
+        </PopoverPopup>
+      </Popover>
+    </SidebarMenuItem>
+  );
+}
+
 export function SidebarUpdatePill() {
   return <SidebarUpdateControl />;
 }
@@ -277,7 +330,7 @@ function SidebarUpdateControl() {
   const releaseNotesTriggerId = useId();
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 
-  const updateStatus = state?.status;
+  const updateStatus = state?.enabled ? state.status : undefined;
   const [isCheckAnimationLatched, setIsCheckAnimationLatched] = useState(
     () => !prefersReducedMotion && updateStatus === "checking",
   );
@@ -300,6 +353,7 @@ function SidebarUpdateControl() {
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
   const everything = useUpdateEverything(localUpdateVersion);
   const checkProviderUpdates = useCheckProviderUpdates();
+  const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
   const runsEverything = everything.hasUpdates && !isDownloading;
   // A local update alone still confirms through the dialog when it would leave servers behind.
   const confirmsEverything =
@@ -311,7 +365,7 @@ function SidebarUpdateControl() {
   const isRunningEverything = run !== null;
   const showCheckIcon = shouldShowDesktopUpdateCheckIcon({
     isAnimationLatched: isCheckAnimationLatched,
-    isChecking: state?.status === "checking" || isCheckingProviders,
+    isChecking: updateStatus === "checking" || isCheckingProviders,
     prefersReducedMotion,
   });
   const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({
@@ -575,7 +629,7 @@ function SidebarUpdateControl() {
   const handleCheckAnimationIteration = () => {
     setIsCheckAnimationLatched(
       shouldContinueDesktopUpdateCheckAnimation({
-        isChecking: state?.status === "checking" || isCheckingProviders,
+        isChecking: updateStatus === "checking" || isCheckingProviders,
         prefersReducedMotion,
       }),
     );
@@ -590,6 +644,8 @@ function SidebarUpdateControl() {
       status={iconStatus}
     />
   );
+  const manualVersion =
+    state?.status === "manual" && !updatesDenial ? state.availableVersion : null;
   const confirmDialog = (
     <UpdateEverythingDialog
       open={isConfirmingEverything}
@@ -598,15 +654,22 @@ function SidebarUpdateControl() {
       serversOnly={localUpdateVersion === null}
       providerCount={everything.providerCount}
       rows={everything.rows}
+      notes={
+        manualVersion
+          ? [gt`Update Onicode to ${{ version: manualVersion }} manually on this machine.`]
+          : []
+      }
       restarts={everything.restarts}
       checking={providerCheck === "dialog"}
       onConfirm={() => void runEverything()}
     />
   );
 
-  const canShowIdleDesktopUpdate =
-    state !== null && getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
-  const showControl = canShowIdleDesktopUpdate || showUpdateDetails || showCheckIcon;
+  const canRetryUpdateCheck =
+    state?.enabled === true &&
+    (state.status === "error" || providerCheckFailed) &&
+    getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
+  const showControl = canRetryUpdateCheck || showUpdateDetails || showCheckIcon;
 
   if (run !== null) {
     const local: UpdateRunLocalState =
@@ -689,8 +752,12 @@ function SidebarUpdateControl() {
 
   return (
     <>
+      {manualVersion && state && !run ? <ManualUpdateNotice version={manualVersion} /> : null}
       {showControl ? (
-        <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
+        <SidebarMenuItem
+          data-sidebar-update=""
+          className="ms-auto shrink-0 [[data-sidebar-update]+&]:ms-0"
+        >
           <Popover
             handle={releaseNotesPopoverHandle}
             open={releaseNotesOpen && showReleaseNotesPopover}

@@ -4,7 +4,7 @@ import {
   type AgentMcpServer,
   type McpServerConfig,
 } from "@onicode/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   agentMcpServerOffPatch,
@@ -150,6 +150,24 @@ describe("MCP server form", () => {
     expect(
       draftProblem({ ...draft, url: "tracker.example/mcp?token=${MCP_TOKEN}" }, new Set()),
     ).toMatchObject({ field: "url", reason: "invalid" });
+  });
+
+  it("validates URLs in browsers without URL.canParse", () => {
+    const canParse = vi.spyOn(URL, "canParse").mockImplementation(() => {
+      throw new TypeError("URL.canParse is not a function");
+    });
+    try {
+      const draft = draftOf("tracker", saved.transport);
+      expect(draftProblem(draft, new Set())).toBeUndefined();
+      expect(
+        draftProblem(
+          { ...draft, oauth: { ...draft.oauth, manual: true, issuer: "ftp://issuer.example" } },
+          new Set(),
+        ),
+      ).toMatchObject({ field: "issuer", reason: "invalid" });
+    } finally {
+      canParse.mockRestore();
+    }
   });
 
   it("requires sign-out when an HTTP server moves URL, switches to stdio, or changes OAuth client", () => {

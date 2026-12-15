@@ -576,7 +576,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       function (cwd, branch, options) {
         // The caller checked before taking the checkout, and another Git action may have moved it since.
         const pullIfEligible = Effect.gen(function* () {
-          const local = yield* git.statusDetailsLocal(cwd);
+          const local = yield* git.statusDetailsLocal(cwd, { includeNumstat: false });
           if (
             !local.isRepo ||
             local.branch !== branch ||

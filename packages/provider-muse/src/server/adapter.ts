@@ -26,7 +26,7 @@ import {
 } from "@onicode/contracts";
 import type { MuseSettings } from "../settings.ts";
 import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
-import { AgentScope } from "@onicode/shared/AgentScope";
+import { AgentScope, trackAgentProcess } from "@onicode/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@onicode/shared/model";
 import { formatDuration } from "@onicode/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
@@ -1879,9 +1879,12 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 onProcessExit: (exit) => {
                   Deferred.doneUnsafe(processExited, Effect.succeed(exit));
                 },
-                ...(scopeUnit === undefined
-                  ? {}
-                  : { onProcessSpawn: (pid) => runSync(agentScope.hold(scopeUnit, pid)) }),
+                onProcessSpawn: (pid) =>
+                  runSync(
+                    scopeUnit === undefined
+                      ? trackAgentProcess(agentScope, nextScope, pid, "muse", input.threadId)
+                      : agentScope.hold(scopeUnit, pid),
+                  ),
               },
               options.createHost,
             ).pipe(

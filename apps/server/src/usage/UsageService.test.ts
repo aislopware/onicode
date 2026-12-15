@@ -115,7 +115,7 @@ function claudeLine(
 }
 
 /** One content-block line of message `msg_1`; Claude Code writes several per message. */
-function claudeCopy(usage: Readonly<Record<string, number>>): string {
+function claudeCopy(usage: Readonly<Record<string, unknown>>): string {
   return `${JSON.stringify({
     type: "assistant",
     timestamp: "2026-08-01T10:00:00Z",
@@ -132,7 +132,11 @@ const PARTIAL_USAGE = {
   cache_read_input_tokens: 67934,
   output_tokens: 3,
 };
-const COMPLETE_USAGE = { ...PARTIAL_USAGE, output_tokens: 264 };
+const COMPLETE_USAGE = {
+  ...PARTIAL_USAGE,
+  output_tokens: 264,
+  output_tokens_details: { thinking_tokens: 120 },
+};
 const COPY_RATES = {
   "claude-fable-5": {
     input_cost_per_token: 1e-5,
@@ -147,7 +151,7 @@ const COMPLETE_TOTALS = {
   cachedInputTokens: 67934,
   cacheCreationTokens: 1097,
   outputTokens: 264,
-  reasoningTokens: 0,
+  reasoningTokens: 120,
 };
 
 const WINDOW: UsageSummaryInput = {
@@ -2322,7 +2326,7 @@ describe("UsageService", () => {
                 Number(inserted.lastInsertRowid),
                 NodeZlib.zstdCompressSync(
                   Buffer.from(
-                    '{"version":19,"models":[],"sessions":[],"file":{"r":"broken"}}',
+                    '{"version":20,"models":[],"sessions":[],"file":{"r":"broken"}}',
                     "utf8",
                   ),
                 ),
@@ -2644,6 +2648,7 @@ describe("UsageService", () => {
           );
           const replaced = yield* restarted.readSummary(WINDOW);
           assert.strictEqual(totalOutputTokens(replaced), 3 + 7 + 5);
+          assert.strictEqual(replaced.buckets[0]?.totals.reasoningTokens, 0);
           assert.strictEqual(replaced.buckets[0]?.records, 3);
 
           yield* Effect.promise(() => NodeFSP.appendFile(transcript, complete.trimEnd()));
@@ -2803,7 +2808,7 @@ describe("UsageService", () => {
             60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v19.json");
+          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v20.json");
           const entries = yield* Effect.promise(() => NodeFSP.readdir(stateDir));
           assert.include(entries, USAGE_CACHE_DB_FILE_NAME);
           assert.deepStrictEqual(

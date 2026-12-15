@@ -9,6 +9,7 @@ import { normalizeThreadPullRequestKey } from "@onicode/client-runtime/thread-pu
 import { allowsSinglePullRequestAutoMergeCancel } from "@onicode/client-runtime/pull-request-stack-actions";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
+import { pullRequestReferenceHostTarget } from "@onicode/client-runtime/change-request-links";
 import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
   executeAtomQuery,
@@ -162,7 +163,6 @@ import {
   mergeHeadPin,
   seenPullRequestHead,
   readableFailure,
-  pullRequestReferenceHostTarget,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
   resolvePullRequestViewerReview,

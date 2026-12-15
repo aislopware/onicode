@@ -49,6 +49,37 @@ describe("DesktopUpdates", () => {
     }),
   );
 
+  it.effect("checks an extracted AppImage without allowing a local or remote install", () => {
+    const harness = makeHarness({
+      platform: "linux",
+      extractedAppImage: true,
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const desktop = yield* DesktopState.DesktopState;
+        assert.isFalse(yield* Ref.get(desktop.canInstallUpdates));
+        assert.isTrue((yield* updates.check("menu")).checked);
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        const offer = yield* updates.getState;
+        assert.equal(offer.status, "manual");
+        assert.equal(offer.availableVersion, "1.2.4");
+        assert.isFalse(offer.enabled);
+        assert.isFalse((yield* updates.download).accepted);
+        assert.isFalse((yield* updates.install).accepted);
+        assert.equal(harness.downloadCount(), 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+        harness.emit("update-not-available", {});
+        yield* flushCallbacks;
+        const withdrawn = yield* updates.getState;
+        assert.equal(withdrawn.status, "up-to-date");
+        assert.isNull(withdrawn.availableVersion);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("keeps the disabled reason available after configuration", () => {
     const harness = makeHarness({ env: { ONICODE_DISABLE_AUTO_UPDATE: "true" } });
     const reason = "Automatic updates are disabled by the ONICODE_DISABLE_AUTO_UPDATE setting.";

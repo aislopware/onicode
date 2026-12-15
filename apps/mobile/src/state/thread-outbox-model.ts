@@ -29,6 +29,7 @@ import {
   type ThreadAccountRouting as ThreadAccountRoutingType,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
+import { normalizeQueuedCodexEffort } from "@onicode/shared/model";
 
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import { withImplicitFastModeSelection } from "../lib/providerOptions";
@@ -136,19 +137,21 @@ export function resolveQueuedThreadSettings(
   thread: ThreadSettingsSnapshot,
   providers: ReadonlyArray<
     Pick<ServerProvider, "instanceId" | "showInteractionModeToggle"> & {
+      readonly driver?: ServerProvider["driver"];
       readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "capabilities">>;
     }
   > = [],
 ): ThreadSettingsSnapshot {
-  const modelSelection = withImplicitFastModeSelection(
-    message.modelSelection ?? thread.modelSelection,
-    providers,
-  );
-  const provider = providers.find(
-    (candidate) => candidate.instanceId === modelSelection.instanceId,
-  );
+  const selection = message.modelSelection ?? thread.modelSelection;
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
   return {
-    modelSelection,
+    modelSelection:
+      provider?.driver === "codex"
+        ? normalizeQueuedCodexEffort(
+            selection,
+            provider.models.find((model) => model.slug === selection.model)?.capabilities,
+          )
+        : withImplicitFastModeSelection(selection, providers),
     runtimeMode: message.runtimeMode ?? thread.runtimeMode,
     interactionMode: resolveProviderInteractionMode(
       provider,

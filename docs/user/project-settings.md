@@ -125,6 +125,12 @@ Webhook tasks only run when their URL is called, so they can't be run
 immediately.
 Leaving an edited form asks before discarding unsaved changes.
 
+A successful scheduled run with no reply (for example, a check that found nothing) moves its thread
+to Settled without a completion alert, even if the thread was active. The thread stays if, for
+example, it is pinned, snoozed, has auto-settle turned off for that thread, watches a pull request,
+or waits on you or on work. If that changes later, the earlier check does not settle it. A reply, a
+failure, or a question works as usual.
+
 ## Webhook automations
 
 In **Settings → Scheduled tasks**, choose **On webhook**

@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { desktopDownloadPage } from "@onicode/shared/cliRelease";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -92,6 +93,24 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       ),
       buttons: [m(msg("OK"))],
     });
+  } else if (updateState.status === "manual" && updateState.availableVersion) {
+    const { response } = yield* electronDialog.showMessageBox({
+      type: "info",
+      title: m(msg("Manual update required")),
+      message: m(msg`Onicode ${{ version: updateState.availableVersion }} is available.`),
+      detail: m(
+        msg(
+          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+        ),
+      ),
+      buttons: [m(msg("Open downloads")), m(msg("Later"))],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 0) {
+      const shell = yield* ElectronShell.ElectronShell;
+      yield* shell.openExternal(desktopDownloadPage());
+    }
   } else if (updateState.status === "available" || updateState.status === "downloading") {
     yield* electronDialog.showMessageBox({
       type: "info",

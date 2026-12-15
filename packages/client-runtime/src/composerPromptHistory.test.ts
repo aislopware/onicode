@@ -59,6 +59,19 @@ describe("recallableComposerPrompt", () => {
       ),
     ).toBe("email@build:7");
   });
+
+  it("strips only real trailing review comments", () => {
+    const review = (note: string) =>
+      `<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">${note}</review_comment>`;
+    const prose = "Handle <review_comment> tags:";
+    expect(recallableComposerPrompt(`${prose}\n\n${review("note")}`)).toBe(prose);
+    const fenced = review("\n```diff\n+</review_comment>\n```\n");
+    expect(recallableComposerPrompt(`Fix\n${review("a")}\n${fenced}`)).toBe("Fix");
+    const bigDiff = review(`\n\`\`\`diff\n${"x".repeat(32_001)}\n\`\`\`\n`);
+    expect(recallableComposerPrompt(`Fix\n${bigDiff}`)).toBe("Fix");
+    const example = "Use <review_comment>example</review_comment>";
+    expect(recallableComposerPrompt(example)).toBe(example);
+  });
   it("strips legacy send-time context blocks and the ultrathink prefix", () => {
     const sent =
       "Ultrathink:\nInvestigate this\n\n<terminal_context>\n- Terminal 1 lines 12-13:\n  12 | git status\n  13 | On branch main\n</terminal_context>\n\n<element_context>\n- <button>:\n  url: https://example.com\n</element_context>";
@@ -82,7 +95,8 @@ describe("recallableComposerPrompt", () => {
   });
 
   it("strips only review comments appended at the end", () => {
-    const block = '<review_comment filePath="src/app.ts">Keep this configurable.</review_comment>';
+    const block =
+      '<review_comment sectionId="s" filePath="src/app.ts" startIndex="1" endIndex="1">Keep this configurable.</review_comment>';
     expect(recallableComposerPrompt("Please update this.\n\n" + block)).toBe("Please update this.");
     const midPrompt = "Before\n\n" + block + "\n\nAfter";
     expect(recallableComposerPrompt(midPrompt)).toBe(midPrompt);

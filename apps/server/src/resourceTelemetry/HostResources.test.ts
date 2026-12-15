@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
+import { hostPressureWarningKinds } from "@onicode/contracts";
 import * as AgentScope from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -1081,11 +1082,11 @@ const answersOnce = (level: number) => {
   });
 };
 
-const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
+const layerDarwin = (monitor: Partial<NativeTelemetryClient.NativeTelemetryClient["Service"]>) =>
   HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NativeTelemetryClient.layerTest({ memoryPressureLevel }),
+        NativeTelemetryClient.layerTest(monitor),
         Layer.succeed(HostProcess.Platform, "darwin"),
         layerWorkspace(),
         FileSystem.layerNoop({}),
@@ -1100,6 +1101,33 @@ const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
   );
 
 describe("HostResources pressure on macOS", () => {
+  it.effect("keeps critical pressure visible but only warns above 8 GiB across the app", () => {
+    let bytes = 2 * GiB;
+    return Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      // First darwin pressure sample pairs a 200ms host CPU reading before sleeping 5s.
+      yield* TestClock.adjust("5200 millis");
+      const pressures = yield* Fiber.join(samples);
+      expect(pressures.map((p) => p.memory)).toEqual(["severe", "severe"]);
+      expect(pressures.map(hostPressureWarningKinds)).toEqual([[], ["memory"]]);
+    }).pipe(
+      Effect.provide(
+        layerDarwin({
+          memoryPressureLevel: Effect.succeed(4),
+          processFootprints: Effect.sync(() => [
+            { pid: 1, ppid: 0, name: "desktop", footprintBytes: bytes++ },
+            { pid: 2, ppid: 1, name: "agent", footprintBytes: 6 * GiB },
+          ]),
+        }),
+      ),
+    );
+  });
+
   it.effect("reads the level from the running sidecar instead of spawning sysctl", () =>
     Effect.gen(function* () {
       setup();
@@ -1115,7 +1143,7 @@ describe("HostResources pressure on macOS", () => {
         "severe",
         "none",
       ]);
-    }).pipe(Effect.provide(layerDarwin(answersOnce(4)))),
+    }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: answersOnce(4) }))),
   );
 
   it.effect("does not show again an overload that ended while nobody watched", () =>
@@ -1135,7 +1163,7 @@ describe("HostResources pressure on macOS", () => {
       yield* TestClock.adjust("200 millis");
       const [first] = yield* Fiber.join(reconnect);
       expect([first?.cpu, first?.severeSince]).toEqual(["none", {}]);
-    }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
+    }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: Effect.succeed(1) }))),
   );
 
   it.effect("holds an overload through one idler window of a bursty build", () =>
@@ -1152,7 +1180,7 @@ describe("HostResources pressure on macOS", () => {
       expect(episodes.slice(0, 9)).toEqual(Array.from({ length: 9 }, () => ["severe", 0]));
       // Idle CPUs still end it within a few samples.
       expect(episodes.at(-1)).toEqual(["none", undefined]);
-    }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
+    }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: Effect.succeed(1) }))),
   );
 });
 
@@ -1183,7 +1211,7 @@ const layerBackgroundForeground = (readForeground: () => boolean) =>
 describe("HostResources adaptive pressure interval", () => {
   it.effect("slows pressure sampling from 5s to 30s while backgrounded", () => {
     let foreground = false;
-    const layer = layerDarwin(Effect.succeed(1)).pipe(
+    const layer = layerDarwin({ memoryPressureLevel: Effect.succeed(1) }).pipe(
       Layer.provide(layerBackgroundForeground(() => foreground)),
     );
     return Effect.gen(function* () {
@@ -1217,7 +1245,7 @@ describe("HostResources adaptive pressure interval", () => {
   });
 
   it.effect("keeps CPU pressure deltas valid across 30s backgrounded intervals", () => {
-    const layer = layerDarwin(Effect.succeed(1)).pipe(
+    const layer = layerDarwin({ memoryPressureLevel: Effect.succeed(1) }).pipe(
       Layer.provide(layerBackgroundForeground(() => false)),
     );
     return Effect.gen(function* () {

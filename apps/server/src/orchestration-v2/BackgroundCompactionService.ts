@@ -36,6 +36,10 @@ type Owner = Pick<
   ProviderAdapter.ProviderAdapterV2SessionRuntime,
   "discardPreparedCompaction" | "applyPreparedCompaction"
 >;
+type Skipped = { readonly attempt: RunAttemptId } & (
+  | { readonly reason: "failed" }
+  | { readonly reason: "no-cut"; readonly inputTokens: number }
+);
 type Copy = PreparedBackgroundCompaction & { readonly owner: Owner };
 type Entry =
   | { readonly state: "starting"; readonly source: BackgroundCompactionStart }
@@ -208,9 +212,7 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
  * Prepares a provider's native compaction on a copy of a session while its turn keeps working,
  * once the session nears the provider's own compaction point. Turn start applies it.
  */
-export const make = Effect.fn("BackgroundCompactionService.make")(function* (
-  orchestrator: OrchestratorV2Shape,
-) {
+export const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const compactions = yield* BackgroundCompactions;
@@ -229,7 +231,8 @@ export const make = Effect.fn("BackgroundCompactionService.make")(function* (
       readonly providerThreadId: ProviderThreadId;
       readonly usedTokens: number;
       readonly unsupported: Set<ProviderThreadId>;
-      readonly failed: Map<ProviderThreadId, RunAttemptId>;
+      readonly skipped: Map<ProviderThreadId, Skipped>;
+      readonly inputTokens: number;
     }) {
       // The reservation exists now, so turning the flag off from here on drops it; an earlier
       // turn-off found nothing to drop.
@@ -295,15 +298,25 @@ export const make = Effect.fn("BackgroundCompactionService.make")(function* (
               restore(prepareCompaction({ providerThread, modelSelection: run.modelSelection })),
             ),
           );
-          if (Exit.isFailure(result)) {
-            if (!Cause.hasInterruptsOnly(result.cause)) {
-              input.failed.set(providerThread.id, input.runAttemptId);
+          if (Exit.isFailure(result) || result.value === null) {
+            const dropped = yield* compactions.dropWhere((candidate) => candidate === source);
+            if (dropped.length === 0) return;
+            if (Exit.isSuccess(result)) {
+              input.skipped.set(providerThread.id, {
+                attempt: input.runAttemptId,
+                reason: "no-cut",
+                inputTokens: input.inputTokens,
+              });
+            } else if (!Cause.hasInterruptsOnly(result.cause)) {
+              input.skipped.set(providerThread.id, {
+                attempt: input.runAttemptId,
+                reason: "failed",
+              });
               yield* Effect.logWarning("background compaction failed", {
                 threadId: input.threadId,
                 cause: Cause.pretty(result.cause),
               });
             }
-            yield* compactions.dropWhere((candidate) => candidate === source);
             return;
           }
           if (yield* compactions.finish(source, result.value, owner)) {
@@ -328,7 +341,9 @@ export const make = Effect.fn("BackgroundCompactionService.make")(function* (
       ),
   );
 
-  const start = Effect.fn("BackgroundCompactionService.start")(function* () {
+  const start = Effect.fn("BackgroundCompactionService.start")(function* (
+    events: OrchestratorV2Shape["streamDomainEvents"],
+  ) {
     const scope = yield* Effect.scope;
     // Registered before the workers so they stop first. Turn start owns any copy already taken.
     yield* Effect.addFinalizer(() =>
@@ -348,10 +363,11 @@ export const make = Effect.fn("BackgroundCompactionService.make")(function* (
     const preparing = yield* FiberMap.make<ProviderThreadId>();
     // Provider threads whose session cannot prepare one; a session change may add the ability.
     const unsupported = new Set<ProviderThreadId>();
-    // A failed prepare is not retried until the provider thread starts another run.
-    const failed = new Map<ProviderThreadId, RunAttemptId>();
-    // A turn that already compacted natively must not trigger another summary on a late usage delta.
-    const compactedTurns = new Set<ProviderTurnId>();
+    // Retry a missing cut when the input changes, never on each streaming output delta.
+    const skipped = new Map<ProviderThreadId, Skipped>();
+    // Native compaction invalidates the copy. Late usage from that turn can still
+    // exceed the trigger, but preparing again would pay for a second summary.
+    const compacted = new Set<ProviderTurnId>();
     // Where to ask for the compaction point when token usage leaves it out.
     const sessions = new Map<
       ProviderThreadId,
@@ -425,8 +441,9 @@ export const make = Effect.fn("BackgroundCompactionService.make")(function* (
         return;
       }
       if (event.type === "turn-item.updated" && event.payload.type === "compaction") {
-        if (event.payload.providerTurnId !== null) {
-          compactedTurns.add(event.payload.providerTurnId);
+        const { providerTurnId, status } = event.payload;
+        if (providerTurnId !== null && (status === "running" || status === "completed")) {
+          compacted.add(providerTurnId);
         }
         return;
       }
@@ -434,20 +451,15 @@ export const make = Effect.fn("BackgroundCompactionService.make")(function* (
         sessions.delete(event.payload.id);
         return;
       }
-      if (
-        event.type === "provider-turn.updated" &&
-        event.payload.status !== "running" &&
-        event.payload.status !== "pending"
-      ) {
-        compactedTurns.delete(event.payload.id);
+      if (event.type !== "provider-turn.updated") return;
+      if (event.payload.status !== "running") {
+        compacted.delete(event.payload.id);
         return;
       }
       if (
-        event.type !== "provider-turn.updated" ||
         event.payload.runAttemptId === null ||
-        event.payload.status !== "running" ||
+        compacted.has(event.payload.id) ||
         event.payload.tokenUsage === undefined ||
-        compactedTurns.has(event.payload.id) ||
         unsupported.has(event.payload.providerThreadId) ||
         (yield* compactions.has(event.payload.providerThreadId)) ||
         !(yield* enabled)
@@ -472,9 +484,16 @@ export const make = Effect.fn("BackgroundCompactionService.make")(function* (
       // A prepare still unwinding owns that thread until it ends; a reservation now would have
       // no fiber to remove it, since the run below skips while one is registered.
       if (yield* FiberMap.has(preparing, event.payload.providerThreadId)) return;
-      if (failed.get(start.providerThreadId) === event.payload.runAttemptId) return;
+      // Some providers only send totals. Exclude known output deltas from the retry key.
+      const inputTokens = usage.inputTokens ?? usage.usedTokens - (usage.outputTokens ?? 0);
+      const last = skipped.get(start.providerThreadId);
+      if (
+        last?.attempt === event.payload.runAttemptId &&
+        (last.reason === "failed" || last.inputTokens === inputTokens)
+      )
+        return;
       if (!(yield* compactions.reserve(start))) return;
-      failed.delete(start.providerThreadId);
+      skipped.delete(start.providerThreadId);
       yield* FiberMap.run(
         preparing,
         event.payload.providerThreadId,
@@ -486,12 +505,13 @@ export const make = Effect.fn("BackgroundCompactionService.make")(function* (
           providerThreadId: event.payload.providerThreadId,
           usedTokens: usage.usedTokens,
           unsupported,
-          failed,
+          skipped,
+          inputTokens,
         }),
         { onlyIfMissing: true },
       );
     });
-    yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, onEvent));
+    yield* forkParked(Stream.runForEach(events, onEvent));
     yield* forkParked(
       settings.streamChanges.pipe(
         Stream.map((current) => current.backgroundCompactionEnabled),

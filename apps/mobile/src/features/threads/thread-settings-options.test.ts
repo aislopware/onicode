@@ -19,7 +19,7 @@ import {
   RUNTIME_MODE_CHOICES,
   compatibleRuntimeModeForChoices,
   resolveNewThreadRuntimeMode,
-  runtimeModeChoicesForBoth,
+  runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
 } from "./thread-settings-options";
 
@@ -71,19 +71,15 @@ const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = 
   promptInjectedValues: ["ultrathink"],
 };
 
-describe("runtime choices while a model is staged", () => {
-  it("offers only modes the applied model also takes, with its reasons", () => {
-    const choice = (mode: RuntimeMode, disabledReason?: string) => ({
-      ...RUNTIME_MODE_CHOICES.find((entry) => entry.mode === mode)!,
-      ...(disabledReason === undefined ? {} : { disabledReason }),
-    });
-    const staged = [choice("approval-required"), choice("auto"), choice("full-access")];
-    const applied = [choice("approval-required"), choice("full-access", "Capped by policy")];
-
-    expect(runtimeModeChoicesForBoth(staged, applied)).toEqual([
-      choice("approval-required"),
-      choice("full-access", "Capped by policy"),
+describe("runtime choices when switching models", () => {
+  it("keeps supported modes and steps down when auto is unavailable", () => {
+    const choices = runtimeModeChoicesForSupportedModes([
+      "approval-required",
+      "auto-accept-edits",
+      "full-access",
     ]);
+    expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("auto-accept-edits");
+    expect(compatibleRuntimeModeForChoices("full-access", choices)).toBe("full-access");
   });
 
   it("steps down unavailable modes to the highest enabled choice while preserving selected modes", () => {

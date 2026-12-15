@@ -1,12 +1,16 @@
 import {
+  isListedThreadLineage,
+  isProviderNativeSubagentThread,
   ProjectId,
   type EnvironmentId,
   type ScopedProjectRef,
   type ThreadGroup,
   type ThreadId,
 } from "@onicode/contracts";
+import type { SnoozePresetSetting } from "@onicode/contracts/settings";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@onicode/shared/paletteSearch";
 import * as Schema from "effect/Schema";
+import type { M } from "gt-i18n";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
@@ -30,7 +34,16 @@ import {
   threadGroups,
   threadHasVisiblePullRequest,
 } from "./threadGroups.ts";
-import { effectiveSnoozed } from "./threadSettled.ts";
+import { threadHandoffClosesComposer } from "./peerLinks.ts";
+import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  hasQueuedTurnStart,
+  pickSnoozePreset,
+  QUEUED_TURN_START_GRACE_MS,
+  resolveSnoozePresets,
+} from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
   sortActiveThreadsByOrderKey,
@@ -160,6 +173,49 @@ export function resolveThreadListSection(input: {
   if (input.pinned) return "pinned";
   if (input.working) return "working";
   return "active";
+}
+
+export function threadTitleDeadline(thread: EnvironmentThreadShell | null): number | null {
+  if (!thread) return null;
+  if (thread.hasPendingApprovals) return null;
+  if (thread.pendingSubagentRequest != null) return null;
+  const now = thread.latestUserMessageAt ?? "";
+  if (!hasQueuedTurnStart(thread, { now })) return null;
+  const messageAtMs = Date.parse(now);
+  if (Number.isNaN(messageAtMs)) return null;
+  return messageAtMs + QUEUED_TURN_START_GRACE_MS + 1;
+}
+
+export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
+  if (
+    thread.archivedAt !== null ||
+    !isListedThreadLineage(thread.lineage) ||
+    isProviderNativeSubagentThread(thread.source) ||
+    threadHandoffClosesComposer(thread.handoff)
+  )
+    return null;
+
+  const snoozed = effectiveSnoozed(thread, { now });
+  if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
+  return {
+    primary: snoozed
+      ? "unsnoozeThread"
+      : thread.settledOverride === "settled"
+        ? "unsettleThread"
+        : "settleThread",
+    snooze: !snoozed && canSnooze(thread, { now }),
+  } as const;
+}
+
+export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
+  const shown = resolveSnoozePresets(now, { presets }, resolve);
+  return shown.map(({ id, label, whenLabel }) => ({
+    id,
+    title: label,
+    subtitle: whenLabel,
+    // oxlint-disable-next-line effecttsgo/global-date -- UI snooze preset re-resolved at click time.
+    pick: () => pickSnoozePreset({ id, shown, now: new Date(), presets, resolve })?.snoozedUntil,
+  }));
 }
 
 export type PartitionableThread = Pick<

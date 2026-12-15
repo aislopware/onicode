@@ -110,6 +110,10 @@ describe("parseGrepOutput", () => {
       { fileName: "a:0", line: 3, preview: "needle" },
     ]);
     expect(parseGrepOutput(`!:0:${"0:a:".repeat(5_000)}`, ".")).toBeUndefined();
+    const log = "build-2026-12-13T10:30:00.log";
+    expect(parseGrepOutput(`${log}:7:failed\n`, log, searchedFile)).toEqual([
+      { fileName: log, line: 7, preview: "failed" },
+    ]);
   });
 
   it("reads Gemini's File and L-numbered form", () => {

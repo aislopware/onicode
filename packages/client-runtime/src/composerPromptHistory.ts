@@ -6,6 +6,7 @@ import {
   ThreadContextRecord,
 } from "@onicode/contracts";
 import { collectAssistantCitations } from "@onicode/shared/assistantCitations";
+import { legacyReviewCommentSpans } from "@onicode/shared/composerContextLegacy";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
@@ -46,7 +47,6 @@ function collectRecallInlineTokens(text: string) {
 
 const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
-const REVIEW_COMMENT_BLOCK_PATTERN = /<review_comment\b[^>]*>[\s\S]*?<\/review_comment>/g;
 const TRAILING_LEGACY_CONTEXT =
   /\n*<(terminal_context|element_context|preview_annotation)>\n([\s\S]*?)\n<\/\1>\s*$/;
 
@@ -102,10 +102,9 @@ interface ComposerPromptHistoryStep {
 
 function stripTrailingReviewComments(prompt: string): string {
   let cut = prompt.length;
-  for (const match of [...prompt.matchAll(REVIEW_COMMENT_BLOCK_PATTERN)].reverse()) {
-    const blockEnd = match.index + match[0].length;
-    if (prompt.slice(blockEnd, cut).trim().length > 0) break;
-    cut = match.index;
+  for (const { start, end } of [...legacyReviewCommentSpans(prompt)].reverse()) {
+    if (prompt.slice(end, cut).trim().length > 0) break;
+    cut = start;
   }
   return cut === prompt.length ? prompt : prompt.slice(0, cut).trimEnd();
 }
