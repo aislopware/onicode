@@ -255,6 +255,8 @@ const locateJsonError = (s) => {
     }
     const cm = checkComment();
     if (cm) return cm;
+    const tm = checkTruncationMarker();
+    if (tm) return tm;
     const c = s.charCodeAt(i);
 
     if (state === "key_or_end") {
@@ -296,8 +298,6 @@ const locateJsonError = (s) => {
     }
 
     // state === "val" or "arr_val" (value after array comma)
-    const tm = checkTruncationMarker();
-    if (tm) return tm;
     const afterArrayComma = state === "arr_val";
     if (c === 123) { i++; stack.push("{"); state = "key_or_end"; continue; }
     if (c === 91) { i++; stack.push("["); state = "arr_val_or_end"; continue; }

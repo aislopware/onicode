@@ -343,7 +343,7 @@ const antigravityDynamicAppContext = (input: {
       entries.push({ key: "code_mode_surfaces", text: surfaces });
     }
   }
-  return entries.length === 0 ? input.base : entries;
+  return entries.length === 0 ? (input.base === undefined ? undefined : []) : entries;
 };
 
 export function makeAntigravityAcpAdapterFlavor(
@@ -1018,6 +1018,7 @@ export function makeAntigravityAcpAdapterFlavor(
     runtimeHarness: "Antigravity",
     dynamicAppContext: ({ appContext, capabilities }) =>
       antigravityDynamicAppContext({ base: appContext, capabilities }),
+    trustedAppContextKeys: ANTIGRAVITY_TRUSTED_APP_CONTEXT_KEYS,
     capabilities: {
       ...AntigravityProviderCapabilitiesV2,
       turns: {

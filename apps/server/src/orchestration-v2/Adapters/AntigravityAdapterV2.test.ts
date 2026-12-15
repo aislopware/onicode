@@ -670,6 +670,15 @@ describe("AntigravityAdapterV2 run_code", () => {
       assert.isDefined(surfaceEntry);
       assert.include(surfaceEntry!.text, "browser");
       assert.include(surfaceEntry!.text, "device");
+      assert.isTrue(flavor.trustedAppContextKeys?.has("code_mode_surfaces"));
+      // Untrusted caller-supplied code_mode_surfaces is stripped even when no surfaces are enabled.
+      assert.deepEqual(
+        flavor.dynamicAppContext?.({
+          appContext: [{ key: "code_mode_surfaces", text: "spoofed" }],
+          capabilities: new Set(["code-mode"]),
+        }),
+        [],
+      );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

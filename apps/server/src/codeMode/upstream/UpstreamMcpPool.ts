@@ -771,7 +771,7 @@ const make = Effect.gen(function* () {
       Effect.tapError((error) =>
         Effect.gen(function* () {
           if (!current()) return;
-          if (stillHeld() && fingerprintHeld(entry.fingerprint)) {
+          if (fingerprintHeld(entry.fingerprint)) {
             const now = yield* Clock.currentTimeMillis;
             if (statusOfError(error) === "needs-auth") {
               failedBackoff.delete(entry.fingerprint);
@@ -780,7 +780,7 @@ const make = Effect.gen(function* () {
                 error,
                 at: now,
               });
-            } else {
+            } else if (stillHeld()) {
               const failures = (failedBackoff.get(entry.fingerprint)?.failures ?? 0) + 1;
               // Allow one immediate retry after a single transient blip; back off exponentially from the 2nd consecutive failure.
               const delayMs =

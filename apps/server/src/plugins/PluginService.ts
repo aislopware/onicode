@@ -1978,9 +1978,10 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  const FAILED_NATIVE_FINGERPRINT_TTL_MS = 10 * 60_000;
   const failedNativeFingerprints = new Map<
     string,
-    { readonly fingerprint: string; readonly detail: string }
+    { readonly fingerprint: string; readonly detail: string; readonly at: number }
   >();
 
   const nativeFailureFingerprint = Effect.fnUntraced(function* (plugin: NativePlugin) {
@@ -2013,6 +2014,7 @@ const make = Effect.gen(function* () {
 
   const rescanNative = Effect.fn("PluginService.rescanNative")(function* () {
     const found = yield* discoverNative;
+    const now = yield* Clock.currentTimeMillis;
     const dismissed = new Set(
       yield* repository.listDismissed().pipe(Effect.mapError(storage("read removals"))),
     );
@@ -2031,7 +2033,12 @@ const make = Effect.gen(function* () {
       if (sameNamed(all, plugin) !== undefined) continue;
       const fingerprint = yield* nativeFailureFingerprint(plugin);
       const previousFailure = failedNativeFingerprints.get(key);
-      if (previousFailure !== undefined && previousFailure.fingerprint === fingerprint) {
+      if (
+        previousFailure !== undefined &&
+        previousFailure.fingerprint === fingerprint &&
+        now >= previousFailure.at &&
+        now - previousFailure.at < FAILED_NATIVE_FINGERPRINT_TTL_MS
+      ) {
         failures.push([plugin, previousFailure.detail]);
         continue;
       }
@@ -2043,7 +2050,7 @@ const make = Effect.gen(function* () {
                 failedNativeFingerprints.delete(key);
               })
             : Effect.sync(() => {
-                failedNativeFingerprints.set(key, { fingerprint, detail: error.detail });
+                failedNativeFingerprints.set(key, { fingerprint, detail: error.detail, at: now });
                 failures.push([plugin, error.detail]);
               }),
         ),

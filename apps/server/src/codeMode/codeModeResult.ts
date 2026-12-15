@@ -345,12 +345,12 @@ export const cutText = (
     }
     const cut = `${head}\n… ${chars} characters (${lines} lines) cut; full output: ${fullPath}${valueSuffix}\n${tail}`;
     const actualBytes = byteLength(cut);
-    if (actualBytes <= maxBytes || budget < 64) {
+    if (actualBytes <= maxBytes || budget <= 64) {
       return { text: cut, tailStart: text.length - tail.length };
     }
     const contentBytes = Math.max(1, byteLength(head) + byteLength(tail));
     const overheadBytes = actualBytes - contentBytes;
-    const availableBytes = Math.max(64, maxBytes - overheadBytes);
+    const availableBytes = Math.max(0, maxBytes - overheadBytes);
     const scaled = Math.floor((budget * availableBytes) / contentBytes);
     budget = Math.max(64, Math.min(budget - 1, scaled));
   }

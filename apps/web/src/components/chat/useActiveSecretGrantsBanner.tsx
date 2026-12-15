@@ -1,5 +1,5 @@
 import { formatRemainingLeaseTtl } from "@onicode/client-runtime/secret-request";
-import type { EnvironmentId, SecretBrokerGrantSummary } from "@onicode/contracts";
+import type { EnvironmentId, SecretBrokerGrantsListResult } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { KeyRoundIcon } from "~/icons";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -10,12 +10,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
-interface SecretBrokerGrantsSnapshot {
-  readonly grants: ReadonlyArray<SecretBrokerGrantSummary>;
-  readonly loadedAtMs: number;
-}
-
-const IDLE_GRANTS_ATOM = Atom.make<AsyncResult.AsyncResult<SecretBrokerGrantsSnapshot, unknown>>(
+const IDLE_GRANTS_ATOM = Atom.make<AsyncResult.AsyncResult<SecretBrokerGrantsListResult, unknown>>(
   AsyncResult.initial(),
 );
 const DENY_PERMISSION_ATOM = Atom.make(false);
@@ -29,10 +24,10 @@ export function useActiveSecretGrantsBanner(input: {
   const { environmentId, secretBrokerEnabled } = input;
   const canListGrants = useAtomValue(
     environmentId
-      ? serverEnvironment.secretBrokerListGrants.permissionAtom(environmentId)
+      ? serverEnvironment.secretBrokerGrants.permissionAtom(environmentId)
       : DENY_PERMISSION_ATOM,
   );
-  const grantsAtom: Atom.Atom<AsyncResult.AsyncResult<SecretBrokerGrantsSnapshot, unknown>> =
+  const grantsAtom: Atom.Atom<AsyncResult.AsyncResult<SecretBrokerGrantsListResult, unknown>> =
     environmentId && secretBrokerEnabled && canListGrants
       ? serverEnvironment.secretBrokerGrants({ environmentId, input: {} })
       : IDLE_GRANTS_ATOM;
@@ -44,12 +39,12 @@ export function useActiveSecretGrantsBanner(input: {
   });
 
   if (!environmentId || !secretBrokerEnabled) return null;
-  const snapshot = grantsResult._tag === "Success" ? grantsResult.value : null;
-  const grants = snapshot?.grants ?? [];
-  if (grants.length === 0 || snapshot === null) return null;
+  if (grantsResult._tag !== "Success") return null;
+  const grants = grantsResult.value.grants;
+  if (grants.length === 0) return null;
   const first = grants[0]!;
   const hostSummary = first.hosts.length > 0 ? first.hosts.join(", ") : gt`sealed`;
-  const ttl = formatRemainingLeaseTtl(first.expiresAt, snapshot.loadedAtMs);
+  const ttl = formatRemainingLeaseTtl(first.expiresAt, grantsResult.timestamp);
 
   return {
     id: `active-secret-grants:${environmentId}`,

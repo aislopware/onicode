@@ -190,18 +190,34 @@ export const make = Effect.gen(function* () {
   const emptySecretRepair = yield* Semaphore.make(1);
   const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
     Option.isNone(secret) || secret.value.byteLength > 0;
-  // Read-through cache (including negative None hits) invalidated on every write/remove so
-  // hot paths like McpClientOAuth.readStored avoid repeated disk reads while staying coherent
-  // with direct ServerSecretStore writers (e.g. ProfileCredentials).
+  // Bounded LRU read-through cache (positive + negative None hits) invalidated on every write or
+  // remove so hot paths like McpClientOAuth.readStored avoid repeated disk I/O while remaining
+  // coherent with in-process writers (e.g. ProfileCredentials). Cross-process CLI writers use
+  // fresh per-link secret names that are never pre-read before creation.
+  const MAX_SECRET_CACHE_ENTRIES = 512;
+  const isEphemeralSecretName = (name: string) =>
+    name.startsWith("secret-request-") || name.startsWith("secret-ref-");
   const cache = new Map<string, Option.Option<Uint8Array>>();
-  const versions = new Map<string, number>();
+  let mutationVersion = 0;
   const inFlightMutations = new Map<string, number>();
 
-  const bumpVersion = (name: string): number => {
-    const next = (versions.get(name) ?? 0) + 1;
-    versions.set(name, next);
+  const cacheSet = (name: string, value: Option.Option<Uint8Array>) => {
+    if (Option.isNone(value) && isEphemeralSecretName(name)) {
+      cache.delete(name);
+      return;
+    }
     cache.delete(name);
-    return next;
+    if (cache.size >= MAX_SECRET_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(name, value);
+  };
+
+  const bumpVersion = (name: string): number => {
+    mutationVersion += 1;
+    cache.delete(name);
+    return mutationVersion;
   };
 
   const withTrackedMutation = <A, E>(
@@ -211,15 +227,17 @@ export const make = Effect.gen(function* () {
   ): Effect.Effect<A, E> =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        inFlightMutations.set(name, (inFlightMutations.get(name) ?? 0) + 1);
+        const prevInFlight = inFlightMutations.get(name) ?? 0;
+        inFlightMutations.set(name, prevInFlight + 1);
         const writeVersion = bumpVersion(name);
         const exit = yield* restore(run()).pipe(Effect.exit);
         const remaining = (inFlightMutations.get(name) ?? 1) - 1;
         if (remaining <= 0) inFlightMutations.delete(name);
         else inFlightMutations.set(name, remaining);
         if (exit._tag === "Success") {
-          if (remaining <= 0 && (versions.get(name) ?? 0) === writeVersion) {
-            cache.set(name, onSuccessCache(exit.value));
+          // Only cache uncontended mutations so concurrent renames never cache a loser over disk.
+          if (prevInFlight === 0 && remaining <= 0 && mutationVersion === writeVersion) {
+            cacheSet(name, onSuccessCache(exit.value));
           }
           return exit.value;
         }
@@ -234,12 +252,14 @@ export const make = Effect.gen(function* () {
         Effect.suspend(() => {
           const cached = cache.get(name);
           if (cached !== undefined) {
+            cache.delete(name);
+            cache.set(name, cached);
             return Effect.succeed(Option.map(cached, (bytes) => Uint8Array.from(bytes)));
           }
-          const version = versions.get(name) ?? 0;
+          const version = mutationVersion;
           const cacheIfClean = (value: Option.Option<Uint8Array>) => {
-            if ((inFlightMutations.get(name) ?? 0) === 0 && (versions.get(name) ?? 0) === version) {
-              cache.set(name, value);
+            if ((inFlightMutations.get(name) ?? 0) === 0 && mutationVersion === version) {
+              cacheSet(name, value);
             }
           };
           return fileSystem.readFile(secretPath).pipe(

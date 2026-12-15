@@ -159,6 +159,7 @@ export const codeModeRetries = counter(
 
 const JSON_DIAGNOSIS_KINDS = [
   "truncated",
+  "truncated_marker",
   "html",
   "fence",
   "already_parsed",
@@ -168,6 +169,8 @@ const JSON_DIAGNOSIS_KINDS = [
   "spill_header",
   "python_literal",
   "single_quote",
+  "plain_text",
+  "undefined_input",
   "empty",
   "other",
 ] as const;

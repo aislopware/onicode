@@ -602,9 +602,21 @@ const make = Effect.gen(function* () {
               if (previous.kind === "listed" && previous.digest === digest) continue;
               const split = Object.keys(files).length > 1;
               state.servers.set(server, { kind: "listed", listing, digest, split, signatures });
-              yield* writeServer(threadId, server, files).pipe(
-                Effect.onError(() => Effect.sync(() => state.servers.set(server, previous))),
+              const wrote = yield* writeServer(threadId, server, files).pipe(
+                Effect.as(true),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not write code-mode MCP typings.", {
+                    operation: "setServers.initialListing",
+                    threadId,
+                    server,
+                    cause,
+                  }).pipe(
+                    Effect.andThen(Effect.sync(() => state.servers.set(server, previous))),
+                    Effect.as(false),
+                  ),
+                ),
               );
+              if (!wrote) continue;
               state.indexDirty = true;
               if (previous.kind === "listed") state.changes.add(server);
             }

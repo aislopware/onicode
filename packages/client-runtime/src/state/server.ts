@@ -55,6 +55,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   createAtomCommandScheduler,
+  createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcQueryAtomFamily,
@@ -1997,13 +1998,6 @@ export function createServerEnvironmentAtoms<R, E>(
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
   ) => Effect.sync(() => registry.update(secretBrokerGrantsRevision(environmentId), (n) => n + 1));
-  const loadSecretBrokerGrants = Effect.fn("server.secretBrokerGrants")(function* (
-    input: EnvironmentRpcInput<typeof WS_METHODS.secretBrokerListGrants>,
-  ) {
-    const result = yield* requestGuarded(WS_METHODS.secretBrokerListGrants, input);
-    const loadedAtMs = yield* Clock.currentTimeMillis;
-    return { grants: result.grants, loadedAtMs };
-  });
   const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(serverLifecycleStateChanges(environmentId), {
@@ -2957,12 +2951,11 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:secret-broker:status",
       tag: WS_METHODS.secretBrokerStatus,
     }),
-    secretBrokerGrants: createEnvironmentQueryAtomFamily(runtime, {
+    secretBrokerGrants: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:secret-broker:grants",
+      tag: WS_METHODS.secretBrokerListGrants,
       staleTimeMs: 60_000,
       refreshTrigger: ({ environmentId }) => secretBrokerGrantsRevision(environmentId),
-      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.secretBrokerListGrants>) =>
-        loadSecretBrokerGrants(input),
     }),
     secretBrokerListGrants: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:list-grants",
@@ -2981,10 +2974,12 @@ export function createServerEnvironmentAtoms<R, E>(
     secretBrokerCreateOvernightPass: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:create-overnight-pass",
       tag: WS_METHODS.secretBrokerCreateOvernightPass,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
     }),
     secretBrokerShredOvernightPass: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:shred-overnight-pass",
       tag: WS_METHODS.secretBrokerShredOvernightPass,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
     }),
     secretBrokerListDeferred: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:list-deferred",

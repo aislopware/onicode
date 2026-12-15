@@ -3,9 +3,10 @@ import * as NodeHttp from "node:http";
 
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
 import { faviconCandidates, redirectAllowed } from "./McpServerIcons.ts";
@@ -133,4 +134,28 @@ it.effect("uses seeded advertised icon without opening a second MCP handshake", 
     yield* icons.seedAdvertised(url, PIXEL);
     assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer any" }), PIXEL);
   }).pipe(Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer)))),
+);
+
+it.effect("cleans up singleflight state on defect so waiting callers never deadlock", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const flakyHttp = Layer.succeed(HttpClient.HttpClient, {
+      execute: () =>
+        Effect.suspend(() => {
+          calls += 1;
+          if (calls === 1) return Effect.die(new Error("boom"));
+          return Effect.fail(new Error("offline") as never);
+        }),
+    } as unknown as HttpClient.HttpClient);
+    const icons = yield* McpServerIcons.McpServerIcons.pipe(
+      Effect.provide(McpServerIcons.layer.pipe(Layer.provide(flakyHttp))),
+    );
+    const url = "https://defect.example/mcp";
+    const [first, second] = yield* Effect.all(
+      [icons.iconFor(url).pipe(Effect.exit), icons.iconFor(url).pipe(Effect.exit)],
+      { concurrency: "unbounded" },
+    );
+    assert.isTrue(Exit.isFailure(first) || Exit.isSuccess(first));
+    assert.isTrue(Exit.isSuccess(second));
+  }),
 );

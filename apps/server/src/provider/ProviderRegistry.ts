@@ -935,6 +935,17 @@ export const layer = Layer.effect(
     });
     const rebuildMissing = instanceRegistryMutator.rebuildOnHostPathChange(missingInstances);
     const refreshHostPath = readHostPath.pipe(Effect.andThen(rebuildMissing));
+    const isExpectedProviderFailure = (cause: Cause.Cause<unknown>): boolean => {
+      const typedError = Cause.findErrorOption(cause);
+      return (
+        Option.isSome(typedError) &&
+        !Cause.hasDies(cause) &&
+        typeof typedError.value === "object" &&
+        typedError.value !== null &&
+        "_tag" in typedError.value &&
+        typedError.value._tag === "ProviderDriverError"
+      );
+    };
     // A rebuild replaces instances, so a pass probes live ones it has not probed yet.
     const probeUnprobed = Effect.fn("probeUnprobed")(function* (probed: Set<ProviderInstance>) {
       yield* syncLiveSourcesAndContinue;
@@ -949,11 +960,23 @@ export const layer = Layer.effect(
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.interrupt
-                : Effect.logWarning("provider instance probe failed; continuing other instances", {
-                    instanceId: instance.instanceId,
-                    driverKind: instance.driverKind,
-                    cause: Cause.pretty(cause),
-                  }),
+                : isExpectedProviderFailure(cause)
+                  ? Effect.logWarning(
+                      "provider instance probe failed; continuing other instances",
+                      {
+                        instanceId: instance.instanceId,
+                        driverKind: instance.driverKind,
+                        cause: Cause.pretty(cause),
+                      },
+                    )
+                  : Effect.logError(
+                      "provider instance probe failed unexpectedly; continuing other instances",
+                      {
+                        instanceId: instance.instanceId,
+                        driverKind: instance.driverKind,
+                        cause: Cause.pretty(cause),
+                      },
+                    ),
             ),
           ),
         {
@@ -1378,16 +1401,7 @@ export const layer = Layer.effect(
       if (Cause.hasInterruptsOnly(cause)) {
         return yield* Effect.interrupt;
       }
-      const typedError = Cause.findErrorOption(cause);
-      const isExpectedProviderFailure =
-        Option.isSome(typedError) &&
-        !Cause.hasDies(cause) &&
-        typeof typedError.value === "object" &&
-        typedError.value !== null &&
-        "_tag" in typedError.value &&
-        (typedError.value._tag === "ProviderDriverError" ||
-          typedError.value._tag === "ProviderProbeError");
-      yield* isExpectedProviderFailure
+      yield* isExpectedProviderFailure(cause)
         ? Effect.logWarning(
             "provider registry refresh failed with expected provider error; preserving cached providers",
             { cause: Cause.pretty(cause) },

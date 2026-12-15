@@ -7,6 +7,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -215,7 +216,8 @@ const make = Effect.gen(function* () {
     ) {
       if (headers !== undefined) {
         const seeded = advertisedSources.get(destination.href) ?? advertisedSources.get(rawUrl);
-        const hasFreshSeed = seeded !== undefined && now - seeded.at < FOUND_TTL_MS;
+        const seedTtl = seeded?.src === undefined ? MISSING_TTL_MS : FOUND_TTL_MS;
+        const hasFreshSeed = seeded !== undefined && now - seeded.at < seedTtl;
         const source = hasFreshSeed ? seeded.src : yield* advertised(destination, headers);
         const icon =
           source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
@@ -279,23 +281,26 @@ const make = Effect.gen(function* () {
       // Only addresses Onicode would contact for the server itself.
       const destination = parseCredentialDestination(url);
       if (destination === undefined) return undefined;
-      const deferred = yield* Deferred.make<Option.Option<string | undefined>>();
-      inFlight.set(key, deferred);
-      return yield* lookUp(destination, url, headers, now).pipe(
-        Effect.tap((icon) =>
-          Effect.gen(function* () {
-            const finishedAt = yield* Clock.currentTimeMillis;
-            cache.set(key, { at: finishedAt, icon });
-            if (inFlight.get(key) === deferred) inFlight.delete(key);
-            yield* Deferred.succeed(deferred, Option.some(icon));
-          }),
-        ),
-        Effect.onInterrupt(() =>
-          Effect.suspend(() => {
-            if (inFlight.get(key) === deferred) inFlight.delete(key);
-            return Deferred.succeed(deferred, Option.none());
-          }),
-        ),
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const deferred = yield* Deferred.make<Option.Option<string | undefined>>();
+          inFlight.set(key, deferred);
+          return yield* restore(lookUp(destination, url, headers, now)).pipe(
+            Effect.onExit((exit) =>
+              Effect.gen(function* () {
+                if (Exit.isSuccess(exit)) {
+                  const finishedAt = yield* Clock.currentTimeMillis;
+                  cache.set(key, { at: finishedAt, icon: exit.value });
+                  if (inFlight.get(key) === deferred) inFlight.delete(key);
+                  yield* Deferred.succeed(deferred, Option.some(exit.value));
+                  return;
+                }
+                if (inFlight.get(key) === deferred) inFlight.delete(key);
+                yield* Deferred.succeed(deferred, Option.none());
+              }),
+            ),
+          );
+        }),
       );
     }
   });

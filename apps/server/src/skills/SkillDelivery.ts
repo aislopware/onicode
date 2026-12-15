@@ -172,44 +172,55 @@ const isInsideRoot = (realRoot: string, target: string): boolean => {
 
 const MAX_SKILL_FINGERPRINT_CACHE = 512;
 const SKILL_FINGERPRINT_CACHE_TTL_MS = 30_000;
-const skillFingerprintCache = new Map<
-  string,
-  {
-    readonly at: number;
-    readonly rootMtimeMs: number;
-    readonly skillMdStamp: string;
-    readonly hash: string;
-  }
->();
+const SKILL_FINGERPRINT_MTIME_SETTLE_MS = 2_000;
 
-async function statStamp(filePath: string): Promise<string> {
+interface CachedSkillFingerprint {
+  readonly at: number;
+  readonly rootMtimeMs: number;
+  readonly skillMdStamp: string;
+  readonly hash: string;
+}
+
+async function statStamp(
+  filePath: string,
+): Promise<{ readonly stamp: string; readonly mtimeMs: number | undefined }> {
   try {
     const stat = await NodeFSP.stat(filePath);
-    return `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+    const mtimeMs = Math.trunc(stat.mtimeMs);
+    return { stamp: `${stat.size}:${mtimeMs}`, mtimeMs };
   } catch {
-    return "missing";
+    return { stamp: "missing", mtimeMs: undefined };
   }
 }
 
 /**
  * Cheap tree fingerprint (`relPath`, `size`, `mtimeMs`) so in-place edits to native or store
- * skills produce a fresh Antigravity view without restarting the server. Memoized briefly against
- * the skill root and `SKILL.md` stamps so repeated session startups skip full directory walks.
+ * skills produce a fresh Antigravity view without restarting the server. Memoized per-service
+ * against settled root and `SKILL.md` stamps so repeated session startups skip full directory walks.
  */
-async function fingerprintSkillTree(rootDir: string, now: number): Promise<string> {
+async function fingerprintSkillTree(
+  rootDir: string,
+  now: number,
+  cache: Map<string, CachedSkillFingerprint>,
+): Promise<string> {
   const realRoot = await NodeFSP.realpath(rootDir);
   const rootStat = await NodeFSP.stat(realRoot);
   const rootMtimeMs = Math.trunc(rootStat.mtimeMs);
-  const skillMdStamp = await statStamp(NodePath.join(realRoot, "SKILL.md"));
-  const cached = skillFingerprintCache.get(realRoot);
+  const skillMd = await statStamp(NodePath.join(realRoot, "SKILL.md"));
+  const stampsSettled =
+    now - rootMtimeMs >= SKILL_FINGERPRINT_MTIME_SETTLE_MS &&
+    (skillMd.mtimeMs === undefined || now - skillMd.mtimeMs >= SKILL_FINGERPRINT_MTIME_SETTLE_MS);
+  const cached = cache.get(realRoot);
   if (
+    stampsSettled &&
     cached !== undefined &&
+    now >= cached.at &&
     now - cached.at < SKILL_FINGERPRINT_CACHE_TTL_MS &&
     cached.rootMtimeMs === rootMtimeMs &&
-    cached.skillMdStamp === skillMdStamp
+    cached.skillMdStamp === skillMd.stamp
   ) {
-    skillFingerprintCache.delete(realRoot);
-    skillFingerprintCache.set(realRoot, cached);
+    cache.delete(realRoot);
+    cache.set(realRoot, cached);
     return cached.hash;
   }
   const ancestors = new Set<string>([realRoot]);
@@ -256,12 +267,16 @@ async function fingerprintSkillTree(rootDir: string, now: number): Promise<strin
     .update(entries.join("\0"))
     .digest("hex")
     .slice(0, 16);
-  skillFingerprintCache.delete(realRoot);
-  if (skillFingerprintCache.size >= MAX_SKILL_FINGERPRINT_CACHE) {
-    const oldest = skillFingerprintCache.keys().next().value;
-    if (oldest !== undefined) skillFingerprintCache.delete(oldest);
+  if (stampsSettled) {
+    cache.delete(realRoot);
+    if (cache.size >= MAX_SKILL_FINGERPRINT_CACHE) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(realRoot, { at: now, rootMtimeMs, skillMdStamp: skillMd.stamp, hash });
+  } else {
+    cache.delete(realRoot);
   }
-  skillFingerprintCache.set(realRoot, { at: now, rootMtimeMs, skillMdStamp, hash });
   return hash;
 }
 
@@ -352,6 +367,7 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const paths = skillStorePaths(path, config.stateDir);
   const lock = yield* Semaphore.make(1);
+  const fingerprintCache = new Map<string, CachedSkillFingerprint>();
   // Views from an earlier run serve no live session: providers end with the server.
   yield* fs.remove(paths.delivery, { recursive: true, force: true }).pipe(Effect.ignore);
 
@@ -509,7 +525,7 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const fingerprinted = yield* Effect.forEach(skills, (skill) =>
       Effect.tryPromise({
-        try: () => fingerprintSkillTree(skill.directory, now),
+        try: () => fingerprintSkillTree(skill.directory, now, fingerprintCache),
         catch: () => skill.contentHash,
       }).pipe(
         Effect.orElseSucceed(() => skill.contentHash),

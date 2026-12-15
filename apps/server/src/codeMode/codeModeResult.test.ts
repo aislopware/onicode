@@ -573,4 +573,11 @@ describe("cutText", () => {
     const log = cutLog({ head: text, tail: text, total: 200, lines: 0, budget: 71, path: "/l" });
     assert.isTrue(log.text.isWellFormed());
   });
+
+  it("terminates immediately when marker overhead exceeds maxBytes", () => {
+    const text = "x".repeat(5_000);
+    const longPath = `/very/long/${"nested/".repeat(20)}output.txt`;
+    const cut = cutText(text, 400, 100, longPath, undefined, `${longPath}.value.json`);
+    assert.include(cut.text, longPath);
+  });
 });

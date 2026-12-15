@@ -100,6 +100,11 @@ describe("codeModeJsonDiagnostics", () => {
       );
       expect(trailingTrunc?.diagnosis).toBe("truncated_marker");
 
+      const midObjectTrunc = harness.locateJsonError(
+        '{"a":1,\n… 420 characters (12 lines) cut; full output: /tmp/out.log',
+      );
+      expect(midObjectTrunc?.diagnosis).toBe("truncated_marker");
+
       const undef = harness.diagnoseJsonParseFailure(undefined);
       expect(undef?.diagnosis).toBe("undefined_input");
     });

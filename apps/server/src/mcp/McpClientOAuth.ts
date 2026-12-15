@@ -402,7 +402,7 @@ const make = Effect.gen(function* () {
     return digest.digestHex(Digest.sha256, new TextEncoder().encode(raw)).pipe(
       Effect.map((hex) => {
         const key = `mcp-client-oauth-${hex.slice(0, 32)}`;
-        if (keyCache.size >= KEY_CACHE_MAX) {
+        if (!keyCache.has(raw) && keyCache.size >= KEY_CACHE_MAX) {
           const oldest = keyCache.keys().next().value;
           if (oldest !== undefined) keyCache.delete(oldest);
         }

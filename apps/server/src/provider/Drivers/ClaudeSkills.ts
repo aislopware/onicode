@@ -1122,7 +1122,12 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
   const path = yield* Path.Path;
   const env = environment ?? process.env;
   const platform = yield* HostProcess.Platform;
+  const home = yield* HostProcess.HomeDirectory;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, env, cwd);
+  const pluginDirectory = env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
+  const pluginsPath = pluginDirectory
+    ? path.resolve(cwd ?? ".", expandHomePath(pluginDirectory, home))
+    : path.join(configDirPath, "plugins");
   const now = yield* Clock.currentTimeMillis;
 
   let fsCache = discoveryCaches.get(fileSystem);
@@ -1132,15 +1137,19 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
   }
   const cacheKey = [
     configDirPath,
+    pluginsPath,
     cwd ?? "",
     config.launchArgs ?? "",
     env.CLAUDE_CODE_PLUGIN_DIRS ?? "",
+    env.CLAUDE_CODE_PLUGIN_CACHE_DIR ?? "",
     env.CLAUDE_CONFIG_DIR ?? "",
     env.XDG_CONFIG_HOME ?? "",
     env.HOME ?? "",
     env.USERPROFILE ?? "",
     env.APPDATA ?? "",
     env.PROGRAMDATA ?? "",
+    windowsEnvironmentValue(env, "ProgramFiles") ?? "",
+    home,
     platform,
     onicodeDirectories.join("\u0001"),
     pluginDirectories.join("\u0001"),
@@ -1305,8 +1314,8 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
 
   const watchedPaths = new Set<string>([
     ...claudeSettingsPaths(path, configDirPath, cwd, platform, env, repositoryRoot),
-    path.join(configDirPath, "plugins", "installed_plugins.json"),
-    path.join(configDirPath, "plugins", "known_marketplaces.json"),
+    path.join(pluginsPath, "installed_plugins.json"),
+    path.join(pluginsPath, "known_marketplaces.json"),
   ]);
   for (const root of roots) {
     watchedPaths.add(root.archive ? root.archive.path : root.directory);

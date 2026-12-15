@@ -2961,4 +2961,47 @@ describe("makeAcpAdapterV2 run_code item status", () => {
         }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
   });
+
+  it.effect(
+    "renders trustedAppContextKeys verbatim without external fencing or escaping while fencing untrusted entries",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-acp-trusted-app-context");
+        const sentBlocks: Array<string> = [];
+        const { runtime, providerThread } = yield* openSession({
+          threadId,
+          flavor: {
+            trustedAppContextKeys: new Set(["code_mode_surfaces"]),
+            dynamicAppContext: ({ appContext }) => [
+              ...(appContext ?? []),
+              { key: "code_mode_surfaces", text: "browser: newPage(): Promise<Page>" },
+            ],
+          },
+          prompt: (_handler, payload) =>
+            Effect.sync(() => {
+              for (const block of payload.prompt) {
+                if (block.type === "text") sentBlocks.push(block.text);
+              }
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+        yield* runtime.startTurn({
+          ...makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+          appContext: [{ key: "onicode_memory", text: "remember <tag> & detail" }],
+        });
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        const surfaceBlock = sentBlocks.find((b) => b.includes("Promise<Page>"));
+        assert.isDefined(surfaceBlock);
+        assert.strictEqual(surfaceBlock, "browser: newPage(): Promise<Page>");
+        assert.notInclude(surfaceBlock!, "external_code_mode_surfaces");
+        assert.notInclude(surfaceBlock!, "&lt;");
+
+        const memoryBlock = sentBlocks.find((b) => b.includes("external_onicode_memory"));
+        assert.isDefined(memoryBlock);
+        assert.include(memoryBlock!, "&lt;tag&gt; &amp; detail");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
 });
