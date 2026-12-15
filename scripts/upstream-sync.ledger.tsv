@@ -9520,3 +9520,4 @@ ad21b76b17	take	Ported settled-thread PR backfill preserving thread_id/updated_a
 37a3f54dfa	take	fix(web): highlight search matches anchored to indentation (#55549)
 f0180fb59b	take	perf(shared): skip Unicode folding for ASCII search text (#55528)
 22c0a00e91	take	Preserved opening nativeTurnRef check before settleSteer in OpenCode2 adapter
+ab044becfb	take	Ported ~/.gemini/config/rules profile linking and adapted docs/user/providers-antigravity.md
