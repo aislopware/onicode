@@ -9808,3 +9808,4 @@ fe6520a805	take	perf(client-runtime): stop scoring model fields when none can be
 898688a2e3	take	Ported planCodeFenceOpenAfterLine keeping DisplayedPlan signature
 a4eb11a6a2	take	perf(web): FirstRunGate stops subscribing to live workspace atoms once onboarding is complete (#56214)
 ebd704cacd	skip	Removed T3 Connect surface (apps/server/src/cloud/ConnectReachability.ts absent)
+d9f65200e3	take	Ported fixed-time restart recovery guard preserving Onicode !skipMissedCatchUp
