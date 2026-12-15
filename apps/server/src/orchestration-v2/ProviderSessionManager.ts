@@ -1,12 +1,9 @@
-import * as NodeOS from "node:os";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import {
   CommandId,
-  type HostPressure,
-  type HostPressureLevel,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   ModelSelection,
@@ -116,58 +113,12 @@ import {
 } from "@onicode/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
-const FOCUSED_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
-const PREWARM_IDLE_TIMEOUT_MS = 60 * 1000;
-const MIN_IDLE_POOL_CAP = 1;
-const MAX_IDLE_POOL_CAP = 6;
-const IDLE_CAP_BYTES_PER_SESSION = 2 * 1024 * 1024 * 1024;
-const IDLE_CAP_MEMORY_CACHE_MS = 10_000;
-const FOREGROUND_SETUP_GRACE_MS = 500;
-
-/** Computes global idle session pool cap: clamp(floor(memAvailableGB / 2), 1, 6). */
-export function computeIdlePoolCap(memAvailableBytes: number): number {
-  if (!Number.isFinite(memAvailableBytes) || memAvailableBytes <= 0) {
-    return MIN_IDLE_POOL_CAP;
-  }
-  return Math.max(
-    MIN_IDLE_POOL_CAP,
-    Math.min(MAX_IDLE_POOL_CAP, Math.floor(memAvailableBytes / IDLE_CAP_BYTES_PER_SESSION)),
-  );
-}
-
-/** Canonical hash for validating a prewarmed session matches the opening turn's launch options. */
-export function canonicalPrewarmOptionsHash(input: {
-  readonly providerSessionId: ProviderSessionId;
-  readonly modelSelection: ModelSelection;
-  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-  readonly nativeThreadId: string | null | undefined;
-}): string {
-  const sortedOptions =
-    input.modelSelection.options === undefined
-      ? undefined
-      : [...input.modelSelection.options]
-          .toSorted((left, right) => left.id.localeCompare(right.id))
-          .map((opt) => ({ id: opt.id, value: opt.value }));
-  return JSON.stringify({
-    providerSessionId: input.providerSessionId,
-    instanceId: input.modelSelection.instanceId,
-    model: input.modelSelection.model,
-    options: sortedOptions ?? null,
-    nativeThreadId: input.nativeThreadId ?? null,
-    cwd: input.runtimePolicy.cwd,
-    runtimeMode: input.runtimePolicy.runtimeMode,
-    interactionMode: input.runtimePolicy.interactionMode,
-    maxRuntimeMode: input.runtimePolicy.maxRuntimeMode ?? null,
-    approvalPolicy: input.runtimePolicy.approvalPolicy ?? null,
-    sandboxPolicy: input.runtimePolicy.sandboxPolicy ?? null,
-    workspace: input.runtimePolicy.workspace ?? null,
-  });
-}
+/** Brief window after open/get before memory pressure can release an idle session, so turn setup can claim its hold. */
+const OPEN_PRESSURE_GRACE_MS = 2_000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -449,11 +400,6 @@ export interface ProviderSessionManagerV2Shape {
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
-  /**
-   * Speculatively prewarms a single released Claude thread ahead of the user's next prompt.
-   * Best-effort and cancelable: never fails the caller and respects host memory pressure.
-   */
-  readonly prewarmThread: (input: { readonly threadId: ThreadId }) => Effect.Effect<void>;
 }
 
 export class ProviderSessionManagerV2 extends Context.Service<
@@ -467,6 +413,7 @@ interface LiveSessionEntry {
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
+  readonly viewedIdlePolicy: ProviderAdapter.ViewedIdlePolicy | undefined;
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, SessionSubscriber>>;
@@ -476,16 +423,12 @@ interface LiveSessionEntry {
   readonly sessionClosed: Deferred.Deferred<void>;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
-  readonly idleGeneration: number;
+  readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlySet<string>;
   /** Ref-counted per-thread hold across pre-turn setup (baseline, handoffs, memory) until startTurn marks busy. */
   readonly turnStartHolds: ReadonlyMap<ProviderThreadId, number>;
-  readonly idleFiber: Fiber.Fiber<void, never> | null;
-  readonly idleSinceMs: number | null;
+  readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
-  /** Short grace after foreground open/adoption so cap enforcement never evicts before markBusy. */
-  readonly foregroundSetupUntilMs: number | null;
-  readonly prewarm: { readonly threadId: ThreadId; readonly optionsHash: string } | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
@@ -494,7 +437,7 @@ interface IdleThreadUnload {
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
-  readonly fiber: Fiber.Fiber<void, never> | null;
+  readonly fiber: Fiber.Fiber<unknown, unknown> | null;
 }
 
 interface SessionSubscriber {
@@ -511,9 +454,6 @@ type ProviderSessionEventSignal =
 
 export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
-  readonly focusedIdleTimeoutMs?: number;
-  readonly prewarmIdleTimeoutMs?: number;
-  readonly idlePoolCap?: number;
   readonly maxIdlePinMs?: number;
 }
 
@@ -799,7 +739,6 @@ export const layerWithOptions = (
       const agentScope = yield* AgentScope;
       const threadViewers = yield* Effect.serviceOption(ThreadViewers.ThreadViewers);
       const hostResources = yield* Effect.serviceOption(HostResources.HostResources);
-      const runtimePolicyService = yield* Effect.serviceOption(RuntimePolicy.RuntimePolicyV2);
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
@@ -1113,87 +1052,132 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
-        Math.max(
-          1,
-          options.idleTimeoutMs ??
-            runtime.idleTimeoutMs ??
-            ((runtime.canResumeAfterRestart ??
-            runtime.providerSession.capabilities.turns.supportsNativeResume === true)
-              ? DEFAULT_IDLE_TIMEOUT_MS
-              : NO_RESUME_IDLE_TIMEOUT_MS),
-        );
-      const focusedIdleTimeoutMs = Math.max(
-        DEFAULT_IDLE_TIMEOUT_MS,
-        options.focusedIdleTimeoutMs ?? FOCUSED_IDLE_TIMEOUT_MS,
-      );
-      const prewarmIdleTimeoutMs = Math.max(
-        1,
-        options.prewarmIdleTimeoutMs ?? PREWARM_IDLE_TIMEOUT_MS,
-      );
-      const isEntryViewed = (entry: LiveSessionEntry): boolean =>
-        Option.isSome(threadViewers) &&
-        Array.from(entry.attachedThreadIds).some((threadId) =>
-          threadViewers.value.isViewed(threadId),
-        );
-      const usesAdaptiveIdleTtl = (entry: LiveSessionEntry): boolean =>
-        entry.prewarm === null &&
-        options.idleTimeoutMs === undefined &&
-        entry.runtime.idleTimeoutMs === undefined &&
-        (entry.runtime.canResumeAfterRestart ??
-          entry.runtime.providerSession.capabilities.turns.supportsNativeResume === true);
-      const initialIdleSleepMs = (entry: LiveSessionEntry): number => {
-        if (entry.prewarm !== null) return prewarmIdleTimeoutMs;
-        if (usesAdaptiveIdleTtl(entry)) return DEFAULT_IDLE_TIMEOUT_MS;
-        return idleTimeoutFor(entry.runtime);
+      const isViewed = (entry: LiveSessionEntry, providerThreadId?: ProviderThreadId) => {
+        if (Option.isNone(threadViewers)) return false;
+        if (providerThreadId === undefined) {
+          const threadIds = entry.supportsMultipleProviderThreads
+            ? entry.loadedProviderThreadKeyByThread.keys()
+            : entry.attachedThreadIds;
+          for (const threadId of threadIds) {
+            if (threadViewers.value.isViewed(threadId)) return true;
+          }
+          return false;
+        }
+        const pending = entry.idleThreadUnloads.get(providerThreadId);
+        if (pending === undefined || !threadViewers.value.isViewed(pending.threadId)) return false;
+        // A fresh start can leave several native threads attached to the same app thread.
+        const loaded = entry.loadedProviderThreadKeyByThread.get(pending.threadId);
+        return loaded !== undefined && isLoadKeyFor(loaded, pending.providerThread);
       };
-      const prewarmSlotRef = yield* Ref.make<{
-        readonly threadId: ThreadId;
-        readonly providerSessionId: ProviderSessionId;
-        readonly optionsHash: string;
-      } | null>(null);
-      const prewarmInFlightRef = yield* Ref.make<{
-        readonly threadId: ThreadId;
-        readonly optionsHash: string;
-        readonly fiber: Fiber.Fiber<void, never>;
-      } | null>(null);
-      const poolMaintenanceLock = yield* Semaphore.make(1);
-      const idlePoolCapStateRef = yield* Ref.make<{
-        readonly running: boolean;
-        readonly dirty: boolean;
-      }>({ running: false, dirty: false });
-      const pressureWatcherLock = yield* Semaphore.make(1);
-      const pressureWatcherFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
-      const latestMemoryPressureRef = yield* Ref.make<HostPressureLevel>("none");
-      const readCurrentMemoryPressure: Effect.Effect<HostPressureLevel> = Option.isSome(
-        hostResources,
-      )
-        ? hostResources.value.readPressure.pipe(
-            Effect.map((pressure) => pressure.memory),
-            Effect.catchCause(() => Ref.get(latestMemoryPressureRef)),
-          )
-        : Ref.get(latestMemoryPressureRef);
-      const cachedAvailableMemoryRef = yield* Ref.make<{
-        readonly at: number;
-        readonly bytes: number;
-      } | null>(null);
-      const readIdlePoolCap = Effect.gen(function* () {
-        if (options.idlePoolCap !== undefined) {
-          return Math.max(MIN_IDLE_POOL_CAP, options.idlePoolCap);
+      type IdleReleaseTrigger = "timeout" | "update" | "elevated" | "severe";
+      const awaitMemoryPressure = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        providerThreadId: ProviderThreadId | undefined,
+        minLevel: "elevated" | "severe",
+      ): Effect.Effect<"elevated" | "severe"> =>
+        Option.isNone(hostResources)
+          ? Effect.never
+          : Effect.suspend(() =>
+              hostResources.value.pressure.pipe(
+                Stream.mapEffect((pressure) =>
+                  Effect.gen(function* () {
+                    const level = pressure.memory;
+                    if (level === "severe") return "severe" as const;
+                    if (level !== "elevated" || minLevel !== "elevated") return null;
+                    const entry = (yield* Ref.get(sessions)).get(
+                      sessionKey(runtime.providerSessionId),
+                    );
+                    if (entry?.runtime !== runtime) return null;
+                    return isViewed(entry, providerThreadId) ? null : ("elevated" as const);
+                  }),
+                ),
+                Stream.filter((level): level is "elevated" | "severe" => level !== null),
+                Stream.runHead,
+                Effect.flatMap((result) =>
+                  Option.isSome(result) ? Effect.succeed(result.value) : Effect.never,
+                ),
+              ),
+            ).pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                () => Effect.never,
+              ),
+            );
+      const isSevereMemoryPressure = Option.isNone(hostResources)
+        ? Effect.succeed(false)
+        : Effect.suspend(() => hostResources.value.readPressure).pipe(
+            Effect.map((pressure) => pressure.memory === "severe"),
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              () => Effect.succeed(false),
+            ),
+          );
+      const checkWhenIdle = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        check: (trigger: IdleReleaseTrigger) => Effect.Effect<void | "retry">,
+        providerThreadId?: ProviderThreadId,
+        requestIdleRelease?: Deferred.Deferred<void>,
+        deferPressure = false,
+      ) {
+        const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
+        const canResume =
+          runtime.canResumeAfterRestart ??
+          runtime.providerSession.capabilities.turns.supportsNativeResume === true;
+        const timeout = Math.max(
+          1,
+          override ?? (canResume ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS),
+        );
+        const startedAt =
+          override === undefined && canResume ? yield* Clock.currentTimeMillis : undefined;
+        const wait = Effect.gen(function* () {
+          yield* Effect.sleep(Duration.millis(timeout));
+          while (true) {
+            const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
+            if (entry?.runtime !== runtime) return null;
+            const policy = entry.viewedIdlePolicy;
+            if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
+            // A requested update or severe memory pressure closes this process anyway, so a viewer no longer keeps it warm.
+            if (requestIdleRelease && (yield* Deferred.isDone(requestIdleRelease))) break;
+            if (yield* isSevereMemoryPressure) break;
+            const remaining = startedAt + policy.timeoutMs - (yield* Clock.currentTimeMillis);
+            if (remaining <= 0) break;
+            const invalidated = yield* policy.invalidated.pipe(
+              Effect.timeoutOption(Math.min(timeout, remaining)),
+            );
+            if (Option.isSome(invalidated)) break;
+          }
+          return "timeout" as const;
+        });
+        let update = requestIdleRelease;
+        let minPressureLevel: "elevated" | "severe" | null = Option.isSome(hostResources)
+          ? canResume && runtime.idleTimeoutMs === undefined
+            ? "elevated"
+            : "severe"
+          : null;
+        let pressureGraceMs = deferPressure ? Math.min(OPEN_PRESSURE_GRACE_MS, timeout) : 0;
+        while (true) {
+          const racers: Array<Effect.Effect<IdleReleaseTrigger | null>> = [wait];
+          if (update !== undefined) {
+            racers.push(Deferred.await(update).pipe(Effect.as("update" as const)));
+          }
+          if (minPressureLevel !== null) {
+            const pressureWait = awaitMemoryPressure(runtime, providerThreadId, minPressureLevel);
+            racers.push(
+              pressureGraceMs > 0
+                ? Effect.sleep(Duration.millis(pressureGraceMs)).pipe(Effect.andThen(pressureWait))
+                : pressureWait,
+            );
+          }
+          const ready = racers.length === 1 ? yield* wait : yield* Effect.raceAllFirst(racers);
+          if (ready === null) return;
+          pressureGraceMs = 0;
+          // Keep listening across timer retries, but consume an update or pressure wake once
+          // while pinned so a pinned session waits a full timeout instead of spinning.
+          if (ready === "update") update = undefined;
+          if (ready === "elevated") minPressureLevel = "severe";
+          if (ready === "severe") minPressureLevel = null;
+          if ((yield* check(ready)) !== "retry") return;
         }
-        const now = yield* Clock.currentTimeMillis;
-        const cached = yield* Ref.get(cachedAvailableMemoryRef);
-        if (cached !== null && now - cached.at < IDLE_CAP_MEMORY_CACHE_MS) {
-          return computeIdlePoolCap(cached.bytes);
-        }
-        const bytes = Option.isSome(hostResources)
-          ? yield* hostResources.value.read.pipe(
-              Effect.map((snapshot) => snapshot.availableMemoryBytes),
-              Effect.catchCause(() => Effect.sync(() => NodeOS.freemem())),
-            )
-          : NodeOS.freemem();
-        yield* Ref.set(cachedAvailableMemoryRef, { at: now, bytes });
-        return computeIdlePoolCap(bytes);
       });
       const hasPendingRuntimeRequestsFor = (
         threadIds: ReadonlySet<ThreadId>,
@@ -1669,7 +1653,7 @@ export const layerWithOptions = (
         });
       });
 
-      const cancelIdleFiber = (fiber: Fiber.Fiber<void, never> | null) =>
+      const cancelIdleFiber = (fiber: LiveSessionEntry["idleFiber"]) =>
         fiber === null ? Effect.void : Fiber.interrupt(fiber).pipe(Effect.ignore);
 
       const writeProviderSessionEvents = Effect.fn(
@@ -2358,8 +2342,7 @@ export const layerWithOptions = (
       const removeLiveEntry = Effect.fn("ProviderSessionManager.removeLiveEntry")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
-          readonly onlyIfIdleGeneration?: number;
-          readonly onlyIfPrewarm?: boolean;
+          readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
           /** Keeps the session while a turn of any other provider thread is busy on it. */
           readonly keepIfBusyOtherThan?: ReadonlyArray<ProviderThreadId>;
           readonly keepIf?: Effect.Effect<boolean>;
@@ -2370,61 +2353,47 @@ export const layerWithOptions = (
           const candidate = (yield* Ref.get(sessions)).get(key);
           if (
             candidate === undefined ||
-            (input.expectedRuntime !== undefined && candidate.runtime !== input.expectedRuntime) ||
-            (input.onlyIfPrewarm === true && candidate.prewarm === null)
+            (input.expectedRuntime !== undefined && candidate.runtime !== input.expectedRuntime)
           ) {
             return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
           }
           const remove = (keepRequested: boolean) =>
-            Effect.flatMap(Clock.currentTimeMillis, (nowMs) =>
-              Effect.zip(
-                Ref.modify(sessions, (current) => {
-                  const existing = current.get(key);
-                  if (existing !== candidate) {
-                    return [existing === undefined ? "gone" : "changed", current] as const;
-                  }
-                  if (input.onlyIfPrewarm === true && existing.prewarm === null) {
-                    return ["kept", current] as const;
-                  }
-                  if (
-                    input.onlyIfIdleGeneration !== undefined &&
-                    (existing.busyTurns.size > 0 ||
-                      existing.turnStartHolds.size > 0 ||
-                      (existing.foregroundSetupUntilMs !== null &&
-                        nowMs < existing.foregroundSetupUntilMs) ||
-                      existing.idleGeneration !== input.onlyIfIdleGeneration)
-                  ) {
-                    return ["kept", current] as const;
-                  }
-                  const own = input.keepIfBusyOtherThan;
-                  if (
-                    keepRequested ||
-                    (own !== undefined &&
-                      ([...existing.busyTurns].some((turnKey) => !isOwnBusyTurn(turnKey, own)) ||
-                        [...existing.turnStartHolds.keys()].some(
-                          (heldThreadId) => !own.includes(heldThreadId),
-                        )))
-                  ) {
-                    return ["kept", current] as const;
-                  }
-                  const updated = new Map(current);
-                  updated.delete(key);
-                  return ["removed", updated] as const;
-                }),
-                DateTime.now,
-              ),
+            Effect.zip(
+              Ref.modify(sessions, (current) => {
+                const existing = current.get(key);
+                if (existing !== candidate) {
+                  return [existing === undefined ? "gone" : "changed", current] as const;
+                }
+                if (
+                  input.onlyIfIdleFiber !== undefined &&
+                  (existing.busyTurns.size > 0 ||
+                    existing.turnStartHolds.size > 0 ||
+                    existing.idleFiber !== input.onlyIfIdleFiber)
+                ) {
+                  return ["kept", current] as const;
+                }
+                const own = input.keepIfBusyOtherThan;
+                if (
+                  keepRequested ||
+                  (own !== undefined &&
+                    ([...existing.busyTurns].some((turnKey) => !isOwnBusyTurn(turnKey, own)) ||
+                      [...existing.turnStartHolds.keys()].some(
+                        (heldThreadId) => !own.includes(heldThreadId),
+                      )))
+                ) {
+                  return ["kept", current] as const;
+                }
+                const updated = new Map(current);
+                updated.delete(key);
+                return ["removed", updated] as const;
+              }),
+              DateTime.now,
             );
           const [outcome, releasedAt] = yield* (input.keepIf ?? Effect.succeed(false)).pipe(
             Effect.flatMap(remove),
             candidate.requestEventPermit.withPermits(1),
           );
           if (outcome === "changed") return yield* removeLiveEntry(input);
-          if (outcome === "removed") {
-            yield* Ref.update(prewarmSlotRef, (slot) =>
-              slot !== null && slot.providerSessionId === input.providerSessionId ? null : slot,
-            );
-            yield* syncPressureWatcher;
-          }
           return [
             outcome === "removed" ? Option.some(candidate) : Option.none<LiveSessionEntry>(),
             releasedAt,
@@ -2479,8 +2448,7 @@ export const layerWithOptions = (
         readonly detail?: string;
         readonly detachedThreadId?: ThreadId;
         readonly cancelIdleFiber?: boolean;
-        readonly onlyIfIdleGeneration?: number;
-        readonly onlyIfPrewarm?: boolean;
+        readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
         readonly expectedRuntime?: LiveSessionEntry["runtime"];
         readonly keepIfBusyOtherThan?: ReadonlyArray<ProviderThreadId>;
         readonly keepIf?: Effect.Effect<boolean>;
@@ -2550,25 +2518,18 @@ export const layerWithOptions = (
             // A wedged adapter finalizer never reaches the scope's own signal.
             Deferred.done(entry.sessionClosed, Exit.void).pipe(Effect.asVoid),
           );
-          if (entry.prewarm === null) {
-            const records = {
-              entry,
-              reason: input.reason,
-              ...(input.detail === undefined ? {} : { detail: input.detail }),
-              releasedProviderThreads,
-              releasedAt,
-              ...detachedThread,
-            };
-            const recorded = yield* Effect.exit(writeReleaseRecords(records));
-            if (Exit.isFailure(recorded)) {
-              yield* retryReleaseRecords(records);
-              return yield* recorded;
-            }
-          } else {
-            const key = sessionKey(input.providerSessionId);
-            if (latestOpenGeneration.get(key) === entry.openGeneration) {
-              latestOpenGeneration.delete(key);
-            }
+          const records = {
+            entry,
+            reason: input.reason,
+            ...(input.detail === undefined ? {} : { detail: input.detail }),
+            releasedProviderThreads,
+            releasedAt,
+            ...detachedThread,
+          };
+          const recorded = yield* Effect.exit(writeReleaseRecords(records));
+          if (Exit.isFailure(recorded)) {
+            yield* retryReleaseRecords(records);
+            return yield* recorded;
           }
           if (Option.isSome(closeExit) && Exit.isFailure(closeExit.value)) {
             return yield* Effect.failCause(closeExit.value.cause);
@@ -2677,295 +2638,23 @@ export const layerWithOptions = (
         );
       });
 
-      const canEvictIdleEntry = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
-        if (hasActiveWork(entry) || entry.pinnedSinceMs !== null) return false;
-        if (entry.foregroundSetupUntilMs !== null) {
-          const now = yield* Clock.currentTimeMillis;
-          if (now < entry.foregroundSetupUntilMs) return false;
-        }
-        const probedRuntime = entry.runtime;
-        const hasPendingRuntimeWork = yield* hasPendingRuntimeBackgroundWork(entry);
-        if (hasPendingRuntimeWork) return false;
-        const holdsIdleRelease =
-          probedRuntime.holdsIdleRelease === undefined
-            ? false
-            : yield* probedRuntime.holdsIdleRelease.pipe(
-                Effect.catchCause(() => Effect.succeed(false)),
-              );
-        if (holdsIdleRelease) return false;
-        if (yield* hasListeningAgentServerFor(entry.attachedThreadIds)) return false;
-        if (
-          yield* hasPendingRuntimeRequestsFor(
-            entry.attachedThreadIds,
-            entry.runtime.providerSessionId,
-          )
-        ) {
-          return false;
-        }
-        const hasAwaitingDeliveryChild = Option.isSome(
-          yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
-            delegatedChildArchive(threadId).pipe(
-              Effect.map((child) => child === "awaiting_delivery"),
-            ),
-          ),
-        );
-        return !hasAwaitingDeliveryChild;
-      });
-
-      const discardPrewarmSlot = Effect.fn("ProviderSessionManager.discardPrewarmSlot")(function* (
-        outcome: "superseded" | "cancelled_pressure" | "miss_options",
-      ) {
-        yield* Ref.set(prewarmSlotRef, null);
-        const prewarmEntries = [...(yield* Ref.get(sessions)).values()].filter(
-          (entry) => entry.prewarm !== null,
-        );
-        let discardedAny = false;
-        for (const entry of prewarmEntries) {
-          let removed = false;
-          yield* releaseEntry({
-            providerSessionId: entry.runtime.providerSessionId,
-            reason: "idle_timeout",
-            detail: `Prewarm discarded (${outcome}).`,
-            onlyIfPrewarm: true,
-            expectedRuntime: entry.runtime,
-            onRemoved: () => {
-              removed = true;
-            },
-          }).pipe(Effect.ignoreCause);
-          if (removed) {
-            discardedAny = true;
-            yield* FeatureMetrics.count(FeatureMetrics.providerPrewarm, {
-              provider: FeatureMetrics.providerKind(entry.runtime.driver),
-              outcome,
-            });
-          }
-        }
-        return discardedAny;
-      });
-
-      const isProtectedIdleTtlEntry = (entry: LiveSessionEntry): boolean =>
-        entry.prewarm === null && !usesAdaptiveIdleTtl(entry);
-
-      const enforceIdlePoolCap = poolMaintenanceLock.withPermits(1)(
-        Effect.gen(function* () {
-          if (shutdownSignal.received) return;
-          const now = yield* Clock.currentTimeMillis;
-          const cap = yield* readIdlePoolCap;
-          const current = yield* Ref.get(sessions);
-          const idleEntries = [...current.values()].filter(
-            (entry) => !hasActiveWork(entry) && entry.prewarm === null,
-          );
-          if (idleEntries.length <= cap) return;
-          // Evict unfocused resumable first, then focused resumable, non-resumable/explicit-TTL last (LRU within tier).
-          const priorityTier = (entry: LiveSessionEntry) =>
-            isProtectedIdleTtlEntry(entry) ? 2 : isEntryViewed(entry) ? 1 : 0;
-          const ordered = idleEntries.toSorted((left, right) => {
-            const tierDiff = priorityTier(left) - priorityTier(right);
-            if (tierDiff !== 0) return tierDiff;
-            return (left.idleSinceMs ?? 0) - (right.idleSinceMs ?? 0);
-          });
-          let remaining = ordered.length;
-          for (const candidate of ordered) {
-            if (remaining <= cap) break;
-            if (
-              candidate.foregroundSetupUntilMs !== null &&
-              now < candidate.foregroundSetupUntilMs
-            ) {
-              continue;
-            }
-            if (!(yield* canEvictIdleEntry(candidate))) continue;
-            const providerSessionId = candidate.runtime.providerSessionId;
-            const generation = candidate.idleGeneration;
-            let removed = false;
-            yield* releaseEntry({
-              providerSessionId,
-              reason: "idle_timeout",
-              detail: "Idle provider pool cap reached.",
-              onlyIfIdleGeneration: generation,
-              expectedRuntime: candidate.runtime,
-              keepIf: hasPendingRuntimeRequestsFor(candidate.attachedThreadIds, providerSessionId),
-              onRemoved: () => {
-                removed = true;
-              },
-            }).pipe(Effect.ignoreCause);
-            if (removed) {
-              remaining -= 1;
-              yield* FeatureMetrics.count(FeatureMetrics.providerIdlePool, {
-                provider: FeatureMetrics.providerKind(candidate.runtime.driver),
-                event: "evict_cap",
-              });
-            }
-          }
-        }).pipe(Effect.withSpan("ProviderSessionManager.enforceIdlePoolCap")),
-      );
-
-      // Coalesce cap checks so provider activity floods never accumulate queued maintenance fibers.
-      const triggerIdlePoolCapCheck: Effect.Effect<void> = Effect.gen(function* () {
-        const shouldStart = yield* Ref.modify(idlePoolCapStateRef, (state) =>
-          state.running
-            ? ([false, { running: true, dirty: true }] as const)
-            : ([true, { running: true, dirty: false }] as const),
-        );
-        if (!shouldStart) return;
-        const drain: Effect.Effect<void> = enforceIdlePoolCap.pipe(
-          Effect.ignoreCause,
-          Effect.andThen(
-            Ref.modify(idlePoolCapStateRef, (state) =>
-              state.dirty
-                ? ([true, { running: true, dirty: false }] as const)
-                : ([false, { running: false, dirty: false }] as const),
-            ),
-          ),
-          Effect.flatMap((again) => (again ? drain : Effect.void)),
-        );
-        yield* drain.pipe(
-          Effect.ensuring(Ref.set(idlePoolCapStateRef, { running: false, dirty: false })),
-          Effect.forkIn(layerScope, { startImmediately: true }),
-          Effect.asVoid,
-        );
-      });
-
-      const handleHostPressure = Effect.fn("ProviderSessionManager.handleHostPressure")(function* (
-        pressure: HostPressure,
-      ) {
-        yield* Ref.set(latestMemoryPressureRef, pressure.memory);
-        if (pressure.memory !== "elevated" && pressure.memory !== "severe") return;
-        const level = pressure.memory;
-        yield* poolMaintenanceLock
-          .withPermits(1)(
-            Effect.gen(function* () {
-              yield* discardPrewarmSlot("cancelled_pressure");
-              const current = yield* Ref.get(sessions);
-              const candidates = [...current.values()]
-                .filter(
-                  (entry) =>
-                    !hasActiveWork(entry) &&
-                    entry.prewarm === null &&
-                    (level === "severe" ||
-                      (!isEntryViewed(entry) && !isProtectedIdleTtlEntry(entry))),
-                )
-                .toSorted((left, right) => (left.idleSinceMs ?? 0) - (right.idleSinceMs ?? 0));
-              for (const candidate of candidates) {
-                if (!(yield* canEvictIdleEntry(candidate))) continue;
-                const providerSessionId = candidate.runtime.providerSessionId;
-                const generation = candidate.idleGeneration;
-                let removed = false;
-                yield* releaseEntry({
-                  providerSessionId,
-                  reason: "idle_timeout",
-                  detail: `Released idle session under ${level} host memory pressure.`,
-                  onlyIfIdleGeneration: generation,
-                  expectedRuntime: candidate.runtime,
-                  keepIf: hasPendingRuntimeRequestsFor(
-                    candidate.attachedThreadIds,
-                    providerSessionId,
-                  ),
-                  onRemoved: () => {
-                    removed = true;
-                  },
-                }).pipe(Effect.ignoreCause);
-                if (removed) {
-                  yield* FeatureMetrics.count(FeatureMetrics.providerIdlePool, {
-                    provider: FeatureMetrics.providerKind(candidate.runtime.driver),
-                    event: level === "severe" ? "evict_pressure_severe" : "evict_pressure_elevated",
-                  });
-                }
-              }
-            }),
-          )
-          .pipe(Effect.uninterruptible);
-      });
-
-      const stopPressureWatcher = pressureWatcherLock.withPermits(1)(
-        Effect.gen(function* () {
-          const running = yield* Ref.getAndSet(pressureWatcherFiberRef, null);
-          yield* Ref.set(latestMemoryPressureRef, "none");
-          if (running !== null) {
-            yield* Fiber.interrupt(running).pipe(
-              Effect.forkIn(layerScope, { startImmediately: true }),
-              Effect.asVoid,
-            );
-          }
-        }),
-      );
-
-      // Ref-counted subscription: watches HostResources.pressure ONLY while idle or prewarm sessions exist.
-      const syncPressureWatcher: Effect.Effect<void> = Option.isNone(hostResources)
-        ? Effect.void
-        : pressureWatcherLock.withPermits(1)(
-            Effect.gen(function* () {
-              const current = yield* Ref.get(sessions);
-              let idleOrPrewarmCount = 0;
-              for (const entry of current.values()) {
-                if (!hasActiveWork(entry) || entry.prewarm !== null) {
-                  idleOrPrewarmCount += 1;
-                }
-              }
-              const running = yield* Ref.get(pressureWatcherFiberRef);
-              if (idleOrPrewarmCount > 0 && !shutdownSignal.received) {
-                if (running === null) {
-                  let spawned: Fiber.Fiber<void, never> | null = null;
-                  const ready = yield* Deferred.make<void>();
-                  const fiber = yield* Deferred.await(ready).pipe(
-                    Effect.andThen(
-                      hostResources.value.pressure.pipe(
-                        Stream.runForEach(handleHostPressure),
-                        Effect.ignoreCause,
-                      ),
-                    ),
-                    Effect.ensuring(
-                      Ref.update(pressureWatcherFiberRef, (cur) => (cur === spawned ? null : cur)),
-                    ),
-                    Effect.forkIn(layerScope, { startImmediately: true }),
-                  );
-                  spawned = fiber;
-                  yield* Ref.set(pressureWatcherFiberRef, fiber);
-                  yield* Deferred.succeed(ready, undefined);
-                }
-              } else if (running !== null) {
-                yield* Ref.set(pressureWatcherFiberRef, null);
-                yield* Ref.set(latestMemoryPressureRef, "none");
-                yield* Fiber.interrupt(running).pipe(
-                  Effect.forkIn(layerScope, { startImmediately: true }),
-                  Effect.asVoid,
-                );
-              }
-            }),
-          );
-
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
-          readonly generation: number;
-        }): Effect.fn.Return<void> {
+          readonly idleFiber: Fiber.Fiber<unknown, unknown>;
+          readonly trigger: IdleReleaseTrigger;
+        }): Effect.fn.Return<void | "retry"> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
-          if (
-            entry === undefined ||
-            hasActiveWork(entry) ||
-            entry.idleGeneration !== input.generation
-          ) {
+          if (entry === undefined || hasActiveWork(entry) || entry.idleFiber !== input.idleFiber) {
             return;
-          }
-          // Focused threads keep a 10 min idle budget while unfocused threads release after 2 min.
-          if (usesAdaptiveIdleTtl(entry) && isEntryViewed(entry)) {
-            const now = yield* Clock.currentTimeMillis;
-            const elapsed = now - (entry.idleSinceMs ?? now);
-            if (elapsed < focusedIdleTimeoutMs) {
-              const remaining = Math.min(DEFAULT_IDLE_TIMEOUT_MS, focusedIdleTimeoutMs - elapsed);
-              yield* Effect.sleep(Duration.millis(Math.max(1, remaining)));
-              return yield* releaseIfStillIdle(input);
-            }
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const isPrewarmEntry = entry.prewarm !== null;
-          const hasPendingRuntimeWork = isPrewarmEntry
-            ? false
-            : yield* hasPendingRuntimeBackgroundWork(entry);
+          const hasPendingRuntimeWork = yield* hasPendingRuntimeBackgroundWork(entry);
           const holdsIdleRelease =
-            isPrewarmEntry || probedRuntime.holdsIdleRelease === undefined
+            probedRuntime.holdsIdleRelease === undefined
               ? false
               : yield* probedRuntime.holdsIdleRelease.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
@@ -2974,31 +2663,29 @@ export const layerWithOptions = (
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer =
-            isPrewarmEntry || runtimeProcessBound
-              ? false
-              : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const hasListeningAgentServer = runtimeProcessBound
+            ? false
+            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingRuntimeRequests =
-            isPrewarmEntry || runtimeProcessBound || hasListeningAgentServer
+            runtimeProcessBound || hasListeningAgentServer
               ? false
               : yield* hasPendingRuntimeRequestsFor(
                   entry.attachedThreadIds,
                   input.providerSessionId,
                 );
-          const hasPendingWork = isPrewarmEntry
-            ? false
-            : hasPendingRuntimeWork ||
-              holdsIdleRelease ||
-              hasListeningAgentServer ||
-              hasPendingRuntimeRequests ||
-              // Closing now would skip the archive of a child whose parent has not taken its result.
-              Option.isSome(
-                yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
-                  delegatedChildArchive(threadId).pipe(
-                    Effect.map((child) => child === "awaiting_delivery"),
-                  ),
+          const hasPendingWork =
+            hasPendingRuntimeWork ||
+            holdsIdleRelease ||
+            hasListeningAgentServer ||
+            hasPendingRuntimeRequests ||
+            // Closing now would skip the archive of a child whose parent has not taken its result.
+            Option.isSome(
+              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+                delegatedChildArchive(threadId).pipe(
+                  Effect.map((child) => child === "awaiting_delivery"),
                 ),
-              );
+              ),
+            );
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -3010,7 +2697,7 @@ export const layerWithOptions = (
                 if (
                   latestEntry === undefined ||
                   hasActiveWork(latestEntry) ||
-                  latestEntry.idleGeneration !== input.generation ||
+                  latestEntry.idleFiber !== input.idleFiber ||
                   latestEntry.runtime !== probedRuntime
                 ) {
                   return [false, latest] as const;
@@ -3027,9 +2714,7 @@ export const layerWithOptions = (
                 pinnedForMs: now - pinnedSinceMs,
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
               });
-              // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
-              return yield* releaseIfStillIdle(input);
+              return "retry";
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
               providerSessionId: input.providerSessionId,
@@ -3049,15 +2734,20 @@ export const layerWithOptions = (
               }),
             { discard: true },
           );
-          // Adapter probes yield; guard busyTurns, idleGeneration, runtime identity, and prewarm state atomically.
+          // Adapter probes yield; guard busyTurns, turnStartHolds, and idleFiber atomically.
           let removed = false;
+          const pressureDetail =
+            input.trigger === "elevated" || input.trigger === "severe"
+              ? `Released idle session under ${input.trigger} host memory pressure.`
+              : undefined;
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
+            ...(pressureDetail === undefined ? {} : { detail: pressureDetail }),
             cancelIdleFiber: false,
-            onlyIfIdleGeneration: input.generation,
+            onlyIfIdleFiber: input.idleFiber,
             expectedRuntime: probedRuntime,
-            ...(isPrewarmEntry ? { onlyIfPrewarm: true } : {}),
+            keepIf: hasPendingRuntimeRequestsFor(entry.attachedThreadIds, input.providerSessionId),
             onRemoved: () => {
               removed = true;
             },
@@ -3070,17 +2760,15 @@ export const layerWithOptions = (
             ),
           );
           if (removed) {
-            if (isPrewarmEntry) {
-              yield* FeatureMetrics.count(FeatureMetrics.providerPrewarm, {
-                provider: FeatureMetrics.providerKind(probedRuntime.driver),
-                outcome: "expired_ttl",
-              });
-            } else {
-              yield* FeatureMetrics.count(FeatureMetrics.providerIdlePool, {
-                provider: FeatureMetrics.providerKind(probedRuntime.driver),
-                event: "evict_ttl",
-              });
-            }
+            yield* FeatureMetrics.count(FeatureMetrics.providerIdlePool, {
+              provider: FeatureMetrics.providerKind(probedRuntime.driver),
+              event:
+                input.trigger === "severe"
+                  ? "evict_pressure_severe"
+                  : input.trigger === "elevated"
+                    ? "evict_pressure_elevated"
+                    : "evict_ttl",
+            });
           }
         },
       );
@@ -3106,77 +2794,54 @@ export const layerWithOptions = (
       // frequent, so keep this untraced.
       const scheduleIdleReleaseInternal = Effect.fnUntraced(function* (
         providerSessionId: ProviderSessionId,
-        options?: { readonly providerActivity?: boolean },
+        options?: { readonly providerActivity?: boolean; readonly deferPressure?: boolean },
       ) {
         const key = sessionKey(providerSessionId);
-        const now = yield* Clock.currentTimeMillis;
-        const claimed = yield* Ref.modify(sessions, (current) => {
-          const entry = current.get(key);
-          if (entry === undefined || hasActiveWork(entry)) {
-            return [undefined, current] as const;
-          }
-          const generation = entry.idleGeneration + 1;
-          const updated = new Map(current);
-          updated.set(key, {
-            ...entry,
-            idleGeneration: generation,
-            idleFiber: null,
-            idleSinceMs: options?.providerActivity === true ? now : (entry.idleSinceMs ?? now),
-            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
-          });
-          return [
-            {
-              oldFiber: entry.idleFiber,
-              generation,
-              runtime: entry.runtime,
-              sleepMs: initialIdleSleepMs(entry),
-              isPrewarm: entry.prewarm !== null,
-            },
-            updated,
-          ] as const;
-        });
-        if (claimed === undefined) {
+        const entry = (yield* Ref.get(sessions)).get(key);
+        if (entry === undefined || hasActiveWork(entry)) {
           return;
         }
-
-        yield* cancelIdleFiber(claimed.oldFiber);
-        const idleFiber = yield* Effect.sleep(Duration.millis(claimed.sleepMs)).pipe(
-          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation: claimed.generation })),
-          Effect.forkIn(layerScope),
-        );
-        const installed = yield* Ref.modify(sessions, (latest) => {
-          const latestEntry = latest.get(key);
-          if (
-            latestEntry === undefined ||
-            latestEntry.runtime !== claimed.runtime ||
-            hasActiveWork(latestEntry) ||
-            latestEntry.idleGeneration !== claimed.generation
-          ) {
-            return [false, latest] as const;
-          }
-          const updated = new Map(latest);
-          updated.set(key, {
-            ...latestEntry,
-            idleFiber,
+        // A pending update or memory pressure can skip the timer. Register the checking fiber
+        // before it can release so fiber identity guards removal atomically.
+        yield* Effect.gen(function* () {
+          const idleFiber = yield* Effect.fiber;
+          const previous = yield* Ref.modify(sessions, (latest) => {
+            const latestEntry = latest.get(key);
+            if (latestEntry?.runtime !== entry.runtime || hasActiveWork(latestEntry)) {
+              return [undefined, latest] as const;
+            }
+            const updated = new Map(latest);
+            updated.set(key, {
+              ...latestEntry,
+              idleFiber,
+              ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
+            });
+            return [latestEntry.idleFiber, updated] as const;
           });
-          return [true, updated] as const;
-        });
-        if (!installed) {
-          yield* cancelIdleFiber(idleFiber);
-          return;
-        }
-        yield* syncPressureWatcher;
-        if (!claimed.isPrewarm) {
-          yield* triggerIdlePoolCapCheck;
-        }
+          if (previous === undefined) return;
+          yield* cancelIdleFiber(previous);
+          yield* checkWhenIdle(
+            entry.runtime,
+            (trigger) => releaseIfStillIdle({ providerSessionId, idleFiber, trigger }),
+            undefined,
+            entry.requestIdleRelease,
+            options?.deferPressure === true,
+          );
+        }).pipe(Effect.forkIn(layerScope, { startImmediately: true }));
       });
 
-      const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
-        withActivityError(providerSessionId, scheduleIdleReleaseInternal(providerSessionId));
+      const scheduleIdleRelease = (
+        providerSessionId: ProviderSessionId,
+        options?: { readonly deferPressure?: boolean },
+      ) =>
+        withActivityError(
+          providerSessionId,
+          scheduleIdleReleaseInternal(providerSessionId, options),
+        );
 
       const touchActivity = (
         providerSessionId: ProviderSessionId,
-        options?: { readonly providerActivity?: boolean },
+        options?: { readonly providerActivity?: boolean; readonly deferPressure?: boolean },
       ) =>
         withActivityError(
           providerSessionId,
@@ -3398,17 +3063,13 @@ export const layerWithOptions = (
               updated.set(key, {
                 ...entry,
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
-                idleGeneration: entry.idleGeneration + 1,
                 idleFiber: null,
-                idleSinceMs: null,
                 pinnedSinceMs: null,
-                foregroundSetupUntilMs: null,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
             if (marked === undefined) return false;
             yield* cancelIdleFiber(marked.idleFiber);
-            yield* syncPressureWatcher;
             return true;
           }),
         );
@@ -3433,7 +3094,6 @@ export const layerWithOptions = (
               updated.set(key, {
                 ...entry,
                 busyTurns,
-                foregroundSetupUntilMs: null,
               });
               const threadBusy =
                 entry.turnStartHolds.has(providerThreadId) ||
@@ -3534,17 +3194,17 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
-            Effect.andThen(
+          const fiber = yield* checkWhenIdle(
+            entry.runtime,
+            () =>
               unloadIdleThread({
                 providerSessionId,
                 threadId: pending.threadId,
                 providerThreadId,
                 generation,
               }),
-            ),
-            Effect.forkIn(layerScope),
-          );
+            providerThreadId,
+          ).pipe(Effect.forkIn(entry.scope));
           const previous = yield* updateIdleThreadUnload(
             providerSessionId,
             providerThreadId,
@@ -3668,7 +3328,7 @@ export const layerWithOptions = (
           readonly generation: number;
           /** Session release unloads only the threads it would archive, and never waits. */
           readonly archiveOnly?: boolean;
-        }): Effect.fn.Return<void> {
+        }): Effect.fn.Return<void | "retry"> {
           const outcome = yield* threadAttachment.withLock(
             threadAttachmentKey(input),
             Effect.gen(function* () {
@@ -3699,12 +3359,12 @@ export const layerWithOptions = (
                 (input.archiveOnly !== true &&
                   (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
               ) {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return "retry" as const;
               }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return "retry" as const;
               }
               const archive = child === "ready";
               if (input.archiveOnly === true && !archive) return "skipped" as const;
@@ -3825,10 +3485,8 @@ export const layerWithOptions = (
               });
             }
           }
-          // Wait outside the lock so the next attach is not blocked.
-          if (typeof outcome === "object" && input.archiveOnly !== true) {
-            yield* Effect.sleep(Duration.millis(outcome.retryAfterMs));
-            return yield* unloadIdleThread(input);
+          if (outcome === "retry" && input.archiveOnly !== true) {
+            return "retry";
           }
         },
       );
@@ -3839,13 +3497,14 @@ export const layerWithOptions = (
           if (
             entry.supportsMultipleProviderThreads ||
             entry.runtime.canResumeAfterRestart === false ||
-            hasActiveWork(entry)
+            hasActiveWork(entry) ||
+            entry.idleFiber === null
           ) {
             return;
           }
           const providerSessionId = entry.runtime.providerSessionId;
-          // Any activity during these reads bumps the generation and keeps the runtime.
-          const generation = entry.idleGeneration;
+          // Any activity during these reads replaces the idle fiber and keeps the runtime.
+          const idleFiber = entry.idleFiber;
           const hasPendingWork =
             entry.runtime.hasPendingBackgroundWork === undefined
               ? false
@@ -3881,7 +3540,8 @@ export const layerWithOptions = (
             providerSessionId,
             reason: "idle_timeout",
             detail,
-            onlyIfIdleGeneration: generation,
+            onlyIfIdleFiber: idleFiber,
+            expectedRuntime: entry.runtime,
             keepIf: hasUnfinishedRecords,
           }).pipe(logReleaseFailure(providerSessionId));
         },
@@ -4538,32 +4198,6 @@ export const layerWithOptions = (
           nativeEvent: ProviderAdapter.ProviderAdapterV2Event,
         ): Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> => {
           if (shutdownSignal.received) return Effect.void;
-          return Ref.get(sessions).pipe(
-            Effect.flatMap((currentSessions) => {
-              const liveEntry = currentSessions.get(sessionKey(entry.runtime.providerSessionId));
-              if (liveEntry?.runtime === entry.runtime && liveEntry.prewarm !== null) {
-                if (
-                  nativeEvent.type === "provider_session.updated" &&
-                  nativeEvent.providerSession.status === "stopped"
-                ) {
-                  return releaseEntry({
-                    providerSessionId: entry.runtime.providerSessionId,
-                    reason: "runtime_error",
-                    detail: "Prewarmed provider process stopped before adoption.",
-                    onlyIfPrewarm: true,
-                    expectedRuntime: entry.runtime,
-                  }).pipe(Effect.ignoreCause, Effect.forkIn(layerScope), Effect.asVoid);
-                }
-                return Effect.void;
-              }
-              return handleLiveEvent(nativeEvent);
-            }),
-          );
-        };
-        const handleLiveEvent = (
-          nativeEvent: ProviderAdapter.ProviderAdapterV2Event,
-        ): Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> => {
-          if (shutdownSignal.received) return Effect.void;
           // Live output bypasses persistence and subscribers so floods cannot delay domain events.
           if (nativeEvent.type === "command_output.delta") {
             return commandOutput.append(nativeEvent);
@@ -4623,15 +4257,7 @@ export const layerWithOptions = (
             lastSessionStatus = event.providerSession.status;
             if (lastSessionStatus === "stopped") stoppedByProvider = true;
           }
-          return observeActivity(
-            entry.runtime.providerSessionId,
-            event.type === "turn.terminal"
-              ? markIdle(entry.runtime.providerSessionId, event.providerThreadId, event.runOrdinal)
-              : metadataOnly
-                ? Effect.void
-                : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
-          ).pipe(
-            Effect.andThen(armRetryStall),
+          return armRetryStall.pipe(
             Effect.andThen(
               event.type === "provider_session.updated"
                 ? persistProviderSessionUpdate(entry, event)
@@ -4684,7 +4310,6 @@ export const layerWithOptions = (
                     if (
                       current === undefined ||
                       current.runtime !== entry.runtime ||
-                      current.prewarm !== null ||
                       (requiresAttachment && !(yield* isSessionAttachedThread(current, threadId)))
                     )
                       return false;
@@ -4719,12 +4344,26 @@ export const layerWithOptions = (
                   ) {
                     yield* publishToSubscribers(entry.eventSubscribers, event);
                   }
-                  yield* releaseLiveOutput;
-                  return;
+                } else {
+                  yield* publishToSubscribers(entry.eventSubscribers, event);
                 }
-                yield* publishToSubscribers(entry.eventSubscribers, event);
                 yield* releaseLiveOutput;
               }),
+            ),
+            // A waiting update or memory pressure can release the session immediately once idle.
+            Effect.andThen(
+              observeActivity(
+                entry.runtime.providerSessionId,
+                event.type === "turn.terminal"
+                  ? markIdle(
+                      entry.runtime.providerSessionId,
+                      event.providerThreadId,
+                      event.runOrdinal,
+                    )
+                  : metadataOnly
+                    ? Effect.void
+                    : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
+              ),
             ),
           );
         };
@@ -4817,12 +4456,6 @@ export const layerWithOptions = (
       // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
       const sessionScopes = yield* Scope.make("parallel");
       const shutdown = Effect.gen(function* () {
-        yield* stopPressureWatcher;
-        const inFlightPrewarm = yield* Ref.getAndSet(prewarmInFlightRef, null);
-        if (inFlightPrewarm !== null) {
-          yield* Fiber.interrupt(inFlightPrewarm.fiber).pipe(Effect.ignoreCause);
-        }
-        yield* Ref.set(prewarmSlotRef, null);
         const activeSessions = [...(yield* Ref.get(sessions)).values()];
         const releaseLive = Effect.forEach(
           activeSessions,
@@ -4908,7 +4541,7 @@ export const layerWithOptions = (
             return [
               Option.none<{
                 readonly entry: LiveSessionEntry;
-                readonly idleUnloadFibers: ReadonlyArray<Fiber.Fiber<void, never>>;
+                readonly idleUnloadFibers: ReadonlyArray<Fiber.Fiber<unknown, unknown>>;
                 readonly mcpCredentialId: string | undefined;
               }>(),
               current,
@@ -4927,7 +4560,7 @@ export const layerWithOptions = (
                 })()
               : entry.mcpCredentialIdByThread;
           const idleThreadUnloads = new Map(entry.idleThreadUnloads);
-          const idleUnloadFibers: Array<Fiber.Fiber<void, never>> = [];
+          const idleUnloadFibers: Array<Fiber.Fiber<unknown, unknown>> = [];
           for (const [providerThreadId, pending] of entry.idleThreadUnloads) {
             if (pending.threadId !== input.threadId) continue;
             idleThreadUnloads.delete(providerThreadId);
@@ -5041,16 +4674,10 @@ export const layerWithOptions = (
           ),
         );
 
-      const openSessionInternal = (
-        input: Parameters<ProviderSessionManagerV2Shape["open"]>[0],
-        openOptions?: {
-          readonly prewarm?: { readonly threadId: ThreadId; readonly optionsHash: string };
-        },
-      ) =>
+      const openSession = (input: Parameters<ProviderSessionManagerV2Shape["open"]>[0]) =>
         sessionOpen.withLock(
           input.providerSessionId,
           Effect.gen(function* () {
-            const prewarmMeta = openOptions?.prewarm ?? null;
             const cwd = input.runtimePolicy.cwd;
             if (cwd !== null) {
               const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -5065,171 +4692,28 @@ export const layerWithOptions = (
               }
             }
             const key = sessionKey(input.providerSessionId);
-            if (prewarmMeta === null) {
-              const existingSlot = yield* Ref.get(prewarmSlotRef);
-              if (
-                existingSlot !== null &&
-                existingSlot.threadId === input.threadId &&
-                existingSlot.providerSessionId !== input.providerSessionId
-              ) {
-                yield* discardPrewarmSlot("miss_options");
-              }
-            }
             const kept = (yield* Ref.get(sessions)).get(key);
-            if (kept?.attachedThreadIds.has(input.threadId) === true && kept.prewarm === null) {
+            if (kept?.attachedThreadIds.has(input.threadId) === true) {
               yield* refreshSkillTools(kept, input.threadId);
             }
             let existing = (yield* Ref.get(sessions)).get(key);
-            if (prewarmMeta !== null && existing !== undefined) {
-              // Never attach to or modify an already-live session during speculative prewarm.
-              return undefined;
-            }
             const target = {
               providerSessionId: input.providerSessionId,
               instanceId: input.modelSelection.instanceId,
               expectedDriver: input.expectedDriver,
             };
-            if (existing !== undefined && existing.prewarm !== null && prewarmMeta === null) {
-              const expectedHash = canonicalPrewarmOptionsHash({
-                providerSessionId: input.providerSessionId,
-                modelSelection: input.modelSelection,
-                runtimePolicy: input.runtimePolicy,
-                nativeThreadId: input.initialNativeThreadId,
-              });
-              const prewarmDriver = existing.runtime.driver;
-              const candidateRuntime = existing.runtime;
-              if (
-                existing.prewarm.threadId === input.threadId &&
-                existing.prewarm.optionsHash === expectedHash
-              ) {
-                yield* refreshSkillTools(existing, input.threadId);
-                const promotedAt = yield* Clock.currentTimeMillis;
-                // Atomically promote prewarm -> live while incrementing idleGeneration and taking its idleFiber
-                // so a concurrently woken releaseIfStillIdle cannot remove the newly adopted session.
-                const promotion = yield* Ref.modify(sessions, (current) => {
-                  const latest = current.get(key);
-                  if (
-                    latest === undefined ||
-                    latest.runtime !== candidateRuntime ||
-                    latest.prewarm === null
-                  ) {
-                    return [null, current] as const;
-                  }
-                  const updated = new Map(current);
-                  const promoted: LiveSessionEntry = {
-                    ...latest,
-                    prewarm: null,
-                    idleGeneration: latest.idleGeneration + 1,
-                    idleFiber: null,
-                    idleSinceMs: promotedAt,
-                    foregroundSetupUntilMs: promotedAt + FOREGROUND_SETUP_GRACE_MS,
-                  };
-                  updated.set(key, promoted);
-                  return [{ promoted, staleIdleFiber: latest.idleFiber }, updated] as const;
-                });
-                if (promotion === null) {
-                  yield* Ref.update(prewarmSlotRef, (slot) =>
-                    slot !== null && slot.providerSessionId === input.providerSessionId
-                      ? null
-                      : slot,
-                  );
-                  if (!(yield* Ref.get(sessions)).has(key)) {
-                    yield* FeatureMetrics.count(FeatureMetrics.providerPrewarm, {
-                      provider: FeatureMetrics.providerKind(prewarmDriver),
-                      outcome: "miss_options",
-                    });
-                  }
-                  existing = (yield* Ref.get(sessions)).get(key);
-                } else {
-                  yield* cancelIdleFiber(promotion.staleIdleFiber);
-                  yield* Ref.update(prewarmSlotRef, (slot) =>
-                    slot !== null && slot.providerSessionId === input.providerSessionId
-                      ? null
-                      : slot,
-                  );
-                  // Guard adoption with the same deletion lock as a normal open so a deleted thread never adopts.
-                  yield* withActivityError(
-                    input.providerSessionId,
-                    threadCommands.withLock(
-                      input.threadId,
-                      Effect.gen(function* () {
-                        const thread = yield* projectionStore.findThread(input.threadId);
-                        if (thread !== null && thread.deletedAt !== null) {
-                          return yield* new ProviderSessionOpenError({
-                            instanceId: promotion.promoted.runtime.instanceId,
-                            providerSessionId: input.providerSessionId,
-                            cause: `Thread ${input.threadId} was deleted while adopting its prewarmed session.`,
-                          });
-                        }
-                        yield* writeProviderSessionEvents({
-                          runtime: promotion.promoted.runtime,
-                          threadIds: [input.threadId],
-                          type: "provider-session.attached",
-                          payload: promotion.promoted.runtime.providerSession,
-                        });
-                      }),
-                    ),
-                  ).pipe(
-                    Effect.onError((cause) =>
-                      releaseEntry({
-                        providerSessionId: input.providerSessionId,
-                        expectedRuntime: promotion.promoted.runtime,
-                        reason: Cause.hasInterruptsOnly(cause)
-                          ? "manual_shutdown"
-                          : "runtime_error",
-                        detail:
-                          "Failed to persist the adopted prewarmed provider-session attachment.",
-                      }).pipe(logReleaseFailure(input.providerSessionId)),
-                    ),
-                  );
-                  yield* FeatureMetrics.count(FeatureMetrics.providerPrewarm, {
-                    provider: FeatureMetrics.providerKind(prewarmDriver),
-                    outcome: "hit",
-                  });
-                  existing = (yield* Ref.get(sessions)).get(key);
-                }
-              } else {
-                yield* Ref.update(prewarmSlotRef, (slot) =>
-                  slot !== null && slot.providerSessionId === input.providerSessionId ? null : slot,
-                );
-                let removed = false;
-                yield* releaseEntry({
-                  providerSessionId: input.providerSessionId,
-                  reason: "manual_shutdown",
-                  detail: "Prewarm options changed before turn start.",
-                  onlyIfPrewarm: true,
-                  expectedRuntime: candidateRuntime,
-                  onRemoved: () => {
-                    removed = true;
-                  },
-                }).pipe(Effect.ignoreCause);
-                if (removed) {
-                  yield* FeatureMetrics.count(FeatureMetrics.providerPrewarm, {
-                    provider: FeatureMetrics.providerKind(prewarmDriver),
-                    outcome: "miss_options",
-                  });
-                }
-                existing = (yield* Ref.get(sessions)).get(key);
-              }
-            }
             if (existing !== undefined) {
-              // Claim the reused idle session atomically BEFORE async SQLite attachment so an
-              // idle-pool cap or pressure eviction cannot remove it mid-handoff. Preserve busy
-              // invariants when reusing an already-active shared session.
-              const reusedAt = yield* Clock.currentTimeMillis;
+              // Claim the reused session atomically BEFORE async SQLite attachment so an idle
+              // check or pressure wake cannot release it mid-attach.
               const claimed = yield* Ref.modify(sessions, (current) => {
                 const latest = current.get(key);
                 if (latest === undefined || latest.runtime !== existing!.runtime) {
                   return [undefined, current] as const;
                 }
-                const active = hasActiveWork(latest);
                 const updated = new Map(current);
                 updated.set(key, {
                   ...latest,
-                  idleGeneration: latest.idleGeneration + 1,
                   idleFiber: null,
-                  idleSinceMs: active ? null : reusedAt,
-                  foregroundSetupUntilMs: active ? null : reusedAt + FOREGROUND_SETUP_GRACE_MS,
                 });
                 return [{ entry: latest, idleFiber: latest.idleFiber }, updated] as const;
               });
@@ -5258,19 +4742,10 @@ export const layerWithOptions = (
                   threadId: input.threadId,
                   providerInstanceId: reused.runtime.instanceId,
                 });
-                const reusedAt = yield* Clock.currentTimeMillis;
-                yield* Ref.update(sessions, (current) => {
-                  const latest = current.get(key);
-                  if (latest === undefined || latest.runtime !== reused.runtime) return current;
-                  if (hasActiveWork(latest)) return current;
-                  const updated = new Map(current);
-                  updated.set(key, {
-                    ...latest,
-                    foregroundSetupUntilMs: reusedAt + FOREGROUND_SETUP_GRACE_MS,
-                  });
-                  return updated;
+                yield* touchActivity(input.providerSessionId, {
+                  providerActivity: false,
+                  deferPressure: true,
                 });
-                yield* touchActivity(input.providerSessionId, { providerActivity: false });
                 return reused.exposedRuntime;
               }).pipe(
                 Effect.onError(() =>
@@ -5340,6 +4815,10 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(openedScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
+              const requestIdleRelease = adapter.requiresInstallationWhileRunning
+                ? yield* Deferred.make<void>()
+                : undefined;
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
@@ -5363,6 +4842,11 @@ export const layerWithOptions = (
                             input.initialProviderItemIdentityVersion,
                         }),
                   }),
+                  requestIdleRelease && {
+                    scope: openedScope,
+                    requestIdleRelease,
+                    closed: sessionClosed,
+                  },
                 )
                 .pipe(
                   Effect.provideService(Scope.Scope, openedScope),
@@ -5383,7 +4867,6 @@ export const layerWithOptions = (
                 new Map(),
               );
               const decoratedRuntime = decorateRuntime(runtime, eventSubscribers);
-              const openedAt = yield* Clock.currentTimeMillis;
               const nextEntry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
@@ -5394,6 +4877,7 @@ export const layerWithOptions = (
                 supportsMultipleProviderThreads:
                   runtime.providerSession.capabilities.sessions
                     .supportsMultipleProviderThreadsPerSession,
+                viewedIdlePolicy,
                 runtime,
                 exposedRuntime: decoratedRuntime,
                 eventSubscribers,
@@ -5401,15 +4885,11 @@ export const layerWithOptions = (
                 scope: openedScope,
                 sessionClosed,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
-                idleGeneration: 0,
+                requestIdleRelease,
                 busyTurns: new Set(),
                 turnStartHolds: new Map(),
                 idleFiber: null,
-                idleSinceMs: openedAt,
                 pinnedSinceMs: null,
-                foregroundSetupUntilMs:
-                  prewarmMeta === null ? openedAt + FOREGROUND_SETUP_GRACE_MS : null,
-                prewarm: prewarmMeta,
                 idleThreadUnloads: new Map(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
@@ -5421,15 +4901,6 @@ export const layerWithOptions = (
                   latestOpenGeneration.set(key, nextEntry.openGeneration);
                   return updated;
                 }).pipe(
-                  Effect.andThen(
-                    prewarmMeta === null
-                      ? Effect.void
-                      : Ref.set(prewarmSlotRef, {
-                          threadId: prewarmMeta.threadId,
-                          providerSessionId: input.providerSessionId,
-                          optionsHash: prewarmMeta.optionsHash,
-                        }),
-                  ),
                   Effect.tap(() =>
                     Effect.sync(() => {
                       published = true;
@@ -5445,297 +4916,129 @@ export const layerWithOptions = (
             );
             // Deletion plans and commits under this lock: it either sees this attachment and
             // detaches it, or committed first and this open must not outlive the thread.
-            if (prewarmMeta !== null) {
-              const deletedWhilePrewarming = yield* threadCommands
-                .withLock(
-                  input.threadId,
-                  projectionStore
-                    .findThread(input.threadId)
-                    .pipe(Effect.map((thread) => thread !== null && thread.deletedAt !== null)),
-                )
-                .pipe(Effect.orElseSucceed(() => false));
-              if (deletedWhilePrewarming) {
-                yield* releaseEntry({
-                  providerSessionId: input.providerSessionId,
-                  expectedRuntime: runtime,
-                  onlyIfPrewarm: true,
-                  reason: "manual_shutdown",
-                  detail: "Thread was deleted while prewarming its session.",
-                }).pipe(Effect.ignoreCause);
-                return undefined;
-              }
-            } else {
-              yield* withActivityError(
-                input.providerSessionId,
-                threadCommands.withLock(
-                  input.threadId,
-                  Effect.gen(function* () {
-                    const thread = yield* projectionStore.findThread(input.threadId);
-                    if (thread !== null && thread.deletedAt !== null) {
-                      return yield* new ProviderSessionOpenError({
-                        instanceId: runtime.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause: `Thread ${input.threadId} was deleted while its session opened.`,
-                      });
-                    }
-                    yield* writeProviderSessionEvents({
-                      runtime,
-                      threadIds: [input.threadId],
-                      type: "provider-session.attached",
-                      payload: runtime.providerSession,
+            yield* withActivityError(
+              input.providerSessionId,
+              threadCommands.withLock(
+                input.threadId,
+                Effect.gen(function* () {
+                  const thread = yield* projectionStore.findThread(input.threadId);
+                  if (thread !== null && thread.deletedAt !== null) {
+                    return yield* new ProviderSessionOpenError({
+                      instanceId: runtime.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause: `Thread ${input.threadId} was deleted while its session opened.`,
                     });
-                  }),
-                ),
-              ).pipe(
-                // Release on interruption too; no event pump or idle timer exists to clean up yet.
-                Effect.onError((cause) =>
-                  releaseEntry(
-                    Cause.hasInterruptsOnly(cause)
-                      ? {
-                          providerSessionId: input.providerSessionId,
-                          reason: "manual_shutdown",
-                          detail: "The provider session start was interrupted.",
-                        }
-                      : {
-                          providerSessionId: input.providerSessionId,
-                          reason: "runtime_error",
-                          detail: "Failed to persist the provider-session attachment.",
-                        },
-                  ).pipe(logReleaseFailure(input.providerSessionId)),
-                ),
-              );
-            }
+                  }
+                  yield* writeProviderSessionEvents({
+                    runtime,
+                    threadIds: [input.threadId],
+                    type: "provider-session.attached",
+                    payload: runtime.providerSession,
+                  });
+                }),
+              ),
+            ).pipe(
+              // Release on interruption too; no event pump or idle timer exists to clean up yet.
+              Effect.onError((cause) =>
+                releaseEntry(
+                  Cause.hasInterruptsOnly(cause)
+                    ? {
+                        providerSessionId: input.providerSessionId,
+                        reason: "manual_shutdown",
+                        detail: "The provider session start was interrupted.",
+                      }
+                    : {
+                        providerSessionId: input.providerSessionId,
+                        reason: "runtime_error",
+                        detail: "Failed to persist the provider-session attachment.",
+                      },
+                ).pipe(logReleaseFailure(input.providerSessionId)),
+              ),
+            );
             yield* startEventPump(entry);
             if (adapter.retired !== undefined) {
               yield* releaseWhenRetired(entry, adapter.retired);
             }
-            yield* scheduleIdleRelease(input.providerSessionId);
+            yield* scheduleIdleRelease(input.providerSessionId, { deferPressure: true });
             return exposedRuntime;
           }),
         );
 
-      const prewarmThread = Effect.fn("ProviderSessionManagerV2.prewarmThread")(function* (input: {
-        readonly threadId: ThreadId;
+      const acquireTurnStartHold = Effect.fnUntraced(function* (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly providerThreadId: ProviderThreadId;
+        readonly runOrdinal: number;
       }) {
-        if (shutdownSignal.received) return;
-        if ((yield* readCurrentMemoryPressure) !== "none") return;
-        if (Option.isNone(runtimePolicyService)) return;
-        const records = yield* projectionStore
-          .getThreadRecords(input.threadId, ["runs", "providerThreads", "providerSessions"])
-          .pipe(Effect.option);
-        if (Option.isNone(records)) return;
-        const { thread, runs, providerThreads, providerSessions } = records.value;
-        if (
-          thread.archivedAt !== null ||
-          thread.deletedAt !== null ||
-          thread.lineage.relationshipToParent === "subagent"
-        ) {
-          return;
-        }
-        if (runs.some((run) => WORKING_RUN_STATUSES.has(run.status) || run.status === "queued")) {
-          return;
-        }
-        const providerThread =
-          (thread.activeProviderThreadId !== null
-            ? providerThreads.find((candidate) => candidate.id === thread.activeProviderThreadId)
-            : undefined) ??
-          providerThreads.findLast(
-            (candidate) =>
-              candidate.providerInstanceId === thread.providerInstanceId &&
-              candidate.nativeThreadRef !== null,
-          );
-        const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
-        const providerSessionId = providerThread?.providerSessionId;
-        if (
-          providerThread === undefined ||
-          providerSessionId === null ||
-          providerSessionId === undefined ||
-          nativeThreadId === null ||
-          nativeThreadId === undefined ||
-          providerThread.status === "error" ||
-          providerThread.driver !== "claudeAgent"
-        ) {
-          return;
-        }
-        const resolvedPolicy = yield* runtimePolicyService.value
-          .resolve({
-            thread,
-            modelSelection: thread.modelSelection,
-          })
-          .pipe(Effect.option);
-        if (Option.isNone(resolvedPolicy)) return;
-        const runtimePolicy = resolvedPolicy.value;
-        const optionsHash = canonicalPrewarmOptionsHash({
-          providerSessionId,
-          modelSelection: thread.modelSelection,
-          runtimePolicy,
-          nativeThreadId,
+        const key = sessionKey(input.providerSessionId);
+        const acquired = yield* Ref.modify(sessions, (current) => {
+          const entry = current.get(key);
+          if (entry === undefined) return [undefined, current] as const;
+          const nextHolds = new Map(entry.turnStartHolds);
+          nextHolds.set(input.providerThreadId, (nextHolds.get(input.providerThreadId) ?? 0) + 1);
+          const updated = new Map(current);
+          updated.set(key, {
+            ...entry,
+            turnStartHolds: nextHolds,
+            idleFiber: null,
+            pinnedSinceMs: null,
+          });
+          return [{ runtime: entry.runtime, idleFiber: entry.idleFiber }, updated] as const;
         });
-        const resumeFromSession = providerSessions.find(
-          (candidate) => candidate.id === providerSessionId,
-        );
-
-        // Fast-path: already warm with matching options — refresh its 60s TTL without interrupting anything.
-        const currentSlot = yield* Ref.get(prewarmSlotRef);
-        const currentEntry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-        if (
-          currentSlot !== null &&
-          currentSlot.threadId === input.threadId &&
-          currentSlot.providerSessionId === providerSessionId &&
-          currentSlot.optionsHash === optionsHash &&
-          currentEntry?.prewarm !== null &&
-          currentEntry !== undefined
-        ) {
-          yield* scheduleIdleReleaseInternal(providerSessionId);
-          return;
-        }
-        if (currentEntry !== undefined && currentEntry.prewarm === null) {
-          // Session is already live; nothing to prewarm.
-          return;
-        }
-        // Coalesce duplicate hints for the same in-flight prewarm instead of restarting it.
-        const activeInFlight = yield* Ref.get(prewarmInFlightRef);
-        if (
-          activeInFlight !== null &&
-          activeInFlight.threadId === input.threadId &&
-          activeInFlight.optionsHash === optionsHash
-        ) {
-          yield* Fiber.join(activeInFlight.fiber).pipe(Effect.ignoreCause);
-          return;
-        }
-
-        // Latest-wins: interrupt any previous in-flight prewarm for a different thread/options so
-        // rapid thread switching never queues N serial CLI spawns.
-        const runPrewarm = Effect.gen(function* () {
-          if (shutdownSignal.received) return;
-          if ((yield* readCurrentMemoryPressure) !== "none") return;
-          const liveNow = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-          if (liveNow !== undefined && liveNow.prewarm === null) return;
-          yield* discardPrewarmSlot("superseded");
-          const opened = yield* openSessionInternal(
-            {
-              threadId: input.threadId,
-              providerSessionId,
-              modelSelection: thread.modelSelection,
-              runtimePolicy,
-              expectedDriver: providerThread.driver,
-              ...(resumeFromSession === undefined ? {} : { resumeFromSession }),
-              initialNativeThreadId: nativeThreadId,
-              ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-                ? {}
-                : {
-                    initialProviderItemIdentityVersion:
-                      providerThread.nativeMetadata.itemIdentityVersion,
-                  }),
-            },
-            { prewarm: { threadId: input.threadId, optionsHash } },
-          ).pipe(Effect.option);
-          if (Option.isNone(opened) || opened.value === undefined) return;
-          const rawEntry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-          if (rawEntry === undefined || rawEntry.prewarm === null) {
-            // Already promoted to live by a concurrent open() or evicted — never touch it.
-            return;
-          }
-          const prewarmRuntime = rawEntry.runtime;
-          const prewarmHook = prewarmRuntime.prewarm;
-          if (prewarmHook === undefined) {
-            yield* releaseEntry({
-              providerSessionId,
-              expectedRuntime: prewarmRuntime,
-              onlyIfPrewarm: true,
-              reason: "manual_shutdown",
-              detail: "Provider adapter does not support prewarm.",
-            }).pipe(Effect.ignoreCause);
-            return;
-          }
-          // Re-check pressure right before spawning the CLI process.
-          if ((yield* readCurrentMemoryPressure) !== "none") {
-            let removed = false;
-            yield* releaseEntry({
-              providerSessionId,
-              expectedRuntime: prewarmRuntime,
-              onlyIfPrewarm: true,
-              reason: "idle_timeout",
-              detail: "Prewarm cancelled before spawn under host memory pressure.",
-              onRemoved: () => {
-                removed = true;
-              },
-            }).pipe(Effect.ignoreCause);
-            if (removed) {
-              yield* FeatureMetrics.count(FeatureMetrics.providerPrewarm, {
-                provider: FeatureMetrics.providerKind(providerThread.driver),
-                outcome: "cancelled_pressure",
-              });
-            }
-            return;
-          }
-          const warmed = yield* prewarmHook({
-            threadId: input.threadId,
-            appThread: thread,
-            providerThread,
-            modelSelection: thread.modelSelection,
-            runtimePolicy,
-          }).pipe(
-            Effect.onInterrupt(() =>
-              releaseEntry({
-                providerSessionId,
-                expectedRuntime: prewarmRuntime,
-                onlyIfPrewarm: true,
-                reason: "manual_shutdown",
-                detail: "Prewarm interrupted before completion.",
-              }).pipe(Effect.ignoreCause),
-            ),
-            Effect.catchCause(() => Effect.succeed(false)),
-          );
-          if (!warmed) {
-            yield* releaseEntry({
-              providerSessionId,
-              expectedRuntime: prewarmRuntime,
-              onlyIfPrewarm: true,
-              reason: "manual_shutdown",
-              detail: "Prewarm skipped or failed before completion.",
-            }).pipe(Effect.ignoreCause);
-            return;
-          }
-          // Only record started if this exact runtime is still sitting in the prewarm slot.
-          const latestAfterWarm = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-          if (
-            latestAfterWarm !== undefined &&
-            latestAfterWarm.runtime === prewarmRuntime &&
-            latestAfterWarm.prewarm !== null
-          ) {
-            yield* FeatureMetrics.count(FeatureMetrics.providerPrewarm, {
-              provider: FeatureMetrics.providerKind(providerThread.driver),
-              outcome: "started",
-            });
-          }
-        });
-
-        let spawnedFiber: Fiber.Fiber<void, never> | null = null;
-        const previousInFlight = yield* Ref.getAndSet(prewarmInFlightRef, null);
-        if (previousInFlight !== null) {
-          yield* Fiber.interrupt(previousInFlight.fiber).pipe(Effect.ignoreCause);
-        }
-        const ready = yield* Deferred.make<void>();
-        const fiber = yield* Deferred.await(ready).pipe(
-          Effect.andThen(runPrewarm),
-          Effect.ensuring(
-            Ref.update(prewarmInFlightRef, (cur) => (cur?.fiber === spawnedFiber ? null : cur)),
-          ),
-          Effect.forkIn(layerScope, { startImmediately: true }),
-        );
-        spawnedFiber = fiber;
-        const displaced = yield* Ref.getAndSet(prewarmInFlightRef, {
-          threadId: input.threadId,
-          optionsHash,
-          fiber,
-        });
-        if (displaced !== null && displaced.fiber !== fiber) {
-          yield* Fiber.interrupt(displaced.fiber).pipe(Effect.ignoreCause);
-        }
-        yield* Deferred.succeed(ready, undefined);
-        yield* Fiber.join(fiber).pipe(Effect.ignoreCause);
+        if (acquired === undefined) return undefined;
+        yield* cancelIdleFiber(acquired.idleFiber);
+        return acquired.runtime;
       });
+
+      const releaseTurnStartHold = (
+        input: {
+          readonly providerSessionId: ProviderSessionId;
+          readonly providerThreadId: ProviderThreadId;
+          readonly runOrdinal: number;
+        },
+        heldRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined,
+      ) =>
+        heldRuntime === undefined
+          ? Effect.void
+          : Effect.gen(function* () {
+              const key = sessionKey(input.providerSessionId);
+              const releaseOutcome = yield* Ref.modify(sessions, (current) => {
+                const entry = current.get(key);
+                if (entry === undefined || entry.runtime !== heldRuntime) {
+                  return [
+                    { scheduleSessionIdle: false, scheduleThreadUnload: false },
+                    current,
+                  ] as const;
+                }
+                const prevCount = entry.turnStartHolds.get(input.providerThreadId) ?? 0;
+                const nextHolds = new Map(entry.turnStartHolds);
+                if (prevCount <= 1) {
+                  nextHolds.delete(input.providerThreadId);
+                } else {
+                  nextHolds.set(input.providerThreadId, prevCount - 1);
+                }
+                const nextEntry: LiveSessionEntry = {
+                  ...entry,
+                  turnStartHolds: nextHolds,
+                };
+                const updated = new Map(current);
+                updated.set(key, nextEntry);
+                return [
+                  {
+                    scheduleSessionIdle: nextHolds.size === 0 && entry.busyTurns.size === 0,
+                    scheduleThreadUnload: !hasBusyTurn(nextEntry, input.providerThreadId),
+                  },
+                  updated,
+                ] as const;
+              });
+              if (releaseOutcome.scheduleSessionIdle) {
+                yield* scheduleIdleReleaseInternal(input.providerSessionId, {
+                  providerActivity: true,
+                });
+              }
+              if (releaseOutcome.scheduleThreadUnload) {
+                yield* scheduleThreadUnload(input.providerSessionId, input.providerThreadId);
+              }
+            }).pipe(Effect.ignoreCause);
 
       const acquireTurnStartHoldInternal = Effect.fn("ProviderSessionManager.acquireTurnStartHold")(
         function* (input: {
@@ -5743,76 +5046,9 @@ export const layerWithOptions = (
           readonly providerThreadId: ProviderThreadId;
           readonly runOrdinal: number;
         }) {
-          const key = sessionKey(input.providerSessionId);
           yield* Effect.acquireRelease(
-            Effect.gen(function* () {
-              const acquired = yield* Ref.modify(sessions, (current) => {
-                const entry = current.get(key);
-                if (entry === undefined) return [undefined, current] as const;
-                const nextHolds = new Map(entry.turnStartHolds);
-                nextHolds.set(
-                  input.providerThreadId,
-                  (nextHolds.get(input.providerThreadId) ?? 0) + 1,
-                );
-                const updated = new Map(current);
-                updated.set(key, {
-                  ...entry,
-                  turnStartHolds: nextHolds,
-                  idleGeneration: entry.idleGeneration + 1,
-                  idleFiber: null,
-                  idleSinceMs: null,
-                  pinnedSinceMs: null,
-                });
-                return [{ runtime: entry.runtime, idleFiber: entry.idleFiber }, updated] as const;
-              });
-              if (acquired === undefined) return undefined;
-              yield* cancelIdleFiber(acquired.idleFiber);
-              yield* syncPressureWatcher;
-              return acquired.runtime;
-            }).pipe(Effect.orElseSucceed(() => undefined)),
-            (heldRuntime) =>
-              heldRuntime === undefined
-                ? Effect.void
-                : Effect.gen(function* () {
-                    const releaseOutcome = yield* Ref.modify(sessions, (current) => {
-                      const entry = current.get(key);
-                      if (entry === undefined || entry.runtime !== heldRuntime) {
-                        return [
-                          { scheduleSessionIdle: false, scheduleThreadUnload: false },
-                          current,
-                        ] as const;
-                      }
-                      const prevCount = entry.turnStartHolds.get(input.providerThreadId) ?? 0;
-                      const nextHolds = new Map(entry.turnStartHolds);
-                      if (prevCount <= 1) {
-                        nextHolds.delete(input.providerThreadId);
-                      } else {
-                        nextHolds.set(input.providerThreadId, prevCount - 1);
-                      }
-                      const nextEntry: LiveSessionEntry = {
-                        ...entry,
-                        turnStartHolds: nextHolds,
-                        idleGeneration: entry.idleGeneration + 1,
-                      };
-                      const updated = new Map(current);
-                      updated.set(key, nextEntry);
-                      return [
-                        {
-                          scheduleSessionIdle: nextHolds.size === 0 && entry.busyTurns.size === 0,
-                          scheduleThreadUnload: !hasBusyTurn(nextEntry, input.providerThreadId),
-                        },
-                        updated,
-                      ] as const;
-                    });
-                    if (releaseOutcome.scheduleSessionIdle) {
-                      yield* scheduleIdleReleaseInternal(input.providerSessionId, {
-                        providerActivity: true,
-                      });
-                    }
-                    if (releaseOutcome.scheduleThreadUnload) {
-                      yield* scheduleThreadUnload(input.providerSessionId, input.providerThreadId);
-                    }
-                  }).pipe(Effect.ignoreCause),
+            acquireTurnStartHold(input).pipe(Effect.orElseSucceed(() => undefined)),
+            (heldRuntime) => releaseTurnStartHold(input, heldRuntime),
           );
         },
       );
@@ -5823,33 +5059,18 @@ export const layerWithOptions = (
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
           yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);
         }),
-        open: (input) =>
-          openSessionInternal(input).pipe(
-            Effect.filterOrFail(
-              (runtime): runtime is ProviderAdapter.ProviderAdapterV2SessionRuntime =>
-                runtime !== undefined,
-              () =>
-                new ProviderSessionOpenError({
-                  instanceId: input.modelSelection.instanceId,
-                  providerSessionId: input.providerSessionId,
-                  cause: "Provider session open unexpectedly returned no runtime.",
-                }),
-            ),
-          ),
+        open: openSession,
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
-            Effect.map((current) => {
-              const entry = current.get(sessionKey(providerSessionId));
-              return entry !== undefined && entry.prewarm === null;
-            }),
+            Effect.map((current) => current.has(sessionKey(providerSessionId))),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-            if (entry === undefined || entry.prewarm !== null) {
+            if (entry === undefined) {
               return Option.none<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
             }
-            yield* touchActivity(providerSessionId);
+            yield* touchActivity(providerSessionId, { deferPressure: true });
             return Option.some(entry.exposedRuntime);
           },
           (effect, providerSessionId) =>
@@ -5916,11 +5137,10 @@ export const layerWithOptions = (
           },
           effect: Effect.Effect<A, E, R>,
         ): Effect.fn.Return<A, E, R> {
-          return yield* Effect.scoped(
-            Effect.gen(function* () {
-              yield* acquireTurnStartHoldInternal(input);
-              return yield* effect;
-            }),
+          return yield* Effect.acquireUseRelease(
+            acquireTurnStartHold(input).pipe(Effect.orElseSucceed(() => undefined)),
+            () => effect,
+            (heldRuntime) => releaseTurnStartHold(input, heldRuntime),
           );
         }),
         otherWorkingThreads,
@@ -6199,7 +5419,6 @@ export const layerWithOptions = (
             ),
             Stream.changes,
           ),
-        prewarmThread,
       } satisfies ProviderSessionManagerV2Shape);
     }),
   );

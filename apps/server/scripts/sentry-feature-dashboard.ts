@@ -280,15 +280,9 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   ),
   widget("OBU Browser panel captures", FeatureMetrics.browserUsePanelCaptures, ["outcome"], "bar"),
   widget(
-    "Provider idle pool evictions",
+    "Provider idle releases",
     FeatureMetrics.providerIdlePool,
     ["provider", "event"],
-    "categorical_bar",
-  ),
-  widget(
-    "Provider prewarm outcomes",
-    FeatureMetrics.providerPrewarm,
-    ["provider", "outcome"],
     "categorical_bar",
   ),
   widget(

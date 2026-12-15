@@ -6857,8 +6857,6 @@ interface ClaudeLiveQueryContext {
   lastTurn: ActiveClaudeTurnContext | null;
   // Opened under a new session id, which holds no conversation until a turn attaches.
   readonly createdSession: boolean;
-  // Opened speculatively via prewarm; suppress cli-gone startupPhase emissions until a turn attaches.
-  readonly silentPrewarm: boolean;
   // "early" echoes on the first frame; "acknowledged" confirms uuid acceptance, but resume turns can still precede the prompt.
   promptEchoMode: "unknown" | "acknowledged" | "early" | "result_only";
   // What the CLI was asked for; launch arguments can make it differ from the thread's mode.
@@ -7365,7 +7363,13 @@ function claudeProposedPlan(input: unknown): string | null {
   return typeof plan === "string" && plan.trim().length > 0 ? plan.trim() : null;
 }
 
+export const claudeViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
+  timeoutMs: 10 * 60 * 1000,
+  invalidated,
+});
+
 export interface ClaudeAdapterV2Options {
+  readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
   readonly instanceId: ProviderInstanceId;
   readonly settings: ClaudeSettings;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
@@ -7818,6 +7822,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
+    viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? claudeViewedIdlePolicy,
     getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function () {
       return Effect.succeed(ClaudeProviderCapabilitiesV2);
     }),
@@ -13013,7 +13018,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           cause?: Cause.Cause<ClaudeAgentSdkQueryRunnerError>,
         ) {
           const context = closedQuery.lastTurn;
-          if (closedQuery.silentPrewarm && context === null) return;
           yield* reportCliGone;
           const current = yield* Ref.get(activeTurn);
           // A replacement query can reuse the native thread id; only this query's turn is ours.
@@ -17213,26 +17217,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
           skillsLaunch: Effect.Success<ReturnType<typeof claudeSkillsLaunch>>,
-          openOptions?: { readonly silentStartupPhase?: boolean },
         ) =>
           queryOpenLock.withPermits(1)(
-            openQueryLocked(turnInput, nativeThreadId, queryPolicy, skillsLaunch, openOptions),
+            openQueryLocked(turnInput, nativeThreadId, queryPolicy, skillsLaunch),
           );
         const openQueryLocked = Effect.fnUntraced(function* (
           turnInput: ClaudeOpenQueryInput,
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
           skillsLaunch: Effect.Success<ReturnType<typeof claudeSkillsLaunch>>,
-          openOptions?: { readonly silentStartupPhase?: boolean },
         ) {
-          if (openOptions?.silentStartupPhase === true) {
-            if ((yield* Ref.get(activeTurn)) !== null) {
-              const live = yield* Ref.get(queryContext);
-              if (live !== null) return live;
-            }
-            const live = yield* Ref.get(queryContext);
-            if (live !== null && !live.stopping) return live;
-          }
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           const cliVersion = yield* adapterOptions.codeMode.cliVersion;
           if (mcpSession !== undefined && claudeCliTooOld(cliVersion)) {
@@ -17638,20 +17632,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(pluginViews.length === 0 ? {} : { pluginViews }),
             claudeInChrome,
           });
-          if (openOptions?.silentStartupPhase !== true) {
-            yield* FeatureMetrics.sample(
-              FeatureMetrics.contextBytes,
-              FeatureMetrics.utf8Bytes(
-                claudeOnicodeSystemAppend({
-                  mcpServers: mcpOverrides.mcpServers,
-                  ...(codeModeLaunch?.systemAppend === undefined
-                    ? {}
-                    : { codeMode: { systemAppend: codeModeLaunch.systemAppend } }),
-                }),
-              ),
-              { provider: "claudeAgent", part: "system_append" },
-            );
-          }
+          yield* FeatureMetrics.sample(
+            FeatureMetrics.contextBytes,
+            FeatureMetrics.utf8Bytes(
+              claudeOnicodeSystemAppend({
+                mcpServers: mcpOverrides.mcpServers,
+                ...(codeModeLaunch?.systemAppend === undefined
+                  ? {}
+                  : { codeMode: { systemAppend: codeModeLaunch.systemAppend } }),
+              }),
+            ),
+            { provider: "claudeAgent", part: "system_append" },
+          );
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,
@@ -17674,10 +17666,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // The file read here, inside the installation gate, is the one this process runs: an
           // update landing before its first `init` frame must still count as newer. Resolved per
           // open, so a Windows `claude.exe` put earlier on PATH runs from the next process.
-          const reportPhaseIfVisible = (phase: string | undefined) =>
-            openOptions?.silentStartupPhase === true ? Effect.void : reportStartupPhase(phase);
           const openQueryRuntime = Effect.gen(function* () {
-            yield* reportPhaseIfVisible(openPhase);
+            yield* reportStartupPhase(openPhase);
             const installedAtOpen = yield* readInstalledBuild;
             const binaryPath = queryOptions.pathToClaudeCodeExecutable;
             const openedOptions =
@@ -17699,9 +17689,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : { transcriptHome: adapterOptions.transcriptHome }),
                 options: openedOptions,
                 ...(turnInput.resume ? { resume: true } : {}),
-                onStartupPhase: (phase) => reportPhaseIfVisible(phase ?? openPhase),
+                onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
               })
-              .pipe(Effect.ensuring(Effect.suspend(() => reportPhaseIfVisible(openPhase))));
+              .pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(openPhase))));
             return { session, installedAtOpen, openedOptions };
           });
           // The SDK spawns the CLI when a query opens, so only the open waits for a provider update.
@@ -17750,7 +17740,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             closed,
             lastTurn: null,
             createdSession: !shouldResume,
-            silentPrewarm: openOptions?.silentStartupPhase === true,
             promptEchoMode: "unknown",
             requestedPermissionMode: queryOptions.permissionMode,
             openedPermissionMode: queryOptions.permissionMode,
@@ -20090,67 +20079,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               Effect.timeout("10 seconds"),
               Effect.ignore,
             );
-          }),
-          prewarm: Effect.fn("ClaudeAdapterV2.prewarm")(function* (prewarmInput) {
-            const nativeThreadId = prewarmInput.providerThread.nativeThreadRef?.nativeId;
-            if (
-              nativeThreadId === undefined ||
-              nativeThreadId === null ||
-              prewarmInput.providerThread.status === "error"
-            ) {
-              return false;
-            }
-            if ((yield* Ref.get(activeTurn)) !== null) return false;
-            const existing = yield* Ref.get(queryContext);
-            if (existing !== null && !existing.stopping) return false;
-            if (missingNativeThreads.has(nativeThreadId)) return false;
-            const transcript = yield* claudeTranscriptState(nativeThreadId, session.cwd).pipe(
-              Effect.orElseSucceed(() => "missing" as const),
-            );
-            if (transcript !== "conversation") return false;
-            yield* Ref.update(openedNativeThreads, (current) =>
-              current.has(nativeThreadId) ? current : new Set(current).add(nativeThreadId),
-            );
-            const recordedTitle = prewarmInput.providerThread.nativeMetadata?.title;
-            if (recordedTitle !== undefined && recordedTitle !== null) {
-              appliedSessionTitles.set(nativeThreadId, recordedTitle);
-            }
-            yield* rememberProviderThread({
-              ...prewarmInput.providerThread,
-              providerSessionId: input.providerSessionId,
-              status: "idle" as const,
-            });
-            modelCatalog = yield* loadModelCatalog;
-            const mcpSession = yield* mcpSessions.read(prewarmInput.threadId);
-            const [skillsLaunch, queryPolicy] = yield* Effect.all(
-              [claudeSkillsLaunch(prewarmInput, mcpSession), queryPolicyForTurn(prewarmInput)],
-              { concurrency: "unbounded" },
-            );
-            const opened = yield* openQuery(
-              {
-                threadId: prewarmInput.threadId,
-                appThread: prewarmInput.appThread,
-                providerThread: prewarmInput.providerThread,
-                modelSelection: prewarmInput.modelSelection,
-                runtimePolicy: prewarmInput.runtimePolicy,
-                providerTurnOrdinal: 2,
-                nativeThreadHasTurns: true,
-              },
-              nativeThreadId,
-              queryPolicy,
-              skillsLaunch,
-              { silentStartupPhase: true },
-            ).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterOpenSessionError({
-                    driver: CLAUDE_PROVIDER,
-                    providerSessionId: input.providerSessionId,
-                    cause,
-                  }),
-              ),
-            );
-            return opened.silentPrewarm;
           }),
           mcpSignIn: {
             start: Effect.fn("ClaudeAdapterV2.mcpSignIn.start")(function* ({

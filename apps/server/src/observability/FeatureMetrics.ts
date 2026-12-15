@@ -904,19 +904,10 @@ export const providerRecoveryDuration = distribution(
 
 export const providerIdlePool = counter(
   "provider.idle_pool",
-  "Idle provider session evictions by cause (TTL, global pool cap, or host memory pressure).",
+  "Idle provider session releases by cause (TTL or host memory pressure).",
   {
     provider: PROVIDER_KINDS,
-    event: ["evict_ttl", "evict_cap", "evict_pressure_elevated", "evict_pressure_severe"],
-  },
-);
-
-export const providerPrewarm = counter(
-  "provider.prewarm",
-  "Single-slot provider session prewarm lifecycle outcomes.",
-  {
-    provider: PROVIDER_KINDS,
-    outcome: ["started", "hit", "miss_options", "cancelled_pressure", "expired_ttl", "superseded"],
+    event: ["evict_ttl", "evict_pressure_elevated", "evict_pressure_severe"],
   },
 );
 
@@ -1102,7 +1093,6 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   providerCrashContinueUptime,
   providerRecoveryDuration,
   providerIdlePool,
-  providerPrewarm,
   providerPoolActions,
   browserUseWorkerSpawnMs,
   browserUseWorkerExit,
