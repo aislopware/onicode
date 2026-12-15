@@ -185,11 +185,24 @@ const sameWebUrl = (label: string, href: string): boolean =>
 export const autolinksBare = (label: string, href: string): boolean =>
   /^https?:/i.test(href) ? sameWebUrl(label, href) : label === href;
 
+const GFM_TRAILING_PUNCTUATION = /^[?!.,:*_~']+$/;
+
+function bareWebUrlEndsBefore(following: string): boolean {
+  const suffix = /^[^ \t\r\n<]*/.exec(following)?.[0];
+  return !suffix || GFM_TRAILING_PUNCTUATION.test(suffix);
+}
+
 /**
  * Restores link destinations only when the visible runs and the plain clipboard describe the
  * same text. The plain rendition owns line breaks and spacing.
  */
-export function restoreMarkdownLinkRuns(plain: string, runs: Iterable<PastedTextRun>): string {
+export function restoreMarkdownLinkRuns(
+  plain: string,
+  runs: Iterable<PastedTextRun>,
+  options?: {
+    readonly isBareWebUrl?: (label: string, href: string, following: () => string) => boolean;
+  },
+): string {
   const characters = plain.matchAll(/\S/g);
   const parts: string[] = [];
   let resultEnd = 0;
@@ -206,7 +219,11 @@ export function restoreMarkdownLinkRuns(plain: string, runs: Iterable<PastedText
     const href = linkDestination(run.href);
     if (href === undefined) continue;
     const label = plain.slice(start, end);
-    if (autolinksBare(label, href)) continue;
+    const bare = options?.isBareWebUrl
+      ? options.isBareWebUrl(label, href, () => plain.slice(end))
+      : autolinksBare(label, href) &&
+        (!/^https?:/i.test(href) || bareWebUrlEndsBefore(plain.slice(end)));
+    if (bare) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
     const destination = href.replaceAll("&", "&amp;").replace(/[\\()]/g, "\\$&");
     parts.push(

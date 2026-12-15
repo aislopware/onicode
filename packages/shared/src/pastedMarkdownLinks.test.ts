@@ -136,6 +136,12 @@ describe("restoring pasted Markdown links from clipboard HTML", () => {
       expected: "[First](https://example.com/)\n\n[Second](https://example.com/)",
     },
     {
+      case: "query-like text outside a pasted link",
+      plain: "See https://example.com/api/?view=full",
+      html: '<p>See <a href="https://example.com/api/">https://example.com/api/</a>?view=full</p>',
+      expected: "See [https://example.com/api/](https://example.com/api/)?view=full",
+    },
+    {
       case: "bare web addresses that URL normalization rewrites",
       plain:
         "See https://example.com, https://de.wikipedia.org/wiki/Straße, https://EXAMPLE.COM/docs, https://example.com:443/docs, http://example.com:80/docs, https://example.com?q=1, and https://example.com#top.",

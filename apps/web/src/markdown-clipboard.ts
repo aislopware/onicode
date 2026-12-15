@@ -6,6 +6,8 @@ import {
   restoreMarkdownLinkRuns,
 } from "@onicode/shared/pastedMarkdownLinks";
 
+import { markdownTree } from "./markdown/wordsHast";
+
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
 export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
@@ -261,6 +263,24 @@ function serializeDetails(details: Element): string {
 
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
 
+function autolinksBareWithFollowing(
+  label: string,
+  href: string,
+  following: () => string,
+): boolean {
+  if (!autolinksBare(label, href)) return false;
+  if (!/^https?:/i.test(href)) return true;
+  // Ask Words where the link ends: a trailing "?" stays outside, but "?q" joins the URL.
+  // A slash is never trimmed, so stop there too rather than rescanning adjacent URLs.
+  const suffix = /^[^ \t\r\n</]*\/?/.exec(following())?.[0];
+  if (!suffix) return true;
+  const [paragraph] = markdownTree(label + suffix, { singleTilde: false }).children;
+  const link = paragraph?.type === "element" ? paragraph.children[0] : undefined;
+  return (
+    link?.type === "element" && link.tagName === "a" && link.position?.end.offset === label.length
+  );
+}
+
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
 export function restorePastedMarkdownLinks(plain: string, html: string): string {
   if (!plain || !/<a[\s>]/i.test(html)) return plain;
@@ -309,7 +329,7 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     runs.push({ text: node.textContent ?? "", href: destinations.get(node) });
   }
-  return restoreMarkdownLinkRuns(plain, runs);
+  return restoreMarkdownLinkRuns(plain, runs, { isBareWebUrl: autolinksBareWithFollowing });
 }
 
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
@@ -353,17 +373,23 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
-  if (bare && /^https?:/i.test(href)) {
-    let next = anchor.nextSibling;
-    while (next && (next.nodeType === Node.COMMENT_NODE || next.nodeType === Node.TEXT_NODE)) {
-      const token = serializeNode(next, inTableCell);
-      // GFM can absorb a following escape into a bare web URL.
-      if (token.startsWith("\\")) return markdownAnchor(label, href, inTableCell);
-      if (token) break;
-      next = next.nextSibling;
-    }
-  }
+  const bare =
+    !/&#?[A-Za-z0-9]+;/.test(href) &&
+    autolinksBareWithFollowing(shown, href, () => {
+      let after = "";
+      let node: Node = anchor;
+      for (;;) {
+        // Chat wraps a link and its punctuation in a span, leaving the rest of "?q" outside it.
+        while (!node.nextSibling && node.parentElement?.tagName === "SPAN")
+          node = node.parentElement;
+        const next = node.nextSibling;
+        if (!next || (next.nodeType !== Node.COMMENT_NODE && next.nodeType !== Node.TEXT_NODE))
+          return after;
+        after += serializeNode(next, inTableCell);
+        if (/[ \t\r\n</]/.test(after)) return after;
+        node = next;
+      }
+    });
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
