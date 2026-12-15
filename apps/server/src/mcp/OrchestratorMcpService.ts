@@ -64,6 +64,7 @@ import {
   type ScheduledTask,
   type ScheduledTaskId,
   type ScheduledTaskUpsertInput,
+  scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
@@ -358,9 +359,13 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     projectId: task.projectId,
     boundThreadId: task.threadId,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
+    // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
+    sendMode: scheduledTaskEffectiveSendMode(task),
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
-    lastRunStatus: task.lastRunStatus,
+    lastRunStatus:
+      task.lastRunQueued && task.lastRunStatus === "succeeded" ? "running" : task.lastRunStatus,
+    ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
     ...(task.webhook?.url == null || !mayRun || task.blockedByPolicy !== undefined
       ? {}
       : { webhookUrl: task.webhook.url }),
@@ -3012,6 +3017,7 @@ const make = Effect.gen(function* () {
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
+        ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
         createdBy: "agent",
         creationSource: "mcp",
         ...(commandId === undefined ? {} : { commandId }),
@@ -3122,6 +3128,8 @@ const make = Effect.gen(function* () {
           unbindThread: input.bindToCurrentThread === false,
           ...(threadMode === undefined ? {} : { threadMode }),
           workspaceStrategy,
+          // Omitted keeps the stored mode, which may be one only Settings offers.
+          ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
           modelSelection: existing.modelSelection,
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,

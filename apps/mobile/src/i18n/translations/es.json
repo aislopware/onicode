@@ -16658,5 +16658,10 @@
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
   "cb0cedce492117a7": "En caché",
-  "280f5129804c69ed": [["label"], " (opcional)"]
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "bbf04c5214fca9bb": "Entrega",
+  "cb6e80b32c4159b4": "En cola",
+  "a49146194dd37d55": "Espera a que termine el turno actual y luego inicia un turno nuevo.",
+  "db00c929f2ff47c0": "Redirigir o iniciar",
+  "8f978068b714399f": "Redirige el turno actual cuando puede recibir nuevas instrucciones. Si no, funciona como «En cola», que inicia un turno nuevo cuando el hilo está inactivo."
 }

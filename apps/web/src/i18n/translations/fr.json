@@ -26062,5 +26062,11 @@
   "3ea437f214bc0c1d": "Retour",
   "dc82fe53ac351523": "Ce paramètre n'existe plus dans la version de Onicode de cet environnement.",
   "cb0cedce492117a7": "En cache",
-  "280f5129804c69ed": [["label"], " (facultatif)"]
+  "280f5129804c69ed": [["label"], " (facultatif)"],
+  "cb6e80b32c4159b4": "File d’attente",
+  "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
+  "db00c929f2ff47c0": "Réorienter ou démarrer",
+  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
+  "7434809c62781474": "En file d’attente",
+  "bbf04c5214fca9bb": "Envoi"
 }

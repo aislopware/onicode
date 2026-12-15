@@ -16420,5 +16420,10 @@
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "cb0cedce492117a7": "Cached",
-  "280f5129804c69ed": [["label"], " (optional)"]
+  "280f5129804c69ed": [["label"], " (optional)"],
+  "bbf04c5214fca9bb": "Delivery",
+  "cb6e80b32c4159b4": "Queue",
+  "a49146194dd37d55": "Waits for the current turn to finish, then starts a new turn.",
+  "db00c929f2ff47c0": "Steer or start",
+  "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle."
 }

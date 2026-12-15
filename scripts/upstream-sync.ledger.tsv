@@ -9577,3 +9577,4 @@ f5985417e2	take	Ported lazy code-fence check in composerContextReferences preser
 c3228aee02	take	fix(web): file picker highlights all-caps Greek file names across final and medial sigma (#55652)
 3e5e2f72f8	take	Ported IssueThreadIndex as Migration 172 preserving lower() and sameWorkspace filtering in linkedThreads.ts
 cf49ef199f	take	Ported fenced-HTML streaming preservation keeping scanLineCodeSpans and checkedHeadings
+4466d167b6	take	Ported ScheduledTaskSendMode as Migration 173 with sendMode=auto, Code Mode/MCP descriptions (no T3 Connect), 6-key agentContextBudget, desktop-only docs, and 11-locale i18n

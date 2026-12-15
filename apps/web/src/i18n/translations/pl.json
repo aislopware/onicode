@@ -27847,5 +27847,11 @@
   "3ea437f214bc0c1d": "Wstecz",
   "dc82fe53ac351523": "To ustawienie nie istnieje już w wersji Onicode działającej w tym środowisku.",
   "cb0cedce492117a7": "Z pamięci podręcznej",
-  "280f5129804c69ed": [["label"], " (opcjonalnie)"]
+  "280f5129804c69ed": [["label"], " (opcjonalnie)"],
+  "cb6e80b32c4159b4": "Kolejkuj",
+  "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
+  "db00c929f2ff47c0": "Steruj lub rozpocznij",
+  "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
+  "7434809c62781474": "W kolejce",
+  "bbf04c5214fca9bb": "Dostarczanie"
 }
