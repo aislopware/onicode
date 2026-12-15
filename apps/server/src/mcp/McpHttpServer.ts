@@ -58,7 +58,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import { HTML_RENDER_TOOL_NAME } from "@onicode/shared/htmlRender";
-import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
+import { resolveOniMcpToolId, type OniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import {
   compactOniMcpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
@@ -1377,20 +1377,31 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
+/** A served tool without work-log copy in `ONICODE_MCP_TOOLS` fails to compile here. */
+type RequirePresentation<Tools> = [Exclude<keyof Tools & string, OniMcpToolId>] extends [never]
+  ? unknown
+  : { readonly missingOniMcpToolPresentation: Exclude<keyof Tools & string, OniMcpToolId> };
+
+/** Registers one of Onicode's own toolkits. */
+const servedToolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  handlers: McpToolAccess.HandlersLayer<Tools, EX, RX> & RequirePresentation<Tools>,
+) => toolkitRegistration(toolkit, handlers);
+
 const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, EX, RX>(
   register: Effect.Effect<A, E, R>,
-  handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
+  handlers: McpToolAccess.HandlersLayer<Tools, EX, RX> & RequirePresentation<Tools>,
 ) =>
   Layer.effectDiscard(withToolResultCapture(withToolSpans(register))).pipe(
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
 export const layerHtmlToolkit = Layer.mergeAll(
-  toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
+  servedToolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
   imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),
 ).pipe(Layer.provide(HtmlRender.layer));
 
-const layerPreviewStandardToolkitRegistration = toolkitRegistration(
+const layerPreviewStandardToolkitRegistration = servedToolkitRegistration(
   PreviewStandardToolkit,
   PreviewHandlers.layerStandard,
 );
@@ -1405,58 +1416,61 @@ export const layerPreviewToolkit = Layer.mergeAll(
   layerPreviewSnapshotRegistration,
 );
 
-export const layerOrchestratorToolkit = toolkitRegistration(
+export const layerOrchestratorToolkit = servedToolkitRegistration(
   OrchestratorToolkit,
   OrchestratorHandlers.layer,
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
-export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
-const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
+export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
+const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
-export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
+export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
-const layerMemoryToolkit = toolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
+const layerMemoryToolkit = servedToolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
 
-const layerWorktreeToolkitRegistration = toolkitRegistration(
+const layerWorktreeToolkitRegistration = servedToolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
 ).pipe(Layer.provide(WorktreeMcpService.layer));
 
-const layerPreviewControlsRegistration = toolkitRegistration(
+const layerPreviewControlsRegistration = servedToolkitRegistration(
   PreviewControlsToolkit,
   PreviewControlsHandlers.layer,
 );
 
-export const layerEnvironmentToolkit = toolkitRegistration(
+export const layerEnvironmentToolkit = servedToolkitRegistration(
   EnvironmentToolkit,
   EnvironmentHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
 
-const layerSkillsToolkit = toolkitRegistration(SkillsToolkit, SkillsHandlers.layer);
+const layerSkillsToolkit = servedToolkitRegistration(SkillsToolkit, SkillsHandlers.layer);
 
-const layerSyncToolkit = toolkitRegistration(SyncToolkit, SyncHandlers.layer);
+const layerSyncToolkit = servedToolkitRegistration(SyncToolkit, SyncHandlers.layer);
 
-const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
+const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
-export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
+export const layerProjectRegistration = servedToolkitRegistration(
+  ProjectToolkit,
+  ProjectHandlers.layer,
+);
 
-export const layerAttachmentToolkit = toolkitRegistration(
+export const layerAttachmentToolkit = servedToolkitRegistration(
   AttachmentToolkit,
   AttachmentHandlers.layer,
 ).pipe(Layer.provide(PendingUploadOwners.layer));
 
-export const layerPullRequestsToolkit = toolkitRegistration(
+export const layerPullRequestsToolkit = servedToolkitRegistration(
   PullRequestsToolkit,
   PullRequestsHandlers.layer,
 ).pipe(Layer.provide(PullRequestWatchService.layer), Layer.provide(ForgeRetryKeys.layer));
 
-const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.layer).pipe(
+const layerIssuesToolkit = servedToolkitRegistration(IssuesToolkit, IssuesHandlers.layer).pipe(
   Layer.provide(ForgeRetryKeys.layer),
 );
 
-const layerDeviceStandardToolkitRegistration = toolkitRegistration(
+const layerDeviceStandardToolkitRegistration = servedToolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
 );

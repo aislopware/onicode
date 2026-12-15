@@ -9773,3 +9773,4 @@ f5ddf59a31	take	fix(web): Files panel retries a save that failed while disconnec
 9627828513	take	fix(web): items lifted to 10 with Backspace keep their nested items in the composer (#56109)
 9f09d97faa	take	fix(mobile): an interrupted model change no longer shows an error dialog (#56102)
 4cca992e4f	skip	Onicode already pins electron@45.7.0 (ahead of upstream 44.12.2)
+41b3476e75	take	Register oni_thread_force_stop/oni_thread_group presentations and enforce RequirePresentation across Onicode toolkits

@@ -166,7 +166,7 @@ const PULL_REQUEST_SEARCH = tool(
   "pull-request",
 );
 
-const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
+const ONICODE_MCP_TOOL_DEFINITIONS = {
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",
@@ -292,6 +292,10 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     "background-wait",
   ),
   oni_thread_interrupt: tool(
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "an Onicode thread"],
+    "thread-interrupt",
+  ),
+  oni_thread_force_stop: tool(
     ["Interrupt", "Interrupting", "Requested an interrupt of", "an Onicode thread"],
     "thread-interrupt",
   ),
@@ -452,6 +456,7 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
   oni_memory_search: tool(["Search", "Searching", "Searched", "memory"], "memory-search"),
   oni_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   oni_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
+  oni_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   oni_thread_update: tool(
     ["Update", "Updating", "Updated", "Onicode thread metadata"],
     "thread-update",
@@ -562,7 +567,13 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   run_code: tool(["Run", "Running", "Ran", "a script"], "run-code"),
-};
+} satisfies Record<string, OniMcpToolDefinition>;
+
+/** Every Onicode MCP tool with row and summary copy; the server type-checks its toolkits against it. */
+export type OniMcpToolId = keyof typeof ONICODE_MCP_TOOL_DEFINITIONS;
+
+const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> =
+  ONICODE_MCP_TOOL_DEFINITIONS;
 
 export const ONICODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ONICODE_MCP_TOOLS));
 
@@ -688,6 +699,10 @@ function parseOniMcpToolName(value: string): string | null {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
   }
   return longest;
+}
+
+export function isOniMcpServerName(server: string): boolean {
+  return ONICODE_MCP_SERVER_ALIASES.has(server.toLowerCase());
 }
 
 export function resolveOniMcpToolId(toolName: string | null | undefined): string | null {
