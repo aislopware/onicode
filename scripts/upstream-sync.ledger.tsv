@@ -9874,3 +9874,4 @@ a902a2e3c9	take	fix(shared): respect Indic sentence endings in Read Aloud (#5635
 237fc1f7ad	take	Pinned ProjectionStore status/active-item indexes preserving Cold Payloads payloadField
 8070f34bca	take	fix(server): agent recordings report an encoder crash instead of a raw Playwright error (#56370)
 d24468b44c	take	fix(web): Shift+Enter inserts a newline on iPad Safari with a hardware keyboard (#56373)
+49536fcf43	take	fix(web): find keybindings by modifier or shortcut in any order (#56382)
