@@ -9983,3 +9983,4 @@ e043b83016	take	Ported ODT/ODP list prefix/suffix with TestArchive and childList
 456a535d99	take	Ported dot-prefixed git repository discovery in WorkspaceFolders
 c6ee9f783c	take	perf(shared): skip rebuilding Git patch paths that need no quoting (#56604)
 bc13618310	take	Added ring-1 ring-inset ring-ring to active CommandItem preserving Capy flat-wash and forced-colors
+683b766a85	take	Ported keyboard-highlighted sidebar search focus ring preserving Capy row tokens
