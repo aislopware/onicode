@@ -9893,3 +9893,4 @@ e575d0165d	take	Preserved draftThreadHasTerminal alongside sendingDraftsByThread
 38de7cbfb6	take	fix(web): keep checkbox states when copying tables (#56407)
 15ae5ee209	take	fix(web): show keyboard focus outlines in forced-colors mode (#47774)
 53a55f7c46	take	Ported NVDA usage row aria-label preserving KeyboardEvent import and ~/icons
+b4d0bff3c3	take	fix(mobile): Android Usage header no longer exposes an unnamed button (#47214)
