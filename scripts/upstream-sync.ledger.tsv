@@ -9471,3 +9471,4 @@ bd85f9db29	take	Moved minimap currentIndex/atEnd into TimelineMinimap via impera
 d678d9f2c0	take	fix(web): archived thread search ignores the hidden single-environment name (#55463)
 4e01183095	take	perf(web): arrow keys in the command palette re-render two rows, not all of them (#55465)
 7353c37b3e	take	fix(web): review guide model picker offers only agents that can read the checkout (#55470)
+e6d44cecc2	take	Added searchedFile root guard preserving Onicode parseInlineGrepMatch check in grepOutput.ts

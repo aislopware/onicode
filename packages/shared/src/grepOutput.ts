@@ -150,6 +150,7 @@ export function parseGrepOutput(
       // Two inline rows can also look like a bare heading and its numbered match.
       if (
         ripgrepFormat === undefined &&
+        (options?.searchedFile !== true || line !== root) &&
         parseInlineGrepMatch(nextLine, searchedRoot) !== null &&
         parseInlineGrepMatch(trimmed, searchedRoot) !== null
       ) {
