@@ -171,7 +171,14 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
 
   if (platform === "win32") {
     // Desktop already populated the child env; repeating PowerShell probes costs seconds.
-    if (options?.shellEnvironmentPrepared === true) return;
+    if (options?.shellEnvironmentPrepared === true) {
+      const prependPath = env.ONICODE_PREPEND_PATH?.trim();
+      if (prependPath) {
+        const currentPath = env.PATH ?? env.Path ?? env.path;
+        setWindowsPath(env, mergePathValues(prependPath, currentPath, "win32") ?? prependPath);
+      }
+      return;
+    }
     const repairedEnvironment = yield* resolveWindowsEnvironment(env).pipe(
       Effect.catchDefect((defect) =>
         Effect.sync(() => {
@@ -204,7 +211,14 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
       }),
     ),
   );
-  if (options?.shellEnvironmentPrepared === true) return;
+  if (options?.shellEnvironmentPrepared === true) {
+    const prependPath = env.ONICODE_PREPEND_PATH?.trim();
+    if (prependPath) {
+      const merged = mergePathEntries(prependPath, env.PATH, platform);
+      if (merged) env.PATH = merged;
+    }
+    return;
+  }
   yield* Effect.sync(() => hydratePosixPath(env, platform)).pipe(
     Effect.catchDefect((defect) =>
       Effect.sync(() => {

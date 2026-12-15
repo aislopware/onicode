@@ -265,6 +265,12 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["providerKind", "outcome"],
     "categorical_bar",
   ),
+  widget(
+    "Vault broker lifecycle",
+    FeatureMetrics.vaultBrokerLifecycle,
+    ["mode", "event"],
+    "categorical_bar",
+  ),
   widget("OBU worker start time", FeatureMetrics.browserUseWorkerSpawnMs, ["target", "outcome"]),
   widget(
     "OBU worker exits",

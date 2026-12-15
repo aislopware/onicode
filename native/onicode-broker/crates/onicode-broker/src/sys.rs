@@ -168,6 +168,97 @@ pub fn default_production_socket_path() -> PathBuf {
     }
 }
 
+/// Verify `path` is a real (non-symlink) directory owned by the current effective UID, and
+/// enforce `expected_mode` (`0o700` for Managed/Dev, `0o755` for Isolated). Fails closed if
+/// another user pre-created or symlinked the directory.
+pub fn verify_owned_dir(path: &Path, expected_mode: u32) -> Result<(), BrokerError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = std::fs::symlink_metadata(path)
+            .map_err(|e| BrokerError::Sys(format!("lstat {}: {e}", path.display())))?;
+        if meta.file_type().is_symlink() {
+            return Err(BrokerError::Sys(format!(
+                "refusing symlink directory {}",
+                path.display()
+            )));
+        }
+        if !meta.is_dir() {
+            return Err(BrokerError::Sys(format!(
+                "path {} is not a directory",
+                path.display()
+            )));
+        }
+        let euid = unsafe { libc::geteuid() };
+        if meta.uid() != euid {
+            return Err(BrokerError::Sys(format!(
+                "directory {} is owned by uid {}, expected {}",
+                path.display(),
+                meta.uid(),
+                euid
+            )));
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(expected_mode)).map_err(
+            |e| BrokerError::Sys(format!("chmod {:o} {}: {e}", expected_mode, path.display())),
+        )?;
+        let after = std::fs::symlink_metadata(path)
+            .map_err(|e| BrokerError::Sys(format!("re-lstat {}: {e}", path.display())))?;
+        if after.file_type().is_symlink()
+            || after.uid() != euid
+            || (after.mode() & 0o777) != expected_mode
+        {
+            return Err(BrokerError::Sys(format!(
+                "directory {} failed ownership/mode verification",
+                path.display()
+            )));
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, expected_mode);
+        Ok(())
+    }
+}
+
+/// Acquire a non-blocking exclusive advisory flock on `lock_path` so two broker processes can
+/// never concurrently open the same state database or race over the same socket.
+pub fn acquire_exclusive_lock(lock_path: &Path) -> Result<std::fs::File, BrokerError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(lock_path)
+            .map_err(|e| BrokerError::Sys(format!("open lock {}: {e}", lock_path.display())))?;
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error();
+            return Err(BrokerError::Sys(format!(
+                "another onicode-broker instance already holds {}: {err}",
+                lock_path.display()
+            )));
+        }
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(lock_path)
+            .map_err(|e| BrokerError::Sys(format!("open lock {}: {e}", lock_path.display())))
+    }
+}
+
 /// Tier A (`--managed`, default-on) state directory inside user's private Onicode userdata dir
 /// (never `$TMPDIR`).
 pub fn default_managed_state_dir() -> PathBuf {

@@ -9,6 +9,7 @@ import {
   isValidDesktopReadinessProof,
 } from "@onicode/shared/desktopReadinessProof";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { mergePathValues } from "@onicode/shared/shell";
 import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -209,6 +210,117 @@ const resolveResourceMonitorPath = Effect.fn(
   }
 
   return Option.none<string>();
+});
+
+interface ResolvedSecretBrokerBinaries {
+  readonly secretBrokerPath: Option.Option<string>;
+  readonly secretShimPath: Option.Option<string>;
+  readonly secretApproverPath: Option.Option<string>;
+}
+
+const resolveFirstExisting = Effect.fn("desktop.backendConfiguration.resolveFirstExisting")(
+  function* (candidates: ReadonlyArray<string>) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    for (const candidate of candidates) {
+      if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+        return Option.some(candidate);
+      }
+    }
+    return Option.none<string>();
+  },
+);
+
+const resolveSecretBrokerBinaries = Effect.fn(
+  "desktop.backendConfiguration.resolveSecretBrokerBinaries",
+)(function* (): Effect.fn.Return<
+  ResolvedSecretBrokerBinaries,
+  never,
+  DesktopEnvironment.DesktopEnvironment | FileSystem.FileSystem
+> {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  if (environment.platform !== "darwin" && environment.platform !== "linux") {
+    return {
+      secretBrokerPath: Option.none(),
+      secretShimPath: Option.none(),
+      secretApproverPath: Option.none(),
+    };
+  }
+  const brokerCandidates = environment.isDevelopment
+    ? [
+        environment.path.join(
+          environment.rootDir,
+          "native/onicode-broker/target/release/onicode-broker",
+        ),
+        environment.path.join(
+          environment.rootDir,
+          "native/onicode-broker/target/debug/onicode-broker",
+        ),
+      ]
+    : environment.isPackaged
+      ? [environment.path.join(environment.resourcesPath, "secret-broker", "onicode-broker")]
+      : environment.resolveResourcePathCandidates(
+          environment.path.join("secret-broker", "onicode-broker"),
+        );
+
+  const shimCandidates = environment.isDevelopment
+    ? [
+        environment.path.join(
+          environment.rootDir,
+          "native/onicode-broker/target/release/oni-secret",
+        ),
+        environment.path.join(environment.rootDir, "native/onicode-broker/target/debug/oni-secret"),
+      ]
+    : environment.isPackaged
+      ? [environment.path.join(environment.resourcesPath, "secret-broker", "oni-secret")]
+      : environment.resolveResourcePathCandidates(
+          environment.path.join("secret-broker", "oni-secret"),
+        );
+
+  const approverCandidates =
+    environment.platform !== "darwin"
+      ? []
+      : environment.isDevelopment
+        ? [
+            environment.path.join(
+              environment.rootDir,
+              "native/onicode-approver/build/Onicode Approver.app/Contents/MacOS/Onicode Approver",
+            ),
+            environment.path.join(
+              environment.rootDir,
+              "native/onicode-approver/.build/release/onicode-approver",
+            ),
+            environment.path.join(
+              environment.rootDir,
+              "native/onicode-approver/.build/debug/onicode-approver",
+            ),
+          ]
+        : environment.isPackaged
+          ? [
+              environment.path.join(
+                environment.resourcesPath,
+                "approver",
+                "Onicode Approver.app",
+                "Contents",
+                "MacOS",
+                "Onicode Approver",
+              ),
+            ]
+          : environment.resolveResourcePathCandidates(
+              environment.path.join(
+                "approver",
+                "Onicode Approver.app",
+                "Contents",
+                "MacOS",
+                "Onicode Approver",
+              ),
+            );
+
+  const [secretBrokerPath, secretShimPath, secretApproverPath] = yield* Effect.all([
+    resolveFirstExisting(brokerCandidates),
+    resolveFirstExisting(shimCandidates),
+    resolveFirstExisting(approverCandidates),
+  ]);
+  return { secretBrokerPath, secretShimPath, secretApproverPath };
 });
 
 const readPersistedBackendObservabilitySettings = Effect.gen(function* () {
@@ -530,6 +642,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   function* (
     input: SharedBootstrapInput & {
       readonly resourceMonitorPath: Option.Option<string>;
+      readonly secretBrokerBinaries: ResolvedSecretBrokerBinaries;
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
@@ -541,6 +654,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   > {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+    const hostEnv = yield* HostProcess.Environment;
     const backendExposure = yield* serverExposure.backendConfig;
 
     const bootstrap = {
@@ -563,8 +677,39 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         onNone: () => ({}),
         onSome: (resourceMonitorPath) => ({ resourceMonitorPath }),
       }),
+      ...Option.match(input.secretBrokerBinaries.secretBrokerPath, {
+        onNone: () => ({}),
+        onSome: (secretBrokerPath) => ({ secretBrokerPath }),
+      }),
+      ...Option.match(input.secretBrokerBinaries.secretShimPath, {
+        onNone: () => ({}),
+        onSome: (secretShimPath) => ({ secretShimPath }),
+      }),
+      ...Option.match(input.secretBrokerBinaries.secretApproverPath, {
+        onNone: () => ({}),
+        onSome: (secretApproverPath) => ({ secretApproverPath }),
+      }),
       ...buildObservabilityFragment(input.observabilitySettings),
     };
+
+    const isAppImage = Option.isSome(environment.appImagePath);
+    // On AppImage, keep `~/.onicode/bin` on ONICODE_PREPEND_PATH so agents find the persistent
+    // `oni-secret` launcher, but NEVER export ONICODE_SECRET_SHIM pointing to that CLI-delegating
+    // wrapper (doing so would make `onicode secret` inside the mounted AppImage recurse into it).
+    const nativeSecretShimPath = isAppImage
+      ? undefined
+      : Option.getOrUndefined(input.secretBrokerBinaries.secretShimPath);
+    const shimBinDir = isAppImage
+      ? Option.isSome(input.cliPath)
+        ? environment.path.dirname(DesktopCliShim.secretShimLauncherPath(environment))
+        : undefined
+      : nativeSecretShimPath !== undefined
+        ? environment.path.dirname(nativeSecretShimPath)
+        : undefined;
+    const prependedPath =
+      shimBinDir !== undefined && environment.platform !== "win32"
+        ? mergePathValues(shimBinDir, hostEnv.ONICODE_PREPEND_PATH, environment.platform)
+        : undefined;
 
     return {
       executablePath: process.execPath,
@@ -583,6 +728,10 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ELECTRON_RUN_AS_NODE: "1",
         ONICODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         ONICODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
+        ...(nativeSecretShimPath !== undefined
+          ? { ONICODE_SECRET_SHIM: nativeSecretShimPath }
+          : {}),
+        ...(prependedPath !== undefined ? { ONICODE_PREPEND_PATH: prependedPath } : {}),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
       extendEnv: true,
@@ -748,9 +897,17 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   // wsl.exe --exec omits the login-shell PATH needed to find provider CLIs and npm.
   const runtime = preflight.runtime;
+  const wslSecretBrokerDirs =
+    runtime.kind === "executable"
+      ? (() => {
+          const lastSlash = runtime.entryPath.lastIndexOf("/");
+          const root = lastSlash > 0 ? runtime.entryPath.slice(0, lastSlash) : "";
+          return `${root}/secret-broker/linux-x64:${root}/secret-broker/linux-arm64:${root}/secret-broker`;
+        })()
+      : undefined;
   const launchPath =
     runtime.kind === "executable"
-      ? `${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
+      ? `${wslSecretBrokerDirs}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
       : `${nodeBinDirOf(runtime.nodePath)}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`;
   const command =
     runtime.kind === "executable"
@@ -767,6 +924,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "--exec",
       "env",
       `PATH=${launchPath}`,
+      ...(wslSecretBrokerDirs !== undefined ? [`ONICODE_PREPEND_PATH=${wslSecretBrokerDirs}`] : []),
       // ONICODE_HOME counts as an explicit home, which keeps --dev off its dev/ state; the
       // bootstrap home below does not. Packaged launches pass it on for agents' onicode CLI.
       ...(preflight.oniHome === null || environment.isDevelopment
@@ -883,6 +1041,10 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
+    const secretBrokerBinaries = yield* resolveSecretBrokerBinaries().pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+    );
     const cliPath = yield* DesktopCliShim.install.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -891,6 +1053,7 @@ export const make = Effect.gen(function* () {
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,
+      secretBrokerBinaries,
       cliPath,
       shellEnvironmentPrepared,
       desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),

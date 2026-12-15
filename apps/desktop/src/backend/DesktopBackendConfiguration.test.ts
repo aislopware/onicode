@@ -404,6 +404,7 @@ describe("DesktopBackendConfiguration", () => {
             config.entryPath,
             path.join(baseDir, "server.asar/apps/server/dist/bin.mjs"),
           );
+          const expectedWslBrokerDirs = `${linuxAppRoot}/secret-broker/linux-x64:${linuxAppRoot}/secret-broker/linux-arm64:${linuxAppRoot}/secret-broker`;
           assert.deepEqual(config.args, [
             "-d",
             "Ubuntu",
@@ -411,7 +412,8 @@ describe("DesktopBackendConfiguration", () => {
             "~",
             "--exec",
             "env",
-            `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
+            `PATH=${expectedWslBrokerDirs}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
+            `ONICODE_PREPEND_PATH=${expectedWslBrokerDirs}`,
             `ONICODE_HOME=${oniHome}`,
             `${linuxAppRoot}/onicode`,
             "--bootstrap-fd",

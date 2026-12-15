@@ -125,4 +125,25 @@ describe("DesktopTelemetryReceiver", () => {
         });
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("preserves ONICODE_PREPEND_PATH ahead of desktop shell environment snapshots", () =>
+    Effect.gen(function* () {
+      const environment: NodeJS.ProcessEnv = {
+        PATH: "/old/bin",
+        ONICODE_PREPEND_PATH: "/Applications/Onicode.app/Contents/Resources/secret-broker",
+      };
+      const applySnapshot = makeApplyDesktopShellEnvironmentSnapshot(environment, "darwin");
+      const changed = yield* applySnapshot({
+        version: 1,
+        type: "shellEnvironment",
+        platform: "darwin",
+        discovered: true,
+        environment: { PATH: "/opt/homebrew/bin:/usr/bin" },
+      });
+      expect(changed).toBe(true);
+      expect(environment.PATH).toBe(
+        "/Applications/Onicode.app/Contents/Resources/secret-broker:/opt/homebrew/bin:/usr/bin",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
