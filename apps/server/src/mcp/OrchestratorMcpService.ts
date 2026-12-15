@@ -2016,7 +2016,11 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
-  const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string, fresh = false) =>
+  const scanWorkspace = (
+    instanceId: ServerProvider["instanceId"],
+    cwd: string,
+    options?: { readonly fresh?: boolean; readonly skipMachineRefresh?: boolean },
+  ) =>
     projects.workspaceScanDirectory(cwd).pipe(
       Effect.flatMap((scanCwd) =>
         providerRegistry.refreshWorkspaceSnapshot({
@@ -2024,7 +2028,8 @@ const make = Effect.gen(function* () {
           cwd,
           scanCwd,
           modelsOnly: true,
-          fresh,
+          fresh: options?.fresh ?? false,
+          ...(options?.skipMachineRefresh === true ? { skipMachineRefresh: true } : {}),
         }),
       ),
     );
@@ -3596,13 +3601,14 @@ const make = Effect.gen(function* () {
       );
       const machineProviders = unhealthy.length > 0 ? yield* loadProviders : cachedProviders;
       const startedAt = yield* Clock.currentTimeMillis;
-      const workspaceModelInstanceIds = Option.isSome(providerInstances)
-        ? new Set(
-            (yield* providerInstances.value.listInstances)
-              .filter((instance) => instance.listsWorkspaceModels === true)
-              .map((instance) => instance.instanceId),
-          )
-        : undefined;
+      const workspaceModelInstanceIds =
+        cwd !== undefined && Option.isSome(providerInstances)
+          ? new Set(
+              (yield* providerInstances.value.listInstances)
+                .filter((instance) => instance.listsWorkspaceModels === true)
+                .map((instance) => instance.instanceId),
+            )
+          : undefined;
       const toScan =
         cwd === undefined
           ? []
@@ -3618,13 +3624,18 @@ const make = Effect.gen(function* () {
         (provider) => provider.enabled && usageIsStale(provider.usageLimits, startedAt),
       );
       // `scanWorkspace` passes `modelsOnly: true`, so `fresh: true` refreshes only the target
-      // workspace-model instance without dropping siblings' cached snapshots.
+      // workspace-model instance without dropping siblings' cached snapshots; machine caches were
+      // already refreshed above when `input.refresh === true`.
       const scanWorkspaces =
         cwd === undefined || toScan.length === 0
           ? Effect.void
           : Effect.forEach(
               toScan,
-              (provider) => scanWorkspace(provider.instanceId, cwd, input.refresh === true),
+              (provider) =>
+                scanWorkspace(provider.instanceId, cwd, {
+                  fresh: input.refresh === true,
+                  skipMachineRefresh: input.refresh === true,
+                }),
               {
                 concurrency: "unbounded",
                 discard: true,

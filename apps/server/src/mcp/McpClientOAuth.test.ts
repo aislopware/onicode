@@ -542,12 +542,15 @@ it.effect(
         TestClock.testClockWith((clock) =>
           Effect.promise(async () => {
             await expect
-              .poll(() => {
-                const state = clock.stateUnsafe();
-                if (state.sleeps.length !== 1) return undefined;
-                const remaining = state.sleeps[0]![0] - state.timestamp;
-                return remaining >= 60_000 ? remaining : undefined;
-              })
+              .poll(
+                () => {
+                  const state = clock.stateUnsafe();
+                  if (state.sleeps.length !== 1) return undefined;
+                  const remaining = state.sleeps[0]![0] - state.timestamp;
+                  return remaining >= 60_000 ? remaining : undefined;
+                },
+                { timeout: 5_000 },
+              )
               .toBe(expectedMs);
           }),
         );
@@ -629,37 +632,233 @@ it.effect(
         mock.held = { arrived: arrived.resolve, release: Promise.resolve() };
         return Effect.promise(() => arrived.promise);
       };
+      const expectBackgroundSleepMs = (expectedMs: number) =>
+        TestClock.testClockWith((clock) =>
+          Effect.promise(async () => {
+            await expect
+              .poll(
+                () => {
+                  const state = clock.stateUnsafe();
+                  if (state.sleeps.length !== 1) return undefined;
+                  const remaining = state.sleeps[0]![0] - state.timestamp;
+                  return remaining >= 60_000 ? remaining : undefined;
+                },
+                { timeout: 5_000 },
+              )
+              .toBe(expectedMs);
+          }),
+        );
       const waitForNoSleeps = TestClock.testClockWith((clock) =>
         Effect.promise(async () => {
-          await expect.poll(() => clock.stateUnsafe().sleeps.length).toBe(0);
+          await expect.poll(() => clock.stateUnsafe().sleeps.length, { timeout: 5_000 }).toBe(0);
         }),
       );
 
       const oauth = yield* signedIn(server);
       assert.strictEqual(yield* oauth.accessToken(server), "second");
+      yield* expectBackgroundSleepMs(55 * 60_000);
 
       // Upstream refuses "second" while the token endpoint has a transient 503: usable is undefined,
-      // but the grant stays stored and background refresh must remain scheduled.
+      // grant stays stored, and background refresh re-arms with retry backoff (60s) instead of waiting 55m.
       mock.refresh = { status: 503, body: {} };
       assert.isUndefined(yield* oauth.accessToken(server, "second"));
       assert.isTrue(yield* oauth.holdsToken(server));
-      const scheduledSleepMs = yield* TestClock.testClockWith((clock) =>
-        Effect.sync(() => {
-          const state = clock.stateUnsafe();
-          const sleep = state.sleeps[0];
-          return sleep === undefined ? undefined : sleep[0] - state.timestamp;
-        }),
-      );
-      assert.strictEqual(scheduledSleepMs, 55 * 60_000);
+      yield* expectBackgroundSleepMs(60_000);
 
-      // Background refresh still fires at T=55m; when the issuer responds invalid_grant, it stops.
+      // Another transient background failure advances backoff to 2m; a foreground retry during backoff
+      // must not reset the 2m timer back to 1m.
+      const backoffFailure = nextAttempt(503, {});
+      yield* TestClock.adjust("1 minute");
+      yield* backoffFailure;
+      yield* expectBackgroundSleepMs(2 * 60_000);
+      mock.held = undefined;
+      assert.isUndefined(yield* oauth.accessToken(server, "second"));
+      yield* expectBackgroundSleepMs(2 * 60_000);
+
+      // When the issuer responds invalid_grant on the next retry, background refresh stops permanently.
       const rejected = nextAttempt(400, { error: "invalid_grant" });
-      yield* TestClock.adjust("55 minutes");
+      yield* TestClock.adjust("2 minutes");
       yield* rejected;
       yield* waitForNoSleeps;
       const grantsAfterRejection = mock.grants.length;
       yield* TestClock.adjust("2 hours");
       assert.strictEqual(mock.grants.length, grantsAfterRejection);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "arms background retry from a cold expired stored grant and keeps a concurrent re-sign-in or sign-out atomic",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const server: ResolvedMcpServer = {
+        name: "cold-and-concurrent",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const digest = yield* Digest.Digest;
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const expectBackgroundSleepMs = (expectedMs: number) =>
+        TestClock.testClockWith((clock) =>
+          Effect.promise(async () => {
+            await expect
+              .poll(
+                () => {
+                  const state = clock.stateUnsafe();
+                  if (state.sleeps.length !== 1) return undefined;
+                  const remaining = state.sleeps[0]![0] - state.timestamp;
+                  return remaining >= 60_000 ? remaining : undefined;
+                },
+                { timeout: 5_000 },
+              )
+              .toBe(expectedMs);
+          }),
+        );
+      const waitForNoSleeps = TestClock.testClockWith((clock) =>
+        Effect.promise(async () => {
+          await expect.poll(() => clock.stateUnsafe().sleeps.length, { timeout: 5_000 }).toBe(0);
+        }),
+      );
+
+      // Seed an already-expired stored grant as after a server restart (empty backgroundGrants).
+      const hash = yield* digest.digestHex(
+        Digest.sha256,
+        new TextEncoder().encode(`${server.name}\u0000${mock.url}`),
+      );
+      yield* store.set(
+        `mcp-client-oauth-${hash.slice(0, 32)}`,
+        new TextEncoder().encode(
+          JSON.stringify({
+            accessToken: "expired-before-boot",
+            refreshToken: "r-cold",
+            expiresAt: 1,
+            tokenEndpoint: `${mock.base}/token`,
+            clientId: "registered",
+            issuer: mock.base,
+            resource: mock.url,
+            url: mock.url,
+          }),
+        ),
+      );
+      yield* TestClock.adjust("5 seconds");
+
+      // First foreground read hits 503 on the cold expired grant: arms 60s retry and recovers in background.
+      mock.refresh = { status: 503, body: {} };
+      assert.isUndefined(yield* oauth.accessToken(server));
+      yield* expectBackgroundSleepMs(60_000);
+      const recovered = Promise.withResolvers<void>();
+      mock.refresh = { status: 200, body: { access_token: "cold-recovered", expires_in: 3600 } };
+      mock.held = { arrived: recovered.resolve, release: Promise.resolve() };
+      yield* TestClock.adjust("1 minute");
+      yield* Effect.promise(() => recovered.promise);
+      yield* expectBackgroundSleepMs(55 * 60_000);
+      assert.strictEqual(yield* oauth.accessToken(server), "cold-recovered");
+
+      // Concurrent re-sign-in (without signOut) while a foreground refresh returns invalid_grant must
+      // never clobber or kill the new sign-in's background refresh.
+      const callback = approve((yield* oauth.start(server)).authorizationUrl).toString();
+      const refreshArrived = Promise.withResolvers<void>();
+      const releaseRefresh = Promise.withResolvers<void>();
+      mock.refresh = { status: 400, body: { error: "invalid_grant" } };
+      mock.held = { arrived: refreshArrived.resolve, release: releaseRefresh.promise };
+      const failingRefresh = yield* oauth
+        .accessToken(server, "cold-recovered")
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => refreshArrived.promise);
+      const reSignIn = yield* oauth.complete(server, callback).pipe(Effect.forkChild);
+      mock.held = undefined;
+      mock.refresh = undefined;
+      releaseRefresh.resolve();
+      assert.isUndefined(yield* Fiber.join(failingRefresh));
+      yield* Fiber.join(reSignIn);
+      // Grant B from `complete()` has expires_in: 60 -> background refresh stays armed at 60s.
+      yield* expectBackgroundSleepMs(60_000);
+
+      // Sign-out racing an in-flight refresh clears the stored grant and leaves zero background sleeps.
+      const signOutRefreshArrived = Promise.withResolvers<void>();
+      const releaseSignOutRefresh = Promise.withResolvers<void>();
+      mock.refresh = { status: 200, body: { access_token: "raced-rotate", expires_in: 3600 } };
+      mock.held = {
+        arrived: signOutRefreshArrived.resolve,
+        release: releaseSignOutRefresh.promise,
+      };
+      const racingRefresh = yield* oauth.accessToken(server).pipe(Effect.forkChild);
+      yield* Effect.promise(() => signOutRefreshArrived.promise);
+      const signingOut = yield* oauth.signOut(server).pipe(Effect.forkChild);
+      mock.held = undefined;
+      releaseSignOutRefresh.resolve();
+      yield* Fiber.join(racingRefresh);
+      yield* Fiber.join(signingOut);
+      assert.isFalse(yield* oauth.holdsToken(server));
+      yield* waitForNoSleeps;
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "retries a refused grant without expires_in during an outage and retires rejected refresh tokens while preserving an unexpired access token",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const server: ResolvedMcpServer = {
+        name: "no-expiry-and-retired-refresh",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const oauth = yield* signedIn(server);
+      const expectBackgroundSleepMs = (expectedMs: number) =>
+        TestClock.testClockWith((clock) =>
+          Effect.promise(async () => {
+            await expect
+              .poll(
+                () => {
+                  const state = clock.stateUnsafe();
+                  if (state.sleeps.length !== 1) return undefined;
+                  const remaining = state.sleeps[0]![0] - state.timestamp;
+                  return remaining >= 60_000 ? remaining : undefined;
+                },
+                { timeout: 5_000 },
+              )
+              .toBe(expectedMs);
+          }),
+        );
+      const waitForNoSleeps = TestClock.testClockWith((clock) =>
+        Effect.promise(async () => {
+          await expect.poll(() => clock.stateUnsafe().sleeps.length, { timeout: 5_000 }).toBe(0);
+        }),
+      );
+
+      // Refresh returns a token without expires_in (still keeping the refresh token); no timer is armed.
+      mock.refresh = { status: 200, body: { access_token: "timeless" } };
+      assert.strictEqual(yield* oauth.accessToken(server, "first"), "timeless");
+      yield* waitForNoSleeps;
+
+      // Upstream refuses "timeless" during an issuer outage: arms a 60s background retry despite no expires_in.
+      mock.refresh = { status: 503, body: {} };
+      assert.isUndefined(yield* oauth.accessToken(server, "timeless"));
+      yield* expectBackgroundSleepMs(60_000);
+
+      // Background retry recovers with another token omitting expires_in, then stops cleanly.
+      const recovered = Promise.withResolvers<void>();
+      mock.refresh = { status: 200, body: { access_token: "timeless-recovered" } };
+      mock.held = { arrived: recovered.resolve, release: Promise.resolve() };
+      yield* TestClock.adjust("1 minute");
+      yield* Effect.promise(() => recovered.promise);
+      mock.held = undefined;
+      yield* waitForNoSleeps;
+      assert.strictEqual(yield* oauth.accessToken(server), "timeless-recovered");
+
+      // Rotate to an expiring grant (60s -> inside 5m refresh window), then reject refresh while unexpired.
+      mock.refresh = { status: 200, body: { access_token: "expiring", expires_in: 60 } };
+      assert.strictEqual(yield* oauth.accessToken(server, "timeless-recovered"), "expiring");
+      mock.refresh = { status: 400, body: { error: "invalid_grant" } };
+      // Still unexpired: usable access token is returned, background loop stops, and refresh token is retired.
+      assert.strictEqual(yield* oauth.accessToken(server), "expiring");
+      yield* waitForNoSleeps;
+      assert.isTrue(yield* oauth.holdsToken(server));
+
+      // Once the access token expires, holdsToken() returns false without waiting on another refresh call.
+      yield* TestClock.adjust("2 minutes");
+      assert.isFalse(yield* oauth.holdsToken(server));
+      assert.isUndefined(yield* oauth.accessToken(server));
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
