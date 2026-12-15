@@ -515,23 +515,35 @@ function collectRefreshTokensFromJson(
 export function extractAntigravityRefreshTokenDigest(
   files: Readonly<Record<string, string>>,
 ): string | null {
-  const collected: Array<readonly [string, string]> = [];
+  const refreshTokens: Array<readonly [string, string]> = [];
+  const opaqueFileHashes: Array<readonly [string, string]> = [];
   for (const fileName of ANTIGRAVITY_SYNC_TOKEN_FILES) {
     const contentB64 = files[fileName];
     if (typeof contentB64 !== "string" || contentB64.length === 0) continue;
     const bytes = tryBase64ToBytes(contentB64);
     if (bytes === null) continue;
     let parsed: unknown;
+    let isJson = false;
     try {
       parsed = JSON.parse(new TextDecoder().decode(bytes));
+      isJson = true;
     } catch {
-      continue;
+      isJson = false;
     }
-    collectRefreshTokensFromJson(parsed, fileName, collected);
+    const beforeCount = refreshTokens.length;
+    if (isJson) {
+      collectRefreshTokensFromJson(parsed, fileName, refreshTokens);
+    }
+    // Include raw hash for any co-located opaque/non-RT file so updates or additions to
+    // `antigravity-oauth-token` still replicate even when `acp_token.json` has an unchanged RT.
+    if (refreshTokens.length === beforeCount) {
+      opaqueFileHashes.push([fileName, sha256Hex(contentB64)]);
+    }
   }
-  if (collected.length === 0) return null;
-  collected.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  return sha256Hex(canonicalizeJson(collected));
+  if (refreshTokens.length === 0) return null;
+  refreshTokens.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  opaqueFileHashes.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return sha256Hex(canonicalizeJson({ refreshTokens, opaqueFileHashes }));
 }
 
 function providerDestinationFingerprint(instance: ProviderInstanceConfig | undefined): string {
@@ -1825,7 +1837,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
     readonly onEnsureIssueTrackerAccount?: (input: {
       readonly tracker: IssueTrackerKind;
       readonly accountId: IssueTrackerAccountId;
-    }) => Effect.Effect<void>;
+    }) => Effect.Effect<void, ProfileSyncError>;
   }) {
     let appliedCount = 0;
     const settledIndexes = new Set<number>();

@@ -96,10 +96,9 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     tag: WS_METHODS.profileSyncListMemberExecTrust,
     staleTimeMs: 10_000,
   });
-  const machineInstructions = createEnvironmentRpcQueryAtomFamily(runtime, {
+  const listMachineInstructions = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:profile-sync:machine-instructions",
     tag: WS_METHODS.profileSyncListMachineInstructions,
-    staleTimeMs: 10_000,
   });
 
   // Derives each connected environment's active profileId; omit unsettled/failed entries so callers fall back to serverConfig.
@@ -158,7 +157,6 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
       registry.refresh(machineOverrides({ environmentId, input: {} }));
       registry.refresh(memberDigests({ environmentId, input: {} }));
       registry.refresh(memberExecTrust({ environmentId, input: {} }));
-      registry.refresh(machineInstructions({ environmentId, input: {} }));
     });
 
   const refreshApprovals = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
@@ -191,7 +189,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     remoteSchedules,
     memberDigests,
     memberExecTrust,
-    machineInstructions,
+    listMachineInstructions,
     profileSyncStatusAtom: status,
     profileSyncMembersAtom: members,
     profileSyncPendingApprovalsAtom: pendingApprovals,

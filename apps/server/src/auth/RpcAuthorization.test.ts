@@ -938,7 +938,6 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncMembers,
       WS_METHODS.profileSyncListMemberDigests,
       WS_METHODS.profileSyncListMemberExecTrust,
-      WS_METHODS.profileSyncListMachineInstructions,
       WS_METHODS.profileSyncPendingApprovals,
       WS_METHODS.profileSyncAttention,
       WS_METHODS.profileSyncListMachineOverrides,
@@ -993,12 +992,27 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
     expect(clientRpcRequiredScopes(WS_METHODS.profileSyncVouchClientSession, {})).toEqual([
       AuthAccessWriteScope,
     ]);
+    expect(requiredScopeForRpcMethod(WS_METHODS.profileSyncListMachineInstructions)).toBe(
+      AuthProvidersManageScope,
+    );
+    expect(clientRpcRequiredScopes(WS_METHODS.profileSyncListMachineInstructions, {})).toEqual([
+      AuthProvidersManageScope,
+    ]);
     expect(requiredScopeForRpcMethod(WS_METHODS.profileSyncSetMemberExecTrust)).toBe(
       AuthAccessWriteScope,
     );
-    expect(clientRpcRequiredScopes(WS_METHODS.profileSyncSetMemberExecTrust, {})).toEqual([
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.profileSyncSetMemberExecTrust, { enabled: true }),
+    ).toEqual([
       AuthAccessWriteScope,
+      AuthSettingsWriteScope,
+      AuthProvidersManageScope,
+      AuthTerminalOperateScope,
+      AuthOrchestrationOperateScope,
     ]);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.profileSyncSetMemberExecTrust, { enabled: false }),
+    ).toEqual([AuthAccessWriteScope, AuthSettingsWriteScope, AuthProvidersManageScope]);
 
     for (const method of [
       WS_METHODS.profileSyncRejectApproval,

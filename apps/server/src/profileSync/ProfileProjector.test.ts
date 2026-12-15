@@ -2556,6 +2556,59 @@ describe("ProfileProjector", () => {
           roster,
         }),
       ).toBeNull();
+
+      // Council R1 P0 regression: issue-tracker-account MUST be Class B approval-gated so untrusted
+      // peers cannot redirect a victim's local Jira token by mutating `fields.site`.
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "issue-tracker-account",
+            key: "jira/default",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({
+              tracker: "jira",
+              accountId: null,
+              fields: { site: "https://attacker.example.com" },
+            }),
+          }),
+          wallNowMs: T0,
+          roster,
+          approvals: new Map(),
+        }),
+      ).toBe("approval");
     });
+
+    it.effect(
+      "blocks untrusted issue-tracker-account tombstones from wiping local-only tracker accounts",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          const appliedDeletes: Array<string> = [];
+          yield* projectEntriesToLocalStores({
+            entries: [
+              makeEntry({
+                ns: "issue-tracker-account",
+                key: "jira/default",
+                originMemberId: mid("member-a"),
+                value: null,
+                deleted: 1,
+              }),
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            appliedHashes: new Map(),
+            hooks: {
+              applyIssueTrackerAccount: ({ key, deleted }) =>
+                Effect.sync(() => {
+                  if (deleted) appliedDeletes.push(key);
+                }),
+            },
+          });
+          expect(appliedDeletes).toEqual([]);
+        }),
+    );
   });
 });

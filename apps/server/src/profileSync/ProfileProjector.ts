@@ -118,6 +118,7 @@ const CLASS_B_APPROVAL_NAMESPACES: ReadonlySet<string> = new Set([
   "device-host",
   "theme-css",
   "relay",
+  "issue-tracker-account",
 ]);
 
 const SHARED_PROVIDER_CONFIG_KEYS: ReadonlySet<string> = new Set([
@@ -4038,6 +4039,12 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
 
       if (entry.ns === "issue-tracker-account") {
         if (alreadyApplied) continue;
+        // Guard against untrusted tombstones wiping a local-only issue tracker account/secret
+        // that was never previously materialized by sync.
+        if (entry.deleted > 0 && appliedHashes !== undefined && !appliedHashes.has(compositeKey)) {
+          yield* recordAppliedHash(hashRecord);
+          continue;
+        }
         if (hooks.applyIssueTrackerAccount !== undefined) {
           const applyRes = yield* Effect.result(
             hooks.applyIssueTrackerAccount({

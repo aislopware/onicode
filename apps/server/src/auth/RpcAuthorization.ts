@@ -178,7 +178,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.profileSyncMembers]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncListMemberDigests]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncListMemberExecTrust]: AuthOrchestrationReadScope,
-  [WS_METHODS.profileSyncListMachineInstructions]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncListMachineInstructions]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncPendingApprovals]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncAttention]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncListMachineOverrides]: AuthOrchestrationReadScope,

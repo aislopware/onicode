@@ -5590,7 +5590,10 @@ export const layerWsRpc = (
             mutation.type === "project.update" &&
             result !== undefined &&
             Option.isSome(profileSyncOpt) &&
-            (mutation.projectIcon !== undefined || mutation.trackedFolders !== undefined)
+            (mutation.projectIcon !== undefined ||
+              mutation.trackedFolders !== undefined ||
+              mutation.trackFolders !== undefined ||
+              mutation.untrackFolders !== undefined)
           ) {
             yield* profileSyncOpt.value.publishLocalProjectMetadataForProject(result.id).pipe(
               Effect.catch((error) =>

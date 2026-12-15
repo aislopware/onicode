@@ -1611,6 +1611,17 @@ describe("ProfileCredentials end-to-end sync", () => {
         expect(digestV1).not.toBeNull();
         expect(digestAccessOnly).toBe(digestV1);
         expect(digestRotatedRt).not.toBe(digestV1);
+        // Co-located opaque token file addition or modification MUST change the digest so updates replicate.
+        const digestWithOpaque1 = extractAntigravityRefreshTokenDigest({
+          "acp_token.json": encodeJsonB64({ access_token: "at-1", refresh_token: "rt-stable" }),
+          "antigravity-oauth-token": Buffer.from("opaque-v1", "utf8").toString("base64"),
+        });
+        const digestWithOpaque2 = extractAntigravityRefreshTokenDigest({
+          "acp_token.json": encodeJsonB64({ access_token: "at-1", refresh_token: "rt-stable" }),
+          "antigravity-oauth-token": Buffer.from("opaque-v2", "utf8").toString("base64"),
+        });
+        expect(digestWithOpaque1).not.toBe(digestV1);
+        expect(digestWithOpaque2).not.toBe(digestWithOpaque1);
 
         // 2. End-to-end Antigravity RT-only skip in publishLocalCredentialsNow + materialization preserves local AT when RT matches.
         const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-w3-cred-"));

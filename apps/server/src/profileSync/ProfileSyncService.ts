@@ -68,6 +68,7 @@ import {
   type ProjectIconOverride,
   type ProjectId,
   PROJECT_SCOPED_SYNC_RULES,
+  PROJECT_TRACKED_FOLDERS_MAX,
   ProjectScript,
   type ProjectSettingsOverrides,
   type ProviderInstanceId,
@@ -208,7 +209,6 @@ import {
   memberRemovedKey,
   memberReplicaKey,
   memberSelfKey,
-  parseMemberKey,
   PROFILE_NAMESPACE,
   resolveRoster,
 } from "./ProfileMembership.ts";
@@ -1119,7 +1119,10 @@ export interface ProfileSyncServiceShape {
     readonly platform: Keybindings.KeybindingSyncPlatform;
     readonly entries: ReadonlyArray<Keybindings.SyncedKeybindingDeltaPatch>;
     readonly fromDiskWatcher?: boolean;
-  }) => Effect.Effect<{ readonly publishedCount: number }, ProfileSyncError>;
+  }) => Effect.Effect<
+    { readonly publishedCount: number; readonly skippedDuringProjection?: boolean },
+    ProfileSyncError
+  >;
   readonly publishLocalRepoSettings: (input: {
     readonly repoScopeKey: string;
     readonly payload: SyncedRepoSettingsPayload;
@@ -1484,7 +1487,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   >();
   const recentlyProjectedPlugins = new Map<
     string,
-    { readonly deleted: boolean; readonly contentHash: string | null; readonly atMs: number }
+    { readonly deleted: boolean; readonly payloadDigest: string | null; readonly atMs: number }
   >();
   const recentlyProjectedWorkflows = new Map<
     string,
@@ -1496,6 +1499,21 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     readonly digest: string;
     readonly atMs: number;
   } | null = null;
+  const MEMBER_EXEC_TRUST_BOOTSTRAP_KIND = "member_exec_trust_bootstrap_v1";
+  const isSafeFieldKey = (key: string): boolean =>
+    key.length > 0 && key !== "__proto__" && key !== "constructor" && key !== "prototype";
+  let cachedPeerTrustSnapshot: {
+    readonly profileId: ProfileId;
+    readonly selfMemberId: ProfileMemberId;
+    readonly clockState: ProfileSyncStatus["clockState"];
+    readonly memberByEnvId: ReadonlyMap<string, ProfileMemberId>;
+    readonly membersByLabel: ReadonlyMap<string, ReadonlyArray<ProfileMemberId>>;
+    readonly trustedMemberIds: ReadonlySet<ProfileMemberId>;
+    readonly activeMembers: ReadonlySet<ProfileMemberId>;
+  } | null = null;
+  const invalidatePeerTrustCache = () => {
+    cachedPeerTrustSnapshot = null;
+  };
   const mcpOAuthFirstDeferralByKey = new Map<string, number>();
   const completedBackfillCursors = new Set<string>();
   const cachedRepoIdentities = new Map<
@@ -1516,6 +1534,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     completedBackfillCursors.clear();
     cachedRepoIdentities.clear();
     cachedMemoryNotesCoverage = null;
+    invalidatePeerTrustCache();
     yield* Ref.set(activeProfileRef, null);
     yield* Ref.set(pendingRetrySettingEventsRef, []);
     yield* Ref.set(pendingRetryInstructionPublishesRef, []);
@@ -2039,6 +2058,48 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return ctx;
   });
 
+  // One-time durable migration for pre-Wave-3 joined unmanaged profiles: grants directional trust
+  // ONLY to the signature-verified admitting member(s) (`admittedBy`), never the reverse direction,
+  // and records a `local_decisions` cursor so any subsequent manual revocation sticks permanently.
+  const ensureMemberExecTrustBootstrap = Effect.fn("ProfileSync.ensureMemberExecTrustBootstrap")(
+    function* (ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>) {
+      const done = yield* ledger
+        .getLocalDecision(MEMBER_EXEC_TRUST_BOOTSTRAP_KIND, ctx.profile.profileId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (done !== null) return;
+      const wallNowMs = yield* Clock.currentTimeMillis;
+      const nowIso = isoFromMs(wallNowMs);
+      if (managedCapabilityDenial(policySummary, "profileSyncMemberExecTrust") === undefined) {
+        const selfIdentity = ctx.roster.identities.get(ctx.profile.memberId);
+        if (selfIdentity !== undefined) {
+          for (const admitterId of selfIdentity.admittedBy) {
+            if (admitterId === ctx.profile.memberId || !ctx.roster.activeMembers.has(admitterId)) {
+              continue;
+            }
+            const pubHex = resolveMemberSignPubHex(ctx.roster, admitterId);
+            if (pubHex === null) continue;
+            yield* ledger
+              .grantMemberExecTrust({
+                originMemberId: admitterId,
+                originSignPubHex: pubHex,
+                grantedAt: nowIso,
+              })
+              .pipe(Effect.ignore);
+          }
+        }
+      }
+      yield* ledger
+        .setLocalDecision({
+          kind: MEMBER_EXEC_TRUST_BOOTSTRAP_KIND,
+          targetId: ctx.profile.profileId,
+          decision: "done",
+          decidedAt: nowIso,
+        })
+        .pipe(Effect.ignore);
+      invalidatePeerTrustCache();
+    },
+  );
+
   const composeDefaultHooks = (): ProjectorStoreHooks => {
     const fallback: ProjectorStoreHooks = {
       ...(Option.isSome(serverSettingsOpt)
@@ -2134,7 +2195,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     const project = projectOpt.value;
                     const nextProjectIcon =
                       payload.projectIcon !== undefined ? payload.projectIcon : undefined;
-                    const nextTrackedFolders =
+                    let nextTrackedFolders =
                       payload.trackedFolders !== undefined
                         ? resolveSyncedTrackedFolders(
                             payload.trackedFolders,
@@ -2142,9 +2203,34 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                             project.trackedFolders,
                           )
                         : undefined;
+                    // Filter newly added synced folders to directories that exist on this host's
+                    // checkout (e.g. sparse checkouts / different branches) and respect max cap.
+                    if (nextTrackedFolders !== undefined) {
+                      const existingPaths = new Set(
+                        project.trackedFolders
+                          .filter((f) => f.discovered !== true)
+                          .map((f) => f.path),
+                      );
+                      const filtered: Array<{ readonly path: string; readonly name: string }> = [];
+                      for (const folder of nextTrackedFolders) {
+                        if (filtered.length >= PROJECT_TRACKED_FOLDERS_MAX) break;
+                        if (existingPaths.has(folder.path) || Option.isNone(fsOpt)) {
+                          filtered.push(folder);
+                          continue;
+                        }
+                        const statRes = yield* fsOpt.value
+                          .stat(folder.path)
+                          .pipe(Effect.orElseSucceed(() => null));
+                        if (statRes !== null && statRes.type === "Directory") {
+                          filtered.push(folder);
+                        }
+                      }
+                      nextTrackedFolders = filtered;
+                    }
                     const iconChanged =
                       nextProjectIcon !== undefined &&
-                      canonicalizeJson(nextProjectIcon) !== canonicalizeJson(project.projectIcon);
+                      canonicalizeJson(nextProjectIcon) !==
+                        canonicalizeJson(project.projectIcon ?? null);
                     const currentAddedFolders = project.trackedFolders
                       .filter((folder) => folder.discovered !== true)
                       .map((folder) => ({ path: folder.path, name: folder.name }));
@@ -2153,21 +2239,40 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                       canonicalizeJson(nextTrackedFolders) !==
                         canonicalizeJson(currentAddedFolders);
                     if (!iconChanged && !foldersChanged) continue;
-                    yield* projectServiceOpt.value
-                      .update({
-                        commandId: CommandId.make(randomId("sync-proj", 8)),
-                        projectId,
-                        ...(iconChanged ? { projectIcon: nextProjectIcon } : {}),
-                        ...(foldersChanged ? { trackedFolders: [...nextTrackedFolders] } : {}),
-                      })
-                      .pipe(
-                        Effect.catch((error) =>
-                          Effect.logWarning(
-                            "Failed to apply synced project metadata (icon/trackedFolders)",
-                            { projectId, error },
+                    // Apply projectIcon and trackedFolders separately so a folder validation issue
+                    // never blocks syncing projectIcon.
+                    if (iconChanged) {
+                      yield* projectServiceOpt.value
+                        .update({
+                          commandId: CommandId.make(randomId("sync-icon", 8)),
+                          projectId,
+                          projectIcon: nextProjectIcon,
+                        })
+                        .pipe(
+                          Effect.catch((error) =>
+                            Effect.logWarning("Failed to apply synced projectIcon", {
+                              projectId,
+                              error,
+                            }),
                           ),
-                        ),
-                      );
+                        );
+                    }
+                    if (foldersChanged && nextTrackedFolders !== undefined) {
+                      yield* projectServiceOpt.value
+                        .update({
+                          commandId: CommandId.make(randomId("sync-fldr", 8)),
+                          projectId,
+                          trackedFolders: [...nextTrackedFolders],
+                        })
+                        .pipe(
+                          Effect.catch((error) =>
+                            Effect.logWarning("Failed to apply synced trackedFolders", {
+                              projectId,
+                              error,
+                            }),
+                          ),
+                        );
+                    }
                   }
                 }
                 if (
@@ -2402,7 +2507,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               const nowMs = yield* Clock.currentTimeMillis;
               recentlyProjectedPlugins.set(input.id, {
                 deleted: false,
-                contentHash: input.payload.contentHash,
+                payloadDigest: sha256Hex(canonicalizeJson(input.payload)),
                 atMs: nowMs,
               });
               yield* pluginServiceOpt.value
@@ -2455,7 +2560,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               const nowMs = yield* Clock.currentTimeMillis;
               recentlyProjectedPlugins.set(id, {
                 deleted: true,
-                contentHash: null,
+                payloadDigest: null,
                 atMs: nowMs,
               });
               yield* pluginServiceOpt.value.removeSyncedPlugin(id).pipe(
@@ -2481,10 +2586,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 closureHash: input.payload.closure.closureHash,
                 atMs: nowMs,
               });
-              const designatedTriggersEnabled =
-                input.payload.runsOn !== undefined && input.payload.runsOn !== null
-                  ? input.payload.runsOn === input.localMemberId
-                  : undefined;
+              // Non-designated hosts always keep workflow triggers disabled; the designated host
+              // preserves the user's local trigger toggle (never forcibly flipping it back on).
+              const forceDisableTriggers =
+                input.payload.runsOn !== undefined &&
+                input.payload.runsOn !== null &&
+                input.payload.runsOn !== input.localMemberId;
               yield* workflowDefsOpt.value
                 .applyApprovedSyncedWorkflow({
                   workflowKey: input.workflowKey,
@@ -2492,9 +2599,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     ? NodePath.join(serverConfigOpt.value.stateDir, "profile-staging", "workflows")
                     : NodePath.join(NodePath.sep, "tmp", "onicode-workflow-staging"),
                   closure: input.payload.closure,
-                  ...(designatedTriggersEnabled !== undefined
-                    ? { triggersEnabled: designatedTriggersEnabled }
-                    : {}),
+                  ...(forceDisableTriggers ? { triggersEnabled: false } : {}),
                 })
                 .pipe(
                   Effect.flatMap((res) =>
@@ -2695,7 +2800,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 const fields: Record<string, string> = {};
                 if (isRecord(input.payload.fields)) {
                   for (const [k, v] of Object.entries(input.payload.fields)) {
-                    if (typeof v === "string") fields[k] = v;
+                    if (isSafeFieldKey(k) && typeof v === "string") fields[k] = v;
                   }
                 }
                 if (accountId !== null) {
@@ -2778,23 +2883,23 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       recordMemberExecAutoApply: Effect.fn("ProfileSync.recordMemberExecAutoApply")(function* (
         input: Parameters<NonNullable<ProjectorStoreHooks["recordMemberExecAutoApply"]>>[0],
       ) {
-        if (input.previousSnapshot !== null) {
-          const diffSummary =
-            input.ns === "skill"
+        const diffSummary =
+          input.previousSnapshot === null
+            ? `Auto-applied new ${input.ns}/${input.key} from trusted machine`
+            : input.ns === "skill"
               ? summarizeSkillManifestDiff("Auto-accepted", input.previousSnapshot, input.snapshot)
               : `Auto-applied ${input.ns}/${input.key} from trusted machine`;
-          yield* ledger
-            .appendSettingsRestoreLog({
-              id: randomId(input.ns === "skill" ? "skill-rb" : "trust-rb", 8),
-              ns: approvalRestoreNs(input.ns),
-              key: input.key,
-              prevValue: input.previousSnapshot,
-              replacedAt: input.approvedAt,
-              byMemberId: input.originMemberId,
-              diffSummary,
-            })
-            .pipe(Effect.ignore);
-        }
+        yield* ledger
+          .appendSettingsRestoreLog({
+            id: randomId(input.ns === "skill" ? "skill-rb" : "trust-rb", 8),
+            ns: approvalRestoreNs(input.ns),
+            key: input.key,
+            prevValue: input.previousSnapshot,
+            replacedAt: input.approvedAt,
+            byMemberId: input.originMemberId,
+            diffSummary,
+          })
+          .pipe(Effect.ignore);
         yield* ledger
           .putApproval({
             ns: input.ns,
@@ -3727,7 +3832,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       const fields: Record<string, string> = {};
       if (isRecord(payload) && isRecord(payload.fields)) {
         for (const [k, v] of Object.entries(payload.fields)) {
-          if (typeof v === "string") fields[k] = v;
+          if (isSafeFieldKey(k) && typeof v === "string") fields[k] = v;
         }
       }
       approvedIssueTrackerAccounts.set(entry.key, {
@@ -3744,7 +3849,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }) {
         if (Option.isNone(issueBindingsOpt)) return;
         const saved = yield* issueBindingsOpt.value.listAccounts.pipe(
-          Effect.orElseSucceed(() => []),
+          Effect.mapError(mapCauseToProfileSyncError("listIssueTrackerAccountsForCred")),
         );
         if (saved.some((a) => a.tracker === acct.tracker && a.accountId === acct.accountId)) {
           return;
@@ -3756,7 +3861,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             accountId: acct.accountId,
             createdAt: isoFromMs(nowMs),
           })
-          .pipe(Effect.ignore);
+          .pipe(Effect.mapError(mapCauseToProfileSyncError("addIssueTrackerAccountForCred")));
       },
     );
 
@@ -3818,6 +3923,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       yield* closeMemberSessions(excludedId, 4003, "member_removed");
     }
     for (const excludedId of [...ctx.roster.removedMembers, ...ctx.roster.unkeptChildren]) {
+      yield* ledger.revokeMemberExecTrust(excludedId).pipe(Effect.ignore);
       if (enforceOpts?.skipPurge !== true) {
         yield* ledger.purgeRemovedOriginEntries(excludedId).pipe(Effect.ignore);
       }
@@ -3830,11 +3936,20 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         }
       }
     }
+    if (
+      ctx.roster.removedMembers.size > 0 ||
+      ctx.roster.unkeptChildren.size > 0 ||
+      ctx.roster.disputedMembers.size > 0
+    ) {
+      invalidatePeerTrustCache();
+    }
   });
 
   const projectAfterInboundMerge = Effect.fn("ProfileSync.projectAfterInboundMerge")(function* () {
+    invalidatePeerTrustCache();
     const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
     if (ctx === null) return;
+    yield* ensureMemberExecTrustBootstrap(ctx);
     yield* enforceRosterRemovals(ctx);
     yield* runProjection(ctx).pipe(
       Effect.catch((error) =>
@@ -8336,25 +8451,20 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* persistExplicitOrigins(ctx.profile.profileId, opts?.origins ?? [], wallNowMs);
 
     // Directional receiver-local trust default on unmanaged Personal profiles: the joiner trusts
-    // its admitter(s) automatically unless explicitly opted out via `trustAdmitter: false` (never
-    // the reverse direction). Managed profiles stay default-deny unless
-    // `limits.sync.allowMemberExecTrust === true`.
+    // its signature-verified admitter(s) automatically unless explicitly opted out via
+    // `trustAdmitter: false` (never the reverse direction). Managed profiles stay default-deny
+    // unless `limits.sync.allowMemberExecTrust === true`.
     if (
       opts?.trustAdmitter !== false &&
       managedCapabilityDenial(policySummary, "profileSyncMemberExecTrust") === undefined
     ) {
+      const selfIdentity = ctx.roster.identities.get(ourMemberId);
       const admitterIds = new Set<ProfileMemberId>();
-      for (const entry of memberWireEntries) {
-        if (entry.deleted > 0) continue;
-        const parsedMember = parseMemberKey(entry.key);
-        if (
-          parsedMember !== null &&
-          parsedMember.kind === "admit" &&
-          parsedMember.memberId === ourMemberId &&
-          parsedMember.admitter !== ourMemberId &&
-          ctx.roster.activeMembers.has(parsedMember.admitter)
-        ) {
-          admitterIds.add(parsedMember.admitter);
+      if (selfIdentity !== undefined) {
+        for (const admitterId of selfIdentity.admittedBy) {
+          if (admitterId !== ourMemberId && ctx.roster.activeMembers.has(admitterId)) {
+            admitterIds.add(admitterId);
+          }
         }
       }
       for (const admitterId of admitterIds) {
@@ -8369,6 +8479,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           .pipe(Effect.ignore);
       }
     }
+    yield* ledger
+      .setLocalDecision({
+        kind: MEMBER_EXEC_TRUST_BOOTSTRAP_KIND,
+        targetId: ctx.profile.profileId,
+        decision: "done",
+        decidedAt: nowIso,
+      })
+      .pipe(Effect.ignore);
+    invalidatePeerTrustCache();
 
     // Wire-compat: explicit keepLocalOverrides === false drops standalone local overrides cleanly
     // (default for updated desktop/mobile clients); omitted or true preserves legacy adopt behavior
@@ -8596,21 +8715,45 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     const nowIso = isoFromMs(wallNowMs);
     const keepAdmitItems: Array<AuthorBatchItem> = [];
 
-    // Snapshot pre-removal live Class B entries before removeMemberAtomic re-authors them so
-    // optional recent-exec rollback knows which keys were last authored by the removed member(s).
-    const preRemovalClassBEntries: ReadonlyArray<SignedLedgerEntry> =
-      input.rollbackRecentExecEntries === true
-        ? (yield* ledger
-            .listEntries()
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("listPreRemovalEntries")))).filter(
-            (entry) =>
-              entry.deleted === 0 &&
-              entry.ns !== MEMBER_NAMESPACE &&
-              entry.ns !== PROFILE_NAMESPACE &&
-              entry.ns !== CREDENTIAL_NAMESPACE &&
-              isClassBApprovalTarget(entry.ns, entry.key),
-          )
-        : [];
+    // Snapshot live Class B entries and local approvals before removeMemberAtomic so unapproved
+    // or rolled-back entries are never re-authored under the remover's key.
+    const preRemovalClassBEntries: ReadonlyArray<SignedLedgerEntry> = (yield* ledger
+      .listEntries()
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("listPreRemovalEntries")))).filter(
+      (entry) =>
+        entry.deleted === 0 &&
+        entry.ns !== MEMBER_NAMESPACE &&
+        entry.ns !== PROFILE_NAMESPACE &&
+        entry.ns !== CREDENTIAL_NAMESPACE &&
+        isClassBApprovalTarget(entry.ns, entry.key),
+    );
+    const preRemovalApprovals = new Map<string, ApprovalRecord>();
+    for (const appr of yield* ledger
+      .listApprovals()
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("listPreRemovalApprovals")))) {
+      preRemovalApprovals.set(`${appr.ns}/${appr.key}`, appr);
+    }
+
+    const rollbackWindowMs = input.rollbackWindowMs ?? DEFAULT_REMOVE_ROLLBACK_WINDOW_MS;
+    const skipReauthorKeys = new Set<string>();
+    for (const entry of preRemovalClassBEntries) {
+      if (entry.originMemberId !== input.memberId) continue;
+      const compositeKey = `${entry.ns}/${entry.key}`;
+      const existingApproval = preRemovalApprovals.get(compositeKey);
+      const entryExecHash = computeExecHash(
+        entry.ns,
+        entry.key,
+        decodeEntryJsonPayload(entry.value),
+        entry.blobHashes,
+      );
+      const isLocallyApproved =
+        existingApproval !== undefined && existingApproval.execHash === entryExecHash;
+      const isWithinRollbackWindow =
+        input.rollbackRecentExecEntries === true && wallNowMs - entry.hlcWall <= rollbackWindowMs;
+      if (!isLocallyApproved || isWithinRollbackWindow) {
+        skipReauthorKeys.add(compositeKey);
+      }
+    }
 
     // Re-endorse explicitly retained children so transitive revocation keeps them active.
     for (const keptId of input.keepAdmitted) {
@@ -8635,13 +8778,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       });
     }
 
-    // Single-transaction atomic removal: authors removal + keepAdmit, re-authors entries, and purges removed origins.
+    // Single-transaction atomic removal: authors removal + keepAdmit, re-authors safe entries, and purges removed origins.
     const atomicResult = yield* ledger
       .removeMemberAtomic({
         targetMemberId: input.memberId,
         removerMemberId: ctx.profile.memberId,
         keepAdmitted: input.keepAdmitted,
         keepAdmitItems,
+        skipReauthorKeys,
         ...(input.reason !== undefined ? { reason: input.reason } : {}),
         wallNowMs,
         removedAt: nowIso,
@@ -8667,6 +8811,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     for (const excludedId of excludedAfterRemoval) {
       yield* ledger.revokeMemberExecTrust(excludedId).pipe(Effect.ignore);
     }
+    invalidatePeerTrustCache();
 
     // Optionally roll back recent Class B exec entries authored by the removed member(s) within `rollbackWindowMs`.
     let rolledBackExecCount = 0;
@@ -8675,7 +8820,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       updatedCtx !== null &&
       preRemovalClassBEntries.length > 0
     ) {
-      const windowMs = input.rollbackWindowMs ?? DEFAULT_REMOVE_ROLLBACK_WINDOW_MS;
       const rollbackBatch: Array<AuthorBatchItem> = [];
       const rollbackApprovals: Array<
         | {
@@ -8690,15 +8834,41 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
       for (const entry of preRemovalClassBEntries) {
         if (!excludedAfterRemoval.has(entry.originMemberId)) continue;
-        if (wallNowMs - entry.hlcWall > windowMs) continue;
-        const restoreRows = yield* ledger
-          .listSettingsRestoreLog(approvalRestoreNs(entry.ns), entry.key)
-          .pipe(Effect.orElseSucceed(() => []));
-        const prior = restoreRows.find(
-          (row) => row.prevValue !== null && !excludedAfterRemoval.has(row.byMemberId),
+        if (wallNowMs - entry.hlcWall > rollbackWindowMs) continue;
+        const compositeKey = `${entry.ns}/${entry.key}`;
+        const existingApproval = preRemovalApprovals.get(compositeKey);
+        const entryExecHash = computeExecHash(
+          entry.ns,
+          entry.key,
+          decodeEntryJsonPayload(entry.value),
+          entry.blobHashes,
         );
-        if (prior !== undefined && prior.prevValue !== null) {
-          const priorPayload = decodeEntryJsonPayload(prior.prevValue);
+
+        let restoreSnapshot: Uint8Array | null = null;
+        // Case 1: The removed member's edit was held (never applied locally), while a prior
+        // clean snapshot is still pinned in `approvals` -> restore that approved snapshot.
+        if (existingApproval !== undefined && existingApproval.execHash !== entryExecHash) {
+          restoreSnapshot = existingApproval.snapshot;
+        } else {
+          // Case 2: Walk restore log newest-to-oldest across contiguous rows replaced by removed
+          // members; the oldest row's `prevValue` is the last clean pre-removal state (or null).
+          const restoreRows = yield* ledger
+            .listSettingsRestoreLog(approvalRestoreNs(entry.ns), entry.key)
+            .pipe(Effect.orElseSucceed(() => []));
+          let oldestRemovedRow: (typeof restoreRows)[number] | undefined = undefined;
+          for (const row of restoreRows) {
+            if (!excludedAfterRemoval.has(row.byMemberId)) {
+              break;
+            }
+            oldestRemovedRow = row;
+          }
+          if (oldestRemovedRow !== undefined && oldestRemovedRow.prevValue !== null) {
+            restoreSnapshot = oldestRemovedRow.prevValue;
+          }
+        }
+
+        if (restoreSnapshot !== null) {
+          const priorPayload = decodeEntryJsonPayload(restoreSnapshot);
           const blobHashes: ReadonlyArray<string> =
             isRecord(priorPayload) && Array.isArray(priorPayload.manifest)
               ? Array.from(
@@ -8714,7 +8884,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           rollbackBatch.push({
             ns: entry.ns,
             key: entry.key,
-            value: prior.prevValue,
+            value: restoreSnapshot,
             ...(blobHashes.length > 0 ? { blobHashes } : {}),
           });
           rollbackApprovals.push({
@@ -8722,7 +8892,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             ns: entry.ns,
             key: entry.key,
             execHash: computeExecHash(entry.ns, entry.key, priorPayload, blobHashes),
-            snapshot: prior.prevValue,
+            snapshot: restoreSnapshot,
           });
         } else {
           rollbackBatch.push({
@@ -9360,6 +9530,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       } satisfies ProfileSyncReconcileResult;
     }
 
+    yield* ensureMemberExecTrustBootstrap(ctx);
+    invalidatePeerTrustCache();
     yield* assertPolicyAllows("profileSync").pipe(
       Effect.tapError(() =>
         Effect.all([
@@ -10514,6 +10686,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
   const listMemberExecTrust = Effect.fn("ProfileSync.listMemberExecTrust")(function* () {
     const ctx = yield* requireActiveContext();
+    yield* ensureMemberExecTrustBootstrap(ctx);
     const policyDeniedReason = managedCapabilityDenial(policySummary, "profileSyncMemberExecTrust");
     const rows = yield* ledger
       .listMemberExecTrust()
@@ -10541,6 +10714,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   }) {
     yield* assertPolicyAllows("profileSync");
     const ctx = yield* requireActiveContext();
+    yield* ensureMemberExecTrustBootstrap(ctx);
     if (input.originMemberId === ctx.profile.memberId) {
       return yield* new ProfileSyncError({
         reason: "invalid_input",
@@ -10552,6 +10726,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       yield* ledger
         .revokeMemberExecTrust(input.originMemberId)
         .pipe(Effect.mapError(mapCauseToProfileSyncError("revokeMemberExecTrust")));
+      invalidatePeerTrustCache();
       yield* FeatureMetrics.count(FeatureMetrics.profileSyncMemberExecTrust, {
         action: "revoked",
         namespace: "member",
@@ -10601,6 +10776,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         grantedAt: isoFromMs(wallNowMs),
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("grantMemberExecTrust")));
+    invalidatePeerTrustCache();
     yield* FeatureMetrics.count(FeatureMetrics.profileSyncMemberExecTrust, {
       action: "granted",
       namespace: "member",
@@ -10620,17 +10796,55 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     readonly environmentId?: EnvironmentId | undefined;
     readonly label?: string | undefined;
   }): Effect.fn.Return<RuntimeMode | undefined> {
-    const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
-    if (ctx === null) return undefined;
+    let snapshot = cachedPeerTrustSnapshot;
+    if (snapshot === null) {
+      const ctxRes = yield* Effect.result(loadActiveContext());
+      if (ctxRes._tag === "Failure") {
+        // Fail closed when a profile is active and context loading fails transiently.
+        const active = yield* Ref.get(activeProfileRef);
+        return active === true ? "auto" : undefined;
+      }
+      const ctx = ctxRes.success;
+      if (ctx === null) return undefined;
+      yield* ensureMemberExecTrustBootstrap(ctx);
+      const grantsRes = yield* Effect.result(ledger.listMemberExecTrust());
+      if (grantsRes._tag === "Failure") {
+        return "auto";
+      }
+      const memberByEnvId = new Map<string, ProfileMemberId>();
+      for (const identity of ctx.roster.identities.values()) {
+        memberByEnvId.set(identity.environmentId, identity.memberId);
+      }
+      const membersByLabel = new Map<string, Array<ProfileMemberId>>();
+      for (const [memberId, selfRec] of ctx.roster.selfRecords) {
+        const normalized = selfRec.label.trim().toLowerCase();
+        if (normalized.length === 0) continue;
+        const list = membersByLabel.get(normalized) ?? [];
+        list.push(memberId);
+        membersByLabel.set(normalized, list);
+      }
+      const trustedMemberIds = new Set<ProfileMemberId>();
+      for (const grant of grantsRes.success) {
+        const pubHex = resolveMemberSignPubHex(ctx.roster, grant.originMemberId);
+        if (pubHex !== null && grant.originSignPubHex.toLowerCase() === pubHex.toLowerCase()) {
+          trustedMemberIds.add(grant.originMemberId);
+        }
+      }
+      snapshot = {
+        profileId: ctx.profile.profileId,
+        selfMemberId: ctx.profile.memberId,
+        clockState: ctx.profile.clockState,
+        memberByEnvId,
+        membersByLabel,
+        trustedMemberIds,
+        activeMembers: ctx.roster.activeMembers,
+      };
+      cachedPeerTrustSnapshot = snapshot;
+    }
 
     let matchedMemberId: ProfileMemberId | null = null;
     if (input.environmentId !== undefined) {
-      for (const identity of ctx.roster.identities.values()) {
-        if (identity.environmentId === input.environmentId) {
-          matchedMemberId = identity.memberId;
-          break;
-        }
-      }
+      matchedMemberId = snapshot.memberByEnvId.get(input.environmentId) ?? null;
     }
     if (matchedMemberId === null && input.label !== undefined) {
       const strippedLabel = input.label
@@ -10638,40 +10852,32 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         .trim()
         .toLowerCase();
       if (strippedLabel.length > 0) {
-        const labelMatches: Array<ProfileMemberId> = [];
-        for (const [memberId, selfRec] of ctx.roster.selfRecords) {
-          if (selfRec.label.trim().toLowerCase() === strippedLabel) {
-            labelMatches.push(memberId);
-          }
-        }
+        const labelMatches = snapshot.membersByLabel.get(strippedLabel) ?? [];
         if (labelMatches.length === 1) {
           matchedMemberId = labelMatches[0]!;
+        } else if (labelMatches.length > 1) {
+          // Ambiguous label across multiple profile members: fail closed.
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncMemberExecTrust, {
+            action: "delegation_clamped",
+            namespace: "session",
+          });
+          return "auto";
         }
       }
     }
-    if (matchedMemberId === null || matchedMemberId === ctx.profile.memberId) {
+    if (matchedMemberId === null || matchedMemberId === snapshot.selfMemberId) {
       return undefined;
     }
 
     if (
       managedCapabilityDenial(policySummary, "profileSyncMemberExecTrust") === undefined &&
-      ctx.roster.activeMembers.has(matchedMemberId) &&
-      ctx.profile.clockState !== "ahead" &&
+      snapshot.activeMembers.has(matchedMemberId) &&
+      snapshot.clockState !== "ahead" &&
       !clockOrEquivocationAlarmMemberIds.has(matchedMemberId) &&
-      !duplicateMemberIds.has(matchedMemberId)
+      !duplicateMemberIds.has(matchedMemberId) &&
+      snapshot.trustedMemberIds.has(matchedMemberId)
     ) {
-      const pubHex = resolveMemberSignPubHex(ctx.roster, matchedMemberId);
-      const grants = yield* ledger.listMemberExecTrust().pipe(Effect.orElseSucceed(() => []));
-      if (
-        pubHex !== null &&
-        grants.some(
-          (grant) =>
-            grant.originMemberId === matchedMemberId &&
-            grant.originSignPubHex.toLowerCase() === pubHex.toLowerCase(),
-        )
-      ) {
-        return undefined;
-      }
+      return undefined;
     }
 
     yield* FeatureMetrics.count(FeatureMetrics.profileSyncMemberExecTrust, {
@@ -10813,13 +11019,52 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     const restoreEntries = yield* ledger
       .listSettingsRestoreLog(approvalRestoreNs(input.ns), input.key)
       .pipe(Effect.mapError(mapCauseToProfileSyncError("listApprovalRestoreLog")));
-    const candidate = restoreEntries.find((r) => r.prevValue !== null);
-    if (candidate === undefined || candidate.prevValue === null) {
+    const newest = restoreEntries[0];
+    if (newest === undefined) {
       return yield* new ProfileSyncError({
         reason: "approval_not_found",
         detail: `No previous approved snapshot recorded for ${input.ns}/${input.key}.`,
       });
     }
+    const wallNowMs = yield* Clock.currentTimeMillis;
+    const nowIso = isoFromMs(wallNowMs);
+    // First-time auto-installed entry (prevValue === null): 1-click revert removes it via tombstone.
+    if (newest.prevValue === null) {
+      const currentEntry = yield* ledger
+        .getEntry(input.ns, input.key)
+        .pipe(Effect.orElseSucceed(() => null));
+      const currentPayload =
+        currentEntry !== null ? decodeEntryJsonPayload(currentEntry.value) : null;
+      if (isEntryPolicyLocked({ ns: input.ns, key: input.key }, currentPayload, policySummary)) {
+        return yield* new ProfileSyncError({
+          reason: "policy_denied",
+          detail: `${input.ns}/${input.key} is locked by managed policy and cannot be reverted.`,
+        });
+      }
+      yield* publishSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          yield* ledger
+            .authorBatch({
+              items: [{ ns: input.ns, key: input.key, value: null, deleted: 1 }],
+              wallNowMs,
+              signPrivDer: ctx.keys.signPrivDer,
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("authorRevertTombstone")));
+          yield* ledger.deleteApproval(input.ns, input.key).pipe(Effect.ignore);
+          yield* ledger
+            .deleteLocalDecision("rejected_approval", `${input.ns}/${input.key}`)
+            .pipe(Effect.ignore);
+        }),
+      );
+      yield* ledger.deleteAppliedProjectionHash(input.ns, input.key).pipe(Effect.ignore);
+      yield* runProjection(ctx);
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncApprovals, {
+        decision: "rolled_back",
+        namespace: FeatureMetrics.profileSyncApprovalNamespace(input.ns),
+      });
+      return { reverted: true as const, ns: input.ns, key: input.key, execHash: "" };
+    }
+    const candidate = newest;
     const payload = decodeEntryJsonPayload(candidate.prevValue);
     if (isEntryPolicyLocked({ ns: input.ns, key: input.key }, payload, policySummary)) {
       return yield* new ProfileSyncError({
@@ -10836,8 +11081,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           )
         : [];
     const execHash = computeExecHash(input.ns, input.key, payload, blobHashes);
-    const wallNowMs = yield* Clock.currentTimeMillis;
-    const nowIso = isoFromMs(wallNowMs);
     yield* publishSemaphore.withPermits(1)(
       Effect.gen(function* () {
         yield* ledger
@@ -11747,9 +11990,47 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       });
     }
 
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (
+      voucher.expiresAtMs <= voucher.issuedAtMs ||
+      voucher.expiresAtMs - voucher.issuedAtMs > PROFILE_SYNC_SESSION_VOUCHER_TTL_MS ||
+      voucher.issuedAtMs > nowMs + VOUCH_MAX_CLOCK_SKEW_MS ||
+      nowMs > voucher.expiresAtMs
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Session voucher is expired or outside its validity window.",
+      });
+    }
+
+    // Verify cryptographic signature BEFORE checking directional trust or emitting trust metrics
+    // so unauthenticated/forged voucher requests cannot inflate `vouch_denied` telemetry.
+    const sigBytes = tryBase64ToBytes(input.signatureB64);
+    if (
+      sigBytes === null ||
+      !verifySessionVoucher(voucher, sigBytes, voucherIdentity.signPubKeyB64)
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Session voucher signature verification failed.",
+      });
+    }
+
+    if (ctx.profile.clockState === "ahead") {
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncMemberExecTrust, {
+        action: "vouch_denied",
+        namespace: "session",
+      });
+      return yield* new ProfileSyncError({
+        reason: "policy_denied",
+        detail: "Local clock-ahead security circuit breaker is active.",
+      });
+    }
+
     // Enforce directional receiver-local execution trust on session vouching so an untrusted
     // member (e.g., a newly joined laptop on an unmanaged profile, or any member under a managed
     // profile without `allowMemberExecTrust: true`) cannot mint sessions on this machine.
+    yield* ensureMemberExecTrustBootstrap(ctx);
     const memberTrustDenial = managedCapabilityDenial(policySummary, "profileSyncMemberExecTrust");
     if (memberTrustDenial !== undefined) {
       yield* FeatureMetrics.count(FeatureMetrics.profileSyncMemberExecTrust, {
@@ -11779,30 +12060,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       return yield* new ProfileSyncError({
         reason: "policy_denied",
         detail: "Voucher member is not trusted for automatic execution on this machine.",
-      });
-    }
-
-    const nowMs = yield* Clock.currentTimeMillis;
-    if (
-      voucher.expiresAtMs <= voucher.issuedAtMs ||
-      voucher.expiresAtMs - voucher.issuedAtMs > PROFILE_SYNC_SESSION_VOUCHER_TTL_MS ||
-      voucher.issuedAtMs > nowMs + VOUCH_MAX_CLOCK_SKEW_MS ||
-      nowMs > voucher.expiresAtMs
-    ) {
-      return yield* new ProfileSyncError({
-        reason: "invalid_input",
-        detail: "Session voucher is expired or outside its validity window.",
-      });
-    }
-
-    const sigBytes = tryBase64ToBytes(input.signatureB64);
-    if (
-      sigBytes === null ||
-      !verifySessionVoucher(voucher, sigBytes, voucherIdentity.signPubKeyB64)
-    ) {
-      return yield* new ProfileSyncError({
-        reason: "invalid_input",
-        detail: "Session voucher signature verification failed.",
       });
     }
 
@@ -12800,7 +13057,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           const wallNowMs = yield* Clock.currentTimeMillis;
           if (input.fromDiskWatcher === true) {
             if (keybindingProjectionDepth > 0) {
-              return { publishedCount: 0 };
+              return { publishedCount: 0, skippedDuringProjection: true };
             }
             if (
               recentlyProjectedKeybindingsDigest !== null &&
@@ -12892,11 +13149,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
           for (const plugin of input.plugins) {
             const echo = recentlyProjectedPlugins.get(plugin.id);
-            if (
-              echo !== undefined &&
-              !echo.deleted &&
-              echo.contentHash === plugin.payload.contentHash
-            ) {
+            const payloadDigest = sha256Hex(canonicalizeJson(plugin.payload));
+            if (echo !== undefined && !echo.deleted && echo.payloadDigest === payloadDigest) {
               continue;
             }
             const existing = yield* ledger
@@ -13246,6 +13500,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       return { published: false };
     }
     const repoScopeKey = bindingOpt.value.repoScopeKey;
+    const overrideRows = yield* ledger
+      .listMachineOverrideKeys()
+      .pipe(Effect.orElseSucceed(() => []));
+    const overrideSet = new Set(overrideRows.map((row) => `${row.ns}/${row.key}`));
+    if (isEntryMachineOverridden(overrideSet, "repo-settings", repoScopeKey)) {
+      return { published: false };
+    }
     const projectOpt = yield* projectStoreOpt.value
       .get(projectId)
       .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -13276,9 +13537,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           isRecord(existingPayload) && existingPayload.issueTrackerBinding !== undefined
             ? (existingPayload.issueTrackerBinding as SyncedRepoSettingsPayload["issueTrackerBinding"])
             : undefined;
+        // Explicitly emit `projectIcon: null` when cleared so peers drop a previously synced icon.
         const nextPayload: SyncedRepoSettingsPayload = {
           overrides: baseOverrides,
-          ...(sanitizedIcon !== undefined ? { projectIcon: sanitizedIcon } : {}),
+          projectIcon: sanitizedIcon ?? null,
           trackedFolders: sanitizedFolders,
           ...(existingIssueBinding !== undefined
             ? { issueTrackerBinding: existingIssueBinding }

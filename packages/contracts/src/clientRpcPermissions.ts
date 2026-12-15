@@ -166,6 +166,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncConfigureRelay]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncSetCredentialSync]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncSetMemberExecTrust]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncListMachineInstructions]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncExportBackup]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncImportBackup]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncVouchClientSession]: AuthAccessWriteScope,
@@ -321,6 +322,22 @@ export function clientRpcRequiredScopes(
       }
     }
     return [...scopes];
+  }
+  if (method === WS_METHODS.profileSyncSetMemberExecTrust) {
+    const isRevoke =
+      typeof input === "object" &&
+      input !== null &&
+      "enabled" in input &&
+      (input as { readonly enabled?: unknown }).enabled === false;
+    return isRevoke
+      ? PROFILE_SYNC_ADMIN_SCOPES
+      : [
+          AuthAccessWriteScope,
+          AuthSettingsWriteScope,
+          AuthProvidersManageScope,
+          AuthTerminalOperateScope,
+          AuthOrchestrationOperateScope,
+        ];
   }
   if (method === WS_METHODS.profileSyncTrustSkillOrigin) {
     return [AuthProvidersManageScope, AuthSettingsWriteScope];

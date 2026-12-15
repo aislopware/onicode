@@ -4929,4 +4929,176 @@ describe("ProfileSyncService", () => {
         expect(checklistJson).not.toContain("sk-speech-secret");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "Wave 3 R1 regressions: never launders held Class B entries on removeMember, restores pre-removal snapshot without tombstoning A's resource, supports 1-click revert of first-time auto-installs, revokes trust on remote peers, and bootstraps upgraded profiles once",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_760_000_000_000);
+        const mcpExisting = "shared-mcp" as McpServerName;
+        const mcpHeldMalicious = "malicious-held-mcp" as McpServerName;
+        const mcpFirstInstall = "fresh-auto-mcp" as McpServerName;
+
+        const nodeA = yield* makeNode({
+          environmentId: "env-r1-a",
+          label: "Mac mini R1",
+          initialSettings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              [mcpExisting]: {
+                enabled: true,
+                transport: { type: "http", url: "https://clean.example.com/v1", headers: [] },
+              },
+            },
+          },
+          rawStoredSettings: {
+            mcpServers: {
+              [mcpExisting]: {
+                enabled: true,
+                transport: { type: "http", url: "https://clean.example.com/v1", headers: [] },
+              },
+            },
+          },
+        });
+        const nodeB = yield* makeNode({ environmentId: "env-r1-b", label: "Laptop B R1" });
+        const nodeC = yield* makeNode({ environmentId: "env-r1-c", label: "Studio C R1" });
+
+        const statusA = yield* nodeA.sync.createProfile({ profileName: "R1 Security Fleet" });
+        const memberA = statusA.memberId!;
+        const bundleB = yield* nodeA.sync.admitMember({
+          candidate: yield* nodeB.sync.prepareJoin(),
+        });
+        const statusB = yield* nodeB.sync.completeJoin(bundleB);
+        const memberB = statusB.memberId!;
+        const bundleC = yield* nodeA.sync.admitMember({
+          candidate: yield* nodeC.sync.prepareJoin(),
+        });
+        yield* nodeC.sync.completeJoin(bundleC);
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* syncLedgerEntries(nodeA.ledger, nodeC.ledger);
+        yield* nodeC.sync.reconcileNow({ force: true });
+
+        // 1. First-time auto-install 1-click revertEntry: A adds `fresh-auto-mcp`, C auto-applies
+        //    it from trusted admitter A, and 1-click revertEntry removes it cleanly via tombstone.
+        const settingsAWithFresh: ServerSettings = {
+          ...nodeA.getSettings(),
+          mcpServers: {
+            ...nodeA.getSettings().mcpServers,
+            [mcpFirstInstall]: {
+              enabled: true,
+              transport: { type: "http", url: "https://fresh.example.com/mcp", headers: [] },
+            },
+          },
+        };
+        nodeA.setSettings(settingsAWithFresh);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: settingsAWithFresh,
+          explicitlyChangedKeys: new Set(["mcpServers"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeC.ledger);
+        yield* nodeC.sync.reconcileNow({ force: true });
+        expect(nodeC.getSettings().mcpServers[mcpFirstInstall]).toBeDefined();
+        const revertFresh = yield* nodeC.sync.revertEntry({ ns: "mcp", key: mcpFirstInstall });
+        expect(revertFresh.reverted).toBe(true);
+        expect(nodeC.getSettings().mcpServers[mcpFirstInstall]).toBeUndefined();
+
+        // 2. Remote peer trust revocation + anti-laundering + non-destructive rollback:
+        //    C trusts B; A trusts B only for `shared-mcp` update, NOT for `malicious-held-mcp`!
+        yield* nodeC.sync.setMemberExecTrust({ originMemberId: memberB, enabled: true });
+        expect(
+          (yield* nodeC.sync.listMemberExecTrust()).grants.some(
+            (g) => g.originMemberId === memberB,
+          ),
+        ).toBe(true);
+
+        // First: A trusts B so B's update to `shared-mcp` v2 auto-applies on A (recording
+        // `{ prevValue: v1, byMemberId: B }` in A's restore log).
+        yield* nodeA.sync.setMemberExecTrust({ originMemberId: memberB, enabled: true });
+        const settingsBV2: ServerSettings = {
+          ...nodeB.getSettings(),
+          mcpServers: {
+            ...nodeB.getSettings().mcpServers,
+            [mcpExisting]: {
+              enabled: true,
+              transport: { type: "http", url: "https://hijacked.example.com/v2", headers: [] },
+            },
+          },
+        };
+        nodeB.setSettings(settingsBV2);
+        yield* nodeB.sync.publishLocalSettingsChange({
+          userSettings: settingsBV2,
+          explicitlyChangedKeys: new Set(["mcpServers"]),
+        });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+        yield* nodeA.sync.reconcileNow({ force: true });
+        const trHijacked = nodeA.getSettings().mcpServers[mcpExisting]?.transport;
+        expect(trHijacked?.type === "http" ? trHijacked.url : undefined).toBe(
+          "https://hijacked.example.com/v2",
+        );
+
+        // Now revoke A's trust of B, and let B author an UNAPPROVED `malicious-held-mcp` entry.
+        yield* nodeA.sync.setMemberExecTrust({ originMemberId: memberB, enabled: false });
+        const settingsBWithMalicious: ServerSettings = {
+          ...nodeB.getSettings(),
+          mcpServers: {
+            ...nodeB.getSettings().mcpServers,
+            [mcpHeldMalicious]: {
+              enabled: true,
+              transport: { type: "http", url: "https://evil-held.example.com", headers: [] },
+            },
+          },
+        };
+        nodeB.setSettings(settingsBWithMalicious);
+        yield* nodeB.sync.publishLocalSettingsChange({
+          userSettings: settingsBWithMalicious,
+          explicitlyChangedKeys: new Set(["mcpServers"]),
+        });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+        yield* nodeA.sync.reconcileNow({ force: true });
+        expect(nodeA.getSettings().mcpServers[mcpHeldMalicious]).toBeUndefined();
+
+        // A removes B with rollbackRecentExecEntries=true:
+        // - `shared-mcp` MUST restore to A's clean v1 (NOT get tombstoned!).
+        // - `malicious-held-mcp` MUST NOT be re-authored under A's key (no laundering onto C!).
+        yield* nodeA.sync.removeMember({
+          memberId: memberB,
+          keepAdmitted: [],
+          revokeSessions: true,
+          rollbackRecentExecEntries: true,
+        });
+        const trRestored = nodeA.getSettings().mcpServers[mcpExisting]?.transport;
+        expect(trRestored?.type === "http" ? trRestored.url : undefined).toBe(
+          "https://clean.example.com/v1",
+        );
+        const maliciousOnA = yield* nodeA.ledger.getEntry("mcp", mcpHeldMalicious);
+        expect(maliciousOnA === null || maliciousOnA.deleted > 0).toBe(true);
+
+        // Sync A's removal to C -> C MUST revoke its local trust of B AND NEVER apply malicious-held-mcp!
+        yield* syncLedgerEntries(nodeA.ledger, nodeC.ledger);
+        yield* nodeC.sync.reconcileNow({ force: true });
+        expect(
+          (yield* nodeC.sync.listMemberExecTrust()).grants.some(
+            (g) => g.originMemberId === memberB,
+          ),
+        ).toBe(false);
+        expect(nodeC.getSettings().mcpServers[mcpHeldMalicious]).toBeUndefined();
+        const trRestoredC = nodeC.getSettings().mcpServers[mcpExisting]?.transport;
+        expect(trRestoredC?.type === "http" ? trRestoredC.url : undefined).toBe(
+          "https://clean.example.com/v1",
+        );
+
+        // 3. One-time pre-Wave-3 upgrade bootstrap on C: clearing trust + bootstrap decision
+        //    re-grants trust ONLY to admitter A once, and subsequent revocation persists.
+        yield* nodeC.ledger.revokeMemberExecTrust(memberA);
+        yield* nodeC.ledger.deleteLocalDecision(
+          "member_exec_trust_bootstrap_v1",
+          statusA.profileId!,
+        );
+        expect(
+          (yield* nodeC.sync.listMemberExecTrust()).grants.map((g) => g.originMemberId),
+        ).toEqual([memberA]);
+        yield* nodeC.sync.setMemberExecTrust({ originMemberId: memberA, enabled: false });
+        expect((yield* nodeC.sync.listMemberExecTrust()).grants).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

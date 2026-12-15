@@ -989,6 +989,8 @@ export class ProfileLedger extends Context.Service<
       readonly removerMemberId: ProfileMemberId;
       readonly keepAdmitted: ReadonlyArray<ProfileMemberId>;
       readonly keepAdmitItems: ReadonlyArray<AuthorBatchItem>;
+      /** Optional `${ns}/${key}` set (e.g. unapproved or rolled-back Class B entries) skipped from re-authoring so Step 4 purges them cleanly. */
+      readonly skipReauthorKeys?: ReadonlySet<string>;
       readonly reason?: string;
       readonly wallNowMs: number;
       readonly removedAt: IsoDateTime;
@@ -2893,10 +2895,28 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       }),
   );
 
+  const CLASS_B_REAUTHOR_GUARD_NAMESPACES: ReadonlySet<string> = new Set([
+    "settings-exec",
+    "provider-exec",
+    "repo-exec",
+    "mcp",
+    "plugin",
+    "skill",
+    "workflow",
+    "text-generator",
+    "usage-source",
+    "source-control-exec",
+    "device-host",
+    "theme-css",
+    "relay",
+    "issue-tracker-account",
+  ]);
+
   const reauthorEntriesOfInTxSync = (
     targetMemberId: ProfileMemberId,
     profile: ProfileStateRow,
     signPrivDer: Uint8Array,
+    skipReauthorKeys?: ReadonlySet<string>,
   ): {
     readonly reauthored: ReadonlyArray<SignedLedgerEntry>;
     readonly nextProfile: ProfileStateRow;
@@ -2921,6 +2941,20 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
 
     for (const row of rows) {
       const original = decodeEntryRow(row, profile.profileId);
+      const compositeKey = `${original.ns}/${original.key}`;
+      if (skipReauthorKeys?.has(compositeKey)) {
+        continue;
+      }
+      // Never launder a live unapproved Class B entry authored by a removed member under the
+      // remover's signing key (peers that trust the remover would auto-apply it).
+      if (original.deleted === 0 && CLASS_B_REAUTHOR_GUARD_NAMESPACES.has(original.ns)) {
+        const approvedRow = db
+          .prepare("SELECT 1 AS hit FROM approvals WHERE ns = ? AND key = ? LIMIT 1")
+          .get(original.ns, original.key);
+        if (approvedRow === undefined) {
+          continue;
+        }
+      }
       const originSeq = nextOriginSeq;
       const feedSeq = nextFeedSeq;
       nextOriginSeq += 1;
@@ -3027,6 +3061,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       readonly removerMemberId: ProfileMemberId;
       readonly keepAdmitted: ReadonlyArray<ProfileMemberId>;
       readonly keepAdmitItems: ReadonlyArray<AuthorBatchItem>;
+      readonly skipReauthorKeys?: ReadonlySet<string>;
       readonly reason?: string;
       readonly wallNowMs: number;
       readonly removedAt: IsoDateTime;
@@ -3101,6 +3136,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
                 input.targetMemberId,
                 profile,
                 input.signPrivDer,
+                input.skipReauthorKeys,
               );
               reauthored = reauthorResult.reauthored;
               profile = reauthorResult.nextProfile;
@@ -3869,18 +3905,18 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             ns !== undefined && key !== undefined
               ? db
                   .prepare(
-                    "SELECT * FROM settings_restore_log WHERE ns = ? AND key = ? ORDER BY replaced_at DESC, id DESC",
+                    "SELECT * FROM settings_restore_log WHERE ns = ? AND key = ? ORDER BY replaced_at DESC, rowid DESC",
                   )
                   .all(ns, key)
               : ns !== undefined
                 ? db
                     .prepare(
-                      "SELECT * FROM settings_restore_log WHERE ns = ? ORDER BY replaced_at DESC, id DESC",
+                      "SELECT * FROM settings_restore_log WHERE ns = ? ORDER BY replaced_at DESC, rowid DESC",
                     )
                     .all(ns)
                 : db
                     .prepare(
-                      "SELECT * FROM settings_restore_log ORDER BY replaced_at DESC, id DESC",
+                      "SELECT * FROM settings_restore_log ORDER BY replaced_at DESC, rowid DESC",
                     )
                     .all();
           return rows.map((row) => ({

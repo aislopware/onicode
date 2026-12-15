@@ -509,6 +509,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
+    // Capture the authenticated paired session label BEFORE untrusted request headers
+    // (`Onicode-Sender-Thread`, `Onicode-Link-Label`) decorate the invocation, so a linked peer
+    // cannot spoof another member's identity to bypass directional `member_exec_trust` clamping.
+    const authenticatedPeerLabel =
+      invocation.client?.linked === true ? invocation.client.label : undefined;
     const asked = withModeLimit(
       withLinkLabel(withSenderThread(invocation, request), request),
       request,
@@ -520,8 +525,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limitedBase.client?.linked === true &&
       limitedBase.client.access === "full-access"
         ? yield* profileSync.value.resolvePeerLinkRuntimeModeCeiling({
-            environmentId: limitedBase.client.senderThread?.environmentId,
-            label: limitedBase.client.label,
+            label: authenticatedPeerLabel,
           })
         : undefined;
     const limited = McpInvocationContext.withRuntimeModeCeiling(limitedBase, peerTrustCeiling);

@@ -951,7 +951,9 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       Effect.forkScoped,
     );
 
-    // Watch local installed plugins and publish changes/removals (echoes filtered by contentHash).
+    // Watch local installed plugins and publish changes/removals (echoes filtered by full payload digest).
+    // Lazily seeded on first active sync event so machines without Profile Sync do zero startup bundle hashing.
+    let pluginBaselineSeeded = false;
     const knownPluginIds = new Set<string>();
     const knownPluginDigests = new Map<string, string>();
     const exportCurrentSyncablePlugins = Effect.fn("ProfileSyncWatchers.exportCurrentPlugins")(
@@ -995,30 +997,53 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
         return exported;
       },
     );
-    const initialPluginList = yield* pluginService.list.pipe(
-      Effect.orElseSucceed((): PluginList => ({ plugins: [] })),
+
+    const seedPluginBaselineIfActive = Effect.fn("ProfileSyncWatchers.seedPluginBaseline")(
+      function* () {
+        if (pluginBaselineSeeded) return;
+        const active = yield* profileSync.isActive;
+        if (!active) return;
+        const initialList = yield* pluginService.list.pipe(
+          Effect.orElseSucceed((): PluginList => ({ plugins: [] })),
+        );
+        const exported = yield* exportCurrentSyncablePlugins(initialList);
+        knownPluginIds.clear();
+        knownPluginDigests.clear();
+        for (const item of initialList.plugins) {
+          knownPluginIds.add(item.id);
+        }
+        for (const item of exported) {
+          knownPluginIds.add(item.id);
+          knownPluginDigests.set(item.id, item.digest);
+        }
+        pluginBaselineSeeded = true;
+      },
     );
-    for (const item of yield* exportCurrentSyncablePlugins(initialPluginList)) {
-      knownPluginIds.add(item.id);
-      knownPluginDigests.set(item.id, item.digest);
-    }
+    yield* seedPluginBaselineIfActive();
 
     yield* pluginService.changes.pipe(
       Stream.runForEach((list) =>
         Effect.gen(function* () {
           const active = yield* profileSync.isActive;
-          const current = yield* exportCurrentSyncablePlugins(list);
           if (!active) {
+            pluginBaselineSeeded = false;
             knownPluginIds.clear();
             knownPluginDigests.clear();
-            for (const item of current) {
-              knownPluginIds.add(item.id);
-              knownPluginDigests.set(item.id, item.digest);
-            }
             return;
           }
-          const currentIds = new Set<string>(current.map((item) => item.id));
-          const deletedIds = Array.from(knownPluginIds).filter((id) => !currentIds.has(id));
+          const installedIds = new Set<string>(list.plugins.map((item) => item.id));
+          const current = yield* exportCurrentSyncablePlugins(list);
+          if (!pluginBaselineSeeded) {
+            knownPluginIds.clear();
+            knownPluginDigests.clear();
+            for (const id of installedIds) knownPluginIds.add(id);
+            for (const item of current) knownPluginDigests.set(item.id, item.digest);
+            pluginBaselineSeeded = true;
+            return;
+          }
+          // Compute deletions against ALL installed plugin IDs so transient export errors or
+          // oversized bundles NEVER tombstone a still-installed plugin across the fleet.
+          const deletedIds = Array.from(knownPluginIds).filter((id) => !installedIds.has(id));
           const changed = current
             .filter((item) => knownPluginDigests.get(item.id) !== item.digest)
             .map(({ id, payload, blobs }) => ({ id, payload, blobs }));
@@ -1034,10 +1059,14 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
               ),
             );
           if (ok) {
-            knownPluginIds.clear();
-            knownPluginDigests.clear();
+            for (const deletedId of deletedIds) {
+              knownPluginIds.delete(deletedId);
+              knownPluginDigests.delete(deletedId);
+            }
+            for (const id of installedIds) {
+              knownPluginIds.add(id);
+            }
             for (const item of current) {
-              knownPluginIds.add(item.id);
               knownPluginDigests.set(item.id, item.digest);
             }
           }
@@ -1059,8 +1088,11 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     }
 
     yield* keybindings.streamChanges.pipe(
-      Stream.runForEach(() =>
+      Stream.runForEach((event) =>
         Effect.gen(function* () {
+          // Never tombstone fleet keybindings when keybindings.json has syntax/validation issues
+          // (e.g., partial write or mid-edit typo).
+          if (event.issues.length > 0) return;
           const active = yield* profileSync.isActive;
           const current = yield* keybindings
             .exportUserKeybindingDeltas(hostPlatform)
@@ -1091,21 +1123,22 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
             }
           }
           if (diffs.length === 0) return;
-          const ok = yield* profileSync
+          const publishRes = yield* profileSync
             .publishLocalKeybindingDeltas({
               platform: keybindingBucket,
               entries: diffs,
               fromDiskWatcher: true,
             })
             .pipe(
-              Effect.as(true),
               Effect.catch((error) =>
                 Effect.logWarning("Failed to publish disk keybinding edits to profile sync", {
                   error,
-                }).pipe(Effect.as(false)),
+                }).pipe(Effect.as(null)),
               ),
             );
-          if (ok) {
+          // Only advance the watcher baseline when the publish was not failed or deferred during
+          // an active projection write, so concurrent user edits are never silently dropped.
+          if (publishRes !== null && publishRes.skippedDuringProjection !== true) {
             knownKeybindingDeltas.clear();
             for (const [ruleKey, entry] of currentByKey) {
               knownKeybindingDeltas.set(ruleKey, entry.json);

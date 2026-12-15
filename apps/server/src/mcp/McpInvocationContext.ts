@@ -140,18 +140,24 @@ export const withRuntimeModeCeiling = (
   ceiling: RuntimeMode | undefined,
 ): McpInvocationScope => {
   if (ceiling === undefined) return scope;
-  if (scope.client === undefined) return { ...scope, runtimeModeCeiling: ceiling };
+  const effectiveCeiling =
+    scope.runtimeModeCeiling !== undefined &&
+    runtimeModeRank[scope.runtimeModeCeiling] < runtimeModeRank[ceiling]
+      ? scope.runtimeModeCeiling
+      : ceiling;
+  if (scope.client === undefined) return { ...scope, runtimeModeCeiling: effectiveCeiling };
   const asked = scope.client.narrowedTo;
   return {
     ...scope,
-    runtimeModeCeiling: ceiling,
+    runtimeModeCeiling: effectiveCeiling,
     client: {
       ...scope.client,
       narrowedTo: {
         runtimeMode:
-          asked !== undefined && runtimeModeRank[asked.runtimeMode] < runtimeModeRank[ceiling]
+          asked !== undefined &&
+          runtimeModeRank[asked.runtimeMode] < runtimeModeRank[effectiveCeiling]
             ? asked.runtimeMode
-            : ceiling,
+            : effectiveCeiling,
         interactionMode: asked?.interactionMode ?? "default",
       },
     },

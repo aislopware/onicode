@@ -529,6 +529,7 @@ const PROFILE_SYNC_CLASS_B_NAMESPACES: ReadonlySet<string> = new Set([
   "device-host",
   "theme-css",
   "relay",
+  "issue-tracker-account",
 ]);
 
 const PROFILE_SYNC_CLASS_A_NAMESPACES: ReadonlySet<string> = new Set([
@@ -549,7 +550,6 @@ const PROFILE_SYNC_CLASS_A_NAMESPACES: ReadonlySet<string> = new Set([
   "theme",
   "theme-default",
   "keybinding",
-  "issue-tracker-account",
   "member",
   "profile",
 ]);
