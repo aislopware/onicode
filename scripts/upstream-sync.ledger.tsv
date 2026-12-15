@@ -9423,3 +9423,4 @@ c4833bced5	take	Ported bounded snapshot cohort index seeks preserving payloadFie
 cfe2ec3629	skip	Removed surface: mobile-nitro only; classic RN already folds automation messages and already has Open automation key 7635dd64bbbe10ec
 958e24f095	skip	Removed surface: mobile-nitro only; classic RN rejects oversized selections without clamping and already uses splitsSurrogatePair
 c7f502c1d8	take	Cleanly ported Windows FFI process environment reader with Onicode identifiers
+f0ecceace4	take	Adopt-vs-Keep: kept Onicode adaptive idle pool & prewarm while adopting ViewedIdlePolicy, CodexDriver loginChanged invalidation, viewed check in unloadIdleThread with isLoadKeyFor, and entry.scope fork
