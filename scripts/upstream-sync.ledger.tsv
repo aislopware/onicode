@@ -9642,3 +9642,4 @@ da61353566	take	Add scrollbar-gutter-stable to HtmlRenderDialog preserving Capy 
 2462976ac5	take	Keep Reply linked across provider switches using oni.threads.read and oni-context://
 b1e7e2c9b8	take	Refresh open PR detail description edited outside Onicode
 0f7d6681b3	take	fix(web): a fork that never ran no longer shows as Queued in Lineage (#55796)
+dfd6cd6aee	take	Undoing past a citation comment no longer wipes the composer draft
