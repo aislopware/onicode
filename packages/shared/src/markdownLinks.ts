@@ -1041,7 +1041,8 @@ function linkScanSource(text: string): { markdown: string; boundaries: number[] 
     if (block) boundaries.push(start);
     if (heading) boundaries.push(start + line.length);
     if (!code) return;
-    blanked += text.slice(copied, start) + line.replace(/[^\r]/g, " ");
+    const mask = line.includes("\r") ? line.replace(/[^\r]/g, " ") : " ".repeat(line.length);
+    blanked += text.slice(copied, start) + mask;
     copied = start + line.length;
   });
   return { markdown: blanked + text.slice(copied), boundaries };

@@ -9916,3 +9916,4 @@ e0ac5b27ba	take	Ported run-based frontmatter masking preserving leadingFrontmatt
 07c10c2f87	take	Ported 1-line vite.config.ts **/testkit glob widening; omitted 57 removed relay files
 65aea8f263	take	perf(shared): jump between dollar signs when checking for Markdown math (#56636)
 dfb4185363	take	Wired isCodexRejectedAudioInput into Onicode corruptedMedia.ts
+299bc577f8	take	perf(shared): blank fenced code a line at a time during link scans (#56634)
