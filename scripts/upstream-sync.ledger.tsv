@@ -9206,3 +9206,4 @@ b15ca79628	take	fix(web): right-to-left machine names read in order on grouped c
 b0082b697b	take	fix(server): a late Git listing no longer restores a stale Changes totals backoff (#54930)
 9a0bb3da59	take	Dropped mobile-nitro; preserved accountRouting in ws.ts, composerShown/showStartedInBackground in useComposerSend.ts, environmentId/toServerClock/~/icons in WorktreeSetupCard.tsx, and onicode/ tags in WorktreeSetupTracker.ts; added generic calls capture to holdRpc; formatted 22 i18n JSON files with oxfmt (i18n:check green).
 496d8ef32e	take	Ported GitHub branch merge rules + GHES fallback; preserved Onicode NODE_ID_CACHE_CAPACITY, pullRequestHasCommit, DisableStackAutoMerge, and isInMergeQueue early return; updated stack auto-merge test fixture for PullRequestBaseMergeRules.
+54d36703da	take	Kept clearSearchOnEscape import alongside textDirection.
