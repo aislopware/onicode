@@ -863,6 +863,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         yield* setRunningMessage(`Running ${describeCommand(command)}`);
                         return yield* runMaintenanceCommand(command, setRunningMessage);
                       }),
+                      ProviderInstallationGate.installingIdentity(fresh),
                     ),
                   ),
                 )
