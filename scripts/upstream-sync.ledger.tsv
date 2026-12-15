@@ -9172,3 +9172,4 @@ da89351987	take	kept Onicode escaped-quote remote test case alongside new UTF-8 
 0736ce0d68	take	fix(web): right-to-left browser profile names read right to left (#54828)
 e10e6d3f8f	take	kept comment alongside new side-chat RTL tooltip mock
 9c07e7f3aa	take	kept session/resume case alongside new persisted-thread fallback case
+9b33da620a	take	skipped cli/config.ts (already preserves trailing spaces); adapted cli/config.test.ts to Onicode CliServerFlags and Path.Path
