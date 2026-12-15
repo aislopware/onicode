@@ -9993,3 +9993,4 @@ acddcb4dcb	take	fix(server): environment descriptor answers gzip clients when li
 db52ad54d4	take	fix(web): keep a checkbox cell at the edge of a copied table selection (#56567)
 2116097685	take	Hybrid ChunkedMarkdown: kept O(text) markdownHeadingPiece and ported #56562 fragment/footnote resolution
 3694fff9c1	take	fix(web): PDF find joins Japanese words wrapped at 々 or halfwidth kana (#56566)
+136fc05d6e	take	fix(cli): keep incomplete custom multiselect answers pending (#56573)
