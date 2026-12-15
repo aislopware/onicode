@@ -7685,27 +7685,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     },
   );
 
-  const settingsFilesByPrecedence = Effect.fn("ClaudeAdapter.settingsFilesByPrecedence")(
-    function* (cwd: string | null) {
-      const localDirectory =
-        cwd === null
-          ? null
-          : yield* claudeLocalSettingsDirectory(cwd).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            );
-      return [
-        ...(cwd === null || localDirectory === null
-          ? []
-          : [
-              path.join(localDirectory, ".claude", "settings.local.json"),
-              ...(localDirectory === cwd ? [] : [path.join(cwd, ".claude", "settings.local.json")]),
-              path.join(cwd, ".claude", "settings.json"),
-            ]),
-        path.join(homePath, "settings.json"),
-      ];
-    },
-  );
+  const settingsFilesByPrecedence = Effect.fn("ClaudeAdapter.settingsFilesByPrecedence")(function* (
+    cwd: string | null,
+  ) {
+    const localDirectory =
+      cwd === null
+        ? null
+        : yield* claudeLocalSettingsDirectory(cwd).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+    return [
+      ...(cwd === null || localDirectory === null
+        ? []
+        : [
+            path.join(localDirectory, ".claude", "settings.local.json"),
+            ...(localDirectory === cwd ? [] : [path.join(cwd, ".claude", "settings.local.json")]),
+            path.join(cwd, ".claude", "settings.json"),
+          ]),
+      path.join(homePath, "settings.json"),
+    ];
+  });
   const MAX_SETTINGS_FILE_CACHE = 64;
   const settingsFileCache = new Map<
     string,
@@ -9027,31 +9027,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }).pipe(Effect.withSpan("ClaudeAdapter.completeProviderRetry"));
         });
 
-        const isTurnLegitimatelyBusy = Effect.fn("ClaudeAdapter.isTurnLegitimatelyBusy")(
-          function* (context: ActiveClaudeTurnContext) {
-            if ((yield* Ref.get(activeTurn)) !== context) return false;
-            if (context.toolCalls.size > 0) return true;
-            if (context.compaction?.status === "running") return true;
-            if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return true;
-            if ((yield* Ref.get(providerRetries)).has(context.providerTurnId)) return true;
-            const nestedTaskIds = yield* Ref.get(nestedSubagentTaskIds);
-            const backgroundedTaskIds = yield* Ref.get(backgroundedSubagentTaskIds);
-            for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
-              if (
-                context.startedForegroundTaskIds.has(taskId) &&
-                !nestedTaskIds.has(taskId) &&
-                !backgroundedTaskIds.has(taskId) &&
-                subagent.task.status === "running" &&
-                subagent.task.runId === context.input.runId &&
-                subagent.task.parentNodeId === subagent.rootNodeId &&
-                subagent.background !== true
-              ) {
-                return true;
-              }
+        const isTurnLegitimatelyBusy = Effect.fn("ClaudeAdapter.isTurnLegitimatelyBusy")(function* (
+          context: ActiveClaudeTurnContext,
+        ) {
+          if ((yield* Ref.get(activeTurn)) !== context) return false;
+          if (context.toolCalls.size > 0) return true;
+          if (context.compaction?.status === "running") return true;
+          if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return true;
+          if ((yield* Ref.get(providerRetries)).has(context.providerTurnId)) return true;
+          const nestedTaskIds = yield* Ref.get(nestedSubagentTaskIds);
+          const backgroundedTaskIds = yield* Ref.get(backgroundedSubagentTaskIds);
+          for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
+            if (
+              context.startedForegroundTaskIds.has(taskId) &&
+              !nestedTaskIds.has(taskId) &&
+              !backgroundedTaskIds.has(taskId) &&
+              subagent.task.status === "running" &&
+              subagent.task.runId === context.input.runId &&
+              subagent.task.parentNodeId === subagent.rootNodeId &&
+              subagent.background !== true
+            ) {
+              return true;
             }
-            return false;
-          },
-        );
+          }
+          return false;
+        });
 
         const armUnansweredRequestWatch = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
@@ -17121,9 +17121,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         // Auto-memory lives outside the workspace and is read by every later session, so the
         // notes removed turns wrote would outlive the rewind; undo the ones nobody changed since.
-        const undoRemovedAutoMemoryWrites = Effect.fn(
-          "ClaudeAdapter.undoRemovedAutoMemoryWrites",
-        )(
+        const undoRemovedAutoMemoryWrites = Effect.fn("ClaudeAdapter.undoRemovedAutoMemoryWrites")(
           function* (rollback: {
             readonly nativeThreadId: string;
             readonly providerThread: OrchestrationV2ProviderThread;

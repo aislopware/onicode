@@ -373,7 +373,13 @@ export function searchableMessageSegments(
     // Clients hide this prompt, so find must not match text nobody can see.
     if (isAttachmentOnlyBootstrapPrompt(message.text)) return [];
     const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
-    return markdownThreadFindText(text, { userMessage: true, cwd, skills, theme, windowsDrivePaths });
+    return markdownThreadFindText(text, {
+      userMessage: true,
+      cwd,
+      skills,
+      theme,
+      windowsDrivePaths,
+    });
   }
   if (message.role !== "assistant") return null;
   const text =
