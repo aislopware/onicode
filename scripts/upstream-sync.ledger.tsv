@@ -9405,3 +9405,4 @@ b7e267074a	take	fix(mobile): show the archived threads title until search opens 
 14bd0d33e4	take	fix(web): side chat browser tabs float over the chat that hosts them (#55300)
 9399eccfe4	take	fix(desktop): Ctrl+Cmd+Q no longer triggers the macOS quit shortcut (#55306)
 42820e3ed0	take	fix(web): keep the selected browser tab when a background close fails (#55253)
+cf5f2d06ae	take	Adapted restartBlocksAutoSettlement to preserve getCrashContinuation and latestContinuation while early-returning when continuation effect exists

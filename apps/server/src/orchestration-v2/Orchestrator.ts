@@ -18793,7 +18793,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   const restartBlocksAutoSettlement = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
-    if (yield* awaitsRestartContinuation(run)) return true;
+    const [restartEffect, crashEffect] = yield* Effect.all([
+      getRestartContinuation(run),
+      getCrashContinuation(run),
+    ]);
+    if (Option.isSome(restartEffect) || Option.isSome(crashEffect)) {
+      return (
+        Option.exists(restartEffect, isPendingRestartContinuation) ||
+        Option.exists(crashEffect, isPendingRestartContinuation)
+      );
+    }
     // A failed start and its retry are committed separately. Give the failure reaction
     // the same grace as queued work, without keeping an abandoned failure open forever.
     return (
