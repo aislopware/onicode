@@ -9463,3 +9463,4 @@ f5d0ef156d	take	perf(server): derive remote names from git config in readStatusI
 e03f074674	take	Ported ComposerCommandMenu memoized row highlighting keeping Onicode editsInstructions atom in useComposerMenuItems
 a981d8f97f	take	fix(shared): mark "exited with code N" command output as failed (#55217)
 14130ae63d	take	Ported streaming-to-complete markdown block continuity preserving Onicode repo URL and lint rules
+92a3de5ac9	take	Omitted 22 T3 Connect/Clerk/splash files; extracted only HomeScreen awaitsColumnInsets and WorkspaceRootScreen onLayout launch-splash hold
