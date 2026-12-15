@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Creates or updates the "Onicode feature usage" Sentry dashboard from the feature metric
- * catalogue. Reads SENTRY_URL, SENTRY_ORG and SENTRY_AUTH_TOKEN (scopes `org:read`,
- * `project:read`) from the environment. `--dry-run` prints the dashboard without calling Sentry.
+ * Creates or updates the "Onicode feature usage" Sentry dashboards from the feature metric
+ * catalogue (split under Sentry's <30 widgets-per-dashboard limit). Reads SENTRY_URL, SENTRY_ORG
+ * and SENTRY_AUTH_TOKEN (scopes `org:read`, `project:read`) from the environment. `--dry-run`
+ * prints the dashboard payloads without calling Sentry.
  */
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -18,6 +19,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import * as FeatureMetrics from "../src/observability/FeatureMetrics.ts";
 
 const DASHBOARD_TITLE = "Onicode feature usage";
+/** Sentry enforces `"Number of widgets must be less than 30"` per dashboard. */
+export const MAX_WIDGETS_PER_DASHBOARD = 29;
 
 type AnyMetric = FeatureMetrics.AnyFeatureMetric;
 
@@ -28,6 +31,11 @@ interface WidgetSpec {
   readonly display?: "line" | "bar" | "categorical_bar";
   /** Sentry search conditions, such as `has:errorCode`. */
   readonly conditions?: string;
+}
+
+interface DashboardGroupSpec {
+  readonly title: string;
+  readonly widgets: ReadonlyArray<WidgetSpec>;
 }
 
 const widget = <M extends AnyMetric>(
@@ -44,300 +52,350 @@ const widget = <M extends AnyMetric>(
   ...(conditions === undefined ? {} : { conditions }),
 });
 
-export const WIDGETS: ReadonlyArray<WidgetSpec> = [
-  widget("run_code calls by outcome", FeatureMetrics.codeModeRuns, ["outcome"]),
-  widget(
-    "run_code outcome by provider",
-    FeatureMetrics.codeModeRuns,
-    ["provider", "outcome"],
-    "categorical_bar",
-  ),
-  widget(
-    "run_code failure reasons",
-    FeatureMetrics.codeModeRuns,
-    ["errorCode", "reason"],
-    "categorical_bar",
-    "has:errorCode",
-  ),
-  widget("run_code duration", FeatureMetrics.codeModeRunDuration, ["provider"]),
-  widget("Calls per script", FeatureMetrics.codeModeRunOps, ["provider"]),
-  widget(
-    "Script calls by namespace",
-    FeatureMetrics.codeModeOps,
-    ["namespace", "outcome"],
-    "categorical_bar",
-  ),
-  widget("run_code reply size", FeatureMetrics.codeModeResultBytes, ["provider", "spilled"]),
-  widget("Retries after a failed run_code", FeatureMetrics.codeModeRetries, ["previous"], "bar"),
-  widget(
-    "run_code JSON parse diagnostics",
-    FeatureMetrics.codeModeJsonParseErrors,
-    ["provider", "diagnosis"],
-    "categorical_bar",
-  ),
-  widget(
-    "Upstream MCP result shapes",
-    FeatureMetrics.codeModeMcpResultShapes,
-    ["shape"],
-    "categorical_bar",
-  ),
-  widget(
-    "Upstream MCP link auto-follow",
-    FeatureMetrics.codeModeMcpLinkFollow,
-    ["outcome"],
-    "categorical_bar",
-  ),
-  widget(
-    "Upstream MCP dropped content blocks",
-    FeatureMetrics.codeModeMcpDroppedBlocks,
-    ["kind"],
-    "categorical_bar",
-  ),
-  widget("Upstream MCP .$raw calls", FeatureMetrics.codeModeMcpRawCall, [], "bar"),
-  widget(
-    "run_code item terminal status",
-    FeatureMetrics.codeModeItemStatus,
-    ["provider", "status"],
-    "categorical_bar",
-  ),
-  widget("Script start time", FeatureMetrics.codeModeRunnerSpawn, []),
-  widget("Script exits", FeatureMetrics.codeModeRunnerExit, ["kind"], "categorical_bar"),
-  widget("Bun runtime installs", FeatureMetrics.codeModeRunnerInstall, ["outcome"], "bar"),
-  widget("Bun runtime install time", FeatureMetrics.codeModeRunnerInstallMs, []),
-  widget(
-    "Script approvals",
-    FeatureMetrics.codeModeApprovals,
-    ["kind", "outcome"],
-    "categorical_bar",
-  ),
-  widget("Time to answer an approval", FeatureMetrics.codeModeApprovalWait, ["kind", "outcome"]),
-  widget(
-    "run_code status summary source",
-    FeatureMetrics.codeModeSummarySource,
-    ["provider", "source"],
-    "categorical_bar",
-  ),
-  widget("MCP calls from scripts", FeatureMetrics.mcpUpstreamCalls, ["transport", "outcome"]),
-  widget("MCP call latency", FeatureMetrics.mcpUpstreamCallDuration, ["transport"]),
-  widget(
-    "MCP connections",
-    FeatureMetrics.mcpUpstreamConnections,
-    ["transport", "outcome"],
-    "categorical_bar",
-  ),
-  widget("MCP sign-ins", FeatureMetrics.mcpSignIns, ["stage"], "bar"),
-  widget(
-    "Instructions delivery",
-    FeatureMetrics.instructionsDeliveries,
-    ["provider", "outcome"],
-    "categorical_bar",
-  ),
-  widget("Instructions proposals", FeatureMetrics.instructionsProposals, ["outcome"], "bar"),
-  widget("Skills", FeatureMetrics.skillActions, ["action", "actor", "outcome"], "categorical_bar"),
-  widget("Missing delivered skills", FeatureMetrics.skillsMissingDelivered, ["provider"], "bar"),
-  widget("Skill copy failures", FeatureMetrics.skillsCopyFailed, ["provider"], "bar"),
-  widget("Memory", FeatureMetrics.memoryActions, ["action", "outcome"], "categorical_bar"),
-  widget("Memory index size by part", FeatureMetrics.memoryIndexBytes, ["part"]),
-  widget(
-    "Memory recall hits by thread kind",
-    FeatureMetrics.memoryRecallHit,
-    ["kind"],
-    "categorical_bar",
-  ),
-  widget("Memory tidy suggestions", FeatureMetrics.memoryTidySuggestion, ["action"], "bar"),
-  widget(
-    "Plugins",
-    FeatureMetrics.pluginActions,
-    ["action", "outcome", "stage"],
-    "categorical_bar",
-  ),
-  widget(
-    "Native MCP import",
-    FeatureMetrics.nativeMcpImports,
-    ["provider", "outcome"],
-    "categorical_bar",
-  ),
-  widget("Repository MCP trust", FeatureMetrics.repositoryMcpTrust, ["outcome", "actor"], "bar"),
-  widget("Context Onicode adds per delivery", FeatureMetrics.contextBytes, ["part"]),
-  widget(
-    "Context by provider",
-    FeatureMetrics.contextBytes,
-    ["provider", "part"],
-    "categorical_bar",
-  ),
-  widget(
-    "Device Farm leases",
-    FeatureMetrics.deviceFarmLeases,
-    ["action", "outcome", "platform"],
-    "categorical_bar",
-  ),
-  widget("Device Farm lease acquire time", FeatureMetrics.deviceFarmLeaseAcquireMs, [
-    "platform",
-    "outcome",
-  ]),
-  widget(
-    "Device Farm identity checks",
-    FeatureMetrics.deviceFarmIdentityChecks,
-    ["outcome", "source"],
-    "bar",
-  ),
-  widget(
-    "Antigravity Send now",
-    FeatureMetrics.antigravitySteerNow,
-    ["outcome"],
-    "categorical_bar",
-  ),
-  widget(
-    "Rejected corrupted images",
-    FeatureMetrics.mediaImageRejections,
-    ["stage", "format"],
-    "categorical_bar",
-  ),
-  widget(
-    "Provider corrupted-media failures & recoveries",
-    FeatureMetrics.providerCorruptedMedia,
-    ["provider", "stage"],
-    "categorical_bar",
-  ),
-  widget(
-    "Provider recovery auto-continuations",
-    FeatureMetrics.providerCrashContinue,
-    ["provider", "kind", "outcome"],
-    "categorical_bar",
-  ),
-  widget("Provider uptime before mid-turn crash", FeatureMetrics.providerCrashContinueUptime, [
-    "provider",
-  ]),
-  widget("Provider recovery duration", FeatureMetrics.providerRecoveryDuration, [
-    "provider",
-    "kind",
-    "outcome",
-  ]),
-  widget(
-    "Profile sync sessions",
-    FeatureMetrics.profileSyncSessions,
-    ["transport", "outcome"],
-    "categorical_bar",
-  ),
-  widget(
-    "Profile sync entries",
-    FeatureMetrics.profileSyncEntries,
-    ["direction", "class"],
-    "categorical_bar",
-  ),
-  widget("Profile sync transfer size", FeatureMetrics.profileSyncBytes, ["direction", "kind"]),
-  widget("Profile sync reconcile latency", FeatureMetrics.profileSyncReconcileMs, ["outcome"]),
-  widget("Profile sync held entries", FeatureMetrics.profileSyncHeld, ["reason"], "bar"),
-  widget(
-    "Profile sync approvals",
-    FeatureMetrics.profileSyncApprovals,
-    ["decision", "namespace"],
-    "categorical_bar",
-  ),
-  widget(
-    "Profile sync relay operations",
-    FeatureMetrics.profileSyncRelayOps,
-    ["backend", "action", "outcome"],
-    "categorical_bar",
-  ),
-  widget(
-    "Profile sync mass-delete breaker trips",
-    FeatureMetrics.profileSyncMassDeleteBlocked,
-    ["namespace"],
-    "bar",
-  ),
-  widget(
-    "Profile sync repository bindings",
-    FeatureMetrics.profileSyncRepoBind,
-    ["via", "outcome"],
-    "categorical_bar",
-  ),
-  widget(
-    "Profile sync backfill",
-    FeatureMetrics.profileSyncBackfill,
-    ["ns", "outcome"],
-    "categorical_bar",
-  ),
-  widget("Profile sync coverage", FeatureMetrics.profileSyncCoverage, ["ns", "state"]),
-  widget(
-    "Vault provider locked reads",
-    FeatureMetrics.vaultProviderLockedReads,
-    ["providerKind", "outcome"],
-    "categorical_bar",
-  ),
-  widget(
-    "Vault broker lifecycle",
-    FeatureMetrics.vaultBrokerLifecycle,
-    ["mode", "event"],
-    "categorical_bar",
-  ),
-  widget("OBU worker start time", FeatureMetrics.browserUseWorkerSpawnMs, ["target", "outcome"]),
-  widget(
-    "OBU worker exits",
-    FeatureMetrics.browserUseWorkerExit,
-    ["target", "reason"],
-    "categorical_bar",
-  ),
-  widget("OBU Browser panel captures", FeatureMetrics.browserUsePanelCaptures, ["outcome"], "bar"),
-  widget(
-    "Provider idle releases",
-    FeatureMetrics.providerIdlePool,
-    ["provider", "event"],
-    "categorical_bar",
-  ),
-  widget(
-    "Provider pool routing & failover",
-    FeatureMetrics.providerPoolActions,
-    ["action", "outcome"],
-    "bar",
-  ),
-  widget(
-    "Usage cache SQLite migrations",
-    FeatureMetrics.usageCacheMigration,
-    ["outcome"],
-    "categorical_bar",
-  ),
-  widget("Usage cache size", FeatureMetrics.usageCacheBytes, ["kind"]),
-  widget(
-    "Usage retired transcript files",
-    FeatureMetrics.usageRetiredFiles,
-    ["outcome"],
-    "categorical_bar",
-  ),
-  widget("Cold storage payload size", FeatureMetrics.storageColdBytes, ["table", "stage"]),
-  widget(
-    "Cold storage compaction batches",
-    FeatureMetrics.storageColdBatches,
-    ["outcome"],
-    "categorical_bar",
-  ),
-  widget("Cold storage hydrate latency", FeatureMetrics.storageColdHydrateMs, ["table"]),
-  widget("Storage bytes reclaimed", FeatureMetrics.storageReclaimedBytes, ["trigger"]),
-  widget(
-    "Storage reclaim blocked",
-    FeatureMetrics.storageReclaimBlocked,
-    ["reason", "trigger"],
-    "categorical_bar",
-  ),
-  widget(
-    "Antigravity session GC families",
-    FeatureMetrics.storageAgyGcFamilies,
-    ["outcome", "reason"],
-    "categorical_bar",
-  ),
-  widget(
-    "Antigravity session GC bytes",
-    FeatureMetrics.storageAgyGcBytes,
-    ["kind"],
-    "categorical_bar",
-  ),
-  widget(
-    "Storage cleanup bytes freed",
-    FeatureMetrics.storageCleanupBytes,
-    ["category", "trigger"],
-    "categorical_bar",
-  ),
+export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
+  {
+    title: DASHBOARD_TITLE,
+    widgets: [
+      widget("run_code calls by outcome", FeatureMetrics.codeModeRuns, ["outcome"]),
+      widget(
+        "run_code outcome by provider",
+        FeatureMetrics.codeModeRuns,
+        ["provider", "outcome"],
+        "categorical_bar",
+      ),
+      widget(
+        "run_code failure reasons",
+        FeatureMetrics.codeModeRuns,
+        ["errorCode", "reason"],
+        "categorical_bar",
+        "has:errorCode",
+      ),
+      widget("run_code duration", FeatureMetrics.codeModeRunDuration, ["provider"]),
+      widget("Calls per script", FeatureMetrics.codeModeRunOps, ["provider"]),
+      widget(
+        "Script calls by namespace",
+        FeatureMetrics.codeModeOps,
+        ["namespace", "outcome"],
+        "categorical_bar",
+      ),
+      widget("run_code reply size", FeatureMetrics.codeModeResultBytes, ["provider", "spilled"]),
+      widget(
+        "Retries after a failed run_code",
+        FeatureMetrics.codeModeRetries,
+        ["previous"],
+        "bar",
+      ),
+      widget(
+        "run_code JSON parse diagnostics",
+        FeatureMetrics.codeModeJsonParseErrors,
+        ["provider", "diagnosis"],
+        "categorical_bar",
+      ),
+      widget(
+        "Upstream MCP result shapes",
+        FeatureMetrics.codeModeMcpResultShapes,
+        ["shape"],
+        "categorical_bar",
+      ),
+      widget(
+        "Upstream MCP link auto-follow",
+        FeatureMetrics.codeModeMcpLinkFollow,
+        ["outcome"],
+        "categorical_bar",
+      ),
+      widget(
+        "Upstream MCP dropped content blocks",
+        FeatureMetrics.codeModeMcpDroppedBlocks,
+        ["kind"],
+        "categorical_bar",
+      ),
+      widget("Upstream MCP .$raw calls", FeatureMetrics.codeModeMcpRawCall, [], "bar"),
+      widget(
+        "run_code item terminal status",
+        FeatureMetrics.codeModeItemStatus,
+        ["provider", "status"],
+        "categorical_bar",
+      ),
+      widget("Script start time", FeatureMetrics.codeModeRunnerSpawn, []),
+      widget("Script exits", FeatureMetrics.codeModeRunnerExit, ["kind"], "categorical_bar"),
+      widget("Bun runtime installs", FeatureMetrics.codeModeRunnerInstall, ["outcome"], "bar"),
+      widget("Bun runtime install time", FeatureMetrics.codeModeRunnerInstallMs, []),
+      widget(
+        "Script approvals",
+        FeatureMetrics.codeModeApprovals,
+        ["kind", "outcome"],
+        "categorical_bar",
+      ),
+      widget("Time to answer an approval", FeatureMetrics.codeModeApprovalWait, [
+        "kind",
+        "outcome",
+      ]),
+      widget(
+        "run_code status summary source",
+        FeatureMetrics.codeModeSummarySource,
+        ["provider", "source"],
+        "categorical_bar",
+      ),
+      widget("MCP calls from scripts", FeatureMetrics.mcpUpstreamCalls, ["transport", "outcome"]),
+      widget("MCP call latency", FeatureMetrics.mcpUpstreamCallDuration, ["transport"]),
+      widget(
+        "MCP connections",
+        FeatureMetrics.mcpUpstreamConnections,
+        ["transport", "outcome"],
+        "categorical_bar",
+      ),
+      widget("MCP sign-ins", FeatureMetrics.mcpSignIns, ["stage"], "bar"),
+    ],
+  },
+  {
+    title: `${DASHBOARD_TITLE}: Sync, Memory & Extensions`,
+    widgets: [
+      widget(
+        "Instructions delivery",
+        FeatureMetrics.instructionsDeliveries,
+        ["provider", "outcome"],
+        "categorical_bar",
+      ),
+      widget("Instructions proposals", FeatureMetrics.instructionsProposals, ["outcome"], "bar"),
+      widget(
+        "Skills",
+        FeatureMetrics.skillActions,
+        ["action", "actor", "outcome"],
+        "categorical_bar",
+      ),
+      widget(
+        "Missing delivered skills",
+        FeatureMetrics.skillsMissingDelivered,
+        ["provider"],
+        "bar",
+      ),
+      widget("Skill copy failures", FeatureMetrics.skillsCopyFailed, ["provider"], "bar"),
+      widget("Memory", FeatureMetrics.memoryActions, ["action", "outcome"], "categorical_bar"),
+      widget("Memory index size by part", FeatureMetrics.memoryIndexBytes, ["part"]),
+      widget(
+        "Memory recall hits by thread kind",
+        FeatureMetrics.memoryRecallHit,
+        ["kind"],
+        "categorical_bar",
+      ),
+      widget("Memory tidy suggestions", FeatureMetrics.memoryTidySuggestion, ["action"], "bar"),
+      widget(
+        "Plugins",
+        FeatureMetrics.pluginActions,
+        ["action", "outcome", "stage"],
+        "categorical_bar",
+      ),
+      widget(
+        "Native MCP import",
+        FeatureMetrics.nativeMcpImports,
+        ["provider", "outcome"],
+        "categorical_bar",
+      ),
+      widget(
+        "Repository MCP trust",
+        FeatureMetrics.repositoryMcpTrust,
+        ["outcome", "actor"],
+        "bar",
+      ),
+      widget("Context Onicode adds per delivery", FeatureMetrics.contextBytes, ["part"]),
+      widget(
+        "Context by provider",
+        FeatureMetrics.contextBytes,
+        ["provider", "part"],
+        "categorical_bar",
+      ),
+      widget(
+        "Profile sync sessions",
+        FeatureMetrics.profileSyncSessions,
+        ["transport", "outcome"],
+        "categorical_bar",
+      ),
+      widget(
+        "Profile sync entries",
+        FeatureMetrics.profileSyncEntries,
+        ["direction", "class"],
+        "categorical_bar",
+      ),
+      widget("Profile sync transfer size", FeatureMetrics.profileSyncBytes, ["direction", "kind"]),
+      widget("Profile sync reconcile latency", FeatureMetrics.profileSyncReconcileMs, ["outcome"]),
+      widget("Profile sync held entries", FeatureMetrics.profileSyncHeld, ["reason"], "bar"),
+      widget(
+        "Profile sync approvals",
+        FeatureMetrics.profileSyncApprovals,
+        ["decision", "namespace"],
+        "categorical_bar",
+      ),
+      widget(
+        "Profile sync relay operations",
+        FeatureMetrics.profileSyncRelayOps,
+        ["backend", "action", "outcome"],
+        "categorical_bar",
+      ),
+      widget(
+        "Profile sync mass-delete breaker trips",
+        FeatureMetrics.profileSyncMassDeleteBlocked,
+        ["namespace"],
+        "bar",
+      ),
+      widget(
+        "Profile sync repository bindings",
+        FeatureMetrics.profileSyncRepoBind,
+        ["via", "outcome"],
+        "categorical_bar",
+      ),
+      widget(
+        "Profile sync backfill",
+        FeatureMetrics.profileSyncBackfill,
+        ["ns", "outcome"],
+        "categorical_bar",
+      ),
+      widget("Profile sync coverage", FeatureMetrics.profileSyncCoverage, ["ns", "state"]),
+      widget(
+        "Vault provider locked reads",
+        FeatureMetrics.vaultProviderLockedReads,
+        ["providerKind", "outcome"],
+        "categorical_bar",
+      ),
+      widget(
+        "Vault broker lifecycle",
+        FeatureMetrics.vaultBrokerLifecycle,
+        ["mode", "event"],
+        "categorical_bar",
+      ),
+    ],
+  },
+  {
+    title: `${DASHBOARD_TITLE}: Providers, Browser & Storage`,
+    widgets: [
+      widget(
+        "Device Farm leases",
+        FeatureMetrics.deviceFarmLeases,
+        ["action", "outcome", "platform"],
+        "categorical_bar",
+      ),
+      widget("Device Farm lease acquire time", FeatureMetrics.deviceFarmLeaseAcquireMs, [
+        "platform",
+        "outcome",
+      ]),
+      widget(
+        "Device Farm identity checks",
+        FeatureMetrics.deviceFarmIdentityChecks,
+        ["outcome", "source"],
+        "bar",
+      ),
+      widget(
+        "Antigravity Send now",
+        FeatureMetrics.antigravitySteerNow,
+        ["outcome"],
+        "categorical_bar",
+      ),
+      widget(
+        "Rejected corrupted images",
+        FeatureMetrics.mediaImageRejections,
+        ["stage", "format"],
+        "categorical_bar",
+      ),
+      widget(
+        "Provider corrupted-media failures & recoveries",
+        FeatureMetrics.providerCorruptedMedia,
+        ["provider", "stage"],
+        "categorical_bar",
+      ),
+      widget(
+        "Provider recovery auto-continuations",
+        FeatureMetrics.providerCrashContinue,
+        ["provider", "kind", "outcome"],
+        "categorical_bar",
+      ),
+      widget("Provider uptime before mid-turn crash", FeatureMetrics.providerCrashContinueUptime, [
+        "provider",
+      ]),
+      widget("Provider recovery duration", FeatureMetrics.providerRecoveryDuration, [
+        "provider",
+        "kind",
+        "outcome",
+      ]),
+      widget(
+        "Provider idle releases",
+        FeatureMetrics.providerIdlePool,
+        ["provider", "event"],
+        "categorical_bar",
+      ),
+      widget(
+        "Provider pool routing & failover",
+        FeatureMetrics.providerPoolActions,
+        ["action", "outcome"],
+        "bar",
+      ),
+      widget("OBU worker start time", FeatureMetrics.browserUseWorkerSpawnMs, [
+        "target",
+        "outcome",
+      ]),
+      widget(
+        "OBU worker exits",
+        FeatureMetrics.browserUseWorkerExit,
+        ["target", "reason"],
+        "categorical_bar",
+      ),
+      widget(
+        "OBU Browser panel captures",
+        FeatureMetrics.browserUsePanelCaptures,
+        ["outcome"],
+        "bar",
+      ),
+      widget(
+        "Usage cache SQLite migrations",
+        FeatureMetrics.usageCacheMigration,
+        ["outcome"],
+        "categorical_bar",
+      ),
+      widget("Usage cache size", FeatureMetrics.usageCacheBytes, ["kind"]),
+      widget(
+        "Usage retired transcript files",
+        FeatureMetrics.usageRetiredFiles,
+        ["outcome"],
+        "categorical_bar",
+      ),
+      widget("Cold storage payload size", FeatureMetrics.storageColdBytes, ["table", "stage"]),
+      widget(
+        "Cold storage compaction batches",
+        FeatureMetrics.storageColdBatches,
+        ["outcome"],
+        "categorical_bar",
+      ),
+      widget("Cold storage hydrate latency", FeatureMetrics.storageColdHydrateMs, ["table"]),
+      widget("Storage bytes reclaimed", FeatureMetrics.storageReclaimedBytes, ["trigger"]),
+      widget(
+        "Storage reclaim blocked",
+        FeatureMetrics.storageReclaimBlocked,
+        ["reason", "trigger"],
+        "categorical_bar",
+      ),
+      widget(
+        "Antigravity session GC families",
+        FeatureMetrics.storageAgyGcFamilies,
+        ["outcome", "reason"],
+        "categorical_bar",
+      ),
+      widget(
+        "Antigravity session GC bytes",
+        FeatureMetrics.storageAgyGcBytes,
+        ["kind"],
+        "categorical_bar",
+      ),
+      widget(
+        "Storage cleanup bytes freed",
+        FeatureMetrics.storageCleanupBytes,
+        ["category", "trigger"],
+        "categorical_bar",
+      ),
+    ],
+  },
 ];
+
+export const WIDGETS: ReadonlyArray<WidgetSpec> = DASHBOARD_GROUPS.flatMap(
+  (group) => group.widgets,
+);
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */
 export const metricField = (aggregation: string, metric: AnyMetric): string =>
@@ -348,12 +406,11 @@ const aggregatesFor = (metric: AnyMetric) =>
     ? [metricField("sum", metric)]
     : [metricField("p50", metric), metricField("p95", metric)];
 
-/** The dashboard body for Sentry's dashboards API, two widgets to a row. */
-export const dashboardBody = (projectId: number) => ({
-  title: DASHBOARD_TITLE,
+const buildDashboardBody = (projectId: number, group: DashboardGroupSpec) => ({
+  title: group.title,
   projects: [projectId],
   period: "14d",
-  widgets: WIDGETS.map((spec, index) => {
+  widgets: group.widgets.map((spec, index) => {
     const aggregates = aggregatesFor(spec.metric);
     const display = spec.display ?? "line";
     return {
@@ -377,6 +434,10 @@ export const dashboardBody = (projectId: number) => ({
     };
   }),
 });
+
+/** Dashboard bodies for Sentry's dashboards API, split to stay below Sentry's 30-widget limit. */
+export const dashboardBodies = (projectId: number) =>
+  DASHBOARD_GROUPS.map((group) => buildDashboardBody(projectId, group));
 
 class SentryApiError extends Schema.TaggedError<SentryApiError>()("SentryApiError", {
   message: Schema.String,
@@ -408,21 +469,24 @@ const publish = Effect.fn("SentryFeatureDashboard.publish")(function* (project: 
   const { id: projectId } = yield* send(
     HttpClientRequest.get(api(`/projects/${org}/${project}/`)),
   ).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Project)));
-  const body = dashboardBody(Number(projectId));
+  const bodies = dashboardBodies(Number(projectId));
   const dashboards = yield* send(
     HttpClientRequest.get(api(`/organizations/${org}/dashboards/`), {
       urlParams: { query: DASHBOARD_TITLE, per_page: "100" },
     }),
   ).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Dashboards)));
-  const existing = dashboards.find((dashboard) => dashboard.title === DASHBOARD_TITLE);
-  const request =
-    existing === undefined
-      ? HttpClientRequest.post(api(`/organizations/${org}/dashboards/`))
-      : HttpClientRequest.put(api(`/organizations/${org}/dashboards/${existing.id}/`));
-  yield* send(HttpClientRequest.bodyJsonUnsafe(request, body));
-  yield* Console.log(
-    `${existing === undefined ? "Created" : "Updated"} "${DASHBOARD_TITLE}" with ${body.widgets.length} widgets.`,
-  );
+
+  for (const body of bodies) {
+    const existing = dashboards.find((dashboard) => dashboard.title === body.title);
+    const request =
+      existing === undefined
+        ? HttpClientRequest.post(api(`/organizations/${org}/dashboards/`))
+        : HttpClientRequest.put(api(`/organizations/${org}/dashboards/${existing.id}/`));
+    yield* send(HttpClientRequest.bodyJsonUnsafe(request, body));
+    yield* Console.log(
+      `${existing === undefined ? "Created" : "Updated"} "${body.title}" with ${body.widgets.length} widgets.`,
+    );
+  }
 });
 
 const sentryFeatureDashboardCommand = Command.make(
@@ -438,8 +502,8 @@ const sentryFeatureDashboardCommand = Command.make(
     ),
   },
   ({ project, dryRun }) =>
-    dryRun ? Console.log(JSON.stringify(dashboardBody(0), null, 2)) : publish(project),
-).pipe(Command.withDescription(`Create or update the "${DASHBOARD_TITLE}" Sentry dashboard.`));
+    dryRun ? Console.log(JSON.stringify(dashboardBodies(0), null, 2)) : publish(project),
+).pipe(Command.withDescription(`Create or update the "${DASHBOARD_TITLE}" Sentry dashboards.`));
 
 if (import.meta.main) {
   Command.run(sentryFeatureDashboardCommand, { version: "0.0.0" }).pipe(
