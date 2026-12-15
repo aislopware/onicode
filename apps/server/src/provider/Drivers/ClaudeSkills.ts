@@ -637,6 +637,7 @@ const discoverInlinePluginSkillRoots = Effect.fn("discoverInlinePluginSkillRoots
   cwd: string | undefined,
   enabledPlugins: ReadonlyMap<string, boolean>,
   managedPluginNames: ReadonlySet<string>,
+  watchedPaths: Set<string>,
 ) {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -657,11 +658,16 @@ const discoverInlinePluginSkillRoots = Effect.fn("discoverInlinePluginSkillRoots
       .map((directory) => path.resolve(directory)),
   ];
   for (const directory of directories) {
+    watchedPaths.add(directory);
     const archive = yield* readInlinePluginArchive(directory);
     const installPaths = archive ? [directory] : yield* expandInlinePluginDirectory(directory);
     for (const installPath of installPaths) {
       if (seen.has(installPath)) continue;
       seen.add(installPath);
+      if (!archive) {
+        watchedPaths.add(installPath);
+        watchedPaths.add(path.join(installPath, ".claude-plugin", "plugin.json"));
+      }
       const manifest = archive ? archive.manifest : yield* readPluginManifest(installPath);
       const prefix = manifest?.name ?? path.basename(installPath).replace(/\.zip$/i, "");
       // A `<name>@inline` setting wins; otherwise the manifest's `defaultEnabled` decides.
@@ -688,6 +694,7 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
   enabledPlugins: ReadonlyMap<string, boolean>,
   inlinePluginNames: ReadonlySet<string>,
   environment: NodeJS.ProcessEnv,
+  watchedPaths: Set<string>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -747,17 +754,18 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
   const marketplaces = memoByKey((marketplace) =>
     Effect.gen(function* () {
       const known = Option.getOrUndefined(decodeKnownMarketplace(knownMarketplaces[marketplace]));
-      const manifest =
+      const manifestPath =
         known === undefined
           ? undefined
-          : yield* fileSystem
-              .readFileString(
-                path.join(known.installLocation, ".claude-plugin", "marketplace.json"),
-              )
-              .pipe(
-                Effect.flatMap(Schema.decodeUnknownEffect(MarketplaceManifest)),
-                Effect.orElseSucceed(() => undefined),
-              );
+          : path.join(known.installLocation, ".claude-plugin", "marketplace.json");
+      if (manifestPath !== undefined) watchedPaths.add(manifestPath);
+      const manifest =
+        manifestPath === undefined
+          ? undefined
+          : yield* fileSystem.readFileString(manifestPath).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(MarketplaceManifest)),
+              Effect.orElseSucceed(() => undefined),
+            );
       return {
         directory: known?.source?.source === "directory" ? known.installLocation : undefined,
         entries: manifest?.plugins ?? [],
@@ -827,6 +835,7 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
           livePath !== undefined &&
           (yield* fileSystem.exists(livePath).pipe(Effect.orElseSucceed(() => false)));
         const installPath = liveExists ? livePath : path.resolve(cwd ?? ".", install.installPath);
+        watchedPaths.add(path.join(installPath, ".claude-plugin", "plugin.json"));
         const manifest = yield* readPluginManifest(installPath);
         const prefix = manifest?.name ?? key.split("@")[0];
         if (!prefix || inlinePluginNames.has(pluginNameKey(prefix))) {
@@ -1147,7 +1156,7 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
     env.HOME ?? "",
     env.USERPROFILE ?? "",
     env.APPDATA ?? "",
-    env.PROGRAMDATA ?? "",
+    windowsEnvironmentValue(env, "ProgramData") ?? "",
     windowsEnvironmentValue(env, "ProgramFiles") ?? "",
     home,
     platform,
@@ -1172,6 +1181,11 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
   }
 
   const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
+  const watchedPaths = new Set<string>([
+    ...claudeSettingsPaths(path, configDirPath, cwd, platform, env, repositoryRoot),
+    path.join(pluginsPath, "installed_plugins.json"),
+    path.join(pluginsPath, "known_marketplaces.json"),
+  ]);
   const { skillOverrides, enabledPlugins, managedPluginNames } = yield* readSkillSettings(
     configDirPath,
     cwd,
@@ -1188,6 +1202,7 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
     cwd,
     enabledPlugins,
     managedPluginNames,
+    watchedPaths,
   );
 
   const roots: ReadonlyArray<ClaudeSkillRoot> = [
@@ -1213,6 +1228,7 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
       enabledPlugins,
       inlinePlugins.names,
       env,
+      watchedPaths,
     )),
   ];
 
@@ -1244,6 +1260,9 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
               const skillPath = singleSkill
                 ? path.join(root.directory, "SKILL.md")
                 : path.join(root.directory, entry, "SKILL.md");
+              if (!archive) {
+                watchedPaths.add(skillPath);
+              }
               const contents = archive
                 ? archivedSkillFile(archive, ...(singleSkill ? [] : [entry]), "SKILL.md")
                 : yield* fileSystem
@@ -1312,11 +1331,6 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
     left.name.localeCompare(right.name),
   );
 
-  const watchedPaths = new Set<string>([
-    ...claudeSettingsPaths(path, configDirPath, cwd, platform, env, repositoryRoot),
-    path.join(pluginsPath, "installed_plugins.json"),
-    path.join(pluginsPath, "known_marketplaces.json"),
-  ]);
   for (const root of roots) {
     watchedPaths.add(root.archive ? root.archive.path : root.directory);
   }

@@ -236,7 +236,11 @@ export const make = Effect.gen(function* () {
         else inFlightMutations.set(name, remaining);
         if (exit._tag === "Success") {
           // Only cache uncontended mutations so concurrent renames never cache a loser over disk.
-          if (prevInFlight === 0 && remaining <= 0 && mutationVersion === writeVersion) {
+          const uncontended =
+            prevInFlight === 0 && remaining <= 0 && mutationVersion === writeVersion;
+          // Bump on completion so reads that started before or during this write never poison cache.
+          mutationVersion += 1;
+          if (uncontended) {
             cacheSet(name, onSuccessCache(exit.value));
           }
           return exit.value;
@@ -256,9 +260,14 @@ export const make = Effect.gen(function* () {
             cache.set(name, cached);
             return Effect.succeed(Option.map(cached, (bytes) => Uint8Array.from(bytes)));
           }
+          const startedClean = (inFlightMutations.get(name) ?? 0) === 0;
           const version = mutationVersion;
           const cacheIfClean = (value: Option.Option<Uint8Array>) => {
-            if ((inFlightMutations.get(name) ?? 0) === 0 && mutationVersion === version) {
+            if (
+              startedClean &&
+              (inFlightMutations.get(name) ?? 0) === 0 &&
+              mutationVersion === version
+            ) {
               cacheSet(name, value);
             }
           };

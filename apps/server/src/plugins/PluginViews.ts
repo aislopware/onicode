@@ -231,6 +231,7 @@ const cachedBinCompatibility = Effect.fnUntraced(function* (
     return cached;
   }
   const report = yield* inspectPluginBinCompatibility(plugin.root, plugin.files, host);
+  binCompatCache.delete(key);
   if (binCompatCache.size >= MAX_BIN_COMPAT_CACHE) {
     const oldest = binCompatCache.keys().next().value;
     if (oldest !== undefined) binCompatCache.delete(oldest);

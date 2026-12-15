@@ -85,6 +85,7 @@ export class McpServerIcons extends Context.Service<
     readonly iconFor: (
       url: string,
       headers?: Readonly<Record<string, string>>,
+      scope?: string,
     ) => Effect.Effect<string | undefined>;
     /**
      * Returns `Option.some(icon)` on a fresh cache hit (including negative hits), or `Option.none()`
@@ -93,12 +94,17 @@ export class McpServerIcons extends Context.Service<
     readonly peekCached: (
       url: string,
       signedIn: boolean,
+      scope?: string,
     ) => Effect.Effect<Option.Option<string | undefined>>;
     /**
      * Seeds the advertised icon URL captured from an active MCP `initialize` handshake so a later
      * icon lookup can skip opening a second MCP session.
      */
-    readonly seedAdvertised: (url: string, iconSrc: string | undefined) => Effect.Effect<void>;
+    readonly seedAdvertised: (
+      url: string,
+      iconSrc: string | undefined,
+      scope?: string,
+    ) => Effect.Effect<void>;
   }
 >()("onicode/mcp/McpServerIcons") {}
 
@@ -112,8 +118,13 @@ const make = Effect.gen(function* () {
     { readonly at: number; readonly src: string | undefined }
   >();
 
-  const cacheKeyOf = (url: string, signedIn: boolean) =>
-    `${signedIn ? "signed-in" : "public"}\n${url}`;
+  const seedKeyOf = (url: string, scope?: string) =>
+    scope === undefined ? url : `${scope}\n${url}`;
+
+  const cacheKeyOf = (url: string, signedIn: boolean, scope?: string) =>
+    signedIn && scope !== undefined
+      ? `signed-in\n${scope}\n${url}`
+      : `${signedIn ? "signed-in" : "public"}\n${url}`;
 
   const freshCacheEntry = (key: string, now: number): Option.Option<string | undefined> => {
     const cached = cache.get(key);
@@ -213,9 +224,12 @@ const make = Effect.gen(function* () {
       rawUrl: string,
       headers: Readonly<Record<string, string>> | undefined,
       now: number,
+      scope?: string,
     ) {
       if (headers !== undefined) {
-        const seeded = advertisedSources.get(destination.href) ?? advertisedSources.get(rawUrl);
+        const seeded =
+          advertisedSources.get(seedKeyOf(destination.href, scope)) ??
+          advertisedSources.get(seedKeyOf(rawUrl, scope));
         const seedTtl = seeded?.src === undefined ? MISSING_TTL_MS : FOUND_TTL_MS;
         const hasFreshSeed = seeded !== undefined && now - seeded.at < seedTtl;
         const source = hasFreshSeed ? seeded.src : yield* advertised(destination, headers);
@@ -234,16 +248,17 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => undefined),
   );
 
-  const peekCached: McpServerIcons["Service"]["peekCached"] = (url, signedIn) =>
+  const peekCached: McpServerIcons["Service"]["peekCached"] = (url, signedIn, scope) =>
     Clock.currentTimeMillis.pipe(
-      Effect.map((now) => freshCacheEntry(cacheKeyOf(url, signedIn), now)),
+      Effect.map((now) => freshCacheEntry(cacheKeyOf(url, signedIn, scope), now)),
     );
 
-  const seedAdvertised: McpServerIcons["Service"]["seedAdvertised"] = (url, iconSrc) =>
+  const seedAdvertised: McpServerIcons["Service"]["seedAdvertised"] = (url, iconSrc, scope) =>
     Clock.currentTimeMillis.pipe(
       Effect.map((now) => {
         const destination = parseCredentialDestination(url);
-        const key = destination?.href ?? url;
+        const normalizedUrl = destination?.href ?? url;
+        const key = seedKeyOf(normalizedUrl, scope);
         advertisedSources.delete(key);
         if (advertisedSources.size >= MAX_ADVERTISED_SOURCES) {
           const oldest = advertisedSources.keys().next().value;
@@ -251,8 +266,8 @@ const make = Effect.gen(function* () {
         }
         advertisedSources.set(key, { at: now, src: iconSrc });
         if (iconSrc !== undefined) {
-          for (const candidate of new Set([url, key])) {
-            const signedKey = cacheKeyOf(candidate, true);
+          for (const candidate of new Set([url, normalizedUrl])) {
+            const signedKey = cacheKeyOf(candidate, true, scope);
             const cached = cache.get(signedKey);
             if (cached !== undefined && cached.icon === undefined) {
               cache.delete(signedKey);
@@ -265,9 +280,10 @@ const make = Effect.gen(function* () {
   const iconFor = Effect.fn("McpServerIcons.iconFor")(function* (
     url: string,
     headers?: Readonly<Record<string, string>>,
+    scope?: string,
   ) {
     // Signed in or not finds a different icon, so each has its own entry.
-    const key = cacheKeyOf(url, headers !== undefined);
+    const key = cacheKeyOf(url, headers !== undefined, scope);
     for (;;) {
       const now = yield* Clock.currentTimeMillis;
       const hit = freshCacheEntry(key, now);
@@ -285,7 +301,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const deferred = yield* Deferred.make<Option.Option<string | undefined>>();
           inFlight.set(key, deferred);
-          return yield* restore(lookUp(destination, url, headers, now)).pipe(
+          return yield* restore(lookUp(destination, url, headers, now, scope)).pipe(
             Effect.onExit((exit) =>
               Effect.gen(function* () {
                 if (Exit.isSuccess(exit)) {

@@ -953,37 +953,38 @@ export const layer = Layer.effect(
         (instance) => !probed.has(instance),
       );
       for (const instance of unprobed) probed.add(instance);
+      let allSucceeded = true;
       yield* Effect.forEach(
         unprobed,
         (instance) =>
           refreshOneSource(instance).pipe(
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.interrupt
-                : isExpectedProviderFailure(cause)
-                  ? Effect.logWarning(
-                      "provider instance probe failed; continuing other instances",
-                      {
-                        instanceId: instance.instanceId,
-                        driverKind: instance.driverKind,
-                        cause: Cause.pretty(cause),
-                      },
-                    )
-                  : Effect.logError(
-                      "provider instance probe failed unexpectedly; continuing other instances",
-                      {
-                        instanceId: instance.instanceId,
-                        driverKind: instance.driverKind,
-                        cause: Cause.pretty(cause),
-                      },
-                    ),
-            ),
+            Effect.catchCause((cause) => {
+              if (Cause.hasInterruptsOnly(cause)) {
+                return Effect.interrupt;
+              }
+              allSucceeded = false;
+              return isExpectedProviderFailure(cause)
+                ? Effect.logWarning("provider instance probe failed; continuing other instances", {
+                    instanceId: instance.instanceId,
+                    driverKind: instance.driverKind,
+                    cause: Cause.pretty(cause),
+                  })
+                : Effect.logError(
+                    "provider instance probe failed unexpectedly; continuing other instances",
+                    {
+                      instanceId: instance.instanceId,
+                      driverKind: instance.driverKind,
+                      cause: Cause.pretty(cause),
+                    },
+                  );
+            }),
           ),
         {
           concurrency: "unbounded",
           discard: true,
         },
       );
+      return allSucceeded;
     });
     const cacheGenerationRef = yield* Ref.make(0);
     const refreshAllInFlightRef = yield* Ref.make<
@@ -1041,12 +1042,14 @@ export const layer = Layer.effect(
             Effect.flatMap(({ updatedAt }) =>
               Effect.gen(function* () {
                 const probed = new Set<ProviderInstance>();
-                yield* probeUnprobed(probed);
+                const pass1Ok = yield* probeUnprobed(probed);
                 // The pass finished the first checks that a rebuild may have left for later.
                 yield* rebuildMissing;
-                yield* probeUnprobed(probed);
+                const pass2Ok = yield* probeUnprobed(probed);
                 const providers = yield* Ref.get(providersRef);
-                yield* Ref.set(probedManifestUpdatedAt, updatedAt);
+                if (pass1Ok && pass2Ok) {
+                  yield* Ref.set(probedManifestUpdatedAt, updatedAt);
+                }
                 return { providers, probed };
               }),
             ),

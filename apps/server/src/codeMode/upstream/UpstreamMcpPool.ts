@@ -510,6 +510,7 @@ const make = Effect.gen(function* () {
           yield* icons.value.seedAdvertised(
             entry.server.transport.url,
             exit.value.serverInfo?.icons?.[0]?.src,
+            entry.server.name,
           );
         }
         yield* Effect.annotateCurrentSpan({ "mcp.upstream.protocol_attempts": attempts });

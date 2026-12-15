@@ -3963,9 +3963,10 @@ export const layerWsRpc = (
             return Metrics.increment(Metrics.secretBrokerOpsTotal, {
               op: "list_grants",
               outcome: "unavailable",
-            }).pipe(Effect.as({ grants: [] }));
+            }).pipe(Effect.as({ grants: [], available: false }));
           }
           return secretBroker.value.listGrants.pipe(
+            Effect.map((result) => ({ ...result, available: true })),
             Effect.tap(() =>
               Metrics.increment(Metrics.secretBrokerOpsTotal, {
                 op: "list_grants",
@@ -3978,7 +3979,7 @@ export const layerWsRpc = (
                 Metrics.increment(Metrics.secretBrokerOpsTotal, {
                   op: "list_grants",
                   outcome: "unavailable",
-                }).pipe(Effect.as({ grants: [] })),
+                }).pipe(Effect.as({ grants: [], available: false })),
             ),
           );
         },

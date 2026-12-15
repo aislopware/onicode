@@ -131,8 +131,13 @@ it.effect("uses seeded advertised icon without opening a second MCP handshake", 
     const icons = yield* McpServerIcons.McpServerIcons;
     // Unreachable port: if iconFor tried an MCP initialize handshake it would fail and return undefined.
     const url = "http://127.0.0.1:1/mcp";
-    yield* icons.seedAdvertised(url, PIXEL);
-    assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer any" }), PIXEL);
+    yield* icons.seedAdvertised(url, PIXEL, "server-a");
+    assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer a" }, "server-a"), PIXEL);
+    // Distinct server configuration sharing the same URL must not inherit another scope's seed.
+    assert.strictEqual(
+      yield* icons.iconFor(url, { authorization: "Bearer b" }, "server-b"),
+      undefined,
+    );
   }).pipe(Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer)))),
 );
 

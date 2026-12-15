@@ -171,13 +171,13 @@ const isInsideRoot = (realRoot: string, target: string): boolean => {
 };
 
 const MAX_SKILL_FINGERPRINT_CACHE = 512;
+const MAX_SKILL_FINGERPRINT_WATCHED_PATHS = 64;
 const SKILL_FINGERPRINT_CACHE_TTL_MS = 30_000;
 const SKILL_FINGERPRINT_MTIME_SETTLE_MS = 2_000;
 
 interface CachedSkillFingerprint {
   readonly at: number;
-  readonly rootMtimeMs: number;
-  readonly skillMdStamp: string;
+  readonly stamps: ReadonlyArray<readonly [string, string]>;
   readonly hash: string;
 }
 
@@ -196,7 +196,8 @@ async function statStamp(
 /**
  * Cheap tree fingerprint (`relPath`, `size`, `mtimeMs`) so in-place edits to native or store
  * skills produce a fresh Antigravity view without restarting the server. Memoized per-service
- * against settled root and `SKILL.md` stamps so repeated session startups skip full directory walks.
+ * against settled stamps of all walked directories and files (up to a bounded cap) so repeated
+ * session startups skip directory scans and symlink resolution while catching nested edits immediately.
  */
 async function fingerprintSkillTree(
   rootDir: string,
@@ -204,25 +205,48 @@ async function fingerprintSkillTree(
   cache: Map<string, CachedSkillFingerprint>,
 ): Promise<string> {
   const realRoot = await NodeFSP.realpath(rootDir);
-  const rootStat = await NodeFSP.stat(realRoot);
-  const rootMtimeMs = Math.trunc(rootStat.mtimeMs);
-  const skillMd = await statStamp(NodePath.join(realRoot, "SKILL.md"));
-  const stampsSettled =
-    now - rootMtimeMs >= SKILL_FINGERPRINT_MTIME_SETTLE_MS &&
-    (skillMd.mtimeMs === undefined || now - skillMd.mtimeMs >= SKILL_FINGERPRINT_MTIME_SETTLE_MS);
   const cached = cache.get(realRoot);
   if (
-    stampsSettled &&
     cached !== undefined &&
     now >= cached.at &&
-    now - cached.at < SKILL_FINGERPRINT_CACHE_TTL_MS &&
-    cached.rootMtimeMs === rootMtimeMs &&
-    cached.skillMdStamp === skillMd.stamp
+    now - cached.at < SKILL_FINGERPRINT_CACHE_TTL_MS
   ) {
-    cache.delete(realRoot);
-    cache.set(realRoot, cached);
-    return cached.hash;
+    let valid = true;
+    for (const [watchedPath, expectedStamp] of cached.stamps) {
+      const current = await statStamp(watchedPath);
+      if (
+        current.stamp !== expectedStamp ||
+        (current.mtimeMs !== undefined && now - current.mtimeMs < SKILL_FINGERPRINT_MTIME_SETTLE_MS)
+      ) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) {
+      cache.delete(realRoot);
+      cache.set(realRoot, cached);
+      return cached.hash;
+    }
   }
+  const rootStat = await NodeFSP.stat(realRoot);
+  const rootMtimeMs = Math.trunc(rootStat.mtimeMs);
+  const watchedStamps: Array<readonly [string, string]> = [
+    [realRoot, `${rootStat.size}:${rootMtimeMs}`],
+  ];
+  let stampsCacheable = now - rootMtimeMs >= SKILL_FINGERPRINT_MTIME_SETTLE_MS;
+  const recordWatched = (entryPath: string, stat: NodeFS.Stats) => {
+    if (!stampsCacheable) return;
+    if (watchedStamps.length >= MAX_SKILL_FINGERPRINT_WATCHED_PATHS) {
+      stampsCacheable = false;
+      return;
+    }
+    const mtimeMs = Math.trunc(stat.mtimeMs);
+    if (now - mtimeMs < SKILL_FINGERPRINT_MTIME_SETTLE_MS) {
+      stampsCacheable = false;
+      return;
+    }
+    watchedStamps.push([entryPath, `${stat.size}:${mtimeMs}`]);
+  };
   const ancestors = new Set<string>([realRoot]);
   const entries: Array<string> = [];
   let fileCount = 0;
@@ -247,6 +271,7 @@ async function fingerprintSkillTree(
         continue;
       }
       if (!isInsideRoot(realRoot, realTarget)) continue;
+      recordWatched(full, stat);
       if (stat.isDirectory()) {
         if (ancestors.has(realTarget)) continue;
         ancestors.add(realTarget);
@@ -267,13 +292,13 @@ async function fingerprintSkillTree(
     .update(entries.join("\0"))
     .digest("hex")
     .slice(0, 16);
-  if (stampsSettled) {
+  if (stampsCacheable) {
     cache.delete(realRoot);
     if (cache.size >= MAX_SKILL_FINGERPRINT_CACHE) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
     }
-    cache.set(realRoot, { at: now, rootMtimeMs, skillMdStamp: skillMd.stamp, hash });
+    cache.set(realRoot, { at: now, stamps: watchedStamps, hash });
   } else {
     cache.delete(realRoot);
   }

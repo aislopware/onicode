@@ -412,7 +412,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(icons) || server.transport.type !== "http") return undefined;
     const signedIn = holds && Option.isSome(oauth);
     // Warm cache hits skip OAuth token reads/refreshes altogether.
-    const cached = yield* icons.value.peekCached(server.transport.url, signedIn);
+    const cached = yield* icons.value.peekCached(server.transport.url, signedIn, server.name);
     if (Option.isSome(cached)) return cached.value;
     // A refresh it starts must finish and save, or a rotated token could be lost.
     const token = signedIn
@@ -426,6 +426,7 @@ const make = Effect.gen(function* () {
             ...mcpServerVariableRecord(server.transport.headers),
             authorization: `Bearer ${token}`,
           },
+      server.name,
     );
   });
 
