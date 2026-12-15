@@ -1169,3 +1169,25 @@ it("resumes recording on first local mic press once the newly granted session at
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("recording"));
   await act(() => starting);
 });
+
+it("keeps a raw recording in its thread draft while a question prompt takes the composer", async () => {
+  setup({ destination: "env-a" });
+  const key = "onicode:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    // ChatComposer switches the owner to the question and turns raw audio off while a prompt is open.
+    await using screen = await render(<Probe ownerKey="thread-draft" persistent acceptsAudio />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    await screen.rerender(<Probe ownerKey="question:request-1:q1" persistent />);
+    expect(mocks.committed).not.toHaveBeenCalled();
+    await screen.rerender(<Probe ownerKey="thread-draft" persistent acceptsAudio />);
+    expect(mocks.voice.state.phase).toBe("recording");
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
