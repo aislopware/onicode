@@ -9516,3 +9516,4 @@ aed12d0bd4	skip	Upstream contributor vouch list .github/VOUCHED.td absent on Oni
 18890592b7	take	Ported Pi & ACP prompt suggestions with Onicode Pi extension identifiers, desktop-only SettingsPanels/composer.md copy, and 11-locale web i18n
 5cf10cc33a	skip	Removed mobile-nitro only; all 9 items verified already present or nitro-only vs classic RN
 ad21b76b17	take	Ported settled-thread PR backfill preserving thread_id/updated_at select and payloadField on every JSON column
+152f725268	take	Ported Stop-during-startup event consumer cleanup preserving stopObservingEvents, 6-arg McpAppModelContext.forProvider, and moving Effect.context inside acquireUseRelease
