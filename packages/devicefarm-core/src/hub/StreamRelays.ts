@@ -1,4 +1,10 @@
-import { FarmBadGateway, FarmGatewayTimeout, FarmGone } from "@onicode/devicefarm-contracts/errors";
+import {
+  FarmBadGateway,
+  FarmGatewayTimeout,
+  FarmGone,
+  FarmPayloadTooLarge,
+} from "@onicode/devicefarm-contracts/errors";
+import { IOS_DIAG_MAX_BYTES, type IosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
 import {
   CLOSE_LEASE_ENDED,
   CLOSE_STREAM_OPEN_FAILED,
@@ -21,6 +27,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { LeaseSignals } from "./LeaseSignals.ts";
@@ -31,7 +38,17 @@ import type { WsConn } from "./WsConn.ts";
 export const MAX_LOGS_BYTES = 1 << 20;
 const SCREENSHOT_TIMEOUT = Duration.seconds(45);
 const LOGS_TIMEOUT = Duration.seconds(30);
+const IOS_DIAG_TIMEOUT = Duration.seconds(120);
+const IOS_DIAG_LARGE_TIMEOUT = Duration.seconds(180);
+const IOS_DIAG_CLOSE_WAIT = Duration.millis(500);
 const VIDEO_QUEUE_CAPACITY = 8;
+
+const decodeIosDiagEof = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ eof: Schema.Literal(true), bytes: Schema.Int })),
+);
+
+const iosDiagTimeout = (op: IosDiagOp): Duration.Duration =>
+  op.op === "memgraph" || op.op === "container_pull" ? IOS_DIAG_LARGE_TIMEOUT : IOS_DIAG_TIMEOUT;
 const MJPEG_QUEUE_CAPACITY = 8;
 const MAX_CONTROL_QUEUE_HARD_CAP = 64;
 
@@ -221,6 +238,13 @@ export class StreamRelays extends Context.Service<
       lines: number,
       filter: string | undefined,
     ) => Effect.Effect<string, FarmBadGateway | FarmGatewayTimeout>;
+    readonly runIosDiag: (
+      lease: LeaseRow,
+      op: IosDiagOp,
+    ) => Effect.Effect<
+      Uint8Array,
+      FarmBadGateway | FarmGatewayTimeout | FarmPayloadTooLarge | FarmGone
+    >;
     readonly serveAvccStream: (
       lease: LeaseRow,
     ) => Effect.Effect<HttpServerResponse.HttpServerResponse, FarmGone | FarmBadGateway>;
@@ -325,6 +349,101 @@ export class StreamRelays extends Context.Service<
           }
         }
         return utf8Decoder.decode(concatBytes(chunks, total));
+      });
+
+      const runIosDiag = Effect.fn("StreamRelays.runIosDiag")(function* (
+        lease: LeaseRow,
+        op: IosDiagOp,
+      ): Effect.fn.Return<
+        Uint8Array,
+        FarmBadGateway | FarmGatewayTimeout | FarmPayloadTooLarge | FarmGone
+      > {
+        if (!(yield* signals.isActive(lease.id))) {
+          return yield* new FarmGone({ error: "lease has ended", code: "LEASE_ENDED" });
+        }
+        const ws = yield* broker
+          .openStream(lease.device_id, {
+            kind: "ios_diag",
+            lease_id: lease.id,
+            op,
+          })
+          .pipe(
+            Effect.mapError((err) =>
+              err.reason === "timeout"
+                ? new FarmBadGateway({
+                    error:
+                      "agent did not open ios_diag stream in time (upgrade the farm agent to support iOS diagnostics)",
+                    code: "STREAM_UNAVAILABLE",
+                  })
+                : new FarmBadGateway({ error: err.message, code: "AGENT_OFFLINE" }),
+            ),
+          );
+        if (!(yield* signals.isActive(lease.id))) {
+          yield* ws.close(1000, "lease ended");
+          return yield* new FarmGone({ error: "lease has ended", code: "LEASE_ENDED" });
+        }
+
+        const chunks: Array<Uint8Array> = [];
+        let total = 0;
+        let overflowed = false;
+        let expectedBytes: number | undefined;
+        const collect = Effect.gen(function* () {
+          while (true) {
+            const msg = yield* Queue.take(ws.messages).pipe(Effect.option);
+            if (Option.isNone(msg)) break;
+            if (msg.value._tag === "Text") {
+              const trailer = yield* Effect.option(decodeIosDiagEof(msg.value.text));
+              if (Option.isSome(trailer)) {
+                expectedBytes = trailer.value.bytes;
+                continue;
+              }
+            }
+            const bytes =
+              msg.value._tag === "Binary" ? msg.value.data : utf8Encoder.encode(msg.value.text);
+            if (total + bytes.byteLength > IOS_DIAG_MAX_BYTES) {
+              overflowed = true;
+              break;
+            }
+            chunks.push(bytes);
+            total += bytes.byteLength;
+          }
+        });
+        const outcome = yield* signals
+          .whileActive(lease.id, collect)
+          .pipe(Effect.timeoutOption(iosDiagTimeout(op)), Effect.ensuring(ws.close(1000, "")));
+
+        if (Option.isNone(outcome)) {
+          return yield* new FarmGatewayTimeout({
+            error: `iOS diagnostic '${op.op}' timed out`,
+            code: "IOS_DIAG_TIMEOUT",
+          });
+        }
+        if (outcome.value._tag === "Ended") {
+          return yield* new FarmGone({ error: "lease has ended", code: "LEASE_ENDED" });
+        }
+        if (overflowed) {
+          return yield* new FarmPayloadTooLarge({
+            error: `iOS diagnostic '${op.op}' exceeded ${IOS_DIAG_MAX_BYTES} bytes`,
+            code: "IOS_DIAG_TOO_LARGE",
+          });
+        }
+        const closeInfo = yield* Deferred.await(ws.closed).pipe(
+          Effect.timeoutOption(IOS_DIAG_CLOSE_WAIT),
+        );
+        if (Option.isSome(closeInfo) && closeInfo.value.code !== 1000) {
+          const info = closeInfo.value;
+          return yield* new FarmBadGateway({
+            error: info.reason !== "" ? info.reason : `iOS diagnostic stream closed (${info.code})`,
+            code: "IOS_DIAG_FAILED",
+          });
+        }
+        if (expectedBytes !== undefined && expectedBytes !== total) {
+          return yield* new FarmBadGateway({
+            error: `iOS diagnostic '${op.op}' truncated (received ${total} of ${expectedBytes} bytes)`,
+            code: "IOS_DIAG_FAILED",
+          });
+        }
+        return concatBytes(chunks, total);
       });
 
       const openLeaseStream = Effect.fn("StreamRelays.openLeaseStream")(function* (
@@ -551,6 +670,7 @@ export class StreamRelays extends Context.Service<
       return StreamRelays.of({
         captureDeviceScreenshot,
         captureLeaseLogs,
+        runIosDiag,
         serveAvccStream,
         serveMjpegStream,
         bridgeInputWs,

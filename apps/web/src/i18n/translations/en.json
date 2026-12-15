@@ -9369,8 +9369,8 @@
   "bbcecf4812943489": "Update",
   "0f653542ff9c0cae": [["action"], " for ", ["serverLabel"]],
   "048a22fa4de22f96": "Update the desktop app on that machine to update this server.",
-  "8b78e8fb13d395e4": "Untitled section",
   "c99dada618af798a": "Introduction",
+  "8b78e8fb13d395e4": "Untitled section",
   "e30ea3a67b2af286": ["Machine-specific: ", ["markers"]],
   "d016468aeddc1f00": "(empty)",
   "00e6389e6909c28c": "Share sections across all machines",
@@ -21188,7 +21188,9 @@
   "d889b11010134a16": "Overridden locally",
   "c43a49756f9f1333": "Shared profile",
   "3c99f6570374198e": "Default",
+  "f62879f2969f5c26": "Could not override on this checkout",
   "678eb1d78f94aa45": "Could not override on this machine",
+  "b3f86ce10b027384": "Could not reset to shared repo",
   "108f48fc55587241": "Could not reset to shared profile",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -23761,6 +23763,11 @@
   "2cd5344147152fed": "Connect the selected checkouts, or update their environments, to save a project override.",
   "7adfab5b775b2fbe": ["Connect ", ["environment"], " to save this setting."],
   "12036a935185b94f": "Connect an environment to save this setting.",
+  "6a695326dd1f2232": [
+    "Updated locally on ",
+    ["environments"],
+    ", but the shared profile was not updated because every connected machine overrides this setting locally. Reset local overrides to sync."
+  ],
   "a13bf104e9658b64": "Connect the selected checkouts, or update their environments, to reset this override.",
   "ccbf9b85953438d9": "Connect the environments to reset these overrides.",
   "bb07d11abf370eed": "Background policy details",
@@ -24039,6 +24046,7 @@
     ". Select that environment to choose its model separately."
   ],
   "b5550427288c7e1b": "This connection lacks permission to change these settings.",
+  "8b0e3c386f79d141": "Saved locally; shared profile not updated",
   "1c87438d92076772": ["Could not save on ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Could not start shortcut recording.",
   "d5b3aa8dfac0544b": "Add a letter, number, or function key to your shortcut.",

@@ -1225,6 +1225,21 @@ const make = Effect.gen(function* () {
           (existing !== undefined && existing.syncOwned !== true) ||
           (existing === undefined && hadLive)
         ) {
+          if (hadLive && existing !== undefined) {
+            const liveFiles = yield* readTree(
+              liveDir,
+              existing.execPaths !== undefined && existing.execPaths.length > 0
+                ? { preservedExecPaths: new Set(existing.execPaths) }
+                : undefined,
+            ).pipe(Effect.orElseSucceed(() => null));
+            if (
+              liveFiles !== null &&
+              canonicalTreeManifestHash(buildSkillManifest(liveFiles)) === expectedHash
+            ) {
+              yield* dropStaging(staged);
+              return toStored(input.slug, existing);
+            }
+          }
           yield* dropStaging(staged);
           return yield* new SkillsError({
             reason: "slug-taken",

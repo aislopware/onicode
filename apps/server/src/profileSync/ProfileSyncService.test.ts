@@ -12,7 +12,10 @@ import {
   ProfileReplicaId,
   ProfileSyncError,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
+  ScheduledTaskId,
   type RepositoryIdentity,
   type ServerSettings,
 } from "@onicode/contracts";
@@ -27,6 +30,9 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerConfig from "../config.ts";
+import * as EnvironmentTheme from "../environmentTheme.ts";
+import * as Keybindings from "../keybindings.ts";
 import { SyncToolkit } from "../mcp/toolkits/sync/tools.ts";
 import * as MemoryStore from "../memory/MemoryStore.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
@@ -38,6 +44,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
+import * as SkillFetcher from "../skills/SkillFetcher.ts";
+import * as SkillStore from "../skills/SkillStore.ts";
 import { backfillCursorKey, upgradeGrandfatherCursorKey } from "./ProfileBackfill.ts";
 import {
   generateMemberKeys,
@@ -3564,6 +3572,377 @@ describe("ProfileSyncService", () => {
         });
         expect(steps[0]?.mutated).toBe(false);
         expect(steps[1]?.mutated).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "backfills pre-existing local skills, themes, keybindings, and schedules absent-only without clobbering existing entries",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "onicode-sync-backfill-" });
+
+        // Seed real local skill (with two byte-identical files to verify deduped blobHash approval),
+        // custom theme + CSS, and user keybinding delta on disk.
+        const helperSkillDir = path.join(baseDir, "userdata", "skills", "helper");
+        yield* fs.makeDirectory(path.join(helperSkillDir, "a"), { recursive: true });
+        yield* fs.makeDirectory(path.join(helperSkillDir, "b"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(helperSkillDir, "SKILL.md"),
+          "---\nname: helper\ndescription: Helper skill\n---\nHelp.\n",
+        );
+        yield* fs.writeFileString(path.join(helperSkillDir, "a", "__init__.py"), "");
+        yield* fs.writeFileString(path.join(helperSkillDir, "b", "__init__.py"), "");
+
+        const themesDir = path.join(baseDir, "userdata", "themes");
+        yield* fs.makeDirectory(themesDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(themesDir, "sunset-custom.json"),
+          JSON.stringify({
+            version: 1,
+            name: "Sunset Custom",
+            appearance: "dark",
+            canvas: "#1a1b26",
+            accent: "#ff6600",
+            css: ":root { --accent: #ff6600; }",
+          }),
+        );
+
+        yield* fs.writeFileString(
+          path.join(baseDir, "userdata", "keybindings.json"),
+          JSON.stringify([{ key: "mod+shift+9", command: "chat.new" }]),
+        );
+
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const taskId = ScheduledTaskId.make("sched-local-1");
+        const unused = () => Effect.die("unused in backfill test");
+        const scheduleService = ScheduledTaskService.ScheduledTaskService.of({
+          list: unused,
+          find: unused,
+          findSettled: unused,
+          subscribeList: () => {
+            throw new Error("unused");
+          },
+          upsert: unused,
+          setEnabled: unused,
+          delete: unused,
+          deleteForThread: unused,
+          moveThreadTasks: unused,
+          runNow: unused,
+          rotateWebhookToken: unused,
+          listWebhookDeliveries: unused,
+          getWebhookDelivery: unused,
+          triggerWebhook: unused,
+          exportOwnedScheduleReplicas: (input) =>
+            Effect.succeed([
+              {
+                taskId,
+                ownerMemberId: input.ownerMemberId,
+                ...(input.ownerLabel !== undefined ? { ownerLabel: input.ownerLabel } : {}),
+                title: "Daily Digest",
+                prompt: "Summarize daily changes.",
+                enabled: true,
+                schedule: { type: "fixed_time" as const, timeOfDay: "09:00" },
+                timeZone: "UTC",
+                threadMode: "fresh_session" as const,
+                hasBoundThread: false,
+                nextRunAt: null,
+                lastRunAt: null,
+                lastRunStatus: "never" as const,
+                updatedAt: "2026-12-15T00:00:00.000Z",
+              },
+            ]),
+        });
+
+        const configLayer = Layer.fresh(ServerConfig.layerTest(baseDir, baseDir));
+        const settingsLayer = ServerSettingsModule.layerTest(DEFAULT_SERVER_SETTINGS);
+        const resourceLayers = Layer.mergeAll(
+          SkillStore.layer.pipe(Layer.provide(SkillFetcher.layer), Layer.provide(configLayer)),
+          EnvironmentTheme.layer.pipe(Layer.provide(configLayer), Layer.provide(settingsLayer)),
+          Keybindings.layer.pipe(Layer.provide(configLayer)),
+          Layer.succeed(ScheduledTaskService.ScheduledTaskService, scheduleService),
+        );
+
+        const sentMetrics: Array<{
+          readonly name: string;
+          readonly attributes: Record<string, unknown>;
+        }> = [];
+        const sync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-resource-backfill"),
+          label: "Founder Mac",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              resourceLayers,
+            ),
+          ),
+        );
+
+        const created = yield* sync.createProfile({ profileName: "Full Backfill" }).pipe(
+          Effect.provideService(FeatureMetrics.FeatureMetricSink, {
+            count: (name, _value, opts) => {
+              sentMetrics.push({ name, attributes: { ...opts.attributes } });
+            },
+            distribution: () => {},
+          }),
+        );
+        const memberId = created.memberId!;
+
+        // All four namespaces were backfilled absent-only and self-approved where Class B,
+        // including deduplicated execHash matching for skills with identical files.
+        const skillEntry = yield* ledger.getEntry("skill", "helper");
+        expect(skillEntry?.deleted).toBe(0);
+        expect(yield* ledger.getApproval("skill", "helper")).not.toBeNull();
+        expect(yield* sync.pendingApprovals()).toEqual([]);
+
+        const themeEntry = yield* ledger.getEntry("theme", "sunset-custom");
+        const themeCssEntry = yield* ledger.getEntry("theme-css", "sunset-custom");
+        expect(themeEntry?.deleted).toBe(0);
+        expect(themeCssEntry?.deleted).toBe(0);
+        expect(yield* ledger.getApproval("theme-css", "sunset-custom")).not.toBeNull();
+
+        const keybindingEntries = yield* ledger.listEntries("keybinding");
+        expect(keybindingEntries).toHaveLength(1);
+        expect(keybindingEntries[0]?.key).toMatch(/^(?:mac|other)\//);
+
+        const scheduleEntry = yield* ledger.getEntry("schedule", `${memberId}/${taskId}`);
+        expect(scheduleEntry?.deleted).toBe(0);
+
+        const backfillNamespaces = sentMetrics
+          .filter((m) => m.name === "profile_sync.backfill")
+          .map((m) => m.attributes.ns);
+        expect(backfillNamespaces).toEqual(
+          expect.arrayContaining(["skill", "theme", "shortcuts", "schedule"]),
+        );
+
+        // Re-running backfill after cursors are recorded authors zero duplicate entries.
+        const seqBefore = (yield* ledger.getProfile())?.nextFeedSeq;
+        yield* sync.backfillNow();
+        expect((yield* ledger.getProfile())?.nextFeedSeq).toBe(seqBefore);
+
+        // A tombstoned theme in the ledger must not be resurrected or receive orphaned theme-css
+        // even when backfill is forced while the local theme file with CSS is still on disk.
+        const keys = yield* crypto.ensureMemberKeys();
+        const nowMs = yield* Clock.currentTimeMillis;
+        yield* ledger.authorBatch({
+          items: [{ ns: "theme", key: "tombstoned-theme", value: null, deleted: 1 }],
+          wallNowMs: nowMs + 10_000,
+          signPrivDer: keys.signPrivDer,
+        });
+        yield* fs.writeFileString(
+          path.join(themesDir, "tombstoned-theme.json"),
+          JSON.stringify({
+            version: 1,
+            name: "Tombstoned",
+            appearance: "dark",
+            canvas: "#101010",
+            accent: "#00ff00",
+            css: ":root { --accent: #00ff00; }",
+          }),
+        );
+        yield* sync.backfillNow({ force: true });
+        expect((yield* ledger.getEntry("theme", "tombstoned-theme"))?.deleted).toBe(1);
+        expect(yield* ledger.getEntry("theme-css", "tombstoned-theme")).toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "withholds unapproved held provider-exec members from providerPools until approved and respects settings-exec overrides",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({
+          environmentId: "env-pool-a",
+          label: "Pool Author",
+        });
+        const nodeB = yield* makeNode({
+          environmentId: "env-pool-b",
+          label: "Pool Receiver",
+        });
+
+        const execId = ProviderInstanceId.make("claude-extra");
+        const execId2 = ProviderInstanceId.make("claude-extra-2");
+        const builtinId = ProviderInstanceId.make("claudeAgent");
+        const poolId = ProviderPoolId.make("claude-team");
+        const claudeDriver = ProviderDriverKind.make("claudeAgent");
+
+        yield* nodeA.sync.createProfile({ profileName: "Pool Fleet" });
+        const preparedB = yield* nodeB.sync.prepareJoin();
+        const admitted = yield* nodeA.sync.admitMember({ candidate: preparedB });
+        yield* nodeB.sync.completeJoin(admitted);
+
+        // Author two adjacent Class B provider-exec entries (tilde homePath), a Class A
+        // providerPools referencing both, and a Class B settings-exec/defaultProjectScripts on Node A.
+        const nextSettingsA: ServerSettings = {
+          ...nodeA.getSettings(),
+          providerInstances: {
+            [execId]: {
+              driver: claudeDriver,
+              displayName: "Claude Extra",
+              config: { homePath: "~/.claude-extra" },
+            },
+            [execId2]: {
+              driver: claudeDriver,
+              displayName: "Claude Extra 2",
+              config: { homePath: "~/.claude-extra-2" },
+            },
+          } as ServerSettings["providerInstances"],
+          providerPools: {
+            [poolId]: {
+              driver: claudeDriver,
+              label: "Claude Team",
+              mode: "priority_drain",
+              autoFailover: true,
+              members: [
+                { instanceId: builtinId, role: "primary" },
+                { instanceId: execId, role: "spillover" },
+                { instanceId: execId2, role: "spillover" },
+              ],
+            },
+          } as ServerSettings["providerPools"],
+          defaultProjectScripts: [
+            {
+              id: "test",
+              name: "Test",
+              command: "vp test",
+              icon: "play",
+              runOnWorktreeCreate: false,
+            },
+          ],
+        };
+        nodeA.setSettings(nextSettingsA);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: nextSettingsA,
+          explicitlyChangedKeys: new Set([
+            "providerInstances",
+            "providerPools",
+            "defaultProjectScripts",
+          ]),
+        });
+
+        // Node B sets a machine override on settings-exec/defaultProjectScripts before syncing.
+        yield* nodeB.sync.setMachineOverride({
+          ns: "settings-exec",
+          key: "defaultProjectScripts",
+          enabled: true,
+        });
+
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        // Before approving provider-exec/claude-extra, Node B keeps builtinId in the pool
+        // but withholds unapproved claude-extra, skips overridden defaultProjectScripts,
+        // and does not nag for approval of overridden settings-exec/defaultProjectScripts.
+        expect(nodeB.getSettings().providerPools[poolId]?.members.map((m) => m.instanceId)).toEqual(
+          [builtinId],
+        );
+        expect(nodeB.getSettings().defaultProjectScripts).toEqual([]);
+        const pendingBeforeEdit = yield* nodeB.sync.pendingApprovals();
+        expect(
+          pendingBeforeEdit.some(
+            (p) => p.ns === "settings-exec" && p.key === "defaultProjectScripts",
+          ),
+        ).toBe(false);
+
+        // Editing providerPools on Node B while claude-extra is withheld must preserve claude-extra
+        // in the shared ledger and on Node A instead of dropping it across the fleet.
+        const editedSettingsB: ServerSettings = {
+          ...nodeB.getSettings(),
+          providerPools: {
+            ...nodeB.getSettings().providerPools,
+            [poolId]: {
+              ...nodeB.getSettings().providerPools[poolId]!,
+              mode: "balanced_headroom",
+            },
+          } as ServerSettings["providerPools"],
+        };
+        nodeB.setSettings(editedSettingsB);
+        yield* nodeB.sync.publishLocalSettingsChange({
+          userSettings: editedSettingsB,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+        yield* nodeA.sync.reconcileNow({ force: true });
+        expect(nodeA.getSettings().providerPools[poolId]?.mode).toBe("balanced_headroom");
+        expect(nodeA.getSettings().providerPools[poolId]?.members.map((m) => m.instanceId)).toEqual(
+          [builtinId, execId, execId2],
+        );
+
+        // A second reconcile before approval must keep claude-extra withheld (even though Class A
+        // provider/claude-extra already materialized) and avoid redundant settings writes.
+        const callsAfterFirst = nodeB.getApplySettingsCalls();
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(nodeB.getSettings().providerPools[poolId]?.members.map((m) => m.instanceId)).toEqual(
+          [builtinId],
+        );
+        expect(nodeB.getApplySettingsCalls()).toBe(callsAfterFirst);
+
+        // Once Node B approves provider-exec/claude-extra, projection immediately includes it in the pool.
+        const pending = yield* nodeB.sync.pendingApprovals();
+        const pendingExec = pending.find((p) => p.ns === "provider-exec" && p.key === execId);
+        expect(pendingExec).toBeDefined();
+        yield* nodeB.sync.approve({
+          ns: "provider-exec",
+          key: execId,
+          execHash: pendingExec!.execHash,
+        });
+        expect(nodeB.getSettings().providerPools[poolId]?.members.map((m) => m.instanceId)).toEqual(
+          [builtinId, execId],
+        );
+
+        // Even after approving settings-exec/defaultProjectScripts (if previously approved before override),
+        // an active machine override keeps local defaultProjectScripts protected from remote updates.
+        yield* nodeB.sync.resetToShared({ ns: "settings-exec", key: "defaultProjectScripts" });
+        const pendingScripts = (yield* nodeB.sync.pendingApprovals()).find(
+          (p) => p.ns === "settings-exec" && p.key === "defaultProjectScripts",
+        );
+        expect(pendingScripts).toBeDefined();
+        yield* nodeB.sync.approve({
+          ns: "settings-exec",
+          key: "defaultProjectScripts",
+          execHash: pendingScripts!.execHash,
+        });
+        expect(nodeB.getSettings().defaultProjectScripts).toHaveLength(1);
+        yield* nodeB.sync.setMachineOverride({
+          ns: "settings-exec",
+          key: "defaultProjectScripts",
+          enabled: true,
+        });
+        const updatedScriptsA: ServerSettings = {
+          ...nodeA.getSettings(),
+          defaultProjectScripts: [
+            ...nodeA.getSettings().defaultProjectScripts,
+            {
+              id: "lint",
+              name: "Lint",
+              command: "vp run check",
+              icon: "lint",
+              runOnWorktreeCreate: false,
+            },
+          ],
+        };
+        nodeA.setSettings(updatedScriptsA);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: updatedScriptsA,
+          explicitlyChangedKeys: new Set(["defaultProjectScripts"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(nodeB.getSettings().defaultProjectScripts).toHaveLength(1);
+        expect(
+          (yield* nodeB.sync.pendingApprovals()).some(
+            (p) => p.ns === "settings-exec" && p.key === "defaultProjectScripts",
+          ),
+        ).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

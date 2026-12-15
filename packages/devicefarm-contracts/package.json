@@ -30,6 +30,10 @@
     "./agentDevice": {
       "types": "./src/agentDevice.ts",
       "import": "./src/agentDevice.ts"
+    },
+    "./iosDiag": {
+      "types": "./src/iosDiag.ts",
+      "import": "./src/iosDiag.ts"
     }
   },
   "scripts": {

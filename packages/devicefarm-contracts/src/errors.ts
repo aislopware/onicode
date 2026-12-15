@@ -42,6 +42,11 @@ export const FarmErrorCode = Schema.Literals([
   "NONE_FREE",
   "SCREENSHOT_TIMEOUT",
   "LOGS_TIMEOUT",
+  "IOS_ONLY",
+  "INVALID_IOS_DIAG_OP",
+  "IOS_DIAG_FAILED",
+  "IOS_DIAG_TIMEOUT",
+  "IOS_DIAG_TOO_LARGE",
 ]);
 export type FarmErrorCode = typeof FarmErrorCode.Type;
 
@@ -118,6 +123,8 @@ export class FarmBadRequest extends Schema.Error<FarmBadRequest>("FarmBadRequest
       "BAD_JSON",
       "LEASE_AMBIGUOUS",
       "INVALID_RANGE",
+      "IOS_ONLY",
+      "INVALID_IOS_DIAG_OP",
     ]),
   ),
   { httpApiStatus: 400 },
@@ -220,7 +227,7 @@ export class FarmGone extends Schema.Error<FarmGone>("FarmGone")(
 }
 
 export class FarmPayloadTooLarge extends Schema.Error<FarmPayloadTooLarge>("FarmPayloadTooLarge")(
-  fields(FarmErrorCode.pick(["BODY_TOO_LARGE"])),
+  fields(FarmErrorCode.pick(["BODY_TOO_LARGE", "IOS_DIAG_TOO_LARGE"])),
   { httpApiStatus: 413 },
 ) {
   get _tag(): "FarmPayloadTooLarge" {
@@ -270,6 +277,7 @@ export class FarmBadGateway extends Schema.Error<FarmBadGateway>("FarmBadGateway
       "SCREENSHOT_NOT_PNG",
       "SCREENSHOT_FAILED",
       "LOGS_FAILED",
+      "IOS_DIAG_FAILED",
       "STREAM_UNAVAILABLE",
       "PROXY_HANDSHAKE",
       "PROXY_UPSTREAM",
@@ -301,7 +309,7 @@ export class FarmNoneFree extends Schema.Error<FarmNoneFree>("FarmNoneFree")(
 }
 
 export class FarmGatewayTimeout extends Schema.Error<FarmGatewayTimeout>("FarmGatewayTimeout")(
-  fields(FarmErrorCode.pick(["SCREENSHOT_TIMEOUT", "LOGS_TIMEOUT"])),
+  fields(FarmErrorCode.pick(["SCREENSHOT_TIMEOUT", "LOGS_TIMEOUT", "IOS_DIAG_TIMEOUT"])),
   { httpApiStatus: 504 },
 ) {
   get _tag(): "FarmGatewayTimeout" {

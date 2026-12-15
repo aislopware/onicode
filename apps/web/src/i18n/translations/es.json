@@ -9500,8 +9500,8 @@
   "bbcecf4812943489": "Actualizar",
   "0f653542ff9c0cae": [["action"], " para ", ["serverLabel"]],
   "048a22fa4de22f96": "Actualiza la app de escritorio en esa máquina para actualizar este servidor.",
-  "8b78e8fb13d395e4": "Sección sin título",
   "c99dada618af798a": "Introducción",
+  "8b78e8fb13d395e4": "Sección sin título",
   "e30ea3a67b2af286": ["Específico de la máquina: ", ["markers"]],
   "d016468aeddc1f00": "(vacío)",
   "00e6389e6909c28c": "Compartir secciones en todas las máquinas",
@@ -21443,7 +21443,9 @@
   "d889b11010134a16": "Sobrescrito localmente",
   "c43a49756f9f1333": "Perfil compartido",
   "3c99f6570374198e": "Predeterminado",
+  "f62879f2969f5c26": "No se pudo sobrescribir en este checkout",
   "678eb1d78f94aa45": "No se pudo sobrescribir en esta máquina",
+  "b3f86ce10b027384": "No se pudo restablecer al repositorio compartido",
   "108f48fc55587241": "No se pudo restablecer al perfil compartido",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -24048,6 +24050,11 @@
   "2cd5344147152fed": "Conecta los checkouts seleccionados, o actualiza sus entornos, para guardar una anulación del proyecto.",
   "7adfab5b775b2fbe": ["Conecta ", ["environment"], " para guardar este ajuste."],
   "12036a935185b94f": "Conecta un entorno para guardar este ajuste.",
+  "6a695326dd1f2232": [
+    "Actualizado localmente en ",
+    ["environments"],
+    ", pero el perfil compartido no se actualizó porque cada equipo conectado sobrescribe esta configuración localmente. Restablece las sobrescrituras locales para sincronizar."
+  ],
   "a13bf104e9658b64": "Conecta los checkouts seleccionados, o actualiza sus entornos, para restablecer esta anulación.",
   "ccbf9b85953438d9": "Conecta los entornos para restablecer estas anulaciones.",
   "bb07d11abf370eed": "Detalles de la política en segundo plano",
@@ -24326,6 +24333,7 @@
     ". Selecciona ese entorno para elegir su modelo por separado."
   ],
   "b5550427288c7e1b": "Esta conexión no tiene permiso para cambiar estos ajustes.",
+  "8b0e3c386f79d141": "Guardado localmente; perfil compartido no actualizado",
   "1c87438d92076772": ["No se pudo guardar en ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "No se pudo iniciar la grabación del atajo.",
   "d5b3aa8dfac0544b": "Añade una letra, un número o una tecla de función a tu atajo.",

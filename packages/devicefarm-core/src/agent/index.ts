@@ -11,6 +11,7 @@ export * as StreamServer from "./StreamServer.ts";
 export * as AndroidEmu from "./drivers/AndroidEmu.ts";
 export * as AndroidUsb from "./drivers/AndroidUsb.ts";
 export * as Driver from "./drivers/Driver.ts";
+export * as IosDiag from "./drivers/IosDiag.ts";
 export * as IosPhysical from "./drivers/IosPhysical.ts";
 export * as IosSim from "./drivers/IosSim.ts";
 export * as Vphone from "./drivers/Vphone.ts";

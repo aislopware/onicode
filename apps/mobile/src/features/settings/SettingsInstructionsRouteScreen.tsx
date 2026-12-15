@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatBytes, formatCapacity } from "@onicode/client-runtime/byteSize";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
+import {
+  parseInstructionSections,
+  splitInstructionsBySelection,
+} from "@onicode/client-runtime/instructions/share-sections";
 import { offersInstructions } from "@onicode/client-runtime/state/instructions";
 import {
   isAtomCommandInterrupted,
@@ -14,6 +18,7 @@ import {
   type AgentInstructionsEntry,
   type AgentInstructionsScope,
   type EnvironmentId,
+  type IsoDateTime,
   type ProfileId,
   type ProjectId,
   type SyncedInstructionsEntry,
@@ -29,7 +34,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { ListSection } from "../../components/ui/ListSection";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { Sheet } from "../../components/ui/Sheet";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useProject } from "../../state/entities";
@@ -240,10 +248,23 @@ function InstructionsTierGroup(props: {
     projectId,
     projectTitle,
   } = props.group;
+  const [localWritten, setLocalWritten] =
+    useState<InstructionsWritten<AgentInstructionsEntry> | null>(null);
+  const [sharedWritten, setSharedWritten] =
+    useState<InstructionsWritten<SyncedInstructionsEntry> | null>(null);
+  const [shareSnapshot, setShareSnapshot] = useState<{
+    readonly sessionId: number;
+    readonly localText: string;
+    readonly localUpdatedAt: IsoDateTime | null;
+    readonly sharedText: string;
+    readonly sharedUpdatedAt: IsoDateTime | null;
+  } | null>(null);
   const canWriteLocal = useAtomValue(instructionsEnvironment.write.permissionAtom(environmentId));
   const canWriteShared = useAtomValue(
     instructionsEnvironment.writeShared.permissionAtom(environmentId),
   );
+  const writeSharedCmd = useAtomCommand(instructionsEnvironment.writeShared);
+  const writeLocalCmd = useAtomCommand(instructionsEnvironment.write);
   const query = useEnvironmentQuery(
     canWriteLocal || canWriteShared
       ? instructionsEnvironment.read({
@@ -332,6 +353,88 @@ function InstructionsTierGroup(props: {
   ];
   const combined = combinedInstructionsByteBudget(combinedTexts, warnBytes);
 
+  const shownLocalEntry =
+    shownInstructionsEntry(data.environment, localWritten) ?? data.environment;
+  const shownSharedEntry =
+    sharedEntry !== undefined
+      ? (shownInstructionsEntry(sharedEntry, sharedWritten) ?? sharedEntry)
+      : undefined;
+
+  const canShareSections =
+    !isProjectView &&
+    shownSharedEntry !== undefined &&
+    canWriteShared &&
+    canWriteLocal &&
+    props.drafts[sharedKey] === undefined &&
+    props.drafts[envKey] === undefined &&
+    shownLocalEntry.text.trim().length > 0;
+
+  const handleOpenShareSections = () => {
+    if (shownSharedEntry === undefined) return;
+    setShareSnapshot((prev) => ({
+      sessionId: (prev?.sessionId ?? 0) + 1,
+      localText: shownLocalEntry.text,
+      localUpdatedAt: shownLocalEntry.updatedAt,
+      sharedText: shownSharedEntry.text,
+      sharedUpdatedAt: shownSharedEntry.updatedAt,
+    }));
+  };
+
+  const handleApplyShareSplit = async ({
+    nextSharedText,
+    nextLocalText,
+  }: {
+    readonly nextSharedText: string;
+    readonly nextLocalText: string;
+  }) => {
+    const snapshot = shareSnapshot;
+    if (snapshot === null) return false;
+    const sharedResult = await writeSharedCmd({
+      environmentId,
+      input: {
+        scope: { type: "shared" },
+        text: nextSharedText,
+        expectedUpdatedAt: snapshot.sharedUpdatedAt,
+      },
+    });
+    if (sharedResult._tag !== "Success") {
+      if (!isAtomCommandInterrupted(sharedResult)) {
+        Dialog.alert(
+          gt`Could not save shared instructions`,
+          gt`Try reloading instructions and sharing again.`,
+        );
+      }
+      return false;
+    }
+    const localResult = await writeLocalCmd({
+      environmentId,
+      input: {
+        scope: { type: "environment" },
+        text: nextLocalText,
+        expectedUpdatedAt: snapshot.localUpdatedAt,
+      },
+    });
+    if (localResult._tag !== "Success") {
+      if (!isAtomCommandInterrupted(localResult)) {
+        Dialog.alert(
+          gt`Shared instructions saved`,
+          gt`Moved sections to All my machines, but could not trim This machine. Reload and remove duplicates manually.`,
+        );
+      }
+      props.onDraft(sharedKey, undefined);
+      setSharedWritten({ entry: sharedResult.value.entry, over: sharedEntry });
+      setShareSnapshot(null);
+      query.refresh();
+      return false;
+    }
+    props.onDraft(sharedKey, undefined);
+    props.onDraft(envKey, undefined);
+    setSharedWritten({ entry: sharedResult.value.entry, over: sharedEntry });
+    setLocalWritten({ entry: localResult.value.entry, over: data.environment });
+    query.refresh();
+    return true;
+  };
+
   return (
     <View className="gap-5">
       {isProjectView ? (
@@ -385,6 +488,7 @@ function InstructionsTierGroup(props: {
               permitted={canWriteShared}
               draft={props.drafts[sharedKey]}
               onDraft={(next) => props.onDraft(sharedKey, next)}
+              onSaved={(entry) => setSharedWritten({ entry, over: sharedEntry })}
               onRefresh={query.refresh}
             />
           ) : null}
@@ -401,8 +505,19 @@ function InstructionsTierGroup(props: {
             permitted={canWriteLocal}
             draft={props.drafts[envKey]}
             onDraft={(next) => props.onDraft(envKey, next)}
+            onSaved={(entry) => setLocalWritten({ entry, over: data.environment })}
             onRefresh={query.refresh}
+            {...(canShareSections ? { onShareSections: handleOpenShareSections } : {})}
           />
+          {shareSnapshot !== null ? (
+            <ShareSectionsSheet
+              key={shareSnapshot.sessionId}
+              localText={shareSnapshot.localText}
+              sharedText={shareSnapshot.sharedText}
+              onClose={() => setShareSnapshot(null)}
+              onApply={handleApplyShareSplit}
+            />
+          ) : null}
         </>
       )}
 
@@ -431,7 +546,9 @@ function LocalInstructionsCard(props: {
   readonly permitted: boolean;
   readonly draft: InstructionsDraft | undefined;
   readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+  readonly onSaved?: (entry: AgentInstructionsEntry) => void;
   readonly onRefresh: () => void;
+  readonly onShareSections?: () => void;
 }) {
   const write = useAtomCommand(instructionsEnvironment.write);
   return (
@@ -442,7 +559,9 @@ function LocalInstructionsCard(props: {
       permitted={props.permitted}
       draft={props.draft}
       onDraft={props.onDraft}
+      {...(props.onSaved === undefined ? {} : { onSaved: props.onSaved })}
       onRefresh={props.onRefresh}
+      {...(props.onShareSections === undefined ? {} : { onShareSections: props.onShareSections })}
       onSave={async (text, expectedUpdatedAt) =>
         write({
           environmentId: props.environmentId,
@@ -467,6 +586,7 @@ function SyncedInstructionsCard(props: {
   readonly permitted: boolean;
   readonly draft: InstructionsDraft | undefined;
   readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+  readonly onSaved?: (entry: SyncedInstructionsEntry) => void;
   readonly onRefresh: () => void;
 }) {
   const writeShared = useAtomCommand(instructionsEnvironment.writeShared);
@@ -479,6 +599,7 @@ function SyncedInstructionsCard(props: {
       permitted={props.permitted}
       draft={props.draft}
       onDraft={props.onDraft}
+      {...(props.onSaved === undefined ? {} : { onSaved: props.onSaved })}
       onRefresh={props.onRefresh}
       onSave={async (text, expectedUpdatedAt) =>
         writeShared({
@@ -502,7 +623,9 @@ function InstructionsEditorCard<T extends InstructionsEntryLike>(props: {
   readonly permitted: boolean;
   readonly draft: InstructionsDraft | undefined;
   readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+  readonly onSaved?: (entry: T) => void;
   readonly onRefresh: () => void;
+  readonly onShareSections?: () => void;
   readonly onSave: (
     text: string,
     expectedUpdatedAt: string | null | undefined,
@@ -533,6 +656,7 @@ function InstructionsEditorCard<T extends InstructionsEntryLike>(props: {
     setSaving(false);
     if (result._tag === "Success") {
       setWritten({ entry: result.value.entry, over: props.read });
+      props.onSaved?.(result.value.entry);
       props.onDraft(undefined);
       return;
     }
@@ -603,6 +727,17 @@ function InstructionsEditorCard<T extends InstructionsEntryLike>(props: {
             onPress={() => void save(false)}
           />
         </View>
+        {props.onShareSections !== undefined && draft === undefined ? (
+          <View className="flex-row justify-start">
+            <Button
+              label={gt`Share sections…`}
+              tone="secondary"
+              size="compact"
+              disabled={saving}
+              onPress={props.onShareSections}
+            />
+          </View>
+        ) : null}
         {oversized ? (
           <Text className="text-xs leading-normal text-warning-foreground">
             {gt`Instructions over ${{ limit: formatCapacity(props.warnBytes, locale, m) }} crowd the agent's context. They still save.`}
@@ -646,5 +781,133 @@ function InstructionsEditorCard<T extends InstructionsEntryLike>(props: {
         ) : null}
       </View>
     </SettingsSection>
+  );
+}
+
+function ShareSectionsSheet(props: {
+  readonly localText: string;
+  readonly sharedText: string;
+  readonly onClose: () => void;
+  readonly onApply: (result: {
+    readonly nextSharedText: string;
+    readonly nextLocalText: string;
+  }) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const sections = useMemo(
+    () =>
+      parseInstructionSections(props.localText, {
+        introduction: gt`Introduction`,
+        untitled: gt`Untitled section`,
+      }),
+    [props.localText, gt],
+  );
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
+    () =>
+      new Set(sections.filter((section) => section.defaultSelected).map((section) => section.id)),
+  );
+  const [saving, setSaving] = useState(false);
+
+  const toggleSection = (id: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const split = useMemo(
+    () =>
+      splitInstructionsBySelection({
+        sections,
+        selectedIds,
+        existingSharedText: props.sharedText,
+      }),
+    [sections, selectedIds, props.sharedText],
+  );
+
+  const handleConfirm = async () => {
+    if (split.movedCount === 0 || saving) return;
+    setSaving(true);
+    const ok = await props.onApply({
+      nextSharedText: split.nextSharedText,
+      nextLocalText: split.nextLocalText,
+    });
+    setSaving(false);
+    if (ok) props.onClose();
+  };
+
+  return (
+    <Sheet
+      title={gt`Share sections across all machines`}
+      onClose={props.onClose}
+      dismissDisabled={saving}
+      opensExpanded
+    >
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerClassName="gap-4 px-5 pt-2 pb-8"
+      >
+        <Text className="text-sm leading-normal text-foreground-muted">
+          <T>
+            Pick which sections from This machine to move into All my machines. Sections mentioning
+            hostnames, IPs, ssh, or local paths are unchecked automatically so they stay local.
+          </T>
+        </Text>
+        {sections.length === 0 ? (
+          <Text className="text-sm text-foreground-muted">
+            <T>This machine has no instructions to split yet.</T>
+          </Text>
+        ) : (
+          <ListSection>
+            {sections.map((section) => {
+              const snippetLines = section.content.split("\n");
+              const bodyLines = section.isPreamble ? snippetLines : snippetLines.slice(1);
+              const previewText = bodyLines
+                .map((line) => line.trim())
+                .filter((line) => line.length > 0)
+                .slice(0, 2)
+                .join(" ");
+              return (
+                <ListToggleRow
+                  key={section.id}
+                  label={section.heading}
+                  description={
+                    section.machineSpecificReasons.length > 0
+                      ? gt`Machine-specific: ${{ reasons: section.machineSpecificReasons.join(", ") }}`
+                      : previewText
+                  }
+                  value={selectedIds.has(section.id)}
+                  disabled={saving}
+                  onValueChange={(next) => toggleSection(section.id, next)}
+                />
+              );
+            })}
+          </ListSection>
+        )}
+        <View className="flex-row justify-end gap-2 pt-2">
+          <Button
+            label={gt`Cancel`}
+            tone="secondary"
+            size="compact"
+            disabled={saving}
+            onPress={props.onClose}
+          />
+          <Button
+            label={
+              split.movedCount === 0
+                ? gt`Move to All my machines`
+                : gt`Move ${{ count: split.movedCount }} to All my machines`
+            }
+            tone="primary"
+            size="compact"
+            disabled={saving || split.movedCount === 0}
+            loading={saving}
+            onPress={() => void handleConfirm()}
+          />
+        </View>
+      </ScrollView>
+    </Sheet>
   );
 }

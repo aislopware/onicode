@@ -138,6 +138,9 @@ describe("device prelude", () => {
         await device.command.trace({ action: "start", path: "./s.trace" });
         await device.command.artifacts();
         await device.command.capabilities();
+        await device.command.debugSymbols({ artifact: "./a.ips", dsym: "./App.dSYM" });
+        await device.command.metroReload({ metroPort: 8081 });
+        await device.iosDiag({ op: "fps", duration_secs: 5 });
       `);
         assert.deepStrictEqual(
           calls.map((call) => call.op),
@@ -150,6 +153,9 @@ describe("device prelude", () => {
             "device.command.trace",
             "device.command.artifacts",
             "device.command.capabilities",
+            "device.command.debugSymbols",
+            "device.command.metroReload",
+            "device.iosDiag",
           ],
         );
         assert.deepStrictEqual(calls[0]?.args, { args: [{ area: "frames" }] });
