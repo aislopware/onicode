@@ -505,7 +505,9 @@ export interface FakeClaudeQueryOptions {
   readonly onStopTask?: QueryHook<string>;
   readonly onBackgroundTasks?: QueryHook<string, boolean>;
   readonly onForkSession?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["forkSession"];
-  readonly mcp?: Partial<Pick<ClaudeAdapter.ClaudeAgentSdkQuerySession, "mcpServerStatus">>;
+  readonly mcp?: Partial<
+    Pick<ClaudeAdapter.ClaudeAgentSdkQuerySession, "mcpServerStatus" | "unavailableMcpServers">
+  >;
   readonly subagentLaunchToolUseId?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["subagentLaunchToolUseId"];
   readonly subagentModel?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["subagentModel"];
   readonly onInterrupt?: (
@@ -929,6 +931,9 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         reloadOutputStyles: Effect.die("ClaudeQueryFake: unexpected reloadOutputStyles"),
         toggleMcpServer: () => Effect.void,
         clearMcpServerAuth: () => Effect.void,
+        ...(options.mcp?.unavailableMcpServers === undefined
+          ? {}
+          : { unavailableMcpServers: options.mcp.unavailableMcpServers }),
         interrupt: Effect.suspend(() => {
           interruptCount += 1;
           return options.onInterrupt?.(controller, processIndex) ?? Effect.void;
