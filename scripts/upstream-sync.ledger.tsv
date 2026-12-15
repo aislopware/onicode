@@ -9965,3 +9965,4 @@ a503aee062	take	fix(shared): find in decomposed text no longer matches part of a
 caccc68e72	skip	Removed T3 Relay service (infra/relay/* and @distilled.cloud/axiom absent on Onicode)
 9a06b37f31	take	fix(mobile): PR highlighting reads spaced paths from the patch (#56747)
 f8bf4c2dd4	take	fix(web): Tcl file frames open at the line that follows the quoted path (#56734)
+a9da604b28	take	Ported MSVC/F#/VB terminal link line numbers
