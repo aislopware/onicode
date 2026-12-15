@@ -8,6 +8,7 @@ use url::Url;
 
 /// Endpoints that mint derivative credentials, escalate privileges, or access secret vaults.
 /// ALWAYS denied regardless of lease allowlist (defeats Red-Team B2 derivative-secret exfil).
+/// Matched against both root-relative paths AND relative-root prefixes (e.g. `/gitlab/api/v4/...`).
 const CREDENTIAL_MINTING_DENY_PATTERNS: &[(&str, &str)] = &[
     // GitLab token / rotation / deploy key minting
     ("POST", "/api/v4/user/personal_access_tokens"),
@@ -47,13 +48,10 @@ const DESTRUCTIVE_UNATTENDED_METHODS: &[&str] = &["DELETE"];
 /// Blocks RCE / proxy / CA / loader hijack variables (`NODE_OPTIONS`, `DYLD_*`, `GIT_SSH_COMMAND`, etc.).
 pub fn validate_env_var_name(name: &str) -> Result<(), String> {
     if name.is_empty()
-        || !name
-            .bytes()
-            .enumerate()
-            .all(|(i, b)| {
-                (i == 0 && (b.is_ascii_alphabetic() || b == b'_'))
-                    || (i > 0 && (b.is_ascii_alphanumeric() || b == b'_'))
-            })
+        || !name.bytes().enumerate().all(|(i, b)| {
+            (i == 0 && (b.is_ascii_alphabetic() || b == b'_'))
+                || (i > 0 && (b.is_ascii_alphanumeric() || b == b'_'))
+        })
     {
         return Err(format!("invalid env var syntax: {name}"));
     }
@@ -163,7 +161,10 @@ pub fn canonicalize_path(raw: &str) -> Result<String, String> {
     }
     let decoded_str = String::from_utf8(decoded).map_err(|_| "non-utf8 path".to_string())?;
     let mut segments: Vec<&str> = Vec::new();
-    for seg in decoded_str.split('/') {
+    for raw_seg in decoded_str.split('/') {
+        // Strip matrix/path parameters (`;...`, e.g. `/personal_access_tokens;foo=1`) so
+        // reverse proxies / servlet containers cannot route around path denylists.
+        let seg = raw_seg.split(';').next().unwrap_or(raw_seg);
         if seg.is_empty() || seg == "." {
             continue;
         }
@@ -282,6 +283,38 @@ fn has_credential_minting_aws_action(haystack: &str) -> bool {
     check(&decoded)
 }
 
+fn has_credential_minting_graphql(body: &[u8]) -> bool {
+    let Ok(s) = std::str::from_utf8(body) else {
+        return false;
+    };
+    let lower = s.to_ascii_lowercase();
+    if !lower.contains("mutation") {
+        return false;
+    }
+    const BLOCKED_MUTATIONS: &[&str] = &[
+        "personalaccesstoken",
+        "createaccesstoken",
+        "createtoken",
+        "rotatetoken",
+        "createdeploykey",
+        "createsshkey",
+        "addsshkey",
+        "createapikey",
+        "rotateapikey",
+        "impersonationtoken",
+    ];
+    BLOCKED_MUTATIONS.iter().any(|m| lower.contains(m))
+}
+
+fn matches_deny_pattern_with_prefix(deny_pattern: &str, path: &str) -> bool {
+    if path_glob_matches(deny_pattern, path) {
+        return true;
+    }
+    // Also catch self-hosted relative-root prefixes (e.g. `/gitlab/api/v4/...`, `/bw/identity/connect/token`).
+    let prefixed = format!("/**{deny_pattern}");
+    path_glob_matches(&prefixed, path)
+}
+
 /// Request attributes checked by [`evaluate_http_request_with_body`].
 pub struct HttpPolicyRequest<'a> {
     pub host: &'a str,
@@ -295,6 +328,7 @@ pub struct HttpPolicyRequest<'a> {
 
 /// Evaluate whether `(host, port, method, path)` is permitted under `routes`.
 /// When `unattended` is true, destructive methods (`DELETE`) are always denied.
+#[cfg(test)]
 pub fn evaluate_http_request(
     routes: &[RouteRule],
     host: &str,
@@ -347,7 +381,14 @@ pub fn evaluate_http_request_with_body(
         return PolicyVerdict::Deny("form body parameter '_method' override is forbidden".into());
     }
 
-    // Hard block credential-minting endpoints regardless of route allowlist (also strip `.json`/`.xml` suffixes).
+    // Hard block credential-minting endpoints regardless of route allowlist (also strip `.json`/`.xml`
+    // suffixes, `;` matrix params, relative-root prefixes, and GraphQL token-minting mutations).
+    if let Some(b) = req.body
+        && (clean_path.ends_with("/graphql") || clean_path == "/graphql")
+        && has_credential_minting_graphql(b)
+    {
+        return PolicyVerdict::Deny("credential-minting GraphQL mutation denied".into());
+    }
     let stripped_path = strip_format_extension(&clean_path);
     for &(deny_m, deny_p) in CREDENTIAL_MINTING_DENY_PATTERNS {
         if deny_p == "/" {
@@ -369,7 +410,8 @@ pub fn evaluate_http_request_with_body(
             continue;
         }
         if deny_m == method_up
-            && (path_glob_matches(deny_p, &clean_path) || path_glob_matches(deny_p, &stripped_path))
+            && (matches_deny_pattern_with_prefix(deny_p, &clean_path)
+                || matches_deny_pattern_with_prefix(deny_p, &stripped_path))
         {
             return PolicyVerdict::Deny(format!(
                 "credential-minting endpoint denied: {method_up} {clean_path}"
@@ -453,9 +495,7 @@ pub fn validate_git_receive_pack(
         if !allowed_ref_prefixes.is_empty()
             && !allowed_ref_prefixes.iter().any(|p| ref_name.starts_with(p))
         {
-            return PolicyVerdict::Deny(format!(
-                "push to ref {ref_name} outside allowed prefixes"
-            ));
+            return PolicyVerdict::Deny(format!("push to ref {ref_name} outside allowed prefixes"));
         }
     }
     PolicyVerdict::Allow
@@ -474,9 +514,18 @@ mod tests {
             path_globs: vec!["/api/v4/**".into()],
             template: "gitlab".into(),
             tier: 1,
+            allow_private_ip: false,
         }];
         assert_eq!(
-            evaluate_http_request(&routes, "gitlab.example.com", 443, "GET", "/api/v4/projects", None, false),
+            evaluate_http_request(
+                &routes,
+                "gitlab.example.com",
+                443,
+                "GET",
+                "/api/v4/projects",
+                None,
+                false
+            ),
             PolicyVerdict::Allow
         );
         assert!(matches!(
@@ -511,7 +560,9 @@ mod tests {
         let make_pkt = |s: &str| format!("{:04x}{s}", s.len() + 4);
         let ok_body = format!(
             "{}0000",
-            make_pkt("1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/heads/agent/fix\0report-status\n")
+            make_pkt(
+                "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/heads/agent/fix\0report-status\n"
+            )
         );
         assert_eq!(
             validate_git_receive_pack(ok_body.as_bytes(), &["refs/heads/agent/".into()], false),
@@ -520,7 +571,9 @@ mod tests {
 
         let main_body = format!(
             "{}0000",
-            make_pkt("1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/heads/main\n")
+            make_pkt(
+                "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/heads/main\n"
+            )
         );
         assert!(matches!(
             validate_git_receive_pack(main_body.as_bytes(), &[], false),
@@ -529,7 +582,9 @@ mod tests {
 
         let del_body = format!(
             "{}0000",
-            make_pkt("1111111111111111111111111111111111111111 0000000000000000000000000000000000000000 refs/heads/agent/fix\n")
+            make_pkt(
+                "1111111111111111111111111111111111111111 0000000000000000000000000000000000000000 refs/heads/agent/fix\n"
+            )
         );
         assert!(matches!(
             validate_git_receive_pack(del_body.as_bytes(), &[], false),
@@ -546,17 +601,38 @@ mod tests {
             path_globs: vec!["/**".into()],
             template: "default".into(),
             tier: 1,
+            allow_private_ip: false,
         }];
         for (m, p) in [
             ("POST", "/api/v4/user/personal%5faccess%5ftokens"),
             ("POST", "/api/v4/user/personal_access_tokens.json"),
             ("POST", "/api/v4//user/personal_access_tokens/"),
+            ("POST", "/gitlab/api/v4/user/personal_access_tokens"),
+            ("POST", "/api/v4/user/personal_access_tokens;v=1"),
             ("POST", "/api/v4/personal_access_tokens/self/rotate"),
             ("PUT", "/client/v4/user/tokens/abc/value"),
         ] {
             let d = evaluate_http_request(&routes, "gitlab.example.com", 443, m, p, None, false);
-            assert!(matches!(d, PolicyVerdict::Deny(_)), "expected deny for {m} {p}");
+            assert!(
+                matches!(d, PolicyVerdict::Deny(_)),
+                "expected deny for {m} {p}"
+            );
         }
+        let gql_mint = evaluate_http_request_with_body(
+            &routes,
+            &HttpPolicyRequest {
+                host: "gitlab.example.com",
+                port: 443,
+                method: "POST",
+                path: "/api/graphql",
+                query: None,
+                body: Some(
+                    b"{\"query\":\"mutation { personalAccessTokenCreate(input:{}) { token } }\"}",
+                ),
+                unattended: false,
+            },
+        );
+        assert!(matches!(gql_mint, PolicyVerdict::Deny(_)));
         // `_method=DELETE` override must be blocked in query or form body.
         let method_override_q = evaluate_http_request_with_body(
             &routes,

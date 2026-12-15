@@ -4,7 +4,9 @@
 //! Arbitrary binaries/args from untrusted P_user are strictly forbidden to prevent separate-UID escape
 //! and zero-exposure exfiltration via `/bin/sh`, `/usr/bin/rev`, `curl`, etc.
 
+use std::path::PathBuf;
 use std::process::Stdio;
+
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -17,11 +19,62 @@ pub enum SealedActionTemplate {
 }
 
 impl SealedActionTemplate {
-    pub fn binary_path(self) -> &'static str {
-        match self {
-            Self::AdbPair => "/opt/homebrew/bin/adb",
+    pub fn from_name(name: &str) -> Result<Self, BrokerError> {
+        match name.trim() {
+            "adb_pair" => Ok(Self::AdbPair),
+            other => Err(BrokerError::PolicyDenied(format!(
+                "unknown sealed action template '{other}'"
+            ))),
         }
     }
+
+    pub fn resolve_binary_path(self) -> Result<PathBuf, BrokerError> {
+        match self {
+            Self::AdbPair => resolve_adb_binary(),
+        }
+    }
+}
+
+fn resolve_adb_binary() -> Result<PathBuf, BrokerError> {
+    if let Ok(explicit) = std::env::var("ONICODE_ADB_PATH")
+        && !explicit.trim().is_empty()
+    {
+        let p = PathBuf::from(explicit.trim());
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+    for env_key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Ok(sdk) = std::env::var(env_key)
+            && !sdk.trim().is_empty()
+        {
+            let p = PathBuf::from(sdk.trim()).join("platform-tools").join("adb");
+            if p.is_file() {
+                return Ok(p);
+            }
+        }
+    }
+    for fixed in [
+        "/opt/homebrew/bin/adb",
+        "/usr/local/bin/adb",
+        "/usr/bin/adb",
+    ] {
+        let p = PathBuf::from(fixed);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let p = dir.join("adb");
+            if p.is_file() {
+                return Ok(p);
+            }
+        }
+    }
+    Err(BrokerError::Sys(
+        "adb binary not found (set ONICODE_ADB_PATH or ANDROID_HOME)".into(),
+    ))
 }
 
 #[derive(Debug, Clone)]
@@ -60,13 +113,18 @@ pub async fn run_sealed_action(
     scrubber: &SecretScrubber,
 ) -> Result<SealedActionOutput, BrokerError> {
     validate_action_spec(spec)?;
+    let bin = spec.template.resolve_binary_path()?;
     let args = match spec.template {
         SealedActionTemplate::AdbPair => vec!["pair".to_string(), spec.target_host_port.clone()],
     };
-    let tmp_home = std::env::temp_dir().join(format!("oni-sealed-{}", std::process::id()));
+    let tmp_home = std::env::temp_dir().join(format!(
+        "oni-sealed-{}-{}",
+        std::process::id(),
+        crate::leases::generate_id("a").unwrap_or_else(|_| "0".into())
+    ));
     let _ = std::fs::create_dir_all(&tmp_home);
 
-    let mut cmd = Command::new(spec.template.binary_path());
+    let mut cmd = Command::new(&bin);
     cmd.args(&args)
         .env_clear()
         .env("HOME", &tmp_home)
@@ -78,7 +136,7 @@ pub async fn run_sealed_action(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| BrokerError::Sys(format!("spawn sealed action failed: {e}")))?;
+        .map_err(|e| BrokerError::Sys(format!("spawn {} failed: {e}", bin.display())))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(stdin_secret).await;
@@ -118,6 +176,11 @@ mod tests {
             timeout_secs: 10,
         };
         assert!(validate_action_spec(&good).is_ok());
+        assert_eq!(
+            SealedActionTemplate::from_name("adb_pair").unwrap(),
+            SealedActionTemplate::AdbPair
+        );
+        assert!(SealedActionTemplate::from_name("sh").is_err());
 
         let flag_injection = SealedActionSpec {
             template: SealedActionTemplate::AdbPair,

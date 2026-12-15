@@ -2,23 +2,31 @@ use minicbor::{Decode, Encode};
 
 use crate::{MAX_SECURITY_OBJECT_BYTES, ProtoError, ProtoResult};
 
-/// Encode a protocol object to deterministic positional-array CBOR.
-pub fn encode_canonical<T: Encode<()>>(value: &T) -> ProtoResult<Vec<u8>> {
+/// Encode a protocol object to deterministic positional-array CBOR with a custom size cap.
+pub fn encode_canonical_with_limit<T: Encode<()>>(
+    value: &T,
+    max_bytes: usize,
+) -> ProtoResult<Vec<u8>> {
     let bytes = minicbor::to_vec(value).map_err(|e| ProtoError::CborEncode(e.to_string()))?;
-    if bytes.len() > MAX_SECURITY_OBJECT_BYTES {
+    if bytes.len() > max_bytes {
         return Err(ProtoError::ObjectTooLarge);
     }
     Ok(bytes)
 }
 
-/// Decode a security object and strictly verify canonical encoding by round-tripping
-/// `decode -> re-encode -> exact byte comparison`. Any trailing bytes, indefinite lengths,
-/// non-minimal integers, or unknown fields are rejected.
-pub fn decode_canonical<T>(bytes: &[u8]) -> ProtoResult<T>
+/// Encode a protocol object to deterministic positional-array CBOR.
+pub fn encode_canonical<T: Encode<()>>(value: &T) -> ProtoResult<Vec<u8>> {
+    encode_canonical_with_limit(value, MAX_SECURITY_OBJECT_BYTES)
+}
+
+/// Decode a security object with a custom size cap and strictly verify canonical encoding by
+/// round-tripping `decode -> re-encode -> exact byte comparison`. Any trailing bytes, indefinite
+/// lengths, non-minimal integers, or unknown fields are rejected.
+pub fn decode_canonical_with_limit<T>(bytes: &[u8], max_bytes: usize) -> ProtoResult<T>
 where
     for<'b> T: Decode<'b, ()> + Encode<()>,
 {
-    if bytes.len() > MAX_SECURITY_OBJECT_BYTES {
+    if bytes.len() > max_bytes {
         return Err(ProtoError::ObjectTooLarge);
     }
     let value: T = minicbor::decode(bytes).map_err(|e| ProtoError::CborDecode(e.to_string()))?;
@@ -27,6 +35,15 @@ where
         return Err(ProtoError::NonCanonicalCbor);
     }
     Ok(value)
+}
+
+/// Decode a security object and strictly verify canonical encoding by round-tripping
+/// `decode -> re-encode -> exact byte comparison`.
+pub fn decode_canonical<T>(bytes: &[u8]) -> ProtoResult<T>
+where
+    for<'b> T: Decode<'b, ()> + Encode<()>,
+{
+    decode_canonical_with_limit(bytes, MAX_SECURITY_OBJECT_BYTES)
 }
 
 #[cfg(test)]

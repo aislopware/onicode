@@ -7,7 +7,10 @@
 use std::io::Read;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
-use base64::{Engine as _, engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL}};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL},
+};
 
 pub const REDACTED_MARKER: &[u8] = b"[REDACTED_SECRET]";
 pub const MAX_DECOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
@@ -56,10 +59,16 @@ impl SecretScrubber {
                     _ => 3,
                 };
                 let trailing_rem = padded.len() % 3;
-                let end_trim = if trailing_rem == 0 { 0 } else { 4 - (trailing_rem + 1) + 1 };
+                let end_trim = if trailing_rem == 0 {
+                    0
+                } else {
+                    4 - (trailing_rem + 1) + 1
+                };
                 for enc in [std_b64, url_b64] {
                     let clean = enc.trim_end_matches('=');
-                    let end = clean.len().saturating_sub(if trailing_rem == 0 { 0 } else { 1 });
+                    let end = clean
+                        .len()
+                        .saturating_sub(if trailing_rem == 0 { 0 } else { 1 });
                     let _ = end_trim;
                     if end > start && (end - start) >= 6 {
                         patterns.push(clean.as_bytes()[start..end].to_vec());
@@ -214,7 +223,8 @@ mod tests {
         let secret = b"cf-secret-token-123456";
         let scrubber = SecretScrubber::new(&[secret]);
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        gz.write_all(b"{\"echo\":\"cf-secret-token-123456\"}").unwrap();
+        gz.write_all(b"{\"echo\":\"cf-secret-token-123456\"}")
+            .unwrap();
         let compressed = gz.finish().unwrap();
 
         let decoded = decode_content_encoding(Some("gzip"), &compressed).unwrap();

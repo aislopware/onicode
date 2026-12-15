@@ -1,10 +1,13 @@
 //! Process hardening, parent-directory ownership checks, UDS peer UID verification,
-//! and separate-UID daemon installation (macOS LaunchDaemon / Linux systemd).
+//! separate-UID daemon installation (macOS LaunchDaemon / Linux systemd), and macOS
+//! Developer ID signature verification for upgrades.
 //! This is the ONLY module in the workspace permitted to call `unsafe` OS syscalls.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
 
 use crate::BrokerError;
 
@@ -31,8 +34,8 @@ pub fn harden_process() {
 }
 
 /// Verify that `path` and every ancestor directory up to `/` is owned by root (uid 0)
-/// and NOT group/world writable. Used in production mode before starting the broker daemon
-/// so a same-UID agent can never swap the binary or config.
+/// and NOT group/world writable. Used in isolated production mode before starting the broker
+/// daemon so a same-UID agent can never swap the binary or config.
 pub fn verify_root_owned_ancestry(path: &Path) -> Result<(), BrokerError> {
     let canonical = fs::canonicalize(path)
         .map_err(|e| BrokerError::Sys(format!("cannot canonicalize {}: {e}", path.display())))?;
@@ -74,8 +77,11 @@ pub fn current_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-/// Verify that a connected Unix domain socket peer's UID matches `allowed_uid`.
-pub fn check_peer_uid(stream: &tokio::net::UnixStream, allowed_uid: u32) -> Result<u32, BrokerError> {
+/// Verify that a connected Unix domain socket peer's UID matches `allowed_uid` or root (0).
+pub fn check_peer_uid(
+    stream: &tokio::net::UnixStream,
+    allowed_uid: u32,
+) -> Result<u32, BrokerError> {
     let cred = stream
         .peer_cred()
         .map_err(|e| BrokerError::Sys(format!("peer_cred failed: {e}")))?;
@@ -88,10 +94,61 @@ pub fn check_peer_uid(stream: &tokio::net::UnixStream, allowed_uid: u32) -> Resu
     Ok(uid)
 }
 
+/// Compute lowercase hex SHA-256 of a file (used for binary version/drift checks).
+pub fn compute_file_sha256(path: &Path) -> Result<String, BrokerError> {
+    let bytes = fs::read(path)
+        .map_err(|e| BrokerError::Sys(format!("read {} for sha256: {e}", path.display())))?;
+    Ok(hex::encode(Sha256::digest(&bytes)))
+}
+
+/// Verify a candidate broker binary's macOS Developer ID signature + TeamIdentifier before
+/// replacing the root-owned `/Library/Application Support/Onicode/onicode-broker` binary.
+#[cfg(target_os = "macos")]
+pub fn verify_macos_developer_id_signature(
+    binary: &Path,
+    expected_team_id: &str,
+) -> Result<(), BrokerError> {
+    use std::process::Command;
+    let verify = Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "--deep"])
+        .arg(binary)
+        .output()
+        .map_err(|e| BrokerError::Sys(format!("codesign --verify failed: {e}")))?;
+    if !verify.status.success() {
+        return Err(BrokerError::Unauthorized(format!(
+            "codesign verification failed for {}: {}",
+            binary.display(),
+            String::from_utf8_lossy(&verify.stderr).trim()
+        )));
+    }
+    let info = Command::new("/usr/bin/codesign")
+        .args(["-dv", "--verbose=2"])
+        .arg(binary)
+        .output()
+        .map_err(|e| BrokerError::Sys(format!("codesign -dv failed: {e}")))?;
+    if !info.status.success() {
+        return Err(BrokerError::Unauthorized(format!(
+            "codesign inspect failed for {}",
+            binary.display()
+        )));
+    }
+    // `codesign -dv` prints metadata to stderr.
+    let stderr = String::from_utf8_lossy(&info.stderr);
+    let expected_line = format!("TeamIdentifier={expected_team_id}");
+    if !stderr.lines().any(|l| l.trim() == expected_line) {
+        return Err(BrokerError::Unauthorized(format!(
+            "candidate binary {} does not match expected {expected_line}",
+            binary.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Non-volatile separate-UID state directory (`0700 _onicode-broker`).
 pub fn default_production_state_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
-        PathBuf::from("/var/db/onicode-broker")
+        PathBuf::from("/var/db/onicode-broker/state")
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -99,10 +156,13 @@ pub fn default_production_state_dir() -> PathBuf {
     }
 }
 
+/// Non-volatile separate-UID control socket path.
+/// On macOS, `/var/run` is tmpfs-cleared on reboot (breaking non-root LaunchDaemons with KeepAlive),
+/// so we place `run/` inside `/var/db/onicode-broker/run/` (`0755 _onicode-broker:_onicode-broker`).
 pub fn default_production_socket_path() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
-        PathBuf::from("/var/run/onicode-broker/control.sock")
+        PathBuf::from("/var/db/onicode-broker/run/control.sock")
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -110,6 +170,25 @@ pub fn default_production_socket_path() -> PathBuf {
     }
 }
 
+/// Tier A (`--managed`, default-on) state directory inside user's private Onicode userdata dir
+/// (never `$TMPDIR`).
+pub fn default_managed_state_dir() -> PathBuf {
+    if let Ok(state_dir) = std::env::var("ONICODE_BROKER_STATE_DIR")
+        && !state_dir.trim().is_empty()
+    {
+        return PathBuf::from(state_dir);
+    }
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/tmp"));
+    home.join(".onicode").join("userdata").join("broker")
+}
+
+pub fn default_managed_socket_path(state_dir: &Path) -> PathBuf {
+    state_dir.join("control.sock")
+}
+
+#[cfg(any(target_os = "macos", test))]
 pub fn render_launchd_plist(binary_path: &str, client_uid: u32) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -126,6 +205,10 @@ pub fn render_launchd_plist(binary_path: &str, client_uid: u32) -> String {
   <array>
     <string>{binary_path}</string>
     <string>serve</string>
+    <string>--state-dir</string>
+    <string>/var/db/onicode-broker/state</string>
+    <string>--socket</string>
+    <string>/var/db/onicode-broker/run/control.sock</string>
     <string>--client-uid</string>
     <string>{client_uid}</string>
   </array>
@@ -136,15 +219,16 @@ pub fn render_launchd_plist(binary_path: &str, client_uid: u32) -> String {
   <key>ProcessType</key>
   <string>Interactive</string>
   <key>StandardOutPath</key>
-  <string>/var/db/onicode-broker/broker.out.log</string>
+  <string>/var/db/onicode-broker/state/broker.out.log</string>
   <key>StandardErrorPath</key>
-  <string>/var/db/onicode-broker/broker.err.log</string>
+  <string>/var/db/onicode-broker/state/broker.err.log</string>
 </dict>
 </plist>
 "#
     )
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 pub fn render_systemd_unit(binary_path: &str, client_uid: u32) -> String {
     format!(
         r#"[Unit]
@@ -156,7 +240,7 @@ Type=simple
 User=onicode-broker
 Group=onicode-broker
 RuntimeDirectory=onicode-broker
-RuntimeDirectoryMode=0750
+RuntimeDirectoryMode=0755
 StateDirectory=onicode-broker
 StateDirectoryMode=0700
 ExecStart={binary_path} serve --client-uid {client_uid}
@@ -174,4 +258,22 @@ LimitCORE=0
 WantedBy=multi-user.target
 "#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daemon_manifests_use_non_volatile_macos_socket_and_0755_linux_runtime_dir() {
+        let plist =
+            render_launchd_plist("/Library/Application Support/Onicode/onicode-broker", 501);
+        assert!(plist.contains("<string>_onicode-broker</string>"));
+        assert!(plist.contains("/var/db/onicode-broker/run/control.sock"));
+        assert!(!plist.contains("/var/run/onicode-broker"));
+
+        let unit = render_systemd_unit("/usr/local/libexec/onicode-broker", 1000);
+        assert!(unit.contains("RuntimeDirectoryMode=0755"));
+        assert!(unit.contains("StateDirectoryMode=0700"));
+    }
 }

@@ -3,11 +3,13 @@
 //! RAM-only Active Secret Lease Store:
 //! - Holds zeroizable secret buffers (`Zeroizing<Vec<u8>>`) strictly in RAM
 //! - Generates 192-bit random placeholders `oni_sec_v1_<b64url>` independent of secret bytes
+//! - Binds each lease to a per-lease 192-bit `caller_token` and `thread_id` inside the broker
 //! - Enforces idle TTL, max TTL, time windows, request/byte/distinct-path budgets
 //! - Overnight Pass uses a per-pass data key that is crypto-shredded on expiry/revoke
-//! - Honey Secrets tripwire immediately kills ALL unattended grants & emits critical alert!
+//! - Cleans up ephemeral SSH agent Unix sockets automatically on revoke/expiry
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
@@ -15,19 +17,12 @@ use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, aead::Aead};
 use oni_proto::types::{BudgetSpec, LifetimeSpec, RouteRule};
 use rand::{TryRng as _, rngs::SysRng};
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::BrokerError;
 
 pub const PLACEHOLDER_PREFIX: &str = "oni_sec_v1_";
-
-/// Decoy secret identifiers; touching any of these triggers immediate kill of all unattended grants.
-pub const HONEY_SECRET_NAMES: &[&str] = &[
-    "AWS_PROD_ROOT",
-    "BITWARDEN_MASTER_RECOVERY",
-    "COMPANY_ROOT_SIGNING_KEY",
-    "PROD_DB_SUPERUSER_ROOT",
-];
 
 pub fn now_unix_secs() -> u64 {
     SystemTime::now()
@@ -42,6 +37,14 @@ pub fn generate_placeholder() -> Result<String, BrokerError> {
         .try_fill_bytes(&mut bytes)
         .map_err(|e| BrokerError::Crypto(format!("os rng failed: {e}")))?;
     Ok(format!("{PLACEHOLDER_PREFIX}{}", B64URL.encode(bytes)))
+}
+
+pub fn generate_caller_token() -> Result<String, BrokerError> {
+    let mut bytes = [0u8; 24]; // 192 bits
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|e| BrokerError::Crypto(format!("os rng failed: {e}")))?;
+    Ok(format!("oni_tok_{}", B64URL.encode(bytes)))
 }
 
 pub fn generate_id(prefix: &str) -> Result<String, BrokerError> {
@@ -59,14 +62,42 @@ pub struct LeaseField {
     pub placeholder: String,
     /// True for hidden/password/SSH fields; false for text fields (e.g. email/account id).
     pub is_secret: bool,
+    #[zeroize(skip)]
+    pub kind: u8,
     /// Plaintext bytes (only in RAM; for Overnight Pass sealed under `pass_key`).
     pub value: Vec<u8>,
+}
+
+/// Drop guard that immediately signals shutdown and removes an ephemeral SSH agent socket file.
+pub struct SshAgentHandle {
+    pub socket_path: PathBuf,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+}
+
+impl SshAgentHandle {
+    pub fn new(socket_path: PathBuf, shutdown_tx: oneshot::Sender<()>) -> Self {
+        Self {
+            socket_path,
+            shutdown_tx: Some(shutdown_tx),
+        }
+    }
+}
+
+impl Drop for SshAgentHandle {
+    fn drop(&mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        let _ = std::fs::remove_file(&self.socket_path);
+    }
 }
 
 pub struct ActiveLease {
     pub grant_id: String,
     pub item_label: String,
     pub thread_id: String,
+    /// 192-bit bearer token bound to the originating thread/server caller.
+    pub caller_token: String,
     pub scheduled_task_id: Option<String>,
     pub unattended: bool,
     pub pass_id: Option<String>,
@@ -80,6 +111,7 @@ pub struct ActiveLease {
     pub bytes_used: u64,
     pub distinct_paths: HashSet<String>,
     pub fields: Vec<LeaseField>,
+    pub ssh_agent: Option<SshAgentHandle>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,6 +127,8 @@ pub struct LeaseSummary {
     pub expires_at: u64,
     pub requests_used: u32,
     pub max_requests: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_auth_sock: Option<String>,
 }
 
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -105,7 +139,6 @@ pub struct OvernightPassKey {
 }
 
 pub struct PendingRequestState {
-    pub request_id: Vec<u8>,
     pub desc_hash: [u8; 32],
     pub signed_descriptor_cbor: Vec<u8>,
     pub descriptor: oni_proto::types::Descriptor,
@@ -124,14 +157,9 @@ pub struct LeaseManager {
 }
 
 impl LeaseManager {
-    pub fn is_honey_secret(name_or_item: &str) -> bool {
-        let up = name_or_item.trim().to_ascii_uppercase();
-        HONEY_SECRET_NAMES.iter().any(|h| up.contains(h))
-    }
-
     /// Create an Overnight Pass per-pass encryption key in RAM (crypto-shredded on expiry/revoke).
     pub fn create_overnight_pass(&mut self, max_secs: u64) -> Result<String, BrokerError> {
-        let clamped = max_secs.min(12 * 3600);
+        let clamped = max_secs.clamp(60, 12 * 3600);
         let pass_id = generate_id("pass")?;
         let mut key = [0u8; 32];
         SysRng
@@ -179,7 +207,9 @@ impl LeaseManager {
             .overnight_passes
             .get(pass_id)
             .filter(|p| p.expires_at > now)
-            .ok_or_else(|| BrokerError::LeaseExpired("overnight pass expired or shredded".into()))?;
+            .ok_or_else(|| {
+                BrokerError::LeaseExpired("overnight pass expired or shredded".into())
+            })?;
         if sealed.len() < 12 + 16 {
             return Err(BrokerError::Crypto("truncated pass ciphertext".into()));
         }
@@ -194,7 +224,7 @@ impl LeaseManager {
 
     /// Crypto-shred an Overnight Pass key and remove all leases tied to it.
     pub fn shred_overnight_pass(&mut self, pass_id: &str) -> usize {
-        self.overnight_passes.remove(pass_id); // ZeroizeOnDrop wipes 32-byte key immediately!
+        self.overnight_passes.remove(pass_id);
         let to_remove: Vec<String> = self
             .leases
             .iter()
@@ -224,17 +254,67 @@ impl LeaseManager {
             for field in &lease.fields {
                 self.placeholder_index.remove(&field.placeholder);
             }
-            // ActiveLease fields drop here -> ZeroizeOnDrop wipes secret bytes!
+            // ActiveLease drops here -> ZeroizeOnDrop wipes secret bytes & SshAgentHandle closes socket!
             true
         } else {
             false
         }
     }
 
+    /// Authorize a control-plane caller against a lease's `thread_id` and/or `caller_token`.
+    /// Standing/unattended grants scoped to a `scheduled_task_id` must match that task when supplied.
+    pub fn authorize_lease_caller(
+        &self,
+        grant_id: &str,
+        thread_id: Option<&str>,
+        caller_token: Option<&str>,
+        scheduled_task_id: Option<&str>,
+    ) -> Result<(), BrokerError> {
+        let lease = self
+            .leases
+            .get(grant_id)
+            .ok_or_else(|| BrokerError::LeaseExpired(format!("grant {grant_id} not active")))?;
+
+        // If caller supplies the exact per-lease 192-bit bearer token, always authorize.
+        if let Some(tok) = caller_token
+            && !tok.is_empty()
+        {
+            if subtle::ConstantTimeEq::ct_eq(tok.as_bytes(), lease.caller_token.as_bytes()).into() {
+                return Ok(());
+            }
+            return Err(BrokerError::Unauthorized(
+                "invalid callerToken for requested lease".into(),
+            ));
+        }
+
+        // Otherwise enforce thread_id / scheduled_task_id isolation strictly inside broker!
+        if lease.unattended {
+            if let Some(ref pinned_task) = lease.scheduled_task_id
+                && scheduled_task_id != Some(pinned_task.as_str())
+                && thread_id != Some(lease.thread_id.as_str())
+            {
+                return Err(BrokerError::Unauthorized(format!(
+                    "standing grant {grant_id} is restricted to scheduledTaskId '{pinned_task}'"
+                )));
+            }
+            return Ok(());
+        }
+
+        if let Some(tid) = thread_id
+            && tid == lease.thread_id
+        {
+            return Ok(());
+        }
+
+        Err(BrokerError::Unauthorized(format!(
+            "lease {grant_id} is bound to another thread; supply matching threadId or callerToken"
+        )))
+    }
+
     /// Emergency / Honey-Secret kill switch: wipe ALL unattended leases and crypto-shred all Overnight Passes.
     pub fn kill_all_unattended(&mut self) -> usize {
         self.unattended_suspended = true;
-        self.overnight_passes.clear(); // ZeroizeOnDrop shreds every pass key
+        self.overnight_passes.clear();
         let to_remove: Vec<String> = self
             .leases
             .iter()
@@ -248,6 +328,10 @@ impl LeaseManager {
         count
     }
 
+    pub fn clear_unattended_suspension(&mut self) {
+        self.unattended_suspended = false;
+    }
+
     pub fn revoke_all(&mut self) -> usize {
         let count = self.leases.len();
         self.leases.clear();
@@ -256,8 +340,11 @@ impl LeaseManager {
         count
     }
 
-    /// Sweep expired leases and passes.
+    /// Sweep expired leases, passes, and pending approval requests.
     pub fn sweep_expired(&mut self, now: u64) {
+        self.pending_requests
+            .retain(|_, p| p.descriptor.expires_at > now);
+
         let expired_passes: Vec<String> = self
             .overnight_passes
             .iter()
@@ -284,7 +371,7 @@ impl LeaseManager {
     }
 
     /// Check lease validity, time window, and deduct budget.
-    /// If an unattended lease exceeds budget -> fail closed & suspend ALL unattended grants!
+    /// Returns `(ok, circuit_breaker_tripped)`.
     pub fn charge_lease_usage(
         &mut self,
         grant_id: &str,
@@ -310,14 +397,12 @@ impl LeaseManager {
             .get_mut(grant_id)
             .ok_or_else(|| BrokerError::LeaseExpired(format!("lease {grant_id} expired")))?;
 
-        // Check time window if specified (minutes since midnight UTC).
         if !lease.lifetime.windows.is_empty() {
             let minute_of_day = ((now % 86_400) / 60) as u16;
             let in_window = lease.lifetime.windows.iter().any(|w| {
                 if w.start_min <= w.end_min {
                     minute_of_day >= w.start_min && minute_of_day <= w.end_min
                 } else {
-                    // Overnight wraparound window, e.g. 22:00..08:00
                     minute_of_day >= w.start_min || minute_of_day <= w.end_min
                 }
             });
@@ -353,19 +438,13 @@ impl LeaseManager {
         lease.distinct_paths.insert(path.to_string());
         lease.last_used_at = now;
         if single_use {
-            // Single-use (LifetimeMode::Once) grants are consumed immediately after 1 request.
             self.revoke_lease(grant_id);
         }
         Ok(())
     }
 
-    pub fn charge_response_bytes(
-        &mut self,
-        grant_id: &str,
-        bytes: u64,
-    ) -> Result<(), BrokerError> {
+    pub fn charge_response_bytes(&mut self, grant_id: &str, bytes: u64) -> Result<(), BrokerError> {
         let Some(lease) = self.leases.get_mut(grant_id) else {
-            // Single-use lease already consumed on request; allow returning its single scrubbed response.
             return Ok(());
         };
         let is_unattended = lease.unattended;
@@ -388,9 +467,10 @@ impl LeaseManager {
         self.overnight_passes.keys().cloned().collect()
     }
 
-    pub fn summaries(&self) -> Vec<LeaseSummary> {
+    pub fn summaries(&self, filter_thread_id: Option<&str>) -> Vec<LeaseSummary> {
         self.leases
             .values()
+            .filter(|l| filter_thread_id.is_none_or(|tid| l.thread_id == tid || l.unattended))
             .map(|l| LeaseSummary {
                 grant_id: l.grant_id.clone(),
                 item_label: l.item_label.clone(),
@@ -402,6 +482,10 @@ impl LeaseManager {
                 expires_at: l.expires_at,
                 requests_used: l.requests_used,
                 max_requests: l.budget.max_requests,
+                ssh_auth_sock: l
+                    .ssh_agent
+                    .as_ref()
+                    .map(|h| h.socket_path.to_string_lossy().into_owned()),
             })
             .collect()
     }
@@ -412,7 +496,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn budget_breach_triggers_unattended_circuit_breaker() {
+    fn budget_breach_triggers_unattended_circuit_breaker_and_can_clear() {
         let mut mgr = LeaseManager::default();
         let now = now_unix_secs();
         let pass_id = mgr.create_overnight_pass(3600).unwrap();
@@ -421,6 +505,7 @@ mod tests {
             grant_id: "g_night".into(),
             item_label: "env: New Relic (staging)".into(),
             thread_id: "t1".into(),
+            caller_token: generate_caller_token().unwrap(),
             scheduled_task_id: None,
             unattended: true,
             pass_id: Some(pass_id.clone()),
@@ -447,34 +532,42 @@ mod tests {
                 env_name: Some("NEW_RELIC_API_KEY".into()),
                 placeholder: generate_placeholder().unwrap(),
                 is_secret: true,
+                kind: 3,
                 value: sealed,
             }],
+            ssh_agent: None,
         });
 
-        assert!(mgr.charge_lease_usage("g_night", "/graphql", 100, now).is_ok());
-        assert!(mgr.charge_lease_usage("g_night", "/graphql", 100, now).is_ok());
-        // 3rd request exceeds max_requests=2 -> circuit breaker kills ALL unattended leases & shreds pass!
-        assert!(mgr.charge_lease_usage("g_night", "/graphql", 100, now).is_err());
+        assert!(
+            mgr.charge_lease_usage("g_night", "/graphql", 100, now)
+                .is_ok()
+        );
+        assert!(
+            mgr.charge_lease_usage("g_night", "/graphql", 100, now)
+                .is_ok()
+        );
+        assert!(
+            mgr.charge_lease_usage("g_night", "/graphql", 100, now)
+                .is_err()
+        );
         assert!(mgr.unattended_suspended);
         assert!(mgr.leases.is_empty());
         assert!(mgr.overnight_passes.is_empty());
+
+        mgr.clear_unattended_suspension();
+        assert!(!mgr.unattended_suspended);
     }
 
     #[test]
-    fn honey_secret_detection() {
-        assert!(LeaseManager::is_honey_secret("AWS_PROD_ROOT"));
-        assert!(LeaseManager::is_honey_secret("bitwarden_master_recovery"));
-        assert!(!LeaseManager::is_honey_secret("CF_USER_API_KEY"));
-    }
-
-    #[test]
-    fn single_use_mode_0_revokes_after_one_request_and_serializes_camel_case() {
+    fn thread_and_caller_token_isolation_enforced_inside_broker() {
         let mut mgr = LeaseManager::default();
         let now = now_unix_secs();
+        let tok = generate_caller_token().unwrap();
         mgr.insert_lease(ActiveLease {
             grant_id: "g_once".into(),
             item_label: "env: Prod".into(),
             thread_id: "t1".into(),
+            caller_token: tok.clone(),
             scheduled_task_id: None,
             unattended: false,
             pass_id: None,
@@ -485,6 +578,7 @@ mod tests {
                 path_globs: vec!["/**".into()],
                 template: "default".into(),
                 tier: 1,
+                allow_private_ip: false,
             }],
             lifetime: LifetimeSpec {
                 mode: 0,
@@ -504,14 +598,32 @@ mod tests {
             bytes_used: 0,
             distinct_paths: HashSet::new(),
             fields: vec![],
+            ssh_agent: None,
         });
-        let summaries = mgr.summaries();
+
+        assert!(
+            mgr.authorize_lease_caller("g_once", Some("t2"), None, None)
+                .is_err()
+        );
+        assert!(
+            mgr.authorize_lease_caller("g_once", None, Some("wrong"), None)
+                .is_err()
+        );
+        assert!(
+            mgr.authorize_lease_caller("g_once", Some("t1"), None, None)
+                .is_ok()
+        );
+        assert!(
+            mgr.authorize_lease_caller("g_once", None, Some(&tok), None)
+                .is_ok()
+        );
+
+        let summaries = mgr.summaries(None);
         let json_val = serde_json::to_value(&summaries[0]).unwrap();
         assert_eq!(json_val["grantId"], "g_once");
         assert!(json_val.get("fieldNames").is_some());
-        assert!(json_val.get("grant_id").is_none());
 
         mgr.charge_lease_usage("g_once", "/v1", 10, now).unwrap();
-        assert!(!mgr.leases.contains_key("g_once"), "mode 0 lease must be revoked after 1 use");
+        assert!(!mgr.leases.contains_key("g_once"));
     }
 }

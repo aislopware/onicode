@@ -1,4 +1,4 @@
-use crate::types::Descriptor;
+use crate::types::{Descriptor, TAG_DESCRIPTOR_DEV, TAG_DESCRIPTOR_MANAGED};
 
 pub const MACOS_LOCALIZED_REASON_MAX_CHARS: usize = 150;
 
@@ -12,10 +12,19 @@ pub struct ApprovalSummary {
     pub verified_hosts: Vec<String>,
     pub exposure_label: &'static str,
     pub lifetime_label: String,
+    /// Broker isolation mode cryptographically bound by `desc.tag`: `"isolated"`, `"managed"`, or `"dev"`.
+    pub broker_mode: &'static str,
     pub unverified_agent_note: Option<String>,
 }
 
 pub fn render_summary(desc: &Descriptor, decrypted_item_names: &[String]) -> ApprovalSummary {
+    let broker_mode = if desc.tag == TAG_DESCRIPTOR_DEV {
+        "dev"
+    } else if desc.tag == TAG_DESCRIPTOR_MANAGED {
+        "managed"
+    } else {
+        "isolated"
+    };
     let exposure_label = match desc.exposure {
         1 => "Zero-Exposure (Sealed)",
         2 => "Zero-Exposure (Proxy)",
@@ -63,9 +72,8 @@ pub fn render_summary(desc: &Descriptor, decrypted_item_names: &[String]) -> App
         .first()
         .map(|r| r.host.as_str())
         .unwrap_or("no-network");
-    let raw_compact = format!(
-        "Approve {first_item} -> {first_host} ({exposure_label}, {lifetime_label})"
-    );
+    let raw_compact =
+        format!("Approve {first_item} -> {first_host} ({exposure_label}, {lifetime_label})");
     let compact_reason = if raw_compact.chars().count() <= MACOS_LOCALIZED_REASON_MAX_CHARS {
         raw_compact
     } else {
@@ -91,6 +99,7 @@ pub fn render_summary(desc: &Descriptor, decrypted_item_names: &[String]) -> App
         verified_hosts,
         exposure_label,
         lifetime_label,
+        broker_mode,
         unverified_agent_note,
     }
 }

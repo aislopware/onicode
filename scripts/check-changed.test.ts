@@ -48,6 +48,22 @@ describe("check:changed", () => {
     assert.isFalse(unknown.outputs.select_tests);
   });
 
+  it("routes native/onicode-broker and native/onicode-approver to Rust/mobile/desktop gates", () => {
+    const packages = readWorkspace();
+    const brokerCore = decide(
+      ["native/onicode-broker/crates/oni-vault-core/src/client.rs"],
+      packages,
+      false,
+    );
+    assert.isTrue(brokerCore.outputs.rust);
+    assert.isTrue(brokerCore.outputs.mobile_native);
+    assert.isTrue(brokerCore.outputs.select_tests);
+
+    const approver = decide(["native/onicode-approver/Package.swift"], packages, false);
+    assert.include(approver.affected, "@onicode/desktop");
+    assert.isTrue(approver.outputs.select_tests);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>

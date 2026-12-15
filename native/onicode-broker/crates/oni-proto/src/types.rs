@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub const TAG_DESCRIPTOR: &str = "oni/desc/v1";
+pub const TAG_DESCRIPTOR_MANAGED: &str = "oni/desc/v1/managed";
 pub const TAG_DESCRIPTOR_DEV: &str = "oni/desc/v1/dev";
 pub const TAG_GRANT: &str = "oni/grant/v1";
 pub const TAG_GRANT_BATCH: &str = "oni/grant/v1/batch";
@@ -10,6 +11,9 @@ pub const TAG_LEDGER: &str = "oni/ledger/v1";
 pub const TAG_CATALOG: &str = "oni/catalog/v1";
 pub const TAG_PAIR: &str = "oni/pair/v1";
 pub const TAG_ACTION: &str = "oni/action/v1";
+pub const TAG_OVERNIGHT_PASS: &str = "oni/overnight-pass/v1";
+
+pub const BROKER_PROTOCOL_VERSION: u32 = 1;
 
 pub const MAX_AGENT_NOTE_BYTES: usize = 280;
 pub const MAX_DEFERRED_EXPIRY_SECS: u64 = 24 * 60 * 60;
@@ -126,6 +130,10 @@ pub struct RouteRule {
     /// 1=sealed, 2=reverse, 3=mitm, 4=ssh
     #[n(5)]
     pub tier: u8,
+    /// Explicitly permits private/internal enterprise IPs (RFC 1918 / tailnet) when approved by user.
+    #[n(6)]
+    #[serde(default)]
+    pub allow_private_ip: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
@@ -391,4 +399,142 @@ pub struct SignedLedgerEntry {
     /// 0 = biometric apprSig, 1 = presence-free apprRevoke (ONLY valid for Unpin/Freeze/RevokeAll).
     #[n(2)]
     pub key_role: u8,
+}
+
+/// Approver-signed metadata-only Bitwarden catalog snapshot (production `catalog.publish_signed`).
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[cbor(array)]
+pub struct CatalogPublishPayload {
+    #[n(0)]
+    pub tag: String,
+    #[n(1)]
+    #[cbor(with = "minicbor::bytes")]
+    pub broker_id: Vec<u8>,
+    #[n(2)]
+    #[cbor(with = "minicbor::bytes")]
+    pub appr_key_id: Vec<u8>,
+    #[n(3)]
+    pub counter: u64,
+    #[n(4)]
+    pub published_at: u64,
+    /// Metadata-only JSON array of catalog items (no secret values).
+    #[n(5)]
+    pub catalog_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[cbor(array)]
+pub struct SignedCatalogPublish {
+    #[n(0)]
+    #[cbor(with = "minicbor::bytes")]
+    pub payload_cbor: Vec<u8>,
+    #[n(1)]
+    #[cbor(with = "minicbor::bytes")]
+    pub ecdsa_sig: Vec<u8>,
+}
+
+/// Approver-signed Overnight Pass creation request (production `overnight.create_pass_signed`).
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[cbor(array)]
+pub struct OvernightPassRequest {
+    #[n(0)]
+    pub tag: String,
+    #[n(1)]
+    #[cbor(with = "minicbor::bytes")]
+    pub broker_id: Vec<u8>,
+    #[n(2)]
+    #[cbor(with = "minicbor::bytes")]
+    pub appr_key_id: Vec<u8>,
+    #[n(3)]
+    pub counter: u64,
+    #[n(4)]
+    pub signed_at: u64,
+    #[n(5)]
+    pub max_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[cbor(array)]
+pub struct SignedOvernightPassRequest {
+    #[n(0)]
+    #[cbor(with = "minicbor::bytes")]
+    pub req_cbor: Vec<u8>,
+    #[n(1)]
+    #[cbor(with = "minicbor::bytes")]
+    pub ecdsa_sig: Vec<u8>,
+}
+
+/// Approver-signed administrative / revocation action (production `admin.action_signed`).
+/// Actions: `"revoke_grant"`, `"revoke_all"`, `"clear_suspension"`, `"revoke_approver"`, `"set_honey_items"`.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[cbor(array)]
+pub struct AdminActionPayload {
+    #[n(0)]
+    pub tag: String,
+    #[n(1)]
+    #[cbor(with = "minicbor::bytes")]
+    pub broker_id: Vec<u8>,
+    #[n(2)]
+    #[cbor(with = "minicbor::bytes")]
+    pub appr_key_id: Vec<u8>,
+    #[n(3)]
+    pub counter: u64,
+    #[n(4)]
+    pub signed_at: u64,
+    #[n(5)]
+    pub action: String,
+    #[n(6)]
+    pub target: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[cbor(array)]
+pub struct SignedAdminAction {
+    #[n(0)]
+    #[cbor(with = "minicbor::bytes")]
+    pub action_cbor: Vec<u8>,
+    #[n(1)]
+    #[cbor(with = "minicbor::bytes")]
+    pub ecdsa_sig: Vec<u8>,
+    /// 0 = biometric apprSig, 1 = presence-free apprRevoke (ONLY allowed for revoke_grant / revoke_all).
+    #[n(2)]
+    pub key_role: u8,
+}
+
+/// Self-signed hardware approver registration bound to a broker pairing challenge nonce.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[cbor(array)]
+pub struct PairingRegistration {
+    #[n(0)]
+    pub tag: String,
+    #[n(1)]
+    #[cbor(with = "minicbor::bytes")]
+    pub broker_id: Vec<u8>,
+    #[n(2)]
+    #[cbor(with = "minicbor::bytes")]
+    pub challenge_nonce: Vec<u8>,
+    #[n(3)]
+    #[cbor(with = "minicbor::bytes")]
+    pub appr_key_id: Vec<u8>,
+    #[n(4)]
+    #[cbor(with = "minicbor::bytes")]
+    pub sig_pk_sec1: Vec<u8>,
+    #[n(5)]
+    #[cbor(with = "minicbor::bytes")]
+    pub revoke_pk_sec1: Vec<u8>,
+    #[n(6)]
+    pub device_label: String,
+    #[n(7)]
+    pub signed_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[cbor(array)]
+pub struct SignedPairingRegistration {
+    #[n(0)]
+    #[cbor(with = "minicbor::bytes")]
+    pub reg_cbor: Vec<u8>,
+    #[n(1)]
+    #[cbor(with = "minicbor::bytes")]
+    pub ecdsa_sig: Vec<u8>,
 }

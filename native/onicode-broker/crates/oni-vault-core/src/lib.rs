@@ -1,8 +1,12 @@
-//! Zero-IO Bitwarden 2026 cryptography, Main-Organization Scope Keyring/Ledger policy engine,
-//! RFC 6238 TOTP, and C-ABI bridge shared across macOS Approver, iOS, Android, and Broker.
+//! Bitwarden 2026 cryptography, Read-Only Bitwarden HTTPS client, Main-Organization Scope
+//! Keyring/Ledger policy engine, RFC 6238 TOTP, and C-ABI + Android JNI bridge shared across
+//! macOS Approver, iOS, Android, and Broker.
 
 pub mod bitwarden;
+pub mod client;
 pub mod ffi;
+#[cfg(target_os = "android")]
+pub mod jni_bridge;
 pub mod scope;
 pub mod totp;
 
@@ -30,6 +34,12 @@ pub enum VaultError {
     InvalidTotp(String),
     #[error("scope security violation: {0}")]
     ScopeViolation(String),
+    #[error("bitwarden network error: {0}")]
+    Network(String),
+    #[error("bitwarden authentication error: {0}")]
+    AuthFailed(String),
+    #[error("bitwarden two-factor authentication required (providers: {providers:?})")]
+    TwoFactorRequired { providers: Vec<u8> },
     #[error("protocol error: {0}")]
     Proto(#[from] oni_proto::ProtoError),
 }

@@ -1,0 +1,1348 @@
+#![forbid(unsafe_code)]
+
+//! Read-Only Native Bitwarden HTTPS Client (shared across macOS Approver, iOS, and Android).
+//! Supports official Bitwarden Cloud (US/EU) and Self-Hosted Bitwarden Enterprise:
+//! - Strictly enforces `scope::is_allowed_bitwarden_endpoint()` before every HTTP call.
+//! - Supports Master Password + 2FA, Enterprise API Key (`client_credentials`), and Refresh Tokens.
+//! - Decrypts Personal + Main Organization vaults, verifies OrgKey commitments & duplicate-EncString
+//!   mix-and-match attacks, and emits separate `MaintVaultKeyring` (`K_maint`) and `ScopeKeyring` (`K_scope`).
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
+use oni_proto::types::{FieldKind, SecretTier};
+use rand::{TryRng as _, rngs::SysRng};
+use rustls::pki_types::{CertificateDer, pem::PemObject};
+use serde::{Deserialize, Serialize};
+use url::Url;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+use crate::{
+    VaultError, VaultResult,
+    bitwarden::{
+        KdfConfig, SymmetricKey64, ciphertext_hash, compute_master_password_hash,
+        decrypt_enc_string, decrypt_enc_string_utf8, derive_master_key_with_policy,
+        stretch_master_key, unwrap_org_key_rsa_verified, unwrap_symmetric_key,
+    },
+    scope::{
+        CollectionScope, EffectivePolicyInput, ItemPin, MaintVaultKeyring, ScopeFieldMeta,
+        ScopeKeyring, ScopeKeyringEntry, StickyFlags, compute_effective_policy,
+        detect_duplicate_enc_strings, extract_clean_hostname, is_allowed_bitwarden_endpoint,
+        key_commitment, validate_env_var_name, verify_key_commitment,
+    },
+};
+
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const HTTP_GLOBAL_TIMEOUT: Duration = Duration::from_secs(45);
+const MAX_SYNC_RESPONSE_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB
+
+#[derive(Debug, Clone, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct TwoFactorAuth {
+    #[zeroize(skip)]
+    pub provider: u8,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub enum BitwardenAuthMethod {
+    Password {
+        #[zeroize(skip)]
+        email: String,
+        master_password: String,
+        two_factor: Option<TwoFactorAuth>,
+    },
+    ApiKey {
+        #[zeroize(skip)]
+        email: String,
+        #[zeroize(skip)]
+        client_id: String,
+        client_secret: String,
+        master_password: String,
+    },
+    RefreshToken {
+        #[zeroize(skip)]
+        email: String,
+        refresh_token: String,
+    },
+}
+
+#[derive(Clone)]
+pub struct BitwardenSyncRequest {
+    pub server_url: String,
+    pub device_identifier: String,
+    pub device_name: String,
+    pub auth: BitwardenAuthMethod,
+    pub existing_maint_keyring: Option<MaintVaultKeyring>,
+    pub existing_scope_keyring: Option<ScopeKeyring>,
+    pub collection_pins: BTreeMap<String, CollectionScope>,
+    pub item_pins: BTreeMap<String, ItemPin>,
+    /// Optional custom PEM CA bundle for self-hosted enterprise Bitwarden servers.
+    pub extra_ca_pem: Option<String>,
+    /// Test-only escape hatch allowing `http://127.0.0.1` loopback mock servers.
+    pub allow_loopback_http: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogFieldSummary {
+    pub name: String,
+    pub secret: bool,
+    pub kind: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogItemSummary {
+    pub item_id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub org_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub org_name: Option<String>,
+    pub tier: String,
+    pub hosts: Vec<String>,
+    pub fields: Vec<CatalogFieldSummary>,
+    pub pinned: bool,
+    pub changed_since_pin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultOrgSummary {
+    pub org_id: String,
+    pub name: String,
+    pub key_commit_hex: String,
+    pub collections: Vec<VaultCollectionSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultCollectionSummary {
+    pub collection_id: String,
+    pub org_id: String,
+    pub name: String,
+    pub hide_passwords: bool,
+}
+
+pub struct BitwardenSyncOutput {
+    pub maint_keyring: MaintVaultKeyring,
+    pub scope_keyring: ScopeKeyring,
+    pub catalog_items: Vec<CatalogItemSummary>,
+    pub organizations: Vec<VaultOrgSummary>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct BitwardenEndpoints {
+    identity_base: String,
+    api_base: String,
+}
+
+fn resolve_endpoints(
+    server_url: &str,
+    allow_loopback_http: bool,
+) -> VaultResult<BitwardenEndpoints> {
+    let trimmed = server_url.trim().trim_end_matches('/');
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed = Url::parse(&with_scheme)
+        .map_err(|e| VaultError::Network(format!("invalid Bitwarden server URL: {e}")))?;
+
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| VaultError::Network("Bitwarden URL missing host".into()))?
+        .to_ascii_lowercase();
+
+    match parsed.scheme() {
+        "https" => {}
+        "http" if allow_loopback_http && (host == "127.0.0.1" || host == "localhost") => {}
+        other => {
+            return Err(VaultError::Network(format!(
+                "refusing insecure scheme '{other}' for Bitwarden server (https required)"
+            )));
+        }
+    }
+
+    if host == "vault.bitwarden.com" || host == "bitwarden.com" {
+        return Ok(BitwardenEndpoints {
+            identity_base: "https://identity.bitwarden.com".into(),
+            api_base: "https://api.bitwarden.com".into(),
+        });
+    }
+    if host == "vault.bitwarden.eu" || host == "bitwarden.eu" {
+        return Ok(BitwardenEndpoints {
+            identity_base: "https://identity.bitwarden.eu".into(),
+            api_base: "https://api.bitwarden.eu".into(),
+        });
+    }
+
+    let base = with_scheme.trim_end_matches('/').to_string();
+    Ok(BitwardenEndpoints {
+        identity_base: format!("{base}/identity"),
+        api_base: format!("{base}/api"),
+    })
+}
+
+fn build_http_agent(extra_ca_pem: Option<&str>) -> VaultResult<ureq::Agent> {
+    let mut custom_ders: Vec<ureq::tls::Certificate<'static>> = Vec::new();
+    let has_extra = extra_ca_pem.is_some_and(|p| !p.trim().is_empty());
+
+    // Load OS PEM bundle when present (macOS / Linux) so enterprise roots in system bundles work,
+    // and combine with any caller-supplied `extra_ca_pem` (e.g. from macOS Keychain / mobile MDM).
+    for path in [
+        "/etc/ssl/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+    ] {
+        if let Ok(bytes) = std::fs::read(path) {
+            for cert in CertificateDer::pem_slice_iter(&bytes).flatten() {
+                custom_ders.push(ureq::tls::Certificate::from_der(cert.as_ref()).to_owned());
+            }
+            if !custom_ders.is_empty() {
+                break;
+            }
+        }
+    }
+    if let Some(pem) = extra_ca_pem {
+        for cert in CertificateDer::pem_slice_iter(pem.as_bytes()).flatten() {
+            custom_ders.push(ureq::tls::Certificate::from_der(cert.as_ref()).to_owned());
+        }
+    }
+
+    let root_certs = if has_extra || !custom_ders.is_empty() {
+        ureq::tls::RootCerts::new_with_certs(&custom_ders)
+    } else {
+        ureq::tls::RootCerts::WebPki
+    };
+
+    #[allow(deprecated)]
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .root_certs(root_certs)
+        .build();
+
+    let config = ureq::Agent::config_builder()
+        .timeout_connect(Some(HTTP_CONNECT_TIMEOUT))
+        .timeout_global(Some(HTTP_GLOBAL_TIMEOUT))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .tls_config(tls)
+        .build();
+
+    Ok(ureq::Agent::new_with_config(config))
+}
+
+fn check_allowed_url(method: &str, full_url: &str) -> VaultResult<()> {
+    let parsed = Url::parse(full_url)
+        .map_err(|e| VaultError::Network(format!("bad Bitwarden endpoint URL: {e}")))?;
+    if !is_allowed_bitwarden_endpoint(method, parsed.path()) {
+        return Err(VaultError::ScopeViolation(format!(
+            "blocked disallowed Bitwarden endpoint: {method} {}",
+            parsed.path()
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreloginResponse {
+    #[serde(alias = "Kdf", default)]
+    kdf: u8,
+    #[serde(alias = "KdfIterations", default = "default_pbkdf2_iter")]
+    kdf_iterations: u32,
+    #[serde(alias = "KdfMemory", default)]
+    kdf_memory: Option<u32>,
+    #[serde(alias = "KdfParallelism", default)]
+    kdf_parallelism: Option<u32>,
+}
+
+fn default_pbkdf2_iter() -> u32 {
+    600_000
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+    #[serde(alias = "Key")]
+    key: Option<String>,
+    #[serde(alias = "Kdf")]
+    kdf: Option<u8>,
+    #[serde(alias = "KdfIterations")]
+    kdf_iterations: Option<u32>,
+    #[serde(alias = "KdfMemory")]
+    kdf_memory: Option<u32>,
+    #[serde(alias = "KdfParallelism")]
+    kdf_parallelism: Option<u32>,
+    #[serde(alias = "TwoFactorProviders")]
+    two_factor_providers: Option<Vec<serde_json::Value>>,
+    #[serde(alias = "TwoFactorProviders2")]
+    two_factor_providers2: Option<serde_json::Map<String, serde_json::Value>>,
+    error_description: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncPayload {
+    #[serde(alias = "Profile")]
+    profile: SyncProfile,
+    #[serde(alias = "Folders", default)]
+    folders: Vec<SyncFolder>,
+    #[serde(alias = "Collections", default)]
+    collections: Vec<SyncCollection>,
+    #[serde(alias = "Ciphers", default)]
+    ciphers: Vec<SyncCipher>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncProfile {
+    #[serde(alias = "Key")]
+    key: Option<String>,
+    #[serde(alias = "PrivateKey")]
+    private_key: Option<String>,
+    #[serde(alias = "Organizations", default)]
+    organizations: Vec<SyncOrganization>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncOrganization {
+    #[serde(alias = "Id")]
+    id: String,
+    #[serde(alias = "Name", default)]
+    name: String,
+    #[serde(alias = "Key")]
+    key: Option<String>,
+    #[serde(alias = "Enabled", default = "default_true")]
+    enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncFolder {
+    #[serde(alias = "Id")]
+    id: String,
+    #[serde(alias = "Name")]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncCollection {
+    #[serde(alias = "Id")]
+    id: String,
+    #[serde(alias = "OrganizationId")]
+    organization_id: String,
+    #[serde(alias = "Name")]
+    name: Option<String>,
+    #[serde(alias = "HidePasswords", default)]
+    hide_passwords: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncCipher {
+    #[serde(alias = "Id")]
+    id: String,
+    #[serde(alias = "OrganizationId")]
+    organization_id: Option<String>,
+    #[serde(alias = "FolderId")]
+    folder_id: Option<String>,
+    #[serde(alias = "Name")]
+    name: Option<String>,
+    #[serde(alias = "Key")]
+    key: Option<String>,
+    #[serde(alias = "Reprompt", default)]
+    reprompt: u8,
+    #[serde(alias = "DeletedDate")]
+    deleted_date: Option<String>,
+    #[serde(alias = "CollectionIds", default)]
+    collection_ids: Vec<String>,
+    #[serde(alias = "Login")]
+    login: Option<SyncLogin>,
+    #[serde(alias = "SshKey")]
+    ssh_key: Option<SyncSshKey>,
+    #[serde(alias = "Fields", default)]
+    fields: Option<Vec<SyncField>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncLogin {
+    #[serde(alias = "Username")]
+    username: Option<String>,
+    #[serde(alias = "Password")]
+    password: Option<String>,
+    #[serde(alias = "Totp")]
+    totp: Option<String>,
+    #[serde(alias = "Uris", default)]
+    uris: Option<Vec<SyncUri>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncUri {
+    #[serde(alias = "Uri")]
+    uri: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncSshKey {
+    #[serde(alias = "PrivateKey")]
+    private_key: Option<String>,
+    #[serde(alias = "PublicKey")]
+    public_key: Option<String>,
+    #[serde(alias = "KeyFingerprint")]
+    key_fingerprint: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncField {
+    #[serde(alias = "Name")]
+    name: Option<String>,
+    #[serde(alias = "Value")]
+    value: Option<String>,
+    #[serde(rename = "type", alias = "Type", default)]
+    field_type: u8,
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn kdf_from_parts(
+    kdf_type: u8,
+    iterations: u32,
+    memory_mib: Option<u32>,
+    parallelism: Option<u32>,
+) -> VaultResult<KdfConfig> {
+    match kdf_type {
+        0 => Ok(KdfConfig::Pbkdf2Sha256 { iterations }),
+        1 => Ok(KdfConfig::Argon2id {
+            iterations,
+            memory_mib: memory_mib.unwrap_or(64),
+            parallelism: parallelism.unwrap_or(4),
+        }),
+        other => Err(VaultError::MalformedCipher(format!(
+            "unsupported Bitwarden kdf type {other}"
+        ))),
+    }
+}
+
+fn fetch_prelogin(
+    agent: &ureq::Agent,
+    endpoints: &BitwardenEndpoints,
+    email: &str,
+) -> VaultResult<(u8, u32, Option<u32>, Option<u32>)> {
+    let url = format!("{}/accounts/prelogin", endpoints.identity_base);
+    check_allowed_url("POST", &url)?;
+    let body = serde_json::json!({ "email": email.trim().to_lowercase() }).to_string();
+    let mut resp = agent
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .send(body.as_bytes())
+        .map_err(|e| VaultError::Network(format!("prelogin failed: {e}")))?;
+    let status = resp.status().as_u16();
+    let text = resp
+        .body_mut()
+        .with_config()
+        .limit(1024 * 1024)
+        .read_to_string()
+        .map_err(|e| VaultError::Network(format!("prelogin read: {e}")))?;
+    if !(200..300).contains(&status) {
+        return Err(VaultError::AuthFailed(format!(
+            "prelogin returned HTTP {status}"
+        )));
+    }
+    let parsed: PreloginResponse = serde_json::from_str(&text)
+        .map_err(|e| VaultError::Network(format!("prelogin json: {e}")))?;
+    Ok((
+        parsed.kdf,
+        parsed.kdf_iterations,
+        parsed.kdf_memory,
+        parsed.kdf_parallelism,
+    ))
+}
+
+fn exchange_token(
+    agent: &ureq::Agent,
+    endpoints: &BitwardenEndpoints,
+    email: &str,
+    form: &[(&str, &str)],
+) -> VaultResult<TokenResponse> {
+    let url = format!("{}/connect/token", endpoints.identity_base);
+    check_allowed_url("POST", &url)?;
+    let auth_email = B64URL.encode(email.trim().to_lowercase().as_bytes());
+    let mut resp = agent
+        .post(&url)
+        .header("Accept", "application/json")
+        .header("Auth-Email", &auth_email)
+        .send_form(form.iter().copied())
+        .map_err(|e| VaultError::Network(format!("token request failed: {e}")))?;
+    let status = resp.status().as_u16();
+    let text = resp
+        .body_mut()
+        .with_config()
+        .limit(2 * 1024 * 1024)
+        .read_to_string()
+        .map_err(|e| VaultError::Network(format!("token read: {e}")))?;
+    let parsed: TokenResponse = serde_json::from_str(&text)
+        .map_err(|e| VaultError::Network(format!("token json (HTTP {status}): {e}")))?;
+    if let Some(ref map) = parsed.two_factor_providers2 {
+        let providers: Vec<u8> = map.keys().filter_map(|k| k.parse::<u8>().ok()).collect();
+        if !providers.is_empty() {
+            return Err(VaultError::TwoFactorRequired { providers });
+        }
+    }
+    if let Some(ref list) = parsed.two_factor_providers {
+        let providers: Vec<u8> = list
+            .iter()
+            .filter_map(|v| {
+                v.as_u64()
+                    .map(|n| n as u8)
+                    .or_else(|| v.as_str().and_then(|s| s.parse::<u8>().ok()))
+            })
+            .collect();
+        if !providers.is_empty() {
+            return Err(VaultError::TwoFactorRequired { providers });
+        }
+    }
+    if !(200..300).contains(&status) || parsed.access_token.is_none() {
+        let detail = parsed
+            .error_description
+            .or(parsed.error)
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(VaultError::AuthFailed(format!(
+            "Bitwarden token exchange failed: {detail}"
+        )));
+    }
+    Ok(parsed)
+}
+
+/// Authenticate (or refresh) against Bitwarden Cloud or Self-Hosted Enterprise, execute read-only
+/// `GET /api/sync?excludeDomains=true`, verify Main-Org key commitments & duplicate-EncString
+/// invariants, and produce separate `MaintVaultKeyring` (`K_maint`) + `ScopeKeyring` (`K_scope`)
+/// + metadata-only catalog snapshot.
+pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<BitwardenSyncOutput> {
+    let endpoints = resolve_endpoints(&req.server_url, req.allow_loopback_http)?;
+    let agent = build_http_agent(req.extra_ca_pem.as_deref())?;
+    let mut warnings = Vec::new();
+    let now = now_unix_secs();
+
+    let (
+        email,
+        access_token,
+        refresh_token,
+        expires_at,
+        kdf_parts,
+        maybe_master_key,
+        maybe_protected_key,
+    ) = match &req.auth {
+        BitwardenAuthMethod::Password {
+            email,
+            master_password,
+            two_factor,
+        } => {
+            let (kdf_type, kdf_iter, kdf_mem, kdf_par) = fetch_prelogin(&agent, &endpoints, email)?;
+            let kdf = kdf_from_parts(kdf_type, kdf_iter, kdf_mem, kdf_par)?;
+            let (mk, warn) = derive_master_key_with_policy(master_password, email, kdf)?;
+            if let Some(w) = warn {
+                warnings.push(w);
+            }
+            let pw_hash = compute_master_password_hash(&mk, master_password);
+            let mut form: Vec<(&str, String)> = vec![
+                ("grant_type", "password".into()),
+                ("username", email.trim().to_lowercase()),
+                ("password", pw_hash.to_string()),
+                ("scope", "api offline_access".into()),
+                ("client_id", "cli".into()),
+                ("deviceType", "21".into()),
+                ("deviceIdentifier", req.device_identifier.clone()),
+                ("deviceName", req.device_name.clone()),
+            ];
+            if let Some(tf) = two_factor {
+                form.push(("twoFactorToken", tf.token.clone()));
+                form.push(("twoFactorProvider", tf.provider.to_string()));
+                form.push(("twoFactorRemember", "0".into()));
+            }
+            let refs: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let tok = exchange_token(&agent, &endpoints, email, &refs)?;
+            let access = tok.access_token.unwrap_or_default();
+            let exp = now.saturating_add(tok.expires_in.unwrap_or(3600));
+            (
+                email.trim().to_lowercase(),
+                access,
+                tok.refresh_token,
+                exp,
+                (kdf_type, kdf_iter, kdf_mem, kdf_par),
+                Some(mk),
+                tok.key,
+            )
+        }
+        BitwardenAuthMethod::ApiKey {
+            email,
+            client_id,
+            client_secret,
+            master_password,
+        } => {
+            let form = [
+                ("grant_type", "client_credentials"),
+                ("client_id", client_id.as_str()),
+                ("client_secret", client_secret.as_str()),
+                ("scope", "api"),
+                ("deviceType", "21"),
+                ("deviceIdentifier", req.device_identifier.as_str()),
+                ("deviceName", req.device_name.as_str()),
+            ];
+            let tok = exchange_token(&agent, &endpoints, email, &form)?;
+            let (kdf_type, kdf_iter, kdf_mem, kdf_par) =
+                if let (Some(k), Some(i)) = (tok.kdf, tok.kdf_iterations) {
+                    (k, i, tok.kdf_memory, tok.kdf_parallelism)
+                } else {
+                    fetch_prelogin(&agent, &endpoints, email)?
+                };
+            let kdf = kdf_from_parts(kdf_type, kdf_iter, kdf_mem, kdf_par)?;
+            let (mk, warn) = derive_master_key_with_policy(master_password, email, kdf)?;
+            if let Some(w) = warn {
+                warnings.push(w);
+            }
+            let access = tok.access_token.unwrap_or_default();
+            let exp = now.saturating_add(tok.expires_in.unwrap_or(3600));
+            (
+                email.trim().to_lowercase(),
+                access,
+                tok.refresh_token,
+                exp,
+                (kdf_type, kdf_iter, kdf_mem, kdf_par),
+                Some(mk),
+                tok.key,
+            )
+        }
+        BitwardenAuthMethod::RefreshToken {
+            email,
+            refresh_token,
+        } => {
+            let existing = req.existing_maint_keyring.as_ref().ok_or_else(|| {
+                VaultError::AuthFailed(
+                    "refresh token sync requires existing sealed maintenance keyring".into(),
+                )
+            })?;
+            let form = [
+                ("grant_type", "refresh_token"),
+                ("client_id", "cli"),
+                ("refresh_token", refresh_token.as_str()),
+            ];
+            let tok = exchange_token(&agent, &endpoints, email, &form)?;
+            let access = tok.access_token.unwrap_or_default();
+            let exp = now.saturating_add(tok.expires_in.unwrap_or(3600));
+            (
+                email.trim().to_lowercase(),
+                access,
+                tok.refresh_token.or_else(|| Some(refresh_token.clone())),
+                exp,
+                (
+                    existing.kdf_type,
+                    existing.kdf_iterations,
+                    existing.kdf_memory_mib,
+                    existing.kdf_parallelism,
+                ),
+                None,
+                None,
+            )
+        }
+    };
+
+    // Execute strictly read-only GET /api/sync?excludeDomains=true
+    let sync_url = format!("{}/sync?excludeDomains=true", endpoints.api_base);
+    check_allowed_url("GET", &sync_url)?;
+    let mut sync_resp = agent
+        .get(&sync_url)
+        .header("Authorization", &format!("Bearer {access_token}"))
+        .header("Accept", "application/json")
+        .call()
+        .map_err(|e| VaultError::Network(format!("vault sync failed: {e}")))?;
+    let status = sync_resp.status().as_u16();
+    let sync_text = sync_resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_SYNC_RESPONSE_BYTES)
+        .read_to_string()
+        .map_err(|e| VaultError::Network(format!("vault sync read: {e}")))?;
+    if !(200..300).contains(&status) {
+        return Err(VaultError::AuthFailed(format!(
+            "Bitwarden /api/sync returned HTTP {status}"
+        )));
+    }
+    let sync: SyncPayload = serde_json::from_str(&sync_text)
+        .map_err(|e| VaultError::Network(format!("vault sync json: {e}")))?;
+
+    // Unwrap or reuse UserKey strictly inside Rust.
+    let user_key = if let Some(mk) = maybe_master_key {
+        let protected_key = sync
+            .profile
+            .key
+            .as_deref()
+            .or(maybe_protected_key.as_deref())
+            .ok_or_else(|| VaultError::MalformedCipher("missing profile.key in sync".into()))?;
+        let stretched = stretch_master_key(&mk)?;
+        unwrap_symmetric_key(protected_key, &stretched)?
+    } else {
+        let existing = req
+            .existing_maint_keyring
+            .as_ref()
+            .ok_or_else(|| VaultError::AuthFailed("missing existing user key".into()))?;
+        SymmetricKey64::from_bytes(&existing.user_key_64)?
+    };
+
+    // Establish or reuse `pin_key_32` for HMAC commitments of Organization Keys.
+    let pin_key_32: [u8; 32] = if let Some(ref existing) = req.existing_maint_keyring {
+        existing.pin_key_32
+    } else {
+        let mut pk = [0u8; 32];
+        SysRng
+            .try_fill_bytes(&mut pk)
+            .map_err(|e| VaultError::DecryptFailed(format!("os rng failed: {e}")))?;
+        pk
+    };
+
+    let mut org_key_pins = req
+        .existing_maint_keyring
+        .as_ref()
+        .map(|m| m.org_key_pins.clone())
+        .unwrap_or_default();
+    let mut org_keys: BTreeMap<String, SymmetricKey64> = BTreeMap::new();
+    let mut org_names: HashMap<String, String> = HashMap::new();
+
+    // Unwrap RSA PrivateKey once during enrollment/refresh to verify org keys.
+    let rsa_pkcs8_opt: Option<Zeroizing<Vec<u8>>> = match sync.profile.private_key.as_deref() {
+        Some(enc_pk) if !enc_pk.is_empty() => Some(decrypt_enc_string(enc_pk, &user_key)?),
+        _ => None,
+    };
+
+    for org in &sync.profile.organizations {
+        if !org.enabled {
+            continue;
+        }
+        org_names.insert(org.id.clone(), org.name.clone());
+        let Some(ref enc_org_key) = org.key else {
+            continue;
+        };
+        let Some(ref pkcs8) = rsa_pkcs8_opt else {
+            continue;
+        };
+        let unwrapped = unwrap_org_key_rsa_verified(enc_org_key, pkcs8, Some(&user_key.mac_key))?;
+        let unwrapped_bytes = unwrapped.to_bytes();
+        if let Some(pinned_hex) = org_key_pins.get(&org.id) {
+            let expected_vec = hex::decode(pinned_hex)
+                .map_err(|_| VaultError::ScopeViolation("corrupt org_key_pin hex".into()))?;
+            let expected: [u8; 32] = expected_vec
+                .try_into()
+                .map_err(|_| VaultError::ScopeViolation("corrupt org_key_pin len".into()))?;
+            if !verify_key_commitment(&pin_key_32, unwrapped_bytes.as_slice(), &expected) {
+                return Err(VaultError::ScopeViolation(format!(
+                    "organization '{}' ({}) key commitment mismatch — possible org-key injection attack",
+                    org.name, org.id
+                )));
+            }
+        } else {
+            let commit = key_commitment(&pin_key_32, unwrapped_bytes.as_slice());
+            org_key_pins.insert(org.id.clone(), hex::encode(commit));
+        }
+        org_keys.insert(org.id.clone(), unwrapped);
+    }
+
+    // Decrypt folders & collections.
+    let mut folder_names: HashMap<String, String> = HashMap::new();
+    for f in &sync.folders {
+        if let Some(ref enc_name) = f.name
+            && let Ok(name) = decrypt_enc_string_utf8(enc_name, &user_key)
+        {
+            folder_names.insert(f.id.clone(), name.to_string());
+        }
+    }
+
+    let mut collections_by_org: BTreeMap<String, Vec<VaultCollectionSummary>> = BTreeMap::new();
+    let mut collection_hide_passwords: HashMap<String, bool> = HashMap::new();
+    for col in &sync.collections {
+        collection_hide_passwords.insert(col.id.clone(), col.hide_passwords);
+        let col_name = if let (Some(ok), Some(enc_name)) =
+            (org_keys.get(&col.organization_id), col.name.as_deref())
+        {
+            decrypt_enc_string_utf8(enc_name, ok)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|_| col.id.clone())
+        } else {
+            col.id.clone()
+        };
+        collections_by_org
+            .entry(col.organization_id.clone())
+            .or_default()
+            .push(VaultCollectionSummary {
+                collection_id: col.id.clone(),
+                org_id: col.organization_id.clone(),
+                name: col_name,
+                hide_passwords: col.hide_passwords,
+            });
+    }
+
+    let organizations: Vec<VaultOrgSummary> = sync
+        .profile
+        .organizations
+        .iter()
+        .filter(|o| o.enabled && org_key_pins.contains_key(&o.id))
+        .map(|o| VaultOrgSummary {
+            org_id: o.id.clone(),
+            name: o.name.clone(),
+            key_commit_hex: org_key_pins.get(&o.id).cloned().unwrap_or_default(),
+            collections: collections_by_org.remove(&o.id).unwrap_or_default(),
+        })
+        .collect();
+
+    // Anti-mix-and-match: collect all secret EncStrings across ciphers and verify uniqueness!
+    let mut all_enc_refs: Vec<(&str, &str)> = Vec::new();
+    for c in &sync.ciphers {
+        if let Some(ref login) = c.login {
+            if let Some(ref pw) = login.password {
+                all_enc_refs.push((c.id.as_str(), pw.as_str()));
+            }
+            if let Some(ref totp) = login.totp {
+                all_enc_refs.push((c.id.as_str(), totp.as_str()));
+            }
+        }
+        if let Some(ref ssh) = c.ssh_key
+            && let Some(ref pk) = ssh.private_key
+        {
+            all_enc_refs.push((c.id.as_str(), pk.as_str()));
+        }
+        if let Some(ref fields) = c.fields {
+            for f in fields {
+                if f.field_type == 1
+                    && let Some(ref v) = f.value
+                {
+                    all_enc_refs.push((c.id.as_str(), v.as_str()));
+                }
+            }
+        }
+    }
+    detect_duplicate_enc_strings(all_enc_refs)?;
+
+    // Merge collection & item pins from request + existing maint keyring.
+    let mut collection_pins = req
+        .existing_maint_keyring
+        .as_ref()
+        .map(|m| m.collection_pins.clone())
+        .unwrap_or_default();
+    for (k, v) in &req.collection_pins {
+        collection_pins.insert(k.clone(), *v);
+    }
+    let mut item_pins = req
+        .existing_maint_keyring
+        .as_ref()
+        .map(|m| m.item_pins.clone())
+        .unwrap_or_default();
+    for (k, v) in &req.item_pins {
+        item_pins.insert(k.clone(), v.clone());
+    }
+
+    let mut scope_keyring = ScopeKeyring::default();
+    let mut catalog_items = Vec::new();
+
+    for c in &sync.ciphers {
+        if c.deleted_date.is_some() {
+            continue;
+        }
+        let base_key: &SymmetricKey64 = match c.organization_id.as_deref() {
+            Some(oid) => match org_keys.get(oid) {
+                Some(ok) => ok,
+                None => continue,
+            },
+            None => &user_key,
+        };
+        let per_item_key: Option<SymmetricKey64> = match c.key.as_deref() {
+            Some(enc_ck) if !enc_ck.is_empty() => unwrap_symmetric_key(enc_ck, base_key).ok(),
+            _ => None,
+        };
+        let effective_key = per_item_key.as_ref().unwrap_or(base_key);
+
+        let name = match c.name.as_deref() {
+            Some(enc_n) => match decrypt_enc_string_utf8(enc_n, effective_key) {
+                Ok(n) => n.to_string(),
+                Err(_) => continue,
+            },
+            None => continue,
+        };
+
+        let folder_name = c
+            .folder_id
+            .as_deref()
+            .and_then(|fid| folder_names.get(fid))
+            .cloned();
+        let org_name = c
+            .organization_id
+            .as_deref()
+            .and_then(|oid| org_names.get(oid))
+            .cloned();
+
+        let hide_passwords = c
+            .collection_ids
+            .iter()
+            .any(|cid| collection_hide_passwords.get(cid).copied().unwrap_or(false));
+        let current_flags = StickyFlags {
+            reprompt: c.reprompt != 0,
+            hide_passwords,
+            deleted: c.deleted_date.is_some(),
+            frozen: false,
+        };
+
+        let mut field_meta = Vec::new();
+        let mut catalog_fields = Vec::new();
+        let mut approved_fields: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut ct_hashes: BTreeMap<String, String> = BTreeMap::new();
+        let mut suggested_hosts: Vec<String> = Vec::new();
+        let mut org_env_tag: Option<String> = None;
+
+        // Helper closure to record a field cleanly without leaking plaintext into catalog.
+        let mut add_field = |field_name: String,
+                             kind: FieldKind,
+                             secret: bool,
+                             enc_str: &str,
+                             env_hint: Option<String>| {
+            let ct_hex = hex::encode(ciphertext_hash(enc_str));
+            ct_hashes.insert(field_name.clone(), ct_hex.clone());
+            // When cipher lacks a per-item `cipher.key`, snapshot field bytes inside `ScopeKeyring`
+            // (encrypted under `K_scope`) so daily approval never loads `UserKey`/`OrgKey`.
+            if per_item_key.is_none()
+                && let Ok(pt) = decrypt_enc_string(enc_str, effective_key)
+            {
+                approved_fields.insert(field_name.clone(), pt.to_vec());
+            }
+            let safe_env = env_hint
+                .filter(|n| validate_env_var_name(n).is_ok())
+                .or_else(|| {
+                    if validate_env_var_name(&field_name).is_ok() {
+                        Some(field_name.clone())
+                    } else {
+                        None
+                    }
+                });
+            catalog_fields.push(CatalogFieldSummary {
+                name: field_name.clone(),
+                secret,
+                kind: kind as u8,
+            });
+            field_meta.push(ScopeFieldMeta {
+                name: field_name,
+                kind: kind as u8,
+                secret,
+                enc_string: if per_item_key.is_some() {
+                    Some(enc_str.to_string())
+                } else {
+                    None
+                },
+                ct_hash_hex: ct_hex,
+                env_name: safe_env,
+            });
+        };
+
+        if let Some(ref login) = c.login {
+            if let Some(ref u) = login.username
+                && !u.is_empty()
+            {
+                add_field("username".into(), FieldKind::Username, false, u, None);
+            }
+            if let Some(ref p) = login.password
+                && !p.is_empty()
+            {
+                add_field("password".into(), FieldKind::Password, true, p, None);
+            }
+            if let Some(ref t) = login.totp
+                && !t.is_empty()
+            {
+                add_field("totp".into(), FieldKind::Totp, true, t, None);
+            }
+            if let Some(ref uris) = login.uris {
+                for u in uris {
+                    if let Some(ref enc_u) = u.uri
+                        && let Ok(dec_u) = decrypt_enc_string_utf8(enc_u, effective_key)
+                        && let Some(host) = extract_clean_hostname(&dec_u, false)
+                        && !suggested_hosts.contains(&host)
+                    {
+                        suggested_hosts.push(host);
+                    }
+                }
+            }
+        }
+
+        if let Some(ref ssh) = c.ssh_key
+            && let Some(ref pk) = ssh.private_key
+            && !pk.is_empty()
+        {
+            add_field(
+                "ssh_private_key".into(),
+                FieldKind::SshPrivateKey,
+                true,
+                pk,
+                None,
+            );
+            let _ = (&ssh.public_key, &ssh.key_fingerprint);
+        }
+
+        if let Some(ref fields) = c.fields {
+            for f in fields {
+                let Some(ref enc_fn) = f.name else { continue };
+                let Some(ref enc_fv) = f.value else { continue };
+                if enc_fv.is_empty() {
+                    continue;
+                }
+                let Ok(fname) = decrypt_enc_string_utf8(enc_fn, effective_key) else {
+                    continue;
+                };
+                let fname_str = fname.trim().to_string();
+                if fname_str.is_empty() {
+                    continue;
+                }
+                let is_hidden = f.field_type == 1;
+                if !is_hidden && let Ok(dec_val) = decrypt_enc_string_utf8(enc_fv, effective_key) {
+                    let lower = fname_str.to_ascii_lowercase();
+                    if lower == "oni:env" {
+                        org_env_tag = Some(dec_val.trim().to_string());
+                    } else if lower == "oni:hosts" {
+                        for part in dec_val.split(',') {
+                            if let Some(h) = extract_clean_hostname(part, false)
+                                && !suggested_hosts.contains(&h)
+                            {
+                                suggested_hosts.push(h);
+                            }
+                        }
+                    } else if (lower.ends_with("_url")
+                        || lower.ends_with("_host")
+                        || lower.ends_with("_endpoint"))
+                        && let Some(h) = extract_clean_hostname(&dec_val, false)
+                        && !suggested_hosts.contains(&h)
+                    {
+                        suggested_hosts.push(h);
+                    }
+                }
+                let kind = if is_hidden {
+                    FieldKind::Hidden
+                } else {
+                    FieldKind::Text
+                };
+                add_field(fname_str, kind, is_hidden, enc_fv, None);
+            }
+        }
+
+        if field_meta.is_empty() {
+            continue;
+        }
+
+        let item_pin = item_pins.get(&c.id);
+        let prev_entry = req
+            .existing_scope_keyring
+            .as_ref()
+            .and_then(|sk| sk.entries.get(&c.id));
+        let changed_since_pin = if let Some(pin) = item_pin {
+            pin.field_pins
+                .iter()
+                .any(|fp| ct_hashes.get(&fp.field_ref) != Some(&fp.ct_hash_hex))
+        } else if let Some(prev) = prev_entry {
+            prev.ct_hashes
+                .iter()
+                .any(|(k, v)| ct_hashes.get(k) != Some(v))
+        } else {
+            false
+        };
+
+        let policy = compute_effective_policy(&EffectivePolicyInput {
+            decrypted_name: &name,
+            folder_name: folder_name.as_deref(),
+            current_collection_ids: &c.collection_ids,
+            collection_pins: &collection_pins,
+            item_pin,
+            current_flags,
+            org_env_tag: org_env_tag.as_deref(),
+            changed_since_pin,
+        });
+        if policy.deny_reason.is_some() {
+            continue;
+        }
+
+        // Respect user-pinned TOFU hosts when pinned; otherwise expose suggested hosts as unpinned hints.
+        let hosts = if let Some(pin) = item_pin
+            && !pin.host_pins.is_empty()
+        {
+            pin.host_pins.clone()
+        } else {
+            suggested_hosts
+        };
+
+        let tier_str = match policy.tier {
+            SecretTier::TierA => "tier_a",
+            SecretTier::TierB => "tier_b",
+        };
+
+        let provenance = if c.organization_id.is_some() {
+            1u8
+        } else {
+            0u8
+        };
+        let pinned = item_pin.is_some();
+
+        scope_keyring.entries.insert(
+            c.id.clone(),
+            ScopeKeyringEntry {
+                cipher_id: c.id.clone(),
+                name: name.clone(),
+                folder_name: folder_name.clone(),
+                org_id: c.organization_id.clone(),
+                org_name: org_name.clone(),
+                provenance,
+                tier: Some(policy.tier),
+                host_pins: hosts.clone(),
+                field_meta,
+                pinned,
+                changed_since_pin,
+                item_key_64: per_item_key.as_ref().map(|k| k.to_bytes().to_vec()),
+                approved_fields,
+                ct_hashes,
+            },
+        );
+
+        catalog_items.push(CatalogItemSummary {
+            item_id: c.id.clone(),
+            name,
+            folder_name,
+            org_id: c.organization_id.clone(),
+            org_name,
+            tier: tier_str.into(),
+            hosts,
+            fields: catalog_fields,
+            pinned,
+            changed_since_pin,
+        });
+    }
+
+    let maint_keyring = MaintVaultKeyring {
+        server_url: req.server_url.clone(),
+        email,
+        device_identifier: req.device_identifier.clone(),
+        kdf_type: kdf_parts.0,
+        kdf_iterations: kdf_parts.1,
+        kdf_memory_mib: kdf_parts.2,
+        kdf_parallelism: kdf_parts.3,
+        user_key_64: user_key.to_bytes().to_vec(),
+        org_keys: org_keys
+            .into_iter()
+            .map(|(k, v)| (k, v.to_bytes().to_vec()))
+            .collect(),
+        org_key_pins,
+        pin_key_32,
+        access_token: Some(access_token),
+        refresh_token,
+        access_token_expires_at: expires_at,
+        collection_pins,
+        item_pins,
+    };
+
+    Ok(BitwardenSyncOutput {
+        maint_keyring,
+        scope_keyring,
+        catalog_items,
+        organizations,
+        warnings,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    use crate::bitwarden::{derive_master_key_unchecked, encrypt_enc_string_type2};
+
+    #[test]
+    fn resolves_cloud_and_self_hosted_endpoints_and_blocks_http() {
+        let us = resolve_endpoints("https://vault.bitwarden.com", false).unwrap();
+        assert_eq!(us.identity_base, "https://identity.bitwarden.com");
+        assert_eq!(us.api_base, "https://api.bitwarden.com");
+
+        let eu = resolve_endpoints("https://vault.bitwarden.eu/", false).unwrap();
+        assert_eq!(eu.identity_base, "https://identity.bitwarden.eu");
+        assert_eq!(eu.api_base, "https://api.bitwarden.eu");
+
+        let ent = resolve_endpoints("https://bw.internal.example", false).unwrap();
+        assert_eq!(ent.identity_base, "https://bw.internal.example/identity");
+        assert_eq!(ent.api_base, "https://bw.internal.example/api");
+
+        assert!(resolve_endpoints("http://bw.internal.example", false).is_err());
+    }
+
+    #[test]
+    fn full_mock_bitwarden_enterprise_sync_decrypt_and_scope_isolation() {
+        let email = "dev@example.com";
+        let password = "correct-horse-battery-staple";
+        // Use 100k PBKDF2 to also verify enterprise legacy warning + compatibility.
+        let kdf = KdfConfig::Pbkdf2Sha256 {
+            iterations: 100_000,
+        };
+        let mk = derive_master_key_unchecked(password, email, kdf).unwrap();
+        let stretched = stretch_master_key(&mk).unwrap();
+
+        let user_key = SymmetricKey64 {
+            enc_key: [0x12; 32],
+            mac_key: [0x34; 32],
+        };
+        let item_key = SymmetricKey64 {
+            enc_key: [0x56; 32],
+            mac_key: [0x78; 32],
+        };
+        let iv = [0x9au8; 16];
+        let protected_user_key =
+            encrypt_enc_string_type2(user_key.to_bytes().as_slice(), &stretched, &iv).unwrap();
+        let enc_item_key =
+            encrypt_enc_string_type2(item_key.to_bytes().as_slice(), &user_key, &iv).unwrap();
+        let enc_folder_name = encrypt_enc_string_type2(b"Dev env", &user_key, &iv).unwrap();
+        let enc_cipher_name = encrypt_enc_string_type2(b"env: Cloudflare", &item_key, &iv).unwrap();
+        let enc_field_name = encrypt_enc_string_type2(b"CF_USER_API_KEY", &item_key, &iv).unwrap();
+        let enc_field_val =
+            encrypt_enc_string_type2(b"cf-real-token-9999", &item_key, &iv).unwrap();
+        let enc_uri =
+            encrypt_enc_string_type2(b"https://api.cloudflare.com/client/v4", &item_key, &iv)
+                .unwrap();
+
+        let sync_json = serde_json::json!({
+            "profile": {
+                "key": protected_user_key,
+                "privateKey": null,
+                "organizations": []
+            },
+            "folders": [
+                { "id": "folder-1", "name": enc_folder_name }
+            ],
+            "collections": [],
+            "ciphers": [
+                {
+                    "id": "11111111-2222-3333-4444-555555555555",
+                    "organizationId": null,
+                    "folderId": "folder-1",
+                    "type": 1,
+                    "name": enc_cipher_name,
+                    "key": enc_item_key,
+                    "reprompt": 0,
+                    "deletedDate": null,
+                    "collectionIds": [],
+                    "login": {
+                        "uris": [{ "uri": enc_uri }]
+                    },
+                    "fields": [
+                        { "name": enc_field_name, "value": enc_field_val, "type": 1 }
+                    ]
+                }
+            ]
+        })
+        .to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).unwrap();
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req_str.lines().next().unwrap_or("");
+                let (status, body) = if first_line.contains("/identity/accounts/prelogin") {
+                    (
+                        "200 OK",
+                        r#"{"kdf":0,"kdfIterations":100000,"kdfMemory":null,"kdfParallelism":null}"#
+                            .to_string(),
+                    )
+                } else if first_line.contains("/identity/connect/token") {
+                    (
+                        "200 OK",
+                        r#"{"access_token":"tok-abc","refresh_token":"ref-xyz","expires_in":3600}"#
+                            .to_string(),
+                    )
+                } else if first_line.contains("/api/sync") {
+                    ("200 OK", sync_json.clone())
+                } else {
+                    ("404 Not Found", "{}".to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let out = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::Password {
+                email: email.into(),
+                master_password: password.into(),
+                two_factor: None,
+            },
+            existing_maint_keyring: None,
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .unwrap();
+
+        server.join().unwrap();
+
+        assert_eq!(out.catalog_items.len(), 1);
+        assert_eq!(out.catalog_items[0].name, "env: Cloudflare");
+        assert_eq!(out.catalog_items[0].hosts, vec!["api.cloudflare.com"]);
+        assert_eq!(out.catalog_items[0].folder_name.as_deref(), Some("Dev env"));
+        // Catalog MUST NOT contain secret value!
+        assert!(
+            !serde_json::to_string(&out.catalog_items)
+                .unwrap()
+                .contains("cf-real-token-9999")
+        );
+        // Legacy 100k PBKDF2 produces warning instead of bricking enterprise account.
+        assert!(!out.warnings.is_empty());
+
+        // ScopeKeyring seals/opens under K_scope and holds per-item key, NOT UserKey!
+        let k_scope = [0x42u8; 32];
+        let sealed_scope = out.scope_keyring.seal(&k_scope).unwrap();
+        let opened_scope = ScopeKeyring::open(&sealed_scope, &k_scope).unwrap();
+        let entry = opened_scope
+            .entries
+            .get("11111111-2222-3333-4444-555555555555")
+            .unwrap();
+        assert_eq!(entry.name, "env: Cloudflare");
+        assert!(entry.item_key_64.is_some());
+        assert_eq!(entry.field_meta.len(), 1);
+    }
+}

@@ -1,29 +1,34 @@
 #![forbid(unsafe_code)]
 
 //! 3-Tier Zero-Exposure HTTP/TLS Broker Engine:
-//! - Tier 1: Host-side Sealed Fetch (`oni.secrets.fetch`, zero CA, zero MITM, webpki-roots only)
-//! - Tier 2: Same-port Loopback Reverse-Proxy (`/__oni_rev/<grantId>/<host>/<path>` for Go CLIs/kubectl/git/glab)
+//! - Tier 1: Host-side Sealed Fetch (`oni.secrets.fetch`, zero CA, zero MITM, pinned DNS + timeouts)
+//! - Tier 2: Same-port Loopback Reverse-Proxy (`/__oni_rev/<grantId>/<host>/<path>` requiring 192-bit placeholder)
 //! - Tier 3: SNI-Selective Forward MITM Proxy (ephemeral RAM-only ECDSA CA, full HTTP/1.1 parse &
 //!   re-serialize with fresh upstream conn per injected request, header-only + Basic Auth substitution,
-//!   body/query placeholder exfil blocker, decompression-aware multi-encoding scrubber).
+//!   non-secret passthrough on leased hosts, body/query placeholder exfil blocker, multi-encoding scrubber).
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64_STD};
 use bytes::Bytes;
-use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode, Uri};
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http1 as hyper_client_h1;
 use hyper_util::rt::TokioIo;
-use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, IsCa, Issuer, KeyPair, SanType};
-use rustls::pki_types::ServerName;
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, IsCa, Issuer, KeyPair, SanType,
+};
+use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
+use tokio::time::timeout;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use url::Url;
+use zeroize::Zeroizing;
 
 use crate::{
     BrokerError,
@@ -37,6 +42,11 @@ use crate::{
 
 const MAX_REDIRECTS: usize = 5;
 const MAX_HTTP_REQ_BYTES: usize = 16 * 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const UPSTREAM_TLS_TIMEOUT: Duration = Duration::from_secs(10);
+const UPSTREAM_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const PROXY_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SealedFetchRequest {
@@ -47,21 +57,63 @@ pub struct SealedFetchRequest {
     pub headers: HashMap<String, String>,
     #[serde(default)]
     pub body_b64: Option<String>,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub caller_token: Option<String>,
+    #[serde(default)]
+    pub scheduled_task_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SealedFetchResponse {
     pub status: u16,
     pub headers: HashMap<String, String>,
+    /// Multi-value header list (preserves multiple `set-cookie` headers without collapsing).
+    #[serde(default)]
+    pub header_pairs: Vec<(String, String)>,
     pub body_b64: String,
     pub scrubbed: bool,
 }
 
-/// Build a `rustls::ClientConfig` pinned strictly to `webpki-roots` (ignoring OS store & env proxies).
+/// Build a `rustls::ClientConfig` combining `webpki-roots`, system CA bundles (for enterprise
+/// private CAs such as self-hosted GitLab/Bitwarden), and optional `ONICODE_BROKER_EXTRA_CA_BUNDLE`
+/// or inline PEM.
 #[allow(deprecated)]
-pub fn build_upstream_tls_config() -> Arc<rustls::ClientConfig> {
+pub fn build_upstream_tls_config_with_extra_pem(
+    extra_pem: Option<&str>,
+) -> Arc<rustls::ClientConfig> {
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
+    for path in [
+        "/etc/ssl/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+    ] {
+        if let Ok(bytes) = std::fs::read(path) {
+            for cert in CertificateDer::pem_slice_iter(&bytes).flatten() {
+                let _ = root_store.add(cert);
+            }
+            break;
+        }
+    }
+
+    if let Ok(extra_path) = std::env::var("ONICODE_BROKER_EXTRA_CA_BUNDLE")
+        && !extra_path.trim().is_empty()
+        && let Ok(bytes) = std::fs::read(extra_path.trim())
+    {
+        for cert in CertificateDer::pem_slice_iter(&bytes).flatten() {
+            let _ = root_store.add(cert);
+        }
+    }
+
+    if let Some(pem) = extra_pem {
+        for cert in CertificateDer::pem_slice_iter(pem.as_bytes()).flatten() {
+            let _ = root_store.add(cert);
+        }
+    }
+
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let cfg = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -69,6 +121,10 @@ pub fn build_upstream_tls_config() -> Arc<rustls::ClientConfig> {
         .with_root_certificates(root_store)
         .with_no_client_auth();
     Arc::new(cfg)
+}
+
+pub fn build_upstream_tls_config() -> Arc<rustls::ClientConfig> {
+    build_upstream_tls_config_with_extra_pem(None)
 }
 
 /// Ephemeral RAM-only ECDSA P-256 Root CA for Tier-3 SNI-Selective MITM proxy.
@@ -83,7 +139,10 @@ impl EphemeralCa {
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         let mut dn = DistinguishedName::new();
-        dn.push(rcgen::DnType::CommonName, "Onicode Ephemeral Secret Proxy CA");
+        dn.push(
+            rcgen::DnType::CommonName,
+            "Onicode Ephemeral Secret Proxy CA",
+        );
         params.distinguished_name = dn;
         let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
             .map_err(|e| BrokerError::Crypto(e.to_string()))?;
@@ -99,13 +158,24 @@ impl EphemeralCa {
     }
 
     #[allow(deprecated)]
-    pub fn mint_leaf_server_config(&self, host: &str) -> Result<Arc<rustls::ServerConfig>, BrokerError> {
+    pub fn mint_leaf_server_config(
+        &self,
+        host: &str,
+    ) -> Result<Arc<rustls::ServerConfig>, BrokerError> {
         let mut params = CertificateParams::new(vec![host.to_string()])
             .map_err(|e| BrokerError::Crypto(e.to_string()))?;
-        params.subject_alt_names = vec![SanType::DnsName(
-            host.try_into()
-                .map_err(|e: rcgen::Error| BrokerError::Crypto(e.to_string()))?,
-        )];
+        let san = if let Ok(ip) = host
+            .trim_matches(|c| c == '[' || c == ']')
+            .parse::<std::net::IpAddr>()
+        {
+            SanType::IpAddress(ip)
+        } else {
+            SanType::DnsName(
+                host.try_into()
+                    .map_err(|e: rcgen::Error| BrokerError::Crypto(e.to_string()))?,
+            )
+        };
+        params.subject_alt_names = vec![san];
         let leaf_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
             .map_err(|e| BrokerError::Crypto(e.to_string()))?;
         let leaf_cert = params
@@ -121,7 +191,6 @@ impl EphemeralCa {
             .with_no_client_auth()
             .with_single_cert(vec![cert_der], key_der)
             .map_err(|e| BrokerError::Crypto(e.to_string()))?;
-        // Negotiate HTTP/1.1 on loopback MITM side for strict re-serialization simplicity.
         cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Arc::new(cfg))
     }
@@ -137,7 +206,9 @@ pub fn validate_http1_request_anti_smuggling(raw: &[u8]) -> Result<(), BrokerErr
         .parse(raw)
         .map_err(|e| BrokerError::PolicyDenied(format!("malformed HTTP/1.1 request: {e}")))?;
     if !status.is_complete() {
-        return Err(BrokerError::PolicyDenied("incomplete HTTP/1.1 headers".into()));
+        return Err(BrokerError::PolicyDenied(
+            "incomplete HTTP/1.1 headers".into(),
+        ));
     }
     let mut host_count = 0usize;
     let mut cl_count = 0usize;
@@ -155,16 +226,21 @@ pub fn validate_http1_request_anti_smuggling(raw: &[u8]) -> Result<(), BrokerErr
                 "HTTP Upgrade / WebSocket / h2c forbidden on injected secret leases".into(),
             ));
         }
-        // Reject obs-fold (CR/LF inside header value)
         if h.value.contains(&b'\r') || h.value.contains(&b'\n') {
-            return Err(BrokerError::PolicyDenied("obs-fold header injection denied".into()));
+            return Err(BrokerError::PolicyDenied(
+                "obs-fold header injection denied".into(),
+            ));
         }
     }
     if host_count > 1 {
-        return Err(BrokerError::PolicyDenied("duplicate Host header denied".into()));
+        return Err(BrokerError::PolicyDenied(
+            "duplicate Host header denied".into(),
+        ));
     }
     if cl_count > 1 {
-        return Err(BrokerError::PolicyDenied("duplicate Content-Length denied".into()));
+        return Err(BrokerError::PolicyDenied(
+            "duplicate Content-Length denied".into(),
+        ));
     }
     if cl_count > 0 && te_count > 0 {
         return Err(BrokerError::PolicyDenied(
@@ -181,9 +257,8 @@ pub fn inject_headers_strict(
     headers: &HashMap<String, String>,
     url_path_query: &str,
     body: &[u8],
-    secret_map: &[(String, Vec<u8>)], // (placeholder, raw_secret)
+    secret_map: &[(String, Zeroizing<Vec<u8>>)],
 ) -> Result<HeaderMap, BrokerError> {
-    // 1. Block Allowed-Host Reflection: placeholder must NEVER appear in URL path/query or raw body bytes.
     if url_path_query.contains(PLACEHOLDER_PREFIX) {
         return Err(BrokerError::PolicyDenied(
             "secret placeholder detected in URL path/query (header-only injection enforced)".into(),
@@ -196,11 +271,9 @@ pub fn inject_headers_strict(
         ));
     }
 
-    // 2. Substitute placeholders in HTTP headers (direct, `${FIELD}` template, and Basic base64).
     let mut out = HeaderMap::new();
     for (k, v) in headers {
         let lower_k = k.to_ascii_lowercase();
-        // Deny HTTP method-override headers outright (prevents bypassing method allowlists & unattended DELETE ban).
         if matches!(
             lower_k.as_str(),
             "x-http-method-override" | "x-http-method" | "x-method-override"
@@ -209,7 +282,6 @@ pub fn inject_headers_strict(
                 "method override header '{k}' is forbidden"
             )));
         }
-        // Strip hop-by-hop & framing headers so hyper sets exact Content-Length without CL+TE smuggling.
         if matches!(
             lower_k.as_str(),
             "accept-encoding"
@@ -221,34 +293,39 @@ pub fn inject_headers_strict(
                 | "proxy-connection"
                 | "proxy-authorization"
                 | "upgrade"
+                | "te"
+                | "trailer"
         ) {
             continue;
         }
-        let mut resolved = v.clone();
+        let mut resolved = Zeroizing::new(v.clone());
         if lower_k == "authorization"
-            && let Some(b64_part) = resolved.strip_prefix("Basic ").or_else(|| resolved.strip_prefix("basic "))
+            && let Some(b64_part) = resolved
+                .strip_prefix("Basic ")
+                .or_else(|| resolved.strip_prefix("basic "))
             && let Ok(decoded_bytes) = B64_STD.decode(b64_part.trim())
-            && let Ok(mut decoded_str) = String::from_utf8(decoded_bytes)
-            && (decoded_str.contains(PLACEHOLDER_PREFIX) || decoded_str.contains("${"))
+            && let Ok(decoded_raw) = String::from_utf8(decoded_bytes)
+            && (decoded_raw.contains(PLACEHOLDER_PREFIX) || decoded_raw.contains("${"))
         {
+            let mut decoded_str = Zeroizing::new(decoded_raw);
             for (ph, sec) in secret_map {
                 if decoded_str.contains(ph) {
-                    let sec_str = std::str::from_utf8(sec)
-                        .map_err(|_| BrokerError::Crypto("non-utf8 secret in Basic header".into()))?;
-                    decoded_str = decoded_str.replace(ph, sec_str);
+                    let sec_str = std::str::from_utf8(sec).map_err(|_| {
+                        BrokerError::Crypto("non-utf8 secret in Basic header".into())
+                    })?;
+                    *decoded_str = decoded_str.replace(ph, sec_str);
                 }
             }
-            resolved = format!("Basic {}", B64_STD.encode(decoded_str.as_bytes()));
+            *resolved = format!("Basic {}", B64_STD.encode(decoded_str.as_bytes()));
         } else if resolved.contains(PLACEHOLDER_PREFIX) || resolved.contains("${") {
             for (ph, sec) in secret_map {
                 if resolved.contains(ph) {
                     let sec_str = std::str::from_utf8(sec)
                         .map_err(|_| BrokerError::Crypto("non-utf8 secret in header".into()))?;
-                    resolved = resolved.replace(ph, sec_str);
+                    *resolved = resolved.replace(ph, sec_str);
                 }
             }
         }
-        // If an unrecognized placeholder remains, fail closed!
         if resolved.contains(PLACEHOLDER_PREFIX) {
             return Err(BrokerError::PolicyDenied(
                 "unresolved or unauthorized secret placeholder in header".into(),
@@ -268,8 +345,62 @@ pub fn inject_headers_strict(
     Ok(out)
 }
 
-/// Tier 1: Execute a Sealed HTTPS Fetch directly from `_onicode-broker` with hop-by-hop redirect
-/// allowlist verification, fresh upstream connection, budget charging, and multi-encoding scrubbing.
+fn is_hop_by_hop_response_header(name_lower: &str) -> bool {
+    matches!(
+        name_lower,
+        "connection"
+            | "keep-alive"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "te"
+            | "trailer"
+            | "transfer-encoding"
+            | "upgrade"
+            | "content-encoding"
+            | "content-length"
+    )
+}
+
+fn status_reason_phrase(status: u16) -> &'static str {
+    StatusCode::from_u16(status)
+        .ok()
+        .and_then(|s| s.canonical_reason())
+        .unwrap_or("Unknown")
+}
+
+/// Resolve DNS with timeout and validate every address against `is_forbidden_ip` unless
+/// `allow_private_ip` was explicitly granted in the signed policy. Returns a pinned `SocketAddr`.
+async fn resolve_pinned_upstream(
+    host: &str,
+    port: u16,
+    allow_private_ip: bool,
+) -> Result<std::net::SocketAddr, BrokerError> {
+    let lookup_host = host.trim_matches(|c| c == '[' || c == ']');
+    let addrs: Vec<std::net::SocketAddr> = timeout(
+        UPSTREAM_CONNECT_TIMEOUT,
+        tokio::net::lookup_host((lookup_host, port)),
+    )
+    .await
+    .map_err(|_| BrokerError::Upstream(format!("DNS resolution timed out for {host}:{port}")))?
+    .map_err(|e| BrokerError::Upstream(format!("DNS resolve {host}:{port}: {e}")))?
+    .collect();
+
+    if addrs.is_empty() {
+        return Err(BrokerError::Upstream(format!(
+            "DNS returned no addresses for {host}:{port}"
+        )));
+    }
+    if !allow_private_ip && addrs.iter().any(|a| is_forbidden_ip(a.ip())) {
+        return Err(BrokerError::PolicyDenied(format!(
+            "upstream host '{host}' resolved to private/loopback/link-local IP (SSRF blocked)"
+        )));
+    }
+    Ok(addrs[0])
+}
+
+/// Tier 1: Execute a Sealed HTTPS Fetch directly from the broker with pinned DNS SSRF protection,
+/// explicit timeouts, hop-by-hop redirect allowlist verification, fresh upstream connection,
+/// budget charging, multi-value response header preservation, and multi-encoding scrubbing.
 pub async fn execute_sealed_fetch(
     leases: &Arc<Mutex<LeaseManager>>,
     tls_config: &Arc<rustls::ClientConfig>,
@@ -307,9 +438,7 @@ pub async fn execute_sealed_fetch(
             None => current_url.path().to_string(),
         };
 
-        // Check lease, policy, git receive-pack guard, extract secret bytes in RAM, then charge usage
-        // (charging last ensures single-use `mode == 0` leases deliver their 1 request then vanish immediately).
-        let (secret_map, raw_secrets) = {
+        let (secret_map, raw_secrets, allow_private_ip) = {
             let mut mgr = leases.lock().await;
             let now = now_unix_secs();
             mgr.sweep_expired(now);
@@ -333,6 +462,11 @@ pub async fn execute_sealed_fetch(
                 return Err(BrokerError::PolicyDenied(reason));
             }
 
+            let norm_host = host.trim_end_matches('.').to_ascii_lowercase();
+            let allow_priv = lease.routes.iter().any(|r| {
+                r.host.to_ascii_lowercase() == norm_host && r.port == port && r.allow_private_ip
+            });
+
             let canonical_path = crate::policy::canonicalize_path(current_url.path())
                 .map_err(BrokerError::PolicyDenied)?;
             if canonical_path.ends_with("/git-receive-pack") {
@@ -348,40 +482,48 @@ pub async fn execute_sealed_fetch(
                 }
             }
 
-            let mut pairs = Vec::new();
-            let mut raws = Vec::new();
+            let mut pairs: Vec<(String, Zeroizing<Vec<u8>>)> = Vec::new();
+            let mut raws: Vec<Zeroizing<Vec<u8>>> = Vec::new();
             for f in &lease.fields {
                 if !f.is_secret {
                     continue;
                 }
                 let val = if let Some(ref pass_id) = lease.pass_id {
-                    mgr.open_under_pass(pass_id, &f.value)?.to_vec()
+                    mgr.open_under_pass(pass_id, &f.value)?
                 } else {
-                    f.value.clone()
+                    Zeroizing::new(f.value.clone())
                 };
-                raws.push(val.clone());
-                pairs.push((f.placeholder.clone(), val.clone()));
+                raws.push(Zeroizing::new(val.to_vec()));
+                pairs.push((f.placeholder.clone(), Zeroizing::new(val.to_vec())));
                 if allow_dollar_templates {
                     pairs.push((format!("${{{}}}", f.name), val));
                 }
             }
-            mgr.charge_lease_usage(&req.grant_id, current_url.path(), body_bytes.len() as u64, now)?;
-            (pairs, raws)
+            mgr.charge_lease_usage(
+                &req.grant_id,
+                current_url.path(),
+                body_bytes.len() as u64,
+                now,
+            )?;
+            (pairs, raws, allow_priv)
         };
 
         let injected_headers =
             inject_headers_strict(&current_headers, &path_and_query, &body_bytes, &secret_map)?;
 
-        // Fresh upstream TCP + TLS connection per request (defeats connection-reuse smuggling B1).
-        let tcp = TcpStream::connect((host.as_str(), port))
+        let pinned_addr = resolve_pinned_upstream(&host, port, allow_private_ip).await?;
+        let tcp = timeout(UPSTREAM_CONNECT_TIMEOUT, TcpStream::connect(pinned_addr))
             .await
+            .map_err(|_| BrokerError::Upstream(format!("connect timeout {host}:{port}")))?
             .map_err(|e| BrokerError::Upstream(format!("connect {host}:{port}: {e}")))?;
-        let server_name = ServerName::try_from(host.clone())
+
+        let sni_str = host.trim_matches(|c| c == '[' || c == ']').to_string();
+        let server_name = ServerName::try_from(sni_str)
             .map_err(|_| BrokerError::InvalidRequest(format!("invalid TLS SNI host {host}")))?;
         let connector = TlsConnector::from(Arc::clone(tls_config));
-        let tls = connector
-            .connect(server_name, tcp)
+        let tls = timeout(UPSTREAM_TLS_TIMEOUT, connector.connect(server_name, tcp))
             .await
+            .map_err(|_| BrokerError::Upstream(format!("tls handshake timeout {host}")))?
             .map_err(|e| BrokerError::Upstream(format!("tls handshake {host}: {e}")))?;
 
         let (mut sender, conn) = hyper_client_h1::handshake(TokioIo::new(tls))
@@ -397,17 +539,14 @@ pub async fn execute_sealed_fetch(
             .parse()
             .map_err(|e| BrokerError::InvalidRequest(format!("bad path: {e}")))?;
 
-        let mut builder = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header(
-                http::header::HOST,
-                if port == 443 {
-                    host.clone()
-                } else {
-                    format!("{host}:{port}")
-                },
-            );
+        let mut builder = Request::builder().method(method).uri(uri).header(
+            http::header::HOST,
+            if port == 443 {
+                host.clone()
+            } else {
+                format!("{host}:{port}")
+            },
+        );
         for (k, v) in injected_headers.iter() {
             builder = builder.header(k, v);
         }
@@ -415,17 +554,17 @@ pub async fn execute_sealed_fetch(
             .body(Full::new(Bytes::from(body_bytes.clone())))
             .map_err(|e| BrokerError::InvalidRequest(e.to_string()))?;
 
-        let resp = sender
-            .send_request(http_req)
+        let resp = timeout(UPSTREAM_REQUEST_TIMEOUT, sender.send_request(http_req))
             .await
+            .map_err(|_| BrokerError::Upstream(format!("upstream request timed out for {host}")))?
             .map_err(|e| BrokerError::Upstream(format!("upstream request failed: {e}")))?;
         let status = resp.status().as_u16();
         let resp_headers = resp.headers().clone();
 
-        // Handle 3xx redirect manually: re-check policy on next hop, clear body on GET downgrade,
-        // and strip ALL auth/placeholder headers on cross-origin redirect!
         if matches!(status, 301 | 302 | 303 | 307 | 308)
-            && let Some(loc) = resp_headers.get(http::header::LOCATION).and_then(|v| v.to_str().ok())
+            && let Some(loc) = resp_headers
+                .get(http::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
         {
             let next_url = current_url
                 .join(loc)
@@ -448,7 +587,9 @@ pub async fn execute_sealed_fetch(
                         && !v.contains("${")
                 });
             }
-            if status == 303 || ((status == 301 || status == 302) && current_method.eq_ignore_ascii_case("POST")) {
+            if status == 303
+                || ((status == 301 || status == 302) && current_method.eq_ignore_ascii_case("POST"))
+            {
                 current_method = "GET".into();
                 body_bytes.clear();
             }
@@ -456,8 +597,6 @@ pub async fn execute_sealed_fetch(
             continue;
         }
 
-        // Bounded response collection (max 16 MiB) + charge against lease byte budget.
-        const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
         if let Some(cl) = resp_headers
             .get(http::header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
@@ -468,11 +607,19 @@ pub async fn execute_sealed_fetch(
                 "upstream response Content-Length {cl} exceeds {MAX_RESPONSE_BYTES} byte cap"
             )));
         }
-        let raw_body = http_body_util::Limited::new(resp.into_body(), MAX_RESPONSE_BYTES)
-            .collect()
-            .await
-            .map_err(|e| BrokerError::Upstream(format!("read response body (cap {MAX_RESPONSE_BYTES}B): {e}")))?
-            .to_bytes();
+        let raw_body = timeout(
+            UPSTREAM_REQUEST_TIMEOUT,
+            http_body_util::Limited::new(resp.into_body(), MAX_RESPONSE_BYTES).collect(),
+        )
+        .await
+        .map_err(|_| BrokerError::Upstream("upstream response body timed out".into()))?
+        .map_err(|e| {
+            BrokerError::Upstream(format!(
+                "read response body (cap {MAX_RESPONSE_BYTES}B): {e}"
+            ))
+        })?
+        .to_bytes();
+
         {
             let mut mgr = leases.lock().await;
             mgr.charge_response_bytes(&req.grant_id, raw_body.len() as u64)?;
@@ -490,21 +637,26 @@ pub async fn execute_sealed_fetch(
         let clean_body = scrubber.scrub(&decoded_body);
 
         let mut out_headers = HashMap::new();
+        let mut header_pairs = Vec::new();
         for (k, v) in resp_headers.iter() {
             let ks = k.as_str().to_ascii_lowercase();
-            if ks == "content-encoding" || ks == "content-length" || ks == "transfer-encoding" {
+            if is_hop_by_hop_response_header(&ks) {
                 continue;
             }
             if let Ok(vs) = v.to_str() {
                 let clean_v = String::from_utf8_lossy(&scrubber.scrub(vs.as_bytes())).into_owned();
+                header_pairs.push((ks.clone(), clean_v.clone()));
                 out_headers.insert(ks, clean_v);
             }
         }
-        out_headers.insert("content-length".into(), clean_body.len().to_string());
+        let cl_str = clean_body.len().to_string();
+        header_pairs.push(("content-length".into(), cl_str.clone()));
+        out_headers.insert("content-length".into(), cl_str);
 
         return Ok(SealedFetchResponse {
             status,
             headers: out_headers,
+            header_pairs,
             body_b64: B64_STD.encode(&clean_body),
             scrubbed: scrubbed_flag,
         });
@@ -513,8 +665,133 @@ pub async fn execute_sealed_fetch(
     Err(BrokerError::Upstream("too many redirects".into()))
 }
 
+struct PassthroughHttpsRequest<'a> {
+    host: &'a str,
+    port: u16,
+    method: &'a str,
+    path_and_query: &'a str,
+    headers: &'a HashMap<String, String>,
+    body: &'a [u8],
+    allow_private_ip: bool,
+}
+
+/// Forward a non-secret HTTP/1.1 request to an upstream TLS server without injecting any secret.
+/// Used on Tier-3 MITM hosts when a request carries NO secret placeholder (e.g., public `git clone`
+/// to github.com while a GitHub lease is active for API calls).
+async fn forward_unauthenticated_https(
+    tls_config: &Arc<rustls::ClientConfig>,
+    req: &PassthroughHttpsRequest<'_>,
+) -> Result<(u16, Vec<(String, String)>, Vec<u8>), BrokerError> {
+    let host = req.host;
+    let port = req.port;
+    let method_str = req.method;
+    let path_and_query = req.path_and_query;
+    let headers = req.headers;
+    let body = req.body;
+    let allow_private_ip = req.allow_private_ip;
+    let pinned_addr = resolve_pinned_upstream(host, port, allow_private_ip).await?;
+    let tcp = timeout(UPSTREAM_CONNECT_TIMEOUT, TcpStream::connect(pinned_addr))
+        .await
+        .map_err(|_| BrokerError::Upstream(format!("connect timeout {host}:{port}")))?
+        .map_err(|e| BrokerError::Upstream(format!("connect {host}:{port}: {e}")))?;
+
+    let sni_str = host.trim_matches(|c| c == '[' || c == ']').to_string();
+    let server_name = ServerName::try_from(sni_str)
+        .map_err(|_| BrokerError::InvalidRequest(format!("invalid TLS SNI host {host}")))?;
+    let connector = TlsConnector::from(Arc::clone(tls_config));
+    let tls = timeout(UPSTREAM_TLS_TIMEOUT, connector.connect(server_name, tcp))
+        .await
+        .map_err(|_| BrokerError::Upstream(format!("tls handshake timeout {host}")))?
+        .map_err(|e| BrokerError::Upstream(format!("tls handshake {host}: {e}")))?;
+
+    let (mut sender, conn) = hyper_client_h1::handshake(TokioIo::new(tls))
+        .await
+        .map_err(|e| BrokerError::Upstream(format!("h1 handshake: {e}")))?;
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+
+    let method = Method::from_bytes(method_str.as_bytes())
+        .map_err(|e| BrokerError::InvalidRequest(format!("bad method: {e}")))?;
+    let uri: Uri = path_and_query
+        .parse()
+        .map_err(|e| BrokerError::InvalidRequest(format!("bad path: {e}")))?;
+
+    let mut builder = Request::builder().method(method).uri(uri).header(
+        http::header::HOST,
+        if port == 443 {
+            host.to_string()
+        } else {
+            format!("{host}:{port}")
+        },
+    );
+    for (k, v) in headers {
+        let lk = k.to_ascii_lowercase();
+        if matches!(
+            lk.as_str(),
+            "host"
+                | "connection"
+                | "keep-alive"
+                | "transfer-encoding"
+                | "content-length"
+                | "proxy-connection"
+                | "proxy-authorization"
+                | "upgrade"
+        ) {
+            continue;
+        }
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(v),
+        ) {
+            builder = builder.header(name, val);
+        }
+    }
+    let http_req = builder
+        .body(Full::new(Bytes::from(body.to_vec())))
+        .map_err(|e| BrokerError::InvalidRequest(e.to_string()))?;
+
+    let resp = timeout(UPSTREAM_REQUEST_TIMEOUT, sender.send_request(http_req))
+        .await
+        .map_err(|_| BrokerError::Upstream("upstream passthrough timed out".into()))?
+        .map_err(|e| BrokerError::Upstream(format!("upstream passthrough failed: {e}")))?;
+    let status = resp.status().as_u16();
+    let resp_headers = resp.headers().clone();
+    let raw_body = timeout(
+        UPSTREAM_REQUEST_TIMEOUT,
+        http_body_util::Limited::new(resp.into_body(), MAX_RESPONSE_BYTES).collect(),
+    )
+    .await
+    .map_err(|_| BrokerError::Upstream("passthrough response body timed out".into()))?
+    .map_err(|e| BrokerError::Upstream(format!("passthrough body: {e}")))?
+    .to_bytes();
+
+    let mut pairs = Vec::new();
+    for (k, v) in resp_headers.iter() {
+        let ks = k.as_str().to_ascii_lowercase();
+        if matches!(
+            ks.as_str(),
+            "connection"
+                | "keep-alive"
+                | "proxy-authenticate"
+                | "proxy-authorization"
+                | "te"
+                | "trailer"
+                | "transfer-encoding"
+                | "upgrade"
+                | "content-length"
+        ) {
+            continue;
+        }
+        if let Ok(vs) = v.to_str() {
+            pairs.push((ks, vs.to_string()));
+        }
+    }
+    pairs.push(("content-length".into(), raw_body.len().to_string()));
+    Ok((status, pairs, raw_body.to_vec()))
+}
+
 /// Start the loopback SNI-Selective Forward MITM + Reverse-Proxy listener on `127.0.0.1:0`.
-/// Returns the bound port.
 pub async fn start_loopback_proxy(
     leases: Arc<Mutex<LeaseManager>>,
     ca: Arc<EphemeralCa>,
@@ -555,8 +832,8 @@ fn is_forbidden_ipv4(v4: std::net::Ipv4Addr) -> bool {
         || v4.is_unspecified()
         || v4.is_broadcast()
         || v4.is_multicast()
-        || v4.octets()[0] == 0 // RFC 1122 0.0.0.0/8
-        || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64) // CGNAT / tailnet 100.64.0.0/10
+        || v4.octets()[0] == 0
+        || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
 }
 
 fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
@@ -566,8 +843,8 @@ fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
             if v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
-                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
             {
                 return true;
             }
@@ -583,7 +860,10 @@ fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
 }
 
 fn is_forbidden_passthrough_host(host: &str) -> bool {
-    let h = host.trim().trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    let h = host
+        .trim()
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
     if h.is_empty() || h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") {
         return true;
     }
@@ -617,20 +897,25 @@ fn decode_chunked_body(raw: &[u8]) -> Result<Option<Vec<u8>>, BrokerError> {
             return Ok(Some(out));
         }
         if out.len().saturating_add(chunk_len) > MAX_PROXY_BODY_BYTES {
-            return Err(BrokerError::InvalidRequest("chunked request body exceeds cap".into()));
+            return Err(BrokerError::InvalidRequest(
+                "chunked request body exceeds cap".into(),
+            ));
         }
         if raw.len() < pos + chunk_len + 2 {
             return Ok(None);
         }
         out.extend_from_slice(&raw[pos..pos + chunk_len]);
         if &raw[pos + chunk_len..pos + chunk_len + 2] != b"\r\n" {
-            return Err(BrokerError::InvalidRequest("malformed chunk terminator".into()));
+            return Err(BrokerError::InvalidRequest(
+                "malformed chunk terminator".into(),
+            ));
         }
         pos += chunk_len + 2;
     }
 }
 
-/// Reads a complete HTTP/1.1 request (headers up to 64 KiB + full CL or chunked body up to 8 MiB).
+/// Reads a complete HTTP/1.1 request (headers up to 64 KiB + full CL or chunked body up to 8 MiB)
+/// with per-read slowloris timeout.
 async fn read_full_http1_request<S: tokio::io::AsyncRead + Unpin>(
     stream: &mut S,
     initial: Vec<u8>,
@@ -642,14 +927,18 @@ async fn read_full_http1_request<S: tokio::io::AsyncRead + Unpin>(
             break end;
         }
         if buf.len() >= MAX_PROXY_HEADER_BYTES {
-            return Err(BrokerError::InvalidRequest("HTTP headers exceed 64 KiB cap".into()));
+            return Err(BrokerError::InvalidRequest(
+                "HTTP headers exceed 64 KiB cap".into(),
+            ));
         }
-        let n = stream
-            .read(&mut tmp)
+        let n = timeout(PROXY_READ_TIMEOUT, stream.read(&mut tmp))
             .await
+            .map_err(|_| BrokerError::InvalidRequest("HTTP header read timed out".into()))?
             .map_err(|e| BrokerError::Upstream(e.to_string()))?;
         if n == 0 {
-            return Err(BrokerError::InvalidRequest("unexpected EOF reading HTTP headers".into()));
+            return Err(BrokerError::InvalidRequest(
+                "unexpected EOF reading HTTP headers".into(),
+            ));
         }
         buf.extend_from_slice(&tmp[..n]);
     };
@@ -660,7 +949,11 @@ async fn read_full_http1_request<S: tokio::io::AsyncRead + Unpin>(
     let mut parsed = httparse::Request::new(&mut hdrs);
     match parsed.parse(&buf[..header_end]) {
         Ok(httparse::Status::Complete(_)) => {}
-        _ => return Err(BrokerError::InvalidRequest("incomplete HTTP request headers".into())),
+        _ => {
+            return Err(BrokerError::InvalidRequest(
+                "incomplete HTTP request headers".into(),
+            ));
+        }
     }
 
     let mut content_length: Option<usize> = None;
@@ -673,7 +966,9 @@ async fn read_full_http1_request<S: tokio::io::AsyncRead + Unpin>(
                 .parse::<usize>()
                 .map_err(|_| BrokerError::InvalidRequest("invalid Content-Length".into()))?;
             if cl > MAX_PROXY_BODY_BYTES {
-                return Err(BrokerError::InvalidRequest("request Content-Length exceeds cap".into()));
+                return Err(BrokerError::InvalidRequest(
+                    "request Content-Length exceeds cap".into(),
+                ));
             }
             content_length = Some(cl);
         } else if name == "transfer-encoding" && val.to_ascii_lowercase().contains("chunked") {
@@ -690,14 +985,18 @@ async fn read_full_http1_request<S: tokio::io::AsyncRead + Unpin>(
                 return Ok((header_bytes, decoded));
             }
             if raw_body.len() >= MAX_PROXY_BODY_BYTES {
-                return Err(BrokerError::InvalidRequest("chunked body exceeds cap".into()));
+                return Err(BrokerError::InvalidRequest(
+                    "chunked body exceeds cap".into(),
+                ));
             }
-            let n = stream
-                .read(&mut tmp)
+            let n = timeout(PROXY_READ_TIMEOUT, stream.read(&mut tmp))
                 .await
+                .map_err(|_| BrokerError::InvalidRequest("chunked body read timed out".into()))?
                 .map_err(|e| BrokerError::Upstream(e.to_string()))?;
             if n == 0 {
-                return Err(BrokerError::InvalidRequest("unexpected EOF in chunked body".into()));
+                return Err(BrokerError::InvalidRequest(
+                    "unexpected EOF in chunked body".into(),
+                ));
             }
             raw_body.extend_from_slice(&tmp[..n]);
         }
@@ -705,12 +1004,14 @@ async fn read_full_http1_request<S: tokio::io::AsyncRead + Unpin>(
 
     if let Some(cl) = content_length {
         while raw_body.len() < cl {
-            let n = stream
-                .read(&mut tmp)
+            let n = timeout(PROXY_READ_TIMEOUT, stream.read(&mut tmp))
                 .await
+                .map_err(|_| BrokerError::InvalidRequest("request body read timed out".into()))?
                 .map_err(|e| BrokerError::Upstream(e.to_string()))?;
             if n == 0 {
-                return Err(BrokerError::InvalidRequest("unexpected EOF reading body".into()));
+                return Err(BrokerError::InvalidRequest(
+                    "unexpected EOF reading body".into(),
+                ));
             }
             raw_body.extend_from_slice(&tmp[..n]);
         }
@@ -720,16 +1021,37 @@ async fn read_full_http1_request<S: tokio::io::AsyncRead + Unpin>(
     Ok((header_bytes, raw_body))
 }
 
-fn find_grant_by_placeholder(mgr: &LeaseManager, headers: &HashMap<String, String>) -> Option<String> {
+fn headers_contain_any_placeholder(headers: &HashMap<String, String>) -> bool {
     for val in headers.values() {
-        // Direct placeholder in header
+        if val.contains(PLACEHOLDER_PREFIX) {
+            return true;
+        }
+        if let Some(b64_part) = val
+            .strip_prefix("Basic ")
+            .or_else(|| val.strip_prefix("basic "))
+            && let Ok(decoded_bytes) = B64_STD.decode(b64_part.trim())
+            && let Ok(decoded_str) = String::from_utf8(decoded_bytes)
+            && decoded_str.contains(PLACEHOLDER_PREFIX)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_grant_by_placeholder(
+    mgr: &LeaseManager,
+    headers: &HashMap<String, String>,
+) -> Option<String> {
+    for val in headers.values() {
         for (ph, (grant_id, _)) in &mgr.placeholder_index {
             if val.contains(ph) {
                 return Some(grant_id.clone());
             }
         }
-        // Basic auth base64-encoded placeholder
-        if let Some(b64_part) = val.strip_prefix("Basic ").or_else(|| val.strip_prefix("basic "))
+        if let Some(b64_part) = val
+            .strip_prefix("Basic ")
+            .or_else(|| val.strip_prefix("basic "))
             && let Ok(decoded_bytes) = B64_STD.decode(b64_part.trim())
             && let Ok(decoded_str) = String::from_utf8(decoded_bytes)
         {
@@ -743,6 +1065,24 @@ fn find_grant_by_placeholder(mgr: &LeaseManager, headers: &HashMap<String, Strin
     None
 }
 
+async fn write_http1_response<S: tokio::io::AsyncWrite + Unpin>(
+    stream: &mut S,
+    status: u16,
+    header_pairs: &[(String, String)],
+    body: &[u8],
+) {
+    let reason = status_reason_phrase(status);
+    let mut wire = format!("HTTP/1.1 {status} {reason}\r\nConnection: close\r\n");
+    for (k, v) in header_pairs {
+        wire.push_str(&format!("{k}: {v}\r\n"));
+    }
+    wire.push_str("\r\n");
+    let _ = stream.write_all(wire.as_bytes()).await;
+    let _ = stream.write_all(body).await;
+    let _ = stream.flush().await;
+    let _ = stream.shutdown().await;
+}
+
 async fn handle_proxy_conn(
     mut stream: TcpStream,
     leases: Arc<Mutex<LeaseManager>>,
@@ -750,9 +1090,9 @@ async fn handle_proxy_conn(
     tls_config: Arc<rustls::ClientConfig>,
 ) -> Result<(), BrokerError> {
     let mut buf = vec![0u8; 8192];
-    let n = stream
-        .read(&mut buf)
+    let n = timeout(PROXY_READ_TIMEOUT, stream.read(&mut buf))
         .await
+        .map_err(|_| BrokerError::InvalidRequest("proxy initial read timed out".into()))?
         .map_err(|e| BrokerError::Upstream(e.to_string()))?;
     if n == 0 {
         return Ok(());
@@ -772,52 +1112,79 @@ async fn handle_proxy_conn(
             Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(443)),
             None => (authority.to_string(), 443),
         };
-        let norm_host = host.trim_end_matches('.').to_ascii_lowercase();
+        let norm_host = host
+            .trim()
+            .trim_matches(|c| c == '[' || c == ']')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
 
-        // Sweep expired leases first and check whether ANY active lease grants this host.
-        let fallback_grant: Option<String> = {
+        // Check whether ANY active lease grants this host, and whether private IP is explicitly permitted.
+        let (leased_match, allow_private_ip) = {
             let mut mgr = leases.lock().await;
             mgr.sweep_expired(now_unix_secs());
-            mgr.leases
-                .values()
-                .find(|l| l.routes.iter().any(|r| r.host.to_ascii_lowercase() == norm_host && r.port == port))
-                .map(|l| l.grant_id.clone())
+            let mut matched = false;
+            let mut priv_ok = false;
+            for l in mgr.leases.values() {
+                for r in &l.routes {
+                    if r.host.to_ascii_lowercase() == norm_host && r.port == port {
+                        matched = true;
+                        if r.allow_private_ip {
+                            priv_ok = true;
+                        }
+                    }
+                }
+            }
+            (matched, priv_ok)
         };
 
-        if fallback_grant.is_none() && (port != 443 || is_forbidden_passthrough_host(&norm_host)) {
+        if !leased_match && (port != 443 || is_forbidden_passthrough_host(&norm_host)) {
             let _ = stream
                 .write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
                 .await;
             return Ok(());
         }
 
-        if let Some(default_grant_id) = fallback_grant {
+        if leased_match {
             stream
                 .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 .await
                 .map_err(|e| BrokerError::Upstream(e.to_string()))?;
-            // Terminate TLS with freshly minted ECDSA leaf cert, read full HTTP/1.1 request + body.
             let leaf_cfg = ca.mint_leaf_server_config(&norm_host)?;
             let acceptor = TlsAcceptor::from(leaf_cfg);
-            let mut tls_stream = acceptor
-                .accept(stream)
+            let mut tls_stream = timeout(UPSTREAM_TLS_TIMEOUT, acceptor.accept(stream))
                 .await
+                .map_err(|_| BrokerError::Upstream("mitm tls accept timed out".into()))?
                 .map_err(|e| BrokerError::Upstream(format!("mitm tls accept: {e}")))?;
 
-            let (header_bytes, body) = match read_full_http1_request(&mut tls_stream, Vec::new()).await {
-                Ok(req) => req,
-                Err(e) => {
-                    let err_resp = format!(
-                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{{\"onicode\":\"policy_denied\",\"detail\":\"{e}\"}}"
-                    );
-                    let _ = tls_stream.write_all(err_resp.as_bytes()).await;
-                    return Ok(());
-                }
-            };
+            let (header_bytes, body) =
+                match read_full_http1_request(&mut tls_stream, Vec::new()).await {
+                    Ok(req) => req,
+                    Err(e) => {
+                        let body = serde_json::json!({
+                            "onicode": "policy_denied",
+                            "detail": e.to_string()
+                        })
+                        .to_string();
+                        write_http1_response(
+                            &mut tls_stream,
+                            400,
+                            &[
+                                ("content-type".into(), "application/json".into()),
+                                ("content-length".into(), body.len().to_string()),
+                            ],
+                            body.as_bytes(),
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                };
 
             let mut hdrs = [httparse::EMPTY_HEADER; 128];
             let mut parsed = httparse::Request::new(&mut hdrs);
-            if !matches!(parsed.parse(&header_bytes), Ok(httparse::Status::Complete(_))) {
+            if !matches!(
+                parsed.parse(&header_bytes),
+                Ok(httparse::Status::Complete(_))
+            ) {
                 return Ok(());
             }
             let method = parsed.method.unwrap_or("GET").to_string();
@@ -829,29 +1196,96 @@ async fn handle_proxy_conn(
                 }
             }
 
-            // Require a 192-bit opaque placeholder (`oni_sec_v1_*`) on the loopback proxy so an
-            // unauthenticated local caller cannot guess `${FIELD_NAME}` or use a fallback lease.
+            // Block Allowed-Host Reflection even on non-injected requests to leased hosts!
+            let ph_bytes = PLACEHOLDER_PREFIX.as_bytes();
+            if path.contains(PLACEHOLDER_PREFIX)
+                || body.windows(ph_bytes.len()).any(|w| w == ph_bytes)
+            {
+                let err_body = serde_json::json!({
+                    "onicode": "placeholder_reflection_blocked",
+                    "host": norm_host,
+                    "detail": "secret placeholder detected in URL path/query or request body"
+                })
+                .to_string();
+                write_http1_response(
+                    &mut tls_stream,
+                    403,
+                    &[
+                        ("content-type".into(), "application/json".into()),
+                        ("content-length".into(), err_body.len().to_string()),
+                    ],
+                    err_body.as_bytes(),
+                )
+                .await;
+                return Ok(());
+            }
+
+            // If NO placeholder appears in request headers -> pass through normally WITHOUT injecting
+            // secrets (so public traffic like `git clone` to github.com isn't broken by an active lease!).
+            if !headers_contain_any_placeholder(&header_map) {
+                match forward_unauthenticated_https(
+                    &tls_config,
+                    &PassthroughHttpsRequest {
+                        host: &norm_host,
+                        port,
+                        method: &method,
+                        path_and_query: &path,
+                        headers: &header_map,
+                        body: &body,
+                        allow_private_ip,
+                    },
+                )
+                .await
+                {
+                    Ok((status, pairs, resp_body)) => {
+                        write_http1_response(&mut tls_stream, status, &pairs, &resp_body).await;
+                    }
+                    Err(err) => {
+                        let err_body = serde_json::json!({
+                            "onicode": "upstream_error",
+                            "host": norm_host,
+                            "detail": err.to_string()
+                        })
+                        .to_string();
+                        write_http1_response(
+                            &mut tls_stream,
+                            502,
+                            &[
+                                ("content-type".into(), "application/json".into()),
+                                ("content-length".into(), err_body.len().to_string()),
+                            ],
+                            err_body.as_bytes(),
+                        )
+                        .await;
+                    }
+                }
+                return Ok(());
+            }
+
+            // Request carries a placeholder -> MUST resolve to a valid active lease!
             let matched_grant_id = {
                 let mgr = leases.lock().await;
                 find_grant_by_placeholder(&mgr, &header_map)
             };
             let Some(grant_id) = matched_grant_id else {
-                let body = serde_json::json!({
-                    "onicode": "missing_secret_placeholder",
+                let err_body = serde_json::json!({
+                    "onicode": "invalid_secret_placeholder",
                     "host": norm_host,
-                    "detail": "loopback CONNECT proxy requires a valid oni_sec_v1_* placeholder in request headers"
+                    "detail": "unrecognized or expired oni_sec_v1_* placeholder in request headers"
                 })
                 .to_string();
-                let wire = format!(
-                    "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = tls_stream.write_all(wire.as_bytes()).await;
-                let _ = tls_stream.flush().await;
-                let _ = tls_stream.shutdown().await;
+                write_http1_response(
+                    &mut tls_stream,
+                    403,
+                    &[
+                        ("content-type".into(), "application/json".into()),
+                        ("content-length".into(), err_body.len().to_string()),
+                    ],
+                    err_body.as_bytes(),
+                )
+                .await;
                 return Ok(());
             };
-            let _ = default_grant_id;
 
             let full_url = format!("https://{norm_host}:{port}{path}");
             match execute_sealed_fetch(
@@ -867,6 +1301,9 @@ async fn handle_proxy_conn(
                     } else {
                         Some(B64_STD.encode(&body))
                     },
+                    thread_id: None,
+                    caller_token: None,
+                    scheduled_task_id: None,
                 },
                 false,
             )
@@ -874,38 +1311,42 @@ async fn handle_proxy_conn(
             {
                 Ok(resp) => {
                     let body_raw = B64_STD.decode(&resp.body_b64).unwrap_or_default();
-                    let mut wire = format!("HTTP/1.1 {} OK\r\nConnection: close\r\n", resp.status);
-                    for (k, v) in resp.headers {
-                        wire.push_str(&format!("{k}: {v}\r\n"));
-                    }
-                    wire.push_str("\r\n");
-                    let _ = tls_stream.write_all(wire.as_bytes()).await;
-                    let _ = tls_stream.write_all(&body_raw).await;
-                    let _ = tls_stream.flush().await;
-                    let _ = tls_stream.shutdown().await;
+                    write_http1_response(
+                        &mut tls_stream,
+                        resp.status,
+                        &resp.header_pairs,
+                        &body_raw,
+                    )
+                    .await;
                 }
                 Err(err) => {
-                    let body = serde_json::json!({
+                    let err_body = serde_json::json!({
                         "onicode": "host_not_granted",
                         "host": norm_host,
                         "detail": err.to_string()
                     })
                     .to_string();
-                    let wire = format!(
-                        "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    let _ = tls_stream.write_all(wire.as_bytes()).await;
-                    let _ = tls_stream.flush().await;
-                    let _ = tls_stream.shutdown().await;
+                    write_http1_response(
+                        &mut tls_stream,
+                        403,
+                        &[
+                            ("content-type".into(), "application/json".into()),
+                            ("content-length".into(), err_body.len().to_string()),
+                        ],
+                        err_body.as_bytes(),
+                    )
+                    .await;
                 }
             }
         } else {
-            // Public port-443 non-granted host -> resolve DNS, validate EVERY resolved IP is public,
-            // and connect directly to the pinned validated SocketAddr (defeats DNS-to-private & rebinding).
-            let lookup_host = norm_host.trim_matches(|c| c == '[' || c == ']');
-            let resolved: Vec<std::net::SocketAddr> = match tokio::net::lookup_host((lookup_host, port)).await {
-                Ok(addrs) => addrs.collect(),
+            let pinned_addr = match resolve_pinned_upstream(&norm_host, port, false).await {
+                Ok(a) => a,
+                Err(BrokerError::PolicyDenied(_)) => {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return Ok(());
+                }
                 Err(_) => {
                     let _ = stream
                         .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
@@ -913,14 +1354,9 @@ async fn handle_proxy_conn(
                     return Ok(());
                 }
             };
-            if resolved.is_empty() || resolved.iter().any(|a| is_forbidden_ip(a.ip())) {
-                let _ = stream
-                    .write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
-                    .await;
-                return Ok(());
-            }
-            let mut upstream = TcpStream::connect(resolved[0])
+            let mut upstream = timeout(UPSTREAM_CONNECT_TIMEOUT, TcpStream::connect(pinned_addr))
                 .await
+                .map_err(|_| BrokerError::Upstream("passthrough connect timed out".into()))?
                 .map_err(|e| BrokerError::Upstream(format!("passthrough connect: {e}")))?;
             stream
                 .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -932,20 +1368,32 @@ async fn handle_proxy_conn(
     }
 
     // Tier 2: Same-port Loopback Reverse-Proxy (`/__oni_rev/<grantId>/<host>/<path>`)
+    // SECURITY: Requires a valid 192-bit `oni_sec_v1_*` placeholder belonging to `<grantId>`
+    // and disables `${FIELD}` substitution on unauthenticated loopback TCP!
     if parts[1].starts_with("/__oni_rev/") {
         let (header_bytes, body) = match read_full_http1_request(&mut stream, buf).await {
             Ok(req) => req,
             Err(e) => {
-                let wire = format!(
-                    "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n{{\"error\":\"{e}\"}}"
-                );
-                let _ = stream.write_all(wire.as_bytes()).await;
+                let err_body = serde_json::json!({ "error": e.to_string() }).to_string();
+                write_http1_response(
+                    &mut stream,
+                    400,
+                    &[
+                        ("content-type".into(), "application/json".into()),
+                        ("content-length".into(), err_body.len().to_string()),
+                    ],
+                    err_body.as_bytes(),
+                )
+                .await;
                 return Ok(());
             }
         };
         let mut hdrs = [httparse::EMPTY_HEADER; 128];
         let mut parsed = httparse::Request::new(&mut hdrs);
-        if !matches!(parsed.parse(&header_bytes), Ok(httparse::Status::Complete(_))) {
+        if !matches!(
+            parsed.parse(&header_bytes),
+            Ok(httparse::Status::Complete(_))
+        ) {
             return Ok(());
         }
         let req_method = parsed.method.unwrap_or("GET").to_string();
@@ -964,6 +1412,33 @@ async fn handle_proxy_conn(
                 header_map.insert(h.name.to_string(), vs.to_string());
             }
         }
+
+        // Authenticate loopback caller via 192-bit opaque placeholder belonging to `grant_id`!
+        let matched_grant_id = {
+            let mut mgr = leases.lock().await;
+            mgr.sweep_expired(now_unix_secs());
+            find_grant_by_placeholder(&mgr, &header_map)
+        };
+        if matched_grant_id.as_deref() != Some(grant_id) {
+            let err_body = serde_json::json!({
+                "onicode": "missing_secret_placeholder",
+                "host": target_host,
+                "detail": "Tier-2 reverse proxy requires a valid 192-bit oni_sec_v1_* placeholder matching grantId"
+            })
+            .to_string();
+            write_http1_response(
+                &mut stream,
+                403,
+                &[
+                    ("content-type".into(), "application/json".into()),
+                    ("content-length".into(), err_body.len().to_string()),
+                ],
+                err_body.as_bytes(),
+            )
+            .await;
+            return Ok(());
+        }
+
         let full_url = format!("https://{target_host}{target_path}");
         match execute_sealed_fetch(
             &leases,
@@ -978,33 +1453,35 @@ async fn handle_proxy_conn(
                 } else {
                     Some(B64_STD.encode(&body))
                 },
+                thread_id: None,
+                caller_token: None,
+                scheduled_task_id: None,
             },
-            true,
+            false,
         )
         .await
         {
             Ok(resp) => {
                 let body_raw = B64_STD.decode(&resp.body_b64).unwrap_or_default();
-                let mut wire = format!("HTTP/1.1 {} OK\r\nConnection: close\r\n", resp.status);
-                for (k, v) in resp.headers {
-                    wire.push_str(&format!("{k}: {v}\r\n"));
-                }
-                wire.push_str("\r\n");
-                let _ = stream.write_all(wire.as_bytes()).await;
-                let _ = stream.write_all(&body_raw).await;
+                write_http1_response(&mut stream, resp.status, &resp.header_pairs, &body_raw).await;
             }
             Err(err) => {
-                let body = serde_json::json!({
+                let err_body = serde_json::json!({
                     "onicode": "policy_denied",
                     "host": target_host,
                     "detail": err.to_string()
                 })
                 .to_string();
-                let wire = format!(
-                    "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(wire.as_bytes()).await;
+                write_http1_response(
+                    &mut stream,
+                    403,
+                    &[
+                        ("content-type".into(), "application/json".into()),
+                        ("content-length".into(), err_body.len().to_string()),
+                    ],
+                    err_body.as_bytes(),
+                )
+                .await;
             }
         }
     }
@@ -1015,6 +1492,9 @@ async fn handle_proxy_conn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::leases::{ActiveLease, LeaseField, generate_caller_token, generate_placeholder};
+    use oni_proto::types::{BudgetSpec, LifetimeSpec, RouteRule};
+    use std::collections::HashSet;
 
     #[test]
     fn anti_smuggling_rejects_cl_te_and_duplicate_host_and_upgrade() {
@@ -1034,15 +1514,13 @@ mod tests {
     #[test]
     fn header_only_injection_blocks_body_and_url_reflection_and_handles_basic_auth() {
         let ph = format!("{PLACEHOLDER_PREFIX}abc123def456");
-        let secrets = vec![(ph.clone(), b"REAL_API_TOKEN".to_vec())];
+        let secrets = vec![(ph.clone(), Zeroizing::new(b"REAL_API_TOKEN".to_vec()))];
 
-        // Allowed header injection
         let mut h = HashMap::new();
         h.insert("PRIVATE-TOKEN".into(), ph.clone());
         let out = inject_headers_strict(&h, "/api/v4/projects", b"{}", &secrets).unwrap();
         assert_eq!(out.get("private-token").unwrap(), "REAL_API_TOKEN");
 
-        // Transform-aware Basic Auth injection (OpenProject: apikey:<placeholder>)
         let mut hb = HashMap::new();
         hb.insert(
             "Authorization".into(),
@@ -1052,15 +1530,12 @@ mod tests {
         let expected_basic = format!("Basic {}", B64_STD.encode("apikey:REAL_API_TOKEN"));
         assert_eq!(out_b.get("authorization").unwrap(), expected_basic.as_str());
 
-        // Allowed-Host Reflection in body -> BLOCKED!
         let body = format!("{{\"description\":\"leak {ph}\"}}");
         assert!(inject_headers_strict(&h, "/api/v4/issues", body.as_bytes(), &secrets).is_err());
 
-        // Placeholder in URL query -> BLOCKED!
         let q = format!("/api/v4/projects?token={ph}");
         assert!(inject_headers_strict(&h, &q, b"", &secrets).is_err());
 
-        // HTTP method-override headers -> BLOCKED!
         let mut h_ovr = HashMap::new();
         h_ovr.insert("X-HTTP-Method-Override".into(), "DELETE".into());
         assert!(inject_headers_strict(&h_ovr, "/api/v4/projects/1", b"", &secrets).is_err());
@@ -1073,14 +1548,12 @@ mod tests {
         assert!(ca.ca_cert_pem.contains("BEGIN CERTIFICATE"));
         let server_cfg = ca.mint_leaf_server_config("api.cloudflare.com").unwrap();
 
-        // Parse the published PEM CA bundle into a rustls RootCertStore and verify
-        // an in-memory TLS handshake succeeds for the minted host and fails on SNI mismatch.
         let ca_b64: String = ca
             .ca_cert_pem
             .lines()
             .filter(|l| !l.starts_with("-----"))
             .collect();
-        let ca_der = rustls::pki_types::CertificateDer::from(B64_STD.decode(ca_b64).unwrap());
+        let ca_der = CertificateDer::from(B64_STD.decode(ca_b64).unwrap());
         let mut root_store = rustls::RootCertStore::empty();
         root_store.add(ca_der).unwrap();
         let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -1116,14 +1589,8 @@ mod tests {
             Ok(())
         };
 
-        assert!(
-            drive_handshake("api.cloudflare.com").is_ok(),
-            "minted leaf cert must validate against published ephemeral CA PEM"
-        );
-        assert!(
-            drive_handshake("evil.example.com").is_err(),
-            "minted leaf cert must reject mismatched SNI"
-        );
+        assert!(drive_handshake("api.cloudflare.com").is_ok());
+        assert!(drive_handshake("evil.example.com").is_err());
     }
 
     #[test]
@@ -1145,12 +1612,200 @@ mod tests {
             "fc00::1",
             "fe80::1",
         ] {
-            assert!(
-                is_forbidden_passthrough_host(forbidden),
-                "expected forbidden passthrough host: {forbidden}"
-            );
+            assert!(is_forbidden_passthrough_host(forbidden));
         }
         assert!(!is_forbidden_passthrough_host("1.1.1.1"));
         assert!(!is_forbidden_passthrough_host("registry.npmjs.org"));
+    }
+
+    /// Real loopback HTTPS upstream server integration test covering:
+    /// - Tier 1 `execute_sealed_fetch` injection, multi `Set-Cookie` preservation, and response scrubbing
+    /// - Tier 2 `/__oni_rev/` requiring 192-bit placeholder (rejecting missing placeholder & `${FIELD}`)
+    /// - Tier 3 `CONNECT` SNI-MITM injecting on placeholder AND passing through non-secret requests cleanly
+    #[tokio::test]
+    async fn real_https_upstream_tier1_tier2_tier3_and_passthrough() {
+        let upstream_ca = EphemeralCa::generate().unwrap();
+        let upstream_leaf = upstream_ca.mint_leaf_server_config("127.0.0.1").unwrap();
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream_listener.local_addr().unwrap().port();
+
+        // Spawn real TLS upstream server echoing back received Authorization header + 2 Set-Cookie headers.
+        tokio::spawn(async move {
+            let acceptor = TlsAcceptor::from(upstream_leaf);
+            loop {
+                let Ok((tcp, _)) = upstream_listener.accept().await else {
+                    break;
+                };
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(mut tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let mut buf = vec![0u8; 8192];
+                    let Ok(n) = tls.read(&mut buf).await else {
+                        return;
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let has_real_secret = req.contains("Bearer super-secret-upstream-token");
+                    let body = if has_real_secret {
+                        "authenticated echoed super-secret-upstream-token ok"
+                    } else {
+                        "public-unauthenticated-ok"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = tls.write_all(resp.as_bytes()).await;
+                    let _ = tls.shutdown().await;
+                });
+            }
+        });
+
+        let placeholder = generate_placeholder().unwrap();
+        let leases = Arc::new(Mutex::new(LeaseManager::default()));
+        let now = now_unix_secs();
+        {
+            let mut mgr = leases.lock().await;
+            mgr.insert_lease(ActiveLease {
+                grant_id: "g_tls".into(),
+                item_label: "env: Test".into(),
+                thread_id: "t1".into(),
+                caller_token: generate_caller_token().unwrap(),
+                scheduled_task_id: None,
+                unattended: false,
+                pass_id: None,
+                routes: vec![RouteRule {
+                    host: "127.0.0.1".into(),
+                    port: upstream_port,
+                    methods: vec!["GET".into()],
+                    path_globs: vec!["/**".into()],
+                    template: "default".into(),
+                    tier: 1,
+                    allow_private_ip: true,
+                }],
+                lifetime: LifetimeSpec {
+                    mode: 1,
+                    idle_secs: 600,
+                    max_secs: 3600,
+                    windows: vec![],
+                },
+                budget: BudgetSpec {
+                    max_requests: 20,
+                    max_bytes: 1_000_000,
+                    max_distinct_paths: 10,
+                },
+                created_at: now,
+                last_used_at: now,
+                expires_at: now + 3600,
+                requests_used: 0,
+                bytes_used: 0,
+                distinct_paths: HashSet::new(),
+                fields: vec![LeaseField {
+                    name: "API_TOKEN".into(),
+                    env_name: Some("API_TOKEN".into()),
+                    placeholder: placeholder.clone(),
+                    is_secret: true,
+                    kind: 3,
+                    value: b"super-secret-upstream-token".to_vec(),
+                }],
+                ssh_agent: None,
+            });
+        }
+
+        let upstream_tls = build_upstream_tls_config_with_extra_pem(Some(&upstream_ca.ca_cert_pem));
+
+        // 1. Tier 1 sealed fetch injects secret, scrubs reflected secret from response, preserves both Set-Cookie headers!
+        let mut h = HashMap::new();
+        h.insert("Authorization".into(), format!("Bearer {placeholder}"));
+        let t1 = execute_sealed_fetch(
+            &leases,
+            &upstream_tls,
+            SealedFetchRequest {
+                grant_id: "g_tls".into(),
+                method: "GET".into(),
+                url: format!("https://127.0.0.1:{upstream_port}/v1/data"),
+                headers: h,
+                body_b64: None,
+                thread_id: None,
+                caller_token: None,
+                scheduled_task_id: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(t1.status, 200);
+        assert!(t1.scrubbed);
+        let decoded = String::from_utf8(B64_STD.decode(&t1.body_b64).unwrap()).unwrap();
+        assert!(!decoded.contains("super-secret-upstream-token"));
+        assert!(decoded.contains("authenticated echoed"));
+        let cookie_count = t1
+            .header_pairs
+            .iter()
+            .filter(|(k, _)| k == "set-cookie")
+            .count();
+        assert_eq!(cookie_count, 2, "must preserve multiple Set-Cookie headers");
+
+        // Start loopback proxy for Tier 2 & Tier 3 checks.
+        let proxy_ca = Arc::new(EphemeralCa::generate().unwrap());
+        let proxy_port = start_loopback_proxy(
+            Arc::clone(&leases),
+            Arc::clone(&proxy_ca),
+            Arc::clone(&upstream_tls),
+        )
+        .await
+        .unwrap();
+
+        // 2a. Tier 2 reverse proxy WITHOUT placeholder (attempting `${API_TOKEN}` hijack) -> 403!
+        let mut s = TcpStream::connect(("127.0.0.1", proxy_port)).await.unwrap();
+        let bad_rev = format!(
+            "GET /__oni_rev/g_tls/127.0.0.1:{upstream_port}/v1/data HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${{API_TOKEN}}\r\n\r\n"
+        );
+        s.write_all(bad_rev.as_bytes()).await.unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).await.unwrap();
+        let out_str = String::from_utf8_lossy(&out);
+        assert!(out_str.starts_with("HTTP/1.1 403 Forbidden"), "{out_str}");
+
+        // 2b. Tier 2 reverse proxy WITH valid 192-bit placeholder -> 200 scrubbed!
+        let mut s = TcpStream::connect(("127.0.0.1", proxy_port)).await.unwrap();
+        let good_rev = format!(
+            "GET /__oni_rev/g_tls/127.0.0.1:{upstream_port}/v1/data HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {placeholder}\r\n\r\n"
+        );
+        s.write_all(good_rev.as_bytes()).await.unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).await.unwrap();
+        let out_str = String::from_utf8_lossy(&out);
+        assert!(out_str.starts_with("HTTP/1.1 200 OK"), "{out_str}");
+        assert!(!out_str.contains("super-secret-upstream-token"));
+        assert!(out_str.contains("authenticated echoed"));
+
+        // 3. Tier 3 CONNECT to leased host WITHOUT placeholder -> non-secret passthrough (200 public-unauthenticated-ok)!
+        let mut s = TcpStream::connect(("127.0.0.1", proxy_port)).await.unwrap();
+        let connect_req = format!(
+            "CONNECT 127.0.0.1:{upstream_port} HTTP/1.1\r\nHost: 127.0.0.1:{upstream_port}\r\n\r\n"
+        );
+        s.write_all(connect_req.as_bytes()).await.unwrap();
+        let mut resp_buf = [0u8; 256];
+        let n = s.read(&mut resp_buf).await.unwrap();
+        assert!(String::from_utf8_lossy(&resp_buf[..n]).contains("200 Connection Established"));
+
+        let proxy_client_tls =
+            build_upstream_tls_config_with_extra_pem(Some(&proxy_ca.ca_cert_pem));
+        let connector = TlsConnector::from(proxy_client_tls);
+        let mut tls_client = connector
+            .connect(ServerName::try_from("127.0.0.1".to_string()).unwrap(), s)
+            .await
+            .unwrap();
+        tls_client
+            .write_all(b"GET /public HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut pass_out = Vec::new();
+        tls_client.read_to_end(&mut pass_out).await.unwrap();
+        let pass_str = String::from_utf8_lossy(&pass_out);
+        assert!(pass_str.starts_with("HTTP/1.1 200 OK"), "{pass_str}");
+        assert!(pass_str.contains("public-unauthenticated-ok"), "{pass_str}");
     }
 }
