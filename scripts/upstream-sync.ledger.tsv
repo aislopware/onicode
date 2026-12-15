@@ -9811,3 +9811,4 @@ ebd704cacd	skip	Removed T3 Connect surface (apps/server/src/cloud/ConnectReachab
 d9f65200e3	take	Ported fixed-time restart recovery guard preserving Onicode !skipMissedCatchUp
 cda13fe77a	take	Ported preceding scheduled-response eval & story tests and renamed restartNote to turnContext (logic already in HEAD)
 b0445b7636	take	fix(server): keep the last exchange when moving threads with large subagent reports (#55962)
+0749cc5e88	skip	Already on origin/main in GitVcsDriverCore.ts:2469-2480 (44f24ae)
