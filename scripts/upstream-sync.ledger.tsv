@@ -9787,3 +9787,4 @@ f3738bbef3	take	fix(voice): dictation adds a space after the Hindi and Bangla fu
 6f457bc4f7	take	fix(web): keep diff comments available after switching to stacked view (#56158)
 f77a2bb564	skip	Already ported in Onicode PR #1173 (e6d7c33bc53): ProviderSessionManager idleFiber/requestIdleRelease, ProviderInstallationGate drainSessions, CodexAdapter requiresInstallationWhileRunning/undeliveredResults/onTurnItemDelivered
 240cb28b02	take	Preserve HEAD file test and adopt non-UTF-8 commit encoding handling
+e4782119bd	take	fix(web): lock background scroll on the owning window when the model picker opens in a popped-out chat (#56112)
