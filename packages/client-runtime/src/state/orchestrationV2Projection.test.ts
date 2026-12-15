@@ -1772,5 +1772,34 @@ describe("code-mode live progress reducer", () => {
       seamTail.id,
       tailAppend.id,
     ]);
+
+    // A queued different run whose item got an ordinal inside the clipped live run's gap
+    // must still materialize rather than being dropped by the clipped run's gap.
+    const queuedRunId = RunId.make("run-queued-inside-gap");
+    const queuedRun: OrchestrationV2Run = {
+      ...run,
+      id: queuedRunId,
+      ordinal: 2,
+      status: "queued",
+      startedAt: null,
+      completedAt: null,
+    };
+    const withQueuedRun: OrchestrationV2ThreadProjection = {
+      ...base,
+      runs: [runningRun, queuedRun],
+    };
+    const queuedItem = { ...commandItem("item-queued", "queued", 25), runId: queuedRunId };
+    const afterQueued = applyOrchestrationV2ProjectionEvent(
+      withQueuedRun,
+      {
+        id: EventId.make("evt-queued-inside-gap"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: queuedItem,
+      },
+      options,
+    );
+    expect(afterQueued?.visibleTurnItems.map((row) => row.item.id)).toContain(queuedItem.id);
   });
 });

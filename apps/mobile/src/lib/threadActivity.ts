@@ -75,6 +75,7 @@ import type {
   OrchestrationV2ExecutionNode,
   OrchestrationMessageContext,
   OrchestrationV2GetTurnItemInput,
+  OrchestrationV2PlanArtifact,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RunAttempt,
   OrchestrationV2RunStatus,
@@ -415,7 +416,10 @@ export function workEntryRowLabel(
         : resolve(msg("Thought"));
     }
     const preview = entry.detail?.trim() ? liveThoughtLine(entry.detail) : "";
-    return preview ? compactWorkEntryText(preview) : entry.label;
+    if (preview) return compactWorkEntryText(preview);
+    return entry.toolLifecycleStatus === "inProgress"
+      ? resolve(msg("Thinking"))
+      : resolve(msg("Thought"));
   }
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
@@ -473,6 +477,7 @@ const projectedEntriesCache = new WeakMap<
   {
     readonly attemptId: RunAttemptId | null;
     readonly locale: string | undefined;
+    readonly plan: OrchestrationV2PlanArtifact | undefined;
     readonly entries: ReadonlyArray<RawThreadFeedEntry>;
   }
 >();
@@ -1975,6 +1980,27 @@ interface ThreadFeedPresentationBuild {
   readonly restarts: ReadonlyArray<{ readonly entry: number; readonly rowsLength: number }>;
   /** Where each run's entries begin, so a reused prefix never shares a run with the rest. */
   readonly firstEntryByRun: ReadonlyMap<RunId, number>;
+  /** Feed index of the latest pinned `todo_list` suppressed in favor of the pinned tasks tray. */
+  readonly suppressedPinnedTodoFeedIndex: number;
+}
+
+function findLastPinnedTodoFeedIndex(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  pinnedTaskPlanId: string | null | undefined,
+): number {
+  if (pinnedTaskPlanId == null) return -1;
+  for (let index = feed.length - 1; index >= 0; index -= 1) {
+    const candidate = feed[index];
+    if (
+      candidate?.type === "activity-group" &&
+      candidate.activities.length === 1 &&
+      candidate.activities[0]?.projectedItem.item.type === "todo_list" &&
+      candidate.activities[0].projectedItem.item.planId === pinnedTaskPlanId
+    ) {
+      return index;
+    }
+  }
+  return -1;
 }
 
 function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLatestRun | null) {
@@ -2062,6 +2088,18 @@ function presentationRestart(
   while (index >= 0 && previous.restarts[index]!.entry > firstChanged) index -= 1;
   const restart = previous.restarts[index];
   if (restart === undefined || !isUserMessageEntry(feed[restart.entry])) return null;
+  const nextSuppressedPinnedTodoFeedIndex = findLastPinnedTodoFeedIndex(
+    feed,
+    display.pinnedTaskPlanId,
+  );
+  if (
+    nextSuppressedPinnedTodoFeedIndex !== previous.suppressedPinnedTodoFeedIndex &&
+    ((previous.suppressedPinnedTodoFeedIndex >= 0 &&
+      previous.suppressedPinnedTodoFeedIndex < restart.entry) ||
+      (nextSuppressedPinnedTodoFeedIndex >= 0 && nextSuppressedPinnedTodoFeedIndex < restart.entry))
+  ) {
+    return null;
+  }
   for (let entryIndex = restart.entry; entryIndex < feed.length; entryIndex += 1) {
     const runId = feedEntryRunId(feed[entryIndex]!);
     const firstEntry = runId === null ? undefined : previous.firstEntryByRun.get(runId);
@@ -2434,22 +2472,7 @@ export function deriveThreadFeedPresentation(
     retainedFeed.push(entry);
     retainedFeedIndices.push(index);
   }
-  const pinnedTaskPlanId = display.pinnedTaskPlanId ?? null;
-  let suppressedPinnedTodoFeedIndex = -1;
-  if (pinnedTaskPlanId !== null) {
-    for (let index = feed.length - 1; index >= 0; index -= 1) {
-      const candidate = feed[index];
-      if (
-        candidate?.type === "activity-group" &&
-        candidate.activities.length === 1 &&
-        candidate.activities[0]?.projectedItem.item.type === "todo_list" &&
-        candidate.activities[0].projectedItem.item.planId === pinnedTaskPlanId
-      ) {
-        suppressedPinnedTodoFeedIndex = index;
-        break;
-      }
-    }
-  }
+  const suppressedPinnedTodoFeedIndex = findLastPinnedTodoFeedIndex(feed, display.pinnedTaskPlanId);
   const sourceFeed: typeof retainedFeed = [];
   const sourceFeedIndices: number[] = [];
   for (let index = 0; index < retainedFeed.length; index += 1) {
@@ -2847,6 +2870,7 @@ export function deriveThreadFeedPresentation(
       rows: result,
       restarts: cleanRestarts,
       firstEntryByRun,
+      suppressedPinnedTodoFeedIndex,
     };
   }
   return result;
@@ -3327,6 +3351,7 @@ interface ThreadFeedBuild {
   readonly locale: string | undefined;
   readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
+  readonly plans: ReadonlyArray<OrchestrationV2PlanArtifact> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
@@ -3387,6 +3412,7 @@ export function buildThreadFeed(
     readonly anchoredMessages?: ReadonlyArray<LocalThreadMessage>;
     readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
     readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
+    readonly plans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
     readonly cache?: ThreadFeedCache;
     readonly resolve?: MessageResolver;
     /** Keys the caches; text comes from `resolve`. */
@@ -3396,6 +3422,7 @@ export function buildThreadFeed(
   const anchoredMessages = options?.anchoredMessages ?? [];
   const resolve = options?.resolve ?? m;
   const locale = options?.locale;
+  const planById = new Map((options?.plans ?? []).map((plan) => [plan.id, plan] as const));
   const resolveAttempt = makeTurnItemAttemptResolver(options?.attempts ?? [], options?.nodes ?? []);
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null =>
     resolveAttempt(item)?.id ?? null;
@@ -3423,6 +3450,7 @@ export function buildThreadFeed(
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
     previous.nodes === options?.nodes &&
+    previous.plans === options?.plans &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
@@ -3479,8 +3507,13 @@ export function buildThreadFeed(
       continue;
     }
     const attemptId = resolveAttemptId(item);
+    const matchingPlan = item.type === "todo_list" ? planById.get(item.planId) : undefined;
     const cached = projectedEntriesCache.get(row);
-    if (cached?.attemptId === attemptId && cached.locale === locale) {
+    if (
+      cached?.attemptId === attemptId &&
+      cached.locale === locale &&
+      cached.plan === matchingPlan
+    ) {
       for (const entry of cached.entries) {
         entries.push(entry);
         entryRows.push(index);
@@ -3551,7 +3584,7 @@ export function buildThreadFeed(
           text: sentMessage,
         });
       }
-      projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+      projectedEntriesCache.set(row, { attemptId, locale, plan: undefined, entries: rowEntries });
       for (const entry of rowEntries) {
         entries.push(entry);
         entryRows.push(index);
@@ -3590,12 +3623,45 @@ export function buildThreadFeed(
           projectedItem: row,
         },
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, { attemptId, locale, plan: undefined, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
     }
-    const activity = toFeedActivity(row, attemptId, resolve);
+    const enrichedRow =
+      item.type === "todo_list" && matchingPlan?.kind === "todo_list"
+        ? (() => {
+            const planStepsById = new Map(
+              matchingPlan.steps.map((step) => [step.id, step] as const),
+            );
+            let changed = false;
+            const steps = item.steps.map((step) => {
+              const planStep = planStepsById.get(step.id);
+              if (planStep === undefined || planStep.text !== step.text) return step;
+              const nextDuration =
+                step.durationMs === undefined &&
+                planStep.status === step.status &&
+                planStep.durationMs !== undefined
+                  ? planStep.durationMs
+                  : step.durationMs;
+              const nextOutcome =
+                step.outcome === undefined &&
+                planStep.status === step.status &&
+                planStep.outcome !== undefined
+                  ? planStep.outcome
+                  : step.outcome;
+              if (nextDuration === step.durationMs && nextOutcome === step.outcome) return step;
+              changed = true;
+              return {
+                ...step,
+                ...(nextDuration === undefined ? {} : { durationMs: nextDuration }),
+                ...(nextOutcome === undefined ? {} : { outcome: nextOutcome }),
+              };
+            });
+            return changed ? { ...row, item: { ...item, steps } } : row;
+          })()
+        : row;
+    const activity = toFeedActivity(enrichedRow, attemptId, resolve);
     const rowEntries: RawThreadFeedEntry[] = [
       { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
     ];
@@ -3614,7 +3680,12 @@ export function buildThreadFeed(
         app,
       });
     }
-    projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+    projectedEntriesCache.set(row, {
+      attemptId,
+      locale,
+      plan: matchingPlan,
+      entries: rowEntries,
+    });
     for (const entry of rowEntries) {
       entries.push(entry);
       entryRows.push(index);
@@ -3680,6 +3751,7 @@ export function buildThreadFeed(
             locale,
             attempts: options?.attempts,
             nodes: options?.nodes,
+            plans: options?.plans,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
             feed,

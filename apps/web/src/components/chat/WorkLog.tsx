@@ -154,6 +154,13 @@ export function WorkLogRow({
 
 const LIVE_EDGE_PX = 4;
 
+function computeScrollFades(el: HTMLDivElement) {
+  return {
+    top: el.scrollTop > 1,
+    bottom: el.scrollHeight - el.clientHeight - el.scrollTop > 1,
+  };
+}
+
 export function WorkLogDetails({
   children,
   kind = "text",
@@ -171,10 +178,20 @@ export function WorkLogDetails({
 
   const syncFades = (el: HTMLDivElement | null) => {
     if (!trackFades || !el) return;
-    const top = el.scrollTop > 1;
-    const bottom = el.scrollHeight - el.clientHeight - el.scrollTop > 1;
-    setFades((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
+    const next = computeScrollFades(el);
+    setFades((prev) => (prev.top === next.top && prev.bottom === next.bottom ? prev : next));
   };
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- observes container resize to update reasoning scroll fades without re-subscribing on every streaming commit
+  useLayoutEffect(() => {
+    if (!trackFades) return;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    return observeResize(scroller, () => {
+      const next = computeScrollFades(scroller);
+      setFades((prev) => (prev.top === next.top && prev.bottom === next.bottom ? prev : next));
+    });
+  }, [trackFades]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output and updates scroll fades
   useLayoutEffect(() => {
@@ -184,8 +201,8 @@ export function WorkLogDetails({
       scroller.scrollTop = scroller.scrollHeight;
     }
     if (!trackFades) return;
-    syncFades(scroller);
-    return observeResize(scroller, () => syncFades(scroller));
+    const next = computeScrollFades(scroller);
+    setFades((prev) => (prev.top === next.top && prev.bottom === next.bottom ? prev : next));
   });
 
   return (

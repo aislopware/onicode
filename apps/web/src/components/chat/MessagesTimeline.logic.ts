@@ -1406,7 +1406,7 @@ function deriveTurnFolds(input: {
       }
     }
   }
-  const { groupsByRunId, runlessKey } =
+  const { groupsByRunId, runlessKey, completedWakeIds } =
     input.turnGroups ??
     groupTimelineEntriesByTurn(
       input.timelineEntries,
@@ -1460,7 +1460,7 @@ function deriveTurnFolds(input: {
       if (
         entry.kind === "work" &&
         entry.entry.itemType === "notification" &&
-        entry.entry.runId === runId
+        !completedWakeIds.has(entry.id)
       ) {
         continue;
       }

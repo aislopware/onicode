@@ -337,47 +337,49 @@ export function resolveWorkEntryToolPresentation(
         const compactOutput = compactDynamicToolOutput(output, workEntryToolName(entry));
         const delegateAction = resolveCodeModeDelegateSummaryAction(entry.structuredPayload);
         const actions = entry.structuredPayload.codeModeSummary?.actions ?? [];
-        const singleAction = actions.length <= 1;
-        const prOutcomeOp = compactOutput?.prOutcomeOp;
-        const isPrCreateOutcome =
-          prOutcomeOp === "oni.pullRequests.create" ||
-          (prOutcomeOp === undefined &&
-            singleAction &&
-            (delegateAction === "create-pr" ||
-              actions.some(
-                (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.create",
-              )));
-        const isPrMergeOutcome =
-          prOutcomeOp === "oni.pullRequests.merge" ||
-          (prOutcomeOp === undefined &&
-            singleAction &&
-            (delegateAction === "merge-pr" ||
-              actions.some(
-                (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.merge",
-              )));
-        const isPrUpdateOutcome = prOutcomeOp === "oni.pullRequests.update";
-        const outcomeLabel =
-          isPrCreateOutcome && compactOutput?.created === false
-            ? oniToolOutcomeLabel(
-                "create-pr",
-                { input: undefined, output: compactOutput, outcome: "completed" },
-                resolve,
-              )
-            : isPrMergeOutcome &&
-                compactOutput?.state !== undefined &&
-                compactOutput.state !== "merged"
+        const totalActions =
+          entry.structuredPayload.codeModeSummary?.totalActions ?? actions.length;
+        const singleAction = totalActions <= 1 && actions.length <= 1;
+        if (singleAction) {
+          const prOutcomeOp = compactOutput?.prOutcomeOp;
+          const isPrCreateOutcome =
+            prOutcomeOp === "oni.pullRequests.create" ||
+            (prOutcomeOp === undefined &&
+              (delegateAction === "create-pr" ||
+                actions.some(
+                  (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.create",
+                )));
+          const isPrMergeOutcome =
+            prOutcomeOp === "oni.pullRequests.merge" ||
+            (prOutcomeOp === undefined &&
+              (delegateAction === "merge-pr" ||
+                actions.some(
+                  (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.merge",
+                )));
+          const isPrUpdateOutcome = prOutcomeOp === "oni.pullRequests.update";
+          const outcomeLabel =
+            isPrCreateOutcome && compactOutput?.created === false
               ? oniToolOutcomeLabel(
-                  "merge-pr",
+                  "create-pr",
                   { input: undefined, output: compactOutput, outcome: "completed" },
                   resolve,
                 )
-              : isPrUpdateOutcome && compactOutput?.state === "closed"
-                ? resolve(msg("Closed a pull request"))
-                : isPrUpdateOutcome && compactOutput?.state === "open"
-                  ? resolve(msg("Reopened a pull request"))
-                  : undefined;
-        if (outcomeLabel !== undefined) {
-          return { ...codeModePresentation, displayName: outcomeLabel };
+              : isPrMergeOutcome &&
+                  compactOutput?.state !== undefined &&
+                  compactOutput.state !== "merged"
+                ? oniToolOutcomeLabel(
+                    "merge-pr",
+                    { input: undefined, output: compactOutput, outcome: "completed" },
+                    resolve,
+                  )
+                : isPrUpdateOutcome && compactOutput?.state === "closed"
+                  ? resolve(msg("Closed a pull request"))
+                  : isPrUpdateOutcome && compactOutput?.state === "open"
+                    ? resolve(msg("Reopened a pull request"))
+                    : undefined;
+          if (outcomeLabel !== undefined) {
+            return { ...codeModePresentation, displayName: outcomeLabel };
+          }
         }
       }
       return codeModePresentation;
@@ -1317,7 +1319,9 @@ function normalizeThoughtText(fullMarkdown: string, fragment: string): string {
 // CJK sentences end in full-width marks with no space after them.
 const THOUGHT_SENTENCE_END = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/g;
 const THOUGHT_NON_SENTENCE_ABBREV =
-  /(?:^|[\s([{"'“‘])(?:e\.g|i\.e|vs|etc|cf|fig|no|approx|st|dr|mr|ms|mrs|inc|ltd|dept|est|min|max|\d{1,3})$/i;
+  /(?:^|[\s([{"'“‘])(?:e\.g|i\.e|vs|etc|cf|fig|approx|st|dr|mr|ms|mrs|inc|ltd|dept|est|min|max)$/i;
+const THOUGHT_LEADING_ORDINAL = /^\s*\d{1,3}$/;
+const THOUGHT_NUMBER_ABBREV = /(?:^|[\s([{"'“‘])no$/i;
 const THOUGHT_ORDINAL_ONLY = /^[\d.)(\s-]+$/;
 
 function nextThoughtSentenceEnd(text: string): number {
@@ -1330,7 +1334,13 @@ function nextThoughtSentenceEnd(text: string): number {
     const end = match.index + match[0].length;
     if (match[0][0] === ".") {
       const beforeDot = text.slice(0, match.index);
-      if (THOUGHT_NON_SENTENCE_ABBREV.test(beforeDot)) continue;
+      if (
+        THOUGHT_NON_SENTENCE_ABBREV.test(beforeDot) ||
+        THOUGHT_LEADING_ORDINAL.test(beforeDot) ||
+        (THOUGHT_NUMBER_ABBREV.test(beforeDot) && /^\s+\d/.test(text.slice(end)))
+      ) {
+        continue;
+      }
     }
     return end;
   }

@@ -267,11 +267,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
       {sections.length === 0 ? (
-        familyReadState === "pending" || subagentsSource === null ? (
-          <View className="items-center justify-center pt-10">
-            <AppActivityIndicator />
-          </View>
-        ) : familyReadState === "failed" ? (
+        familyReadState === "failed" ? (
           <View className="items-center gap-3 pt-8">
             <Text className="text-center text-sm text-foreground-muted">
               <T>Could not load agents</T>
@@ -283,6 +279,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
                 threadFamilies.refresh(appAtomRegistry, target.environmentId, target.threadId)
               }
             />
+          </View>
+        ) : familyReadState === "pending" || subagentsSource === null ? (
+          <View className="items-center justify-center pt-10">
+            <AppActivityIndicator />
           </View>
         ) : (
           <Text className="pt-6 text-center text-sm text-foreground-muted">

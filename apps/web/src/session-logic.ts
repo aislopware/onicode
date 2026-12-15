@@ -751,7 +751,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
             let changed = false;
             const steps = item.steps.map((step) => {
               const planStep = planStepsById.get(step.id);
-              if (planStep === undefined) return step;
+              if (planStep === undefined || planStep.text !== step.text) return step;
               const nextDuration =
                 step.durationMs === undefined &&
                 planStep.status === step.status &&

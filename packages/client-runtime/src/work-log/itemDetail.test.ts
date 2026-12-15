@@ -676,7 +676,7 @@ describe("compacted item detail fetch predicates", () => {
 });
 
 describe("threadReadTarget", () => {
-  it("resolves a run_code recorded threadRead effect without falling back to input.threadId", () => {
+  it("resolves a pure run_code threadRead effect without falling back to input.threadId", () => {
     const sourceEnv = EnvironmentId.make("env-local");
     const runCodeItem = {
       ...toolItem({
@@ -694,6 +694,10 @@ describe("threadReadTarget", () => {
       }),
       toolName: "mcp__onicode__run_code",
       input: { code: "await oni.threads.read({ threadId: 'thread-target' })", threadId: "ignored" },
+      codeModeSummary: {
+        actions: [{ kind: "oni_op", op: "oni.threads.read", tool: "oni_thread_read" }],
+        totalActions: 1,
+      },
     };
     expect(threadReadTarget(runCodeItem, sourceEnv)).toEqual({
       ref: {
@@ -708,5 +712,45 @@ describe("threadReadTarget", () => {
       output: { ok: true, execId: "exec-2", status: "completed", text: "done" },
     };
     expect(threadReadTarget(withoutEffect, sourceEnv)).toBeNull();
+
+    // Explicit titles, mixed ops, incidental returns, and missing summaries must not be relabeled.
+    expect(
+      threadReadTarget(
+        {
+          ...runCodeItem,
+          codeModeSummary: {
+            ...runCodeItem.codeModeSummary,
+            title: "Audit thread",
+            explicitTitle: true,
+          },
+        },
+        sourceEnv,
+      ),
+    ).toBeNull();
+    expect(
+      threadReadTarget(
+        {
+          ...runCodeItem,
+          codeModeSummary: {
+            actions: [
+              { kind: "oni_op", op: "oni.threads.read", tool: "oni_thread_read" },
+              { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
+            ],
+            totalActions: 2,
+          },
+        },
+        sourceEnv,
+      ),
+    ).toBeNull();
+    expect(
+      threadReadTarget(
+        {
+          ...runCodeItem,
+          codeModeSummary: { actions: [{ kind: "shell", op: "Bun.$" }], totalActions: 1 },
+        },
+        sourceEnv,
+      ),
+    ).toBeNull();
+    expect(threadReadTarget({ ...runCodeItem, codeModeSummary: undefined }, sourceEnv)).toBeNull();
   });
 });

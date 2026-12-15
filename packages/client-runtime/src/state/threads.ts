@@ -569,7 +569,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   // Invariant I4: while a gap page fetch is in flight, buffer live `turn-item.updated` events
   // whose ordinal sits inside an active gap so merging the page replays fresh state on top.
-  let inFlightGapEvents: Array<OrchestrationV2DomainEvent> | null = null;
+  type TurnItemUpdatedEvent = Extract<
+    OrchestrationV2DomainEvent,
+    { readonly type: "turn-item.updated" }
+  >;
+  let inFlightGapEvents: Map<TurnItemId, TurnItemUpdatedEvent> | null = null;
   const MAX_IN_FLIGHT_GAP_EVENTS = 512;
 
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
@@ -776,7 +780,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const partial = partialFor(current);
       if (
         inFlightGapEvents !== null &&
-        inFlightGapEvents.length < MAX_IN_FLIGHT_GAP_EVENTS &&
         item.event.type === "turn-item.updated" &&
         partial?.gaps?.some(
           (gap) =>
@@ -785,7 +788,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             item.event.payload.ordinal < gap.ordinal,
         )
       ) {
-        inFlightGapEvents.push(item.event);
+        const itemId = item.event.payload.id;
+        // Coalesce repeated streaming updates in place and evict the oldest entry when full
+        // so the newest updates are retained instead of silently dropped.
+        inFlightGapEvents.delete(itemId);
+        if (inFlightGapEvents.size >= MAX_IN_FLIGHT_GAP_EVENTS) {
+          const oldestKey = inFlightGapEvents.keys().next().value;
+          if (oldestKey !== undefined) inFlightGapEvents.delete(oldestKey);
+        }
+        inFlightGapEvents.set(itemId, item.event);
       }
       const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
       if (next === null || next === current.data.value) {
@@ -1252,6 +1263,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     // A jump holds its pages back and applies them together, so the timeline lands on the
     // target in one step instead of re-rendering and re-scrolling for each page on the way.
+    let gapJournal: Map<TurnItemId, TurnItemUpdatedEvent> | null = null;
     const runLoad = Effect.gen(function* () {
       if (deferredTurnAnchors.length > 0) {
         let expandedAnyDeferredTurn = false;
@@ -1305,7 +1317,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* clearLoadingIfCurrent();
         return { _tag: "noop" } as const;
       }
-      const gapJournal: Array<OrchestrationV2DomainEvent> | null = fromGap ? [] : null;
+      gapJournal = fromGap ? new Map() : null;
       if (gapJournal !== null) inFlightGapEvents = gapJournal;
       const held: Array<OrchestrationV2ThreadHistoryPage> = [];
       let activeCursor: string = requestCursor;
@@ -1481,8 +1493,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   );
                   pageCursor = entry.nextCursor ?? pageCursor;
                 }
-                if (gapJournal !== null && gapJournal.length > 0) {
-                  const replayed = gapJournal.splice(0);
+                if (gapJournal !== null && gapJournal.size > 0) {
+                  const replayed = [...gapJournal.values()];
+                  gapJournal.clear();
                   const replayPartial =
                     history.hasMoreHistory ||
                     history.historyCursor !== null ||
@@ -1494,6 +1507,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                         }
                       : undefined;
                   for (const bufferedEvent of replayed) {
+                    const existing = projection.visibleTurnItems.find(
+                      (row) => row.sourceItemId === bufferedEvent.payload.id,
+                    );
+                    if (
+                      existing !== undefined &&
+                      DateTime.isLessThan(bufferedEvent.payload.updatedAt, existing.item.updatedAt)
+                    ) {
+                      continue;
+                    }
                     const next = applyOrchestrationV2ProjectionEvent(
                       projection,
                       bufferedEvent,
@@ -1526,7 +1548,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     return yield* runLoad.pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          inFlightGapEvents = null;
+          if (gapJournal !== null && inFlightGapEvents === gapJournal) {
+            inFlightGapEvents = null;
+          }
         }),
       ),
       Effect.onInterrupt(() =>

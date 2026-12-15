@@ -177,10 +177,33 @@ function shouldDropMissingPartialTurnItem(
   }
   // Invariant I3: an unloaded item whose ordinal sits strictly inside an explicit history gap
   // stays inside that gap until the user loads it, preventing out-of-order materialization.
-  if (
-    gaps !== undefined &&
-    gaps.some((gap) => item.ordinal > gap.afterOrdinal && item.ordinal < gap.ordinal)
-  ) {
+  // Exempt items belonging to a different unfinished run (e.g., a queued run whose prompt got an
+  // ordinal below a clipped live turn's seam), while still dropping the clipped turn's own items.
+  const matchingGap = gaps?.find(
+    (gap) => item.ordinal > gap.afterOrdinal && item.ordinal < gap.ordinal,
+  );
+  if (matchingGap !== undefined) {
+    if (
+      item.runId !== null &&
+      projection.runs.some(
+        (run) => run.id === item.runId && UNFINISHED_RUN_STATUSES.has(run.status),
+      )
+    ) {
+      const anchorRow = projection.visibleTurnItems.find(
+        (row) => row.item.ordinal === matchingGap.afterOrdinal,
+      );
+      const seamRow = projection.visibleTurnItems.find(
+        (row) => row.item.ordinal === matchingGap.ordinal,
+      );
+      const gapBelongsToSameRun =
+        anchorRow?.item.runId === item.runId || seamRow?.item.runId === item.runId;
+      const gapHasOtherRunBoundary =
+        (anchorRow?.item.runId !== null && anchorRow?.item.runId !== undefined) ||
+        (seamRow?.item.runId !== null && seamRow?.item.runId !== undefined);
+      if (!gapBelongsToSameRun && gapHasOtherRunBoundary) {
+        return false;
+      }
+    }
     return true;
   }
   if (item.runId === null) {

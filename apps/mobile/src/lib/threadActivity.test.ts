@@ -4116,4 +4116,182 @@ it("keeps inline todo_list rows in the mobile feed, suppresses only the duplicat
         entry.activities[0]?.projectedItem.item.type === "todo_list",
     ),
   ).toBe(true);
+
+  // Settled reasoning with empty detail falls back to past-tense "Thought", not "Thinking".
+  const emptySettledFeed = buildThreadFeed([
+    projected(
+      {
+        ...base("reason-empty", t0, 3),
+        runId,
+        type: "reasoning",
+        status: "completed",
+        text: "",
+        streaming: false,
+      },
+      0,
+    ),
+  ]);
+  const emptyReason = emptySettledFeed[0];
+  if (emptyReason?.type === "activity-group") {
+    expect(workEntryRowLabel(emptyReason.activities[0]!.workEntry, false)).toBe("Thought");
+  }
+});
+
+it("invalidates incremental presentation prefix when a later turn appends a todo_list for the same pinned plan", () => {
+  const run1 = RunId.make("run-todo-cache-1");
+  const run2 = RunId.make("run-todo-cache-2");
+  const planId = PlanId.make("plan-cache-1");
+  const t0 = "2026-12-15T00:00:00.000Z";
+  const t1 = "2026-12-15T00:01:00.000Z";
+  const cache = createThreadFeedCache();
+
+  const turn1Items = [
+    projected({ ...userMessage(), id: TurnItemId.make("u1"), runId: run1, ordinal: 1 }, 0),
+    projected(
+      {
+        ...base("todo-turn-1", t0, 2),
+        runId: run1,
+        type: "todo_list",
+        planId,
+        steps: [
+          { id: "s1", text: "Step 1", status: "completed" },
+          { id: "s2", text: "Step 2", status: "running" },
+        ],
+      },
+      1,
+    ),
+    projected({ ...assistantMessage(), id: TurnItemId.make("a1"), runId: run1, ordinal: 3 }, 2),
+  ];
+  const feed1 = buildThreadFeed(turn1Items, { cache });
+  const rows1 = deriveThreadFeedPresentation(
+    feed1,
+    { runId: run1, status: "running", startedAt: t0, completedAt: null },
+    new Set([run1, run2]),
+    new Set(),
+    t0,
+    false,
+    cache,
+    { toolCallVisibility: "showAll", revealedMessageId: null, pinnedTaskPlanId: planId },
+  );
+  const todoIds = (rows: ReadonlyArray<ThreadFeedEntry>) =>
+    rows.flatMap((entry) =>
+      entry.type === "activity-group"
+        ? entry.activities
+            .filter((activity) => activity.projectedItem.item.type === "todo_list")
+            .map((activity) => activity.projectedItem.item.id)
+        : [],
+    );
+  expect(todoIds(rows1)).toEqual([]);
+
+  const feed2 = buildThreadFeed(
+    [
+      ...turn1Items,
+      projected({ ...userMessage(), id: TurnItemId.make("u2"), runId: run2, ordinal: 4 }, 3),
+      projected(
+        {
+          ...base("todo-turn-2", t1, 5),
+          runId: run2,
+          type: "todo_list",
+          planId,
+          steps: [
+            { id: "s1", text: "Step 1", status: "completed" },
+            { id: "s2", text: "Step 2", status: "completed" },
+          ],
+        },
+        4,
+      ),
+    ],
+    { cache },
+  );
+  const rows2 = deriveThreadFeedPresentation(
+    feed2,
+    { runId: run2, status: "running", startedAt: t1, completedAt: null },
+    new Set([run1, run2]),
+    new Set(),
+    t1,
+    false,
+    cache,
+    { toolCallVisibility: "showAll", revealedMessageId: null, pinnedTaskPlanId: planId },
+  );
+  // Turn 1's earlier todo_list must re-appear once Turn 2's newer todo_list becomes the pinned one.
+  expect(todoIds(rows2)).toEqual(["todo-turn-1"]);
+});
+
+it("overlays plan step durationMs and outcome onto mobile inline todo_list rows and invalidates cache on plan changes", () => {
+  const planId = PlanId.make("plan-duration-1");
+  const t0 = "2026-12-15T00:00:00.000Z";
+  const cache = createThreadFeedCache();
+  const rows = [
+    projected(
+      {
+        ...base("todo-dur-1", t0, 1),
+        runId,
+        type: "todo_list",
+        planId,
+        steps: [
+          { id: "s1", text: "Audit", status: "completed" },
+          { id: "s2", text: "Ship", status: "completed", durationMs: 900 },
+        ],
+      },
+      0,
+    ),
+  ];
+  const initialPlan = {
+    id: planId,
+    threadId,
+    runId,
+    nodeId: NodeId.make("node:plan-duration-1"),
+    kind: "todo_list" as const,
+    status: "completed" as const,
+    steps: [
+      {
+        id: "s1",
+        text: "Audit",
+        status: "completed" as const,
+        durationMs: 5_000,
+        outcome: "failed",
+      },
+      { id: "s2", text: "Ship", status: "completed" as const, durationMs: 9_999 },
+    ],
+  };
+
+  const feed1 = buildThreadFeed(rows, { cache, plans: [initialPlan] });
+  const item1 =
+    feed1[0]?.type === "activity-group" ? feed1[0].activities[0]?.projectedItem.item : undefined;
+  expect(item1?.type).toBe("todo_list");
+  if (item1?.type === "todo_list") {
+    expect(item1.steps).toEqual([
+      { id: "s1", text: "Audit", status: "completed", durationMs: 5_000, outcome: "failed" },
+      // Existing raw durationMs is preserved.
+      { id: "s2", text: "Ship", status: "completed", durationMs: 900 },
+    ]);
+  }
+
+  // Updating plan metadata invalidates both feedBuild and projectedEntriesCache.
+  const updatedPlan = {
+    ...initialPlan,
+    steps: [
+      {
+        id: "s1",
+        text: "Audit",
+        status: "completed" as const,
+        durationMs: 7_500,
+        outcome: "skipped",
+      },
+      { id: "s2", text: "Ship", status: "completed" as const, durationMs: 9_999 },
+    ],
+  };
+  const feed2 = buildThreadFeed(rows, { cache, plans: [updatedPlan] });
+  const item2 =
+    feed2[0]?.type === "activity-group" ? feed2[0].activities[0]?.projectedItem.item : undefined;
+  expect(item2?.type).toBe("todo_list");
+  if (item2?.type === "todo_list") {
+    expect(item2.steps[0]).toEqual({
+      id: "s1",
+      text: "Audit",
+      status: "completed",
+      durationMs: 7_500,
+      outcome: "skipped",
+    });
+  }
 });

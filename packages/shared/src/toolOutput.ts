@@ -528,6 +528,7 @@ export function compactDynamicToolOutput(
   );
   if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
   const effects = runCodeEffectsOf(envelope);
+  const hasEnvelopePrOutcome = Predicate.isObject(effects?.prOutcome);
   if (effects !== undefined && !result.failed) {
     if (Array.isArray(effects.delegated)) {
       const delegatedTaskIds: string[] = [];
@@ -614,14 +615,23 @@ export function compactDynamicToolOutput(
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
     }
     if (
+      envelope === undefined &&
       output.prOutcomeOp === undefined &&
+      (data.prOutcomeOp === "oni.pullRequests.create" ||
+        data.prOutcomeOp === "oni.pullRequests.update" ||
+        data.prOutcomeOp === "oni.pullRequests.merge")
+    ) {
+      output.prOutcomeOp = data.prOutcomeOp;
+    }
+    if (
+      !hasEnvelopePrOutcome &&
       typeof data.created === "boolean" &&
       output.created === undefined
     ) {
       output.created = data.created;
     }
     if (
-      output.prOutcomeOp === undefined &&
+      !hasEnvelopePrOutcome &&
       output.state === undefined &&
       (data.state === "open" || data.state === "closed" || data.state === "merged")
     ) {

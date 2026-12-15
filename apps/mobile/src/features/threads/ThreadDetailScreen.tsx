@@ -1723,7 +1723,7 @@ function ThreadDetailBody(
                     workspaceRoot={props.threadCwd}
                     feed={props.selectedThreadFeed}
                     childThreadInputs={childThreadInputs}
-                    pinnedTaskPlanId={pinnedTaskPlanId}
+                    pinnedTaskPlanId={composerSlotHidden ? null : pinnedTaskPlanId}
                     onOpenAgents={
                       hasSubagents
                         ? () => {

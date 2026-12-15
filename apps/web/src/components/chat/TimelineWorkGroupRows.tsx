@@ -1071,7 +1071,7 @@ function LiveRecentStepsRail({
         <div
           ref={ghostLayerRef}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 overflow-hidden"
+          className="pointer-events-none absolute inset-0 overflow-visible"
         />
         {steps.map((step, index) => {
           const isLast = index === steps.length - 1;

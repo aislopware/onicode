@@ -134,7 +134,7 @@ export function TaskChecklist({
       className="rounded-lg border border-border/60 bg-muted/20 select-text"
     >
       {steps.length > INLINE_SCROLL_THRESHOLD ? (
-        <ScrollArea scrollFade className="max-h-72" focusRing={false}>
+        <ScrollArea scrollFade className="max-h-72">
           {list}
         </ScrollArea>
       ) : (

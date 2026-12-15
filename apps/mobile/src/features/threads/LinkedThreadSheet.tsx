@@ -296,6 +296,7 @@ export function LinkedThreadView(props: {
       : buildThreadFeed(projection.visibleTurnItems, {
           attempts: projection.attempts,
           nodes: projection.nodes,
+          plans: projection.plans,
           cache: feedCache,
           resolve: m,
           locale,

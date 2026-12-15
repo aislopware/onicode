@@ -2006,6 +2006,14 @@ code {
   color: var(--foreground);
 }
 
+.chat-markdown.reasoning-markdown > :first-child {
+  margin-top: 0;
+}
+
+.chat-markdown.reasoning-markdown > :last-child {
+  margin-bottom: 0;
+}
+
 .chat-markdown p,
 .chat-markdown ul,
 .chat-markdown ol,

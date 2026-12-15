@@ -705,7 +705,9 @@ export function applyHistoryRangeMeta(
           seamItemId: firstCovered.sourceItemId,
           ordinal: firstCovered.item.ordinal,
           afterOrdinal,
-          ...(remainingHiddenCount === undefined ? {} : { hiddenCount: remainingHiddenCount }),
+          ...(coversEnd && remainingHiddenCount !== undefined
+            ? { hiddenCount: remainingHiddenCount }
+            : {}),
           ...(inCurrentTurn === undefined ? {} : { inCurrentTurn }),
         });
       }

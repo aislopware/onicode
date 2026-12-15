@@ -70,6 +70,7 @@ export function ThreadSubagentGroup(props: {
       status: live?.status ?? item.status,
       startedAt: live?.startedAt ?? item.startedAt,
       completedAt: live?.completedAt ?? item.completedAt,
+      updatedAt: live?.updatedAt ?? item.updatedAt,
       result: live?.result ?? item.result,
       progress: live?.progress ?? item.progress,
       model: modelSource.model ?? undefined,

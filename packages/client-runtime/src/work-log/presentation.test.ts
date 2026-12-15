@@ -750,6 +750,13 @@ describe("liveThoughtSteps", () => {
     expect(
       liveThoughtLine("```ts\nconst ignored = 1;\n```\nCheck e.g. **presentation.ts** next. Done."),
     ).toBe("Check e.g. presentation.ts next.");
+    expect(liveThoughtLine("The count went to 12. Next step.")).toBe("The count went to 12.");
+    expect(liveThoughtLine("Found issue 123. Check the fix.")).toBe("Found issue 123.");
+    expect(liveThoughtLine("No. Let me check again.")).toBe("No.");
+    expect(liveThoughtLine("See No. 42 in the table. Then update.")).toBe(
+      "See No. 42 in the table.",
+    );
+    expect(liveThoughtLine("1. First step. Next.")).toBe("First step.");
   });
 });
 
@@ -856,5 +863,23 @@ describe("resolveWorkEntryToolPresentation for run_code PR outcomes", () => {
     expect(
       resolveWorkEntryToolPresentation(editedThenRead, "completed", resolve)?.displayName,
     ).not.toBe("Reopened a pull request");
+
+    // Closing a PR and then reading a thread keeps the multi-action label rather than hiding the second action.
+    const closedThenRead = makeRunCodeEntry({
+      actions: [
+        { kind: "oni_op", op: "oni.pullRequests.update", tool: "pull_request_update" },
+        { kind: "oni_op", op: "oni.threads.read", tool: "oni_thread_read" },
+      ],
+      output: {
+        ok: true,
+        execId: "exec-5",
+        status: "completed",
+        text: "{}",
+        effects: { prOutcome: { op: "oni.pullRequests.update", state: "closed" } },
+      },
+    });
+    expect(
+      resolveWorkEntryToolPresentation(closedThenRead, "completed", resolve)?.displayName,
+    ).not.toBe("Closed a pull request");
   });
 });
