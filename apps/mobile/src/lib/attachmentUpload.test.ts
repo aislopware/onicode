@@ -640,4 +640,37 @@ describe("prepareTurnAttachments", () => {
         expect(removeCallsFor(MINTED_ID)).toBe(1);
       }),
   );
+
+  it.effect(
+    "does not retry permanent HTTP or missing-file errors just because the filename mentions transport errors",
+    () =>
+      Effect.gen(function* () {
+        const transportNamedFile = {
+          ...file,
+          name: "RpcClientError.log",
+        };
+        mocks.upload.mockResolvedValueOnce({ status: 503, body: "unavailable", headers: {} });
+        const transient = yield* Effect.flip(
+          prepare({ environmentId, attachments: [transportNamedFile] }),
+        );
+        expect(shouldRetryThreadOutboxDelivery(transient)).toBe(true);
+
+        mocks.upload.mockResolvedValueOnce({ status: 413, body: "too large", headers: {} });
+        const permanent = yield* Effect.flip(
+          prepare({ environmentId, attachments: [transportNamedFile] }),
+        );
+        expect(shouldRetryThreadOutboxDelivery(permanent)).toBe(false);
+
+        mocks.fileExists = false;
+        mocks.upload.mockRejectedValueOnce(new Error("file not found: RpcClientError.log"));
+        try {
+          const missing = yield* Effect.flip(
+            prepare({ environmentId, attachments: [transportNamedFile] }),
+          );
+          expect(shouldRetryThreadOutboxDelivery(missing)).toBe(false);
+        } finally {
+          mocks.fileExists = true;
+        }
+      }),
+  );
 });

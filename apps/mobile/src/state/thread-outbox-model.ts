@@ -303,6 +303,23 @@ function errorMessage(error: unknown): string | null {
   return typeof error === "string" ? error : null;
 }
 
+function shouldRetryAttachmentUploadCause(cause: unknown): boolean {
+  if (typeof cause !== "object" || cause === null || !("_tag" in cause)) {
+    return false;
+  }
+  switch (cause._tag) {
+    case "ConnectionTransientError":
+    case "RpcClientError":
+    case "EnvironmentRpcUnavailableError":
+    case "EnvironmentNotRegisteredError":
+      return true;
+    case "AttachmentUploadError":
+      return "cause" in cause && shouldRetryAttachmentUploadCause(cause.cause);
+    default:
+      return false;
+  }
+}
+
 /** Dispatch/auth rejections invalidate payloads; other typed failures may be disconnected transports and must retry. */
 export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
   if (typeof error === "object" && error !== null && "_tag" in error) {
@@ -315,9 +332,9 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
       case "EnvironmentRpcUnavailableError":
       case "EnvironmentNotRegisteredError":
         return true;
-      // A shared upload's failure decides by what made the upload fail.
+      // Only a typed transient cause retries an upload: plain errors carry arbitrary filenames.
       case "AttachmentUploadError":
-        return "cause" in error && shouldRetryThreadOutboxDelivery(error.cause);
+        return "cause" in error && shouldRetryAttachmentUploadCause(error.cause);
       default:
         break;
     }
