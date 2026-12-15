@@ -9793,3 +9793,4 @@ fa17dd505d	take	Consolidated server document/textGen tests; omitted removed Agen
 18847fc44b	take	Used Onicode graphemeFloor/trimCutPrefix in pullRequestDetail.logic.ts
 93e840e1d7	take	Ported Arabic/Urdu/Persian voice dictation spacing (and Hindi danda punctuation cleanly)
 035e7ef2e7	skip	Removed mobile-nitro/src/index.tsx only; classic RN already imports initializeI18n in #4118
+247c16c08a	take	Ported parallel pull_request_read cache warmup preserving continuesDiff fallback and updated all GitManager test doubles

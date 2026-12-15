@@ -476,6 +476,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
     commitPullRequest: () => Effect.succeed(null),
     checkedOutPullRequest: () => Effect.succeed(false),
     pullRequestDetail: () => Effect.die("unused"),
+    pullRequestRead: () => Effect.die("unused"),
     invalidateLocalStatus: () => Effect.void,
     invalidateRemoteStatus: () => Effect.void,
     invalidateStatus: () => Effect.void,

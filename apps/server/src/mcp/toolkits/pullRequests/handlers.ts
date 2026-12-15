@@ -733,30 +733,39 @@ const make = Effect.gen(function* () {
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
     // A later diff page already has its summary, so a failed refresh must not lose the page.
     const continuesDiff = diffCursor !== undefined;
-    // Detail first: when the checkout's own push left its cached head behind, the read that
-    // refreshes it also clears the activity and diff read after it.
-    const detailRead = continuesDiff
-      ? yield* pullRequests.detail(ref).pipe(Effect.option)
+    const loaded = continuesDiff
+      ? yield* Effect.gen(function* () {
+          const detailRead = yield* pullRequests.detail(ref).pipe(Effect.option);
+          const [activity, diff] = yield* Effect.all(
+            [
+              pullRequests.activity(ref, "conversation").pipe(Effect.option),
+              wants("diff")
+                ? pullRequests.diff({ ...ref, cursor: diffCursor }).pipe(Effect.asSome)
+                : Effect.succeedNone,
+            ],
+            { concurrency: "unbounded" },
+          ).pipe(Effect.mapError(forgeFailure));
+          return { detailRead, activity, diff };
+        })
       : yield* git
-          .pullRequestDetail({ cwd, reference: ref })
-          .pipe(Effect.mapError(forgeFailure), Effect.asSome);
-    const [activity, diff] = yield* Effect.all(
-      [
-        continuesDiff
-          ? pullRequests.activity(ref, "conversation").pipe(Effect.option)
-          : pullRequests.activity(ref, "conversation").pipe(Effect.asSome),
-        wants("diff")
-          ? pullRequests
-              .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
-              .pipe(Effect.asSome)
-          : Effect.succeedNone,
-      ],
-      { concurrency: "unbounded" },
-    ).pipe(Effect.mapError(forgeFailure));
-    if (Option.isNone(detailRead)) {
-      return Option.isSome(diff) ? { diff: diffPage(diff.value) } : {};
+          .pullRequestRead({
+            cwd,
+            reference: ref,
+            diff: wants("diff") ? { cursor: undefined } : undefined,
+          })
+          .pipe(
+            Effect.map((read) => ({
+              detailRead: Option.some(read.detail),
+              activity: Option.some(read.activity),
+              diff: read.diff,
+            })),
+            Effect.mapError(forgeFailure),
+          );
+    if (Option.isNone(loaded.detailRead)) {
+      return Option.isSome(loaded.diff) ? { diff: diffPage(loaded.diff.value) } : {};
     }
-    const detail = detailRead.value;
+    const detail = loaded.detailRead.value;
+    const { activity, diff } = loaded;
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =

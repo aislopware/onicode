@@ -112,6 +112,7 @@ const layerCheckoutWorkflow = (harness: CheckoutHarness) => {
             commitPullRequest: () => unsupportedManager("commitPullRequest"),
             checkedOutPullRequest: () => unsupportedManager("checkedOutPullRequest"),
             pullRequestDetail: () => unsupportedManager("pullRequestDetail"),
+            pullRequestRead: () => unsupportedManager("pullRequestRead"),
             invalidateLocalStatus: () => Effect.void,
             invalidateRemoteStatus: () => Effect.void,
             invalidateStatus: () => Effect.void,
