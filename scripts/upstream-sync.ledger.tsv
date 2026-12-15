@@ -9943,3 +9943,4 @@ b51b43fd19	skip	Removed T3 infra (relay/task-cache/alchemy); origin/main already
 726bc9621b	take	Ported Codex archivedThreads dedup preserving Onicode pinStdioMcpServers and withAppServerDeadline
 d0309a9d55	skip	Removed T3 Relay service (infra/relay/{db,worker}.ts absent)
 f2cb0959d8	take	fix(shared): preview Handlebars, Liquid, Pug, Twig, EJS and other template files as text (#56669)
+c663f4cff2	take	fix(web): keep the quote when copying rows of a quoted table (#56683)
