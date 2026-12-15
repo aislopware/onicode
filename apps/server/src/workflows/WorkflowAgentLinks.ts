@@ -328,9 +328,11 @@ export const make = Effect.gen(function* () {
       });
       if (waited.runId !== null) runId = waited.runId;
       if (waited.timedOut) continue;
+      // The newest activity carries a turn's error, so a failed turn needs no second read.
       const read = yield* call(environment, "oni_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
-        limit: 1,
+        view: "activity",
+        limit: 10,
         runLimit: 50,
       });
       // The read lists only the newest runs; an older turn's status is the one the wait gave.
@@ -353,7 +355,14 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
-        return { ending: status === "failed" ? "failed" : "stopped", detail: status, reply: "" };
+        const error = read.items.findLast(
+          (item) => item.type === "error" && item.runId === runId,
+        )?.text;
+        return {
+          ending: status === "failed" ? "failed" : "stopped",
+          detail: error ? `${status}: ${error}` : status,
+          reply: "",
+        };
       }
       // The wait answered for a turn that has not ended. Asking again at once would spin.
       yield* Effect.sleep("5 seconds");
