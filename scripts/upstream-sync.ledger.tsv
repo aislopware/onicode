@@ -9605,3 +9605,4 @@ d199c14627	skip	Adopt-vs-Keep: kept Onicode McpAppModelContext.forThread using m
 b5c451ad4f	skip	Upstream mobile version 2.6.0 bump; Onicode derives version from server package.json
 1b75051079	take	perf(server): checkpoint restore checks read scope folders in one query (#55697)
 8798218f50	take	fix(server): HTTP quota refresh follows a background profile change right away (#55738)
+e4db44d014	take	fix(server): keep attachment placeholders out of prompt suggestions (#55704)
