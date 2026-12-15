@@ -9902,3 +9902,4 @@ d99ee43f0f	take	fix(web): keep the quote markers when copying inside a quote (#5
 68e71cd458	take	perf(web): collect diff folders without rebuilding each path (#56422)
 c635788f87	take	Ported useDestinationThreadShells preserving profileSync imports and omitting removed mobile-nitro
 7d3d0e979b	take	perf(web): DiffPanel no longer re-renders on non-workspace shell updates (#56415)
+f26018db36	take	fix(server): imported Codex sessions are titled after the request, not a shell command or image tag (#56418)
