@@ -1315,9 +1315,7 @@ export class GhosttyTerminalCore {
         memory.setUint32(codepointPtrOffset, this.graphemes, true);
         memory.setUint32(codepointCapOffset, graphemeLength, true);
         memory.setUint32(codepointLenOffset, 0, true);
-        if (
-          cellsGet(cellsIterator, CELL_DATA.graphemes, this.scratch) === GHOSTTY_SUCCESS
-        ) {
+        if (cellsGet(cellsIterator, CELL_DATA.graphemes, this.scratch) === GHOSTTY_SUCCESS) {
           // Byte allocations need not be 4-byte aligned; use DataView instead of Uint32Array.
           text = ghosttyCellText(this.runtime.memoryDataView(), graphemeLength, this.graphemes);
         }

@@ -13,6 +13,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
+  ProfileId,
   ProjectId,
   ScheduledTaskId,
   TrimmedNonEmptyString,
@@ -48,11 +49,6 @@ export const PROFILE_SYNC_CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 export const PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES = 25 * 1024 * 1024;
 export const PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES = 8 * 1024 * 1024;
 export const PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES = 16 * 1024 * 1024;
-
-export const ProfileId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
-  Schema.brand("ProfileId"),
-);
-export type ProfileId = typeof ProfileId.Type;
 
 export const ProfileMemberId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
   Schema.brand("ProfileMemberId"),
@@ -219,6 +215,8 @@ export const SERVER_SETTINGS_SYNC = {
   mcpGatewayEnabled: "local",
   dismissedMcpSignIns: "local",
   disabledAgentMcpServers: "local",
+  codexMcpToolApprovals: "local",
+  autoUpdateProviders: "local",
   backgroundActivity: "local",
   automaticGitFetchInterval: "local",
   providerHealthRefreshInterval: "local",
@@ -274,6 +272,8 @@ export const PROJECT_SCOPED_SYNC_RULES = {
  * Enforced at compile time so new patch ops can never silently skip profile sync publishing.
  */
 export const SERVER_SETTINGS_PATCH_TARGET_KEYS = {
+  rememberCodexMcpToolApproval: ["codexMcpToolApprovals"],
+  revokeCodexMcpToolApprovals: ["codexMcpToolApprovals"],
   setModelFavorites: ["favorites"],
   setModelsHidden: ["providerModelPreferences"],
   setProviderModelOrder: ["providerModelPreferences"],
@@ -290,6 +290,7 @@ export const SERVER_SETTINGS_PATCH_TARGET_KEYS = {
   codeMode: ["codeMode"],
   responseStreamingMode: ["responseStreamingMode"],
   enableProviderUpdateChecks: ["enableProviderUpdateChecks"],
+  autoUpdateProviders: ["autoUpdateProviders"],
   continueThreadsAfterServerUpdate: ["continueThreadsAfterServerUpdate"],
   keepAwakeWhileAgentsWork: ["keepAwakeWhileAgentsWork"],
   enableAgentBrowserAccess: ["enableAgentBrowserAccess"],

@@ -238,7 +238,7 @@ const folderProbes = Effect.gen(function* () {
     return reachesShare(path, git, root).pipe(
       Effect.flatMap((reached) =>
         reached
-          ? Effect.succeed(undefined)
+          ? Effect.undefined
           : fileSystem.stat(git).pipe(
               Effect.map((info) => info.type),
               Effect.orElseSucceed(() => undefined),
@@ -345,6 +345,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
 > {
   const path = yield* Path.Path;
   const {
+    existsWithin,
     readWithin,
     realPath,
     classify,
@@ -353,8 +354,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
     linksToFolder,
     readEntries,
     childFolders,
-  } =
-    yield* folderProbes;
+  } = yield* folderProbes;
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );

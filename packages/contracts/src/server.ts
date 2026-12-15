@@ -12,6 +12,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
+  ProfileId,
   ProjectId,
   ProviderThreadId,
   ThreadId,
@@ -27,7 +28,6 @@ import {
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
-import { ProfileId } from "./profileSync.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
