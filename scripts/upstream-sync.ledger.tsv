@@ -9772,3 +9772,4 @@ cafe3870bd	take	Remapped cloud/bootService to service/bootService and rebranded 
 aa63ac3d70	take	Consolidated server integration tests preserving PR #966 taskStatus({ taskId }) and PR #1163 Claude/delegated/launch regression coverage
 187c9b3cf4	take	perf(web): preview annotation speech no longer re-renders on streaming shell ticks (#56117)
 18abbaf5f6	take	fix(web,server): open files follow the checked-out commit, not just the branch (#56167)
+7908b84ef9	take	fix(web): keybindings search finds commands with no shortcut (#56164)
