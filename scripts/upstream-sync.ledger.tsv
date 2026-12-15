@@ -9580,3 +9580,4 @@ cf49ef199f	take	Ported fenced-HTML streaming preservation keeping scanLineCodeSp
 4466d167b6	take	Ported ScheduledTaskSendMode as Migration 173 with sendMode=auto, Code Mode/MCP descriptions (no T3 Connect), 6-key agentContextBudget, desktop-only docs, and 11-locale i18n
 56b981c884	take	Ported ONICODE_DEBUG_HISTORY_READS omitting removed GuestShareService and guest routes
 08b3766eb3	take	perf(web): pasting prompts with many file links masks them in one pass (#55656)
+a3d964bcdc	take	fix(web): prompt suggestion no longer jumps 1px when accepted with Tab (#55679)
