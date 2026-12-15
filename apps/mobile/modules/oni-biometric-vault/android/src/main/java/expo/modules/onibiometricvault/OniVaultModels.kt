@@ -333,7 +333,8 @@ internal data class PersistedMobileVaultState(
   val itemPins: Map<String, JSONObject> = emptyMap(),
   val organizations: List<VaultOrgSummary> = emptyList(),
   val pinsRevision: Long = 0L,
-  val activeSyncGeneration: Long = 0L
+  val activeSyncGeneration: Long = 0L,
+  val stateRevision: Long = 0L
 ) {
   fun toJson(): JSONObject {
     val brokersObj = JSONObject()
@@ -363,6 +364,7 @@ internal data class PersistedMobileVaultState(
       .put("organizations", JSONArray(organizations.map { it.toJson() }))
       .put("pinsRevision", pinsRevision)
       .put("activeSyncGeneration", activeSyncGeneration)
+      .put("stateRevision", stateRevision)
   }
 
   companion object {
@@ -402,7 +404,8 @@ internal data class PersistedMobileVaultState(
         itemPins = itemPins,
         organizations = orgs,
         pinsRevision = obj.optLong("pinsRevision", 0L),
-        activeSyncGeneration = obj.optLong("activeSyncGeneration", 0L)
+        activeSyncGeneration = obj.optLong("activeSyncGeneration", 0L),
+        stateRevision = obj.optLong("stateRevision", 0L)
       )
     }
   }

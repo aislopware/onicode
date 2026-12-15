@@ -828,6 +828,8 @@ jobs:
           sparse-checkout: |
             /.github/scripts/select-ios-xcode.sh
             /apps/mobile/modules/
+            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
             /native/onicode-approver/
             /native/onicode-broker/
             /scripts/test-approver-macos.ts
@@ -863,6 +865,8 @@ jobs:
         with:
           sparse-checkout: |
             /apps/mobile/modules/
+            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Java

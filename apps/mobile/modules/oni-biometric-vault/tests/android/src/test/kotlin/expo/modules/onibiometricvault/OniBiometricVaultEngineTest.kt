@@ -23,15 +23,20 @@ class OniBiometricVaultEngineTest {
   val tempFolder = TemporaryFolder()
 
   private class FakeVaultSigner : AndroidVaultSigner {
-    private val sigPair = generateEcP256()
-    private val revokePair = generateEcP256()
+    private var sigPair = generateEcP256()
+    private var revokePair = generateEcP256()
     val maintKey = ByteArray(32) { (it + 0x41).toByte() }
     val scopeKey = ByteArray(32) { (it + 0x61).toByte() }
     val stateMacKey = ByteArray(32) { (it + 0x81).toByte() }
     var counterFloor = 0L
+    var stateRevFloor = 0L
     var lastTitle: String? = null
     var lastSubtitle: String? = null
+    var lastDescription: String? = null
     var cancelBiometric = false
+    var keyCreated = false
+    var resetCount = 0
+    var protectionLevel = AndroidKeyProtectionLevel.STRONGBOX
 
     private fun generateEcP256() =
       KeyPairGenerator.getInstance("EC")
@@ -40,39 +45,48 @@ class OniBiometricVaultEngineTest {
 
     override fun probeBiometry() = BiometryCapability(true, "biometric_strong", true)
 
-    override fun probeKeyProtection() = AndroidKeyProtectionLevel.STRONGBOX
+    override fun probeKeyProtection(): AndroidKeyProtectionLevel? =
+      if (keyCreated) protectionLevel else null
 
     override fun publicKeys(): ApproverPublicKeys {
+      keyCreated = true
       val sigSec1 = OniVaultCrypto.ecPublicKeyToSec1(sigPair.public as ECPublicKey)
       val revokeSec1 = OniVaultCrypto.ecPublicKeyToSec1(revokePair.public as ECPublicKey)
       return ApproverPublicKeys(
         approverKeyId = OniVaultCrypto.approverKeyId(sigSec1),
         sigPublicKeySec1 = sigSec1,
         revokePublicKeySec1 = revokeSec1,
-        keyProtection = AndroidKeyProtectionLevel.STRONGBOX
+        keyProtection = protectionLevel
       )
     }
 
+    override fun resetSigningIdentity() {
+      sigPair = generateEcP256()
+      revokePair = generateEcP256()
+      keyCreated = false
+      resetCount += 1
+    }
+
     override fun runWithBiometricPresence(
-      title: String,
-      subtitle: String,
+      prompt: BiometricPromptCopy,
       onApproved: () -> Unit,
       onError: (String, String) -> Unit
     ) {
-      lastTitle = title
-      lastSubtitle = subtitle
+      lastTitle = prompt.title
+      lastSubtitle = prompt.subtitle
+      lastDescription = prompt.description
       if (cancelBiometric) onError("AUTH_CANCELLED", "Cancelled") else onApproved()
     }
 
     override fun signWithBiometricSigKey(
-      title: String,
-      subtitle: String,
+      prompt: BiometricPromptCopy,
       prepareMessage: () -> ByteArray,
       onSigned: (SignedHardwareResult) -> Unit,
       onError: (String, String) -> Unit
     ) {
-      lastTitle = title
-      lastSubtitle = subtitle
+      lastTitle = prompt.title
+      lastSubtitle = prompt.subtitle
+      lastDescription = prompt.description
       if (cancelBiometric) {
         onError("AUTH_CANCELLED", "Cancelled")
         return
@@ -90,7 +104,7 @@ class OniBiometricVaultEngineTest {
           signatureRawLowS = rawLowS,
           publicKeySec1 = sec1,
           approverKeyId = OniVaultCrypto.approverKeyId(sec1),
-          keyProtection = AndroidKeyProtectionLevel.STRONGBOX
+          keyProtection = protectionLevel
         )
       )
     }
@@ -107,7 +121,7 @@ class OniBiometricVaultEngineTest {
         signatureRawLowS = rawLowS,
         publicKeySec1 = sec1,
         approverKeyId = OniVaultCrypto.approverKeyId(sec1),
-        keyProtection = AndroidKeyProtectionLevel.STRONGBOX
+        keyProtection = protectionLevel
       )
     }
 
@@ -122,6 +136,12 @@ class OniBiometricVaultEngineTest {
     override fun advanceCounterFloor(counter: Long) {
       if (counter > counterFloor) counterFloor = counter
     }
+
+    override fun loadStateRevisionFloor() = stateRevFloor
+
+    override fun advanceStateRevisionFloor(revision: Long) {
+      if (revision > stateRevFloor) stateRevFloor = revision
+    }
   }
 
   private class MockVaultTransport(
@@ -130,6 +150,10 @@ class OniBiometricVaultEngineTest {
     private val itemUuid: String,
     private val itemName: String
   ) : VaultCoreTransport {
+    var itemChangedSincePin: Boolean = false
+    var useUnboundDescriptor: Boolean = false
+    var expiresAtOverride: Long? = null
+
     private fun mockScopeItems(): JSONObject {
       val field = JSONObject().put("name", "password").put("secret", true).put("kind", 0)
       val entry =
@@ -140,7 +164,7 @@ class OniBiometricVaultEngineTest {
           .put("hosts", JSONArray().put("api.cloudflare.com"))
           .put("fields", JSONArray().put(field))
           .put("pinned", true)
-          .put("changedSincePin", false)
+          .put("changedSincePin", itemChangedSincePin)
       return JSONObject().put("items", JSONArray().put(entry))
     }
 
@@ -148,15 +172,18 @@ class OniBiometricVaultEngineTest {
       val names = req.optJSONArray("decrypted_item_names").toStringList()
       val display = names.firstOrNull { it.isNotEmpty() } ?: "unknown"
       val field = JSONObject().put("kind", 0).put("name", "password")
+      val cipherArr = if (useUnboundDescriptor) ByteArray(16) else boundCipherBytes
       val item =
         JSONObject()
           .put("vault", 0)
-          .put("cipher_id", JSONArray(boundCipherBytes.map { it.toInt() and 0xFF }))
+          .put("cipher_id", JSONArray(cipherArr.map { it.toInt() and 0xFF }))
           .put("fields", JSONArray().put(field))
       val descriptor =
         JSONObject()
           .put("broker_id", JSONArray(brokerIdBytes.map { it.toInt() and 0xFF }))
           .put("items", JSONArray().put(item))
+      val nowSecs = System.currentTimeMillis() / 1000L
+      val expiresAt = expiresAtOverride ?: (nowSecs + 900L)
       return JSONObject()
         .put("desc_hash_hex", "11".repeat(32))
         .put("broker_mode", "managed")
@@ -167,8 +194,8 @@ class OniBiometricVaultEngineTest {
         .put("lifetime_label", "Thread")
         .put("unverified_agent_note", "SPOOFED NOTE")
         .put("seal_to_b64", "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB")
-        .put("created_at", 1_797_000_000L)
-        .put("expires_at", 1_797_000_900L)
+        .put("created_at", nowSecs)
+        .put("expires_at", expiresAt)
         .put("descriptor", descriptor)
     }
 
@@ -176,6 +203,8 @@ class OniBiometricVaultEngineTest {
       val req = JSONObject(reqJson)
       val data =
         when (op) {
+          "verify_ed25519" ->
+            JSONObject().put("valid", req.optString("domain_tag") == "oni/test/v1")
           "parse_pair_uri" ->
             JSONObject()
               .put("broker_id_hex", OniVaultCrypto.hexEncode(brokerIdBytes))
@@ -240,9 +269,14 @@ class OniBiometricVaultEngineTest {
     val store =
       OniVaultStateStore(
         stateDir = dir,
-        stateMacKeyProvider = { signer.loadOrCreateStateMacKey() },
-        counterFloorProvider = { signer.loadCounterFloor() },
-        counterFloorUpdater = { signer.advanceCounterFloor(it) }
+        hooks =
+          AndroidVaultIntegrityHooks(
+            stateMacKeyProvider = { signer.loadOrCreateStateMacKey() },
+            counterFloorProvider = { signer.loadCounterFloor() },
+            counterFloorUpdater = { signer.advanceCounterFloor(it) },
+            stateRevFloorProvider = { signer.loadStateRevisionFloor() },
+            stateRevFloorUpdater = { signer.advanceStateRevisionFloor(it) }
+          )
       )
     val engine =
       OniBiometricVaultEngine(
@@ -259,7 +293,7 @@ class OniBiometricVaultEngineTest {
     )
     assertNotNull(pairedResult)
     assertEquals("482-910", pairedResult?.get("pairingSas"))
-    assertTrue(signer.lastSubtitle?.contains("482-910") == true)
+    assertTrue(signer.lastDescription?.contains("482-910") == true)
     store.commitSyncGeneration("maint-1", "scope-1") {
       it.copy(serverUrl = "https://vault.example.com")
     }
@@ -303,9 +337,14 @@ class OniBiometricVaultEngineTest {
     val store =
       OniVaultStateStore(
         stateDir = dir,
-        stateMacKeyProvider = { signer.loadOrCreateStateMacKey() },
-        counterFloorProvider = { signer.loadCounterFloor() },
-        counterFloorUpdater = { signer.advanceCounterFloor(it) }
+        hooks =
+          AndroidVaultIntegrityHooks(
+            stateMacKeyProvider = { signer.loadOrCreateStateMacKey() },
+            counterFloorProvider = { signer.loadCounterFloor() },
+            counterFloorUpdater = { signer.advanceCounterFloor(it) },
+            stateRevFloorProvider = { signer.loadStateRevisionFloor() },
+            stateRevFloorUpdater = { signer.advanceStateRevisionFloor(it) }
+          )
       )
 
     assertEquals(1L, store.nextCounter())
@@ -393,11 +432,11 @@ class OniBiometricVaultEngineTest {
       onError = { code, msg -> fail("Approve failed: $code $msg") }
     )
     assertEquals("signed-decision-cbor", approveResult?.get("signedDecisionB64"))
-    assertTrue(signer.lastSubtitle?.contains("Cloudflare Prod") == true)
-    assertFalse(signer.lastSubtitle?.contains("SPOOFED") == true)
+    assertTrue(signer.lastDescription?.contains("Cloudflare Prod") == true)
+    assertFalse(signer.lastDescription?.contains("SPOOFED") == true)
     assertEquals(1L, engine.store.loadState().counter)
 
-    signer.lastSubtitle = null
+    signer.lastDescription = null
     var revokeRes: Map<String, Any?>? = null
     engine.signAdminAction(
       AndroidAdminActionRequest(brokerIdHex, "revoke_all", null, useRevokeKey = true),
@@ -406,7 +445,7 @@ class OniBiometricVaultEngineTest {
     )
     assertEquals(1, revokeRes?.get("keyRole"))
     assertEquals(2L, revokeRes?.get("counter"))
-    assertNull(signer.lastSubtitle)
+    assertNull(signer.lastDescription)
 
     var authPairRes: Map<String, Any?>? = null
     engine.signAdminAction(
@@ -415,9 +454,9 @@ class OniBiometricVaultEngineTest {
       onError = { code, msg -> fail("authorize_pairing failed: $code $msg") }
     )
     assertEquals(0, authPairRes?.get("keyRole"))
-    assertTrue(signer.lastSubtitle?.contains("authorize_pairing") == true)
+    assertTrue(signer.lastDescription?.contains("authorize_pairing") == true)
 
-    signer.lastSubtitle = null
+    signer.lastDescription = null
     var syncRes: Map<String, Any?>? = null
     val rtAuth = JSONObject().put("email", "a@b.com").put("refresh_token", "rt")
     engine.syncVault(
@@ -434,6 +473,126 @@ class OniBiometricVaultEngineTest {
       onError = { code, msg -> fail("syncVault failed: $code $msg") }
     )
     assertNotNull(syncRes)
-    assertTrue(signer.lastSubtitle?.contains("Switch Bitwarden server") == true)
+    assertTrue(signer.lastDescription?.contains("Switch Bitwarden server") == true)
+  }
+
+  private fun createUnboundChangedHarness(
+    folder: String
+  ): Triple<OniBiometricVaultEngine, FakeVaultSigner, Pair<String, MockVaultTransport>> {
+    val dir = tempFolder.newFolder(folder)
+    val signer = FakeVaultSigner().apply { protectionLevel = AndroidKeyProtectionLevel.TEE }
+    val brokerIdBytes = ByteArray(16) { (it + 2).toByte() }
+    val brokerIdHex = OniVaultCrypto.hexEncode(brokerIdBytes)
+    val itemUuid = "11223344-5566-7788-9900-aabbccddeeff"
+    val transport =
+      MockVaultTransport(brokerIdBytes, ByteArray(16) { 0x11 }, itemUuid, "Cloudflare Prod").apply {
+        itemChangedSincePin = true
+        useUnboundDescriptor = true
+      }
+    val store =
+      OniVaultStateStore(
+        stateDir = dir,
+        hooks =
+          AndroidVaultIntegrityHooks(
+            stateMacKeyProvider = { signer.loadOrCreateStateMacKey() },
+            counterFloorProvider = { signer.loadCounterFloor() },
+            counterFloorUpdater = { signer.advanceCounterFloor(it) },
+            stateRevFloorProvider = { signer.loadStateRevisionFloor() },
+            stateRevFloorUpdater = { signer.advanceStateRevisionFloor(it) }
+          )
+      )
+    val engine = OniBiometricVaultEngine(signer, OniVaultCoreClient(transport), store)
+    engine.pairBroker(
+      uri = "onicode://broker-pair?id=$brokerIdHex&sig=A&kem=B&challenge=C",
+      deviceLabel = "Pixel",
+      onSuccess = {},
+      onError = { c, m -> fail("pair failed: $c $m") }
+    )
+    store.commitSyncGeneration("m1", "s1") { it.copy(serverUrl = "https://vault.example.com") }
+    return Triple(engine, signer, brokerIdHex to transport)
+  }
+
+  @Test
+  fun enginePreChecksUnboundChangedAndExpiredBeforeBiometrics() {
+    val (engine, signer, meta) = createUnboundChangedHarness("engine-prechecks")
+    val (brokerIdHex, transport) = meta
+    val itemUuid = "11223344-5566-7788-9900-aabbccddeeff"
+
+    assertTrue(engine.verifyBrokerEd25519("pk", "oni/test/v1", "pay", "sig"))
+    assertFalse(engine.verifyBrokerEd25519("pk", "oni/other/v1", "pay", "sig"))
+    assertEquals(AndroidKeyProtectionLevel.TEE, engine.store.loadState().initializedKeyProtection)
+
+    signer.lastDescription = null
+    try {
+      engine.approveDescriptor(
+        AndroidApproveDescriptorRequest(brokerIdHex, "desc", 1, null, null, false),
+        onSuccess = { fail("expected UNBOUND_SELECTION_REQUIRED") },
+        onError = { _, _ -> }
+      )
+      fail("expected throw")
+    } catch (e: MobileVaultEngineException) {
+      assertEquals("UNBOUND_SELECTION_REQUIRED", e.code)
+      assertNull(signer.lastDescription)
+    }
+
+    try {
+      engine.approveDescriptor(
+        AndroidApproveDescriptorRequest(brokerIdHex, "desc", 1, itemUuid, null, false),
+        onSuccess = { fail("expected CHANGED_ITEM_ACK_REQUIRED") },
+        onError = { _, _ -> }
+      )
+      fail("expected throw")
+    } catch (e: MobileVaultEngineException) {
+      assertEquals("CHANGED_ITEM_ACK_REQUIRED", e.code)
+      assertNull(signer.lastDescription)
+    }
+
+    var approved: Map<String, Any?>? = null
+    engine.approveDescriptor(
+      AndroidApproveDescriptorRequest(brokerIdHex, "desc", 1, itemUuid, null, true),
+      onSuccess = { approved = it },
+      onError = { c, m -> fail("approve failed: $c $m") }
+    )
+    assertNotNull(approved)
+    assertTrue(signer.lastDescription?.startsWith("[CHANGED] ") == true)
+
+    transport.expiresAtOverride = 1_000_000L
+    signer.lastDescription = null
+    try {
+      engine.approveDescriptor(
+        AndroidApproveDescriptorRequest(brokerIdHex, "desc", 1, itemUuid, null, true),
+        onSuccess = { fail("expected DESCRIPTOR_EXPIRED") },
+        onError = { _, _ -> }
+      )
+      fail("expected throw")
+    } catch (e: MobileVaultEngineException) {
+      assertEquals("DESCRIPTOR_EXPIRED", e.code)
+      assertNull(signer.lastDescription)
+    }
+  }
+
+  @Test
+  fun engineResetIdentityAndBlankUnpinGuard() {
+    val (engine, signer, _) = createUnboundChangedHarness("engine-reset")
+    assertEquals(1L, engine.store.nextCounter())
+
+    var unpinErr: String? = null
+    engine.unpinBroker(
+      "  ",
+      onSuccess = { fail("expected error") },
+      onError = { c, _ -> unpinErr = c }
+    )
+    assertEquals("INVALID_ARGUMENT", unpinErr)
+
+    var resetResult: Map<String, Any?>? = null
+    engine.resetApproverIdentity(
+      onSuccess = { resetResult = it },
+      onError = { c, m -> fail("reset failed: $c $m") }
+    )
+    assertNotNull(resetResult)
+    assertEquals(1, signer.resetCount)
+    assertTrue(engine.store.loadState().pinnedBrokers.isEmpty())
+    assertEquals(1L, engine.store.loadState().counter)
+    assertEquals(AndroidKeyProtectionLevel.TEE, engine.store.loadState().initializedKeyProtection)
   }
 }

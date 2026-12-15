@@ -36,14 +36,16 @@ private func computeBrokerIdBytes(sigPk: Data, kemPk: Data) -> Data {
 }
 
 private final class TestMobileSigner: MobileApproverSigner, @unchecked Sendable {
-  let sigKey = P256.Signing.PrivateKey()
-  let revokeKey = P256.Signing.PrivateKey()
+  var sigKey = P256.Signing.PrivateKey()
+  var revokeKey = P256.Signing.PrivateKey()
   let maintKey = Data((0..<32).map { UInt8($0 &+ 0x41) })
   let scopeKey = Data((0..<32).map { UInt8($0 &+ 0x61) })
   let stateMacKey = Data((0..<32).map { UInt8($0 &+ 0x81) })
   var counterFloor: UInt64 = 0
+  var stateRevFloor: UInt64 = 0
   var lastEvaluatedReason: String?
   var shouldCancelBiometric = false
+  var resetCount = 0
 
   func probeBiometry() -> BiometryCapability {
     BiometryCapability(available: true, biometryType: .faceId, secureEnclave: true)
@@ -103,6 +105,17 @@ private final class TestMobileSigner: MobileApproverSigner, @unchecked Sendable 
       counterFloor = counter
     }
   }
+  func loadStateRevisionFloor() throws -> UInt64 { stateRevFloor }
+  func advanceStateRevisionFloor(to revision: UInt64) throws {
+    if revision > stateRevFloor {
+      stateRevFloor = revision
+    }
+  }
+  func resetSigningIdentity() throws {
+    sigKey = P256.Signing.PrivateKey()
+    revokeKey = P256.Signing.PrivateKey()
+    resetCount += 1
+  }
 }
 
 private enum MiniCbor {
@@ -146,9 +159,11 @@ private func makeSignedDescriptorB64(
   fieldName: String = "password",
   host: String = "api.cloudflare.com",
   agentNote: String = "SPOOFED SAFE DEV KEY",
-  tag: String = "oni/desc/v1/managed"
+  tag: String = "oni/desc/v1/managed",
+  expiresAtOverride: UInt64? = nil
 ) throws -> String {
   let now = UInt64(Date().timeIntervalSince1970)
+  let expiresAt = expiresAtOverride ?? (now + 300)
   let origin = MiniCbor.array([MiniCbor.text("thread-mobile-1"), MiniCbor.text("run-mobile-1")])
   let fieldRef = MiniCbor.array([MiniCbor.uint(0), MiniCbor.text(fieldName)])
   let itemReq = MiniCbor.array([
@@ -174,7 +189,7 @@ private func makeSignedDescriptorB64(
     MiniCbor.bytes(brokerIdBytes),
     MiniCbor.bytes(Data(repeating: 0xAA, count: 16)),
     MiniCbor.uint(now),
-    MiniCbor.uint(now + 300),
+    MiniCbor.uint(expiresAt),
     MiniCbor.bytes(Data(repeating: 0xBB, count: 16)),
     origin,
     MiniCbor.text(agentNote),
@@ -215,9 +230,13 @@ private func runAllTests() async throws {
   let signer = TestMobileSigner()
   let store = OniVaultStateStore(
     stateDir: dir,
-    stateMacKeyProvider: { try signer.loadOrCreateStateMacKey() },
-    counterFloorProvider: { try signer.loadCounterFloor() },
-    counterFloorUpdater: { try signer.advanceCounterFloor(to: $0) }
+    hooks: MobileVaultIntegrityHooks(
+      stateMacKeyProvider: { try signer.loadOrCreateStateMacKey() },
+      counterFloorProvider: { try signer.loadCounterFloor() },
+      counterFloorUpdater: { try signer.advanceCounterFloor(to: $0) },
+      stateRevFloorProvider: { try signer.loadStateRevisionFloor() },
+      stateRevFloorUpdater: { try signer.advanceStateRevisionFloor(to: $0) }
+    )
   )
   let engine = OniBiometricVaultEngine(signer: signer, bridge: .shared, store: store)
 
@@ -408,7 +427,97 @@ private func runAllTests() async throws {
     // expected
   }
 
-  // 6. BitwardenAuthPayload exact Rust serde schema check
+  // 6. Rust verify_ed25519, blank unpin rejection, unbound/expired pre-checks & identity reset recovery
+  let verifyMsgPayload = Data("hello-ed25519".utf8)
+  var edMsg = Data("oni/test/v1".utf8)
+  edMsg.append(0x00)
+  edMsg.append(verifyMsgPayload)
+  let edSig = try brokerEd.signature(for: edMsg)
+  expect(
+    engine.verifyBrokerEd25519(
+      brokerPkB64Url: P256Wire.encodeBase64Url(sigPk),
+      domainTag: "oni/test/v1",
+      payloadB64Url: P256Wire.encodeBase64Url(verifyMsgPayload),
+      sigB64Url: P256Wire.encodeBase64Url(edSig)
+    ),
+    "verifyBrokerEd25519 via Rust must accept valid signature"
+  )
+  expect(
+    !engine.verifyBrokerEd25519(
+      brokerPkB64Url: P256Wire.encodeBase64Url(sigPk),
+      domainTag: "oni/wrong/v1",
+      payloadB64Url: P256Wire.encodeBase64Url(verifyMsgPayload),
+      sigB64Url: P256Wire.encodeBase64Url(edSig)
+    ),
+    "verifyBrokerEd25519 via Rust must reject wrong domain tag"
+  )
+
+  // Reset recovers cleanly from tampered state while preserving counter.floor == 5
+  let oldKeyId = try signer.publicKeys().approverKeyId
+  let resetProbe = try await engine.resetApproverIdentity(requireBiometric: true)
+  expect(signer.resetCount == 1, "expected resetSigningIdentity call")
+  expect(resetProbe.pinnedBrokers.isEmpty, "reset must clear pinned brokers")
+  try expect(try signer.publicKeys().approverKeyId != oldKeyId, "reset must rotate K_sig")
+  try expect(try store.loadState().counter == 5, "reset must preserve monotonic counter floor")
+
+  // Re-pair and verify blank unpinBroker, expired descriptor, and unbound selection pre-checks
+  _ = try await engine.pairBroker(uri: uri, deviceLabel: "iPhone 17 Pro", requireBiometric: false)
+  do {
+    try await engine.unpinBroker(brokerIdHex: "   ", requireBiometric: false)
+    fail("Expected invalidBrokerId for blank brokerIdHex")
+  } catch MobileVaultEngineError.invalidBrokerId {
+    // expected
+  }
+
+  let expiredDesc = try makeSignedDescriptorB64(
+    brokerEd: brokerEd,
+    brokerKem: brokerKem,
+    brokerIdBytes: brokerIdBytes,
+    cipherIdBytes: cipherIdBytes,
+    expiresAtOverride: 1_000_000
+  )
+  signer.lastEvaluatedReason = nil
+  do {
+    _ = try await engine.approveDescriptor(
+      MobileApproveDescriptorInput(
+        brokerIdHex: brokerIdHex,
+        signedDescriptorB64: expiredDesc,
+        verdict: 1
+      )
+    )
+    fail("Expected descriptorExpired")
+  } catch MobileVaultEngineError.descriptorExpired {
+    expect(signer.lastEvaluatedReason == nil, "expired descriptor must reject before biometrics")
+  }
+
+  // Unbound descriptor without selectedCipherId must reject before biometrics
+  try store.commitSyncGeneration(
+    sealedMaintB64: "",
+    sealedScopeB64: P256Wire.encodeBase64Url(combinedSealed)
+  ) { state in
+    state.serverUrl = "https://vault.example.com"
+  }
+  let unboundDesc = try makeSignedDescriptorB64(
+    brokerEd: brokerEd,
+    brokerKem: brokerKem,
+    brokerIdBytes: brokerIdBytes,
+    cipherIdBytes: Data(repeating: 0, count: 16)
+  )
+  signer.lastEvaluatedReason = nil
+  do {
+    _ = try await engine.approveDescriptor(
+      MobileApproveDescriptorInput(
+        brokerIdHex: brokerIdHex,
+        signedDescriptorB64: unboundDesc,
+        verdict: 1
+      )
+    )
+    fail("Expected unboundSelectionRequired")
+  } catch MobileVaultEngineError.unboundSelectionRequired {
+    expect(signer.lastEvaluatedReason == nil, "unbound approval must reject before biometrics")
+  }
+
+  // 7. BitwardenAuthPayload exact Rust serde schema check
   let kMaintB64 = P256Wire.encodeBase64Url(signer.maintKey)
   let kScopeB64 = P256Wire.encodeBase64Url(signer.scopeKey)
   let auths: [BitwardenAuthPayload] = [
@@ -440,7 +549,7 @@ private func runAllTests() async throws {
     }
   }
 
-  print("PASS: All oni-biometric-vault iOS Swift <-> Rust FFI tests passed (6 suites).")
+  print("PASS: All oni-biometric-vault iOS Swift <-> Rust FFI tests passed (7 suites).")
 }
 
 let semaphore = DispatchSemaphore(value: 0)

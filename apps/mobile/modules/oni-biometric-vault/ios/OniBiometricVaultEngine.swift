@@ -3,15 +3,40 @@ import Foundation
 
 public enum MobileVaultEngineError: Error, LocalizedError, Sendable {
   case brokerNotPinned(String?)
+  case invalidBrokerId
   case brokerIdMismatch(expected: String, actual: String)
   case boundCipherMismatch(bound: String, selected: String)
   case boundFieldMismatch(bound: [String], selected: [String])
   case boundItemNotInScope(String)
+  case unboundSelectionRequired
+  case changedItemAckRequired
+  case descriptorExpired
+  case pinsConflict
   case missingPairingChallenge
   case missingVaultScope
   case invalidVerdict(UInt8)
   case invalidAdminAction(String)
   case invalidBase64(String)
+
+  public var errorCode: String {
+    switch self {
+    case .brokerNotPinned: return "BROKER_NOT_PINNED"
+    case .invalidBrokerId: return "INVALID_ARGUMENT"
+    case .brokerIdMismatch: return "BROKER_ID_MISMATCH"
+    case .boundCipherMismatch: return "BOUND_CIPHER_MISMATCH"
+    case .boundFieldMismatch: return "BOUND_FIELD_MISMATCH"
+    case .boundItemNotInScope: return "BOUND_ITEM_NOT_IN_SCOPE"
+    case .unboundSelectionRequired: return "UNBOUND_SELECTION_REQUIRED"
+    case .changedItemAckRequired: return "CHANGED_ITEM_ACK_REQUIRED"
+    case .descriptorExpired: return "DESCRIPTOR_EXPIRED"
+    case .pinsConflict: return "PINS_CONFLICT"
+    case .missingPairingChallenge: return "MISSING_CHALLENGE"
+    case .missingVaultScope: return "MISSING_VAULT_SCOPE"
+    case .invalidVerdict: return "INVALID_VERDICT"
+    case .invalidAdminAction: return "INVALID_ADMIN_ACTION"
+    case .invalidBase64: return "INVALID_BASE64"
+    }
+  }
 
   public var errorDescription: String? {
     switch self {
@@ -20,6 +45,8 @@ public enum MobileVaultEngineError: Error, LocalizedError, Sendable {
         return "Broker '\(id)' is not pinned on this device. Pair this broker first."
       }
       return "No pinned broker found (or multiple brokers are pinned and brokerIdHex was omitted)."
+    case .invalidBrokerId:
+      return "brokerIdHex must not be empty."
     case .brokerIdMismatch(let expected, let actual):
       return "Descriptor broker_id '\(actual)' does not match pinned broker '\(expected)'."
     case .boundCipherMismatch(let bound, let selected):
@@ -28,6 +55,14 @@ public enum MobileVaultEngineError: Error, LocalizedError, Sendable {
       return "Selected fields \(selected) conflict with descriptor-bound fields \(bound)."
     case .boundItemNotInScope(let uuid):
       return "Descriptor-bound Bitwarden item '\(uuid)' is not present in the local approved scope."
+    case .unboundSelectionRequired:
+      return "Descriptor has an unbound item; select a scoped Bitwarden item before approving."
+    case .changedItemAckRequired:
+      return "Selected Bitwarden item changed since pinning; confirm the change before approving."
+    case .descriptorExpired:
+      return "This secret approval request has expired. Ask the agent to request a fresh lease."
+    case .pinsConflict:
+      return "Scope pins changed while vault sync was in progress; retry sync to apply updated pins."
     case .missingPairingChallenge:
       return "Pairing URI is missing required 'challenge' nonce."
     case .missingVaultScope:
@@ -207,6 +242,7 @@ public final class OniBiometricVaultEngine: Sendable {
     "authorize_pairing",
     "revoke_approver",
     "add_honey_item",
+    "remove_honey_item",
   ]
 
   public let signer: any MobileApproverSigner
@@ -221,9 +257,13 @@ public final class OniBiometricVaultEngine: Sendable {
     self.signer = signer
     self.bridge = bridge
     self.store = store ?? OniVaultStateStore(
-      stateMacKeyProvider: { try signer.loadOrCreateStateMacKey() },
-      counterFloorProvider: { try signer.loadCounterFloor() },
-      counterFloorUpdater: { try signer.advanceCounterFloor(to: $0) }
+      hooks: MobileVaultIntegrityHooks(
+        stateMacKeyProvider: { try signer.loadOrCreateStateMacKey() },
+        counterFloorProvider: { try signer.loadCounterFloor() },
+        counterFloorUpdater: { try signer.advanceCounterFloor(to: $0) },
+        stateRevFloorProvider: { try signer.loadStateRevisionFloor() },
+        stateRevFloorUpdater: { try signer.advanceStateRevisionFloor(to: $0) }
+      )
     )
   }
 
@@ -259,18 +299,12 @@ public final class OniBiometricVaultEngine: Sendable {
     payloadB64Url: String,
     sigB64Url: String
   ) -> Bool {
-    guard
-      let pkBytes = P256Wire.decodeBase64Url(brokerPkB64Url),
-      let payload = P256Wire.decodeBase64Url(payloadB64Url),
-      let sig = P256Wire.decodeBase64Url(sigB64Url),
-      let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: pkBytes)
-    else {
-      return false
-    }
-    var msg = Data(domainTag.utf8)
-    msg.append(0x00)
-    msg.append(payload)
-    return pubKey.isValidSignature(sig, for: msg)
+    (try? bridge.verifyEd25519(
+      brokerEd25519PkB64: brokerPkB64Url,
+      domainTag: domainTag,
+      payloadB64: payloadB64Url,
+      sigB64: sigB64Url
+    )) ?? false
   }
 
   public func probe(includePublicKeys: Bool = true) throws -> MobileVaultProbeResult {
@@ -312,12 +346,12 @@ public final class OniBiometricVaultEngine: Sendable {
     deviceLabel: String? = nil,
     requireBiometric: Bool = true
   ) async throws -> MobilePairBrokerResult {
-    try store.verifyOrRecordKeyProtection(try signer.probeKeyProtection())
     let parsed = try bridge.parsePairUri(uri)
     guard let challengeB64 = parsed.challengeB64, !challengeB64.isEmpty else {
       throw MobileVaultEngineError.missingPairingChallenge
     }
     let keys = try signer.publicKeys()
+    try store.verifyOrRecordKeyProtection(keys.keyProtection)
     let trimmedLabel = deviceLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let resolvedLabel = trimmedLabel.isEmpty ? "iPhone Approver" : trimmedLabel
     let signedAt = nowUnixSecs()
@@ -378,6 +412,9 @@ public final class OniBiometricVaultEngine: Sendable {
 
   public func unpinBroker(brokerIdHex: String, requireBiometric: Bool = true) async throws {
     let normalized = brokerIdHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !normalized.isEmpty else {
+      throw MobileVaultEngineError.invalidBrokerId
+    }
     guard let broker = try store.resolvePinnedBroker(brokerIdHex: normalized) else {
       throw MobileVaultEngineError.brokerNotPinned(normalized)
     }
@@ -387,6 +424,24 @@ public final class OniBiometricVaultEngine: Sendable {
       )
     }
     try store.unpinBroker(brokerIdHex: broker.brokerIdHex)
+  }
+
+  /// Resets the device approver identity (`K_sig` + `K_revoke`) and clears pinned brokers and
+  /// local state (for recovery after biometric enrollment invalidation or cross-device backup
+  /// restore), while preserving the monotonic `counter.floor` in Keychain.
+  public func resetApproverIdentity(
+    requireBiometric: Bool = true
+  ) async throws -> MobileVaultProbeResult {
+    if requireBiometric && signer.probeBiometry().available {
+      _ = try await signer.evaluateFreshPresence(
+        localizedReason: "Reset Onicode Approver identity and clear pinned brokers"
+      )
+    }
+    try signer.resetSigningIdentity()
+    try store.resetStatePreservingCounterFloor()
+    let keys = try signer.publicKeys()
+    try store.verifyOrRecordKeyProtection(keys.keyProtection)
+    return try probe(includePublicKeys: true)
   }
 
   public func listScopeItems() throws -> [CatalogItemSummary] {
@@ -464,22 +519,30 @@ public final class OniBiometricVaultEngine: Sendable {
     let trimmedName = input.deviceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let resolvedDeviceName = trimmedName.isEmpty ? "Onicode Mobile (iOS)" : trimmedName
 
-    let syncRes = try bridge.bitwardenSync(
-      BitwardenSyncFfiRequest(
-        serverUrl: input.serverUrl,
-        deviceIdentifier: state.deviceIdentifier,
-        deviceName: resolvedDeviceName,
-        auth: input.auth,
-        kMaintB64: P256Wire.encodeBase64Url(kMaint),
-        kScopeB64: P256Wire.encodeBase64Url(kScope),
-        existingSealedMaintB64: existingMaint,
-        existingSealedScopeB64: existingScope,
-        collectionPins: mergedCollections,
-        itemPins: mergedItems,
-        extraCaPem: input.extraCaPem,
-        allowLoopbackHttp: input.allowLoopbackHttp ?? false
-      )
+    let syncReq = BitwardenSyncFfiRequest(
+      serverUrl: input.serverUrl,
+      deviceIdentifier: state.deviceIdentifier,
+      deviceName: resolvedDeviceName,
+      auth: input.auth,
+      kMaintB64: P256Wire.encodeBase64Url(kMaint),
+      kScopeB64: P256Wire.encodeBase64Url(kScope),
+      existingSealedMaintB64: existingMaint,
+      existingSealedScopeB64: existingScope,
+      collectionPins: mergedCollections,
+      itemPins: mergedItems,
+      extraCaPem: input.extraCaPem,
+      allowLoopbackHttp: input.allowLoopbackHttp ?? false
     )
+    let bridgeRef = bridge
+    let syncRes: BitwardenSyncFfiResponse = try await withCheckedThrowingContinuation { cont in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          cont.resume(returning: try bridgeRef.bitwardenSync(syncReq))
+        } catch {
+          cont.resume(throwing: error)
+        }
+      }
+    }
 
     let syncedAt = nowUnixSecs()
     var warnings = syncRes.warnings
@@ -487,20 +550,15 @@ public final class OniBiometricVaultEngine: Sendable {
       sealedMaintB64: syncRes.sealedMaintB64,
       sealedScopeB64: syncRes.sealedScopeB64
     ) { stateRef in
+      if stateRef.pinsRevision != startPinsRevision {
+        throw MobileVaultEngineError.pinsConflict
+      }
       stateRef.serverUrl = input.serverUrl
       stateRef.vaultEmail = input.auth.email
       stateRef.lastSyncedAt = syncedAt
       stateRef.organizations = syncRes.organizations
-      if input.collectionPins != nil || stateRef.pinsRevision == startPinsRevision {
-        stateRef.collectionPins = mergedCollections
-      } else {
-        warnings.append("Scope collection pins changed concurrently during sync; kept newer pins.")
-      }
-      if input.itemPins != nil || stateRef.pinsRevision == startPinsRevision {
-        stateRef.itemPins = mergedItems
-      } else {
-        warnings.append("Scope item pins changed concurrently during sync; kept newer pins.")
-      }
+      stateRef.collectionPins = mergedCollections
+      stateRef.itemPins = mergedItems
       if mutatesPins {
         stateRef.pinsRevision &+= 1
       }
@@ -557,34 +615,82 @@ public final class OniBiometricVaultEngine: Sendable {
     )
   }
 
+  private func resolveBrokerForDescriptor(
+    brokerIdHex: String?,
+    signedDescriptorB64: String,
+    allowDevTag: Bool
+  ) throws -> (broker: PinnedBroker, initial: VerifyDescriptorResponse) {
+    let trimmedId = brokerIdHex?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if let explicitId = trimmedId, !explicitId.isEmpty {
+      guard let broker = try store.resolvePinnedBroker(brokerIdHex: explicitId) else {
+        throw MobileVaultEngineError.brokerNotPinned(explicitId)
+      }
+      let initial = try bridge.verifyAndSummarize(
+        brokerEd25519PkB64: broker.brokerEd25519PkB64,
+        signedDescriptorB64: signedDescriptorB64,
+        decryptedItemNames: [],
+        allowDevTag: allowDevTag
+      )
+      if initial.descriptor.brokerIdHex != broker.brokerIdHex {
+        throw MobileVaultEngineError.brokerIdMismatch(
+          expected: broker.brokerIdHex,
+          actual: initial.descriptor.brokerIdHex
+        )
+      }
+      return (broker, initial)
+    }
+
+    let state = try store.loadState()
+    let pinned = Array(state.pinnedBrokers.values)
+    guard !pinned.isEmpty else {
+      throw MobileVaultEngineError.brokerNotPinned(nil)
+    }
+    if pinned.count == 1, let sole = pinned.first {
+      let initial = try bridge.verifyAndSummarize(
+        brokerEd25519PkB64: sole.brokerEd25519PkB64,
+        signedDescriptorB64: signedDescriptorB64,
+        decryptedItemNames: [],
+        allowDevTag: allowDevTag
+      )
+      if initial.descriptor.brokerIdHex != sole.brokerIdHex {
+        throw MobileVaultEngineError.brokerIdMismatch(
+          expected: sole.brokerIdHex,
+          actual: initial.descriptor.brokerIdHex
+        )
+      }
+      return (sole, initial)
+    }
+
+    // Multiple brokers pinned: match strictly by cryptographic Ed25519 signature + broker_id.
+    for candidate in pinned {
+      if let verified = try? bridge.verifyAndSummarize(
+        brokerEd25519PkB64: candidate.brokerEd25519PkB64,
+        signedDescriptorB64: signedDescriptorB64,
+        decryptedItemNames: [],
+        allowDevTag: allowDevTag
+      ), verified.descriptor.brokerIdHex == candidate.brokerIdHex {
+        return (candidate, verified)
+      }
+    }
+    throw MobileVaultEngineError.brokerNotPinned(nil)
+  }
+
   public func previewDescriptor(
     brokerIdHex: String? = nil,
     signedDescriptorB64: String,
     selectedCipherId: String? = nil,
     allowDevTag: Bool = false
   ) throws -> MobileResolvedApprovalPreview {
-    guard let broker = try store.resolvePinnedBroker(
+    let (broker, initial) = try resolveBrokerForDescriptor(
       brokerIdHex: brokerIdHex,
-      requireExplicitWhenMultiple: true
-    ) else {
-      throw MobileVaultEngineError.brokerNotPinned(brokerIdHex)
-    }
-    let initial = try bridge.verifyAndSummarize(
-      brokerEd25519PkB64: broker.brokerEd25519PkB64,
       signedDescriptorB64: signedDescriptorB64,
-      decryptedItemNames: [],
       allowDevTag: allowDevTag
     )
-    if initial.descriptor.brokerIdHex != broker.brokerIdHex {
-      throw MobileVaultEngineError.brokerIdMismatch(
-        expected: broker.brokerIdHex,
-        actual: initial.descriptor.brokerIdHex
-      )
-    }
 
     let scopeItems = (try? listScopeItems()) ?? []
     var decryptedNames: [String] = []
     var boundItems: [CatalogItemSummary] = []
+    var selectedUnboundChanged = false
     var hasBoundItems = false
 
     for itemReq in initial.descriptor.items {
@@ -609,6 +715,9 @@ public final class OniBiometricVaultEngine: Sendable {
           $0.itemId.caseInsensitiveCompare(sel) == .orderedSame
         }) {
         decryptedNames.append(matched.name)
+        if matched.changedSincePin {
+          selectedUnboundChanged = true
+        }
       } else {
         decryptedNames.append("")
       }
@@ -625,8 +734,71 @@ public final class OniBiometricVaultEngine: Sendable {
       verified: resolvedSummary,
       hasBoundItems: hasBoundItems,
       boundItems: boundItems,
-      anyBoundItemChanged: boundItems.contains { $0.changedSincePin }
+      anyBoundItemChanged: boundItems.contains { $0.changedSincePin } || selectedUnboundChanged
     )
+  }
+
+  private func validateRequestedFields(
+    preview: MobileResolvedApprovalPreview,
+    normalizedFieldNames: [String]?
+  ) throws -> [String] {
+    let descriptorFields = preview.verified.descriptor.items
+      .flatMap { $0.fields.map(\.name) }
+      .filter { !$0.isEmpty }
+    guard let requestedFields = normalizedFieldNames else {
+      return descriptorFields
+    }
+    for itemReq in preview.verified.descriptor.items {
+      let itemFields = itemReq.fields.map(\.name).filter { !$0.isEmpty }
+      guard !itemFields.isEmpty else { continue }
+      let boundSet = Set(itemFields)
+      let disallowed = requestedFields.filter { !boundSet.contains($0) }
+      if !disallowed.isEmpty {
+        throw MobileVaultEngineError.boundFieldMismatch(
+          bound: itemFields,
+          selected: requestedFields
+        )
+      }
+    }
+    return descriptorFields
+  }
+
+  private func loadScopeMaterialForApproval(
+    input: MobileApproveDescriptorInput,
+    preview: MobileResolvedApprovalPreview,
+    trimmedCipherId: String?
+  ) throws -> (sealedScope: String, kScope: Data) {
+    guard input.verdict == 1 else {
+      return ("", Data(repeating: 0, count: 32))
+    }
+    guard let scope = try store.loadSealedScopeB64(), !scope.isEmpty else {
+      throw MobileVaultEngineError.missingVaultScope
+    }
+    let scopeItems = (try? listScopeItems()) ?? []
+    for itemReq in preview.verified.descriptor.items {
+      if let boundUuid = itemReq.boundCipherUUID {
+        let matched = preview.boundItems.contains {
+          $0.itemId.caseInsensitiveCompare(boundUuid) == .orderedSame
+        }
+        if !matched {
+          throw MobileVaultEngineError.boundItemNotInScope(boundUuid)
+        }
+      } else {
+        guard let sel = trimmedCipherId else {
+          throw MobileVaultEngineError.unboundSelectionRequired
+        }
+        let matched = scopeItems.contains {
+          $0.itemId.caseInsensitiveCompare(sel) == .orderedSame
+        }
+        if !matched {
+          throw MobileVaultEngineError.boundItemNotInScope(sel)
+        }
+      }
+    }
+    if preview.anyBoundItemChanged && !(input.acknowledgeChanged ?? false) {
+      throw MobileVaultEngineError.changedItemAckRequired
+    }
+    return (scope, try signer.loadOrCreateScopeKey())
   }
 
   public func approveDescriptor(
@@ -638,57 +810,45 @@ public final class OniBiometricVaultEngine: Sendable {
     }
     try store.verifyOrRecordKeyProtection(try signer.probeKeyProtection())
 
+    let normalizedFieldNames: [String]? = input.selectedFieldNames.flatMap { list in
+      let trimmed = list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+      return trimmed.isEmpty ? nil : trimmed
+    }
+    let trimmedCipherId: String? = input.selectedCipherId?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .nilIfEmpty
+
     let preview = try previewDescriptor(
       brokerIdHex: input.brokerIdHex,
       signedDescriptorB64: input.signedDescriptorB64,
-      selectedCipherId: input.selectedCipherId,
+      selectedCipherId: trimmedCipherId,
       allowDevTag: input.allowDevTag ?? false
     )
     let broker = preview.broker
     let verified = preview.verified
 
-    let descriptorFields = verified.descriptor.items
-      .flatMap { $0.fields.map(\.name) }
-      .filter { !$0.isEmpty }
-    if let requestedFields = input.selectedFieldNames, !requestedFields.isEmpty, !descriptorFields.isEmpty {
-      let boundSet = Set(descriptorFields.map { $0.lowercased() })
-      let disallowed = requestedFields.filter { !boundSet.contains($0.lowercased()) }
-      if !disallowed.isEmpty {
-        throw MobileVaultEngineError.boundFieldMismatch(
-          bound: descriptorFields,
-          selected: requestedFields
-        )
-      }
+    if verified.expiresAt > 0 && nowUnixSecs() > verified.expiresAt {
+      throw MobileVaultEngineError.descriptorExpired
     }
 
-    let sealedScope: String
-    let kScope: Data
-    if input.verdict == 1 {
-      guard let scope = try store.loadSealedScopeB64(), !scope.isEmpty else {
-        throw MobileVaultEngineError.missingVaultScope
-      }
-      for itemReq in verified.descriptor.items {
-        if let boundUuid = itemReq.boundCipherUUID,
-          !preview.boundItems.contains(where: {
-            $0.itemId.caseInsensitiveCompare(boundUuid) == .orderedSame
-          }) {
-          throw MobileVaultEngineError.boundItemNotInScope(boundUuid)
-        }
-      }
-      sealedScope = scope
-      kScope = try signer.loadOrCreateScopeKey()
-    } else {
-      sealedScope = ""
-      kScope = Data(repeating: 0, count: 32)
-    }
+    let descriptorFields = try validateRequestedFields(
+      preview: preview,
+      normalizedFieldNames: normalizedFieldNames
+    )
+    let hasUnboundItems = verified.descriptor.items.contains { $0.boundCipherUUID == nil }
+    let (sealedScope, kScope) = try loadScopeMaterialForApproval(
+      input: input,
+      preview: preview,
+      trimmedCipherId: trimmedCipherId
+    )
 
     let presence: VerifiedPresenceToken
     if requireBiometric {
       let reason = buildApprovalPromptReason(
         verdict: input.verdict,
-        verified: verified,
+        preview: preview,
         descriptorFields: descriptorFields,
-        selectedFieldNames: input.selectedFieldNames
+        selectedFieldNames: normalizedFieldNames
       )
       presence = try await signer.evaluateFreshPresence(localizedReason: reason)
     } else {
@@ -710,8 +870,8 @@ public final class OniBiometricVaultEngine: Sendable {
         counter: counter,
         signedAt: signedAt,
         verdict: input.verdict,
-        selectedCipherId: preview.hasBoundItems ? nil : input.selectedCipherId,
-        selectedFieldNames: input.selectedFieldNames,
+        selectedCipherId: hasUnboundItems ? trimmedCipherId : nil,
+        selectedFieldNames: normalizedFieldNames,
         unixTimeSecs: signedAt,
         acknowledgeChanged: input.acknowledgeChanged ?? false
       )
@@ -870,16 +1030,18 @@ public final class OniBiometricVaultEngine: Sendable {
 
   private func buildApprovalPromptReason(
     verdict: UInt8,
-    verified: VerifyDescriptorResponse,
+    preview: MobileResolvedApprovalPreview,
     descriptorFields: [String],
     selectedFieldNames: [String]?
   ) -> String {
+    let verified = preview.verified
     if verdict == 0 {
       let hostsText = verified.verifiedHosts.isEmpty
         ? "broker request"
         : verified.verifiedHosts.joined(separator: ", ")
       return String("Decline secret request for \(hostsText)".prefix(Self.maxLocalizedReasonChars))
     }
+    let changedPrefix = preview.anyBoundItemChanged ? "[CHANGED] " : ""
     let baseReason = verified.compactReason.isEmpty
       ? "Approve secret lease for \(verified.verifiedHosts.joined(separator: ", "))"
       : verified.compactReason
@@ -887,8 +1049,14 @@ public final class OniBiometricVaultEngine: Sendable {
       let fieldList = requestedFields
         .map { sanitizePromptFragment($0, maxChars: 24) }
         .joined(separator: ",")
-      return String("\(baseReason) [\(fieldList)]".prefix(Self.maxLocalizedReasonChars))
+      return String("\(changedPrefix)\(baseReason) [\(fieldList)]".prefix(Self.maxLocalizedReasonChars))
     }
-    return String(baseReason.prefix(Self.maxLocalizedReasonChars))
+    return String("\(changedPrefix)\(baseReason)".prefix(Self.maxLocalizedReasonChars))
+  }
+}
+
+private extension String {
+  var nilIfEmpty: String? {
+    isEmpty ? nil : self
   }
 }

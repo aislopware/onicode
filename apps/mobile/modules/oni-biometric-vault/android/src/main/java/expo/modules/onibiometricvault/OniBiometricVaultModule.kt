@@ -4,9 +4,9 @@ import androidx.fragment.app.FragmentActivity
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
@@ -15,7 +15,13 @@ import java.util.concurrent.Executors
  * - All Bitwarden crypto, UserKey/OrgKey unwrapping, and HPKE sealing run inside `liboni_vault_core.so`.
  */
 class OniBiometricVaultModule : Module() {
-  private val workerExecutor = Executors.newSingleThreadExecutor()
+  companion object {
+    private val VALID_COLLECTION_SCOPES = setOf("Excluded", "TierA", "TierB")
+    private val VALID_ITEM_TIERS = setOf("TierA", "TierB")
+  }
+
+  private val workerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+  private val syncExecutor: ExecutorService = Executors.newSingleThreadExecutor()
   private var cachedEngine: OniBiometricVaultEngine? = null
   private val engineLock = Any()
 
@@ -31,47 +37,81 @@ class OniBiometricVaultModule : Module() {
             activityProvider = { appContext.currentActivity as? FragmentActivity },
             workerExecutor = workerExecutor
           )
-        val stateDir = File(ctx.applicationContext.filesDir, "oni-approver")
+        val stateDir = File(ctx.applicationContext.noBackupFilesDir, "oni-approver")
         OniBiometricVaultEngine.create(stateDir = stateDir, signer = keystore).also {
           cachedEngine = it
         }
       }
     }
 
-  private fun runAsync(promise: Promise, block: (OniBiometricVaultEngine) -> Unit) {
-    workerExecutor.execute {
+  @Suppress("TooGenericExceptionCaught")
+  private fun runOnExecutor(
+    executor: ExecutorService,
+    promise: Promise,
+    block: (OniBiometricVaultEngine) -> Unit
+  ) {
+    executor.execute {
       try {
         block(requireEngine())
-      } catch (e: MobileVaultEngineException) {
-        promise.reject(e.code, e.message, e)
-      } catch (e: VaultCoreException) {
-        promise.reject(e.code ?: "VAULT_CORE_ERROR", e.message, e)
-      } catch (e: JSONException) {
-        promise.reject("INVALID_JSON", e.message ?: "Invalid request JSON", e)
-      } catch (e: IllegalArgumentException) {
-        promise.reject("INVALID_ARGUMENT", e.message ?: "Invalid argument", e)
+      } catch (e: LinkageError) {
+        val (code, msg) = classifyVaultThrowable(e)
+        promise.reject(code, msg, e)
+      } catch (e: Exception) {
+        val (code, msg) = classifyVaultThrowable(e)
+        promise.reject(code, msg, e)
       }
     }
   }
 
+  private fun runAsync(promise: Promise, block: (OniBiometricVaultEngine) -> Unit) =
+    runOnExecutor(workerExecutor, promise, block)
+
+  private fun validateCollectionPins(pins: Map<String, String>?): Map<String, String>? {
+    if (pins == null) return null
+    for ((id, scope) in pins) {
+      require(id.isNotBlank()) { "collectionPins key must not be empty" }
+      require(VALID_COLLECTION_SCOPES.contains(scope)) {
+        "Invalid collection scope '$scope' for '$id' (expected Excluded, TierA, or TierB)"
+      }
+    }
+    return pins
+  }
+
+  private fun validateItemPins(pins: Map<String, JSONObject>?): Map<String, JSONObject>? {
+    if (pins == null) return null
+    for ((id, item) in pins) {
+      require(id.isNotBlank()) { "itemPins key must not be empty" }
+      val tier = item.optString("pinned_tier", "")
+      require(VALID_ITEM_TIERS.contains(tier)) {
+        "Invalid item pinned_tier '$tier' for '$id' (expected TierA or TierB)"
+      }
+      require(item.optString("cipher_id", "").isNotBlank()) {
+        "itemPins['$id'] is missing required cipher_id"
+      }
+    }
+    return pins
+  }
+
   private fun parseSyncRequest(requestJson: String): AndroidSyncVaultRequest {
     val obj = JSONObject(requestJson)
+    val colPins =
+      if (obj.has("collectionPins") && !obj.isNull("collectionPins")) {
+        validateCollectionPins(obj.getJSONObject("collectionPins").toStringMap())
+      } else {
+        null
+      }
+    val itemPins =
+      if (obj.has("itemPins") && !obj.isNull("itemPins")) {
+        validateItemPins(obj.getJSONObject("itemPins").toJsonObjectMap())
+      } else {
+        null
+      }
     return AndroidSyncVaultRequest(
       serverUrl = obj.getString("serverUrl"),
       authJson = obj.getJSONObject("auth"),
       deviceName = obj.optNullableString("deviceName"),
-      collectionPins =
-        if (obj.has("collectionPins") && !obj.isNull("collectionPins")) {
-          obj.getJSONObject("collectionPins").toStringMap()
-        } else {
-          null
-        },
-      itemPins =
-        if (obj.has("itemPins") && !obj.isNull("itemPins")) {
-          obj.getJSONObject("itemPins").toJsonObjectMap()
-        } else {
-          null
-        },
+      collectionPins = colPins,
+      itemPins = itemPins,
       extraCaPem = obj.optNullableString("extraCaPem"),
       publishToBrokerIdHex = obj.optNullableString("publishToBrokerIdHex"),
       allowLoopbackHttp = false
@@ -112,13 +152,13 @@ class OniBiometricVaultModule : Module() {
       val obj = JSONObject(requestJson)
       val colPins =
         if (obj.has("collectionPins") && !obj.isNull("collectionPins")) {
-          obj.getJSONObject("collectionPins").toStringMap()
+          validateCollectionPins(obj.getJSONObject("collectionPins").toStringMap())
         } else {
           null
         }
       val itemPins =
         if (obj.has("itemPins") && !obj.isNull("itemPins")) {
-          obj.getJSONObject("itemPins").toJsonObjectMap()
+          validateItemPins(obj.getJSONObject("itemPins").toJsonObjectMap())
         } else {
           null
         }
@@ -126,7 +166,7 @@ class OniBiometricVaultModule : Module() {
         collectionPins = colPins,
         itemPins = itemPins,
         onSuccess = { promise.resolve(it) },
-        onError = { code, msg -> promise.reject(code, msg, null) }
+        onError = rejectOnError(promise)
       )
     }
   }
@@ -156,8 +196,12 @@ class OniBiometricVaultModule : Module() {
     runAsync(promise) { it.unpinBroker(brokerIdHex, promise::resolve, rejectOnError(promise)) }
   }
 
+  private fun handleResetIdentity(promise: Promise) {
+    runAsync(promise) { it.resetApproverIdentity(promise::resolve, rejectOnError(promise)) }
+  }
+
   private fun handleSyncVault(reqJson: String, promise: Promise) {
-    runAsync(promise) {
+    runOnExecutor(syncExecutor, promise) {
       it.syncVault(parseSyncRequest(reqJson), promise::resolve, rejectOnError(promise))
     }
   }
@@ -183,6 +227,10 @@ class OniBiometricVaultModule : Module() {
   override fun definition() =
     ModuleDefinition {
       Name("OniBiometricVault")
+      OnDestroy {
+        workerExecutor.shutdownNow()
+        syncExecutor.shutdownNow()
+      }
       AsyncFunction("probeBiometry") { promise: Promise -> handleProbeBiometry(promise) }
       AsyncFunction("probeVault") { promise: Promise ->
         runAsync(promise) { promise.resolve(it.probe(includePublicKeys = true)) }
@@ -201,6 +249,9 @@ class OniBiometricVaultModule : Module() {
       }
       AsyncFunction("unpinBroker") { brokerIdHex: String, promise: Promise ->
         handleUnpinBroker(brokerIdHex, promise)
+      }
+      AsyncFunction("resetApproverIdentity") { promise: Promise ->
+        handleResetIdentity(promise)
       }
       AsyncFunction("syncVault") { reqJson: String, promise: Promise ->
         handleSyncVault(reqJson, promise)

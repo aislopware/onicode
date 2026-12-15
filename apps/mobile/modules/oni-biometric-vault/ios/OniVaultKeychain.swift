@@ -17,6 +17,7 @@ public enum MobileKeyProtectionLevel: String, Sendable, Codable {
 
 public enum OniBiometricVaultError: Error, LocalizedError, Sendable {
   case biometryUnavailable(String)
+  case biometryLockout(String)
   case invalidPayload(String)
   case userCancelled
   case signingFailed(String)
@@ -28,6 +29,8 @@ public enum OniBiometricVaultError: Error, LocalizedError, Sendable {
     switch self {
     case .biometryUnavailable(let msg):
       return "Biometric authentication unavailable: \(msg)"
+    case .biometryLockout(let msg):
+      return "Biometric authentication is locked out: \(msg)"
     case .invalidPayload(let detail):
       return "Invalid payload: \(detail)"
     case .userCancelled:
@@ -35,7 +38,7 @@ public enum OniBiometricVaultError: Error, LocalizedError, Sendable {
     case .signingFailed(let msg):
       return "Secure Enclave signing failed: \(msg)"
     case .keyInvalidated:
-      return "Biometric key was invalidated by enrollment change. Re-pair this device."
+      return "Biometric key was invalidated by enrollment change. Reset approver identity and re-pair this device."
     case .keychainFailure(let status):
       return "Keychain operation failed with OSStatus \(status)."
     case .randomGenerationFailed(let status):
@@ -110,6 +113,9 @@ public protocol MobileApproverSigner: Sendable {
   func loadOrCreateStateMacKey() throws -> Data
   func loadCounterFloor() throws -> UInt64
   func advanceCounterFloor(to counter: UInt64) throws
+  func loadStateRevisionFloor() throws -> UInt64
+  func advanceStateRevisionFloor(to revision: UInt64) throws
+  func resetSigningIdentity() throws
 }
 
 public enum P256Wire {
@@ -207,6 +213,7 @@ public final class IosVaultKeychain: MobileApproverSigner, @unchecked Sendable {
   public static let scopeKeyAccount = "approver.scope.aes256"
   public static let stateMacKeyAccount = "approver.state.hmac256"
   public static let counterFloorAccount = "approver.counter.floor"
+  public static let stateRevFloorAccount = "approver.state.rev.floor"
 
   private let service: String
   private let lock = NSLock()
@@ -255,12 +262,17 @@ public final class IosVaultKeychain: MobileApproverSigner, @unchecked Sendable {
 
   public func evaluateFreshPresence(localizedReason: String) async throws -> VerifiedPresenceToken {
     let context = LAContext()
-    // Anti-clickjacking: never allow reusing the device unlock scan.
+    // Anti-clickjacking: never allow reusing the device unlock scan or passcode fallback.
     context.touchIDAuthenticationAllowableReuseDuration = 0
+    context.localizedFallbackTitle = ""
     context.localizedCancelTitle = "Decline"
 
     var authError: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError) else {
+      if let laErr = authError, laErr.domain == LAError.errorDomain,
+        laErr.code == LAError.biometryLockout.rawValue {
+        throw OniBiometricVaultError.biometryLockout(laErr.localizedDescription)
+      }
       throw OniBiometricVaultError.biometryUnavailable(
         authError?.localizedDescription ?? "Biometric authentication unavailable"
       )
@@ -275,8 +287,17 @@ public final class IosVaultKeychain: MobileApproverSigner, @unchecked Sendable {
         throw OniBiometricVaultError.userCancelled
       }
       return VerifiedPresenceToken(context: context)
-    } catch let laError as LAError where laError.code == .userCancel || laError.code == .appCancel || laError.code == .systemCancel {
-      throw OniBiometricVaultError.userCancelled
+    } catch let laError as LAError {
+      switch laError.code {
+      case .userCancel, .appCancel, .systemCancel, .userFallback:
+        throw OniBiometricVaultError.userCancelled
+      case .biometryLockout:
+        throw OniBiometricVaultError.biometryLockout(laError.localizedDescription)
+      case .biometryNotAvailable, .biometryNotEnrolled:
+        throw OniBiometricVaultError.biometryUnavailable(laError.localizedDescription)
+      default:
+        throw OniBiometricVaultError.signingFailed(laError.localizedDescription)
+      }
     }
   }
 
@@ -333,10 +354,8 @@ public final class IosVaultKeychain: MobileApproverSigner, @unchecked Sendable {
           approverKeyId: P256Wire.approverKeyId(fromSec1: sec1),
           keyProtection: protection
         )
-      } catch let laError as LAError where laError.code == .userCancel || laError.code == .appCancel || laError.code == .systemCancel {
-        throw OniBiometricVaultError.userCancelled
       } catch {
-        throw classifySecureEnclaveError(error)
+        throw classifySecureEnclaveError(error, hadFreshAuth: true)
       }
     }
     let key = try loadOrCreateSimulatorKey(
@@ -426,17 +445,52 @@ public final class IosVaultKeychain: MobileApproverSigner, @unchecked Sendable {
   public func advanceCounterFloor(to counter: UInt64) throws {
     lock.lock()
     defer { lock.unlock() }
-    let current = try loadCounterFloorUnlocked()
-    guard counter > current else { return }
-    var bigEndian = counter.bigEndian
-    let data = Data(bytes: &bigEndian, count: MemoryLayout<UInt64>.size)
-    try upsertKeychainBlob(data, account: Self.counterFloorAccount)
+    try advanceUint64FloorUnlocked(counter, account: Self.counterFloorAccount)
+  }
+
+  public func loadStateRevisionFloor() throws -> UInt64 {
+    lock.lock()
+    defer { lock.unlock() }
+    return try loadUint64FloorUnlocked(account: Self.stateRevFloorAccount)
+  }
+
+  public func advanceStateRevisionFloor(to revision: UInt64) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    try advanceUint64FloorUnlocked(revision, account: Self.stateRevFloorAccount)
+  }
+
+  public func resetSigningIdentity() throws {
+    lock.lock()
+    defer { lock.unlock() }
+    // Delete K_sig, K_revoke, and their cached public keys so a fresh identity can be
+    // generated after biometric enrollment invalidation. Never delete counterFloorAccount.
+    for account in [
+      Self.sigKeyAccount,
+      Self.sigKeyPublicAccount,
+      Self.revokeKeyAccount,
+      Self.revokeKeyPublicAccount,
+    ] {
+      try deleteKeychainBlob(account: account)
+    }
   }
 
   // MARK: - Keychain Helpers
 
-  private func loadCounterFloorUnlocked() throws -> UInt64 {
-    guard let data = try loadKeychainBlob(account: Self.counterFloorAccount),
+  private func deleteKeychainBlob(account: String) throws {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+    ]
+    let status = SecItemDelete(query as CFDictionary)
+    if status != errSecSuccess && status != errSecItemNotFound {
+      throw OniBiometricVaultError.keychainFailure(status)
+    }
+  }
+
+  private func loadUint64FloorUnlocked(account: String) throws -> UInt64 {
+    guard let data = try loadKeychainBlob(account: account),
       data.count == MemoryLayout<UInt64>.size
     else {
       return 0
@@ -448,11 +502,69 @@ public final class IosVaultKeychain: MobileApproverSigner, @unchecked Sendable {
     return UInt64(bigEndian: bigEndian)
   }
 
-  private func classifySecureEnclaveError(_ error: Error) -> OniBiometricVaultError {
+  private func advanceUint64FloorUnlocked(_ value: UInt64, account: String) throws {
+    let current = try loadUint64FloorUnlocked(account: account)
+    guard value > current else { return }
+    var bigEndian = value.bigEndian
+    let data = Data(bytes: &bigEndian, count: MemoryLayout<UInt64>.size)
+    try upsertKeychainBlob(data, account: account)
+  }
+
+  private func classifyLAError(
+    _ laError: LAError,
+    hadFreshAuth: Bool
+  ) -> OniBiometricVaultError {
+    switch laError.code {
+    case .userCancel, .appCancel, .systemCancel, .userFallback:
+      return .userCancelled
+    case .biometryLockout:
+      return .biometryLockout(laError.localizedDescription)
+    case .biometryNotAvailable, .biometryNotEnrolled:
+      return .biometryUnavailable(laError.localizedDescription)
+    case .invalidContext:
+      return hadFreshAuth ? .keyInvalidated : .signingFailed(laError.localizedDescription)
+    default:
+      return .signingFailed(laError.localizedDescription)
+    }
+  }
+
+  private func classifyOSStatusError(
+    _ status: OSStatus,
+    description: String,
+    hadFreshAuth: Bool
+  ) -> OniBiometricVaultError? {
+    switch status {
+    case errSecUserCanceled:
+      return .userCancelled
+    case errSecInteractionNotAllowed:
+      return .biometryUnavailable("Device must be unlocked to use Secure Enclave key.")
+    case errSecItemNotFound:
+      return .keyInvalidated
+    case errSecAuthFailed:
+      return hadFreshAuth ? .keyInvalidated : .signingFailed(description)
+    default:
+      return nil
+    }
+  }
+
+  private func classifySecureEnclaveError(
+    _ error: Error,
+    hadFreshAuth: Bool
+  ) -> OniBiometricVaultError {
+    if let laError = error as? LAError {
+      return classifyLAError(laError, hadFreshAuth: hadFreshAuth)
+    }
     let nsError = error as NSError
     if nsError.domain == NSOSStatusErrorDomain,
-      nsError.code == Int(errSecAuthFailed) || nsError.code == Int(errSecItemNotFound) {
-      return .keyInvalidated
+      let mapped = classifyOSStatusError(
+        OSStatus(nsError.code),
+        description: error.localizedDescription,
+        hadFreshAuth: hadFreshAuth
+      ) {
+      return mapped
+    }
+    if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+      return classifySecureEnclaveError(underlying, hadFreshAuth: hadFreshAuth)
     }
     return .signingFailed(error.localizedDescription)
   }
@@ -593,7 +705,7 @@ public final class IosVaultKeychain: MobileApproverSigner, @unchecked Sendable {
         return key
       } catch {
         // Never silently delete a persisted Secure Enclave key on transient errors.
-        throw classifySecureEnclaveError(error)
+        throw classifySecureEnclaveError(error, hadFreshAuth: authContext != nil)
       }
     }
     let ac = try makeAccessControl(presenceFree: presenceFree)

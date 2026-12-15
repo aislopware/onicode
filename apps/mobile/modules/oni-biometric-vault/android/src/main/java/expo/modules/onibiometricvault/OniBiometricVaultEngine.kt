@@ -2,28 +2,30 @@ package expo.modules.onibiometricvault
 
 import org.json.JSONObject
 import java.io.File
-import java.security.GeneralSecurityException
-import java.security.KeyFactory
-import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
+
+internal data class BiometricPromptCopy(
+  val title: String,
+  val subtitle: String,
+  val description: String
+)
 
 internal interface AndroidVaultSigner {
   fun probeBiometry(): BiometryCapability
 
-  fun probeKeyProtection(): AndroidKeyProtectionLevel
+  fun probeKeyProtection(): AndroidKeyProtectionLevel?
 
   fun publicKeys(): ApproverPublicKeys
 
+  fun resetSigningIdentity()
+
   fun runWithBiometricPresence(
-    title: String,
-    subtitle: String,
+    prompt: BiometricPromptCopy,
     onApproved: () -> Unit,
     onError: (String, String) -> Unit
   )
 
   fun signWithBiometricSigKey(
-    title: String,
-    subtitle: String,
+    prompt: BiometricPromptCopy,
     prepareMessage: () -> ByteArray,
     onSigned: (SignedHardwareResult) -> Unit,
     onError: (String, String) -> Unit
@@ -40,6 +42,10 @@ internal interface AndroidVaultSigner {
   fun loadCounterFloor(): Long
 
   fun advanceCounterFloor(counter: Long)
+
+  fun loadStateRevisionFloor(): Long
+
+  fun advanceStateRevisionFloor(revision: Long)
 }
 
 internal data class AndroidResolvedApprovalPreview(
@@ -101,37 +107,26 @@ internal class OniBiometricVaultEngine(
     const val APPROVER_VERSION = "0.2.0"
     const val MAX_SUBTITLE_CHARS = 150
 
-    private val REVOKE_KEY_ALLOWED_ACTIONS = setOf(
-      "revoke_all",
-      "revoke_grant",
-      "freeze_item"
-    )
-    private val ALL_ALLOWED_ADMIN_ACTIONS = setOf(
-      "revoke_all",
-      "revoke_grant",
-      "freeze_item",
-      "clear_unattended_suspension",
-      "authorize_pairing",
-      "revoke_approver",
-      "add_honey_item"
-    )
-    private val ED25519_SPKI_PREFIX = byteArrayOf(
-      0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00
-    )
-
     fun create(stateDir: File, signer: AndroidVaultSigner): OniBiometricVaultEngine {
       val store =
         OniVaultStateStore(
           stateDir = stateDir,
-          stateMacKeyProvider = { signer.loadOrCreateStateMacKey() },
-          counterFloorProvider = { signer.loadCounterFloor() },
-          counterFloorUpdater = { signer.advanceCounterFloor(it) }
+          hooks =
+            AndroidVaultIntegrityHooks(
+              stateMacKeyProvider = { signer.loadOrCreateStateMacKey() },
+              counterFloorProvider = { signer.loadCounterFloor() },
+              counterFloorUpdater = { signer.advanceCounterFloor(it) },
+              stateRevFloorProvider = { signer.loadStateRevisionFloor() },
+              stateRevFloorUpdater = { signer.advanceStateRevisionFloor(it) }
+            )
         )
       return OniBiometricVaultEngine(signer = signer, client = OniVaultCoreClient(), store = store)
     }
   }
 
   private val syncCoordinator = OniVaultSyncCoordinator(signer, client, store)
+  private val adminCoordinator = OniVaultAdminCoordinator(signer, client, store)
+  private val pairingCoordinator = OniVaultPairingCoordinator(signer, client, store)
 
   private fun nowUnixSecs(): Long = (System.currentTimeMillis() / 1000L).coerceAtLeast(0L)
 
@@ -141,29 +136,14 @@ internal class OniBiometricVaultEngine(
     payloadB64Url: String,
     sigB64Url: String
   ): Boolean =
-    try {
-      val pkBytes = OniVaultCrypto.base64UrlDecode(brokerPkB64Url)
-      val payload = OniVaultCrypto.base64UrlDecode(payloadB64Url)
-      val sig = OniVaultCrypto.base64UrlDecode(sigB64Url)
-      if (pkBytes.size != 32 || sig.size != 64) {
-        false
-      } else {
-        val spki = ByteArray(ED25519_SPKI_PREFIX.size + 32)
-        System.arraycopy(ED25519_SPKI_PREFIX, 0, spki, 0, ED25519_SPKI_PREFIX.size)
-        System.arraycopy(pkBytes, 0, spki, ED25519_SPKI_PREFIX.size, 32)
-        val pubKey = KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(spki))
-        val verifier = Signature.getInstance("Ed25519")
-        verifier.initVerify(pubKey)
-        verifier.update(domainTag.toByteArray(Charsets.UTF_8))
-        verifier.update(0x00.toByte())
-        verifier.update(payload)
-        verifier.verify(sig)
-      }
-    } catch (_: GeneralSecurityException) {
-      false
-    } catch (_: IllegalArgumentException) {
-      false
-    }
+    runCatching {
+      client.verifyEd25519(
+        brokerEd25519PkB64 = brokerPkB64Url,
+        domainTag = domainTag,
+        payloadB64 = payloadB64Url,
+        sigB64 = sigB64Url
+      )
+    }.getOrDefault(false)
 
   fun probe(includePublicKeys: Boolean = true): Map<String, Any?> {
     val bio = signer.probeBiometry()
@@ -172,6 +152,7 @@ internal class OniBiometricVaultEngine(
     val sealedScope = store.loadSealedScopeB64()
     val scopeCount = countScopeItemsSafe(sealedScope)
     val pub = if (includePublicKeys) runCatching { signer.publicKeys() }.getOrNull() else null
+    val resolvedProtection = pub?.keyProtection ?: protection
     val sortedBrokers = state.pinnedBrokers.values.sortedByDescending { it.pairedAt }
     return mapOf(
       "version" to APPROVER_VERSION,
@@ -180,7 +161,7 @@ internal class OniBiometricVaultEngine(
       "available" to bio.available,
       "biometryType" to bio.biometryType,
       "secureEnclave" to bio.secureEnclave,
-      "keyProtection" to protection?.wireValue,
+      "keyProtection" to resolvedProtection?.wireValue,
       "approverKeyIdB64" to pub?.let { OniVaultCrypto.base64UrlEncode(it.approverKeyId) },
       "sigPkSec1B64" to pub?.let { OniVaultCrypto.base64UrlEncode(it.sigPublicKeySec1) },
       "revokePkSec1B64" to pub?.let { OniVaultCrypto.base64UrlEncode(it.revokePublicKeySec1) },
@@ -212,91 +193,22 @@ internal class OniBiometricVaultEngine(
     deviceLabel: String?,
     onSuccess: (Map<String, Any?>) -> Unit,
     onError: (String, String) -> Unit
-  ) {
-    store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
-    val parsed = client.parsePairUri(uri)
-    val challengeB64 = parsed.challengeB64
-    if (challengeB64.isNullOrEmpty()) {
-      onError("MISSING_CHALLENGE", "Pairing URI is missing required 'challenge' nonce.")
-      return
-    }
-    val keys = signer.publicKeys()
-    val resolvedLabel = deviceLabel?.trim().takeUnless { it.isNullOrEmpty() } ?: "Android Approver"
-    val signedAt = nowUnixSecs()
-    val prepared =
-      client.preparePairing(
-        PreparePairingParams(
-          brokerIdHex = parsed.brokerIdHex,
-          brokerEd25519PkB64 = parsed.brokerEd25519PkB64,
-          brokerKemPkB64 = parsed.brokerKemPkB64,
-          challengeB64 = challengeB64,
-          apprKeyIdB64 = OniVaultCrypto.base64UrlEncode(keys.approverKeyId),
-          sigPkSec1B64 = OniVaultCrypto.base64UrlEncode(keys.sigPublicKeySec1),
-          revokePkSec1B64 = OniVaultCrypto.base64UrlEncode(keys.revokePublicKeySec1),
-          deviceLabel = resolvedLabel,
-          signedAt = signedAt
-        )
-      )
-    val signingMessage = OniVaultCrypto.base64UrlDecode(prepared.signingMessageB64)
-    val subtitle = "Pair Onicode Broker ${parsed.brokerIdHex.take(8)} (SAS ${prepared.pairingSas})"
-    signer.signWithBiometricSigKey(
-      title = "Pair Onicode Broker",
-      subtitle = subtitle.take(MAX_SUBTITLE_CHARS),
-      prepareMessage = { signingMessage },
-      onSigned = { signed ->
-        val registrationB64 =
-          client.assemblePairing(
-            payloadCborB64 = prepared.payloadCborB64,
-            ecdsaSigRawLowSB64 = OniVaultCrypto.base64UrlEncode(signed.signatureRawLowS)
-          )
-        val pinned =
-          PinnedBroker(
-            brokerIdHex = parsed.brokerIdHex,
-            brokerEd25519PkB64 = parsed.brokerEd25519PkB64,
-            brokerKemPkB64 = parsed.brokerKemPkB64,
-            mode = parsed.mode ?: "managed",
-            pairedAt = signedAt
-          )
-        store.pinBroker(pinned, makeActive = false)
-        onSuccess(
-          mapOf(
-            "brokerIdHex" to pinned.brokerIdHex,
-            "brokerEd25519PkB64" to pinned.brokerEd25519PkB64,
-            "brokerKemPkB64" to pinned.brokerKemPkB64,
-            "mode" to pinned.mode,
-            "pairingSas" to prepared.pairingSas,
-            "signedRegistrationB64" to registrationB64,
-            "approverKeyIdB64" to OniVaultCrypto.base64UrlEncode(keys.approverKeyId),
-            "sigPkSec1B64" to OniVaultCrypto.base64UrlEncode(keys.sigPublicKeySec1),
-            "revokePkSec1B64" to OniVaultCrypto.base64UrlEncode(keys.revokePublicKeySec1)
-          )
-        )
-      },
-      onError = onError
-    )
-  }
+  ) = pairingCoordinator.pairBroker(uri, deviceLabel, onSuccess, onError)
 
   fun unpinBroker(
     brokerIdHex: String,
     onSuccess: (Boolean) -> Unit,
     onError: (String, String) -> Unit
-  ) {
-    val normalized = brokerIdHex.trim().lowercase()
-    val broker = store.resolvePinnedBroker(normalized, requireExplicitWhenMultiple = true)
-    if (broker == null) {
-      onError("BROKER_NOT_PINNED", "Broker '$normalized' is not pinned on this device.")
-      return
-    }
-    signer.runWithBiometricPresence(
-      title = "Remove Pinned Broker",
-      subtitle = "Remove pinned Onicode Broker ${broker.brokerIdHex.take(8)}",
-      onApproved = {
-        store.unpinBroker(broker.brokerIdHex)
-        onSuccess(true)
-      },
-      onError = onError
-    )
-  }
+  ) = pairingCoordinator.unpinBroker(brokerIdHex, onSuccess, onError)
+
+  fun resetApproverIdentity(
+    onSuccess: (Map<String, Any?>) -> Unit,
+    onError: (String, String) -> Unit
+  ) = pairingCoordinator.resetApproverIdentity(
+    { probe(includePublicKeys = true) },
+    onSuccess,
+    onError
+  )
 
   fun setScopePins(
     collectionPins: Map<String, String>?,
@@ -307,8 +219,12 @@ internal class OniBiometricVaultEngine(
     val colCount = collectionPins?.size ?: 0
     val itemCount = itemPins?.size ?: 0
     signer.runWithBiometricPresence(
-      title = "Update Bitwarden Scope",
-      subtitle = "Update Bitwarden scope pins ($colCount collections, $itemCount items)",
+      prompt =
+        BiometricPromptCopy(
+          title = "Update Bitwarden Scope",
+          subtitle = "Confirm scope pin changes",
+          description = "Update Bitwarden scope pins ($colCount collections, $itemCount items)"
+        ),
       onApproved = {
         val updated =
           store.mutateState { state ->
@@ -346,55 +262,45 @@ internal class OniBiometricVaultEngine(
     selectedCipherId: String?,
     allowDevTag: Boolean = false
   ): AndroidResolvedApprovalPreview {
-    val broker =
-      store.resolvePinnedBroker(brokerIdHex, requireExplicitWhenMultiple = true)
-        ?: throw MobileVaultEngineException(
-          "BROKER_NOT_PINNED",
-          "Broker '${brokerIdHex ?: ""}' is not pinned on this device."
-        )
-    val initial =
-      client.verifyAndSummarize(
-        brokerEd25519PkB64 = broker.brokerEd25519PkB64,
-        signedDescriptorB64 = signedDescriptorB64,
-        decryptedItemNames = emptyList(),
-        allowDevTag = allowDevTag
-      )
-    if (initial.descriptor.brokerIdHex != broker.brokerIdHex) {
-      val actual = initial.descriptor.brokerIdHex
-      throw MobileVaultEngineException(
-        "BROKER_ID_MISMATCH",
-        "Descriptor broker_id '$actual' does not match pinned broker '${broker.brokerIdHex}'."
-      )
-    }
+    val (broker, initial) =
+      pairingCoordinator.resolveBrokerForDescriptor(brokerIdHex, signedDescriptorB64, allowDevTag)
 
     val scopeItems = runCatching { listScopeItems() }.getOrDefault(emptyList())
-    val (decryptedNames, boundItems, hasBoundItems) =
-      resolveBoundItems(initial.descriptor.items, scopeItems, selectedCipherId)
+    val resolvedItems = resolveBoundItems(initial.descriptor.items, scopeItems, selectedCipherId)
 
     val resolved =
       client.verifyAndSummarize(
         brokerEd25519PkB64 = broker.brokerEd25519PkB64,
         signedDescriptorB64 = signedDescriptorB64,
-        decryptedItemNames = decryptedNames,
+        decryptedItemNames = resolvedItems.decryptedNames,
         allowDevTag = allowDevTag
       )
     return AndroidResolvedApprovalPreview(
       broker = broker,
       verified = resolved,
-      hasBoundItems = hasBoundItems,
-      boundItems = boundItems,
-      anyBoundItemChanged = boundItems.any { it.changedSincePin }
+      hasBoundItems = resolvedItems.hasBoundItems,
+      boundItems = resolvedItems.boundItems,
+      anyBoundItemChanged =
+        resolvedItems.boundItems.any { it.changedSincePin } || resolvedItems.selectedUnboundChanged
     )
   }
+
+  private data class ResolvedItems(
+    val decryptedNames: List<String>,
+    val boundItems: List<CatalogItemSummary>,
+    val hasBoundItems: Boolean,
+    val selectedUnboundChanged: Boolean
+  )
 
   private fun resolveBoundItems(
     descriptorItems: List<DescriptorItemReq>,
     scopeItems: List<CatalogItemSummary>,
     selectedCipherId: String?
-  ): Triple<List<String>, List<CatalogItemSummary>, Boolean> {
+  ): ResolvedItems {
     val decryptedNames = mutableListOf<String>()
     val boundItems = mutableListOf<CatalogItemSummary>()
     var hasBoundItems = false
+    var selectedUnboundChanged = false
     val trimmedSel = selectedCipherId?.trim()
 
     for (itemReq in descriptorItems) {
@@ -417,57 +323,39 @@ internal class OniBiometricVaultEngine(
       } else if (!trimmedSel.isNullOrEmpty()) {
         val matched = scopeItems.firstOrNull { it.itemId.equals(trimmedSel, ignoreCase = true) }
         decryptedNames.add(matched?.name ?: "")
+        if (matched?.changedSincePin == true) {
+          selectedUnboundChanged = true
+        }
       } else {
         decryptedNames.add("")
       }
     }
-    return Triple(decryptedNames, boundItems, hasBoundItems)
+    return ResolvedItems(decryptedNames, boundItems, hasBoundItems, selectedUnboundChanged)
   }
+
+  private data class ApprovalContext(
+    val req: AndroidApproveDescriptorRequest,
+    val preview: AndroidResolvedApprovalPreview,
+    val keys: ApproverPublicKeys,
+    val sealedScope: String,
+    val kScope: ByteArray,
+    val hasUnboundItems: Boolean,
+    val trimmedCipherId: String?,
+    val normalizedFields: List<String>?
+  )
 
   fun approveDescriptor(
     req: AndroidApproveDescriptorRequest,
     onSuccess: (Map<String, Any?>) -> Unit,
     onError: (String, String) -> Unit
   ) {
-    validateApproveRequest(req)
-    store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
-    val preview =
-      previewDescriptor(
-        brokerIdHex = req.brokerIdHex,
-        signedDescriptorB64 = req.signedDescriptorB64,
-        selectedCipherId = req.selectedCipherId,
-        allowDevTag = req.allowDevTag
-      )
-    val descriptorFields = validateBoundFields(preview, req.selectedFieldNames)
-    val (sealedScope, kScope) = loadScopeMaterialForVerdict(req.verdict, preview)
-    val subtitle =
-      buildApprovalSubtitle(req.verdict, preview.verified, descriptorFields, req.selectedFieldNames)
-    val keys = signer.publicKeys()
-
+    val ctx = prepareApprovalContext(req)
+    val prompt = buildApprovalPrompt(ctx)
     var preparedApproval: ApproveFromScopeFfiResponse? = null
     signer.signWithBiometricSigKey(
-      title = if (req.verdict == 0) "Decline Secret Access" else "Approve Secret Access",
-      subtitle = subtitle,
+      prompt = prompt,
       prepareMessage = {
-        val counter = store.nextCounter()
-        val signedAt = nowUnixSecs()
-        val prepared =
-          client.approveFromScope(
-            ApproveFromScopeParams(
-              brokerEd25519PkB64 = preview.broker.brokerEd25519PkB64,
-              signedDescriptorB64 = req.signedDescriptorB64,
-              allowDevTag = req.allowDevTag,
-              kScopeB64 = OniVaultCrypto.base64UrlEncode(kScope),
-              sealedScopeB64 = sealedScope,
-              apprKeyIdB64 = OniVaultCrypto.base64UrlEncode(keys.approverKeyId),
-              counter = counter,
-              signedAt = signedAt,
-              verdict = req.verdict,
-              selectedCipherId = if (preview.hasBoundItems) null else req.selectedCipherId,
-              selectedFieldNames = req.selectedFieldNames,
-              acknowledgeChanged = req.acknowledgeChanged
-            )
-          )
+        val prepared = invokeApproveFromScope(ctx)
         preparedApproval = prepared
         OniVaultCrypto.base64UrlDecode(prepared.signingMessageB64)
       },
@@ -475,26 +363,115 @@ internal class OniBiometricVaultEngine(
         val prepared =
           preparedApproval
             ?: throw MobileVaultEngineException("INTERNAL", "Missing prepared decision")
-        val signedDecisionB64 =
-          client.assembleSignedDecision(
-            decisionCborB64 = prepared.decisionCborB64,
-            ecdsaSigRawLowSB64 = OniVaultCrypto.base64UrlEncode(signed.signatureRawLowS),
-            sealedValuesCborB64 = prepared.sealedValuesCborB64
-          )
-        onSuccess(
-          mapOf(
-            "verdict" to req.verdict,
-            "descHashHex" to prepared.descHashHex,
-            "signedDecisionB64" to signedDecisionB64,
-            "resolvedItemName" to prepared.resolvedItemName,
-            "resolvedFieldNames" to prepared.resolvedFieldNames,
-            "compactReason" to prepared.compactReason,
-            "brokerMode" to prepared.brokerMode,
-            "keyProtection" to signed.keyProtection.wireValue
-          )
-        )
+        onSuccess(assembleApprovalResult(ctx.req.verdict, prepared, signed))
       },
       onError = onError
+    )
+  }
+
+  private fun prepareApprovalContext(req: AndroidApproveDescriptorRequest): ApprovalContext {
+    validateApproveRequest(req)
+    val keys = signer.publicKeys()
+    store.verifyOrRecordKeyProtection(keys.keyProtection)
+    val normalizedFields =
+      req.selectedFieldNames?.map { it.trim() }?.filter { it.isNotEmpty() }?.ifEmpty { null }
+    val trimmedCipherId = req.selectedCipherId?.trim()?.ifEmpty { null }
+    val preview =
+      previewDescriptor(
+        brokerIdHex = req.brokerIdHex,
+        signedDescriptorB64 = req.signedDescriptorB64,
+        selectedCipherId = trimmedCipherId,
+        allowDevTag = req.allowDevTag
+      )
+    if (preview.verified.expiresAt > 0L &&
+      nowUnixSecs() > preview.verified.expiresAt
+    ) {
+      throw MobileVaultEngineException(
+        "DESCRIPTOR_EXPIRED",
+        "This secret approval request has expired. Ask the agent to request a fresh lease."
+      )
+    }
+    validateBoundFields(preview, normalizedFields)
+    val hasUnboundItems = preview.verified.descriptor.items.any { it.boundCipherUuid == null }
+    val (sealedScope, kScope) = loadScopeMaterialForVerdict(req, preview, trimmedCipherId)
+    return ApprovalContext(
+      req = req,
+      preview = preview,
+      keys = keys,
+      sealedScope = sealedScope,
+      kScope = kScope,
+      hasUnboundItems = hasUnboundItems,
+      trimmedCipherId = trimmedCipherId,
+      normalizedFields = normalizedFields
+    )
+  }
+
+  private fun invokeApproveFromScope(ctx: ApprovalContext): ApproveFromScopeFfiResponse {
+    val counter = store.nextCounter()
+    val signedAt = nowUnixSecs()
+    return client.approveFromScope(
+      ApproveFromScopeParams(
+        brokerEd25519PkB64 = ctx.preview.broker.brokerEd25519PkB64,
+        signedDescriptorB64 = ctx.req.signedDescriptorB64,
+        allowDevTag = ctx.req.allowDevTag,
+        kScopeB64 = OniVaultCrypto.base64UrlEncode(ctx.kScope),
+        sealedScopeB64 = ctx.sealedScope,
+        apprKeyIdB64 = OniVaultCrypto.base64UrlEncode(ctx.keys.approverKeyId),
+        counter = counter,
+        signedAt = signedAt,
+        verdict = ctx.req.verdict,
+        selectedCipherId = if (ctx.hasUnboundItems) ctx.trimmedCipherId else null,
+        selectedFieldNames = ctx.normalizedFields,
+        acknowledgeChanged = ctx.req.acknowledgeChanged
+      )
+    )
+  }
+
+  private fun assembleApprovalResult(
+    verdict: Int,
+    prepared: ApproveFromScopeFfiResponse,
+    signed: SignedHardwareResult
+  ): Map<String, Any?> {
+    val signedDecisionB64 =
+      client.assembleSignedDecision(
+        decisionCborB64 = prepared.decisionCborB64,
+        ecdsaSigRawLowSB64 = OniVaultCrypto.base64UrlEncode(signed.signatureRawLowS),
+        sealedValuesCborB64 = prepared.sealedValuesCborB64
+      )
+    return mapOf(
+      "verdict" to verdict,
+      "descHashHex" to prepared.descHashHex,
+      "signedDecisionB64" to signedDecisionB64,
+      "resolvedItemName" to prepared.resolvedItemName,
+      "resolvedFieldNames" to prepared.resolvedFieldNames,
+      "compactReason" to prepared.compactReason,
+      "brokerMode" to prepared.brokerMode,
+      "keyProtection" to signed.keyProtection.wireValue
+    )
+  }
+
+  private fun buildApprovalPrompt(ctx: ApprovalContext): BiometricPromptCopy {
+    val descriptorFields =
+      ctx.preview.verified.descriptor.items
+        .flatMap { it.fields.map { f -> f.name } }
+        .filter { it.isNotEmpty() }
+    val description =
+      buildApprovalDescription(
+        ctx.req.verdict,
+        ctx.preview,
+        descriptorFields,
+        ctx.normalizedFields
+      )
+    val subtitle =
+      when {
+        ctx.req.verdict == 0 -> "Confirm signed decline"
+        ctx.preview.anyBoundItemChanged -> "Changed item — verify carefully"
+        else -> "Verify zero-exposure grant"
+      }
+    return BiometricPromptCopy(
+      title = if (ctx.req.verdict == 0) "Decline Secret Access" else "Approve Secret Access",
+      subtitle = subtitle,
+      description = description
     )
   }
 
@@ -515,24 +492,29 @@ internal class OniBiometricVaultEngine(
       preview.verified.descriptor.items
         .flatMap { it.fields.map { f -> f.name } }
         .filter { it.isNotEmpty() }
-    if (!selectedFieldNames.isNullOrEmpty() && descriptorFields.isNotEmpty()) {
-      val boundSet = descriptorFields.map { it.lowercase() }.toSet()
-      val disallowed = selectedFieldNames.filter { !boundSet.contains(it.lowercase()) }
-      if (disallowed.isNotEmpty()) {
-        throw MobileVaultEngineException(
-          "BOUND_FIELD_MISMATCH",
-          "Selected fields $selectedFieldNames conflict with bound fields $descriptorFields."
-        )
+    if (!selectedFieldNames.isNullOrEmpty()) {
+      for (itemReq in preview.verified.descriptor.items) {
+        val itemFields = itemReq.fields.map { it.name }.filter { it.isNotEmpty() }
+        if (itemFields.isEmpty()) continue
+        val boundSet = itemFields.toSet()
+        val disallowed = selectedFieldNames.filter { !boundSet.contains(it) }
+        if (disallowed.isNotEmpty()) {
+          throw MobileVaultEngineException(
+            "BOUND_FIELD_MISMATCH",
+            "Selected fields $selectedFieldNames conflict with bound fields $itemFields."
+          )
+        }
       }
     }
     return descriptorFields
   }
 
   private fun loadScopeMaterialForVerdict(
-    verdict: Int,
-    preview: AndroidResolvedApprovalPreview
+    req: AndroidApproveDescriptorRequest,
+    preview: AndroidResolvedApprovalPreview,
+    trimmedCipherId: String?
   ): Pair<String, ByteArray> {
-    if (verdict == 0) return "" to ByteArray(32)
+    if (req.verdict == 0) return "" to ByteArray(32)
     val scope = store.loadSealedScopeB64()
     if (scope.isNullOrEmpty()) {
       throw MobileVaultEngineException(
@@ -540,25 +522,70 @@ internal class OniBiometricVaultEngine(
         "No synced Bitwarden vault scope found on this device. Sync Bitwarden first."
       )
     }
-    for (itemReq in preview.verified.descriptor.items) {
-      val boundUuid = itemReq.boundCipherUuid ?: continue
-      val present = preview.boundItems.any { it.itemId.equals(boundUuid, ignoreCase = true) }
-      if (!present) {
-        throw MobileVaultEngineException(
-          "BOUND_ITEM_NOT_IN_SCOPE",
-          "Descriptor-bound Bitwarden item '$boundUuid' is not present in the local approved scope."
-        )
-      }
+    verifyScopeItemsPresent(preview, trimmedCipherId)
+    if (preview.anyBoundItemChanged && !req.acknowledgeChanged) {
+      throw MobileVaultEngineException(
+        "CHANGED_ITEM_ACK_REQUIRED",
+        "Selected Bitwarden item changed since pinning; confirm the change before approving."
+      )
     }
     return scope to signer.loadOrCreateScopeKey()
   }
 
-  private fun buildApprovalSubtitle(
+  private fun verifyScopeItemsPresent(
+    preview: AndroidResolvedApprovalPreview,
+    trimmedCipherId: String?
+  ) {
+    val scopeItems = runCatching { listScopeItems() }.getOrDefault(emptyList())
+    for (itemReq in preview.verified.descriptor.items) {
+      val boundUuid = itemReq.boundCipherUuid
+      if (boundUuid != null) {
+        verifyBoundItemPresent(preview, boundUuid)
+      } else {
+        verifyUnboundItemPresent(scopeItems, trimmedCipherId)
+      }
+    }
+  }
+
+  private fun verifyBoundItemPresent(
+    preview: AndroidResolvedApprovalPreview,
+    boundUuid: String
+  ) {
+    val present = preview.boundItems.any { it.itemId.equals(boundUuid, ignoreCase = true) }
+    if (!present) {
+      throw MobileVaultEngineException(
+        "BOUND_ITEM_NOT_IN_SCOPE",
+        "Descriptor-bound Bitwarden item '$boundUuid' is not present in the local scope."
+      )
+    }
+  }
+
+  private fun verifyUnboundItemPresent(
+    scopeItems: List<CatalogItemSummary>,
+    trimmedCipherId: String?
+  ) {
+    if (trimmedCipherId.isNullOrEmpty()) {
+      throw MobileVaultEngineException(
+        "UNBOUND_SELECTION_REQUIRED",
+        "Descriptor has an unbound item; select a scoped Bitwarden item before approving."
+      )
+    }
+    val present = scopeItems.any { it.itemId.equals(trimmedCipherId, ignoreCase = true) }
+    if (!present) {
+      throw MobileVaultEngineException(
+        "BOUND_ITEM_NOT_IN_SCOPE",
+        "Selected Bitwarden item '$trimmedCipherId' is not present in the local scope."
+      )
+    }
+  }
+
+  private fun buildApprovalDescription(
     verdict: Int,
-    verified: VerifyDescriptorResponse,
+    preview: AndroidResolvedApprovalPreview,
     descriptorFields: List<String>,
     selectedFieldNames: List<String>?
   ): String {
+    val verified = preview.verified
     if (verdict == 0) {
       val hosts =
         if (verified.verifiedHosts.isEmpty()) {
@@ -568,6 +595,7 @@ internal class OniBiometricVaultEngine(
         }
       return "Decline secret request for $hosts".take(MAX_SUBTITLE_CHARS)
     }
+    val changedPrefix = if (preview.anyBoundItemChanged) "[CHANGED] " else ""
     val base =
       if (verified.compactReason.isNotEmpty()) {
         verified.compactReason
@@ -577,9 +605,9 @@ internal class OniBiometricVaultEngine(
     return if (!selectedFieldNames.isNullOrEmpty() && descriptorFields.isEmpty()) {
       val fieldList =
         selectedFieldNames.joinToString(",") { OniVaultCrypto.sanitizePromptFragment(it, 24) }
-      "$base [$fieldList]".take(MAX_SUBTITLE_CHARS)
+      "$changedPrefix$base [$fieldList]".take(MAX_SUBTITLE_CHARS)
     } else {
-      base.take(MAX_SUBTITLE_CHARS)
+      "$changedPrefix$base".take(MAX_SUBTITLE_CHARS)
     }
   }
 
@@ -588,68 +616,7 @@ internal class OniBiometricVaultEngine(
     onSuccess: (Map<String, Any?>) -> Unit,
     onError: (String, String) -> Unit
   ) {
-    if (!ALL_ALLOWED_ADMIN_ACTIONS.contains(req.action)) {
-      throw MobileVaultEngineException(
-        "INVALID_ADMIN_ACTION",
-        "Unsupported action '${req.action}'."
-      )
-    }
-    store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
-    val broker =
-      store.resolvePinnedBroker(req.brokerIdHex, requireExplicitWhenMultiple = true)
-        ?: throw MobileVaultEngineException(
-          "BROKER_NOT_PINNED",
-          "Broker '${req.brokerIdHex ?: ""}' is not pinned on this device."
-        )
-    val useRevokeKey = req.useRevokeKey && REVOKE_KEY_ALLOWED_ACTIONS.contains(req.action)
-    val keyRole = if (useRevokeKey) 1 else 0
-    val keys = signer.publicKeys()
-
-    if (useRevokeKey) {
-      signRevokeAdminAction(broker, keys, req, onSuccess)
-      return
-    }
-
-    val safeTarget =
-      req.targetId
-        ?.let { OniVaultCrypto.sanitizePromptFragment(it) }
-        ?.takeIf { it.isNotEmpty() }
-        ?.let { " ($it)" }
-        ?: ""
-    val subtitle = "Authorize Onicode Broker action: ${req.action}$safeTarget"
-    var preparedPayload: PreparePayloadResponse? = null
-    var allocatedCounter = 0L
-    signer.signWithBiometricSigKey(
-      title = "Authorize Broker Action",
-      subtitle = subtitle.take(MAX_SUBTITLE_CHARS),
-      prepareMessage = {
-        allocatedCounter = store.nextCounter()
-        val prepared =
-          client.prepareAdminAction(
-            PrepareAdminActionParams(
-              brokerIdHex = broker.brokerIdHex,
-              apprKeyIdB64 = OniVaultCrypto.base64UrlEncode(keys.approverKeyId),
-              counter = allocatedCounter,
-              signedAt = nowUnixSecs(),
-              action = req.action,
-              targetId = req.targetId
-            )
-          )
-        preparedPayload = prepared
-        OniVaultCrypto.base64UrlDecode(prepared.signingMessageB64)
-      },
-      onSigned = { signed ->
-        val payloadCbor = preparedPayload?.payloadCborB64 ?: ""
-        val envelope =
-          client.assembleAdminAction(
-            payloadCborB64 = payloadCbor,
-            ecdsaSigRawLowSB64 = OniVaultCrypto.base64UrlEncode(signed.signatureRawLowS),
-            keyRole = keyRole
-          )
-        onSuccess(buildEnvelopeMap(broker.brokerIdHex, envelope, allocatedCounter, keyRole))
-      },
-      onError = onError
-    )
+    adminCoordinator.signAdminAction(req, onSuccess, onError)
   }
 
   fun createOvernightPass(
@@ -658,91 +625,6 @@ internal class OniBiometricVaultEngine(
     onSuccess: (Map<String, Any?>) -> Unit,
     onError: (String, String) -> Unit
   ) {
-    if (maxSecs < 60L || maxSecs > 24L * 3600L) {
-      throw MobileVaultEngineException(
-        "INVALID_DURATION",
-        "Overnight pass duration must be between 60 and 86400 seconds (got $maxSecs)."
-      )
-    }
-    store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
-    val broker =
-      store.resolvePinnedBroker(brokerIdHex, requireExplicitWhenMultiple = true)
-        ?: throw MobileVaultEngineException(
-          "BROKER_NOT_PINNED",
-          "Broker '${brokerIdHex ?: ""}' is not pinned on this device."
-        )
-    val label = OniVaultCrypto.formatPassDuration(maxSecs)
-    val keys = signer.publicKeys()
-    var preparedPayload: PreparePayloadResponse? = null
-    var allocatedCounter = 0L
-    signer.signWithBiometricSigKey(
-      title = "Create Overnight Pass",
-      subtitle = "Create $label Onicode Broker Overnight Pass".take(MAX_SUBTITLE_CHARS),
-      prepareMessage = {
-        allocatedCounter = store.nextCounter()
-        val prepared =
-          client.prepareOvernightPass(
-            brokerIdHex = broker.brokerIdHex,
-            apprKeyIdB64 = OniVaultCrypto.base64UrlEncode(keys.approverKeyId),
-            counter = allocatedCounter,
-            signedAt = nowUnixSecs(),
-            maxSecs = maxSecs
-          )
-        preparedPayload = prepared
-        OniVaultCrypto.base64UrlDecode(prepared.signingMessageB64)
-      },
-      onSigned = { signed ->
-        val payloadCbor = preparedPayload?.payloadCborB64 ?: ""
-        val envelope =
-          client.assembleOvernightPass(
-            payloadCborB64 = payloadCbor,
-            ecdsaSigRawLowSB64 = OniVaultCrypto.base64UrlEncode(signed.signatureRawLowS)
-          )
-        onSuccess(buildEnvelopeMap(broker.brokerIdHex, envelope, allocatedCounter, 0))
-      },
-      onError = onError
-    )
+    adminCoordinator.createOvernightPass(brokerIdHex, maxSecs, onSuccess, onError)
   }
-
-  private fun signRevokeAdminAction(
-    broker: PinnedBroker,
-    keys: ApproverPublicKeys,
-    req: AndroidAdminActionRequest,
-    onSuccess: (Map<String, Any?>) -> Unit
-  ) {
-    val counter = store.nextCounter()
-    val prepared =
-      client.prepareAdminAction(
-        PrepareAdminActionParams(
-          brokerIdHex = broker.brokerIdHex,
-          apprKeyIdB64 = OniVaultCrypto.base64UrlEncode(keys.approverKeyId),
-          counter = counter,
-          signedAt = nowUnixSecs(),
-          action = req.action,
-          targetId = req.targetId
-        )
-      )
-    val msg = OniVaultCrypto.base64UrlDecode(prepared.signingMessageB64)
-    val signed = signer.signPresenceFreeRevocation(msg)
-    val envelope =
-      client.assembleAdminAction(
-        payloadCborB64 = prepared.payloadCborB64,
-        ecdsaSigRawLowSB64 = OniVaultCrypto.base64UrlEncode(signed.signatureRawLowS),
-        keyRole = 1
-      )
-    onSuccess(buildEnvelopeMap(broker.brokerIdHex, envelope, counter, 1))
-  }
-
-  private fun buildEnvelopeMap(
-    brokerIdHex: String,
-    signedCborB64: String,
-    counter: Long,
-    keyRole: Int
-  ): Map<String, Any> =
-    mapOf(
-      "brokerIdHex" to brokerIdHex,
-      "signedCborB64" to signedCborB64,
-      "counter" to counter,
-      "keyRole" to keyRole
-    )
 }

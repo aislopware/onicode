@@ -1,4 +1,4 @@
-import COniVaultCore
+internal import COniVaultCore
 import Foundation
 
 public struct VaultCoreError: Error, LocalizedError, Sendable, Equatable {
@@ -865,5 +865,32 @@ public struct OniVaultCoreBridge: Sendable {
       )
     )
     return res.signedCborB64
+  }
+
+  public func verifyEd25519(
+    brokerEd25519PkB64: String,
+    domainTag: String,
+    payloadB64: String,
+    sigB64: String
+  ) throws -> Bool {
+    struct Req: Encodable {
+      let broker_ed25519_pk_b64: String
+      let domain_tag: String
+      let payload_b64: String
+      let sig_b64: String
+    }
+    struct Res: Decodable {
+      let valid: Bool
+    }
+    let res: Res = try call(
+      op: "verify_ed25519",
+      request: Req(
+        broker_ed25519_pk_b64: brokerEd25519PkB64,
+        domain_tag: domainTag,
+        payload_b64: payloadB64,
+        sig_b64: sigB64
+      )
+    )
+    return res.valid
   }
 }

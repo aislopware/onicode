@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createBiometricVaultClient,
+  parseVaultNativeError,
   type ApproveDescriptorResult,
   type DescriptorPreviewResult,
   type OniBiometricVaultNativeModule,
@@ -62,6 +63,25 @@ function makeRecordingNativeModule() {
     },
     async unpinBroker() {
       return true;
+    },
+    async resetApproverIdentity(): Promise<VaultProbeState> {
+      return {
+        version: "0.2.0",
+        abiVersion: 1,
+        vaultCoreLinked: true,
+        available: true,
+        biometryType: "face_id",
+        secureEnclave: true,
+        keyProtection: "secure_enclave",
+        approverKeyIdB64: "rotated-key-id",
+        sigPkSec1B64: "rotated-sig-pk",
+        revokePkSec1B64: "rotated-rev-pk",
+        pinnedBrokers: [],
+        hasSyncedScope: false,
+        scopeItemCount: 0,
+        serverUrl: null,
+        lastSyncedAt: null,
+      };
     },
     async syncVault(requestJson: string): Promise<SyncVaultResult> {
       syncPayloads.push(JSON.parse(requestJson) as Record<string, unknown>);
@@ -238,6 +258,10 @@ describe("oni-biometric-vault TypeScript bridge", () => {
       client.pairBroker({ uri: "onicode://broker-pair?id=1", deviceLabel: "Phone" }),
     ).resolves.toMatchObject({ pairingSas: "482-910" });
     await expect(client.unpinBroker("abcd")).resolves.toBe(true);
+    await expect(client.resetApproverIdentity()).resolves.toMatchObject({
+      approverKeyIdB64: "rotated-key-id",
+      pinnedBrokers: [],
+    });
     await expect(client.listVaultScopeItems()).resolves.toEqual([]);
     await expect(
       client.setVaultScopePins({ collectionPins: { c1: "TierA" } }),
@@ -253,8 +277,28 @@ describe("oni-biometric-vault TypeScript bridge", () => {
       client.signBrokerAdminAction({ action: "revoke_all", useRevokeKey: true }),
     ).resolves.toMatchObject({ keyRole: 1 });
     expect(adminPayloads[0]).toEqual({ action: "revoke_all", useRevokeKey: true });
+    await expect(
+      client.signBrokerAdminAction({ action: "remove_honey_item", targetId: "h-1" }),
+    ).resolves.toMatchObject({ keyRole: 1 });
     await expect(client.createBrokerOvernightPass({ maxSecs: 3600 })).resolves.toMatchObject({
       signedCborB64: "pass-cbor",
+    });
+  });
+
+  it("parses structured native error codes and twoFactorProviders metadata", () => {
+    const err = Object.assign(
+      new Error("Two-factor authentication required [two_factor_providers=[0,1,3]]"),
+      { code: "TWO_FACTOR_REQUIRED" },
+    );
+    expect(parseVaultNativeError(err)).toEqual({
+      code: "TWO_FACTOR_REQUIRED",
+      message: "Two-factor authentication required",
+      twoFactorProviders: [0, 1, 3],
+    });
+    expect(parseVaultNativeError(new Error("Plain error"))).toEqual({
+      code: null,
+      message: "Plain error",
+      twoFactorProviders: null,
     });
   });
 });

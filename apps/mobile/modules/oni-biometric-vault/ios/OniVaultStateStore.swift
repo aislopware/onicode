@@ -39,6 +39,7 @@ public struct PersistedMobileVaultState: Sendable, Codable, Equatable {
   public var organizations: [VaultOrgSummary]
   public var pinsRevision: UInt64
   public var activeSyncGeneration: UInt64
+  public var stateRevision: UInt64
 
   public init(
     version: Int = 2,
@@ -54,7 +55,8 @@ public struct PersistedMobileVaultState: Sendable, Codable, Equatable {
     itemPins: [String: ItemScopePin] = [:],
     organizations: [VaultOrgSummary] = [],
     pinsRevision: UInt64 = 0,
-    activeSyncGeneration: UInt64 = 0
+    activeSyncGeneration: UInt64 = 0,
+    stateRevision: UInt64 = 0
   ) {
     self.version = version
     self.counter = counter
@@ -70,12 +72,13 @@ public struct PersistedMobileVaultState: Sendable, Codable, Equatable {
     self.organizations = organizations
     self.pinsRevision = pinsRevision
     self.activeSyncGeneration = activeSyncGeneration
+    self.stateRevision = stateRevision
   }
 
   private enum CodingKeys: String, CodingKey {
     case version, counter, deviceIdentifier, initializedKeyProtection, activeBrokerIdHex
     case pinnedBrokers, serverUrl, vaultEmail, lastSyncedAt, collectionPins, itemPins
-    case organizations, pinsRevision, activeSyncGeneration
+    case organizations, pinsRevision, activeSyncGeneration, stateRevision
   }
 
   public init(from decoder: Decoder) throws {
@@ -98,6 +101,7 @@ public struct PersistedMobileVaultState: Sendable, Codable, Equatable {
     organizations = try container.decodeIfPresent([VaultOrgSummary].self, forKey: .organizations) ?? []
     pinsRevision = try container.decodeIfPresent(UInt64.self, forKey: .pinsRevision) ?? 0
     activeSyncGeneration = try container.decodeIfPresent(UInt64.self, forKey: .activeSyncGeneration) ?? 0
+    stateRevision = try container.decodeIfPresent(UInt64.self, forKey: .stateRevision) ?? 0
   }
 }
 
@@ -134,6 +138,28 @@ public enum OniVaultStateStoreError: Error, LocalizedError, Sendable {
   }
 }
 
+public struct MobileVaultIntegrityHooks: Sendable {
+  public let stateMacKeyProvider: (@Sendable () throws -> Data)?
+  public let counterFloorProvider: (@Sendable () throws -> UInt64)?
+  public let counterFloorUpdater: (@Sendable (UInt64) throws -> Void)?
+  public let stateRevFloorProvider: (@Sendable () throws -> UInt64)?
+  public let stateRevFloorUpdater: (@Sendable (UInt64) throws -> Void)?
+
+  public init(
+    stateMacKeyProvider: (@Sendable () throws -> Data)? = nil,
+    counterFloorProvider: (@Sendable () throws -> UInt64)? = nil,
+    counterFloorUpdater: (@Sendable (UInt64) throws -> Void)? = nil,
+    stateRevFloorProvider: (@Sendable () throws -> UInt64)? = nil,
+    stateRevFloorUpdater: (@Sendable (UInt64) throws -> Void)? = nil
+  ) {
+    self.stateMacKeyProvider = stateMacKeyProvider
+    self.counterFloorProvider = counterFloorProvider
+    self.counterFloorUpdater = counterFloorUpdater
+    self.stateRevFloorProvider = stateRevFloorProvider
+    self.stateRevFloorUpdater = stateRevFloorUpdater
+  }
+}
+
 /// Persists Keychain-HMAC-authenticated mobile approver state alongside AEAD-sealed Bitwarden
 /// keyrings (`sealed_maint.<gen>.b64`, `sealed_scope.<gen>.b64`) under a verified non-symlink
 /// `0700` directory with cross-process `flock` and atomic numbered sync generations.
@@ -141,20 +167,14 @@ public final class OniVaultStateStore: @unchecked Sendable {
   private static let hmacDomainTag = Data("onicode/mobile-approver-state/v1\u{00}".utf8)
 
   private let stateDir: URL
-  private let stateMacKeyProvider: (@Sendable () throws -> Data)?
-  private let counterFloorProvider: (@Sendable () throws -> UInt64)?
-  private let counterFloorUpdater: (@Sendable (UInt64) throws -> Void)?
+  private let hooks: MobileVaultIntegrityHooks
   private let lock = NSLock()
 
   public init(
     stateDir: URL? = nil,
-    stateMacKeyProvider: (@Sendable () throws -> Data)? = nil,
-    counterFloorProvider: (@Sendable () throws -> UInt64)? = nil,
-    counterFloorUpdater: (@Sendable (UInt64) throws -> Void)? = nil
+    hooks: MobileVaultIntegrityHooks = MobileVaultIntegrityHooks()
   ) {
-    self.stateMacKeyProvider = stateMacKeyProvider
-    self.counterFloorProvider = counterFloorProvider
-    self.counterFloorUpdater = counterFloorUpdater
+    self.hooks = hooks
     if let stateDir {
       self.stateDir = stateDir
     } else {
@@ -217,6 +237,12 @@ public final class OniVaultStateStore: @unchecked Sendable {
     if (st.st_mode & 0o777) != 0o700 {
       try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dirPath)
     }
+    // Exclude vault state and sealed keyrings from iCloud / iTunes backups so restoring
+    // onto another device never leaves behind un-decryptable files or uploads vault data.
+    var resourceValues = URLResourceValues()
+    resourceValues.isExcludedFromBackup = true
+    var dirUrl = stateDir
+    try? dirUrl.setResourceValues(resourceValues)
   }
 
   private func withFileLock<T>(_ body: () throws -> T) throws -> T {
@@ -286,7 +312,7 @@ public final class OniVaultStateStore: @unchecked Sendable {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     let payload = try encoder.encode(state)
-    guard let keyProvider = stateMacKeyProvider else {
+    guard let keyProvider = hooks.stateMacKeyProvider else {
       return payload
     }
     let macKey = try keyProvider()
@@ -301,7 +327,7 @@ public final class OniVaultStateStore: @unchecked Sendable {
   }
 
   private func decodeStateFile(_ data: Data) throws -> PersistedMobileVaultState {
-    if let keyProvider = stateMacKeyProvider {
+    if let keyProvider = hooks.stateMacKeyProvider {
       let envelope: AuthenticatedStateEnvelope
       do {
         envelope = try JSONDecoder().decode(AuthenticatedStateEnvelope.self, from: data)
@@ -337,8 +363,9 @@ public final class OniVaultStateStore: @unchecked Sendable {
   private func loadStateLocked() throws -> PersistedMobileVaultState {
     let fm = FileManager.default
     guard fm.fileExists(atPath: stateFileURL.path) else {
-      let floor = try counterFloorProvider?() ?? 0
-      let fresh = PersistedMobileVaultState(counter: floor)
+      let floor = try hooks.counterFloorProvider?() ?? 0
+      let revFloor = try hooks.stateRevFloorProvider?() ?? 0
+      let fresh = PersistedMobileVaultState(counter: floor, stateRevision: revFloor)
       let data = try encodeStateFile(fresh)
       try atomicWriteLocked(data: data, to: stateFileURL)
       return fresh
@@ -349,12 +376,25 @@ public final class OniVaultStateStore: @unchecked Sendable {
     }
     let data = try Data(contentsOf: stateFileURL)
     let state = try decodeStateFile(data)
-    if let floor = try counterFloorProvider?(), state.counter < floor {
+    if let floor = try hooks.counterFloorProvider?(), state.counter < floor {
       throw OniVaultStateStoreError.tamperedState(
         "state.json counter \(state.counter) rolled back behind Keychain floor \(floor)"
       )
     }
+    if let revFloor = try hooks.stateRevFloorProvider?(), state.stateRevision < revFloor {
+      throw OniVaultStateStoreError.tamperedState(
+        "state.json revision \(state.stateRevision) rolled back behind Keychain floor \(revFloor)"
+      )
+    }
     return state
+  }
+
+  private func persistMutatedStateLocked(_ state: inout PersistedMobileVaultState) throws {
+    let revFloor = try hooks.stateRevFloorProvider?() ?? 0
+    state.stateRevision = max(state.stateRevision, revFloor) &+ 1
+    let encoded = try encodeStateFile(state)
+    try atomicWriteLocked(data: encoded, to: stateFileURL)
+    try hooks.stateRevFloorUpdater?(state.stateRevision)
   }
 
   public func loadState() throws -> PersistedMobileVaultState {
@@ -368,8 +408,7 @@ public final class OniVaultStateStore: @unchecked Sendable {
     try withFileLock {
       var state = try loadStateLocked()
       let result = try body(&state)
-      let encoded = try encodeStateFile(state)
-      try atomicWriteLocked(data: encoded, to: stateFileURL)
+      try persistMutatedStateLocked(&state)
       return result
     }
   }
@@ -389,15 +428,14 @@ public final class OniVaultStateStore: @unchecked Sendable {
   public func nextCounter() throws -> UInt64 {
     try withFileLock {
       var state = try loadStateLocked()
-      let floor = try counterFloorProvider?() ?? 0
+      let floor = try hooks.counterFloorProvider?() ?? 0
       var next = max(state.counter, floor) &+ 1
       if next == 0 {
         next = 1
       }
       state.counter = next
-      let encoded = try encodeStateFile(state)
-      try atomicWriteLocked(data: encoded, to: stateFileURL)
-      try counterFloorUpdater?(next)
+      try persistMutatedStateLocked(&state)
+      try hooks.counterFloorUpdater?(next)
       return next
     }
   }
@@ -438,6 +476,30 @@ public final class OniVaultStateStore: @unchecked Sendable {
     return nil
   }
 
+  public func resetStatePreservingCounterFloor() throws {
+    try withFileLock {
+      let fm = FileManager.default
+      if let entries = try? fm.contentsOfDirectory(
+        at: stateDir,
+        includingPropertiesForKeys: nil,
+        options: []
+      ) {
+        for entry in entries {
+          let name = entry.lastPathComponent
+          if name == "state.json"
+            || name.hasPrefix("sealed_maint")
+            || name.hasPrefix("sealed_scope") {
+            try? fm.removeItem(at: entry)
+          }
+        }
+      }
+      let floor = try hooks.counterFloorProvider?() ?? 0
+      let revFloor = try hooks.stateRevFloorProvider?() ?? 0
+      var fresh = PersistedMobileVaultState(counter: floor, stateRevision: revFloor)
+      try persistMutatedStateLocked(&fresh)
+    }
+  }
+
   public func commitSyncGeneration(
     sealedMaintB64: String,
     sealedScopeB64: String,
@@ -449,12 +511,17 @@ public final class OniVaultStateStore: @unchecked Sendable {
       let nextGen = prevGen &+ 1
       let nextMaintURL = sealedMaintURL(generation: nextGen)
       let nextScopeURL = sealedScopeURL(generation: nextGen)
-      try atomicWriteLocked(data: Data(sealedMaintB64.utf8), to: nextMaintURL)
-      try atomicWriteLocked(data: Data(sealedScopeB64.utf8), to: nextScopeURL)
       try mutate(&state)
-      state.activeSyncGeneration = nextGen
-      let encoded = try encodeStateFile(state)
-      try atomicWriteLocked(data: encoded, to: stateFileURL)
+      try atomicWriteLocked(data: Data(sealedMaintB64.utf8), to: nextMaintURL)
+      do {
+        try atomicWriteLocked(data: Data(sealedScopeB64.utf8), to: nextScopeURL)
+        state.activeSyncGeneration = nextGen
+        try persistMutatedStateLocked(&state)
+      } catch {
+        try? FileManager.default.removeItem(at: nextMaintURL)
+        try? FileManager.default.removeItem(at: nextScopeURL)
+        throw error
+      }
       if prevGen > 0 && prevGen != nextGen {
         try? FileManager.default.removeItem(at: sealedMaintURL(generation: prevGen))
         try? FileManager.default.removeItem(at: sealedScopeURL(generation: prevGen))

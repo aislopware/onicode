@@ -190,7 +190,8 @@ export type BrokerAdminActionKind =
   | "clear_unattended_suspension"
   | "authorize_pairing"
   | "revoke_approver"
-  | "add_honey_item";
+  | "add_honey_item"
+  | "remove_honey_item";
 
 export interface SignAdminActionRequest {
   readonly brokerIdHex?: string;
@@ -217,6 +218,7 @@ export interface OniBiometricVaultNativeModule {
   ): Promise<boolean>;
   pairBroker(uri: string, deviceLabel?: string | null): Promise<PairBrokerResult>;
   unpinBroker(brokerIdHex: string): Promise<boolean>;
+  resetApproverIdentity(): Promise<VaultProbeState>;
   syncVault(requestJson: string): Promise<SyncVaultResult>;
   listScopeItems(): Promise<ReadonlyArray<CatalogItemSummary>>;
   setScopePins(requestJson: string): Promise<{
@@ -232,6 +234,50 @@ export interface OniBiometricVaultNativeModule {
   approveDescriptor(requestJson: string): Promise<ApproveDescriptorResult>;
   signAdminAction(requestJson: string): Promise<SignedEnvelopeResult>;
   createOvernightPass(brokerIdHex: string | null, maxSecs: number): Promise<SignedEnvelopeResult>;
+}
+
+export interface ParsedVaultNativeError {
+  readonly code: string | null;
+  readonly message: string;
+  readonly twoFactorProviders: ReadonlyArray<number> | null;
+}
+
+const TWO_FACTOR_SUFFIX_RE = /\s*\[two_factor_providers=\[([0-9,\s]*)\]\]\s*$/;
+
+export function parseVaultNativeError(error: unknown): ParsedVaultNativeError {
+  const code =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof (error as { readonly code?: unknown }).code === "string"
+      ? (error as { readonly code: string }).code
+      : null;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const match = TWO_FACTOR_SUFFIX_RE.exec(rawMessage);
+  if (!match) {
+    return { code, message: rawMessage, twoFactorProviders: null };
+  }
+  const providers = (match[1] ?? "")
+    .split(",")
+    .map((part) => Number.parseInt(part.trim(), 10))
+    .filter((num) => Number.isFinite(num));
+  return {
+    code,
+    message: rawMessage.slice(0, match.index).trim(),
+    twoFactorProviders: providers.length > 0 ? providers : null,
+  };
+}
+
+function normalizeProbeState(raw: VaultProbeState): VaultProbeState {
+  return {
+    ...raw,
+    keyProtection: raw.keyProtection ?? null,
+    approverKeyIdB64: raw.approverKeyIdB64 ?? null,
+    sigPkSec1B64: raw.sigPkSec1B64 ?? null,
+    revokePkSec1B64: raw.revokePkSec1B64 ?? null,
+    serverUrl: raw.serverUrl ?? null,
+    lastSyncedAt: raw.lastSyncedAt ?? null,
+  };
 }
 
 function encodeAuthPayload(auth: BitwardenAuthInput): Record<string, unknown> {
@@ -287,7 +333,7 @@ export function createBiometricVaultClient(nativeModule: OniBiometricVaultNative
     },
 
     async probeVaultState(): Promise<VaultProbeState> {
-      return requireNative().probeVault();
+      return normalizeProbeState(await requireNative().probeVault());
     },
 
     async verifyBrokerEd25519(input: {
@@ -315,6 +361,10 @@ export function createBiometricVaultClient(nativeModule: OniBiometricVaultNative
       return requireNative().unpinBroker(brokerIdHex);
     },
 
+    async resetApproverIdentity(): Promise<VaultProbeState> {
+      return normalizeProbeState(await requireNative().resetApproverIdentity());
+    },
+
     async syncBitwardenVault(input: SyncVaultRequest): Promise<SyncVaultResult> {
       const wire = {
         serverUrl: input.serverUrl,
@@ -327,7 +377,11 @@ export function createBiometricVaultClient(nativeModule: OniBiometricVaultNative
           ? { publishToBrokerIdHex: input.publishToBrokerIdHex }
           : {}),
       };
-      return requireNative().syncVault(JSON.stringify(wire));
+      const res = await requireNative().syncVault(JSON.stringify(wire));
+      return {
+        ...res,
+        signedCatalogPublishB64: res.signedCatalogPublishB64 ?? null,
+      };
     },
 
     async listVaultScopeItems(): Promise<ReadonlyArray<CatalogItemSummary>> {

@@ -112,6 +112,21 @@ internal class OniVaultCoreClient(
     )
   }
 
+  fun verifyEd25519(
+    brokerEd25519PkB64: String,
+    domainTag: String,
+    payloadB64: String,
+    sigB64: String
+  ): Boolean {
+    val req =
+      JSONObject()
+        .put("broker_ed25519_pk_b64", brokerEd25519PkB64)
+        .put("domain_tag", domainTag)
+        .put("payload_b64", payloadB64)
+        .put("sig_b64", sigB64)
+    return invoke("verify_ed25519", req).optBoolean("valid", false)
+  }
+
   fun preparePairing(params: PreparePairingParams): PreparePairingResponse {
     val req =
       JSONObject()

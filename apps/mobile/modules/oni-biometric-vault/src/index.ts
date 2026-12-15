@@ -4,6 +4,7 @@ import { createBiometricVaultClient, type OniBiometricVaultNativeModule } from "
 
 export {
   createBiometricVaultClient,
+  parseVaultNativeError,
   type ApproveDescriptorRequest,
   type ApproveDescriptorResult,
   type BiometryProbeResult,
@@ -17,6 +18,7 @@ export {
   type ItemScopePin,
   type OniBiometricVaultNativeModule,
   type PairBrokerResult,
+  type ParsedVaultNativeError,
   type PinnedBrokerRecord,
   type SignAdminActionRequest,
   type SignedEnvelopeResult,
@@ -39,6 +41,7 @@ export const {
   verifyBrokerEd25519,
   pairBroker,
   unpinBroker,
+  resetApproverIdentity,
   syncBitwardenVault,
   listVaultScopeItems,
   setVaultScopePins,

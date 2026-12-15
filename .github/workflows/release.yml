@@ -214,6 +214,11 @@ jobs:
       - name: Select Xcode 27.1+ for iOS
         if: matrix.platform == 'ios'
         run: .github/scripts/select-ios-xcode.sh
+      # oni-biometric-vault/tests/run-ios.sh compiles oni-vault-core (Rust 2024 edition).
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: matrix.platform == 'ios'
+        with:
+          toolchain: stable
       # Verify Apple SDK swiftc module tests before installing or building an iOS release.
       - name: Test iOS native modules
         if: matrix.platform == 'ios'

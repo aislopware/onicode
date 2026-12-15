@@ -9,6 +9,14 @@ import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
+internal data class AndroidVaultIntegrityHooks(
+  val stateMacKeyProvider: () -> ByteArray,
+  val counterFloorProvider: () -> Long = { 0L },
+  val counterFloorUpdater: (Long) -> Unit = {},
+  val stateRevFloorProvider: () -> Long = { 0L },
+  val stateRevFloorUpdater: (Long) -> Unit = {}
+)
+
 /**
  * Persists Keystore-HMAC-authenticated mobile approver state alongside AEAD-sealed Bitwarden
  * keyrings (`sealed_maint.<gen>.b64`, `sealed_scope.<gen>.b64`) under an app-private directory
@@ -16,9 +24,7 @@ import java.util.UUID
  */
 internal class OniVaultStateStore(
   private val stateDir: File,
-  private val stateMacKeyProvider: () -> ByteArray,
-  private val counterFloorProvider: () -> Long = { 0L },
-  private val counterFloorUpdater: (Long) -> Unit = {}
+  private val hooks: AndroidVaultIntegrityHooks
 ) {
   companion object {
     private val HMAC_DOMAIN_TAG =
@@ -81,11 +87,9 @@ internal class OniVaultStateStore(
       }
       tmp.setReadable(true, true)
       tmp.setWritable(true, true)
+      // Same-directory POSIX rename(2) atomically replaces target without unlinking it first.
       if (!tmp.renameTo(target)) {
-        if (target.exists()) target.delete()
-        if (!tmp.renameTo(target)) {
-          throw IOException("Atomic rename failed for ${target.name}")
-        }
+        throw IOException("Atomic rename failed for ${target.name}")
       }
     } catch (e: IOException) {
       tmp.delete()
@@ -95,7 +99,7 @@ internal class OniVaultStateStore(
 
   private fun encodeStateFile(state: PersistedMobileVaultState): ByteArray {
     val payload = state.toJson().toString().toByteArray(StandardCharsets.UTF_8)
-    val macKey = stateMacKeyProvider()
+    val macKey = hooks.stateMacKeyProvider()
     val mac = OniVaultCrypto.hmacSha256(macKey, HMAC_DOMAIN_TAG, payload)
     val envelope =
       JSONObject()
@@ -128,7 +132,7 @@ internal class OniVaultStateStore(
     val envelope = parseEnvelopeJson(raw)
     val payload = parseEnvelopeB64Field(envelope, "payload_b64")
     val mac = parseEnvelopeB64Field(envelope, "hmac_sha256_b64")
-    val expected = OniVaultCrypto.hmacSha256(stateMacKeyProvider(), HMAC_DOMAIN_TAG, payload)
+    val expected = OniVaultCrypto.hmacSha256(hooks.stateMacKeyProvider(), HMAC_DOMAIN_TAG, payload)
     if (!OniVaultCrypto.constantTimeEquals(mac, expected)) {
       throw MobileVaultEngineException(
         "TAMPERED_STATE",
@@ -144,20 +148,39 @@ internal class OniVaultStateStore(
 
   private fun loadStateLocked(): PersistedMobileVaultState {
     if (!stateFile.exists()) {
-      val floor = counterFloorProvider()
-      val fresh = PersistedMobileVaultState(counter = floor)
+      val floor = hooks.counterFloorProvider()
+      val revFloor = hooks.stateRevFloorProvider()
+      val fresh = PersistedMobileVaultState(counter = floor, stateRevision = revFloor)
       atomicWriteLocked(encodeStateFile(fresh), stateFile)
       return fresh
     }
     val state = decodeStateFile(stateFile.readBytes())
-    val floor = counterFloorProvider()
+    val floor = hooks.counterFloorProvider()
     if (state.counter < floor) {
       throw MobileVaultEngineException(
         "TAMPERED_STATE",
         "state.json counter ${state.counter} rolled back behind Keystore floor $floor"
       )
     }
+    val revFloor = hooks.stateRevFloorProvider()
+    if (state.stateRevision < revFloor) {
+      throw MobileVaultEngineException(
+        "TAMPERED_STATE",
+        "state.json revision ${state.stateRevision} rolled back behind Keystore floor $revFloor"
+      )
+    }
     return state
+  }
+
+  private fun persistMutatedStateLocked(
+    state: PersistedMobileVaultState
+  ): PersistedMobileVaultState {
+    val revFloor = hooks.stateRevFloorProvider()
+    val nextRev = maxOf(state.stateRevision, revFloor) + 1L
+    val updated = state.copy(stateRevision = nextRev)
+    atomicWriteLocked(encodeStateFile(updated), stateFile)
+    hooks.stateRevFloorUpdater(nextRev)
+    return updated
   }
 
   fun loadState(): PersistedMobileVaultState = withFileLock { loadStateLocked() }
@@ -166,7 +189,7 @@ internal class OniVaultStateStore(
     withFileLock {
       val current = loadStateLocked()
       val (updated, result) = body(current)
-      atomicWriteLocked(encodeStateFile(updated), stateFile)
+      persistMutatedStateLocked(updated)
       result
     }
 
@@ -187,11 +210,10 @@ internal class OniVaultStateStore(
   fun nextCounter(): Long =
     withFileLock {
       val current = loadStateLocked()
-      val floor = counterFloorProvider()
+      val floor = hooks.counterFloorProvider()
       val next = maxOf(current.counter, floor) + 1L
-      val updated = current.copy(counter = next)
-      atomicWriteLocked(encodeStateFile(updated), stateFile)
-      counterFloorUpdater(next)
+      persistMutatedStateLocked(current.copy(counter = next))
+      hooks.counterFloorUpdater(next)
       next
     }
 
@@ -236,6 +258,23 @@ internal class OniVaultStateStore(
     }
   }
 
+  fun resetStatePreservingCounterFloor() {
+    withFileLock {
+      stateDir.listFiles()?.forEach { entry ->
+        val name = entry.name
+        if (name == "state.json" || name.startsWith("sealed_maint") ||
+          name.startsWith("sealed_scope")
+        ) {
+          entry.delete()
+        }
+      }
+      val floor = hooks.counterFloorProvider()
+      val revFloor = hooks.stateRevFloorProvider()
+      val fresh = PersistedMobileVaultState(counter = floor, stateRevision = revFloor)
+      persistMutatedStateLocked(fresh)
+    }
+  }
+
   fun commitSyncGeneration(
     sealedMaintB64: String,
     sealedScopeB64: String,
@@ -245,16 +284,18 @@ internal class OniVaultStateStore(
       val current = loadStateLocked()
       val prevGen = current.activeSyncGeneration
       val nextGen = prevGen + 1L
-      atomicWriteLocked(
-        sealedMaintB64.toByteArray(StandardCharsets.UTF_8),
-        sealedMaintFile(nextGen)
-      )
-      atomicWriteLocked(
-        sealedScopeB64.toByteArray(StandardCharsets.UTF_8),
-        sealedScopeFile(nextGen)
-      )
       val updated = mutate(current).copy(activeSyncGeneration = nextGen)
-      atomicWriteLocked(encodeStateFile(updated), stateFile)
+      val nextMaint = sealedMaintFile(nextGen)
+      val nextScope = sealedScopeFile(nextGen)
+      try {
+        atomicWriteLocked(sealedMaintB64.toByteArray(StandardCharsets.UTF_8), nextMaint)
+        atomicWriteLocked(sealedScopeB64.toByteArray(StandardCharsets.UTF_8), nextScope)
+        persistMutatedStateLocked(updated)
+      } catch (e: MobileVaultEngineException) {
+        nextMaint.delete()
+        nextScope.delete()
+        throw e
+      }
       if (prevGen > 0L && prevGen != nextGen) {
         sealedMaintFile(prevGen).delete()
         sealedScopeFile(prevGen).delete()

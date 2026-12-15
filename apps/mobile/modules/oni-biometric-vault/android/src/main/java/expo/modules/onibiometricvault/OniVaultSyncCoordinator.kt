@@ -34,7 +34,7 @@ internal class OniVaultSyncCoordinator(
     onSuccess: (Map<String, Any?>) -> Unit,
     onError: (String, String) -> Unit
   ) {
-    store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
+    signer.probeKeyProtection()?.let { store.verifyOrRecordKeyProtection(it) }
     val state = store.loadState()
     val serverChanged =
       !state.serverUrl.isNullOrEmpty() && !state.serverUrl.equals(req.serverUrl, ignoreCase = true)
@@ -50,7 +50,7 @@ internal class OniVaultSyncCoordinator(
       )
 
     if (serverChanged || mutatesPins) {
-      val subtitle =
+      val description =
         if (serverChanged) {
           val host = OniVaultCrypto.sanitizePromptFragment(req.serverUrl, 64)
           "Switch Bitwarden server to $host"
@@ -58,13 +58,17 @@ internal class OniVaultSyncCoordinator(
           "Update Bitwarden scope pins during vault sync"
         }
       signer.runWithBiometricPresence(
-        title = "Authorize Bitwarden Sync",
-        subtitle = subtitle.take(OniBiometricVaultEngine.MAX_SUBTITLE_CHARS),
-        onApproved = { executeSyncAfterGate(ctx, onSuccess) },
+        prompt =
+          BiometricPromptCopy(
+            title = "Authorize Bitwarden Sync",
+            subtitle = "Confirm Bitwarden vault change",
+            description = description.take(OniBiometricVaultEngine.MAX_SUBTITLE_CHARS)
+          ),
+        onApproved = { executeSyncAfterGate(ctx, onSuccess, onError) },
         onError = onError
       )
     } else {
-      executeSyncAfterGate(ctx, onSuccess)
+      executeSyncAfterGate(ctx, onSuccess, onError)
     }
   }
 
@@ -80,7 +84,8 @@ internal class OniVaultSyncCoordinator(
 
   private fun executeSyncAfterGate(
     ctx: SyncExecutionContext,
-    onSuccess: (Map<String, Any?>) -> Unit
+    onSuccess: (Map<String, Any?>) -> Unit,
+    onError: (String, String) -> Unit
   ) {
     val kMaint = signer.loadOrCreateMaintKey()
     val kScope = signer.loadOrCreateScopeKey()
@@ -107,48 +112,39 @@ internal class OniVaultSyncCoordinator(
 
     val syncedAt = nowUnixSecs()
     val warnings = syncRes.warnings.toMutableList()
-    commitSyncResult(ctx, syncRes, syncedAt, warnings)
+    commitSyncResult(ctx, syncRes, syncedAt)
 
     val summaryCtx = SyncSummaryContext(ctx.req.serverUrl, syncedAt, syncRes, warnings)
     val broker = ctx.publishBroker
     if (broker == null) {
       onSuccess(buildSyncResultMap(summaryCtx, signedCatalogPublishB64 = null, "skipped"))
     } else {
-      publishSyncedCatalog(summaryCtx, broker, warnings, onSuccess)
+      publishSyncedCatalog(summaryCtx, broker, warnings, onSuccess, onError)
     }
   }
 
   private fun commitSyncResult(
     ctx: SyncExecutionContext,
     syncRes: BitwardenSyncFfiResponse,
-    syncedAt: Long,
-    warnings: MutableList<String>
+    syncedAt: Long
   ) {
     val startPinsRevision = ctx.initialState.pinsRevision
     val vaultEmail = extractAuthEmail(ctx.req.authJson)
     val mutatesPins = ctx.req.collectionPins != null || ctx.req.itemPins != null
     store.commitSyncGeneration(syncRes.sealedMaintB64, syncRes.sealedScopeB64) { current ->
-      val nextCols =
-        if (ctx.req.collectionPins != null || current.pinsRevision == startPinsRevision) {
-          ctx.mergedCollections
-        } else {
-          warnings.add("Scope collection pins changed concurrently during sync; kept newer pins.")
-          current.collectionPins
-        }
-      val nextItems =
-        if (ctx.req.itemPins != null || current.pinsRevision == startPinsRevision) {
-          ctx.mergedItems
-        } else {
-          warnings.add("Scope item pins changed concurrently during sync; kept newer pins.")
-          current.itemPins
-        }
+      if (current.pinsRevision != startPinsRevision) {
+        throw MobileVaultEngineException(
+          "PINS_CONFLICT",
+          "Scope pins changed while vault sync was in progress; retry sync to apply updated pins."
+        )
+      }
       current.copy(
         serverUrl = ctx.req.serverUrl,
         vaultEmail = vaultEmail ?: current.vaultEmail,
         lastSyncedAt = syncedAt,
         organizations = syncRes.organizations,
-        collectionPins = nextCols,
-        itemPins = nextItems,
+        collectionPins = ctx.mergedCollections,
+        itemPins = ctx.mergedItems,
         pinsRevision = if (mutatesPins) current.pinsRevision + 1L else current.pinsRevision
       )
     }
@@ -158,14 +154,21 @@ internal class OniVaultSyncCoordinator(
     summaryCtx: SyncSummaryContext,
     broker: PinnedBroker,
     warnings: MutableList<String>,
-    onSuccess: (Map<String, Any?>) -> Unit
+    onSuccess: (Map<String, Any?>) -> Unit,
+    onError: (String, String) -> Unit
   ) {
     val keys = signer.publicKeys()
+    store.verifyOrRecordKeyProtection(keys.keyProtection)
     val catalogJson = JSONArray(summaryCtx.syncRes.catalogItems.map { it.toJson() }).toString()
     var preparedPayload: PreparePayloadResponse? = null
+    val itemCount = summaryCtx.syncRes.catalogItems.size
     signer.signWithBiometricSigKey(
-      title = "Publish Bitwarden Catalog",
-      subtitle = "Publish ${summaryCtx.syncRes.catalogItems.size} Bitwarden items to Broker",
+      prompt =
+        BiometricPromptCopy(
+          title = "Publish Bitwarden Catalog",
+          subtitle = "Confirm catalog publication",
+          description = "Publish $itemCount Bitwarden item names to Broker"
+        ),
       prepareMessage = {
         val counter = store.nextCounter()
         val prepared =
@@ -188,18 +191,22 @@ internal class OniVaultSyncCoordinator(
           )
         onSuccess(buildSyncResultMap(summaryCtx, signedCatalogB64, "published"))
       },
-      onError = { _, _ ->
-        val shortId = broker.brokerIdHex.take(8)
-        warnings.add(
-          "Vault sync succeeded locally, but catalog publication to broker $shortId was cancelled."
-        )
-        onSuccess(
-          buildSyncResultMap(
-            summaryCtx.copy(warnings = warnings),
-            signedCatalogPublishB64 = null,
-            publishStatus = "cancelled"
+      onError = { code, msg ->
+        if (code == "AUTH_CANCELLED") {
+          val shortId = broker.brokerIdHex.take(8)
+          warnings.add(
+            "Vault sync succeeded locally, but catalog publication to broker $shortId was cancelled."
           )
-        )
+          onSuccess(
+            buildSyncResultMap(
+              summaryCtx.copy(warnings = warnings),
+              signedCatalogPublishB64 = null,
+              publishStatus = "cancelled"
+            )
+          )
+        } else {
+          onError(code, msg)
+        }
       }
     )
   }
