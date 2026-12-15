@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ManagedUpdatesPolicy } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -811,6 +812,11 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
         Effect.provideService(HostProcess.Environment, { PATH: "", XDG_CONFIG_HOME: baseDir }),
         Effect.provide(
           Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { HOME: baseDir, PATH: "", XDG_CONFIG_HOME: baseDir },
+              }),
+            ),
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),
@@ -1031,6 +1037,11 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
         Effect.provideService(HostProcess.Environment, { PATH: "", XDG_CONFIG_HOME: baseDir }),
         Effect.provide(
           Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { HOME: baseDir, PATH: "", XDG_CONFIG_HOME: baseDir },
+              }),
+            ),
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),

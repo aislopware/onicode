@@ -340,8 +340,11 @@ export const listen: Effect.Effect<
         yield* Effect.raceFirst(
           Effect.gen(function* () {
             if (yield* step(latest)) return;
-            yield* Stream.merge(changes, Stream.fromQueue(retries)).pipe(
-              Stream.mapEffect(() => updates.getState.pipe(Effect.flatMap(step))),
+            yield* Stream.merge(
+              changes,
+              Stream.fromQueue(retries).pipe(Stream.mapEffect(() => updates.getState)),
+            ).pipe(
+              Stream.mapEffect(step),
               Stream.takeUntil((done) => done),
               Stream.runDrain,
             );

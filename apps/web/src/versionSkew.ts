@@ -102,7 +102,7 @@ export function manualServerUpdateCommand(
 
 export function versionMismatchHeadline(
   mismatch: VersionMismatchDetails | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (mismatch?.outdatedSide === "server") {
     return resolve(msg("Server update required"));
@@ -115,7 +115,7 @@ export function versionMismatchHeadline(
 
 export function formatVersionMismatchPair(
   mismatch: VersionMismatchDetails,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (mismatch.reason === "client_below_min_version" && mismatch.minClientVersion !== null) {
     return resolve(

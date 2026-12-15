@@ -1451,8 +1451,6 @@ export interface AcpAdapterOptions {
     readonly afterPromptCallback?: () => Effect.Effect<void>;
     readonly onContinuationTurnPublished?: () => Effect.Effect<void>;
     readonly onContinuationWakeDrain?: () => Effect.Effect<void>;
-    /** The parked-subagent poller entered (`true`) or left (`false`) its sleep between reads. */
-    readonly onParkedSubagentPollSleep?: (asleep: boolean) => Effect.Effect<void>;
     readonly onNativeResponseLifecycle?: (event: {
       readonly generation?: number;
       readonly requestId?: string;

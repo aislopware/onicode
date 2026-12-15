@@ -130,9 +130,14 @@ export function installServerVersionMismatchUpdateWatcher(): () => void {
     if (promptOpen || lastPromptedKey === key) return;
     lastPromptedKey = key;
 
-    const showDialog = () => {
+    const showDialog = async () => {
       if (disposed) return;
       promptOpen = true;
+      const m = await getMessages();
+      if (disposed) {
+        promptOpen = false;
+        return;
+      }
       const store = config?.storeName;
       const body =
         mismatch.reason === "client_below_min_version" && mismatch.minClientVersion !== null
@@ -186,11 +191,11 @@ export function installServerVersionMismatchUpdateWatcher(): () => void {
     if (triedOtaForKey !== key && isAppUpdateCheckAvailable()) {
       triedOtaForKey = key;
       void runAppUpdateCheck({ applyMode: "immediate" }).finally(() => {
-        showDialog();
+        void showDialog();
       });
       return;
     }
-    showDialog();
+    void showDialog();
   };
 
   const evaluate = () => {

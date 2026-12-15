@@ -327,8 +327,9 @@ describe("DocumentText", () => {
       NodeFS.writeFileSync(path, notebookWithBom);
 
       const extractedPath = yield* documents.ensure(path);
-      expect(extractedPath).toBe(extractedTextPath(path));
-      const extracted = NodeFS.readFileSync(path + ".txt", "utf8");
+      const expectedExtractedPath = extractedTextPath(path);
+      expect(extractedPath).toBe(expectedExtractedPath);
+      const extracted = NodeFS.readFileSync(expectedExtractedPath, "utf8");
       expect(extracted).toContain("Vessel: Larkspur");
       expect(extracted).toContain("301\n");
       expect(extracted).toContain("100%|##########|\n");
@@ -341,14 +342,14 @@ describe("DocumentText", () => {
       expect(extracted).not.toContain("\u001b");
       expect(extracted).toContain(`## Cell 3 (raw)\n${rawSource}`);
 
-      const before = NodeFS.statSync(path + ".txt").mtimeMs;
+      const before = NodeFS.statSync(expectedExtractedPath).mtimeMs;
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
-      expect(results).toEqual([path + ".txt", path + ".txt"]);
-      expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
+      expect(results).toEqual([expectedExtractedPath, expectedExtractedPath]);
+      expect(NodeFS.statSync(expectedExtractedPath).mtimeMs).toBe(before);
 
       const limitedPath = NodePath.join(config.attachmentsDir, "limited.ipynb");
       NodeFS.writeFileSync(

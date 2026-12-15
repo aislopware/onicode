@@ -559,7 +559,7 @@ describe("settings mutation authorization", () => {
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: { autoUpdateProviders: true },
         }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      ).toMatchObject({ requiredScope: AuthProvidersManageScope });
       expect(
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: {},
