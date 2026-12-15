@@ -320,7 +320,8 @@ function htmlTagMarkdown(
   const blockBreak = anchors.open > 0 ? " " : options.inTableCell ? cellBreak : "\n\n";
   if (/^<summary(?=[\s/>]|$)/i.test(tag)) return `${blockBreak}**`;
   if (/^<\/summary\s*>/i.test(tag)) return `**${blockBreak}`;
-  if (/^<br(?=[\s/>]|$)/i.test(tag)) return options.inTableCell ? cellBreak : "  \n";
+  // An HTML parser reads `</br>` as `<br>`.
+  if (/^<\/?br(?=[\s/>]|$)/i.test(tag)) return options.inTableCell ? cellBreak : "  \n";
   if (/^<\/?(?:p|div|details)(?=[\s/>]|$)/i.test(tag)) return blockBreak;
   return "";
 }

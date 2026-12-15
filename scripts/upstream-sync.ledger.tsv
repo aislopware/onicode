@@ -9773,3 +9773,4 @@ aa63ac3d70	take	Consolidated server integration tests preserving PR #966 taskSta
 187c9b3cf4	take	perf(web): preview annotation speech no longer re-renders on streaming shell ticks (#56117)
 18abbaf5f6	take	fix(web,server): open files follow the checked-out commit, not just the branch (#56167)
 7908b84ef9	take	fix(web): keybindings search finds commands with no shortcut (#56164)
+93b0187137	take	Preserved Onicode $ lookahead on </?br and block tags in markdownDocument.ts
