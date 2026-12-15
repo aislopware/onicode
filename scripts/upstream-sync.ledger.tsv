@@ -9987,3 +9987,4 @@ ec38160c7a	take	fix(web): right-to-left pull request titles keep their opening w
 87bef3a7fa	take	fix(server): subagent children no longer copy the parent's issue links (#56571)
 acddcb4dcb	take	fix(server): environment descriptor answers gzip clients when libuv workers are wedged (#56570)
 5524979833	take	perf(web): avoid rescanning whitespace when restoring a stashed prompt (#56534)
+695890a455	skip	Onicode derives apps/mobile/app.config.ts version from serverPackageJson.version; upstream release bump
