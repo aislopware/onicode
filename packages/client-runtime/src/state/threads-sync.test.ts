@@ -664,6 +664,22 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("stops polling a permanently missing thread after bounded cold-open retries", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "missing" } });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+      // Initial miss + 4 retries (250ms, 500ms, 1000ms, 2000ms) = 5 total loads.
+      yield* TestClock.adjust("250 millis");
+      yield* TestClock.adjust("500 millis");
+      yield* TestClock.adjust("1 seconds");
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(5);
+      // Advancing far past the 30s retry ceiling must not trigger any additional HTTP 404 polls.
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(5);
+    }),
+  );
+
   it.effect.each([
     // The HTTP retry decides, so a missing thread never flashes an error.
     {

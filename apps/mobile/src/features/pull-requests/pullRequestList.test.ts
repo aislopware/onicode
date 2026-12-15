@@ -14,6 +14,7 @@ import {
   mergeEnvironmentPullRequestPages,
   nextPullRequestListInput,
   PR_LIST_PAGE_SIZE,
+  pullRequestLabelColors,
   pullRequestListCoveredRepositories,
   pullRequestListHead,
   pullRequestListInput,
@@ -399,5 +400,21 @@ describe("cached PR diff stats", () => {
     ]);
     expect(answered.stats.size).toBe(2);
     expect(withListedPullRequests(answered, mirrors)).toEqual({ cache: answered, refresh: [] });
+  });
+});
+
+describe("pullRequestLabelColors", () => {
+  it("returns a plain Object-prototype map safe for string coercion and prototype-keyed label names", () => {
+    const colors = pullRequestLabelColors([
+      { name: "Bug", color: "d73a4a" },
+      { name: "bug", color: "000000" },
+      { name: "toString", color: "0075ca" },
+      { name: "constructor", color: "a2eeef" },
+    ]);
+    expect(Object.getPrototypeOf(colors)).toBe(Object.prototype);
+    expect(() => String(colors)).not.toThrow();
+    expect(colors.bug).toBe("#d73a4a");
+    expect(colors.tostring).toBe("#0075ca");
+    expect(colors.constructor).toBe("#a2eeef");
   });
 });

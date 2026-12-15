@@ -48,14 +48,17 @@ const LINK_FOLLOW_TIMEOUT = "20 seconds";
 /** Caps auto-followed resource reads below the 12 MiB spill threshold; explicit `$resources.read` uses the normal spill path. */
 export const RESOURCE_READ_MAX_BYTES = 8 * 1024 * 1024;
 const LINK_FOLLOW_PREVIEW_LENGTH_THRESHOLD = 4_096;
-const LINK_FOLLOW_MARKER_TAIL_CHARS = 512;
+const LINK_FOLLOW_MARKER_TAIL_CHARS = 2_048;
 const DISPLAY_URI_MAX_CHARS = 200;
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const HTTP_URI = /^https?:\/\//i;
-const TRAILING_BRACKET_TRUNCATION_MARKER =
-  /(?:\r?\n)?(?:\.\.\.|…)?\s*(?:\[[^\]\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^\]\n]{0,120}\]|\([^)\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^)\n]{0,120}\)|<[^>\n]{0,120}\b(?:truncat\w*|omitted)[^>\n]{0,120}>)$/iu;
-const TRAILING_LINE_TRUNCATION_MARKER = /(?:\r?\n)+(?:output\s+)?truncat(?:ed|ion)\b[^\n]*$/iu;
-const TRAILING_ELLIPSIS_MARKER = /(?:\.\.\.|…)+$/u;
+const TRUNCATION_NOTICE_KEYWORD =
+  /\b(?:truncat\w*|omitted|more\b|cut\b|full\b|whole\b|chars?\b|characters?\b|bytes?\b|resource\b)\b/iu;
+const TRUNCATION_LINE_START =
+  /^(?:output\s+)?(?:truncat(?:ed|ion)|cut\s+at|omitted|showing\s+\d|full\s+(?:output|result)|the\s+(?:whole|full)\s+result)\b/iu;
+const LEADING_ELLIPSIS = /^(?:\.\.\.|…)+/u;
+const TRAILING_ELLIPSIS = /(?:\.\.\.|…)+$/u;
+const ASCII_WHITESPACE_CHAR = /\s/u;
 const utf8Encoder = new TextEncoder();
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
@@ -138,38 +141,71 @@ export const parseTextValue = (
   return { value: texts.join("\n"), shape: "text" };
 };
 
-const endsWithBracket = (text: string): boolean => {
-  const last = text[text.length - 1];
-  return last === "]" || last === ")" || last === ">";
+const matchingCloseBracket = (open: string): string | undefined =>
+  open === "[" ? "]" : open === "(" ? ")" : open === "<" ? ">" : undefined;
+
+const matchingOpenBracket = (close: string): string | undefined =>
+  close === "]" ? "[" : close === ")" ? "(" : close === ">" ? "<" : undefined;
+
+const isBracketTruncationNotice = (text: string): boolean => {
+  if (text.length < 3 || text.length > LINK_FOLLOW_MARKER_TAIL_CHARS) return false;
+  const close = matchingCloseBracket(text[0]!);
+  if (close === undefined || text[text.length - 1] !== close) return false;
+  const inner = text.slice(1, -1);
+  if (inner.includes(close)) return false;
+  return TRUNCATION_NOTICE_KEYWORD.test(inner);
+};
+
+/**
+ * True when an unmatched suffix at the end of a preview consists solely of truncation ellipses
+ * and/or a bounded truncation notice (e.g. `[Cut at 20,000 of 41,669 characters. ...]`,
+ * `[truncated]`, `(100 more lines omitted)`, or `Output truncated...`). Linear time, zero ReDoS.
+ */
+const isTruncationTailNotice = (rawTail: string): boolean => {
+  let tail = rawTail.trim();
+  if (tail.length === 0) return true;
+  if (tail.length > LINK_FOLLOW_MARKER_TAIL_CHARS) return false;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const before = tail;
+    tail = tail.replace(LEADING_ELLIPSIS, "").trim();
+    tail = tail.replace(TRAILING_ELLIPSIS, "").trim();
+    if (tail.length === 0) return true;
+    if (isBracketTruncationNotice(tail)) return true;
+    // Handle a trailing bracketed notice preceded by a short ellipsis/separator line.
+    const open = matchingOpenBracket(tail[tail.length - 1]!);
+    if (open !== undefined) {
+      const openIdx = tail.lastIndexOf(open);
+      if (openIdx > 0 && isBracketTruncationNotice(tail.slice(openIdx))) {
+        tail = tail.slice(0, openIdx).trim();
+        continue;
+      }
+    }
+    if (tail === before) break;
+  }
+  if (tail.length === 0) return true;
+  const lines = tail
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0 || lines.length > 3) return false;
+  return TRUNCATION_LINE_START.test(lines[0]!);
 };
 
 const hasExplicitTrailingTruncationMarker = (text: string): boolean => {
   const trimmed = text.trimEnd();
   if (trimmed.length === 0) return false;
   const tail = trimmed.slice(Math.max(0, trimmed.length - LINK_FOLLOW_MARKER_TAIL_CHARS));
-  if (endsWithBracket(tail) && TRAILING_BRACKET_TRUNCATION_MARKER.test(tail)) return true;
-  return tail.includes("\n") && TRAILING_LINE_TRUNCATION_MARKER.test(tail);
-};
-
-/** Removes common trailing truncation notices/ellipses from the tail slice only (linear time). */
-const stripTrailingTruncationMarker = (text: string): string => {
-  let out = text.trimEnd();
-  for (let pass = 0; pass < 3; pass += 1) {
-    const splitAt = Math.max(0, out.length - LINK_FOLLOW_MARKER_TAIL_CHARS);
-    const head = out.slice(0, splitAt);
-    const tail = out.slice(splitAt);
-    let nextTail = tail;
-    if (endsWithBracket(nextTail)) {
-      nextTail = nextTail.replace(TRAILING_BRACKET_TRUNCATION_MARKER, "");
-    }
-    if (nextTail.includes("\n")) {
-      nextTail = nextTail.replace(TRAILING_LINE_TRUNCATION_MARKER, "");
-    }
-    nextTail = nextTail.replace(TRAILING_ELLIPSIS_MARKER, "");
-    if (nextTail === tail) break;
-    out = `${head}${nextTail}`.trimEnd();
+  const open = matchingOpenBracket(tail[tail.length - 1]!);
+  if (open !== undefined) {
+    const openIdx = tail.lastIndexOf(open);
+    if (openIdx >= 0 && isBracketTruncationNotice(tail.slice(openIdx))) return true;
   }
-  return out;
+  const lastNewline = tail.lastIndexOf("\n");
+  if (lastNewline >= 0) {
+    const lastLine = tail.slice(lastNewline + 1).trim();
+    if (TRUNCATION_LINE_START.test(lastLine)) return true;
+  }
+  return false;
 };
 
 /** True when a resource_link URI is non-empty and not an external http(s) URL. */
@@ -196,15 +232,51 @@ export const shouldTriggerResourceLinkFollow = (textBlocks: ReadonlyArray<string
   return hasExplicitTrailingTruncationMarker(previewText);
 };
 
-/** Adopts a followed resource iff the entire whitespace-stripped preview prefix-matches it. */
+const isWhitespaceAt = (text: string, index: number): boolean => {
+  const code = text.charCodeAt(index);
+  if (code === 32 || code === 10 || code === 13 || code === 9 || code === 12 || code === 11) {
+    return true;
+  }
+  return code > 127 && ASCII_WHITESPACE_CHAR.test(text[index]!);
+};
+
+/**
+ * Adopts a followed resource iff the preview prefix-matches the resource (ignoring whitespace),
+ * allowing only trailing truncation ellipses / notices (such as `jm360-mcp`'s `[Cut at ...]`) in
+ * the unmatched preview tail. Runs in O(preview.length) without allocating copies of large
+ * resources.
+ */
 export const matchesResourcePrefix = (previewText: string, resourceText: string): boolean => {
-  const strippedPreview = stripTrailingTruncationMarker(previewText).replace(/\s+/g, "");
-  if (strippedPreview.length === 0) return false;
-  const strippedResource = resourceText.replace(/\s+/g, "");
-  return (
-    strippedResource.length >= strippedPreview.length &&
-    strippedResource.startsWith(strippedPreview)
-  );
+  let pi = 0;
+  let ri = 0;
+  let matched = 0;
+  const plen = previewText.length;
+  const rlen = resourceText.length;
+
+  while (true) {
+    while (pi < plen && isWhitespaceAt(previewText, pi)) pi += 1;
+    while (ri < rlen && isWhitespaceAt(resourceText, ri)) ri += 1;
+    if (pi >= plen || ri >= rlen) break;
+    if (previewText.charCodeAt(pi) !== resourceText.charCodeAt(ri)) break;
+    pi += 1;
+    ri += 1;
+    matched += 1;
+  }
+
+  if (matched === 0) return false;
+  if (pi >= plen) return true;
+  // Resource ran out before preview body finished; never adopt a shorter resource unless the
+  // remaining preview tail is purely a truncation marker and the resource matched the full body.
+  // Also handle a truncation delimiter (`.` of `...` or opening `[`/`(`/`<`) that happened to
+  // match the next character of the full resource at the exact truncation boundary.
+  if (isTruncationTailNotice(previewText.slice(pi))) return true;
+  for (let back = 1; back <= 2 && back < matched && pi - back >= 0; back += 1) {
+    const ch = previewText[pi - back];
+    if (ch === "." || ch === "[" || ch === "(" || ch === "<") {
+      if (isTruncationTailNotice(previewText.slice(pi - back))) return true;
+    }
+  }
+  return false;
 };
 
 const resourceContentsBytes = (
@@ -577,16 +649,20 @@ const make = Effect.gen(function* () {
     if (Option.isNone(attempt.success)) {
       return { _tag: "Fallback", outcome: "timeout" };
     }
-    if (
-      resourceContentsBytes(attempt.success.value.contents, RESOURCE_READ_MAX_BYTES) >
-      RESOURCE_READ_MAX_BYTES
-    ) {
+    const contents = attempt.success.value.contents;
+    if (resourceContentsBytes(contents, RESOURCE_READ_MAX_BYTES) > RESOURCE_READ_MAX_BYTES) {
       return { _tag: "Fallback", outcome: "too_large" };
     }
-    const textParts = attempt.success.value.contents.flatMap((entry) =>
+    const textParts = contents.flatMap((entry) =>
       "text" in entry && typeof entry.text === "string" ? [entry.text] : [],
     );
+    const hasBlobs = contents.some(
+      (entry) => "blob" in entry && entry.blob instanceof Uint8Array && entry.blob.byteLength > 0,
+    );
     const resourceText = textParts.join("\n");
+    if (resourceText.trim().length === 0) {
+      return { _tag: "Fallback", outcome: hasBlobs ? "binary_resource" : "empty_resource" };
+    }
     if (!matchesResourcePrefix(previewText, resourceText)) {
       return { _tag: "Fallback", outcome: "prefix_mismatch" };
     }

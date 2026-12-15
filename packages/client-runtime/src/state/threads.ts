@@ -84,6 +84,9 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+// Cap cold 404 retries (initial try + 4 retries over ~3.75s) to cover thread creation races
+// without polling permanently deleted threads every 30s forever.
+const MAX_COLD_MISSING_RETRIES = 4;
 const DEFECT_BACKOFF_RESET_MS = 5 * 60_000;
 const isThreadProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);
 const MAX_TEXT_DELTA_RESYNCS = 2;
@@ -1612,6 +1615,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ORCHESTRATION_V2_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         yield* startAttempt;
+        if (attemptSession !== undefined && attemptSession !== session) {
+          httpMisses = 0;
+        }
         attemptSession = session;
         const deltaRetryDelay = yield* Ref.getAndSet(pendingDeltaResyncDelay, undefined);
         if (deltaRetryDelay !== undefined) {
@@ -1685,8 +1691,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             case "missing": {
               if (recheckDeletion) return yield* Effect.never;
               if (current.status !== "deleted") yield* setDeleted();
-              // A 404 also means "not created yet". Only a delete event may outlive this mount.
+              // A 404 also means "not created yet". Only a delete event may outlive this mount,
+              // but cap cold 404 retries so deleted threads do not poll every 30s forever.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+              if (httpMisses >= MAX_COLD_MISSING_RETRIES) return yield* Effect.never;
               yield* Effect.sleep(
                 subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
               );

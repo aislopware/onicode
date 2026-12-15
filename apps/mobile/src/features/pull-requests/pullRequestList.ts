@@ -435,11 +435,11 @@ export function pullRequestListFacets(entries: readonly PullRequestListEntry[]) 
 export function pullRequestLabelColors(
   labels: readonly { readonly name: string; readonly color: string | null }[],
 ): Readonly<Record<string, string>> {
-  const colors: Record<string, string> = Object.create(null);
+  const colors: Record<string, string> = {};
   for (const label of labels) {
     const key = label.name.toLowerCase();
     const color = pullRequestLabelColor(label.color);
-    if (color && !(key in colors)) colors[key] = color;
+    if (color && !Object.hasOwn(colors, key)) colors[key] = color;
   }
   return colors;
 }

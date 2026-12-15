@@ -916,3 +916,66 @@ it.effect("protects a freshly opened foreground session from immediate cap evict
     );
   }),
 );
+
+it.effect(
+  "protects a turn-start held session from both idle pool cap and severe memory pressure",
+  () =>
+    Effect.gen(function* () {
+      const harness = yield* makePoolHarness({ idlePoolCap: 1 });
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const tHeld = ThreadId.make("thread:hold-protected");
+        const tOther = ThreadId.make("thread:hold-other");
+        const sHeld = ProviderSessionId.make("session:hold-protected");
+        const sOther = ProviderSessionId.make("session:hold-other");
+        yield* seedReleasedClaudeThread({ threadId: tHeld, providerSessionId: sHeld });
+        yield* seedReleasedClaudeThread({ threadId: tOther, providerSessionId: sOther });
+
+        yield* manager.open({
+          threadId: tHeld,
+          providerSessionId: sHeld,
+          modelSelection: defaultModelSelection,
+          runtimePolicy: defaultRuntimePolicy,
+        });
+        // Age past foreground setup grace so only turnStartHolds protects sHeld.
+        yield* TestClock.adjust(Duration.seconds(2));
+
+        const holdScope = yield* Scope.make();
+        yield* manager
+          .acquireTurnStartHold({
+            providerSessionId: sHeld,
+            providerThreadId: ProviderThreadId.make(`provider-thread:${tHeld}`),
+            runOrdinal: 1,
+          })
+          .pipe(Scope.provide(holdScope));
+
+        // Opening sOther at cap=1 and broadcasting severe memory pressure must NOT evict sHeld.
+        yield* manager.open({
+          threadId: tOther,
+          providerSessionId: sOther,
+          modelSelection: defaultModelSelection,
+          runtimePolicy: defaultRuntimePolicy,
+        });
+        yield* TestClock.adjust(Duration.seconds(1));
+        yield* PubSub.publish(harness.pressurePubSub, {
+          ...CALM_HOST_PRESSURE,
+          memory: "severe" as const,
+        });
+        yield* TestClock.adjust(Duration.millis(50));
+        assert.isTrue(yield* manager.isLive(sHeld));
+        assert.isFalse(yield* manager.isLive(sOther));
+
+        // Once the hold closes without busyTurns, severe pressure evicts sHeld normally.
+        yield* Scope.close(holdScope, Exit.void);
+        yield* PubSub.publish(harness.pressurePubSub, {
+          ...CALM_HOST_PRESSURE,
+          memory: "severe" as const,
+        });
+        yield* TestClock.adjust(Duration.millis(50));
+        assert.isFalse(yield* manager.isLive(sHeld));
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, harness.metricSink),
+      );
+    }),
+);

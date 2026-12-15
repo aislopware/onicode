@@ -1639,6 +1639,85 @@ it.effect.each(["completed", "interrupted"] as const)(
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
     }),
 );
+
+it.effect(
+  "ProviderSessionManagerV2 holdForTurnStart does not clear a busyTurn acquired during the hold",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      return yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadA = ThreadId.make("thread-hold-turn-start-busy-a");
+        const sessionA = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: threadA,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: threadA, now })],
+        });
+        const runtimeA = yield* manager.open({
+          threadId: threadA,
+          providerSessionId: sessionA,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThreadA = makeProviderThread({
+          idAllocator,
+          threadId: threadA,
+          providerSessionId: sessionA,
+          now,
+          nativeThreadId: `native-${threadA}`,
+        });
+
+        const holdAcquired = yield* Deferred.make<void>();
+        const releaseHold = yield* Deferred.make<void>();
+        const holding = yield* manager
+          .holdForTurnStart(
+            { providerSessionId: sessionA, providerThreadId: providerThreadA.id, runOrdinal: 1 },
+            Deferred.succeed(holdAcquired, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseHold)),
+            ),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(holdAcquired);
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(sessionA));
+
+        // Simulate startTurn marking sessionA busy before holdForTurnStart finishes.
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const appThread = (yield* projectionStore.getThreadProjection(threadA)).thread;
+        const runId = idAllocator.derive.run({ threadId: threadA, ordinal: 1 });
+        yield* runtimeA.startTurn({
+          appThread,
+          threadId: threadA,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: providerThreadA,
+          message: {
+            messageId: yield* idAllocator.allocate.message({ threadId: threadA, ordinal: 1 }),
+            text: "hello",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* Deferred.succeed(releaseHold, undefined);
+        yield* Fiber.join(holding);
+
+        // Releasing holdForTurnStart must NOT clear the busyTurn acquired by startTurn.
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(sessionA));
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }),
+);
 it.effect("ProviderSessionManagerV2 interrupts event subscriptions on server shutdown", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

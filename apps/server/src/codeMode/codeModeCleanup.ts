@@ -6,7 +6,13 @@ import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { codeModeThreadDirs, legacyCodeModeThreadDirs } from "./codeModePaths.ts";
+import {
+  codeModeRoots,
+  codeModeThreadDirs,
+  codeModeThreadSegment,
+  legacyCodeModeThreadDirs,
+  legacyCodeModeThreadSegment,
+} from "./codeModePaths.ts";
 import {
   CODE_MODE_STATE_GLOBAL_CAP_BYTES,
   cleanupThreadState,
@@ -75,7 +81,7 @@ interface TreeUsage {
   bytes: number;
 }
 
-const measureTree = Effect.fn("CodeModeCleanup.measureTree")(function* (
+const measureTree = Effect.fnUntraced(function* (
   target: string,
   total: TreeUsage,
 ): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
@@ -96,7 +102,7 @@ const measureTree = Effect.fn("CodeModeCleanup.measureTree")(function* (
   }
 });
 
-const measurePaths = Effect.fn("CodeModeCleanup.measurePaths")(function* (
+const measurePaths = Effect.fnUntraced(function* (
   targets: ReadonlyArray<string>,
 ): Effect.fn.Return<TreeUsage, never, FileSystem.FileSystem | Path.Path> {
   const total: TreeUsage = { files: 0, bytes: 0 };
@@ -107,7 +113,7 @@ const measurePaths = Effect.fn("CodeModeCleanup.measurePaths")(function* (
 });
 
 /** Removes only children inside `targetDir`, leaving the directory itself intact for `CodeModeDirs`. */
-const emptyDirectoryContents = Effect.fn("CodeModeCleanup.emptyDirectoryContents")(function* (
+const emptyDirectoryContents = Effect.fnUntraced(function* (
   targetDir: string,
 ): Effect.fn.Return<void, PlatformError, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
@@ -160,19 +166,76 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
     readonly mcpDocs: TreeUsage;
   }
 
+  const fs = yield* FileSystem.FileSystem;
+  const roots = codeModeRoots(input.stateDir);
+  const readRootEntries = (root: string) =>
+    fs.readDirectory(root).pipe(
+      Effect.map((entries) => new Set(entries)),
+      Effect.orElseSucceed(() => new Set<string>()),
+    );
+  const [presentSpills, presentMedia, presentMcpDocs] = yield* Effect.all([
+    readRootEntries(roots.spills),
+    readRootEntries(roots.media),
+    readRootEntries(roots.mcpDocs),
+  ]);
+
   const measured: Array<MeasuredCandidate> = [];
   let totalSpillsBytes = 0;
   let totalMediaBytes = 0;
+  let measuredDirCount = 0;
+  const existingTargets = (
+    present: ReadonlySet<string>,
+    currentSegment: string,
+    legacySegment: string,
+    currentDir: string,
+    legacyDir: string,
+  ): ReadonlyArray<string> => {
+    const targets: Array<string> = [];
+    if (present.has(currentSegment)) targets.push(currentDir);
+    if (legacySegment !== currentSegment && present.has(legacySegment)) targets.push(legacyDir);
+    return targets;
+  };
   for (const candidate of input.candidates) {
+    const segment = codeModeThreadSegment(candidate.threadId);
+    const legacySegment = legacyCodeModeThreadSegment(candidate.threadId);
     const dirs = codeModeThreadDirs(input.stateDir, candidate.threadId);
     const legacy = legacyCodeModeThreadDirs(input.stateDir, candidate.threadId);
-    const spills = yield* measurePaths([dirs.spills, legacy.spills]);
-    const media = yield* measurePaths([dirs.media, legacy.media]);
-    const mcpDocs = yield* measurePaths([dirs.mcpDocs, legacy.mcpDocs]);
+    const spillsTargets = existingTargets(
+      presentSpills,
+      segment,
+      legacySegment,
+      dirs.spills,
+      legacy.spills,
+    );
+    const mediaTargets = existingTargets(
+      presentMedia,
+      segment,
+      legacySegment,
+      dirs.media,
+      legacy.media,
+    );
+    const mcpDocsTargets = existingTargets(
+      presentMcpDocs,
+      segment,
+      legacySegment,
+      dirs.mcpDocs,
+      legacy.mcpDocs,
+    );
+    measuredDirCount += spillsTargets.length + mediaTargets.length + mcpDocsTargets.length;
+    const spills =
+      spillsTargets.length === 0 ? { files: 0, bytes: 0 } : yield* measurePaths(spillsTargets);
+    const media =
+      mediaTargets.length === 0 ? { files: 0, bytes: 0 } : yield* measurePaths(mediaTargets);
+    const mcpDocs =
+      mcpDocsTargets.length === 0 ? { files: 0, bytes: 0 } : yield* measurePaths(mcpDocsTargets);
     totalSpillsBytes += spills.bytes;
     totalMediaBytes += media.bytes;
     measured.push({ candidate, spills, media, mcpDocs });
   }
+  yield* Effect.annotateCurrentSpan({
+    "code_mode.cleanup.candidates": input.candidates.length,
+    "code_mode.cleanup.measured_dirs": measuredDirCount,
+  });
 
   const evaluatedCandidateIds = new Set(measured.map((entry) => entry.candidate.threadId));
   const evictedDirThreads = new Set<ThreadId>();

@@ -200,6 +200,8 @@ export const codeModeMcpResultShapes = counter(
 const MCP_LINK_FOLLOW_OUTCOMES = [
   "adopted",
   "prefix_mismatch",
+  "empty_resource",
+  "binary_resource",
   "read_failed",
   "timeout",
   "too_large",
