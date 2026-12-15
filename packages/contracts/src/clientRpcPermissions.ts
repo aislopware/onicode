@@ -23,6 +23,7 @@ import { requiredScopesForServerSettingsUpdate } from "./settings.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.providerSyncManagedClaudePools]: AuthProvidersManageScope,
+  [WS_METHODS.providerMutatePool]: AuthProvidersManageScope,
   // Instructions steer every agent here, as the provider setup those who manage agents own.
   [WS_METHODS.instructionsWrite]: AuthProvidersManageScope,
   [WS_METHODS.instructionsReadShared]: AuthProvidersManageScope,

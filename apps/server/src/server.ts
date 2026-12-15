@@ -108,6 +108,8 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as OpenCodeRuntime from "@onicode/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@onicode/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
+import * as PoolHealthTracker from "./provider/PoolHealthTracker.ts";
+import * as ProviderPoolResetSniper from "./provider/ProviderPoolResetSniper.ts";
 import * as ProviderPoolRouter from "./provider/ProviderPoolRouter.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
@@ -1407,6 +1409,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(PushDevices.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
+  ProviderPoolResetSniper.layer,
   layerProviderInstallationRefresh,
   layerProviderHostPathRefresh,
   ProviderInstallation.layer,
@@ -1421,7 +1424,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ProviderPoolRouter.layer.pipe(Layer.provide(ProviderHostLive.layer)),
     ),
   ),
-  Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(PoolHealthTracker.layer, layerTaskFolders, LayoutCommandApprovalWrites.layer),
+  ),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
   Layer.provideMerge(

@@ -2056,4 +2056,36 @@ describe("multi-account pool limit grouping & weighting", () => {
       true,
     );
   });
+
+  it("excludes claudeAgent monthly_spend and codex individual windows in exhaustedUsageWindow when plan windows exist even if model is omitted", () => {
+    const claudeSpendCap = exhaustedUsageWindow(
+      provider({
+        driver: ProviderDriverKind.make("claudeAgent"),
+        usageLimits: {
+          checkedAt,
+          windows: [
+            { id: "five_hour", kind: "session", label: "Session", usedPercent: 25 },
+            { id: "monthly_spend", kind: "other", label: "Extra usage", usedPercent: 100 },
+          ],
+        },
+      }),
+      now,
+    );
+    expect(claudeSpendCap).toBeUndefined();
+
+    const codexCredits = exhaustedUsageWindow(
+      provider({
+        driver: ProviderDriverKind.make("codex"),
+        usageLimits: {
+          checkedAt,
+          windows: [
+            { id: "primary", kind: "session", label: "5-hour", usedPercent: 30 },
+            { id: "individual", kind: "other", label: "Credits", usedPercent: 100 },
+          ],
+        },
+      }),
+      now,
+    );
+    expect(codexCredits).toBeUndefined();
+  });
 });

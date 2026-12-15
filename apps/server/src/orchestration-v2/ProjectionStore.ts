@@ -8,6 +8,10 @@ import {
 } from "@onicode/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { CodeModeLiveProgress } from "../codeMode/CodeModeLiveProgress.ts";
+import {
+  classifyPoolFailureSignal,
+  TOOL_PERMISSION_DENIED_CODE,
+} from "../provider/poolFailureClassifier.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -45,6 +49,7 @@ import type {
   OrchestrationV2PlanArtifact,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2PendingRuntimeRequestSummary,
+  OrchestrationV2ProviderFailureClass,
   OrchestrationV2ProviderLimitKind,
   PlanId,
   ProviderSessionId,
@@ -278,6 +283,12 @@ export interface ProjectionFailoverCandidate {
   readonly updatedAt: DateTime.Utc;
   readonly usageLimitResetAt: string | null;
   readonly limitKind: OrchestrationV2ProviderLimitKind;
+  readonly failureClass?: OrchestrationV2ProviderFailureClass | undefined;
+  readonly failureCode?: string | null | undefined;
+  readonly failureMessage?: string | undefined;
+  readonly failureVerificationUrl?: string | undefined;
+  readonly visitedInstanceIds?: ReadonlyArray<ProviderInstanceId> | undefined;
+  readonly hopsSoFar?: number | undefined;
   readonly hasPendingBackgroundTasks: boolean;
   readonly limitRecovery: OrchestrationV2ThreadShell["limitRecovery"];
   readonly snoozedUntil: DateTime.Utc | null;
@@ -434,6 +445,10 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
   "run_interrupt_result",
   "file_change",
   "proposed_plan",
+  "compaction",
+  "todo_list",
+  "dynamic_tool",
+  "subagent",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 const HANDOFF_HISTORY_ITEM_TYPES_LIST = `(${HANDOFF_HISTORY_ITEM_TYPES.map((type) => `'${type}'`).join(",")})`;
@@ -4421,7 +4436,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         )
                       )
                       -- Read the intent through a second cursor. Naming item.payload_json in this
-                      -- filter stops the window index of migration 169 from covering a scan.
+                      -- filter stops the window index of migration 170 from covering a scan.
                       AND (
                         SELECT ${payloadField("input.payload_json", "$.inputIntent")}
                         FROM orchestration_v2_projection_turn_items AS input
@@ -4468,7 +4483,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND request.type = 'run_interrupt_request' AND request.status <> 'cancelled'
                       )
                     )`;
-      // eligible_scan is eligible read from migration 169's window index, which holds every column
+      // eligible_scan is eligible read from migration 170's window index, which holds every column
       // a scan by ordinal reads. Through the 055 index each row scanned costs a table read.
       const eligible = sql`WITH eligible AS NOT MATERIALIZED (${eligibleItems()}),
         eligible_scan AS NOT MATERIALIZED (${eligibleItems(
@@ -4828,7 +4843,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
                   ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
-                  -- Migration 169's fold index holds these two expressions as spelled here. Work
+                  -- Migration 170's fold index holds these two expressions as spelled here. Work
                   -- rows are then read from the index alone, and their tool output stays on disk.
                   CASE WHEN item.type = 'dynamic_tool' AND json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
@@ -7034,16 +7049,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND ${payloadField("t.payload_json", "$.settledOverride")} IS NOT 'settled'
             AND ${payloadField("item.payload_json", "$.failure.class")} = 'usage_limit'
             AND ${payloadField("item.payload_json", "$.failure.resetAt")} IS NOT NULL
-            AND julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) > julianday(COALESCE(r.completed_at, t.updated_at))
+            AND julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) > julianday(COALESCE(r.completed_at, t.updated_at)) - (15.0 / 1440.0)
             AND (
               (
                 ${payloadField("t.payload_json", "$.limitRecovery.runId")} IS r.run_id
-                AND ${payloadField("t.payload_json", "$.limitRecovery.resetAt")} IS ${payloadField("item.payload_json", "$.failure.resetAt")}
                 AND ${payloadField("t.payload_json", "$.limitRecovery.autoResume")} = 1
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (
-                    julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) <= julianday(${DateTime.formatIso(options.now)})
+                    julianday(${payloadField("t.payload_json", "$.limitRecovery.resetAt")}) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
                       ${payloadField("t.payload_json", "$.snoozedUntil")} IS NULL
                       OR julianday(${payloadField("t.payload_json", "$.snoozedUntil")}) <= julianday(${DateTime.formatIso(options.now)})
@@ -7054,7 +7068,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR (
                 (
                   ${payloadField("t.payload_json", "$.limitRecovery.runId")} IS NOT r.run_id
-                  OR ${payloadField("t.payload_json", "$.limitRecovery.resetAt")} IS NOT ${payloadField("item.payload_json", "$.failure.resetAt")}
+                  OR (
+                    julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) > julianday(COALESCE(r.completed_at, t.updated_at))
+                    AND ${payloadField("t.payload_json", "$.limitRecovery.resetAt")} IS NOT ${payloadField("item.payload_json", "$.failure.resetAt")}
+                  )
                 )
                 AND (
                   ${booleanInt(options.autoResume)}
@@ -7162,7 +7179,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               latest.ordinal DESC, latest.run_id DESC
             LIMIT 1
           ) AND r.status = 'failed'
-            AND ${payloadField("r.payload_json", "$.failoverContinuationOfRunId")} IS NULL
           INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
             SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
             WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
@@ -7172,19 +7188,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1
           )
           WHERE t.deleted_at IS NULL
-            AND t.thread_id IN (
-              SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
-              -- Spelled as in 104_BackgroundRecoveryIndexes so the partial index serves it.
-              WHERE failure.type = 'error' AND failure.status = 'failed'
-                AND CASE WHEN json_valid(failure.payload_json) THEN
-                  json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
-                  ELSE 0 END
-            )
             AND t.archived_at IS NULL
             AND ${payloadField("t.payload_json", "$.settledOverride")} IS NOT 'settled'
             AND ${payloadField("t.payload_json", "$.accountRouting.mode")} = 'auto'
-            AND ${payloadField("item.payload_json", "$.failure.class")} = 'usage_limit'
-            AND ${payloadField("item.payload_json", "$.failure.limitKind")} = 'quota'
+            -- Partial-index semi-join (169_ProviderPoolHealth) so sweeps never scan every Auto thread.
+            AND t.thread_id IN (
+              SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
+              WHERE failure.type = 'error' AND failure.status = 'failed'
+                AND CASE WHEN json_valid(failure.payload_json) THEN
+                  json_extract(failure.payload_json, '$.failure.class') IN (
+                    'usage_limit',
+                    'permission_error',
+                    'provider_error',
+                    'transport_error'
+                  )
+                ELSE 0 END
+            )
+            AND ${payloadField("item.payload_json", "$.failure.class")} IN (
+              'usage_limit',
+              'permission_error',
+              'provider_error',
+              'transport_error'
+            )
+            AND COALESCE(${payloadField("item.payload_json", "$.failure.code")}, '') <> ${TOOL_PERMISSION_DENIED_CODE}
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
@@ -7252,10 +7278,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const item = yield* decodeTurnItemPayload(hydrated.payload);
           if (
             item.type !== "error" ||
-            item.failure?.class !== "usage_limit" ||
-            item.failure.limitKind !== "quota"
+            item.failure === undefined ||
+            classifyPoolFailureSignal(item.failure) === null
           ) {
             continue;
+          }
+          // Walk persisted failover continuation chain in SQLite so multi-hop failover works
+          // across 3+ accounts AND survives server restarts (fixes D3 + D4).
+          const chainRows = yield* sql<{
+            readonly run_id: string;
+            readonly provider_instance_id: string | null;
+            readonly failover_of: string | null;
+          }>`
+            SELECT run_id, provider_instance_id,
+              ${payloadField("payload_json", "$.failoverContinuationOfRunId")} AS failover_of
+            FROM orchestration_v2_projection_runs
+            WHERE thread_id = ${row.thread_id}
+          `;
+          const runById = new Map(chainRows.map((entry) => [entry.run_id, entry]));
+          const visitedInstanceIds: Array<ProviderInstanceId> = [];
+          let hopsSoFar = 0;
+          let cursorId: string | null = row.run_id;
+          const seenChainIds = new Set<string>();
+          while (cursorId !== null && !seenChainIds.has(cursorId)) {
+            seenChainIds.add(cursorId);
+            const chainEntry = runById.get(cursorId);
+            if (chainEntry === undefined) break;
+            if (chainEntry.provider_instance_id) {
+              visitedInstanceIds.push(ProviderInstanceId.make(chainEntry.provider_instance_id));
+            }
+            if (chainEntry.failover_of) {
+              const parentEntry = runById.get(chainEntry.failover_of);
+              if (
+                parentEntry !== undefined &&
+                parentEntry.provider_instance_id !== chainEntry.provider_instance_id
+              ) {
+                hopsSoFar += 1;
+              }
+              cursorId = chainEntry.failover_of;
+            } else {
+              cursorId = null;
+            }
           }
           const ptRows = yield* sql<{ readonly payload_json: string }>`
             SELECT payload_json
@@ -7281,7 +7344,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             latestRunCompletedAt: completedAt,
             updatedAt: thread.updatedAt,
             usageLimitResetAt: item.failure.resetAt ?? null,
-            limitKind: item.failure.limitKind,
+            limitKind: item.failure.limitKind ?? "unknown",
+            failureClass: item.failure.class,
+            failureCode: item.failure.code,
+            failureMessage: item.failure.message,
+            ...(item.failure.verificationUrl === undefined
+              ? {}
+              : { failureVerificationUrl: item.failure.verificationUrl }),
+            visitedInstanceIds,
+            hopsSoFar,
             hasPendingBackgroundTasks: hasBlockingBackgroundTasks,
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
@@ -7303,10 +7374,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly provider_instance_id: string;
           readonly active_count: number;
         }>`
-          SELECT provider_instance_id, COUNT(*) AS active_count
+          SELECT provider_instance_id, COUNT(DISTINCT thread_id) AS active_count
           FROM orchestration_v2_projection_runs
           WHERE provider_instance_id IS NOT NULL
-            AND status IN ('preparing', 'starting', 'running')
+            AND (
+              status IN ('preparing', 'starting', 'running')
+              OR (status = 'queued' AND COALESCE(${payloadField("payload_json", "$.queueHeld")}, 0) = 0)
+            )
           GROUP BY provider_instance_id
         `;
         const counts = new Map<ProviderInstanceId, number>();

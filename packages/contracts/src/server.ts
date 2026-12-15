@@ -9,6 +9,7 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -18,6 +19,7 @@ import {
   NonBlankString,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ProviderPoolHealthMarkSummary } from "./providerPool.ts";
 import {
   KeybindingCommand,
   KeybindingValue,
@@ -380,6 +382,8 @@ export const ServerProvider = Schema.Struct({
    */
   workspaceRescannedAt: Schema.optionalKey(IsoDateTime),
   usageLimits: Schema.optional(ServerProviderUsageLimits),
+  /** Live pool health/refusal/sniper marks projected by PoolHealthTracker (read-only). */
+  poolHealth: ForwardCompatibleOptional(Schema.Array(ProviderPoolHealthMarkSummary)),
   versionAdvisory: Schema.optionalKey(ServerProviderVersionAdvisory),
   compatibilityAdvisory: Schema.optionalKey(ServerProviderCompatibilityAdvisory),
   updateState: Schema.optionalKey(ServerProviderUpdateState),
