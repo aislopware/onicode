@@ -9750,3 +9750,4 @@ d72d1eef16	skip	Removed T3 Connect Relay infra/relay FCM queue consumer
 67aee0a791	take	Migrate peer tests off mock soup allowlist (dropped 7 removed cloud/* files, kept 14 Onicode tests)
 0cad31c5f2	take	Migrate git/vcs/workspace/workflow/issue tests off allowlist (remapped IssueTracker migrations 102/108/113, Context.Reference fs seams, kept 57+ Onicode tests)
 eadde95c0b	take	Migrate project and preview tests off mock soup allowlist preserving 21 Onicode tests and OniProjectFileLoader allowlist entry
+c7accae9b2	take	perf(web): link pull request dialog no longer re-renders on streaming shell ticks (#56069)
