@@ -13,6 +13,7 @@ import {
   type AuthPairingCredentialResult,
   type AuthSessionId,
   type AuthSessionState,
+  type ClientSurface,
   authScopeResponse,
   type ServerAuthDescriptor,
   type AuthWebSocketTicketResult,
@@ -114,8 +115,22 @@ export interface AuthenticatedSession {
   readonly sessionId: AuthSessionId;
   readonly subject: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly clientSurface?: ClientSurface;
   readonly expiresAt?: DateTime.DateTime;
 }
+
+const deriveClientSurface = (session: {
+  readonly subject: string;
+  readonly client: AuthClientMetadata;
+}): ClientSurface | undefined => {
+  if (session.subject === "desktop-bootstrap" || session.client.deviceType === "desktop") {
+    return "desktop";
+  }
+  if (session.client.deviceType === "mobile" || session.client.deviceType === "tablet") {
+    return "mobile";
+  }
+  return undefined;
+};
 
 const serverAuthInternalErrorContext = {
   cause: Schema.Defect(),
@@ -573,12 +588,16 @@ export const make = Effect.gen(function* () {
       ),
       mapSessionVerificationErrors,
       Effect.flatMap(rejectMcpClientAudience),
-      Effect.map((session) => ({
-        sessionId: session.sessionId,
-        subject: session.subject,
-        scopes: session.scopes,
-        ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
-      })),
+      Effect.map((session) => {
+        const clientSurface = deriveClientSurface(session);
+        return {
+          sessionId: session.sessionId,
+          subject: session.subject,
+          scopes: session.scopes,
+          ...(clientSurface ? { clientSurface } : {}),
+          ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+        };
+      }),
     );
 
   const authenticateRequest = (
@@ -981,10 +1000,12 @@ export const make = Effect.gen(function* () {
               });
             }
           }
+          const clientSurface = deriveClientSurface(session);
           return {
             sessionId: session.sessionId,
             subject: session.subject,
             scopes: session.scopes,
+            ...(clientSurface ? { clientSurface } : {}),
             ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
           };
         }

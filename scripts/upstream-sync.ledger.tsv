@@ -9348,3 +9348,4 @@ a5268f66b0	take	Kept existing fullDetail declaration; translated oxlint directiv
 4683bcdf1f	take	perf(client-runtime): a streaming reply finds its row without scanning the thread (#55188)
 62323bc338	take	kept border-border token; applied exact web i18n JSON delta (+2/-1)
 1eb37db9dd	take	cleanly merged with PR #1163 excludeRestartContinuations; verified new outbox priority test
+1483454ef0	take	renamed span attr to onicode.client.surface; omitted analytics telemetry; derived optional clientSurface on AuthenticatedSession in EnvironmentAuth.ts
