@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@onicode/contracts";
+import { ACP_EMPTY_OPTION_VALUE } from "@onicode/provider-acp/server/sessionConfig";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
@@ -304,6 +305,11 @@ describe("acpRegistrySnapshotReadiness", () => {
             _meta: { reasoningEfforts: [{ value: "low", label: "Low" }], reasoningEffort: "low" },
           },
           { modelId: "glm", name: "GLM", _meta: { supportsReasoningEffort: false } },
+          {
+            modelId: "unset",
+            name: "Unset",
+            _meta: { reasoningEfforts: [{ value: "", label: "Off" }] },
+          },
         ],
       }),
       [],
@@ -319,6 +325,15 @@ describe("acpRegistrySnapshotReadiness", () => {
         },
       ],
       [],
+      // A model that names no current level does not get its empty level selected.
+      [
+        {
+          ...liveOptions[0]!,
+          role: "reasoning",
+          options: [{ id: ACP_EMPTY_OPTION_VALUE, label: "Off" }],
+          currentValue: undefined,
+        },
+      ],
     ]);
   });
 
