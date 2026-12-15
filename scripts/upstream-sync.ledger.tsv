@@ -9450,3 +9450,4 @@ ae93676e4b	take	Preserved Sidebar.tsx React Compiler memo guard (kept useOlderSe
 53a706fcff	take	fix(vcs): pass hardened git config args to branch-refresh status check (#53785)
 cc44380ea8	take	fix(server): Bitbucket rejected-credentials error explains scoped API tokens and access-token precedence (#55388)
 b018f2e2db	take	fix(tanstack-source): exclude merged PRs from closed lists and keep paginating empty slices (#55389)
+30519f1ecd	take	Ported readPromptHistoryStable omitting removed guestShare effect in ChatView.tsx
