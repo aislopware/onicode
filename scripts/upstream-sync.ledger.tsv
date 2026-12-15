@@ -9861,3 +9861,4 @@ c731ea3235	take	Ported NewThreadLinkView live shell decoupling preserving awaiti
 d0a441939a	take	Adapted background update pre-download to Onicode single-channel better-update and service/* (+2/-2 desktop i18n, DesktopTelemetryRequestDesktopUpdate.targetVersion)
 6592bfc5e8	skip	Already localized on origin/main NotebookPreview.tsx:124 and OfficeViewer.tsx:334-336
 5d65ec96ee	take	fix(markdown): file links the composer escapes stay clickable when math is on (#56342)
+dd264fcbeb	take	Merged Effect imports and threadStream constants cleanly

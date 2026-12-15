@@ -88,14 +88,13 @@ import {
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
 } from "./threadState.ts";
+import { MAX_TEXT_DELTA_RESYNCS, THREAD_SUBSCRIPTION_RETRY_DELAY } from "./threadStream.ts";
 
-const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
 // Cap cold 404 retries (initial try + 4 retries over ~3.75s) to cover thread creation races
 // without polling permanently deleted threads every 30s forever.
 const MAX_COLD_MISSING_RETRIES = 4;
 const DEFECT_BACKOFF_RESET_MS = 5 * 60_000;
 const isThreadProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);
-const MAX_TEXT_DELTA_RESYNCS = 2;
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
