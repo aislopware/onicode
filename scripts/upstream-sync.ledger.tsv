@@ -10004,3 +10004,4 @@ bee5a13d5c	take	Ported scheduled task lastRunInProgress keeping Onicode uninterr
 b871d70082	take	fix(server): MCP app cards keep the images their tool returned (#56831)
 8e36e9d26c	take	fix(web): preserve intrinsic tile scale for capped and reused SVG pictures in Office previews (#56821)
 c306bc1a07	take	Ported useThreadWorkspace in PersistentThreadTerminals and useThreadTerminalActions
+e4b22efdca	take	Ported single activity run JOIN in shell snapshot preserving Cold Payloads payloadField
