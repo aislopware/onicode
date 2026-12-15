@@ -113,6 +113,7 @@ interface Job {
 }
 interface Reservation {
   readonly threadIds: ReadonlyArray<string> | undefined;
+  readonly priority: "command" | "background";
   /** Snapshots it waits on directly. */
   readonly jobs: ReadonlySet<Job>;
   /** Earlier writes it waits on; an interrupted one no longer holds it up. */
@@ -319,6 +320,16 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     return Deferred.await(reply);
   });
   const rank = (stream: StreamState, now: number) => {
+    // A command must see preceding snapshots of its thread, even for an
+    // unfocused agent. Advance those streams before unrelated work.
+    for (const reservation of reservations) {
+      if (
+        reservation.priority === "command" &&
+        stream.jobs.some((job) => reservation.jobs.has(job))
+      ) {
+        return [-2, 0, stream.servedAt];
+      }
+    }
     const tier =
       stream.priority === undefined
         ? 1
@@ -391,15 +402,26 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           const startedAt = yield* Clock.monotonicTimeNanos;
           for (const unit of units) {
             const { job } = unit;
-            // Cutting only helps a write that waits on no snapshot but those already taken; one
-            // still queued, here or in a later batch, holds it past this transaction anyway.
-            if (
-              taken > 0 &&
-              reservations.size > 0 &&
-              (yield* Clock.monotonicTimeNanos) - startedAt >= MAX_HOLD_NANOS &&
-              Array.from(reservations).some((reservation) => canRun(reservation, ran))
-            )
-              return;
+            // Cutting helps a background write only when it can run right after this commit;
+            // a waiting command cuts immediately unless the current stream still holds one of its snapshots.
+            if (taken > 0 && reservations.size > 0) {
+              const elapsed = (yield* Clock.monotonicTimeNanos) - startedAt;
+              for (const reservation of reservations) {
+                if (reservation.priority === "command") {
+                  if (reservation.earlier.some((earlier) => reservations.has(earlier))) continue;
+                  const currentStreamNeeded = units.some(
+                    (remaining, index) =>
+                      index >= taken &&
+                      remaining.job.stream === job.stream &&
+                      (reservation.jobs.has(remaining.job) ||
+                        remaining.superseded.some((j) => reservation.jobs.has(j))),
+                  );
+                  if (!currentStreamNeeded) return;
+                } else if (elapsed >= MAX_HOLD_NANOS && canRun(reservation, ran)) {
+                  return;
+                }
+              }
+            }
             taken++;
             ran.add(job);
             for (const replaced of unit.superseded) ran.add(replaced);
@@ -462,9 +484,26 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       Effect.gen(function* () {
         const batch = nextBatch(yield* Clock.currentTimeMillis);
         if (batch === undefined) return yield* Queue.take(wake);
-        yield* backlog.release(batch.dequeued);
-        let units = batch.units;
-        while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
+        const taken = yield* commitPrefix(batch.units, batch.reason);
+        let released = batch.dequeued;
+        if (taken < batch.units.length) {
+          // A command may now need a different stream. Restore only the unfinished jobs
+          // dequeued for this batch in enqueue order, including coalesced snapshots.
+          const deferred = new Set(
+            batch.units.slice(taken).flatMap((unit) => [unit.job, ...unit.superseded]),
+          );
+          for (const job of Array.from(pending).reverse()) {
+            if (!deferred.has(job)) continue;
+            if (!job.stream.owner.active && job.stream.failure === undefined) {
+              yield* job.cancel;
+              continue;
+            }
+            job.queued = true;
+            job.stream.jobs.unshift(job);
+            released--;
+          }
+        }
+        yield* backlog.release(released);
       }),
     ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
   }
@@ -475,6 +514,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   const barrier = Effect.fnUntraced(function* <A, E, R>(
     effect: Effect.Effect<A, E, R>,
     threadIds?: ReadonlyArray<string>,
+    priority: "command" | "background" = "background",
   ) {
     if (closed) return yield* Effect.interrupt;
     if (!enabled || (yield* CurrentWorker) === (yield* Effect.fiberId)) return yield* effect;
@@ -484,6 +524,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       );
       const reservation: Reservation = {
         threadIds,
+        priority,
         jobs,
         earlier: Array.from(reservations).filter((earlier) =>
           overlaps(threadIds, earlier.threadIds),
