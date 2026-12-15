@@ -7,6 +7,7 @@ import {
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
   ProviderPoolId,
+  type ProviderPoolMutationInput,
   type ServerProvider,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -14,8 +15,14 @@ import {
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
-import { IMPLICIT_CLAUDE_MANAGED_POOL_ID } from "@onicode/shared/providerPools";
+import {
+  applyProviderPoolMutation,
+  IMPLICIT_ANTIGRAVITY_POOL_ID,
+  IMPLICIT_CLAUDE_MANAGED_POOL_ID,
+  providerAccountIdentityKey,
+} from "@onicode/shared/providerPools";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -27,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
 
 import { ServerSettingsService, applyProviderInstanceMutation } from "../serverSettings.ts";
+import * as PoolHealthTrackerModule from "./PoolHealthTracker.ts";
 import * as ProviderPoolRouter from "./ProviderPoolRouter.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 
@@ -39,6 +47,8 @@ function makeProvider(input: {
   readonly displayName?: string;
   readonly usedPercent?: number;
   readonly resetsAt?: string;
+  readonly weeklyUsedPercent?: number;
+  readonly weeklyResetsAt?: string;
   readonly checkedAt?: string;
   readonly email?: string;
   readonly managedPool?: {
@@ -49,6 +59,27 @@ function makeProvider(input: {
   readonly authType?: string;
 }): ServerProvider {
   const checkedAt = input.checkedAt ?? TEST_NOW_ISO;
+  const windows: Array<Record<string, unknown>> = [];
+  if (input.usedPercent !== undefined) {
+    windows.push({
+      id: input.driver === "antigravity" ? "gemini-5h" : "five_hour",
+      kind: "session",
+      label: "5-hour",
+      usedPercent: input.usedPercent,
+      windowDurationMins: 300,
+      ...(input.resetsAt ? { resetsAt: input.resetsAt } : {}),
+    });
+  }
+  if (input.weeklyUsedPercent !== undefined) {
+    windows.push({
+      id: input.driver === "antigravity" ? "gemini-weekly" : "seven_day",
+      kind: "weekly",
+      label: "Weekly",
+      usedPercent: input.weeklyUsedPercent,
+      windowDurationMins: 10_080,
+      ...(input.weeklyResetsAt ? { resetsAt: input.weeklyResetsAt } : {}),
+    });
+  }
   return {
     instanceId: ProviderInstanceId.make(input.instanceId),
     driver: ProviderDriverKind.make(input.driver),
@@ -74,18 +105,11 @@ function makeProvider(input: {
       input.driver === "claudeAgent"
         ? [{ slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false }]
         : [{ slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false }],
-    ...(input.usedPercent !== undefined
+    ...(windows.length > 0
       ? {
           usageLimits: {
             checkedAt,
-            windows: [
-              {
-                id: input.driver === "antigravity" ? "gemini-5h" : "five_hour",
-                label: "5-hour",
-                usedPercent: input.usedPercent,
-                ...(input.resetsAt ? { resetsAt: input.resetsAt } : {}),
-              },
-            ],
+            windows,
           },
         }
       : {}),
@@ -95,12 +119,15 @@ function makeProvider(input: {
 function makeTestLayer(input: {
   readonly initialSettings?: ServerSettings;
   readonly providers: ReadonlyArray<ServerProvider>;
+  readonly providersRef?: Ref.Ref<ReadonlyArray<ServerProvider>>;
   readonly mockManagedStatusJson?: string;
   readonly cacheDir?: string;
 }) {
   return Layer.unwrap(
     Effect.gen(function* () {
       const settingsRef = yield* Ref.make(input.initialSettings ?? DEFAULT_SERVER_SETTINGS);
+      const liveProvidersRef =
+        input.providersRef ?? (yield* Ref.make<ReadonlyArray<ServerProvider>>(input.providers));
       const settingsLayer = Layer.succeed(ServerSettingsService, {
         getSettings: Ref.get(settingsRef),
         updateSettings: (patch: ServerSettingsPatch) =>
@@ -109,10 +136,33 @@ function makeTestLayer(input: {
           Ref.updateAndGet(settingsRef, (current) =>
             applyProviderInstanceMutation(current, mutation),
           ),
+        mutateProviderPool: (
+          mutation: ProviderPoolMutationInput,
+          providers?: ReadonlyArray<ServerProvider>,
+        ) =>
+          Effect.gen(function* () {
+            let computedPoolId: ProviderPoolId | null = null;
+            const after = yield* Ref.updateAndGet(settingsRef, (current) => {
+              const mutated = applyProviderPoolMutation({
+                providerPools: current.providerPools,
+                mutation,
+                providers,
+              });
+              computedPoolId = mutated.poolId;
+              return { ...current, providerPools: mutated.providerPools };
+            });
+            const poolId = computedPoolId!;
+            return {
+              poolId,
+              pool: after.providerPools[poolId] ?? null,
+              providerPools: after.providerPools,
+            };
+          }),
       } as unknown as typeof ServerSettingsService.Service);
       const registryLayer = Layer.succeed(ProviderRegistry, {
-        getProviders: Effect.succeed(input.providers),
-        refresh: () => Effect.succeed(input.providers),
+        getProviders: Ref.get(liveProvidersRef),
+        refresh: () => Ref.get(liveProvidersRef),
+        refreshUsageLimits: () => Effect.void,
       } as unknown as typeof ProviderRegistry.Service);
       const hostLayer = Layer.succeed(ProviderHost.ProviderHost, {
         paths: {
@@ -136,6 +186,7 @@ function makeTestLayer(input: {
         hostLayer,
         NodeServices.layer,
         spawnerLayer,
+        PoolHealthTrackerModule.layer,
       );
       return Layer.merge(deps, ProviderPoolRouter.layer.pipe(Layer.provide(deps)));
     }),
@@ -238,6 +289,7 @@ describe("ProviderPoolRouter", () => {
               mode: "priority_drain",
               autoFailover: true,
               preferSameEgressZone: true,
+              allowCrossZoneSpillover: true,
               members: [
                 { instanceId: ProviderInstanceId.make("claudeAgent"), role: "primary" },
                 { instanceId: ProviderInstanceId.make("claude-team"), role: "primary" },
@@ -451,13 +503,14 @@ describe("ProviderPoolRouter", () => {
           const updatedSettings = yield* settingsService.getSettings;
           const poolConfig = updatedSettings.providerPools[IMPLICIT_CLAUDE_MANAGED_POOL_ID];
           expect(poolConfig).toBeDefined();
-          expect(poolConfig?.autoFailover).toBe(false);
+          expect(poolConfig?.autoFailover).toBe(true);
           expect(poolConfig?.members.map((m) => m.instanceId)).toEqual([
             "claudeAgent",
             "claude-team",
             "claudeAu",
           ]);
 
+          // Local instance removal must NOT destructively prune shared providerPools (multi-machine safety).
           const afterDelete = applyProviderInstanceMutation(updatedSettings, {
             operation: "remove",
             instanceId: ProviderInstanceId.make("claude-team"),
@@ -466,7 +519,7 @@ describe("ProviderPoolRouter", () => {
             afterDelete.providerPools[IMPLICIT_CLAUDE_MANAGED_POOL_ID]?.members.map(
               (m) => m.instanceId,
             ),
-          ).toEqual(["claudeAgent", "claudeAu"]);
+          ).toEqual(["claudeAgent", "claude-team", "claudeAu"]);
         }).pipe(
           Effect.provide(
             makeTestLayer({
@@ -480,36 +533,61 @@ describe("ProviderPoolRouter", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("keeps autoFailover disabled by default on implicit pools", () => {
-    const providers = [
-      makeProvider({
-        instanceId: "claudeAgent",
-        driver: "claudeAgent",
-        usedPercent: 100,
-        managedPool: { pool: "main", egressZone: "default" },
-      }),
-      makeProvider({
-        instanceId: "claude-au",
-        driver: "claudeAgent",
-        usedPercent: 10,
-        managedPool: { pool: "au", egressZone: "au" },
-      }),
-    ];
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(TEST_NOW_MS);
-      const router = yield* ProviderPoolRouter.ProviderPoolRouter;
-      const target = yield* router.selectFailoverTarget({
-        threadId: ThreadId.make("thread-default-off"),
-        currentSelection: {
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          model: "claude-opus-5-5",
-        },
-        accountRouting: { mode: "auto", poolId: ProviderPoolId.make("claude-managed") },
-        limitKind: "quota",
-      });
-      expect(target).toBeNull();
-    }).pipe(Effect.provide(makeTestLayer({ providers })));
-  });
+  it.effect(
+    "enables autoFailover by default within the same egress zone while enforcing hard cross-zone isolation",
+    () => {
+      const providers = [
+        makeProvider({
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          usedPercent: 100,
+          managedPool: { pool: "main", egressZone: "default" },
+        }),
+        makeProvider({
+          instanceId: "claude-team",
+          driver: "claudeAgent",
+          usedPercent: 20,
+          managedPool: { pool: "team", egressZone: "default" },
+        }),
+        makeProvider({
+          instanceId: "claude-au",
+          driver: "claudeAgent",
+          usedPercent: 10,
+          managedPool: { pool: "au", egressZone: "au" },
+        }),
+      ];
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(TEST_NOW_MS);
+        const router = yield* ProviderPoolRouter.ProviderPoolRouter;
+        const poolId = ProviderPoolId.make("claude-managed");
+
+        // Same egress zone fails over automatically out of the box (zero-config Auto!).
+        const sameZone = yield* router.selectFailoverTarget({
+          threadId: ThreadId.make("thread-default-on"),
+          currentSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+          },
+          accountRouting: { mode: "auto", poolId },
+          limitKind: "quota",
+        });
+        expect(sameZone?.targetInstanceId).toBe("claude-team");
+
+        // Cross-zone spillover (default -> au) is HARD-BLOCKED unless allowCrossZoneSpillover is opted in.
+        const blockedCrossZone = yield* router.selectFailoverTarget({
+          threadId: ThreadId.make("thread-zone-guard"),
+          currentSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+          },
+          accountRouting: { mode: "auto", poolId },
+          limitKind: "quota",
+          visitedInstanceIds: new Set([ProviderInstanceId.make("claude-team")]),
+        });
+        expect(blockedCrossZone).toBeNull();
+      }).pipe(Effect.provide(makeTestLayer({ providers })));
+    },
+  );
 
   it.effect(
     "syncManagedClaudePools never overwrites claudeAgent when it is explicitly pinned to another pool",
@@ -576,5 +654,276 @@ describe("ProviderPoolRouter", () => {
           ),
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "supports atomic mutatePool, Cold-Cache/Epoch Snap-Back, utility canary, same-account resume, and brutal weekly-exhausted Burn-First acceptance",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(TEST_NOW_MS);
+        const reset5hIso = DateTime.formatIso(DateTime.makeUnsafe(TEST_NOW_MS + 60 * 60_000));
+        const resetWeeklyIso = DateTime.formatIso(
+          DateTime.makeUnsafe(TEST_NOW_MS + 5 * 24 * 60 * 60_000),
+        );
+        const familyInitial = makeProvider({
+          instanceId: "antigravity-3",
+          driver: "antigravity",
+          email: "thangleez102@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 95,
+          resetsAt: reset5hIso,
+          weeklyUsedPercent: 100,
+          weeklyResetsAt: resetWeeklyIso,
+        });
+        const privateA = makeProvider({
+          instanceId: "antigravity",
+          driver: "antigravity",
+          email: "private-a@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 20,
+          resetsAt: reset5hIso,
+          weeklyUsedPercent: 25,
+          weeklyResetsAt: resetWeeklyIso,
+        });
+        const privateB = makeProvider({
+          instanceId: "antigravity-2",
+          driver: "antigravity",
+          email: "private-b@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 20,
+          resetsAt: reset5hIso,
+          weeklyUsedPercent: 25,
+          weeklyResetsAt: resetWeeklyIso,
+        });
+        const backup = makeProvider({
+          instanceId: "antigravity-4",
+          driver: "antigravity",
+          email: "backup@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 5,
+          resetsAt: reset5hIso,
+          weeklyUsedPercent: 5,
+          weeklyResetsAt: resetWeeklyIso,
+        });
+
+        const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+          familyInitial,
+          privateA,
+          privateB,
+          backup,
+        ]);
+
+        yield* Effect.gen(function* () {
+          const router = yield* ProviderPoolRouter.ProviderPoolRouter;
+          const healthTracker = yield* PoolHealthTrackerModule.PoolHealthTracker;
+          const agyPoolId = IMPLICIT_ANTIGRAVITY_POOL_ID;
+
+          // 1. Atomic pool setup via mutatePool: thangleez102 = burn_first, privateA/B = balanced, backup = reserve.
+          yield* router.mutatePool({
+            op: "createPool",
+            poolId: agyPoolId,
+            driver: ProviderDriverKind.make("antigravity"),
+            label: TrimmedNonEmptyString.make("Antigravity"),
+            members: [
+              { instanceId: familyInitial.instanceId },
+              { instanceId: privateA.instanceId },
+              { instanceId: privateB.instanceId },
+              { instanceId: backup.instanceId },
+            ],
+          });
+          yield* router.mutatePool({
+            op: "setMemberTier",
+            poolId: agyPoolId,
+            instanceId: familyInitial.instanceId,
+            tier: "burn_first",
+          });
+          yield* router.mutatePool({
+            op: "setMemberTier",
+            poolId: agyPoolId,
+            instanceId: backup.instanceId,
+            tier: "reserve",
+          });
+
+          // 2. Brutal acceptance: Family refuses with NO resetAt while weekly=100%, 4 threads fail over ->
+          // atomic reservations spread them evenly across privateA & privateB (never piling onto one sibling or Reserve!).
+          yield* router.recordFailure({
+            instanceId: familyInitial.instanceId,
+            model: "gemini-4-neon",
+            kind: "quota_hard",
+          });
+          const spillTargets: Array<string> = [];
+          for (let i = 0; i < 4; i += 1) {
+            const target = yield* router.selectFailoverTarget({
+              threadId: ThreadId.make(`thread-burst-${i}`),
+              currentSelection: {
+                instanceId: familyInitial.instanceId,
+                model: "gemini-4-neon",
+              },
+              accountRouting: { mode: "auto", poolId: agyPoolId },
+              limitKind: "quota",
+            });
+            expect(target).not.toBeNull();
+            spillTargets.push(target!.targetInstanceId);
+          }
+          expect(spillTargets.filter((id) => id === "antigravity")).toHaveLength(2);
+          expect(spillTargets.filter((id) => id === "antigravity-2")).toHaveLength(2);
+
+          // 3. 5h reset passes while weekly is STILL 100%: family stays Closed!
+          yield* TestClock.adjust("65 minutes");
+          const after5hNow = DateTime.formatIso(DateTime.makeUnsafe(TEST_NOW_MS + 65 * 60_000));
+          yield* Ref.set(providersRef, [
+            makeProvider({
+              instanceId: "antigravity-3",
+              driver: "antigravity",
+              email: "thangleez102@gmail.com",
+              authType: "oauth-personal",
+              checkedAt: after5hNow,
+              usedPercent: 0,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(TEST_NOW_MS + 6 * 60 * 60_000)),
+              weeklyUsedPercent: 100,
+              weeklyResetsAt: resetWeeklyIso,
+            }),
+            privateA,
+            privateB,
+            backup,
+          ]);
+          const post5hLaunch = yield* router.selectForNewThread({
+            modelSelection: {
+              instanceId: familyInitial.instanceId,
+              model: "gemini-4-neon",
+            },
+            accountRouting: { mode: "auto", poolId: agyPoolId },
+          });
+          expect(post5hLaunch.modelSelection.instanceId).not.toBe("antigravity-3");
+
+          // 4. Weekly reset passes -> Unproven (1-canary gate). Utility call doubles as the single canary!
+          yield* TestClock.adjust("5 days");
+          const postWeeklyMs = TEST_NOW_MS + 65 * 60_000 + 5 * 24 * 60 * 60_000;
+          const postWeeklyIso = DateTime.formatIso(DateTime.makeUnsafe(postWeeklyMs));
+          const freshFamily = makeProvider({
+            instanceId: "antigravity-3",
+            driver: "antigravity",
+            email: "thangleez102@gmail.com",
+            authType: "oauth-personal",
+            checkedAt: postWeeklyIso,
+            usedPercent: 0,
+            resetsAt: DateTime.formatIso(DateTime.makeUnsafe(postWeeklyMs + 5 * 60 * 60_000)),
+            weeklyUsedPercent: 0,
+            weeklyResetsAt: DateTime.formatIso(
+              DateTime.makeUnsafe(postWeeklyMs + 7 * 24 * 60 * 60_000),
+            ),
+          });
+          yield* Ref.set(providersRef, [freshFamily, privateA, privateB, backup]);
+          yield* healthTracker.transitionToUnproven({
+            identityKey: providerAccountIdentityKey(freshFamily),
+            scope: "gemini",
+            nowMs: postWeeklyMs,
+          });
+
+          const utilityPick = yield* router.selectForUtility({
+            modelSelection: {
+              instanceId: privateA.instanceId,
+              model: "gemini-4-neon",
+            },
+          });
+          expect(utilityPick?.modelSelection.instanceId).toBe("antigravity-3");
+          expect(utilityPick?.reasonCode).toBe("utility_canary");
+          expect(utilityPick?.canaryToken).toBeDefined();
+
+          // Confirm canary on first output -> Family opens (epoch incremented!).
+          const opened = yield* router.recordFirstOutput({
+            instanceId: familyInitial.instanceId,
+            model: "gemini-4-neon",
+            canaryToken: utilityPick?.canaryToken,
+          });
+          expect(opened).toBe(true);
+
+          // 5. Cold-Cache & Epoch Snap-Back on existing Auto thread on privateA:
+          const snapThread = ThreadId.make("thread-snap-1");
+          // Warm thread (lastTurnCompletedAt 30s ago < 5m Antigravity cache TTL) stays on privateA.
+          const warmDecision = yield* router.selectForNextTurn({
+            threadId: snapThread,
+            modelSelection: {
+              instanceId: privateA.instanceId,
+              model: "gemini-4-neon",
+            },
+            accountRouting: { mode: "auto", poolId: agyPoolId },
+            lastTurnCompletedAtMs: postWeeklyMs - 30_000,
+            contextFitsHandoffBudget: true,
+          });
+          expect(warmDecision.switched).toBe(false);
+          expect(warmDecision.modelSelection.instanceId).toBe("antigravity");
+
+          // Cold thread (10m idle >= 5m TTL) snaps back to Burn First thangleez102!
+          const coldDecision = yield* router.selectForNextTurn({
+            threadId: snapThread,
+            modelSelection: {
+              instanceId: privateA.instanceId,
+              model: "gemini-4-neon",
+            },
+            accountRouting: { mode: "auto", poolId: agyPoolId },
+            lastTurnCompletedAtMs: postWeeklyMs - 10 * 60_000,
+            contextFitsHandoffBudget: true,
+          });
+          expect(coldDecision.switched).toBe(true);
+          expect(coldDecision.modelSelection.instanceId).toBe("antigravity-3");
+          expect(coldDecision.reasonCode).toBe("snap_back_burn_first");
+
+          // Second Snap-Back attempt in the SAME epoch is blocked (zero ping-pong)!
+          const secondSnapAttempt = yield* router.selectForNextTurn({
+            threadId: snapThread,
+            modelSelection: {
+              instanceId: privateA.instanceId,
+              model: "gemini-4-neon",
+            },
+            accountRouting: { mode: "auto", poolId: agyPoolId },
+            lastTurnCompletedAtMs: postWeeklyMs - 10 * 60_000,
+            contextFitsHandoffBudget: true,
+          });
+          expect(secondSnapAttempt.switched).toBe(false);
+
+          // 6. Same-account resume when every sibling is exhausted and failed account itself is back Open!
+          yield* Ref.set(providersRef, [
+            freshFamily,
+            makeProvider({
+              instanceId: "antigravity",
+              driver: "antigravity",
+              email: "private-a@gmail.com",
+              authType: "oauth-personal",
+              checkedAt: postWeeklyIso,
+              usedPercent: 100,
+            }),
+            makeProvider({
+              instanceId: "antigravity-2",
+              driver: "antigravity",
+              email: "private-b@gmail.com",
+              authType: "oauth-personal",
+              checkedAt: postWeeklyIso,
+              usedPercent: 100,
+            }),
+            makeProvider({
+              instanceId: "antigravity-4",
+              driver: "antigravity",
+              email: "backup@gmail.com",
+              authType: "oauth-personal",
+              checkedAt: postWeeklyIso,
+              usedPercent: 100,
+            }),
+          ]);
+          const sameResume = yield* router.selectFailoverTarget({
+            threadId: ThreadId.make("thread-same-resume"),
+            currentSelection: {
+              instanceId: familyInitial.instanceId,
+              model: "gemini-4-neon",
+            },
+            accountRouting: { mode: "auto", poolId: agyPoolId },
+            limitKind: "quota",
+            allowSameInstance: true,
+          });
+          expect(sameResume?.targetInstanceId).toBe("antigravity-3");
+          expect(sameResume?.sameAccountResume).toBe(true);
+          expect(sameResume?.reasonCode).toBe("same_account_resume");
+        }).pipe(Effect.provide(makeTestLayer({ providers: [], providersRef })));
+      }),
   );
 });

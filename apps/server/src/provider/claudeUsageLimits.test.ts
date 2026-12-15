@@ -33,6 +33,7 @@ describe("claudeUsageResponseToLimits", () => {
       names: { overageIncluded: "Fable" },
       limits: {
         checkedAt,
+        overageState: "off",
         windows: [
           {
             id: "five_hour",
@@ -95,6 +96,7 @@ describe("claudeUsageResponseToLimits", () => {
     expect(claudeUsageResponseToLimits({ checkedAt, response: enterpriseResponse }).limits).toEqual(
       {
         checkedAt,
+        overageState: "on",
         windows: [monthlyWindow],
       },
     );

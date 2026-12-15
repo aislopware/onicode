@@ -1,10 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   ProviderPoolId,
+  ProviderThreadId,
   RunId,
   ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
 } from "@onicode/contracts";
@@ -172,6 +176,8 @@ describe("pool auto-failover and earliest pool reset", () => {
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getFailoverCandidates: () => Effect.succeed(candidates),
                 countActiveRunsByProviderInstance: () => Effect.succeed(new Map()),
+                getThreadRecords: () =>
+                  Effect.succeed({ thread: { worktreePath: null }, turnItems: [] } as never),
                 getLimitRecoveryCandidates: () => Effect.succeed([]),
                 getLimitRecoveryWakeAt: () => Effect.succeed(null),
               }),
@@ -208,9 +214,12 @@ describe("pool auto-failover and earliest pool reset", () => {
                           reservationId: "res-1",
                           fromZone: "default",
                           toZone: "default",
+                          reasonCode: "failover_quota" as const,
+                          sameAccountResume: false,
                         }
                       : null,
                   ),
+                bindReservationToRun: () => Effect.void,
                 releaseReservation: () => Effect.void,
                 recordFailoverHop: (hop) =>
                   Ref.update(recordedHops, (hops) => [
@@ -283,6 +292,8 @@ describe("pool auto-failover and earliest pool reset", () => {
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getFailoverCandidates: () => Effect.succeed([candidate]),
                 countActiveRunsByProviderInstance: () => Effect.succeed(new Map()),
+                getThreadRecords: () =>
+                  Effect.succeed({ thread: { worktreePath: null }, turnItems: [] } as never),
                 getLimitRecoveryCandidates: () => Effect.succeed([]),
                 getLimitRecoveryWakeAt: () => Effect.succeed(null),
               }),
@@ -318,10 +329,13 @@ describe("pool auto-failover and earliest pool reset", () => {
                             },
                             poolId,
                             reservationId: "res-2",
+                            reasonCode: "failover_quota" as const,
+                            sameAccountResume: false,
                           }
                         : null,
                     ),
                   ),
+                bindReservationToRun: () => Effect.void,
                 releaseReservation: () => Effect.void,
                 recordFailoverHop: () => Effect.void,
                 earliestResetForPool: () =>
@@ -345,6 +359,174 @@ describe("pool auto-failover and earliest pool reset", () => {
             assert.equal(command.modelSelection?.instanceId, ProviderInstanceId.make("claude-au"));
             assert.equal(command.failoverContinuationOfRunId, RunId.make("run:all-exhausted"));
           }
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "wakes held failover immediately when background work drains (D10) and attaches working-state continuation packet (U4)",
+    () =>
+      Effect.gen(function* () {
+        const nowIso = "2026-07-01T09:00:00.000Z";
+        const nowUtc = DateTime.makeUnsafe(nowIso);
+        yield* TestClock.setTime(Date.parse(nowIso));
+        const dispatched = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
+        const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const poolId = ProviderPoolId.make("antigravity-accounts");
+        const threadId = ThreadId.make("thread:bg-hold-wake");
+        const failedRunId = RunId.make("run:bg-hold-failed");
+        const bgPendingRef = yield* Ref.make(true);
+        const dispatchedAlreadyRef = yield* Ref.make(false);
+        const boundReservations = yield* Ref.make<Array<string>>([]);
+
+        const layer = UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Scheduler.layer,
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getFailoverCandidates: () =>
+                  Effect.all([Ref.get(bgPendingRef), Ref.get(dispatchedAlreadyRef)]).pipe(
+                    Effect.map(([hasPendingBackgroundTasks, alreadyDispatched]) =>
+                      alreadyDispatched
+                        ? []
+                        : [
+                            {
+                              id: threadId,
+                              projectId: ProjectId.make("project:1"),
+                              modelSelection: {
+                                instanceId: ProviderInstanceId.make("antigravity-3"),
+                                model: "gemini-4-neon",
+                              },
+                              accountRouting: { mode: "auto" as const, poolId },
+                              latestRunId: failedRunId,
+                              latestRunCompletedAt: DateTime.makeUnsafe("2026-07-01T08:59:30.000Z"),
+                              updatedAt: DateTime.makeUnsafe("2026-07-01T08:59:30.000Z"),
+                              usageLimitResetAt: null,
+                              limitKind: "quota" as const,
+                              hasPendingBackgroundTasks,
+                              limitRecovery: null,
+                              snoozedUntil: null,
+                            },
+                          ],
+                    ),
+                  ),
+                countActiveRunsByProviderInstance: () => Effect.succeed(new Map()),
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    thread: { worktreePath: "/tmp/wt/bg-hold" },
+                    turnItems: [
+                      {
+                        id: TurnItemId.make("item:user"),
+                        threadId,
+                        runId: failedRunId,
+                        providerThreadId: ProviderThreadId.make("pt:1"),
+                        providerTurnId: null,
+                        providerItemId: null,
+                        ordinal: 1,
+                        status: "completed",
+                        type: "user_message",
+                        messageId: MessageId.make("msg:user"),
+                        createdBy: "user",
+                        creationSource: "client",
+                        inputIntent: "message",
+                        text: "Finish the migration cleanly",
+                        attachments: [],
+                        createdAt: nowUtc,
+                        updatedAt: nowUtc,
+                      },
+                      {
+                        id: TurnItemId.make("item:tool"),
+                        threadId,
+                        runId: failedRunId,
+                        providerThreadId: ProviderThreadId.make("pt:1"),
+                        providerTurnId: null,
+                        providerItemId: null,
+                        ordinal: 2,
+                        status: "in_progress",
+                        type: "dynamic_tool",
+                        toolName: TrimmedNonEmptyString.make("oni.pullRequests.create"),
+                        input: { title: "Migration PR" },
+                        createdAt: nowUtc,
+                        updatedAt: nowUtc,
+                      },
+                    ],
+                  } as never),
+                getLimitRecoveryCandidates: () => Effect.succeed([]),
+                getLimitRecoveryWakeAt: () => Effect.succeed(null),
+              }),
+              Layer.mock(ThreadManagement.ThreadManagementService)({
+                dispatch: (command) =>
+                  Ref.set(dispatchedAlreadyRef, true).pipe(
+                    Effect.andThen(Queue.offer(dispatched, command)),
+                    Effect.as({
+                      replayed: false,
+                      storedEvents: [
+                        {
+                          event: {
+                            type: "run.created",
+                            payload: { id: RunId.make("run:failover-2") },
+                          },
+                        },
+                      ],
+                    } as never),
+                  ),
+              }),
+              Layer.mock(Orchestrator.OrchestratorV2)({
+                streamDomainEvents: Stream.fromQueue(events),
+              }),
+              Layer.mock(ServerSettings.ServerSettingsService)({
+                getSettings: Effect.succeed({
+                  autoResumeLimitedThreads: false,
+                  snoozeLimitedThreads: false,
+                } as never),
+                streamChanges: Stream.never,
+              }),
+              Layer.mock(ProviderPoolRouter)({
+                selectFailoverTarget: (input) =>
+                  Effect.succeed({
+                    targetInstanceId: ProviderInstanceId.make("antigravity"),
+                    targetModelSelection: {
+                      ...input.currentSelection,
+                      instanceId: ProviderInstanceId.make("antigravity"),
+                    },
+                    poolId,
+                    reservationId: "res-bg-wake",
+                    reasonCode: "failover_quota" as const,
+                    sameAccountResume: false,
+                  }),
+                bindReservationToRun: (reservationId, runId) =>
+                  Ref.update(boundReservations, (all) => [...all, `${reservationId}:${runId}`]),
+                releaseReservation: () => Effect.void,
+                recordFailoverHop: () => Effect.void,
+                earliestResetForPool: () => Effect.succeed(null),
+              }),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          // Initial sweep skips the thread while background work is pending.
+          assert.equal(yield* Queue.size(dispatched), 0);
+
+          // Background subagent finishes -> emit subagent.updated -> immediate Scheduler.kick without waiting 5s!
+          yield* Ref.set(bgPendingRef, false);
+          yield* Queue.offer(events, {
+            type: "subagent.updated",
+          } as unknown as OrchestrationV2DomainEvent);
+
+          const command = yield* Queue.take(dispatched);
+          assert.equal(command.type, "message.dispatch");
+          if (command.type === "message.dispatch") {
+            assert.equal(command.threadId, threadId);
+            assert.equal(
+              command.modelSelection?.instanceId,
+              ProviderInstanceId.make("antigravity"),
+            );
+            assert.include(command.text, "Finish the migration cleanly");
+            assert.include(command.text, "oni.pullRequests.create");
+            assert.include(command.text, "outcome unknown; verify before repeating");
+          }
+          assert.deepEqual(yield* Ref.get(boundReservations), ["res-bg-wake:run:failover-2"]);
         }).pipe(Effect.provide(layer));
       }),
   );

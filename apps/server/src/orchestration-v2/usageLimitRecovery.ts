@@ -20,16 +20,24 @@ export function limitRecoveryCommand(
     thread.pendingRuntimeRequest !== null
   )
     return null;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
-  // An already-expired window reported with a fresh failure cannot start a retry loop.
-  if (
-    !Number.isFinite(resetMs) ||
-    resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
-  )
-    return null;
+  const parsedResetMs = Date.parse(thread.usageLimitResetAt);
+  const completedAtMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+  if (!Number.isFinite(parsedResetMs)) return null;
+  // Handle modest clock skew where a freshly failed provider reports a reset timestamp slightly
+  // behind our local wall clock (<=15m): schedule a bounded 60s retry instead of stranding forever.
+  // Reject genuinely stale resets (>15m older than the failure) to avoid retry loops.
+  const MAX_CLOCK_SKEW_MS = 15 * 60_000;
+  const CLOCK_SKEW_BACKOFF_MS = 60_000;
+  let resetMs = parsedResetMs;
+  let effectiveResetIso = thread.usageLimitResetAt;
+  if (parsedResetMs <= completedAtMs) {
+    if (completedAtMs - parsedResetMs > MAX_CLOCK_SKEW_MS) return null;
+    resetMs = completedAtMs + CLOCK_SKEW_BACKOFF_MS;
+    effectiveResetIso = DateTime.formatIso(DateTime.makeUnsafe(resetMs));
+  }
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
   const recovery = thread.limitRecovery;
-  if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
+  if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== effectiveResetIso) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     if (!autoResume && (!snooze || resetMs <= nowMs)) return null;
     return {
@@ -38,7 +46,7 @@ export function limitRecoveryCommand(
       threadId: thread.id,
       limitRecovery: {
         runId: thread.latestRunId,
-        resetAt: thread.usageLimitResetAt,
+        resetAt: effectiveResetIso,
         autoResume,
         snooze: snooze && resetMs > nowMs,
       },

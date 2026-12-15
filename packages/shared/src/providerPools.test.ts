@@ -1,23 +1,54 @@
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolConfig,
   ProviderPoolId,
   type ServerProvider,
+  TrimmedNonEmptyString,
 } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  applyProviderPoolMutation,
+  computeProviderIdentityHash,
+  dynamicWeeklyReservePercent,
   earliestPoolResetAt,
+  evaluateVoluntaryThreadMove,
   IMPLICIT_ANTIGRAVITY_POOL_ID,
   IMPLICIT_CLAUDE_MANAGED_POOL_ID,
+  IMPLICIT_CLAUDE_PERSONAL_POOL_ID,
   isProviderEligibleForAutoPool,
+  mergeProviderPoolsPreservingV2,
+  providerAccountIdentityKey,
+  providerAllowsFullBurn,
   providerHeadroom,
   rankPoolMembers,
   resolveEffectiveProviderPools,
   resolveLimitRecoveryPoolSuggestion,
 } from "./providerPools.ts";
+import { exhaustedUsageWindow } from "./usageLimits.ts";
 
 const NOW = Date.parse("2026-12-12T10:00:00.000Z");
+
+// Frozen v0.40 mobile schema: strict closed literals for mode & member role, ignoring additive fields.
+const FrozenV040PoolMember = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  role: Schema.Literals(["primary", "spillover", "manual_only"]),
+});
+const FrozenV040PoolConfig = Schema.Struct({
+  driver: ProviderDriverKind,
+  label: Schema.optional(TrimmedNonEmptyString),
+  mode: Schema.Literals(["balanced_headroom", "priority_drain", "manual"]),
+  autoFailover: Schema.Boolean,
+  preferSameEgressZone: Schema.Boolean,
+  softReservePercent: Schema.optional(Schema.Number),
+  maxConcurrentRuns: Schema.optional(Schema.Number),
+  members: Schema.Array(FrozenV040PoolMember),
+});
+const encodeProviderPoolConfig = Schema.encodeSync(ProviderPoolConfig);
+const decodeFrozenV040PoolConfig = Schema.decodeUnknownSync(FrozenV040PoolConfig);
 
 function makeProvider(
   overrides: Omit<Partial<ServerProvider>, "instanceId" | "driver"> & {
@@ -134,8 +165,9 @@ describe("providerPools", () => {
     });
 
     const claudePool = pools.find((p) => p.poolId === IMPLICIT_CLAUDE_MANAGED_POOL_ID);
-    expect(claudePool?.mode).toBe("priority_drain");
-    expect(claudePool?.autoFailover).toBe(false);
+    expect(claudePool?.mode).toBe("balanced_headroom");
+    expect(claudePool?.autoFailover).toBe(true);
+    expect(claudePool?.allowCrossZoneSpillover).toBe(false);
     expect(claudePool?.members.map((m) => m.instanceId)).toEqual([
       "claudeAgent",
       "claudeAu",
@@ -205,9 +237,18 @@ describe("providerPools", () => {
       purpose: "failover",
     });
 
-    // Even though claudeAu is primary with 0% used and claudeTeam is spillover with 40% used,
-    // same-zone (default VN) failover wins first to minimize cross-region hops.
-    expect(ranked.map((r) => r.member.instanceId)).toEqual(["claudeTeam", "claudeAu"]);
+    // Hard egress-zone filter blocks cross-region automatic failover by default (anti-linkage).
+    expect(ranked.map((r) => r.member.instanceId)).toEqual(["claudeTeam"]);
+
+    // When allowCrossZoneSpillover is explicitly opted in, AU becomes eligible as a lower-priority candidate.
+    const crossZoneAllowed = rankPoolMembers({
+      pool: { ...pools[0]!, allowCrossZoneSpillover: true },
+      nowMs: NOW,
+      currentInstanceId: ProviderInstanceId.make("claudeAgent"),
+      preferredEgressZone: "default",
+      purpose: "failover",
+    });
+    expect(crossZoneAllowed.map((r) => r.member.instanceId)).toEqual(["claudeAu", "claudeTeam"]);
   });
 
   it("computes model-family-aware Antigravity headroom and balances parallel delegates", () => {
@@ -434,5 +475,612 @@ describe("providerPools", () => {
     expect(staleSuggestion?.targetProvider.instanceId).toBe("claudeAu");
     expect(staleSuggestion?.stale).toBe(true);
     expect(staleSuggestion?.headroomPercent).toBeNull();
+  });
+
+  it("enforces strict 4-tier Burn First > Balanced > Reserve > Paused order with 0% Burn First barrier and no concurrency dilution", () => {
+    const family = makeProvider({
+      instanceId: "antigravity-3",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [
+          { id: "gemini-5h", kind: "session", label: "5h", usedPercent: 96 },
+          { id: "gemini-weekly", kind: "weekly", label: "7d", usedPercent: 95 },
+        ],
+      },
+    });
+    const personal1 = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "p1@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "5h", usedPercent: 10 }],
+      },
+    });
+    const backup = makeProvider({
+      instanceId: "antigravity-2",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "backup@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "5h", usedPercent: 0 }],
+      },
+    });
+    const paused = makeProvider({
+      instanceId: "antigravity-4",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "paused@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "5h", usedPercent: 0 }],
+      },
+    });
+
+    const [pool] = resolveEffectiveProviderPools({
+      settings: {
+        providerPools: {
+          [ProviderPoolId.make("antigravity-accounts")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            mode: "priority_drain",
+            autoFailover: true,
+            members: [
+              {
+                instanceId: ProviderInstanceId.make("antigravity-3"),
+                role: "primary",
+                tier: "burn_first",
+              },
+              {
+                instanceId: ProviderInstanceId.make("antigravity"),
+                role: "primary",
+                tier: "balanced",
+              },
+              {
+                instanceId: ProviderInstanceId.make("antigravity-2"),
+                role: "spillover",
+                tier: "reserve",
+              },
+              {
+                instanceId: ProviderInstanceId.make("antigravity-4"),
+                role: "manual_only",
+                tier: "paused",
+              },
+            ],
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+      providers: [family, personal1, backup, paused],
+    });
+
+    // Even at 96% used with 4 active runs, Burn First drains to 100% before touching Balanced/Reserve.
+    const ranked = rankPoolMembers({
+      pool: pool!,
+      model: "gemini-4-neon",
+      nowMs: NOW,
+      activeRunsByInstance: new Map([[ProviderInstanceId.make("antigravity-3"), 4]]),
+      purpose: "delegate",
+    });
+    expect(ranked.map((r) => r.member.instanceId)).toEqual([
+      "antigravity-3",
+      "antigravity",
+      "antigravity-2",
+    ]);
+    expect(ranked[0]?.reasonCode).toBe("burn_first");
+    expect(ranked[0]?.tierClass).toBe(0);
+
+    // Utility traffic (titles/compaction) never enters Reserve.
+    const utilityRanked = rankPoolMembers({
+      pool: pool!,
+      model: "gemini-4-neon",
+      nowMs: NOW,
+      purpose: "utility",
+      workload: "utility",
+    });
+    expect(utilityRanked.map((r) => r.member.instanceId)).toEqual(["antigravity-3", "antigravity"]);
+  });
+
+  it("loosens 7d reserve monotonically and harvests expiring weekly quota before fresher siblings", () => {
+    const sevenDaysMs = 7 * 24 * 60 * 60_000;
+    expect(dynamicWeeklyReservePercent(NOW + sevenDaysMs, NOW, sevenDaysMs)).toBe(15);
+    expect(dynamicWeeklyReservePercent(NOW + sevenDaysMs / 2, NOW, sevenDaysMs)).toBe(7.5);
+    expect(dynamicWeeklyReservePercent(NOW + 12 * 60 * 60_000, NOW, sevenDaysMs)).toBe(3);
+
+    const expiringSoon = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "expiring@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "7d",
+            usedPercent: 60,
+            resetsAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 10 * 60 * 60_000)),
+          },
+        ],
+      },
+    });
+    const freshWeek = makeProvider({
+      instanceId: "antigravity-2",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "fresh@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "7d",
+            usedPercent: 10,
+            resetsAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 6 * 24 * 60 * 60_000)),
+          },
+        ],
+      },
+    });
+    const [pool] = resolveEffectiveProviderPools({
+      settings: undefined,
+      providers: [expiringSoon, freshWeek],
+    });
+    const ranked = rankPoolMembers({
+      pool: pool!,
+      model: "gemini-4-neon",
+      nowMs: NOW,
+      purpose: "new_thread",
+    });
+    expect(ranked[0]?.member.instanceId).toBe("antigravity");
+    expect(ranked[0]?.reasonCode).toBe("balanced_expiring_quota");
+  });
+
+  it("ignores Claude monthly_spend at 100% when plan windows still have headroom (D17) and guards overage Burn First", () => {
+    const claudeWithSpend = makeProvider({
+      instanceId: "claude-personal-1",
+      driver: "claudeAgent",
+      auth: { status: "authenticated", type: "max", email: "a@example.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        overageState: "on",
+        windows: [
+          { id: "five_hour", kind: "session", label: "5h", usedPercent: 25 },
+          { id: "seven_day", kind: "weekly", label: "7d", usedPercent: 40 },
+          { id: "monthly_spend", kind: "monthly", label: "Monthly spend", usedPercent: 100 },
+        ],
+      },
+    });
+    const claudeZeroCap = makeProvider({
+      instanceId: "claude-personal-2",
+      driver: "claudeAgent",
+      auth: { status: "authenticated", type: "max", email: "b@example.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        zeroSpendCap: true,
+        overageState: "zero_cap",
+        windows: [{ id: "five_hour", kind: "session", label: "5h", usedPercent: 98 }],
+      },
+    });
+
+    expect(exhaustedUsageWindow(claudeWithSpend, NOW, "claude-opus-5-5")).toBeUndefined();
+    expect(providerHeadroom(claudeWithSpend, NOW, "claude-opus-5-5").exhausted).toBe(false);
+    expect(providerAllowsFullBurn(claudeWithSpend)).toBe(false);
+    expect(providerAllowsFullBurn(claudeZeroCap)).toBe(true);
+
+    // Synthesizes implicit personal Claude pool when 2+ personal subscription accounts exist.
+    const pools = resolveEffectiveProviderPools({
+      settings: undefined,
+      providers: [claudeWithSpend, claudeZeroCap],
+    });
+    expect(pools.some((p) => p.poolId === IMPLICIT_CLAUDE_PERSONAL_POOL_ID)).toBe(true);
+  });
+
+  it("binds synced Burn First members by non-PII identityHash and downgrades mismatches safely", () => {
+    const familyOnMacMini = makeProvider({
+      instanceId: "antigravity-3",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
+    });
+    const familyHash = computeProviderIdentityHash(providerAccountIdentityKey(familyOnMacMini));
+
+    // On MacBook Pro, family account lives on `antigravity-1` while `antigravity-3` is personal.
+    const familyOnMacBook = makeProvider({
+      instanceId: "antigravity-1",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
+    });
+    const personalOnMacBook = makeProvider({
+      instanceId: "antigravity-3",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "private@gmail.com" },
+    });
+
+    const [reboundPool] = resolveEffectiveProviderPools({
+      settings: {
+        providerPools: {
+          [ProviderPoolId.make("antigravity-accounts")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            mode: "priority_drain",
+            autoFailover: true,
+            members: [
+              {
+                instanceId: ProviderInstanceId.make("antigravity-3"),
+                role: "primary",
+                tier: "burn_first",
+                identityHash: familyHash,
+              },
+            ],
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+      providers: [familyOnMacBook, personalOnMacBook],
+    });
+    expect(reboundPool?.members[0]?.instanceId).toBe("antigravity-1");
+    expect(reboundPool?.members[0]?.tier).toBe("burn_first");
+
+    // If family account is absent on MacBook and only mismatched `antigravity-3` exists, downgrade to balanced.
+    const [downgradedPool] = resolveEffectiveProviderPools({
+      settings: {
+        providerPools: {
+          [ProviderPoolId.make("antigravity-accounts")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            mode: "priority_drain",
+            autoFailover: true,
+            members: [
+              {
+                instanceId: ProviderInstanceId.make("antigravity-3"),
+                role: "primary",
+                tier: "burn_first",
+                identityHash: familyHash,
+              },
+            ],
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+      providers: [personalOnMacBook],
+    });
+    expect(downgradedPool?.members[0]?.tier).toBe("balanced");
+    expect(downgradedPool?.members[0]?.identityMismatch).toBe(true);
+  });
+
+  it("enforces Cold-Cache, Fidelity, and Epoch invariants on voluntary Snap-Back", () => {
+    const family = makeProvider({
+      instanceId: "antigravity-3",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
+    });
+    const personal = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
+    });
+    const [pool] = resolveEffectiveProviderPools({
+      settings: {
+        providerPools: {
+          [ProviderPoolId.make("antigravity-accounts")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            mode: "priority_drain",
+            autoFailover: true,
+            snapBackMode: "next_turn",
+            members: [
+              {
+                instanceId: ProviderInstanceId.make("antigravity-3"),
+                role: "primary",
+                tier: "burn_first",
+              },
+              {
+                instanceId: ProviderInstanceId.make("antigravity"),
+                role: "primary",
+                tier: "balanced",
+              },
+            ],
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+      providers: [family, personal],
+    });
+    const ranked = rankPoolMembers({ pool: pool!, nowMs: NOW, purpose: "next_turn" });
+    const burnCandidate = ranked[0]!;
+    const balancedCandidate = ranked[1]!;
+
+    // Warm prompt cache on B-born thread: never move voluntarily.
+    expect(
+      evaluateVoluntaryThreadMove({
+        currentInstanceId: ProviderInstanceId.make("antigravity"),
+        bestCandidate: burnCandidate,
+        currentCandidate: balancedCandidate,
+        currentUnusable: false,
+        snapBackMode: "next_turn",
+        sameContinuationKey: false,
+        targetHasNativeThread: false,
+        contextFitsHandoffBudget: true,
+        promptCacheWarm: true,
+        alreadyMovedInEpoch: false,
+      }).shouldMove,
+    ).toBe(false);
+
+    // Cold cache + fits handoff budget: snap back to Burn First!
+    expect(
+      evaluateVoluntaryThreadMove({
+        currentInstanceId: ProviderInstanceId.make("antigravity"),
+        bestCandidate: burnCandidate,
+        currentCandidate: balancedCandidate,
+        currentUnusable: false,
+        snapBackMode: "next_turn",
+        sameContinuationKey: false,
+        targetHasNativeThread: false,
+        contextFitsHandoffBudget: true,
+        promptCacheWarm: false,
+        alreadyMovedInEpoch: false,
+      }),
+    ).toEqual({ shouldMove: true, reasonCode: "snap_back_burn_first", suggestBanner: false });
+
+    // Existing native thread on A (A->B->A delta): snap back immediately even if B is warm!
+    expect(
+      evaluateVoluntaryThreadMove({
+        currentInstanceId: ProviderInstanceId.make("antigravity"),
+        bestCandidate: burnCandidate,
+        currentCandidate: balancedCandidate,
+        currentUnusable: false,
+        snapBackMode: "next_turn",
+        sameContinuationKey: false,
+        targetHasNativeThread: true,
+        contextFitsHandoffBudget: false,
+        promptCacheWarm: true,
+        alreadyMovedInEpoch: false,
+      }),
+    ).toEqual({ shouldMove: true, reasonCode: "snap_back_delta", suggestBanner: false });
+
+    // Deep B-born thread exceeding handoff budget: stay safe on B and suggest banner instead of silent loss.
+    expect(
+      evaluateVoluntaryThreadMove({
+        currentInstanceId: ProviderInstanceId.make("antigravity"),
+        bestCandidate: burnCandidate,
+        currentCandidate: balancedCandidate,
+        currentUnusable: false,
+        snapBackMode: "next_turn",
+        sameContinuationKey: false,
+        targetHasNativeThread: false,
+        contextFitsHandoffBudget: false,
+        promptCacheWarm: false,
+        alreadyMovedInEpoch: false,
+      }),
+    ).toEqual({ shouldMove: false, reasonCode: "warm_cache_kept", suggestBanner: true });
+
+    // Already moved in this epoch: never oscillate!
+    expect(
+      evaluateVoluntaryThreadMove({
+        currentInstanceId: ProviderInstanceId.make("antigravity"),
+        bestCandidate: burnCandidate,
+        currentCandidate: balancedCandidate,
+        currentUnusable: false,
+        snapBackMode: "next_turn",
+        sameContinuationKey: true,
+        targetHasNativeThread: true,
+        contextFitsHandoffBudget: true,
+        promptCacheWarm: false,
+        alreadyMovedInEpoch: true,
+      }).shouldMove,
+    ).toBe(false);
+  });
+
+  it("preserves frozen v0.40 wire compatibility and protects v2.2 fields from legacy mobile whole-pool writes (D14)", () => {
+    const p1 = makeProvider({
+      instanceId: "antigravity-3",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "thangleez102@gmail.com" },
+    });
+    const p2 = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "private@gmail.com" },
+    });
+    const p3 = makeProvider({
+      instanceId: "antigravity-2",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "backup@gmail.com" },
+    });
+
+    const created = applyProviderPoolMutation({
+      providerPools: {},
+      providers: [p1, p2, p3],
+      mutation: {
+        op: "createPool",
+        poolId: IMPLICIT_ANTIGRAVITY_POOL_ID,
+        driver: ProviderDriverKind.make("antigravity"),
+        label: TrimmedNonEmptyString.make("Antigravity Accounts"),
+        members: [
+          { instanceId: p1.instanceId },
+          { instanceId: p2.instanceId },
+          { instanceId: p3.instanceId },
+        ],
+      },
+    });
+    const withBurn = applyProviderPoolMutation({
+      providerPools: created.providerPools,
+      providers: [p1, p2, p3],
+      mutation: {
+        op: "setMemberTier",
+        poolId: created.poolId,
+        instanceId: p1.instanceId,
+        tier: "burn_first",
+      },
+    });
+    const withPaused = applyProviderPoolMutation({
+      providerPools: withBurn.providerPools,
+      providers: [p1, p2, p3],
+      mutation: {
+        op: "setMemberTier",
+        poolId: created.poolId,
+        instanceId: p3.instanceId,
+        tier: "paused",
+      },
+    });
+    const withOptions = applyProviderPoolMutation({
+      providerPools: withPaused.providerPools,
+      providers: [p1, p2, p3],
+      mutation: {
+        op: "updatePoolPolicy",
+        poolId: created.poolId,
+        allowCrossZoneSpillover: true,
+        snapBackMode: "next_turn",
+      },
+    });
+
+    const v2Pool = withOptions.pool!;
+    // 1. Current schema round-trips cleanly.
+    const encoded = encodeProviderPoolConfig(v2Pool);
+    // 2. Frozen v0.40 client decodes cleanly (every legacy literal is strictly valid!).
+    const decodedByV040 = decodeFrozenV040PoolConfig(encoded);
+    expect(decodedByV040.mode).toBe("priority_drain");
+    expect(decodedByV040.members.map((m) => [m.instanceId, m.role])).toEqual([
+      ["antigravity-3", "primary"],
+      ["antigravity", "primary"],
+      ["antigravity-2", "manual_only"],
+    ]);
+
+    // 3. When legacy v0.40 writes back the stripped pool (without tier/identityHash/snapBackMode/allowCrossZoneSpillover),
+    // mergeProviderPoolsPreservingV2 preserves all v2.2 metadata intact!
+    const merged = mergeProviderPoolsPreservingV2(withOptions.providerPools, {
+      [created.poolId]: decodedByV040 as unknown as ProviderPoolConfig,
+    });
+    const preserved = merged[created.poolId]!;
+    expect(preserved.allowCrossZoneSpillover).toBe(true);
+    expect(preserved.snapBackMode).toBe("next_turn");
+    expect(preserved.members[0]?.tier).toBe("burn_first");
+    expect(preserved.members[0]?.identityHash).toBe(
+      computeProviderIdentityHash(providerAccountIdentityKey(p1)),
+    );
+    expect(preserved.members[2]?.tier).toBe("paused");
+  });
+
+  it("handles all 8 atomic applyProviderPoolMutation ops deterministically and guards Managed Claude from burn_first", () => {
+    const agy1 = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "a@gmail.com" },
+    });
+    const agy2 = makeProvider({
+      instanceId: "antigravity-2",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "b@gmail.com" },
+    });
+    const claudeMain = makeProvider({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      managedPool: { pool: "main", egressZone: "default" },
+    });
+
+    const s1 = applyProviderPoolMutation({
+      providerPools: {},
+      providers: [agy1, agy2],
+      mutation: {
+        op: "createPool",
+        poolId: IMPLICIT_ANTIGRAVITY_POOL_ID,
+        driver: ProviderDriverKind.make("antigravity"),
+        label: TrimmedNonEmptyString.make("Antigravity"),
+        members: [{ instanceId: agy1.instanceId }],
+      },
+    });
+    expect(s1.pool?.members.map((m) => m.instanceId)).toEqual(["antigravity"]);
+
+    const s2 = applyProviderPoolMutation({
+      providerPools: s1.providerPools,
+      providers: [agy1, agy2],
+      mutation: {
+        op: "enrollMember",
+        poolId: s1.poolId,
+        instanceId: agy2.instanceId,
+        tier: "reserve",
+      },
+    });
+    expect(s2.pool?.members.map((m) => [m.instanceId, m.tier, m.role])).toEqual([
+      ["antigravity", "balanced", "primary"],
+      ["antigravity-2", "reserve", "spillover"],
+    ]);
+
+    const s2b = applyProviderPoolMutation({
+      providerPools: s2.providerPools,
+      providers: [agy1, agy2],
+      mutation: {
+        op: "updateMember",
+        poolId: s1.poolId,
+        instanceId: agy2.instanceId,
+        maxConcurrentRuns: 2,
+      },
+    });
+    expect(s2b.pool?.members[1]?.maxConcurrentRuns).toBe(2);
+
+    const s3 = applyProviderPoolMutation({
+      providerPools: s2b.providerPools,
+      providers: [agy1, agy2],
+      mutation: {
+        op: "reorderMembers",
+        poolId: s1.poolId,
+        orderedInstanceIds: [agy2.instanceId, agy1.instanceId],
+      },
+    });
+    expect(s3.pool?.members.map((m) => m.instanceId)).toEqual(["antigravity-2", "antigravity"]);
+
+    const s4 = applyProviderPoolMutation({
+      providerPools: s3.providerPools,
+      providers: [agy1, agy2],
+      mutation: {
+        op: "removeMember",
+        poolId: s1.poolId,
+        instanceId: agy2.instanceId,
+      },
+    });
+    expect(s4.pool?.members.map((m) => m.instanceId)).toEqual(["antigravity"]);
+
+    const s5 = applyProviderPoolMutation({
+      providerPools: s4.providerPools,
+      providers: [agy1, agy2],
+      mutation: {
+        op: "deletePool",
+        poolId: s1.poolId,
+      },
+    });
+    expect(s5.pool).toBeNull();
+    expect(s5.providerPools[s1.poolId]).toBeUndefined();
+
+    // Managed Claude pool clamps burn_first to balanced (SCC owns intra-pool placement).
+    const cm1 = applyProviderPoolMutation({
+      providerPools: {},
+      providers: [claudeMain],
+      mutation: {
+        op: "createPool",
+        poolId: IMPLICIT_CLAUDE_MANAGED_POOL_ID,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        label: TrimmedNonEmptyString.make("Claude Managed"),
+        members: [{ instanceId: claudeMain.instanceId }],
+      },
+    });
+    const cm2 = applyProviderPoolMutation({
+      providerPools: cm1.providerPools,
+      providers: [claudeMain],
+      mutation: {
+        op: "setMemberTier",
+        poolId: IMPLICIT_CLAUDE_MANAGED_POOL_ID,
+        instanceId: claudeMain.instanceId,
+        tier: "burn_first",
+      },
+    });
+    expect(cm2.pool?.members[0]?.tier).toBe("balanced");
+  });
+
+  it("property gate: dynamicWeeklyReservePercent is monotonically non-increasing as reset approaches", () => {
+    const windowMs = 7 * 24 * 60 * 60_000;
+    let previous = Infinity;
+    for (let hoursLeft = 168; hoursLeft >= 0; hoursLeft -= 1) {
+      const reserve = dynamicWeeklyReservePercent(hoursLeft * 60 * 60_000, windowMs);
+      expect(reserve).toBeLessThanOrEqual(previous);
+      expect(reserve).toBeGreaterThanOrEqual(3);
+      expect(reserve).toBeLessThanOrEqual(15);
+      previous = reserve;
+    }
   });
 });

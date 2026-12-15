@@ -1734,11 +1734,12 @@ const make = Effect.gen(function* () {
                 : { outputSchema: input.initialMessage.outputSchema }),
               ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
             };
-      // Resolve Auto-routed new threads at launch time so drafts created earlier pick fresh headroom.
+      // Resolve Auto-routed new threads (including reused empty drafts — fixes D15!) at launch time
+      // so drafts created earlier pick fresh headroom. Omitted `accountRouting` defaults to Auto on
+      // any non-manual pool; explicit `mode: "pinned"` is always respected.
       const routedLaunch =
-        input.reuseExistingThread !== true &&
         Option.isNone(launchReceipt) &&
-        input.accountRouting?.mode === "auto" &&
+        input.accountRouting?.mode !== "pinned" &&
         Option.isSome(poolRouterOption)
           ? yield* projections.countActiveRunsByProviderInstance().pipe(
               Effect.orElseSucceed(() => undefined),
@@ -1747,6 +1748,7 @@ const make = Effect.gen(function* () {
                   modelSelection: input.modelSelection,
                   accountRouting: input.accountRouting,
                   projectId: input.projectId,
+                  threadId: candidateThreadId,
                   activeRunsByInstance,
                 }),
               ),
@@ -1758,7 +1760,7 @@ const make = Effect.gen(function* () {
         routedLaunch?.accountRouting !== undefined
           ? routedLaunch.accountRouting
           : input.accountRouting;
-      // A reused draft takes the launch's workspace, as a new thread does.
+      // A reused draft takes the launch's workspace AND freshly routed model/pool assignment.
       const claimDispatch =
         input.reuseExistingThread === true
           ? threads.dispatch({
@@ -1880,12 +1882,26 @@ const make = Effect.gen(function* () {
           keptRunId ??
           (runCreated?.event.type === "run.created" ? runCreated.event.payload.id : null);
         if (runId === null) {
+          if (routedLaunch?.reservationId && Option.isSome(poolRouterOption)) {
+            yield* poolRouterOption.value
+              .releaseReservation(routedLaunch.reservationId)
+              .pipe(Effect.ignore);
+          }
           return yield* mapError(
             input,
             "dispatch-message",
             threadId,
           )("Initial message was accepted without a durable run.");
         }
+        if (routedLaunch?.reservationId && Option.isSome(poolRouterOption)) {
+          yield* poolRouterOption.value
+            .bindReservationToRun(routedLaunch.reservationId, runId)
+            .pipe(Effect.ignore);
+        }
+      } else if (routedLaunch?.reservationId && Option.isSome(poolRouterOption)) {
+        yield* poolRouterOption.value
+          .releaseReservation(routedLaunch.reservationId)
+          .pipe(Effect.ignore);
       }
 
       // Fork preparation before the full projection read; it is only part of the reply.

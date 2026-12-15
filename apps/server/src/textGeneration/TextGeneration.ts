@@ -8,12 +8,14 @@ import {
   resolveProjectProviderInstanceEnabled,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { exhaustedUsageWindow } from "@onicode/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@onicode/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@onicode/provider-core/server/textGeneration";
 import { TextGenerationError } from "@onicode/contracts";
 
+import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@onicode/provider-core/server/driver";
@@ -93,6 +95,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  const poolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -152,7 +155,49 @@ export const make = Effect.gen(function* () {
       (selected !== undefined &&
         selected.status === "error" &&
         (!selected.installed || selected.auth.status === "unauthenticated"));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    // Pool-first utility routing (v2.2): try same pool & model first (Burn First -> expiring
+    // Balanced -> healthy Balanced; never Reserve; doubles as zero-latency Unproven canary) before
+    // falling back to another driver.
+    let utilityCanary:
+      | { readonly identityKey: string; readonly scope: string; readonly token: string }
+      | undefined;
+    if (Option.isSome(poolRouterOption) && !cannotInvestigate && !off && !cannotGenerateText) {
+      const utilityPick = yield* poolRouterOption.value
+        .selectForUtility({
+          modelSelection: selection,
+          projectId: projectId ?? null,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (utilityPick !== null) {
+        const pickedProvider = snapshots.find(
+          (provider) => provider.instanceId === utilityPick.modelSelection.instanceId,
+        );
+        const pickedCanRun =
+          pickedProvider !== undefined &&
+          isProviderTextGenerationCapable(pickedProvider) &&
+          pickedProvider.models.find((m) => m.slug === utilityPick.modelSelection.model)
+            ?.supportsTextGeneration !== false &&
+          (operation !== "generateReviewGuide" || investigates(pickedProvider.instanceId));
+        if (pickedCanRun) {
+          selection = utilityPick.modelSelection;
+          if (
+            utilityPick.canaryToken !== undefined &&
+            utilityPick.canaryScope !== undefined &&
+            utilityPick.canaryIdentityKey !== undefined
+          ) {
+            utilityCanary = {
+              identityKey: utilityPick.canaryIdentityKey,
+              scope: utilityPick.canaryScope,
+              token: utilityPick.canaryToken,
+            };
+          }
+        }
+      }
+    }
+    const selectedAfterPool = snapshots.find(
+      (provider) => provider.instanceId === selection.instanceId,
+    );
+    if (unusable || exhaustedUsageWindow(selectedAfterPool, now, selection.model)) {
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -202,10 +247,51 @@ export const make = Effect.gen(function* () {
           "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control & issues.",
       });
     }
-    return yield* installationGate.execute(
-      selection.instanceId,
-      resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
+    const runOnSelection = (targetSelection: ModelSelection) =>
+      installationGate.execute(
+        targetSelection.instanceId,
+        resolveInstance(registry, operation, targetSelection.instanceId).pipe(
+          Effect.flatMap((service) => invoke(service, targetSelection)),
+        ),
+      );
+    if (utilityCanary === undefined || Option.isNone(poolRouterOption)) {
+      return yield* runOnSelection(selection);
+    }
+    const poolRouter = poolRouterOption.value;
+    const activeCanary = utilityCanary;
+    return yield* runOnSelection(selection).pipe(
+      Effect.tap(() =>
+        poolRouter
+          .recordFirstOutput({
+            instanceId: selection.instanceId,
+            model: selection.model,
+            canaryToken: activeCanary.token,
+          })
+          .pipe(Effect.ignore),
+      ),
+      Effect.catch((error) =>
+        poolRouter
+          .failCanary({
+            identityKey: activeCanary.identityKey,
+            scope: activeCanary.scope,
+            token: activeCanary.token,
+          })
+          .pipe(
+            Effect.ignore,
+            Effect.andThen(
+              poolRouter
+                .selectForUtility({
+                  modelSelection: selection,
+                  projectId: projectId ?? null,
+                })
+                .pipe(Effect.orElseSucceed(() => null)),
+            ),
+            Effect.flatMap((retryPick) =>
+              retryPick !== null && retryPick.modelSelection.instanceId !== selection.instanceId
+                ? runOnSelection(retryPick.modelSelection)
+                : Effect.fail(error),
+            ),
+          ),
       ),
     );
   });
