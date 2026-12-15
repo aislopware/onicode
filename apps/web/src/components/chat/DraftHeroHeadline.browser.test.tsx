@@ -48,11 +48,6 @@ vi.mock(import("~/environments/primary/target"), async (original) => {
   };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 it("starting without a project moves focus to the newly mounted No project trigger", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {

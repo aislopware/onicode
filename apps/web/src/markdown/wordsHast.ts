@@ -142,6 +142,7 @@ const IMPLIED_END = new Map<string, { ends: ReadonlySet<string>; scope: Readonly
 const RUBY_PARTS = new Set(["rb", "rp", "rt", "rtc"]);
 const RUBY_READINGS = new Set(["rb", "rp", "rt"]);
 const isRuby = (node: Root | Element) => node.type === "element" && node.tagName === "ruby";
+const TABLE_PARTS = new Set("caption col colgroup tbody td tfoot th thead tr".split(" "));
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
@@ -278,6 +279,14 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       continue;
     }
     const inSvg = svgDepth > 0 || tagName === "svg";
+    // Table parts outside a table are ignored, as in an HTML parser; keeping them traps </p>.
+    if (
+      !inSvg &&
+      TABLE_PARTS.has(tagName) &&
+      !stack.some((node) => node.type === "element" && node.tagName === "table")
+    ) {
+      continue;
+    }
     // A ruby base, reading or bracket ends the open one inside its ruby, as an HTML parser does.
     if (!inSvg && RUBY_PARTS.has(tagName) && stack.some(isRuby)) {
       const parts = tagName === "rb" || tagName === "rtc" ? RUBY_PARTS : RUBY_READINGS;

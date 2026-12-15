@@ -23,6 +23,7 @@ import {
   createNativeReviewDiffTheme,
   NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
   reviewCommentDiffText,
+  withDynamicReviewDiffGutterWidth,
 } from "./nativeReviewDiffAdapter";
 import { buildReviewParsedDiff } from "./reviewModel";
 import { reviewCommentSectionText, type ReviewInlineComment } from "./reviewCommentSelection";
@@ -125,7 +126,16 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
     () => JSON.stringify(nativeReviewDiffTheme),
     [nativeReviewDiffTheme],
   );
-  const nativeStyleJson = JSON.stringify({ ...nativeReviewDiffStyle, wordWrap: false });
+  const nativeStyleJson = useMemo(
+    () =>
+      JSON.stringify(
+        withDynamicReviewDiffGutterWidth(
+          { ...nativeReviewDiffStyle, wordWrap: false },
+          compactNativeRows,
+        ),
+      ),
+    [compactNativeRows, nativeReviewDiffStyle],
+  );
   const nativeDiffHeight = useMemo(
     () =>
       Math.min(

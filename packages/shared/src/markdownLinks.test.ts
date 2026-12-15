@@ -210,6 +210,10 @@ describe("parseMarkdownFileLink", () => {
     expect(resolveMarkdownFileLinkTarget(href, "/Users/me/repo")).toBe(
       "/Users/me/agent-output/example/brief #final.txt:3:2",
     );
+    // Copied and rendered citations percent-encode Windows backslashes.
+    expect(resolveMarkdownFileLinkTarget("sandbox:C:%5CUsers%5Creport.md#L7", "C:\\work")).toBe(
+      "C:\\Users\\report.md:7",
+    );
   });
 
   // regression: #48823 Codex writes Windows sandbox links without a slash before the drive
@@ -519,4 +523,14 @@ describe("absoluteFilePathMatches", () => {
   ])("skips a path with `#` or `?` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
+});
+
+it("does not treat indented backticks inside a paragraph as an unclosed code fence", () => {
+  const markdown = [
+    "Paragraph start",
+    "    ```not-a-fence",
+    "",
+    "See [report](./report.md) after the paragraph.",
+  ].join("\n");
+  expect(extractMarkdownLinkHrefs(markdown)).toEqual(["./report.md"]);
 });

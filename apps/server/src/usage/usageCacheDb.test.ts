@@ -3190,7 +3190,7 @@ describe("UsageCacheDb", () => {
 
       // Case 2: Structurally malformed leftover transcript JSON (incomplete entry decode).
       const structuralBad = JSON.stringify({
-        version: 19,
+        version: 20,
         models: [],
         sessions: [],
         files: { "/bad.jsonl": { s: "nope", p: "claude", r: [], t: [] } },
@@ -3374,7 +3374,7 @@ describe("UsageCacheDb", () => {
 
       // Case B: Structurally malformed transcript JSON + valid coexisting Antigravity JSON.
       const structuralBad = JSON.stringify({
-        version: 19,
+        version: 20,
         models: [],
         sessions: [],
         files: { "/bad.jsonl": { s: "nope", p: "claude", r: [], t: [] } },

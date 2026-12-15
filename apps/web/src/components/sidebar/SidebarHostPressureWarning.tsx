@@ -5,6 +5,7 @@ import {
   type HostPressureHide,
   HostPressureDismissals,
   hideHostPressure,
+  macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@onicode/client-runtime/host-pressure-dismissals";
 import {
@@ -46,13 +47,12 @@ type Strained = {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly pressure: HostPressure;
-  /** Severe kinds this device has not hidden, most actionable first. */
+  /** Visible warnings, most actionable first. */
   readonly kinds: ReadonlyArray<HostPressureKind>;
 };
 
 const DISMISSALS_KEY = "onicode:host-pressure-dismissals";
 
-/** Only severe pressure earns a warning: a machine that is merely busy is working as intended. */
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -250,7 +250,13 @@ function KindExplanations(props: {
         </PopoverTitle>
       ) : null}
       <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
-        {kindExplanation(gt, kind, props.pressure, locale, messages)}
+        {kind === "memory" && props.pressure?.macOSMemory
+          ? messages(
+              macOSMemoryMessage(props.pressure.macOSMemory, (bytes) =>
+                formatBytes(bytes, locale, messages),
+              ),
+            )
+          : kindExplanation(gt, kind, props.pressure, locale, messages)}
       </p>
     </div>
   ));
@@ -262,6 +268,8 @@ function MachinesDetails(props: {
   readonly onNavigate: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
     props.strained.some((entry) => entry.kinds.includes(kind)),
   );
@@ -274,6 +282,15 @@ function MachinesDetails(props: {
           {kinds.length > 1 ? (
             <p className="mt-0.5 text-2xs text-muted-foreground">
               {[...new Set(entry.kinds.map((kind) => kindTitle(gt, kind, null)))].join(" · ")}
+            </p>
+          ) : null}
+          {entry.kinds.includes("memory") && entry.pressure.macOSMemory ? (
+            <p className="mt-1 text-2xs text-muted-foreground">
+              {m(
+                macOSMemoryMessage(entry.pressure.macOSMemory, (bytes) =>
+                  formatBytes(bytes, locale, m),
+                ),
+              )}
             </p>
           ) : null}
           <AgentList

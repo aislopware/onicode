@@ -9609,29 +9609,6 @@
   "6392f9e0f61ae70c": "Aún no hay proyectos",
   "19df05d390e2c3ae": "Mostrar todos los proyectos",
   "84fa7d3765db7e84": "Aún no hay hilos",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " solicitud lleva"],
-        "other": [["count"], " solicitudes llevan"]
-      }
-    ],
-    " esperando más de ",
-    ["thresholdSeconds"],
-    " s."
-  ],
-  "f9bc0acb1ca61d7a": "Ocultar solicitudes",
-  "6e31427d97fded16": "Mostrar solicitudes",
-  "c53fad41bd81565b": "Algunas solicitudes van lentas",
-  "66a2c5194e53910c": [
-    "Iniciado ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -10057,8 +10034,6 @@
     },
     " más en Elementos vinculados"
   ],
-  "56f37ff8ca568059": "pila",
-  "6831e9a46cbd8939": "cadena",
   "3326a14ee3ac5341": "Añadir al chat",
   "54346cbaeca965aa": "Copiar",
   "e210444d674a40d1": "Pegar",
@@ -15232,7 +15207,6 @@
   "f0e72f780902f355": "URL de la pull request o #42",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "49c4ec00e1d9271b": "Adjunta una pull request a este hilo por su URL, o por su número para el repositorio de este hilo.",
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "df7748381aa2e73b": [
     "No se pudo copiar el número de la ",
@@ -16906,25 +16880,6 @@
   "4b45e056cfaefaf6": "Descartar del hilo",
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
-  "7079fde621bea037": [
-    [
-      "openCount",
-      "plural",
-      {
-        "one": [["openCount"], " abierta"],
-        "other": [["openCount"], " abiertas"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " vinculada"],
-        "other": [["linkCount"], " vinculadas"]
-      }
-    ]
-  ],
   "106c1bf3308a8c33": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos",
   "15a560968264b0ed": "Abrir",
   "a4e0e1e0bad3dcd8": "No hay pull requests vinculadas",
@@ -19222,7 +19177,6 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
-  "450a2adc716f74ab": "Mantén juntos en la barra lateral los hilos relacionados de esta máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Mientras está desactivado, sus hilos conservan sus grupos, pero nada los muestra.",
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "d15c3375b72fa1de": "Muestra los hilos de las carpetas en dos líneas: el título y, debajo, los elementos que colocas en la tarjeta de hilo de la barra lateral en Apariencia.",
   "6601877529f4e924": "Filas de carpeta en dos líneas",
@@ -19478,7 +19432,7 @@
   ],
   "c4119dc5135ee61b": "Buscar ámbitos o notas",
   "30ace1d1f40a393f": "Buscar repositorios o notas…",
-  "7396d44bd1e6a2d7": "Limpiar búsqueda",
+  "7396d44bd1e6a2d7": "Borrar búsqueda",
   "db54cc84af3c4999": "Repositorios activos",
   "7ad760331c9ae2b1": [
     [
@@ -24184,7 +24138,6 @@
   "97159b8f9c3349a4": "uso cuota límite de uso restablecer recuperar continuar",
   "cac7d70a0cd22347": "ocultar agrupar en ejecución seguimiento hilos bandeja de entrada barra lateral estante en curso",
   "743dda5e37bdd614": "beta carpetas proyecto árbol barra lateral clásica",
-  "cb6e8342b756a092": "beta grupo hilos relacionados barra lateral máquinas",
   "43eeee8c6cc810b8": "beta barra lateral simple boring sidebar filas de carpetas multilínea rama pull request detalles",
   "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
   "87826b0c9c56666e": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso zen solo respuestas finales",
@@ -25963,5 +25916,113 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "4664bc74668eba7f": "Pregunta",
+  "495fcf43280549d1": [["provider"], " necesita una respuesta"],
+  "f2491d1cd8ba6272": "El agente necesita una respuesta",
+  "36cb362e5532a52c": "Desactivar la barra lateral simple",
+  "2538540e3b2f58ed": "Activar la barra lateral simple",
+  "f123603fdca4349c": "Comprobaciones con fallos",
+  "f73f0112ae73e143": "Tu revisión",
+  "a96d64f451f486ff": "Comprobaciones en curso",
+  "c4da46c1c7f9360f": "Revisión requerida",
+  "8bab2d861adc005b": "Lista para fusionar",
+  "6b283ade3bc91978": "Comprobaciones superadas",
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
+      }
+    ]
+  ],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quiere fusionar en ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "4d6f7abb7c73b034": "Pila",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
+  "df402692553d8fd4": "Otra salida",
+  "163de303cac06994": "En la barra lateral, elige «Añadir a un grupo…» o «Mover a un grupo…» (en «Organizar» si aparece). Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
+  "5e44213d3518a6cd": "beta grupo hilos relacionados barra lateral máquinas añadir a un grupo mover a un grupo organizar por tema proyectos bifurcaciones subagentes",
+  "ae5217891f33d8de": "Acceso del agente 24 h",
+  "e2e8254c030c566c": "Oculto para el agente",
+  "a1cf50ddc345b7f3": "Buscar hilos archivados",
+  "17465962a6b31078": "No hay hilos archivados que coincidan",
+  "bf48d23c0e9359d6": "Prueba otro título, proyecto o entorno.",
+  "dff03ea9a1e7f90c": "Cerrar el panel derecho",
+  "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
+  "c38ec1ad5100c82e": "Se requiere una actualización manual",
+  "bfd4ecb7c3b3287e": "Abrir descargas",
+  "430e1cb20d083490": [
+    "Actualiza Onicode a la versión ",
+    ["version"],
+    " manualmente en este equipo."
+  ],
+  "902921ef8be25448": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de Onicode.",
+  "548991cdbcfca669": [
+    "Los agentes locales y sus herramientas usan unos ",
+    ["usage"],
+    ". macOS puede incluirlos en el consumo de memoria de Onicode."
+  ]
 }

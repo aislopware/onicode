@@ -101,6 +101,8 @@ chmod +x ./Onicode.AppImage
 After its first update, the AppImage is named `Onicode.AppImage` (`Onicode-arm64.AppImage`
 on ARM) in the same folder and keeps that name through later updates. Point
 launchers and shortcuts there; the downloaded filename keeps working as a link to it.
+Extracted AppImage copies cannot update themselves — if you extracted the app,
+point your shortcut to the original AppImage or install the `.deb` on Debian or Ubuntu.
 
 On Debian and Ubuntu, add Onicode's APT repository once, and `apt upgrade` keeps
 it current with the rest of the system:

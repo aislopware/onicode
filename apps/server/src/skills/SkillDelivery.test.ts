@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -91,29 +92,63 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
       ),
   );
 
-  it.effect("gives Antigravity the thread's skills and hides every switched-off name", () =>
-    withDelivery((delivery) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const home = path.dirname(delivery.storeRoot);
-        const deploy = yield* skillIn(home, "deploy");
-        const review = yield* skillIn(home, "review");
-        const view = yield* delivery.antigravity({
-          skills: [deploy, review],
-          disabled: ["review", "grill-me"],
-        });
-        const agents = path.join(view!.directory, ".agents");
-        assert.deepStrictEqual(yield* fs.readDirectory(path.join(agents, "skills")), ["deploy"]);
-        assert.deepStrictEqual(
-          JSON.parse(yield* fs.readFileString(path.join(agents, "skills.json"))),
-          {
-            exclude: ["grill-me", "review"],
-          },
-        );
-        assert.isUndefined(yield* delivery.antigravity({ skills: [], disabled: [] }));
-      }),
-    ),
+  it.effect(
+    "gives Antigravity the thread's skills in a view decoupled from disabled exclusions",
+    () =>
+      withDelivery((delivery) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const home = path.dirname(delivery.storeRoot);
+          const deploy = yield* skillIn(home, "deploy");
+          const review = yield* skillIn(home, "review");
+          const view = yield* delivery.antigravity({
+            skills: [deploy, review],
+            disabled: ["review", "grill-me"],
+          });
+          assert.isDefined(view);
+          assert.isDefined(view!.excludeDirectory);
+          assert.deepStrictEqual(view!.addDirs, [view!.directory, view!.excludeDirectory!]);
+          assert.deepStrictEqual(
+            yield* fs.readDirectory(path.join(view!.directory, ".agents", "skills")),
+            ["deploy"],
+          );
+          assert.isFalse(yield* fs.exists(path.join(view!.directory, ".agents", "skills.json")));
+          assert.deepStrictEqual(
+            JSON.parse(
+              yield* fs.readFileString(
+                path.join(view!.excludeDirectory!, ".agents", "skills.json"),
+              ),
+            ),
+            {
+              exclude: ["grill-me", "review"],
+            },
+          );
+          // Changing a disabled native skill leaves the delivered skills view path byte-identical.
+          const toggled = yield* delivery.antigravity({
+            skills: [deploy, review],
+            disabled: ["review", "grill-me", "other-native"],
+          });
+          assert.strictEqual(toggled?.directory, view!.directory);
+          assert.notStrictEqual(toggled?.excludeDirectory, view!.excludeDirectory);
+          // Exclude-only views still return a single --add-dir holding skills.json without a duplicate excludeDirectory.
+          const excludeOnly = yield* delivery.antigravity({
+            skills: [],
+            disabled: ["grill-me"],
+          });
+          assert.isDefined(excludeOnly);
+          assert.isUndefined(excludeOnly!.excludeDirectory);
+          assert.deepStrictEqual(excludeOnly!.addDirs, [excludeOnly!.directory]);
+          assert.deepStrictEqual(excludeOnly!.deliveredSkills, []);
+          assert.deepStrictEqual(
+            JSON.parse(
+              yield* fs.readFileString(path.join(excludeOnly!.directory, ".agents", "skills.json")),
+            ),
+            { exclude: ["grill-me"] },
+          );
+          assert.isUndefined(yield* delivery.antigravity({ skills: [], disabled: [] }));
+        }),
+      ),
   );
 
   it.effect("gives Codex a root of the listed skills only, not their folders' siblings", () =>
@@ -159,38 +194,157 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
       }),
   );
 
-  it.effect("links one folder per name and starts without the last run's views", () => {
-    let stale = "";
-    return withDelivery(
-      (delivery) =>
+  it.effect(
+    "links one folder per name, drops stale views/legacy caches on startup, and safely prunes antigravity-cache-v1",
+    () => {
+      let staleView = "";
+      let legacyCache = "";
+      let warmCache = "";
+      let strayTemp = "";
+      let expiredCache = "";
+      let symlinkEntry = "";
+      let externalTarget = "";
+      let futureCache = "";
+      let oldestCapped = "";
+      let newestCapped = "";
+      const nowMs = 1_800_000_000_000;
+      return withDelivery(
+        (delivery) =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            assert.isFalse(yield* fs.exists(staleView));
+            assert.isFalse(yield* fs.exists(legacyCache));
+            assert.isTrue(yield* fs.exists(warmCache));
+            assert.isFalse(yield* fs.exists(strayTemp));
+            assert.isFalse(yield* fs.exists(expiredCache));
+            assert.isFalse(yield* fs.exists(symlinkEntry));
+            // Symlink removal must never touch the external target directory.
+            assert.isTrue(yield* fs.exists(path.join(externalTarget, "keep.txt")));
+            // Future-dated entry is clamped back to startupNowMs and retained, while entries beyond 256 are evicted.
+            assert.isTrue(yield* fs.exists(futureCache));
+            const futureStat = yield* fs.stat(futureCache);
+            assert.isAtMost(
+              futureStat.mtime._tag === "Some" ? futureStat.mtime.value.getTime() : 0,
+              nowMs,
+            );
+            assert.isFalse(yield* fs.exists(oldestCapped));
+            assert.isTrue(yield* fs.exists(newestCapped));
+
+            const home = path.dirname(delivery.storeRoot);
+            const review = yield* skillIn(home, "review");
+            // Two plugins' skills of one name: the first wins, the view still builds.
+            const view = yield* delivery.claude({
+              skills: [review, { ...review, directory: path.join(home, "elsewhere") }],
+              nativeNames: [],
+            });
+            assert.deepStrictEqual(
+              yield* fs.readDirectory(path.join(view!.directory, ".claude", "skills")),
+              ["review"],
+            );
+          }),
+        (home) =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            yield* TestClock.setTime(nowMs);
+            const config = yield* ServerConfig.ServerConfig.pipe(
+              Effect.provide(ServerConfig.layerTest(home, home)),
+            );
+            const deliveryRoot = path.join(config.stateDir, "skills-delivery");
+            const cacheRoot = path.join(deliveryRoot, "antigravity-cache-v1");
+            staleView = path.join(deliveryRoot, "claude", "old-view");
+            legacyCache = path.join(deliveryRoot, "antigravity-cache", "old-format");
+            warmCache = path.join(cacheRoot, "warm-skill-entry");
+            strayTemp = path.join(cacheRoot, ".partial-temp");
+            expiredCache = path.join(cacheRoot, "expired-skill-entry");
+            futureCache = path.join(cacheRoot, "future-skill-entry");
+            externalTarget = path.join(home, "external-target");
+            symlinkEntry = path.join(cacheRoot, "symlink-skill-entry");
+
+            yield* fs.makeDirectory(staleView, { recursive: true });
+            yield* fs.makeDirectory(legacyCache, { recursive: true });
+            yield* fs.makeDirectory(warmCache, { recursive: true });
+            yield* fs.makeDirectory(strayTemp, { recursive: true });
+            yield* fs.makeDirectory(expiredCache, { recursive: true });
+            yield* fs.makeDirectory(futureCache, { recursive: true });
+            yield* fs.makeDirectory(externalTarget, { recursive: true });
+            yield* fs.writeFileString(path.join(externalTarget, "keep.txt"), "safe");
+            yield* fs.symlink(externalTarget, symlinkEntry);
+            yield* fs.writeFileString(path.join(warmCache, "SKILL.md"), "cached");
+
+            const nowSec = Math.floor(nowMs / 1000);
+            const thirtyDaysAgoSec = nowSec - 30 * 24 * 60 * 60;
+            const futureSec = nowSec + 30 * 24 * 60 * 60;
+            yield* fs.utimes(warmCache, nowSec, nowSec);
+            yield* fs.utimes(expiredCache, thirtyDaysAgoSec, thirtyDaysAgoSec);
+            yield* fs.utimes(futureCache, futureSec, futureSec);
+
+            // Seed 256 additional entries so total retained (258) triggers the 256-entry LRU cap.
+            for (let index = 0; index < 256; index += 1) {
+              const dir = path.join(cacheRoot, `cap-${String(index).padStart(3, "0")}`);
+              yield* fs.makeDirectory(dir, { recursive: true });
+              const entrySec = nowSec - 10_000 + index * 10;
+              yield* fs.utimes(dir, entrySec, entrySec);
+              if (index === 0) oldestCapped = dir;
+              if (index === 255) newestCapped = dir;
+            }
+          }).pipe(Effect.orDie),
+      );
+    },
+  );
+
+  it.effect(
+    "isolates delivered Antigravity views from antigravity-cache-v1 via CoW clones and recovers from file collisions",
+    () =>
+      withDelivery((delivery, home) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          assert.isFalse(yield* fs.exists(stale));
-          const home = path.dirname(delivery.storeRoot);
-          const review = yield* skillIn(home, "review");
-          // Two plugins' skills of one name: the first wins, the view still builds.
-          const view = yield* delivery.claude({
-            skills: [review, { ...review, directory: path.join(home, "elsewhere") }],
-            nativeNames: [],
-          });
-          assert.deepStrictEqual(
-            yield* fs.readDirectory(path.join(view!.directory, ".claude", "skills")),
-            ["review"],
+          const nowMs = 1_800_000_000_000;
+          yield* TestClock.setTime(nowMs);
+          const deploy = yield* skillIn(home, "deploy");
+          const first = yield* delivery.antigravity({ skills: [deploy], disabled: [] });
+          assert.isDefined(first);
+
+          const viewSkillMd = path.join(
+            first!.directory,
+            ".agents",
+            "skills",
+            "deploy",
+            "SKILL.md",
           );
+          const cacheRoot = path.join(delivery.viewsRoot, "antigravity-cache-v1");
+          const cacheEntries = yield* fs.readDirectory(cacheRoot);
+          assert.lengthOf(cacheEntries, 1);
+          const cacheDir = path.join(cacheRoot, cacheEntries[0]!);
+          const cacheSkillMd = path.join(cacheDir, "SKILL.md");
+
+          // Editing a file inside the delivered workspace view must NOT mutate the shared cache entry.
+          yield* fs.writeFileString(viewSkillMd, "mutated-by-agent");
+          assert.include(yield* fs.readFileString(cacheSkillMd), "name: deploy");
+
+          // Advancing past the hourly touch threshold refreshes cacheDir mtime even on a warm view hit.
+          const oldSec = Math.floor((nowMs - 2 * 60 * 60 * 1000) / 1000);
+          yield* fs.utimes(cacheDir, oldSec, oldSec);
+          yield* delivery.antigravity({ skills: [deploy], disabled: [] });
+          const touchedStat = yield* fs.stat(cacheDir);
+          assert.isAtLeast(
+            touchedStat.mtime._tag === "Some" ? touchedStat.mtime.value.getTime() : 0,
+            nowMs - 1_000,
+          );
+
+          // Replacing a cache entry with a colliding regular file recovers cleanly on the next build.
+          yield* fs.remove(cacheDir, { recursive: true, force: true });
+          yield* fs.writeFileString(cacheDir, "corrupt-file-collision");
+          yield* fs.remove(first!.directory, { recursive: true, force: true });
+          const rebuilt = yield* delivery.antigravity({ skills: [deploy], disabled: [] });
+          assert.isDefined(rebuilt);
+          assert.deepStrictEqual(rebuilt!.deliveredSkills, [{ slug: "deploy", name: "deploy" }]);
+          assert.include(yield* fs.readFileString(cacheSkillMd), "name: deploy");
         }),
-      (home) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const config = yield* ServerConfig.ServerConfig.pipe(
-            Effect.provide(ServerConfig.layerTest(home, home)),
-          );
-          stale = path.join(config.stateDir, "skills-delivery", "claude", "old-view");
-          yield* fs.makeDirectory(stale, { recursive: true });
-        }).pipe(Effect.orDie),
-    );
-  });
+      ),
+  );
 
   it.effect(
     "delivers Antigravity skills as confined real files, handles DAGs/dangling links/deps, refreshes in-place edits, and isolates cycles",

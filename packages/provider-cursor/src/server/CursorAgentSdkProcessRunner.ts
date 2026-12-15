@@ -1,6 +1,6 @@
 import type { AgentMessage, InteractionUpdate, RunResult } from "@cursor/sdk";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
-import { AgentScope } from "@onicode/shared/AgentScope";
+import { trackAgentProcess, AgentScope } from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -210,6 +210,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.mapError((cause) => toRunnerError("worker.spawn", cause)),
         );
 
+        yield* trackAgentProcess(agentScope, workerScope, handle.pid, "cursor");
         if (wrapped.unit !== undefined) yield* agentScope.hold(wrapped.unit, handle.pid);
         if (launch.registerProcess !== undefined) {
           const unregister = yield* Effect.try({

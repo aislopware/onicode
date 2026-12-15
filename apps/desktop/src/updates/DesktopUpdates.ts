@@ -8,6 +8,7 @@ import {
 } from "@onicode/contracts";
 import { errorTag } from "@onicode/shared/observability";
 import { compareSemverVersions } from "@onicode/shared/semver";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
@@ -34,6 +36,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
@@ -289,13 +292,14 @@ function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYm
 
 function createBaseUpdateState(
   disabledReason: Option.Option<string>,
+  manualInstall: boolean,
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
 ): DesktopUpdateState {
-  const enabled = Option.isNone(disabledReason);
+  const canCheck = Option.isNone(disabledReason);
   return {
     ...createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo),
-    enabled,
-    status: enabled ? "idle" : "disabled",
+    enabled: canCheck && !manualInstall,
+    status: canCheck ? "idle" : "disabled",
     message: Option.getOrNull(disabledReason),
   };
 }
@@ -305,7 +309,7 @@ function getCanRetryFromState(state: DesktopUpdateState): boolean {
 }
 
 function isOffered(state: DesktopUpdateState): boolean {
-  return state.status === "available" || state.status === "downloaded";
+  return state.status === "available" || state.status === "manual" || state.status === "downloaded";
 }
 
 function shouldBroadcastDownloadProgress(
@@ -333,6 +337,7 @@ function getAutoUpdateDisabledReason(args: {
   platform: NodeJS.Platform;
   appImage?: string | undefined;
   isDebPackage: boolean;
+  manualInstall: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
 }): string | null {
@@ -348,8 +353,13 @@ function getAutoUpdateDisabledReason(args: {
   if (args.disabledByEnv) {
     return "Automatic updates are disabled by the ONICODE_DISABLE_AUTO_UPDATE setting.";
   }
+  if (args.manualInstall) return null;
   if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
-    return "Automatic updates on Linux require the AppImage or the .deb package.";
+    return m(
+      msg(
+        "If you extracted an AppImage, point your shortcut to the original AppImage or install the .deb on Ubuntu or Debian. If you used a package manager, update through it.",
+      ),
+    );
   }
   return null;
 }
@@ -374,7 +384,6 @@ export const make = Effect.gen(function* () {
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
-  const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -452,15 +461,17 @@ export const make = Effect.gen(function* () {
     };
   };
 
-  const readAppUpdateYml = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
-    Effect.option,
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeed(Option.none<AppUpdateYmlConfig>()),
-        onSome: parseAppUpdateYml,
-      }),
-    ),
-  );
+  const appUpdateYmlConfig = yield* fileSystem
+    .readFileString(environment.appUpdateYmlPath, "utf-8")
+    .pipe(
+      Effect.option,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(Option.none<AppUpdateYmlConfig>()),
+          onSome: parseAppUpdateYml,
+        }),
+      ),
+    );
 
   // electron-updater uses this marker to install .deb updates with dpkg.
   const isDebPackage =
@@ -473,16 +484,34 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
-  const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
-    Effect.map(
-      (appUpdateYmlConfig) =>
-        Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
-    ),
+  const officialFeed = Option.exists(
+    appUpdateYmlConfig,
+    (feed) =>
+      feed.provider === "generic" &&
+      typeof feed.url === "string" &&
+      feed.url.startsWith(
+        "https://updates.jmango360.dev/feeds/59625ece-aea5-49b4-8978-1f045f907d92/",
+      ),
   );
+  // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
+  const userId = yield* HostProcess.UserId;
+  const manualInstall =
+    (mockUpdates || officialFeed) &&
+    environment.platform === "linux" &&
+    environment.isPackaged &&
+    !isDebPackage &&
+    Option.isNone(config.appImagePath) &&
+    policy.message === null &&
+    policy.feedUrl === undefined &&
+    userId !== undefined &&
+    userId !== 0 &&
+    (yield* fileSystem.stat(environment.path.join(environment.resourcesPath, "..", "AppRun")).pipe(
+      Effect.map((info) => info.type === "File" && Option.contains(info.uid, userId)),
+      Effect.orElseSucceed(() => false),
+    ));
 
-  const resolveDisabledReason = Effect.gen(function* () {
-    const hasFeedConfig = yield* hasUpdateFeedConfig;
-    return Option.fromNullishOr(
+  const resolveDisabledReason = Effect.sync(() =>
+    Option.fromNullishOr(
       getAutoUpdateDisabledReason({
         policy,
         isDevelopment: environment.isDevelopment,
@@ -490,11 +519,13 @@ export const make = Effect.gen(function* () {
         platform: environment.platform,
         appImage: Option.getOrUndefined(config.appImagePath),
         isDebPackage,
+        manualInstall,
         disabledByEnv: config.disableAutoUpdate,
-        hasUpdateFeedConfig: hasFeedConfig,
+        hasUpdateFeedConfig:
+          Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
       }),
-    );
-  });
+    ),
+  );
 
   const activeUpdateAction = Ref.get(activeUpdateActionRef);
 
@@ -557,7 +588,7 @@ export const make = Effect.gen(function* () {
       }
       yield* logUpdaterInfo("checking for updates", { reason });
 
-      return yield* electronUpdater.checkForUpdates.pipe(
+      return yield* electronUpdater.checkForUpdates(manualInstall).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
         Effect.as(true),
         Effect.catchTags({
@@ -568,7 +599,7 @@ export const make = Effect.gen(function* () {
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
               // A failed check does not withdraw the offer an earlier check found.
-              current.status === "available"
+              current.status === "available" || current.status === "manual"
                 ? { ...current, checkedAt: failedAt }
                 : reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
             );
@@ -640,6 +671,7 @@ export const make = Effect.gen(function* () {
               ? lost
               : undefined;
           if (
+            !state.enabled ||
             !(yield* Ref.get(updaterConfiguredRef)) ||
             (state.status !== "available" && retainedLost === undefined)
           ) {
@@ -668,7 +700,7 @@ export const make = Effect.gen(function* () {
       if (refresh) {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
-        const checked = yield* electronUpdater.checkForUpdates.pipe(
+        const checked = yield* electronUpdater.checkForUpdates(false).pipe(
           Effect.as(true),
           // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
           Effect.catchTags({
@@ -846,7 +878,7 @@ export const make = Effect.gen(function* () {
   const baseUpdateState = (disabledReason: Option.Option<string>) =>
     Effect.all([Ref.get(notAppliedVersionRef), Ref.get(pendingInstallVersionRef)]).pipe(
       Effect.map(([notAppliedVersion, pendingInstallVersion]) => ({
-        ...createBaseUpdateState(disabledReason, environment),
+        ...createBaseUpdateState(disabledReason, manualInstall, environment),
         ...Option.match(notAppliedVersion, {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),
@@ -1002,6 +1034,7 @@ export const make = Effect.gen(function* () {
             if (
               (yield* Ref.get(desktopState.quitting)) ||
               !(yield* Ref.get(updaterConfiguredRef)) ||
+              !state.enabled ||
               !hasExpectedDownload
             ) {
               return "refused" as const;
@@ -1306,6 +1339,14 @@ export const make = Effect.gen(function* () {
           }
 
           const checkedAt = yield* currentIsoTimestamp;
+          if (manualInstall) {
+            if (compareSemverVersions(info.version, environment.appVersion) <= 0) return;
+            yield* setState({
+              ...reduceDesktopUpdateStateOnUpdateAvailable(state, info.version, checkedAt),
+              status: "manual",
+            });
+            return;
+          }
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
             info.releaseNotes,
             info.version,
@@ -1491,9 +1532,6 @@ export const make = Effect.gen(function* () {
         void Effect.runPromiseWith(context)(effect);
       };
 
-      const appUpdateYmlConfig = yield* readAppUpdateYml;
-      yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
-
       const notAppliedInstall = yield* installRecordMutex.withPermits(1)(
         readNotAppliedInstallLocked(true),
       );
@@ -1519,7 +1557,10 @@ export const make = Effect.gen(function* () {
       }
 
       const disabledReason = yield* resolveDisabledReason;
-      yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
+      yield* Ref.set(
+        desktopState.canInstallUpdates,
+        !manualInstall && Option.isNone(disabledReason),
+      );
       yield* setState(yield* baseUpdateState(disabledReason));
       if (Option.isSome(notAppliedInstall.version) && notAppliedInstall.pendingMs > 0) {
         // Decide once the installer has had time to finish; it usually ends this process first.
@@ -1529,6 +1570,16 @@ export const make = Effect.gen(function* () {
         yield* Ref.set(pendingInstallWaiterRef, Option.some(waiter));
       }
       if (Option.isSome(disabledReason)) {
+        // The menu loads the saved language after the updater publishes its initial state.
+        const refreshMessage = Effect.gen(function* () {
+          const message = Option.getOrNull(yield* resolveDisabledReason);
+          const state = yield* Ref.get(updateStateRef);
+          if (state.status === "disabled" && state.message !== message) {
+            yield* setState({ ...state, message });
+          }
+        });
+        const unsubscribe = onLocaleChange(() => runEffect(refreshMessage));
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
         return;
       }
       yield* Ref.set(updaterConfiguredRef, true);
@@ -1565,6 +1616,7 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.on("error", (error: unknown) => {
         runEffect(handleUpdaterError(error));
       });
+      if (manualInstall) return yield* startUpdatePollers;
       yield* electronUpdater.on("download-progress", (progress: unknown) => {
         runEffect(handleDownloadProgress(progress));
       });

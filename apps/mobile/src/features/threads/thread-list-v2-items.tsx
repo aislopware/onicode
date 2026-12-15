@@ -2235,13 +2235,25 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     !props.preview && !selectionMode && prBadgeLabel
       ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
       : null;
+  const muteTitle =
+    status === "ready" &&
+    recede &&
+    !multiSelected &&
+    !syncing &&
+    !pendingSync &&
+    !isRegeneratingTitle;
+  const titleColor = selected
+    ? selectedThreadRowColors.foregroundClassName
+    : muteTitle
+      ? rowAppearance.mutedForegroundClassName
+      : rowAppearance.foregroundClassName;
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: threadTitleText(thread.title, m),
     titleClassName: cn(
       "text-base",
       !recede && "font-oni-medium",
-      selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
+      titleColor,
       isRegeneratingTitle && "opacity-55",
     ),
     project: props.project,
@@ -2576,11 +2588,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               className={cn(
                 "text-base",
                 inFolder && !recede && "font-oni-medium",
-                selected
-                  ? selectedThreadRowColors.foregroundClassName
-                  : inFolder
-                    ? rowAppearance.foregroundClassName
-                    : rowAppearance.mutedForegroundClassName,
+                inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
                 (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
               )}
               numberOfLines={1}

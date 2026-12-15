@@ -459,6 +459,7 @@ it.effect.each([
   "snapshots",
   "earlier write",
   "interrupted earlier write",
+  "command",
 ] as const)(
   "runs another stream's control during a busy commit; splits slow backlogs only for a write waiting on the writer (%s)",
   (waitingOn) =>
@@ -490,7 +491,14 @@ it.effect.each([
               raw === backlog.at(-1) ? Deferred.succeed(pulled, undefined) : Effect.void,
             ),
           ),
-          (raw) => recorder.process(raw).pipe(Effect.andThen(TestClock.adjust("100 millis"))),
+          (raw) =>
+            recorder
+              .process(raw)
+              .pipe(
+                Effect.andThen(
+                  TestClock.adjust(waitingOn === "command" ? "1 millis" : "100 millis"),
+                ),
+              ),
           Effect.succeed(false),
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
@@ -505,11 +513,15 @@ it.effect.each([
               .barrier(Effect.void, ["single-thread", "other-thread"])
               .pipe(Effect.forkScoped({ startImmediately: true }))
           : undefined;
-      const splits = waitingOn === "writer" || waitingOn === "interrupted earlier write";
+      const splits =
+        waitingOn === "writer" ||
+        waitingOn === "interrupted earlier write" ||
+        waitingOn === "command";
       const write = yield* recorder
         .barrier(
           splits ? Deferred.await(writerFree) : Effect.void,
           waitingOn === "snapshots" ? ["single-thread"] : ["other-thread"],
+          waitingOn === "command" ? "command" : "background",
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
       if (waitingOn === "interrupted earlier write" && earlierWrite !== undefined)
@@ -589,6 +601,47 @@ const blockFirstCommit = Effect.gen(function* () {
   });
   return { started, release, block };
 });
+
+it.effect("serves a command's snapshots before resuming a cut batch", () =>
+  Effect.gen(function* () {
+    const writer = yield* blockFirstCommit;
+    const selected = yield* blockFirstCommit;
+    const recorder = yield* recordBatches(writer.block);
+    const start = (events: ProviderAdapter.ProviderAdapterV2Event[]) =>
+      recorder
+        .consume(
+          Stream.fromArray(events),
+          (raw) =>
+            recorder
+              .process(raw)
+              .pipe(Effect.andThen(raw === first ? selected.block : Effect.void)),
+          Effect.succeed(false),
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+    const first = event(0);
+    const leading = yield* start([event(-1)]);
+    yield* Deferred.await(writer.started);
+    const slow = yield* start([first, event(1), event(2)]);
+    yield* TestClock.adjust(0);
+    yield* Deferred.succeed(writer.release, undefined);
+    yield* Deferred.await(selected.started);
+    const urgent = snapshot("urgent", "urgent", "other-thread");
+    const other = yield* start([urgent]);
+    yield* TestClock.adjust(0);
+    const command = yield* recorder
+      .barrier(Effect.void, ["other-thread"], "command")
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(selected.release, undefined);
+    yield* Effect.forEach([leading, slow, other, command], Fiber.join, { discard: true });
+    assert.deepEqual((yield* Queue.takeAll(recorder.output)).flat(), [
+      event(-1),
+      first,
+      urgent,
+      event(1),
+      event(2),
+    ]);
+  }),
+);
 
 it.effect.each([
   { keys: ["a", "b", "a", "b", "a", "b"], kept: [0, 4, 5] },

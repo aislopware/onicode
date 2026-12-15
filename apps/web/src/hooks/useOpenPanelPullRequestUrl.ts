@@ -1,9 +1,9 @@
+import { pullRequestReferenceHostTarget } from "@onicode/client-runtime/change-request-links";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@onicode/contracts";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import {
-  pullRequestReferenceHostTarget,
   readPullRequestDetailSnapshot,
   resolvePullRequestReferenceHost,
 } from "../components/pullRequest/pullRequestDetail.logic";

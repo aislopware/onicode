@@ -25,6 +25,14 @@ export type SecretRequestItem = Extract<
   { readonly type: "secret_request" }
 >;
 
+export const secretRequestPrivacyLabel = (
+  item: Pick<SecretRequestItem, "delivery">,
+  resolve: M = mFallback,
+) =>
+  item.delivery === "file"
+    ? resolve(msg("Agent access for 24h"))
+    : resolve(msg("Hidden from agent"));
+
 /**
  * A `file` request lets the agent's commands read the value, so its card must not promise more.
  * Cards from before delivery was recorded could have been either, so they promise only the common part.

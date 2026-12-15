@@ -9298,3 +9298,141 @@ fc42d986a7	take	perf(client-runtime): unchanged threads keep their inbox sort ke
 3edf5c014f	take	fix(web): refresh inline review pagination when a new reply starts another page (#45679)
 3f8d8df3c0	take	Imported CheckIcon from ~/icons and preserved Onicode focus-visible:outline-ring-inset and Capy hover tokens
 7c1dad4eaf	take	fix(web): group the machine picker and move-thread actions in one card (#53624)
+18a3322168	take	Adapted AdapterContract.test.ts with CodeModeTestkit.inertClaudeCodeMode and ClaudeQueryFake.ts to Onicode ClaudeAgentSdkQuerySession (omitted pruned docs/internals/03_providers.md).
+6cffa10cdf	take	Ported #53322 (paired with #3619 already landed in PR #1165), resolved 11 web translation JSONs and verified i18n:check.
+35fb9a8223	take	Replaced Layer.mock in ACP/Antigravity/Registry suites, kept EventLoopMonitor.test.ts in allowlist, and added explicit RPC param types in provider-muse/adapterContract.test.ts.
+712e5dd348	take	Migrated CodexAdapterV2.test.ts to AdapterHarness/CodexFakeClient, adapted MCP config test to Onicode PR #968 Unified MCP Hub (no user MCP injection, native servers off, mcp_servers.onicode + computerMcpServer), dropped retired mcpApps tests, and preserved all 47 Onicode-only regression test cases in CodexAdapterV2.onicode.test.ts
+b862a41d6e	take	Preserved usePreviewMiniPlayerGestureActive import and ported WorkLogRow compaction notice
+f37452af9b	take	Ported packages/shared/src/codexFileCitations.{ts,test.ts}; dropped removed mobile-nitro hunks (classic RN already handles sandbox:C:/ via parseMarkdownFileLink)
+3857713af5	take	take-adapted: remapped deleted-thread checkpoint row cleanup into CheckpointRefCleanup.ts (preserving isDevHome, lock, restoreThread, REF_PATTERN_BATCH truncation tracking)
+6d320717c8	take	perf(web): the command palette reuses cached thread search subjects (#55120)
+44c659c654	take	fix(web): pasting a Markdown list into a list item adds every item (#55131)
+effb07eab1	take	take-adapted: migrated ClaudeAdapterV2.test.ts to AdapterHarness + ClaudeQueryFake, omitted retired MCP Gateway/App/ToolSearch tests, preserved all 69 Onicode-only test blocks in ClaudeAdapterV2.onicode.test.ts (mock-soup-free via resolveSettings DI), de-allowlisted ClaudeAdapterV2.test.ts
+820ac892a5	take	perf(server): skip loading the previous run when paging workflow lists (#55128)
+6caf0e1865	take	take-adapted: remapped composerPromptHistory.{ts,test.ts} changes into packages/client-runtime/src/composerPromptHistory.{ts,test.ts} and updated synthetic review_comment fixture with required sectionId/startIndex/endIndex attributes
+fa77c500bf	take	Migrated ACP/Registry/Antigravity test suites to AdapterHarness+FakeAcpRuntime; preserved Onicode-only tests in *.onicode.test.ts; fixed FakeAcpRuntime.start resumeSessionId and cleared acpDelivered on rollbackThread
+6160dfcb4b	skip	Removed T3 feedback surface (FeedbackRequestCard.tsx absent)
+da95c8bb2e	skip	Kept Onicode remoteHeadTargets parser in GitVcsDriverCore.ts
+b0382829b7	take	Kept Onicode test harness fields pickedEnvironmentId and orchestrationCalls
+b0884d0ced	take	perf(server): coloured terminal output skips the history sanitizer's parser (#55133)
+0a88188124	take	Dropped mobile-nitro/patch; ported dynamic gutterWidth for 5+ digit line numbers to classic RN review diff and source views
+4d937cb41a	skip	mobile-nitro only; classic RN twin ported in #3640 (7f32f38ca2)
+7f32f38ca2	take	Dropped mobile-nitro hunks; omitted removed guest pendingGuestMessageCount and ThreadGuestShareBar; preserved Stack spansRail, ThreadTasksRow, account-pool selector, and stepDownRuntimeMode; regenerated mobile i18n catalogs
+21410b3310	take	fix(web): show titles first and separate pull request and issue rows (#53225)
+3aaf85a9ae	take	test(web): gallery cancel test waits for CDP events instead of a 1s poll (#55166)
+6c5d94519e	take	perf(web): skip unnecessary passes when building chat rows (#53975)
+b3ecdeb7f1	take	fix(web): keep sibling numbering when indenting selected nested list items (#55149)
+ef79c29c7a	take	Adapted TABLE_PARTS guard onto Onicode IMPLIED_END parser; kept Onicode test cases
+ced6b8caa8	take	fix(tailscale): `onicode serve --tailscale-serve` keeps the tailnet pairing QR when its Serve route already exists (#55150)
+b394924a95	take	Removed SlowRpcRequestToastCoordinator, requestLatencyState, and all mocks (including Onicode AppHarness.browser.test.tsx); omitted removed Relay imports in platform.ts; regenerated web i18n
+8046a149fc	take	Replaced LucideIcon with IconComponent from ~/icons; merged 6 web i18n keys cleanly across 11 locales
+d9feff2b48	take	perf(client-runtime): streamed text no longer rebuilds checkpoint summaries or Stop state (#55163)
+405da9a8ee	skip	Kept Onicode RenderedMarkdownFind.tsx (already has fileHighlightsByWindow, ownerDocument.defaultView, scrollRangeIntoView, cross-window guards)
+1c4d1f4164	take	Took ChatMarkdown pop-out selection fix and browser test; kept Onicode already-fixed ChunkedMarkdown.tsx
+6d3c53d6ad	take	Kept ~/icons, onicode:thread-details:collapsed-limits key, and Onicode ContextUsageDetails/breakdown in ThreadDetailsContext
+ade55e2c2f	take	Kept Onicode virtualized LegendList<LinkedItem> and watchStarting alongside sharedRepositoryLabel/showRepository; merged web i18n delta across 11 locales
+4c5e6bf2e8	skip	Kept Onicode fileSurfaceChrome.tsx (already has ownerDocument.defaultView selection and cross-window guards)
+f65f5ae260	take	Kept Onicode sameApartFromStreamedContent with upstream lastSeen hint
+d673dd10a9	take	test(web): timeline end-follow test ignores the initial pin's queued scroll event (#55192)
+f45ca9beb7	take	fix(web): PR footnotes after lifted media in a table cell link and number correctly (#55173)
+a4abc054a5	take	perf(server): local git status reads the branch remote and its URL in one git call (#55146)
+7fa8e16a98	take	Ported classic RN ThreadComposer floating ComposerDictationLevelPill (restoring after #3640); omitted removed mobile-nitro hunk
+4395299265	take	fix(metrics): fake GitHub answers the Enterprise detail query so the pull request panel renders (#55159)
+ca3911d095	take	perf(web): thread pop-outs no longer split the main bundle into extra chunks (#54936)
+cbacaf9f69	take	Merged cleanly; verified PR #1012 bucket.disabled and keyring isolation preserved
+824692b4bc	take	test(web): pass the chat loader in the pop-out copy test (#55211)
+cb31afc216	skip	mobile-nitro removed; classic RN ComposerModelControl already displays reasoning level for all providers
+a5268f66b0	take	Kept existing fullDetail declaration; translated oxlint directive to onicode/no-unreasoned-state-sync
+1a33460ae8	take	fix(shared): keep parenthesized and styled math after amounts or skills intact (#55196)
+938877db15	take	dropped removed AgentAwarenessRelay; preserved Onicode SQLite scope/savepoint recovery, updated_at-only threadTouch + writeThreadTouches, ProviderCommitBatch Reservation/deferred-restore/failure semantics, EventSink command regression guard & writeProgress opt-out, Orchestrator PR #1163 hardenings & recovery ordering, and ws streaming shell read skip
+4683bcdf1f	take	perf(client-runtime): a streaming reply finds its row without scanning the thread (#55188)
+62323bc338	take	kept border-border token; applied exact web i18n JSON delta (+2/-1)
+1eb37db9dd	take	cleanly merged with PR #1163 excludeRestartContinuations; verified new outbox priority test
+1483454ef0	take	renamed span attr to onicode.client.surface; omitted analytics telemetry; derived optional clientSurface on AuthenticatedSession in EnvironmentAuth.ts
+986da601d5	take	omitted pruned docs/internals/16_performance-regressions.md; removed stale epub-preview.html reference; verified built web loads 3 eager chunks (budget 24)
+37e208b580	take	applied exact web i18n JSON delta (+1/-1)
+775c99a898	take	applied exact web i18n JSON delta (+2/-2)
+7c2aab93e2	take	dropped mobile-nitro UsageScreen; bumped USAGE_SCAN_CACHE_VERSION 19->20 (usage-scan-cache-v20.json, claude < 20, kept grok < 19) and synced usageCacheDb.ts CURRENT_SCAN_CACHE_JSON_VERSION to USAGE_SCAN_CACHE_VERSION; applied exact web+mobile i18n JSON delta (+1)
+85f883902e	take	dropped mobile-nitro PullRequestScreen; kept classic RN pullRequestReviewDrafts import and gitCommandErrorMessage; verified PR link tests
+d5b731c2c3	take	dropped mobile-nitro LabsScreen and nitro-only mobile i18n key 45fa5f7cada5d246; applied exact web+mobile i18n deltas
+8b47dc83cf	skip	Onicode pnpm-lock.yaml has no stray standalone @pnpm/exe entry
+2a81d47ea6	take	omitted removed feedback_request test; preserved label span classes and simplified answerPreview span class
+6f35d51267	take	fix(desktop): SnapShot setup refuses a taken shortcut in Hyprland Lua configs (#55178)
+cfcd22c44f	take	fix(web): show the matching pull request number in thread search (#53569)
+c3e1569788	take	merged useComposerSelection imports cleanly; verified model/composer/draft/mobile tests
+dd972e6322	take	omitted removed guest request status; preserved Onicode text-warning-foreground for input; rewrote On web and desktop -> On desktop
+1dde99c27c	take	perf(acp-registry): back off provisional provider probes (#55160)
+4708551461	take	omitted removed runAcpMcpStdioBridge tests; verified AcpMcpStdioBridge fast-path error test
+8f1068c044	take	migrated Cursor & Muse suites to AdapterHarness + fake hosts; preserved Onicode-only Cursor MCP/SDK-patch tests, unified Onicode instructions/appContext checks, and Muse MCP/linking/compaction/outliving-subagent tests; 82/82 PASS
+b74d298a26	take	migrated Pi suites to AdapterHarness + FakePi testkit; adapted Onicode MCP server/extension names and valid PNG bytes; preserved 4 Onicode-only Pi tests (truncated PNG, missing/empty imported session, post-compaction/held-prompt memory notes); 131/131 PASS
+899aaf08c9	take	fix(web): rasterize Word SVG shape fills and cropped SVG pictures at their drawn size (#55212)
+14b7f4a922	take	fix(web): keep unrelated PR status and counts off branch search matches (#55228)
+df13402b99	take	migrated OpenCode and OpenCode2 suites to AdapterHarness; adapted Onicode MCP server hash constants, Code Mode/htmlRender setMcpSession ordering, zero-context-limit test, and oni_* tool presentation; 154/154 PASS
+23294d560b	take	dropped mobile-nitro files; preserved Bitwarden PendingSecretLeaseApproval, destination footer, and font-oni-bold; added 2 secret-request privacy i18n keys across 11 web+mobile locales; check + i18n:check PASS
+47a165ab6e	take	fix(shared): a one-row semicolon CSV preview keeps a decimal comma in its cell (#55238)
+4634157f89	take	kept Onicode's linear-time parseInlineGrepMatch in grepOutput.ts (already prefers searchedRoot without regex backtracking); ported timestamped log regression test
+b47ebe97a9	take	dropped mobile-nitro files; applied classic RN muted title styling in thread-list-v2-items.tsx preserving font-oni-medium and Onicode row actions; ThreadListV2Row compiler budget PASS
+39e2d79725	skip	removed mobile-nitro surface; classic RN ThreadDetailScreen already uses useOpenLinkedThread with linkedThreadStep and StackActions.pop
+86774b4fa9	take	fix(web): Shift+Tab keeps a selected bullet nested when its parent becomes item 10 (#55245)
+684b612c37	take	remapped mcpServerForm.logic URL.canParse fix to shared packages/client-runtime/src/mcpServers.{ts,test.ts} and secretDestination.ts via parseUrl, preserving PR #1014 callbackPort
+25673d88e3	take	fix(mobile): preserve the iOS lens animation when switching Usage tabs (#55254)
+2662e128cb	take	fix(web): show the named pull request in thread search (#55268)
+9cd77362a7	take	fix(shared): an unfinished tag example no longer hides prompt text before a review (#55243)
+3a9bb22497	skip	removed mobile-nitro surface; classic RN markdownMedia.ts already classifies WorkspaceFile as kind=file rendered as clickable link
+3d4851999c	take	ported archived threads search using ~/icons SearchIcon/XIcon, preserved ProjectFavicon fallbackProjects, added 4 web i18n keys across 11 locales
+b41e5d67f2	skip	removed apps/marketing surface
+fadb0da036	take	fix(shared): sandbox citations with Windows backslashes open the cited drive path (#55252)
+ba1c1de32f	take	ported Subagents panel toggle from Lineage + 1 web i18n key across 11 locales
+103704d80d	take	merged agy login --status cliEmail dedup into PR #1012 antigravityUsageLimits.ts preserving accessGate/allowKeyringFallback/MacOsKeychain/staleProfileToken/fellBackToKeyring/usesSharedKeyring; 171/171 PASS
+81734545b2	take	renumbered upstream 137_EffectClaimIndex to 167_EffectClaimIndex (after PR #1163 165_RestoreScheduledSessionRuns and PR #1171 166_CodeModeCallsThreadBlobsIndex); updated Migrations.ts + reconcileV2PreviewMigration.test.ts; tests PASS
+c88b175b7c	take	fix(web): warn when a draft image edit cannot be saved (#55259)
+add994eab1	take	ported background compaction for delegate follow-ups; preserved PR #1136 heldNativeThreadIds/hold/activeState, createUnusedClaudeCompactionScanner (synced with synthetic assistant stop), detachClaudeCompactionTasks, and Orchestrator boolean return; 448/448 PASS
+494b53aa32	take	dropped 13 removed apps/marketing files; localized Linux extracted AppImage update message in DesktopUpdates.ts + 11 desktop locales; added extracted AppImage note in docs/user/install.md preserving Onicode better-update table and APT repo
+5c4f10b6c1	take	ported single Intl.Collator reuse in WorkspaceEntries.ts; kept Onicode's existing natural-order test in WorkspaceEntries.test.ts
+f4947e0561	take	perf(shared): streamed text finds its run without scanning every run (#55291)
+03e252428e	take	Adapted extracted AppImage manual-update flow for single-channel better-update feed, Onicode branding/icons, and 11-locale GT catalogs
+f361afb0b2	take	Cleanly ported GitHub rate-limit reserve fix
+301fdf76d5	take	Ported long-thread opening perf fix preserving PR #1135/#1142 Cold Payloads
+caa894a723	take	Dropped mobile-nitro and removed T3 Cloud files; applied classic RN mobile pin/divider contrast fixes
+81ccf951bb	take	perf(shared): reuse SQLite worker statement row checks (#55304)
+cfa7993974	take	fix(clients): keep one-time task suggestions in the future when clocks repeat (#55275)
+24f93be526	take	fix(server): codex hook warnings no longer show raw terminal escapes (#55320)
+929ed17c8e	take	Ported OpenCode2 background shell live output streaming preserving PR #1135/#1142 Cold Payloads
+19b1183dcd	skip	Adopt-vs-Keep: Onicode SidebarDraftBlock.tsx already skips live store subscription for routeDraftId including terminal-only drafts
+2276a5d257	take	Adapted Windows no-desktop reveal check using windowsSystem32Path and Onicode branding
+b7e267074a	take	fix(mobile): show the archived threads title until search opens on Android (#55237)
+39666ad48b	take	Dropped mobile-nitro files; kept withHttpsScheme in pullRequestReferences.ts and classic RN PullRequestMarkdown.tsx
+14bd0d33e4	take	fix(web): side chat browser tabs float over the chat that hosts them (#55300)
+9399eccfe4	take	fix(desktop): Ctrl+Cmd+Q no longer triggers the macOS quit shortcut (#55306)
+42820e3ed0	take	fix(web): keep the selected browser tab when a background close fails (#55253)
+cf5f2d06ae	take	Adapted restartBlocksAutoSettlement to preserve getCrashContinuation and latestContinuation while early-returning when continuation effect exists
+0d0dab99e0	take	Ported native subagent restart note deduplication
+3ee43adbec	take	Ported restart skip observability preserving restartContinuationBlocked wrapper, rollbackPending/rolled-back reasons, RecoveryBudget, and crash recovery metrics
+f1f0161e49	take	Adapted sidebar update pill retry gate for single-channel desktop Onicode
+2f73d373b8	take	Ported Antigravity Gemini -h base-rate pricing preserving USAGE_CACHE_SQLITE_FILE_NAME
+51832b47d5	skip	Removed surface: apps/marketing is absent from Onicode
+a6548bca90	take	Ported Antigravity ask_question label & turn-fold fixes and broadened ACP steer-decline to include agentRequests across flavors while preserving Onicode two-point per-session checks
+79c08ee5b0	take	perf(web): timeline rows no longer re-render each time the chat view does (#55337)
+226bcfcacc	take	perf(shared): reuse compiled thread search queries across scanned rows (#55357)
+8076a0da1a	take	Dropped mobile-nitro files; adapted mobileThreadTitle to graphemeFloor+trimCutPrefix, mapped threadTitle helpers into client-runtime threadList.ts, and kept classic RN thread title menu
+2ddbef8858	take	Ported Boring sidebar manual project ordering preserving iconFallbacks, ~/icons, React Compiler memo guard, and desktop-only docs
+4d4d012f6e	take	Dropped mobile-nitro files (classic RN already handles inline videos); ported visitMarkdownLines indented-backtick paragraph fence fix with regression test
+c4833bced5	take	Ported bounded snapshot cohort index seeks preserving payloadField Cold Payloads and latestTodoList.session_run_id
+7999a5f15d	take	perf(shared): relative chat links no longer throw a URL parse per render (#55375)
+6829b65dc2	take	Dropped mobile-nitro files; merged boring sidebar toggle into web & classic RN CommandPalette and 11-locale catalogs
+cfe2ec3629	skip	Removed surface: mobile-nitro only; classic RN already folds automation messages and already has Open automation key 7635dd64bbbe10ec
+958e24f095	skip	Removed surface: mobile-nitro only; classic RN rejects oversized selections without clamping and already uses splitsSurrogatePair
+c7f502c1d8	take	Cleanly ported Windows FFI process environment reader with Onicode identifiers
+f0ecceace4	take	Reconciled with Onicode PR #1173 (which replaced #1116 idle pool/prewarm with ViewedIdlePolicy, CodexDriver loginChanged invalidation, requiresInstallationWhileRunning, pressure hook, and unloadIdleThread fixes)
+9684408ca8	take	Adapted subagent MCP startup-warning suppression for Code Mode McpProviderSessions.config and both mcpSessions.set paths
+ba49058b3c	take	fix(cursor-origin): keep detected and pasted links to the same pull request together (#45657)
+3e500003c2	take	fix(ssh): reuse the local tunnel port across idle rebuilds (#53944)
+1cb14f6dc7	take	fix(server): dictation cleanup works on x64 CPUs without VNNI (#54650)
+d72ee55dc0	take	Adapted automatic pull includeNumstat: false into Onicode pullCurrentBranchWhenIdle
+8cb9a58986	take	Ported macOS low-memory agent footprint feature across native C/Rust oni_physical_footprint, providers, desktop sidebar, classic RN HostPressureBanner, and regenerated 11-locale Onicode GT catalogs
+013b4b8d2f	take	Ported quiet scheduled-check settlement preserving payloadField Cold Payloads, canFastSettleDelegated, and wire-compatible latestRunQuiet
+8b56fc1097	take	Dropped mobile-nitro ForkButton.tsx; applied quietThreadAtom item-support optimization across client-runtime, web, and classic RN
+349fb6fb16	take	Cleanly ported weekly account averaging in ThreadDetailsUsage with Onicode localStorage key
+f0dd194443	take	Ported RevertConfirmHost narrow projection preserving trackedFolders taskFolderPath guard
+ffc7dcabec	take	perf(web): typing no longer re-renders the composer's file, skill and model chips (#55396)
+19debe8f9e	take	Preserved input.url precedence in PullRequestsToolkit.locate and Onicode shared-project-reads test

@@ -33,6 +33,7 @@ import {
   ToolCallVisibility,
 } from "@onicode/contracts/settings";
 import { managedUpdatesDenial } from "@onicode/client-runtime/contract-labels";
+import { desktopDownloadPage } from "@onicode/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@onicode/shared/model";
 import { resolvePastedPath } from "@onicode/shared/path";
 import * as Equal from "effect/Equal";
@@ -47,6 +48,7 @@ import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateInstallConfirmationMessage,
   isDesktopUpdateButtonDisabled,
+  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -280,9 +282,25 @@ function AboutVersionSection() {
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
   const description =
-    action === "download" || action === "install"
-      ? gt`Update available.`
-      : (disabledReason ?? gt`Current version of the application.`);
+    updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
+      <>
+        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
+        {messages(manualUpdateGuidance)}{" "}
+        <Button
+          size="xs"
+          variant="link"
+          onClick={() => void ensureLocalApi().shell.openExternal(desktopDownloadPage())}
+        >
+          <T>Open downloads</T>
+        </Button>
+      </>
+    ) : updateState?.enabled === false && disabledReason === null ? (
+      messages(manualUpdateGuidance)
+    ) : action === "download" || action === "install" ? (
+      gt`Update available.`
+    ) : (
+      (disabledReason ?? gt`Current version of the application.`)
+    );
 
   return (
     <>

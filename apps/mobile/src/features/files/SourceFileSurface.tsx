@@ -24,7 +24,10 @@ import {
   type NativeReviewDiffViewProps,
   resolveNativeReviewDiffView,
 } from "../diffs/nativeReviewDiffSurface";
-import { createNativeReviewDiffTheme } from "../review/nativeReviewDiffAdapter";
+import {
+  computeNativeReviewGutterWidth,
+  createNativeReviewDiffTheme,
+} from "../review/nativeReviewDiffAdapter";
 import { renderVisibleWhitespace } from "../review/reviewDiffRendering";
 import type { HighlightedToken } from "../../lib/highlights";
 import { cn } from "../../lib/cn";
@@ -65,6 +68,7 @@ type SourceHighlightStatus = "highlighting" | "ready" | "error";
 
 const HighlightedSourceLine = function HighlightedSourceLine(props: {
   readonly codeSurface: ResolvedMobileCodeSurface;
+  readonly gutterWidth: number;
   readonly index: number;
   readonly line: string;
   readonly tokens: ReadonlyArray<HighlightedToken> | null;
@@ -83,7 +87,7 @@ const HighlightedSourceLine = function HighlightedSourceLine(props: {
       <NativeText
         className="select-none pr-3 text-right font-mono text-foreground-tertiary"
         style={{
-          width: props.codeSurface.gutterWidth,
+          width: props.gutterWidth,
           fontSize: props.codeSurface.lineNumberFontSize,
           lineHeight: props.codeSurface.rowHeight,
         }}
@@ -228,7 +232,7 @@ function NativeSourceFileSurface(
   const { themeAppearance } = useAppearancePreferences();
   const appTheme = useUniwindTheme();
   const { width: viewportWidth } = useWindowDimensions();
-  const { rowsJson, status, targetIndex, tokens } = useSourceFileModel(props);
+  const { lines, rowsJson, status, targetIndex, tokens } = useSourceFileModel(props);
   const { isPullRefreshing, handlePullToRefresh } = useSourceFileRefresh(onRefresh);
   const tokensJson = JSON.stringify(buildNativeSourceTokens(tokens));
   const hasSelection = (selectedRowIds?.length ?? 0) > 0;
@@ -236,9 +240,17 @@ function NativeSourceFileSurface(
     hasSelection ? selectedRowIds : targetIndex === null ? [] : [nativeSourceRowId(targetIndex)],
   );
   const themeJson = JSON.stringify(createNativeReviewDiffTheme(themeAppearance, appTheme));
-  const styleJson = JSON.stringify(nativeSourceStyle);
+  const gutterWidth = computeNativeReviewGutterWidth(
+    {
+      gutterWidth: nativeSourceStyle.gutterWidth ?? codeSurface.gutterWidth,
+      lineNumberFontSize: nativeSourceStyle.lineNumberFontSize ?? codeSurface.lineNumberFontSize,
+      codePadding: nativeSourceStyle.codePadding ?? codeSurface.codePadding,
+    },
+    lines.length > 0 ? String(lines.length).length : 0,
+  );
+  const styleJson = JSON.stringify({ ...nativeSourceStyle, gutterWidth });
   const contentWidth = codeWordBreak
-    ? Math.max(240, viewportWidth - codeSurface.gutterWidth - 24)
+    ? Math.max(240, viewportWidth - gutterWidth - 24)
     : NATIVE_SOURCE_CONTENT_WIDTH;
 
   return (
@@ -315,11 +327,16 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   const { onPressLine, selectedRowIds } = props;
   const selectedRowIdSet = new Set(selectedRowIds ?? []);
   const hasSelection = selectedRowIdSet.size > 0;
+  const gutterWidth = computeNativeReviewGutterWidth(
+    codeSurface,
+    lines.length > 0 ? String(lines.length).length : 0,
+  );
   const renderLine = ({ item, index }: { item: string; index: number }) => {
     const rowId = nativeSourceRowId(index);
     return (
       <HighlightedSourceLine
         codeSurface={codeSurface}
+        gutterWidth={gutterWidth}
         index={index}
         line={item}
         tokens={tokens?.[index] ?? null}

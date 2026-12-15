@@ -1190,10 +1190,11 @@ const layerThreadTitleRefreshWorker = Layer.effectDiscard(
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
-  Orchestrator.OrchestratorV2.pipe(
-    Effect.flatMap((orchestrator) => BackgroundCompactionService.make(orchestrator)),
-    Effect.flatMap((service) => service.start()),
-  ),
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const service = yield* BackgroundCompactionService.make;
+    yield* service.start(orchestrator.streamDomainEvents);
+  }),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(

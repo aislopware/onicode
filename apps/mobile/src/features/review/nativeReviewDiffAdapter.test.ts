@@ -8,7 +8,9 @@ import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPag
 import { createPullRequestDiffHighlightFiles } from "../pull-requests/pullRequestDiffHighlightFiles";
 import {
   buildNativeReviewDiffData,
+  computeNativeReviewGutterWidth,
   getCachedNativeReviewDiffData,
+  withDynamicReviewDiffGutterWidth,
 } from "./nativeReviewDiffAdapter";
 import {
   parseReviewInlineComments,
@@ -280,5 +282,27 @@ describe("buildNativeReviewDiffData word comparison bound", () => {
     });
     expect(data.commentTargetsByRowId.size).toBe(40_000);
     expect(data.commentTargetsByRowId.get(lines.at(-1)!.id)?.lineIndex).toBe(39_999);
+  });
+
+  it("widens the line-number gutter for 5+ digit line numbers without shrinking short files", () => {
+    const baseStyle = { gutterWidth: 46, lineNumberFontSize: 11, codePadding: 12 };
+    expect(computeNativeReviewGutterWidth(baseStyle, 4)).toBe(46);
+    expect(computeNativeReviewGutterWidth(baseStyle, 5)).toBe(49);
+    expect(computeNativeReviewGutterWidth(baseStyle, 6)).toBe(55);
+
+    const shortStyle = withDynamicReviewDiffGutterWidth(baseStyle, [
+      { oldLineNumber: 12, newLineNumber: 14 },
+    ]);
+    expect(shortStyle).toBe(baseStyle);
+
+    const wideNew = withDynamicReviewDiffGutterWidth(baseStyle, [
+      { oldLineNumber: 999, newLineNumber: 12_345 },
+    ]);
+    expect(wideNew.gutterWidth).toBe(49);
+
+    const wideOld = withDynamicReviewDiffGutterWidth(baseStyle, [
+      { oldLineNumber: 123_456, newLineNumber: null },
+    ]);
+    expect(wideOld.gutterWidth).toBe(55);
   });
 });

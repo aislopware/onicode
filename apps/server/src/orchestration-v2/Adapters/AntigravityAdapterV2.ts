@@ -543,7 +543,7 @@ export function makeAntigravityAcpAdapterFlavor(
           deliveredSkills: [] as ReadonlyArray<SkillDelivery.AntigravityDeliveredSkill>,
         }
       : {
-          addDirs: [view.directory] as ReadonlyArray<string>,
+          addDirs: view.addDirs,
           deliveredSkills: view.deliveredSkills,
         };
   });
@@ -1095,7 +1095,6 @@ export function makeAntigravityAcpAdapterFlavor(
     // agy steers a running turn with the next prompt from 1.5.0, below the oldest it serves.
     steersWithPrompt: () => true,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
-    declinesSteerWhileWaitingForUser: true,
     isSteerBlockedByPendingRequestError: isAntigravitySteerWaitingForInteractionError,
     // Antigravity spawns child commands in its own process group, so background work dies with agy.
     backgroundTasksEndWithProcess: true,

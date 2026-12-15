@@ -15,6 +15,7 @@ import {
 
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
+  ANTIGRAVITY_CACHE_VERSION,
   decodeAntigravityDatabasePayload,
   decodeAntigravityUsageCache,
   encodeAntigravityDatabasePayload,
@@ -33,6 +34,7 @@ import {
   LEGACY_SCAN_CACHE_FILE_NAMES,
   makeCachedFileBlobCodec,
   SCAN_CACHE_FILE_NAME,
+  USAGE_SCAN_CACHE_VERSION,
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
@@ -50,9 +52,9 @@ export const RETIRED_BLOB_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 export const RETIREMENT_EXCLUDED_PROVIDERS: readonly UsageProviderKind[] = ["codex"] as const;
 const RETIREMENT_EXCLUDED_PROVIDER_SQL = RETIREMENT_EXCLUDED_PROVIDERS.map(() => "?").join(", ");
 
-const CURRENT_SCAN_CACHE_JSON_VERSION = 19;
+const CURRENT_SCAN_CACHE_JSON_VERSION = USAGE_SCAN_CACHE_VERSION;
 const MIN_SCAN_CACHE_JSON_VERSION = 4;
-const CURRENT_ANTIGRAVITY_CACHE_JSON_VERSION = 1;
+const CURRENT_ANTIGRAVITY_CACHE_JSON_VERSION = ANTIGRAVITY_CACHE_VERSION;
 const OPEN_BUSY_RETRY_DELAYS_MS = [25, 75, 150, 300] as const;
 
 export interface UsageCacheOpenOptions {

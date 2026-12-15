@@ -775,25 +775,43 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   readonly rank: number;
   readonly key: string;
 } {
-  const separator = window.label.indexOf(" · ");
-  const labelGroup = separator > 0 ? window.label.slice(0, separator).trim().toLowerCase() : null;
-  const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? null;
+  // Older servers separate the family with a dot. The primary family now omits its name.
+  const label = window.label.trim().toLowerCase();
+  const dotIndex = label.indexOf(" · ");
+  const labelGroup = (
+    dotIndex > 0 && dotIndex + 3 < label.length
+      ? label.slice(0, dotIndex)
+      : label.endsWith(" session") && label.length > " session".length
+        ? label.slice(0, -" session".length)
+        : label.endsWith(" weekly") && label.length > " weekly".length
+          ? label.slice(0, -" weekly".length)
+          : undefined
+  )?.trim();
+  const lastDash = window.id.lastIndexOf("-");
+  const idPrefix =
+    lastDash > 0 && lastDash < window.id.length - 1
+      ? window.id.slice(0, lastDash).toLowerCase()
+      : undefined;
   const key =
-    (labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix ?? window.id.toLowerCase();
+    idPrefix ?? (labelGroup !== "antigravity" ? labelGroup : null) ?? window.id.toLowerCase();
   if (
     idPrefix === "gemini" ||
     idPrefix?.startsWith("gemini-") ||
+    label === "session" ||
+    label === "weekly" ||
+    label.startsWith("gemini ") ||
     labelGroup?.startsWith("gemini")
   ) {
-    return { rank: 0, key };
+    return { rank: 0, key: idPrefix ?? "gemini" };
   }
   if (
     idPrefix === "3p" ||
     idPrefix?.startsWith("3p-") ||
+    label.startsWith("claude and gpt ") ||
     labelGroup?.includes("claude") ||
     labelGroup?.includes("gpt")
   ) {
-    return { rank: 1, key };
+    return { rank: 1, key: idPrefix ?? "3p" };
   }
   return { rank: 2, key };
 }

@@ -810,13 +810,19 @@ it.effect.each([
     reveal: "powershell",
     desktopHosted: true,
   },
+  {
+    name: "fails instead of starting an invisible Explorer from session 0",
+    session: 0,
+    reveal: "no-desktop",
+  },
 ] as const satisfies ReadonlyArray<{
   readonly name: string;
   readonly registry?: MockSpawnResult;
   readonly handler?: MockSpawnResult;
   readonly only?: string;
   readonly opener?: WindowsShellOpen.WindowsFolderOpenResult;
-  readonly reveal: "explorer" | "desktop-select" | "folder" | "powershell";
+  readonly reveal: "explorer" | "desktop-select" | "folder" | "powershell" | "no-desktop";
+  readonly session?: number;
   readonly desktopHosted?: boolean;
   readonly lookups?: number;
 }>)("$name", (testCase) =>
@@ -863,6 +869,10 @@ it.effect.each([
             return "opener" in testCase ? testCase.opener : "failed";
           },
           spawnResult: (command) => {
+            if (command.command === "D:\\Win\\System32\\tasklist.exe") {
+              const session = "session" in testCase ? testCase.session : 1;
+              return { stdout: `"node.exe","4724","Services","${session}","60,464 K"\r\n` };
+            }
             if (!command.command.endsWith("reg.exe")) return undefined;
             const key = String(command.args[1]);
             if (key.endsWith("\\command")) return handler ?? registry;
@@ -876,7 +886,12 @@ it.effect.each([
 
     assert.deepEqual(
       spawned.map((command) => command.command),
-      Array("lookups" in testCase ? testCase.lookups : 3).fill("D:\\Win\\System32\\reg.exe"),
+      [
+        "D:\\Win\\System32\\tasklist.exe",
+        ...Array(
+          testCase.reveal === "no-desktop" ? 0 : "lookups" in testCase ? testCase.lookups : 3,
+        ).fill("D:\\Win\\System32\\reg.exe"),
+      ],
     );
     assert.deepEqual(
       desktopReveals,
@@ -891,7 +906,15 @@ it.effect.each([
         : [],
     );
     assert.deepEqual(folderOpens, "opener" in testCase ? ["C:\\Users\\onicode\\my project"] : []);
-    if (testCase.reveal !== "powershell") {
+    if (testCase.reveal === "no-desktop") {
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isFailure(exit)) {
+        assert.instanceOf(
+          Cause.squash(exit.cause),
+          ExternalLauncher.ExternalLauncherNoDesktopSessionError,
+        );
+      }
+    } else if (testCase.reveal !== "powershell") {
       assert.isTrue(Exit.isSuccess(exit));
     } else {
       // The PowerShell launch is reached; this host has no powershell.exe to run it.
