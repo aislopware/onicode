@@ -9242,3 +9242,4 @@ fc9d1b57cf	take	Adapted mobile-nitro voice model delete to classic RN VoiceModel
 841975a4c3	take	Kept LinkSeveralEnvironmentsDialog import alongside textDirection
 5e27f62a6e	take	Kept Onicode regression cases alongside upstream bare root cases
 3d8b10a604	take	fix(shared): keep decimal prices in their columns in semicolon CSV previews (#55028)
+1221c5787c	take	Preserved opacity 0.85, streamingConfig, threadId/messageId (fixing renderReasoning citationSource mismatch), React Compiler-safe showToast updater, and 11-locale Copy thought key

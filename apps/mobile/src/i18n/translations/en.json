@@ -16377,5 +16377,6 @@
     " and need to download it again to use it."
   ],
   "3a77f85dc1edd82f": ["Delete ", ["model"]],
-  "61dcc4eb4e4ea337": "Could not delete the model"
+  "61dcc4eb4e4ea337": "Could not delete the model",
+  "9fe5d463353fda2c": "Copy thought"
 }

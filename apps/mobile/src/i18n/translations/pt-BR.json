@@ -16592,5 +16592,6 @@
     ". Para usar o modelo novamente, será preciso baixá-lo de novo."
   ],
   "3a77f85dc1edd82f": ["Excluir ", ["model"]],
-  "61dcc4eb4e4ea337": "Não foi possível excluir o modelo"
+  "61dcc4eb4e4ea337": "Não foi possível excluir o modelo",
+  "9fe5d463353fda2c": "Copiar raciocínio"
 }

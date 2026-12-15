@@ -89,6 +89,7 @@ export interface SelectableMarkdownTextProps {
   readonly previewMarkdownFences?: boolean;
   readonly onLinkPress?: (href: string) => void;
   readonly onCiteText?: (text: string) => void;
+  readonly onCopyThought?: () => void;
   /** Adds Read from here to the selection menu; `start` is where it starts in its block. */
   readonly onReadFromSelection?: (selection: {
     readonly text: string;

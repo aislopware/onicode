@@ -16460,5 +16460,6 @@
     ". Modellen måste hämtas igen för att kunna användas."
   ],
   "3a77f85dc1edd82f": ["Ta bort ", ["model"]],
-  "61dcc4eb4e4ea337": "Kunde inte ta bort modellen"
+  "61dcc4eb4e4ea337": "Kunde inte ta bort modellen",
+  "9fe5d463353fda2c": "Kopiera tanke"
 }

@@ -16648,5 +16648,6 @@
     ". Il faudra télécharger à nouveau le modèle pour le réutiliser."
   ],
   "3a77f85dc1edd82f": ["Supprimer ", ["model"]],
-  "61dcc4eb4e4ea337": "Impossible de supprimer le modèle"
+  "61dcc4eb4e4ea337": "Impossible de supprimer le modèle",
+  "9fe5d463353fda2c": "Copier la réflexion"
 }

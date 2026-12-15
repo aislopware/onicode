@@ -16615,5 +16615,6 @@
     ". Para volver a usar el modelo, tendrás que descargarlo de nuevo."
   ],
   "3a77f85dc1edd82f": ["Eliminar ", ["model"]],
-  "61dcc4eb4e4ea337": "No se pudo eliminar el modelo"
+  "61dcc4eb4e4ea337": "No se pudo eliminar el modelo",
+  "9fe5d463353fda2c": "Copiar razonamiento"
 }
