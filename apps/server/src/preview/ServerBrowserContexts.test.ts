@@ -12,24 +12,14 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
-const launches = vi.hoisted(() => ({
+const launches = {
   launch: vi.fn<BrowserType["launch"]>(),
   persistent: vi.fn<BrowserType["launchPersistentContext"]>(),
   mkdir: vi.fn().mockResolvedValue(undefined),
   rm: vi.fn().mockResolvedValue(undefined),
   readdir: vi.fn().mockResolvedValue([]),
-}));
+};
 const launchChromium = chromium.launch.bind(chromium);
-vi.spyOn(chromium, "launch").mockImplementation(launches.launch);
-vi.spyOn(chromium, "launchPersistentContext").mockImplementation(launches.persistent);
-vi.mock("node:fs/promises", () => ({
-  mkdir: launches.mkdir,
-  rm: launches.rm,
-  readdir: launches.readdir,
-}));
-
-// Playwright drives Chromium over a pipe, so its launch returns before the DevTools port server
-// may be listening. Chromium writes DevToolsActivePort ("<port>\n<path>") once it listens.
 
 const makeContext = () => {
   const events = new NodeEvents.EventEmitter();
@@ -76,6 +66,15 @@ const options = () => ({
   })),
   env: {},
   platform: "linux" as NodeJS.Platform,
+  browserType: {
+    launch: launches.launch,
+    launchPersistentContext: launches.persistent,
+  },
+  fs: {
+    mkdir: launches.mkdir,
+    rm: launches.rm,
+    readdir: launches.readdir,
+  },
 });
 
 const withLauncher = () => {

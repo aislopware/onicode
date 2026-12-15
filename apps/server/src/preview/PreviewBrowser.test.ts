@@ -4,7 +4,6 @@ import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
-import type * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -119,7 +118,7 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
           requests.push(request.url);
           const response = HttpClientResponse.fromWeb(request, new Response(null));
           return Object.defineProperty(response, "stream", {
-            value: options.body ?? Stream.make(archive.subarray(0, 40), archive.subarray(40)),
+            value: Stream.make(archive.subarray(0, 40), archive.subarray(40)),
           });
         }),
       ),
@@ -231,6 +230,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
         expect(yield* browser.system).toEqual(Option.none());
         expect(requests).toHaveLength(1);
       }),
+  );
+
+  it.effect("rejects a hash mismatch, installs nothing, and retries on the next call", () =>
+    Effect.gen(function* () {
+      const { browser, fs, installRoot, requests } = yield* makeHarness({
+        sha256: "0".repeat(64),
+      });
+
+      const error = yield* browser.executable.pipe(Effect.flip);
+
+      expect(error._tag).toBe("PreviewBrowserInstallError");
+      expect(error.message).toMatch(/^Onicode could not install its headless browser: .+ Try again\.$/);
+      expect(yield* fs.readDirectory(installRoot)).toEqual([]);
+      yield* browser.executable.pipe(Effect.flip);
+      expect(requests).toHaveLength(2);
+    }),
   );
 
   it.effect.skipIf(hostPlatform === "win32")(

@@ -14,8 +14,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
-const normalizePathSeparators = (value: string) => value.replaceAll("\\", "/");
-const normalizeResolvedPath = (value: string) => normalizePathSeparators(value);
+const normalizeResolvedPath = (value: string) => value.replaceAll("\\", "/");
 
 // Windows forbids CR and LF in file names.
 const lineBreakSuffixes = HostProcess.Platform.defaultValue() === "win32" ? [] : ["\r", "\n"];
@@ -348,22 +347,22 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const repoRoot = path.join(tempDir, rootName);
         const nestedWorkspace = path.join(repoRoot, "packages", "web");
 
-        yield* fileSystem.makeDirectory(nestedWorkspace, { recursive: true });
-        yield* git(repoRoot, ["init"]);
-        yield* git(repoRoot, ["remote", "add", "origin", "git@github.com:Onicode/onicode.git"]);
+      yield* fileSystem.makeDirectory(nestedWorkspace, { recursive: true });
+      yield* git(repoRoot, ["init"]);
+      yield* git(repoRoot, ["remote", "add", "origin", "git@github.com:Onicode/onicode.git"]);
 
-        const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-        const identity = yield* resolver.resolve(nestedWorkspace);
-        const resolvedIdentityRoot =
-          identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
-        const resolvedRepoRoot = NodeFS.realpathSync.native(repoRoot);
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const identity = yield* resolver.resolve(nestedWorkspace);
+      const resolvedIdentityRoot =
+        identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
+      const resolvedRepoRoot = NodeFS.realpathSync.native(repoRoot);
 
-        expect(identity).not.toBeNull();
-        expect(identity?.canonicalKey).toBe("github.com/onicode/onicode");
-        expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(
-          normalizeResolvedPath(resolvedRepoRoot),
-        );
-      }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+      expect(identity).not.toBeNull();
+      expect(identity?.canonicalKey).toBe("github.com/onicode/onicode");
+      expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(
+        normalizeResolvedPath(resolvedRepoRoot),
+      );
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
   it.effect.each(bareLayouts)(
