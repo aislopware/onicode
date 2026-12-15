@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   PullRequestOperationError,
@@ -34,10 +35,14 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 
 import * as ForgeRetryKeys from "../../../codeMode/ForgeRetryKeys.ts";
+import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestWatchReactor from "../../../orchestration-v2/PullRequestWatchReactor.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import {
+  gitManagerTestLayer,
+  pullRequestServiceTestLayer,
   type PullRequestTestThread,
   v2PullRequestThread,
 } from "../../../../testkit/PullRequestFixtures.ts";
@@ -172,9 +177,24 @@ interface HarnessOptions {
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
 
+const layerBaseSupport = McpToolkitSupport.makeMcpTestBaseLayer({
+  prefix: "oni-mcp-prs-",
+  name: "mcp-pull-requests",
+  environmentDescriptor: {
+    environmentId: EnvironmentId.make("environment-1"),
+    label: "Test",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "0.0.0",
+    capabilities: { repositoryIdentity: false },
+  },
+});
+
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
 ) {
+  const realProjects = yield* ProjectService.ProjectService;
+  const realOrchestrator = yield* Orchestrator.OrchestratorV2;
+  const realThreads = yield* ThreadManagement.ThreadManagementService;
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
@@ -194,36 +214,53 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const grants = yield* CodeModeGrants.CodeModeGrants.pipe(Effect.provide(CodeModeGrants.layer));
   const layerDependencies = Layer.mergeAll(
     Layer.succeed(CodeModeGrants.CodeModeGrants, grants),
-    Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    Layer.succeed(
+      PullRequestWatchService.PullRequestWatchService,
+      PullRequestWatchService.PullRequestWatchService.of({
+        setWatching: () => Effect.die("unused"),
+        seedClientWatch: (command) => Effect.succeed(command),
+      }),
+    ),
     ForgeRetryKeys.layer,
-    Layer.mock(ProjectService.ProjectService)({
-      getShell: () => Effect.succeed(Option.fromNullishOr(project)),
-      listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
-    }),
-    Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({
-      get: () => Effect.succeed(NO_GUIDE),
-      generate: (input) =>
-        Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(
-          Effect.andThen(
-            options.generate?.(input) ??
-              Effect.succeed({
-                ...NO_GUIDE,
-                run: {
-                  _tag: "Running" as const,
-                  headSha: "head-1",
-                  startedAt: "2026-10-11T00:00:00.000Z",
-                },
-                started: true,
-              }),
+    Layer.succeed(
+      ProjectService.ProjectService,
+      ProjectService.ProjectService.of({
+        ...realProjects,
+        getShell: () => Effect.succeed(Option.fromNullishOr(project)),
+        listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
+      }),
+    ),
+    Layer.succeed(
+      PullRequestReviewGuideService.PullRequestReviewGuideService,
+      PullRequestReviewGuideService.PullRequestReviewGuideService.of({
+        get: () => Effect.succeed(NO_GUIDE),
+        generate: (input) =>
+          Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(
+            Effect.andThen(
+              options.generate?.(input) ??
+                Effect.succeed({
+                  ...NO_GUIDE,
+                  run: {
+                    _tag: "Running" as const,
+                    headSha: "head-1",
+                    startedAt: "2026-10-11T00:00:00.000Z",
+                  },
+                  started: true,
+                }),
+            ),
           ),
-        ),
-    }),
-    Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadShell: (id) =>
-        Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
-      dispatch,
-    }),
-    Layer.mock(PullRequestService.PullRequestService)({
+      }),
+    ),
+    Layer.succeed(
+      Orchestrator.OrchestratorV2,
+      Orchestrator.OrchestratorV2.of({
+        ...realOrchestrator,
+        getThreadShell: (id) =>
+          Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
+        dispatch,
+      }),
+    ),
+    pullRequestServiceTestLayer({
       addressedProject: (projectId) =>
         Effect.succeed(
           options.projects?.find((candidate) => candidate.id === projectId) ?? project ?? undefined,
@@ -232,27 +269,48 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       withSharedProjectReads: (effect) => effect,
       ...options.pullRequests,
     }),
-    Layer.mock(GitManager.GitManager)({
+    gitManagerTestLayer({
       pullRequestDetail: ({ reference }) =>
         options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
         Effect.die("pullRequests.detail is not mocked"),
       ...options.git,
     }),
-    Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-      forThread: () =>
-        Effect.succeed({
-          folders: (project?.trackedFolders ?? []).map((folder) => ({
-            name: folder.name,
-            path: folder.path,
-            isGitRepository: true,
-          })),
-          extraRoots: [],
-        }),
-    }),
+    Layer.succeed(
+      WorkspaceFolders.WorkspaceFolders,
+      WorkspaceFolders.WorkspaceFolders.of({
+        forThread: () =>
+          Effect.succeed({
+            folders: (project?.trackedFolders ?? []).map((folder) => ({
+              name: folder.name,
+              path: folder.path,
+              isGitRepository: true,
+            })),
+            extraRoots: [],
+          }),
+        submodules: () => Effect.succeed([]),
+        list: () => Effect.die("unused"),
+        scan: () => Effect.die("unused"),
+      }),
+    ),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     NodeServices.layer,
     ServerSettings.layerTest({}, options.managedPolicy),
-    McpToolAccessTestkit.liveThreadsLayer,
+    Layer.succeed(
+      ThreadManagement.ThreadManagementService,
+      ThreadManagement.ThreadManagementService.of({
+        ...realThreads,
+        getThreadShell: (id) =>
+          Effect.succeed(
+            thread !== null && id === thread.id
+              ? {
+                  ...v2PullRequestThread(thread),
+                  activeRunId: RunId.make("run:pr-test"),
+                  status: "running",
+                }
+              : McpToolAccessTestkit.liveThreadShell(id),
+          ),
+      }),
+    ),
     ...(options.watchReactor === undefined
       ? []
       : [Layer.succeed(PullRequestWatchReactor.PullRequestWatchReactor, options.watchReactor)]),
@@ -281,6 +339,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   return { commands, guideRequests, call, grants };
 });
 
+it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 describe("pull request toolkit handlers", () => {
   it.effect("refuses a credential without the pull-requests capability", () =>
     Effect.gen(function* () {
@@ -2468,4 +2527,5 @@ describe("source control tools", () => {
         expect(error.message).toContain("merge conflict");
       }),
   );
+});
 });

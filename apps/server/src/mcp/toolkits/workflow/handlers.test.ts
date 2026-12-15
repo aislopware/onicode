@@ -5,9 +5,12 @@ import {
   type ManagedPolicySummary,
   ProviderInstanceId,
   ThreadId,
+  type WorkflowHook,
+  type WorkflowRun,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -44,20 +47,46 @@ const handlersWith = (
           issuedAt: 0,
           ...scope,
         }),
-        Layer.mock(Workflows.Workflows)(workflows),
+        Layer.succeed(
+          Workflows.Workflows,
+          Workflows.Workflows.of({ ...Workflows.disabled, ...workflows }),
+        ),
       ),
     ),
   );
 };
 
-const lastResult = (input: Record<string, unknown>) =>
+type WorkflowCallInput = { readonly [key: string]: Schema.Json };
+
+const makeRun = (runId: string): WorkflowRun => ({
+  runId,
+  workflow: "review",
+  version: 1,
+  title: runId,
+  status: "completed",
+  detail: null,
+  result: null,
+  pauses: 0,
+  retired: false,
+  resumesAt: null,
+  parentRunId: null,
+  parentStep: null,
+  startedAt: "2026-11-20T00:00:00.000Z",
+  updatedAt: "2026-11-20T00:00:00.000Z",
+  endedAt: "2026-11-20T00:00:00.000Z",
+});
+
+const emptyRun = { run: makeRun("run-1"), steps: [], references: [], questions: [] };
+const call = (input: WorkflowCallInput) =>
   Effect.gen(function* () {
     const toolkit = yield* WorkflowToolkit;
-    const parts = yield* toolkit
-      .handle("oni_workflow", input as never)
-      .pipe(Stream.unwrap, Stream.runCollect);
-    return parts.at(-1)?.result;
+    return yield* toolkit.handle("oni_workflow", input as never).pipe(
+      Stream.unwrap,
+      Stream.runCollect,
+      Effect.map((parts) => parts.at(-1)?.result),
+    );
   });
+const lastResult = call;
 
 // Agent steps launch at modes the workflow picks, so a narrower client must not drive them.
 it.effect.each([
@@ -146,11 +175,29 @@ it.effect("withholds hook URLs when the policy turns webhook tasks off", () =>
   }),
 );
 
-const emptyRun = { run: undefined, steps: [], references: [] } as never;
+it.effect("hook paths go only to a caller at the broadest mode", () =>
+  Effect.gen(function* () {
+    const hooks: ReadonlyArray<WorkflowHook> = [
+      { workflow: "release", name: "push", path: "/api/hooks/wf-release.push/token" },
+    ];
+    const read = (client: McpInvocationContext.McpClientCaller) =>
+      call({ action: "hooks" }).pipe(
+        Effect.provide(handlersWith({ hooks: Effect.succeed(hooks) }, { client })),
+      );
+    expect(yield* read(fullAccess)).toEqual({ hooks });
+    const refused = yield* read(supervised);
+    expect(refused).toMatchObject({ code: "capability_denied" });
+    expect(JSON.stringify(refused)).not.toContain("token");
+  }),
+);
 
 it.effect("under an administrator's ceiling, a caller at the ceiling starts runs", () =>
   Effect.gen(function* () {
-    const start = { action: "start", workflow: "release", idempotencyKey: "trial" };
+    const start: WorkflowCallInput = {
+      action: "start",
+      workflow: "release",
+      idempotencyKey: "trial",
+    };
     const started: Array<string> = [];
     const workflows = {
       start: (name: string) => Effect.sync(() => (started.push(name), { runId: "run-1" })),
@@ -161,8 +208,8 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
       client: { ...fullAccess, narrowedTo: { runtimeMode, interactionMode: "default" as const } },
     });
     expect(
-      yield* lastResult(start).pipe(Effect.provide(handlersWith(workflows, narrowedTo("auto")))),
-    ).toEqual({ steps: [], references: [] });
+      yield* call(start).pipe(Effect.provide(handlersWith(workflows, narrowedTo("auto")))),
+    ).toEqual(emptyRun);
     expect(started).toEqual(["release"]);
     expect(
       yield* lastResult(start).pipe(
@@ -240,10 +287,14 @@ it.effect(
             Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
             Layer.provide(ServerSettings.layerTest({})),
             Layer.provide(
-              Layer.mock(Workflows.Workflows)({
-                signal: (_address, _value, options) =>
-                  Effect.sync(() => (named.push(options.answeredBy), "delivered" as const)),
-              }),
+              Layer.succeed(
+                Workflows.Workflows,
+                Workflows.Workflows.of({
+                  ...Workflows.disabled,
+                  signal: (_address, _value, options) =>
+                    Effect.sync(() => (named.push(options.answeredBy), "delivered" as const)),
+                }),
+              ),
             ),
           ),
         ),
@@ -260,29 +311,13 @@ it.effect(
 it.effect("a paged list asks for one run more than its limit to say whether more follow", () =>
   Effect.gen(function* () {
     const asked: Array<unknown> = [];
-    const runs = ["r1", "r2", "r3"].map((runId) => ({
-      runId,
-      workflow: "review",
-      version: 1,
-      title: runId,
-      status: "completed" as const,
-      detail: null,
-      result: null,
-      pauses: 0,
-      retired: false,
-      resumesAt: null,
-      parentRunId: null,
-      parentStep: null,
-      startedAt: "2026-11-20T00:00:00.000Z",
-      updatedAt: "2026-11-20T00:00:00.000Z",
-      endedAt: "2026-11-20T00:00:00.000Z",
-    }));
+    const runs = ["r1", "r2", "r3"].map(makeRun);
     const workflows = {
       list: (filter?: { readonly limit?: number }) =>
         Effect.sync(() => (asked.push(filter), runs.slice(0, filter?.limit))),
     };
-    const listed = (input: Record<string, unknown>) =>
-      lastResult({ action: "list", ...input }).pipe(Effect.provide(handlersWith(workflows)));
+    const listed = (input: WorkflowCallInput) =>
+      call({ action: "list", ...input }).pipe(Effect.provide(handlersWith(workflows)));
     expect(yield* listed({ limit: 2 })).toEqual({ runs: runs.slice(0, 2), more: true });
     expect(yield* listed({ limit: 3, before: "r0" })).toEqual({ runs, more: false });
     expect(yield* listed({})).toEqual({ runs });

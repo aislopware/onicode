@@ -1,5 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -12,45 +10,23 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
-import * as ProviderAdapters from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as Schedules from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import * as Sqlite from "../persistence/Sqlite.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Projects from "../project/ProjectService.ts";
-import * as Providers from "../provider/ProviderRegistry.ts";
-import * as Schedules from "../scheduledTasks/ScheduledTaskService.ts";
-import * as Scheduler from "../scheduling/Scheduler.ts";
-import * as Secrets from "../secrets/SecretRequests.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as Git from "../vcs/GitVcsDriver.ts";
-import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as Mcp from "./OrchestratorMcpService.ts";
 
-const dependencies = Layer.mergeAll(
-  NodeCrypto.layer,
-  NodeServices.layer,
-  Sqlite.layerMemory,
-  ServerSettings.layerTest(),
-  ManagedPolicy.layerTest(),
-  Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-    namedProjectsRoot: "/projects",
-    isScratchProject: () => Effect.succeed(false),
-  }),
-  Layer.mock(Projects.ProjectService)({}),
-  Layer.mock(Providers.ProviderRegistry)({}),
-  Layer.mock(ProviderAdapters.ProviderAdapterRegistryV2)({}),
-  Layer.mock(Threads.ThreadManagementService)({}),
-  Layer.mock(Launch.ThreadLaunchService)({}),
-  Layer.mock(Git.GitVcsDriver)({}),
-  Layer.mock(TaskFolders.TaskFolders)({}),
-  Layer.mock(Secrets.SecretRequests)({}),
-  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-  Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
-);
+const environment = descriptorOf("schedule-test", "Schedule test");
+
+const layerCore = McpToolkitSupport.makeMcpTestBaseLayer({
+  prefix: "oni-mcp-schedules-test-",
+  name: "mcp-schedules-test",
+  environmentDescriptor: environment,
+});
 
 const client: McpInvocationScope = {
   environmentId: EnvironmentId.make("schedule-test"),
@@ -77,15 +53,13 @@ const fixture = Effect.gen(function* () {
   return { schedules, id: task.id };
 });
 
-const layer = Schedules.layer.pipe(Layer.provideMerge(dependencies));
-
 it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
   Effect.gen(function* () {
     const { schedules, id } = yield* fixture;
-    const editing = {
+    const editing = Schedules.ScheduledTaskService.of({
       ...schedules,
       list: () => schedules.list().pipe(Effect.tap(() => schedules.delete({ id }))),
-    };
+    });
     const result = yield* Mcp.OrchestratorMcpService.pipe(
       Effect.flatMap((mcp) =>
         mcp.updateScheduledTask(client, { scheduledTaskId: id, enabled: false }),
@@ -96,7 +70,7 @@ it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
     );
     expect((yield* schedules.list()).tasks).toEqual([]);
     expect(result._tag).toBe("Failure");
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layerCore)),
 );
 
 it.effect("an MCP edit keeps a concurrent pause or edit of the fields it leaves alone", () =>
@@ -163,7 +137,7 @@ it.effect("an MCP edit keeps a concurrent pause or edit of the fields it leaves 
     const saved = yield* edit(Effect.void, { title: "Renamed" });
     expect(saved._tag).toBe("Success");
     expect(yield* stored()).toMatchObject({ enabled: false, title: "Renamed" });
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layerCore)),
 );
 
 it.effect(
@@ -181,38 +155,71 @@ it.effect(
         capabilities: new Set(["orchestration"]),
         issuedAt: 1,
       };
-      const overrides = Layer.mergeAll(
-        Layer.mock(Projects.ProjectService)({
-          getById: (id) => Effect.succeedSome({ id, workspaceRoot: "/repo" } as never),
-        }),
-        Layer.mock(Git.GitVcsDriver)({
-          resolvePrimaryRemoteName: () => Effect.succeed("origin"),
-          resolveDefaultBranchName: () => Effect.succeed("main"),
-          resolveCommit: () => Effect.succeed({ commitSha: "abc123" }),
-        }),
-        Layer.mock(Threads.ThreadManagementService)({
-          getThreadShell: (threadId) =>
-            Effect.succeed({
-              id: threadId,
-              projectId,
-              runtimeMode: "approval-required",
-              interactionMode: "default",
-              archivedAt: null,
-              deletedAt: null,
-            } as never),
-        }),
-        Layer.mock(Launch.ThreadLaunchService)({
-          isNonGitProject: () => Effect.succeed(false),
-          launch: (input) =>
-            Ref.update(launches, (all) => [...all, input]).pipe(
-              Effect.as({ threadId: ThreadId.make("thread:fired"), resumed: false } as never),
-            ),
-        }),
-      );
-      const testDependencies = Layer.merge(dependencies, overrides);
       const testLayer = Mcp.layer.pipe(
-        Layer.provideMerge(Schedules.layer),
-        Layer.provideMerge(testDependencies),
+        Layer.provideMerge(
+          Schedules.layer.pipe(
+            Layer.provide(
+              Layer.effect(
+                Launch.ThreadLaunchService,
+                Effect.map(Launch.ThreadLaunchService, (real) =>
+                  Launch.ThreadLaunchService.of({
+                    ...real,
+                    isNonGitProject: () => Effect.succeed(false),
+                    launch: (input) =>
+                      Ref.update(launches, (all) => [...all, input]).pipe(
+                        Effect.as({
+                          threadId: ThreadId.make("thread:fired"),
+                          resumed: false,
+                        } as never),
+                      ),
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.effect(
+              Projects.ProjectService,
+              Effect.map(Projects.ProjectService, (real) =>
+                Projects.ProjectService.of({
+                  ...real,
+                  getById: (id) => Effect.succeedSome({ id, workspaceRoot: "/repo" } as never),
+                }),
+              ),
+            ),
+            Layer.effect(
+              Git.GitVcsDriver,
+              Effect.map(Git.GitVcsDriver, (real) =>
+                Git.GitVcsDriver.of({
+                  ...real,
+                  resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+                  resolveDefaultBranchName: () => Effect.succeed("main"),
+                  resolveCommit: () => Effect.succeed({ commitSha: "abc123" }),
+                }),
+              ),
+            ),
+            Layer.effect(
+              Threads.ThreadManagementService,
+              Effect.map(Threads.ThreadManagementService, (real) =>
+                Threads.ThreadManagementService.of({
+                  ...real,
+                  getThreadShell: (threadId) =>
+                    Effect.succeed({
+                      id: threadId,
+                      projectId,
+                      runtimeMode: "approval-required",
+                      interactionMode: "default",
+                      archivedAt: null,
+                      deletedAt: null,
+                    } as never),
+                }),
+              ),
+            ),
+          ),
+        ),
+        Layer.provideMerge(layerCore),
       );
 
       yield* Effect.gen(function* () {

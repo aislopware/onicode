@@ -1,114 +1,80 @@
-import * as AssetSigner from "../../assets/AssetSigner.ts";
-import * as DocumentText from "../../provider/DocumentText.ts";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   ChatImageAttachment,
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  EventId,
+  GitRefName,
   MessageId,
   NodeId,
   OrchestratorMcpThreadReadResult,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type ModelSelection,
-  type ServerProvider,
-  type OrchestrationV2ServerCommand,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
+  type ScheduledTask,
+  type ServerProvider,
 } from "@onicode/contracts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
-import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import { htmlRenderFromToolItem } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
-import * as TestClock from "effect/testing/TestClock";
-import * as Layer from "effect/Layer";
-import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
-import * as Schema from "effect/Schema";
-import { McpAttachmentInput } from "./attachment/input.ts";
-import { McpSchema, McpServer } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+import { McpSchema, McpServer } from "effect/ai";
 
+import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import {
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
   OrchestratorProjectionError,
   OrchestratorProviderSelectionBusyError,
 } from "../../orchestration-v2/Orchestrator.ts";
-
-import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../../config.ts";
-import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
-import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
-import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
-import * as SecretRequests from "../../secrets/SecretRequests.ts";
-import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
-import * as ServerSettings from "../../serverSettings.ts";
-import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
 import { dispatchFailure } from "../threadAccess.ts";
-import * as EnvironmentHandlers from "./environment/handlers.ts";
+import * as ToolFailures from "../ToolFailures.ts";
 import * as AttachmentHandlers from "./attachment/handlers.ts";
-import * as PeerForwarding from "../../peer/PeerForwarding.ts";
-import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
-import * as PeerLinks from "../../peer/PeerLinks.ts";
+import { McpAttachmentInput } from "./attachment/input.ts";
+import * as EnvironmentHandlers from "./environment/handlers.ts";
 
-const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
-  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
-  Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-  Layer.provide(
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
-  ),
-  Layer.provide(Layer.mock(TaskFolders.TaskFolders)({})),
-);
+const environmentId = EnvironmentId.make("mcp-core-environment");
+const threadId = ThreadId.make("mcp-core-thread");
+const fullAccessThreadId = ThreadId.make("mcp-core-full-access-thread");
 
 const declaredFailure = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
-import { htmlRenderFromToolItem } from "@onicode/shared/toolOutput";
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 
-// oni_thread_configure checks a model against the providers and lists the thread's tools.
-const layerModelCatalog = Layer.mergeAll(
-  Layer.mock(ProviderRegistry.ProviderRegistry)({
-    getProviders: Effect.succeed([]),
-    pruneMissingSkills: () => Effect.succeed([]),
-  }),
-  Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-  ServerSettings.layerTest(),
-);
-
-const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
-  Layer.provide(layerModelCatalog),
-  Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-  Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-  Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-  Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-  Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-);
-
-const threadId = ThreadId.make("mcp-core-thread");
 const scope: McpInvocationContext.McpInvocationScope = {
-  environmentId: EnvironmentId.make("mcp-core-environment"),
+  environmentId,
   requestNamespace: "mcp-core-session",
   thread: {
     threadId,
@@ -119,6 +85,18 @@ const scope: McpInvocationContext.McpInvocationScope = {
   issuedAt: 0,
   capabilities: new Set(["orchestration"]),
 };
+
+const clientScope = (
+  access: McpInvocationContext.McpClientCaller["access"],
+): McpInvocationContext.McpInvocationScope => ({
+  environmentId,
+  requestNamespace: "client:session-1",
+  thread: undefined,
+  client: { sessionId: "session-1", label: "Claude Code", access },
+  issuedAt: 0,
+  capabilities: new Set(["orchestration", "worktree", "pull-requests", "issues"]),
+});
+
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
   protocolVersion: "2025-06-18",
@@ -131,6 +109,154 @@ const client = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
+
+interface CoreSupportOptions {
+  readonly prefix?: string;
+  readonly seedThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly wrapThreads?: (
+    real: ThreadManagement.ThreadManagementService["Service"],
+  ) => Partial<ThreadManagement.ThreadManagementService["Service"]>;
+  readonly wrapScheduledTasks?: (
+    real: ScheduledTaskService.ScheduledTaskService["Service"],
+  ) => Partial<ScheduledTaskService.ScheduledTaskService["Service"]>;
+  readonly wrapProviders?: (
+    real: ProviderRegistry.ProviderRegistry["Service"],
+  ) => Partial<ProviderRegistry.ProviderRegistry["Service"]>;
+  readonly wrapProjects?: (
+    real: ProjectService.ProjectService["Service"],
+  ) => Partial<ProjectService.ProjectService["Service"]>;
+}
+
+const seedThreadsLayer = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      if (shells.length === 0) return;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = shells.flatMap((shell, index) => {
+        const threadEvent: OrchestrationV2DomainEvent = {
+          id: EventId.make(`seed:core:thread:${index}`),
+          type: "thread.created",
+          threadId: shell.id,
+          occurredAt: shell.createdAt,
+          payload: McpToolAccessTestkit.idleThreadProjection(shell).thread,
+        };
+        if (shell.activeRunId === null) return [threadEvent];
+        const runEvent: OrchestrationV2DomainEvent = {
+          id: EventId.make(`seed:core:run:${index}`),
+          type: "run.created",
+          threadId: shell.id,
+          runId: shell.activeRunId,
+          occurredAt: shell.createdAt,
+          payload: {
+            id: shell.activeRunId,
+            threadId: shell.id,
+            ordinal: 1,
+            providerInstanceId: shell.providerInstanceId,
+            modelSelection: shell.modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`msg:core:${index}`),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: shell.createdAt,
+            startedAt: null,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        };
+        return [threadEvent, runEvent];
+      });
+      yield* eventSink.write({ events });
+    }),
+  );
+
+const layerCoreSupport = (options: CoreSupportOptions = {}) => {
+  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: options.prefix ?? "oni-mcp-core-",
+    name: "mcp-core",
+    environmentDescriptor: {
+      environmentId,
+      label: "Test",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
+    },
+  });
+  const layerSupport = seedThreadsLayer(options.seedThreads ?? []).pipe(
+    Layer.provideMerge(layerBase),
+  );
+  const layerThreads =
+    options.wrapThreads === undefined
+      ? Layer.empty
+      : Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.map(ThreadManagement.ThreadManagementService, (real) =>
+            ThreadManagement.ThreadManagementService.of({
+              ...real,
+              ...options.wrapThreads!(real),
+            }),
+          ),
+        ).pipe(Layer.provide(layerSupport));
+  const layerScheduledTasks =
+    options.wrapScheduledTasks === undefined
+      ? Layer.empty
+      : Layer.effect(
+          ScheduledTaskService.ScheduledTaskService,
+          Effect.map(ScheduledTaskService.ScheduledTaskService, (real) =>
+            ScheduledTaskService.ScheduledTaskService.of({
+              ...real,
+              ...options.wrapScheduledTasks!(real),
+            }),
+          ),
+        ).pipe(Layer.provide(layerSupport));
+  const layerProviders =
+    options.wrapProviders === undefined
+      ? Layer.empty
+      : Layer.effect(
+          ProviderRegistry.ProviderRegistry,
+          Effect.map(ProviderRegistry.ProviderRegistry, (real) =>
+            ProviderRegistry.ProviderRegistry.of({
+              ...real,
+              ...options.wrapProviders!(real),
+            }),
+          ),
+        ).pipe(Layer.provide(layerSupport));
+  const layerProjects =
+    options.wrapProjects === undefined
+      ? Layer.empty
+      : Layer.effect(
+          ProjectService.ProjectService,
+          Effect.map(ProjectService.ProjectService, (real) =>
+            ProjectService.ProjectService.of({
+              ...real,
+              ...options.wrapProjects!(real),
+            }),
+          ),
+        ).pipe(Layer.provide(layerSupport));
+
+  return Layer.mergeAll(
+    layerSupport,
+    layerThreads,
+    layerScheduledTasks,
+    layerProviders,
+    layerProjects,
+    DocumentText.layer.pipe(Layer.provide(layerSupport)),
+    FetchHttpClient.layer,
+  );
+};
+
+const layerThreadServer = (options: CoreSupportOptions = {}) =>
+  McpHttpServer.layerThreadToolkit.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provide(layerCoreSupport(options)),
+  );
+
+const layerOrchestratorServer = (options: CoreSupportOptions = {}) =>
+  McpHttpServer.layerOrchestratorToolkit.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provide(layerCoreSupport(options)),
+  );
 
 it.effect("checks capability through the production registration", () =>
   Effect.gen(function* () {
@@ -150,11 +276,7 @@ it.effect("checks capability through the production registration", () =>
     expect(result.structuredContent).toBeUndefined();
   }).pipe(
     Effect.provide(
-      layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-      ),
+      layerThreadServer({ seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)] }),
     ),
   ),
 );
@@ -199,8 +321,6 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
     message: "The operation could not be completed.",
   });
 });
-
-const fullAccessThreadId = ThreadId.make("mcp-core-full-access-thread");
 
 it.effect("returns an HTML render reference that Codex and Claude tool rows both carry", () =>
   Effect.gen(function* () {
@@ -284,25 +404,19 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
         Layer.provide(McpProviderSessions.layer),
         Layer.provide(ThreadViewers.layer),
         Layer.provide(PreviewBrowser.layer),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-html-render-" })),
         Layer.provide(
-          DocumentText.layer.pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
-        ),
-        Layer.provide(FetchHttpClient.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) =>
-              Effect.succeed({
-                id,
-                deletedAt: null,
-                archivedAt: null,
+          layerCoreSupport({
+            prefix: "oni-mcp-html-render-",
+            seedThreads: [
+              McpToolAccessTestkit.liveThreadShell(threadId, {
+                runtimeMode: "approval-required",
                 activeRunId: RunId.make("mcp-core-run"),
-                providerInstanceId: ProviderInstanceId.make("codex"),
-                runtimeMode: id === fullAccessThreadId ? "full-access" : "approval-required",
-                interactionMode: "default",
-              } as OrchestrationV2ThreadShell),
+              }),
+              McpToolAccessTestkit.liveThreadShell(fullAccessThreadId, {
+                runtimeMode: "full-access",
+                activeRunId: RunId.make("mcp-core-full-run"),
+              }),
+            ],
           }),
         ),
       ),
@@ -353,7 +467,9 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
       McpHttpServer.layerMessageToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(McpProviderSessions.layer),
-        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          layerCoreSupport({ seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)] }),
+        ),
       ),
     ),
   ),
@@ -384,7 +500,7 @@ const historyReads = (
   const projection = McpToolAccessTestkit.idleThreadProjection(
     McpToolAccessTestkit.liveThreadShell(threadId),
   );
-  return Layer.mock(ThreadManagement.ThreadManagementService)({
+  return {
     getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
     getProjectThreadRecords: (_target, fields, filter) =>
       Effect.sync(() => record(fields, filter)).pipe(Effect.as(projection as never)),
@@ -403,7 +519,7 @@ const historyReads = (
     hasReceipt: () => Effect.succeed(false),
     dispatch: (command) =>
       Effect.sync(() => queued?.dispatched.push(command)).pipe(Effect.as({ sequence: 1 } as never)),
-  });
+  } satisfies Partial<ThreadManagement.ThreadManagementService["Service"]>;
 };
 
 it.effect("oni_queue edit keeps a queued image so /logout stays a prompt", () => {
@@ -436,11 +552,10 @@ it.effect("oni_queue edit keeps a queued image so /logout stays a prompt", () =>
     expect(dispatched[0]).not.toHaveProperty("attachments");
   }).pipe(
     Effect.provide(
-      layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(historyReads(reads, { attachments, dispatched })),
-      ),
+      layerThreadServer({
+        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+        wrapThreads: () => historyReads(reads, { attachments, dispatched }),
+      }),
     ),
   );
 });
@@ -466,23 +581,15 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
     });
   }).pipe(
     Effect.provide(
-      layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
-            getProjectThreadRecords: ({ threadId: id }) =>
-              Effect.succeed(
-                McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
-              ),
-            dispatch: (command) => {
+      layerThreadServer({
+        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
               dispatched.push(command);
-              return Effect.succeed({ sequence: 1 } as never);
-            },
-          }),
-        ),
-      ),
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
     ),
   );
 });
@@ -503,15 +610,11 @@ it.effect("keeps unexpected handler defects private through the production regis
     ]);
   }).pipe(
     Effect.provide(
-      layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.die(new Error("private-storage-path")),
-          }),
-        ),
-      ),
+      layerThreadServer({
+        wrapThreads: () => ({
+          getThreadShell: () => Effect.die(new Error("private-storage-path")),
+        }),
+      }),
     ),
   ),
 );
@@ -567,88 +670,69 @@ it.effect("resolves reused attachment references from stored metadata", () =>
   }),
 );
 
-const clientScope = (
-  access: McpInvocationContext.McpClientCaller["access"],
-): McpInvocationContext.McpInvocationScope => ({
-  environmentId: EnvironmentId.make("mcp-core-environment"),
-  requestNamespace: "client:session-1",
-  thread: undefined,
-  client: { sessionId: "session-1", label: "Claude Code", access },
-  issuedAt: 0,
-  capabilities: new Set(["orchestration", "worktree", "pull-requests", "issues"]),
-});
+it.effect(
+  "a client caller targets any thread within its ceiling and cannot act as a thread",
+  () => {
+    const otherThreadId = ThreadId.make("other-project-thread");
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const call = (
+        name: string,
+        args: Record<string, unknown>,
+        invocation: McpInvocationContext.McpInvocationScope,
+      ) =>
+        server
+          .callTool({ name, arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
 
-it.effect("a client caller targets any thread within its ceiling and cannot act as a thread", () =>
-  Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const call = (
-      name: string,
-      args: Record<string, unknown>,
-      invocation: McpInvocationContext.McpInvocationScope,
-    ) =>
-      server
-        .callTool({ name, arguments: args })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
+      const untargeted = yield* call("oni_thread_organize", { action: "pin" }, clientScope("auto"));
+      expect(declaredFailure(untargeted)).toMatchObject({ code: "target_required" });
 
-    const untargeted = yield* call("oni_thread_organize", { action: "pin" }, clientScope("auto"));
-    expect(declaredFailure(untargeted)).toMatchObject({ code: "target_required" });
+      const pinned = yield* call(
+        "oni_thread_organize",
+        { action: "pin", threadId: otherThreadId },
+        clientScope("auto"),
+      );
+      expect(pinned.isError).toBe(false);
+      expect(pinned.structuredContent).toMatchObject({ sequence: expect.any(Number) });
 
-    const pinned = yield* call(
-      "oni_thread_organize",
-      { action: "pin", threadId: "other-project-thread" },
-      clientScope("auto"),
-    );
-    expect(pinned.isError).toBe(false);
-    expect(pinned.structuredContent).toMatchObject({ sequence: 7 });
+      const aboveCeiling = yield* call(
+        "oni_thread_organize",
+        { action: "pin", threadId: otherThreadId },
+        clientScope("approval-required"),
+      );
+      expect(declaredFailure(aboveCeiling)).toMatchObject({
+        code: "runtime_mode_escalation_denied",
+      });
 
-    const aboveCeiling = yield* call(
-      "oni_thread_organize",
-      { action: "pin", threadId: "other-project-thread" },
-      clientScope("approval-required"),
-    );
-    expect(declaredFailure(aboveCeiling)).toMatchObject({
-      code: "runtime_mode_escalation_denied",
-    });
-
-    const forked = yield* call(
-      "oni_thread_transfer",
-      { action: "fork", sourcePoint: { type: "latest_stable" } },
-      clientScope("auto"),
-    );
-    expect(declaredFailure(forked)).toMatchObject({ code: "target_required" });
-  }).pipe(
-    Effect.provide(
-      layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) =>
-              Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" })),
-            getProjectThreadRecords: () =>
-              Effect.succeed({
-                thread: {
-                  id: ThreadId.make("other-project-thread"),
-                  projectId: "other-project",
-                  runtimeMode: "auto",
-                  interactionMode: "default",
-                  deletedAt: null,
-                },
-              } as never),
-            listActiveShellIndex: () => Effect.succeed([]),
-            dispatch: () => Effect.succeed({ sequence: 7, storedEvents: [] }),
-          }),
-        ),
+      const forked = yield* call(
+        "oni_thread_transfer",
+        { action: "fork", sourcePoint: { type: "latest_stable" } },
+        clientScope("auto"),
+      );
+      expect(declaredFailure(forked)).toMatchObject({ code: "target_required" });
+    }).pipe(
+      Effect.provide(
+        layerThreadServer({
+          seedThreads: [
+            {
+              ...McpToolAccessTestkit.liveThreadShell(otherThreadId, { runtimeMode: "auto" }),
+              projectId: ProjectId.make("other-project"),
+            },
+          ],
+        }),
       ),
-    ),
-  ),
+    );
+  },
 );
 
-it.effect("a read-only client reads threads and is refused every write before it runs", () =>
-  Effect.gen(function* () {
+it.effect("a read-only client reads threads and is refused every write before it runs", () => {
+  const otherThreadId = ThreadId.make("other-project-thread");
+  const dispatched: Array<string> = [];
+  return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const call = (name: string, args: Record<string, unknown>) =>
       server
@@ -662,7 +746,7 @@ it.effect("a read-only client reads threads and is refused every write before it
         );
 
     const configuration = yield* call("oni_thread_configure", {
-      threadId: "other-project-thread",
+      threadId: otherThreadId,
     });
     expect(configuration.isError).toBe(false);
     expect(configuration.structuredContent).toMatchObject({
@@ -672,13 +756,13 @@ it.effect("a read-only client reads threads and is refused every write before it
 
     const pinned = yield* call("oni_thread_organize", {
       action: "pin",
-      threadId: "other-project-thread",
+      threadId: otherThreadId,
     });
     expect(declaredFailure(pinned)).toMatchObject({ code: "capability_denied" });
     expect(dispatched).toEqual([]);
 
     const configure = yield* call("oni_thread_configure", {
-      threadId: "other-project-thread",
+      threadId: otherThreadId,
       modelSelection: { instanceId: "codex", model: "gpt-5" },
     });
     expect(declaredFailure(configure)).toMatchObject({ code: "capability_denied" });
@@ -690,40 +774,23 @@ it.effect("a read-only client reads threads and is refused every write before it
     expect(dispatched).toEqual([]);
   }).pipe(
     Effect.provide(
-      layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () =>
-              Effect.succeed({
-                id: ThreadId.make("other-project-thread"),
-                projectId: "other-project",
-                deletedAt: null,
-              } as never),
-            getProjectThreadRecords: () =>
-              Effect.succeed({
-                thread: {
-                  id: ThreadId.make("other-project-thread"),
-                  projectId: "other-project",
-                  modelSelection: { instanceId: "codex", model: "gpt-5" },
-                  runtimeMode: "auto",
-                  interactionMode: "default",
-                  deletedAt: null,
-                },
-              } as never),
-            dispatch: () =>
-              Effect.sync(() => {
-                dispatched.push("dispatch");
-                return { sequence: 7 } as never;
-              }),
-          }),
-        ),
-      ),
+      layerThreadServer({
+        seedThreads: [
+          {
+            ...McpToolAccessTestkit.liveThreadShell(otherThreadId, { runtimeMode: "auto" }),
+            projectId: ProjectId.make("other-project"),
+          },
+        ],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.type);
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
     ),
-  ),
-);
-const dispatched: Array<string> = [];
+  );
+});
 
 it.effect("oni_thread_configure accepts and ignores the retired script-state writes", () => {
   const shell = McpToolAccessTestkit.liveThreadShell(threadId);
@@ -746,22 +813,13 @@ it.effect("oni_thread_configure accepts and ignores the retired script-state wri
     expect(ignored.structuredContent).toEqual(read.structuredContent);
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(layerModelCatalog),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(shell),
-            getProjectThreadRecords: () => Effect.succeed(projection),
-          }),
-        ),
-        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-      ),
+      layerThreadServer({
+        seedThreads: [shell],
+        wrapThreads: () => ({
+          getThreadShell: () => Effect.succeed(shell),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+        }),
+      }),
     ),
   );
 });
@@ -848,76 +906,64 @@ it.effect("oni_thread_configure refuses a model or option its provider does not 
     ]);
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(
-          Layer.mock(ProviderRegistry.ProviderRegistry)({
-            getProviders: Effect.succeed([provider]),
-            pruneMissingSkills: () => Effect.succeed([provider]),
-            refreshWorkspaceSnapshot: ({ cwd }) =>
-              Effect.succeed([
-                {
-                  ...provider,
-                  workspaceSnapshots: [
-                    {
-                      cwd,
-                      checkedAt: "2026-01-01T00:00:00Z",
-                      slashCommands: [],
-                      skills: [],
-                      models: [
-                        ...provider.models,
-                        {
-                          slug: "folder-local",
-                          name: "Local",
-                          isCustom: false,
-                          capabilities: null,
-                        },
-                      ],
-                    },
-                  ],
-                },
-              ]),
-          }),
-        ),
-        Layer.provide(
-          Layer.mock(ProjectService.ProjectService)({
-            getById: () => Effect.succeedSome({ workspaceRoot: "/projects/x" } as never),
-            workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
-          }),
-        ),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(shell),
-            getProjectThreadRecords: () => Effect.succeed(projection),
-            dispatch: (command) =>
-              Effect.sync(() => {
-                configured.push(command);
-                return { sequence: configured.length } as never;
-              }),
-          }),
-        ),
-        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-      ),
+      layerThreadServer({
+        seedThreads: [shell],
+        wrapProviders: () => ({
+          getProviders: Effect.succeed([provider]),
+          pruneMissingSkills: () => Effect.succeed([provider]),
+          refreshWorkspaceSnapshot: ({ cwd }) =>
+            Effect.succeed([
+              {
+                ...provider,
+                workspaceSnapshots: [
+                  {
+                    cwd,
+                    checkedAt: "2026-01-01T00:00:00Z",
+                    slashCommands: [],
+                    skills: [],
+                    models: [
+                      ...provider.models,
+                      {
+                        slug: "folder-local",
+                        name: "Local",
+                        isCustom: false,
+                        capabilities: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ]),
+        }),
+        wrapProjects: () => ({
+          getById: () => Effect.succeedSome({ workspaceRoot: "/projects/x" } as never),
+          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+        }),
+        wrapThreads: () => ({
+          getThreadShell: () => Effect.succeed(shell),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              configured.push(command);
+              return { sequence: configured.length } as never;
+            }),
+        }),
+      }),
     ),
   );
 });
 
-it.effect("only a full-access client may change a thread's own agent mode", () =>
-  Effect.gen(function* () {
+it.effect("only a full-access client may change a thread's own agent mode", () => {
+  const agentThreadId = ThreadId.make("agent-thread");
+  const picks: Array<unknown> = [];
+  return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    const picks: Array<unknown> = [];
     const configure = (access: "approval-required" | "full-access", mode: string) =>
       server
         .callTool({
           name: "oni_thread_configure",
           arguments: {
-            threadId: "agent-thread",
+            threadId: agentThreadId,
             modelSelection: {
               instanceId: "acp-agent",
               model: "default",
@@ -928,40 +974,6 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope(access)),
           Effect.provideService(McpSchema.McpServerClient, client),
-          Effect.provideService(
-            ThreadManagement.ThreadManagementService,
-            ThreadManagement.ThreadManagementService.of({
-              getThreadShell: () =>
-                Effect.succeed({
-                  id: ThreadId.make("agent-thread"),
-                  projectId: "project",
-                  runtimeMode: "approval-required",
-                  interactionMode: "default",
-                  deletedAt: null,
-                } as never),
-              getProjectThreadRecords: () =>
-                Effect.succeed({
-                  thread: {
-                    id: ThreadId.make("agent-thread"),
-                    projectId: "project",
-                    providerInstanceId: "acp-agent",
-                    modelSelection: {
-                      instanceId: "acp-agent",
-                      model: "default",
-                      options: [{ id: "_oni/session-mode", value: "ask" }],
-                    },
-                    runtimeMode: "approval-required",
-                    interactionMode: "default",
-                    deletedAt: null,
-                  },
-                } as never),
-              dispatch: (command: { readonly modelSelection?: unknown }) =>
-                Effect.sync(() => {
-                  picks.push(command.modelSelection);
-                  return { sequence: 7 } as never;
-                }),
-            } as never),
-          ),
         );
 
     expect(declaredFailure(yield* configure("approval-required", "yolo"))).toMatchObject({
@@ -975,29 +987,36 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
     expect(picks).toHaveLength(2);
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(
-          Layer.mock(ProviderRegistry.ProviderRegistry)({
-            getProviders: Effect.succeed([]),
-            pruneMissingSkills: () => Effect.succeed([]),
-          }),
-        ),
-        Layer.provide(
-          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-        ),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-      ),
+      layerThreadServer({
+        seedThreads: [
+          {
+            ...McpToolAccessTestkit.liveThreadShell(agentThreadId, {
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              activeRunId: null,
+            }),
+            projectId: ProjectId.make("project"),
+            providerInstanceId: ProviderInstanceId.make("acp-agent"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("acp-agent"),
+              model: "default",
+              options: [{ id: "_oni/session-mode", value: "ask" }],
+            },
+          },
+        ],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            "modelSelection" in command
+              ? Effect.sync(() => {
+                  picks.push(command.modelSelection);
+                  return { sequence: 7, storedEvents: [] };
+                })
+              : real.dispatch(command),
+        }),
+      }),
     ),
-  ),
-);
+  );
+});
 
 it.effect("hides act-as-caller tools from a client caller", () =>
   Effect.gen(function* () {
@@ -1016,35 +1035,42 @@ it.effect("hides act-as-caller tools from a client caller", () =>
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(error.message).toContain("Tool 'delegate_task' not found");
-  }).pipe(
-    Effect.provide(
-      layerOrchestratorToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-        Layer.provide(
-          Layer.merge(
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            HandoffTestkit.layerUnused,
-          ),
-        ),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(layerOrchestratorServer())),
 );
 
-const upserts: Array<unknown> = [];
-it.effect("a caller cannot rewrite a scheduled task that runs above its own modes", () =>
-  Effect.gen(function* () {
+function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): ScheduledTask {
+  return {
+    id: ScheduledTaskId.make(id),
+    title: id,
+    prompt: "Check the build",
+    enabled: true,
+    projectId: ProjectId.make("project-a"),
+    threadId: null,
+    sendMode: "queue",
+    schedule: { type: "interval", everyMs: 3_600_000 },
+    workspaceStrategy: {
+      type: "worktree",
+      baseRef: GitRefName.make("main"),
+      startFromOrigin: true,
+    },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+    runtimeMode,
+    interactionMode: "default",
+    createdBy: "user",
+    creationSource: "web",
+    nextRunAt: null,
+    lastRunStatus: "never",
+    lastRunAt: null,
+    lastRunError: null,
+    runCount: 0,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+  };
+}
+
+it.effect("a caller cannot rewrite a scheduled task that runs above its own modes", () => {
+  const upserts: Array<unknown> = [];
+  return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const call = (name: string, args: Record<string, unknown>) =>
       server
@@ -1081,73 +1107,46 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
     expect(declaredFailure(incomplete)).toMatchObject({ code: "invalid_request" });
   }).pipe(
     Effect.provide(
-      layerOrchestratorToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-        Layer.provide(
-          Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-            list: () =>
-              Effect.succeed({
-                tasks: [
-                  scheduledTask("task-full-access", "full-access"),
-                  scheduledTask("task-auto", "auto"),
-                ],
-              }),
-            upsert: (input) =>
-              Effect.sync(() => {
-                upserts.push(input);
-                return {
-                  task: { ...(scheduledTask(input.id ?? "task-auto", "auto") as object), ...input },
-                } as never;
-              }),
-          }),
-        ),
-        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-        Layer.provide(
-          Layer.merge(
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            HandoffTestkit.layerUnused,
-          ),
-        ),
-      ),
+      layerOrchestratorServer({
+        wrapScheduledTasks: () => ({
+          list: () =>
+            Effect.succeed({
+              tasks: [
+                scheduledTask("task-full-access", "full-access"),
+                scheduledTask("task-auto", "auto"),
+              ],
+            }),
+          upsert: (input) =>
+            Effect.sync(() => {
+              upserts.push(input);
+              const base = scheduledTask(input.id ?? "task-auto", "auto");
+              return {
+                task: {
+                  ...base,
+                  ...(input.title === undefined ? {} : { title: input.title }),
+                  ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
+                  ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+                  ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                  ...(input.threadMode === undefined ? {} : { threadMode: input.threadMode }),
+                  ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
+                  ...(input.workspaceStrategy === undefined
+                    ? {}
+                    : { workspaceStrategy: input.workspaceStrategy }),
+                  ...(input.modelSelection === undefined
+                    ? {}
+                    : { modelSelection: input.modelSelection }),
+                  ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
+                  ...(input.interactionMode === undefined
+                    ? {}
+                    : { interactionMode: input.interactionMode }),
+                },
+              };
+            }),
+        }),
+      }),
     ),
-  ),
-);
-
-function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): never {
-  return {
-    id,
-    title: id,
-    prompt: "Check the build",
-    enabled: true,
-    projectId: "project-a",
-    threadId: null,
-    sendMode: "queue",
-    schedule: { type: "interval", everyMs: 3_600_000 },
-    workspaceStrategy: { type: "worktree", baseRef: "main", startFromOrigin: true },
-    modelSelection: { instanceId: "codex", model: "gpt-5" },
-    runtimeMode,
-    interactionMode: "default",
-    createdBy: "user",
-    creationSource: "web",
-    nextRunAt: null,
-    lastRunStatus: "never",
-    lastRunAt: null,
-    lastRunThreadId: null,
-    lastRunError: null,
-    runCount: 0,
-    createdAt: "2026-10-01T00:00:00.000Z",
-    updatedAt: "2026-10-01T00:00:00.000Z",
-  } as never;
-}
+  );
+});
 
 it.effect.each([
   { toolName: "oni_thread_interrupt", args: {} },
@@ -1155,14 +1154,15 @@ it.effect.each([
   { toolName: "oni_workflow_stop", args: { subagentId: "workflow-coordinator" } },
 ])(
   "a caller cannot use $toolName on a thread that runs above its own modes",
-  ({ toolName, args }) =>
-    Effect.gen(function* () {
+  ({ toolName, args }) => {
+    const targetThreadId = ThreadId.make("full-access-thread");
+    return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const result = yield* server
         .callTool({
           name: toolName,
           arguments: {
-            threadId: "full-access-thread",
+            threadId: targetThreadId,
             ...args,
           },
         })
@@ -1173,52 +1173,26 @@ it.effect.each([
       expect(declaredFailure(result)).toMatchObject({ code: "runtime_mode_escalation_denied" });
     }).pipe(
       Effect.provide(
-        layerOrchestratorToolkit.pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(NodeCrypto.layer),
-          Layer.provide(
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              getThreadShell: () =>
-                Effect.succeed({
-                  projectId: "project-a",
-                  deletedAt: null,
-                  runtimeMode: "full-access",
-                  interactionMode: "default",
-                } as never),
-              getProjectThreadRecords: () =>
-                Effect.succeed({
-                  thread: {
-                    id: ThreadId.make("full-access-thread"),
-                    projectId: "project-a",
-                    runtimeMode: "full-access",
-                    interactionMode: "default",
-                    deletedAt: null,
-                  },
-                  runs: [],
-                } as never),
-              stopWorkflow: () => Effect.die("workflow stop must not dispatch above the ceiling"),
-              interruptThread: () => Effect.die("interrupt must not dispatch above the ceiling"),
-              forceStopThread: () => Effect.die("force stop must not dispatch above the ceiling"),
-            }),
-          ),
-          Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-          Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-          Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-          Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-          Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-          Layer.provide(
-            Layer.merge(
-              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-              HandoffTestkit.layerUnused,
-            ),
-          ),
-          Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-          Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-          Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-        ),
+        layerOrchestratorServer({
+          seedThreads: [
+            {
+              ...McpToolAccessTestkit.liveThreadShell(targetThreadId, {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                activeRunId: null,
+              }),
+              projectId: ProjectId.make("project-a"),
+            },
+          ],
+          wrapThreads: () => ({
+            stopWorkflow: () => Effect.die("workflow stop must not dispatch above the ceiling"),
+            interruptThread: () => Effect.die("interrupt must not dispatch above the ceiling"),
+            forceStopThread: () => Effect.die("force stop must not dispatch above the ceiling"),
+          }),
+        }),
       ),
-    ),
+    );
+  },
 );
 
 it.effect(
@@ -1243,57 +1217,37 @@ it.effect(
       expect(declaredFailure(missing)).toMatchObject({ code: "task_not_found" });
     }).pipe(
       Effect.provide(
-        layerOrchestratorToolkit.pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(NodeCrypto.layer),
-          Layer.provide(
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              getThreadShell: (id) =>
-                Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null })),
-              awaitBackgroundTasks: ({ threadId, taskIds }) =>
-                taskIds.includes("checks")
-                  ? Effect.succeed({ matched: taskIds, unmatched: [] })
-                  : Effect.fail(
-                      new ThreadManagement.ThreadManagementBackgroundWaitError({
-                        threadId,
-                        reason: "unmatched",
-                      }),
-                    ),
-            }),
-          ),
-          Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-          Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-          Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-          Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-          Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-          Layer.provide(
-            Layer.merge(
-              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-              HandoffTestkit.layerUnused,
-            ),
-          ),
-          Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-          Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-          Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-        ),
+        layerOrchestratorServer({
+          seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null })],
+          wrapThreads: () => ({
+            awaitBackgroundTasks: ({ threadId, taskIds }) =>
+              taskIds.includes("checks")
+                ? Effect.succeed({ matched: taskIds, unmatched: [] })
+                : Effect.fail(
+                    new ThreadManagement.ThreadManagementBackgroundWaitError({
+                      threadId,
+                      reason: "unmatched",
+                    }),
+                  ),
+          }),
+        }),
       ),
     ),
 );
 
 it.effect("discovers workflow stop targets and requires orchestration capability", () => {
-  const threadId = ThreadId.make("workflow-parent");
-  const shell = McpToolAccessTestkit.liveThreadShell(threadId);
+  const workflowThreadId = ThreadId.make("workflow-parent");
+  const shell = McpToolAccessTestkit.liveThreadShell(workflowThreadId);
   const subagentId = NodeId.make("workflow-coordinator");
   const itemId = TurnItemId.make("workflow-coordinator-activity");
   const row: OrchestrationV2ProjectedTurnItem = {
     position: 0,
     visibility: "local",
-    sourceThreadId: threadId,
+    sourceThreadId: workflowThreadId,
     sourceItemId: itemId,
     item: {
       id: itemId,
-      threadId,
+      threadId: workflowThreadId,
       runId: shell.activeRunId,
       nodeId: subagentId,
       providerThreadId: null,
@@ -1319,11 +1273,14 @@ it.effect("discovers workflow stop targets and requires orchestration capability
   const stopped: Array<{ readonly threadId: ThreadId; readonly subagentId: string }> = [];
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    const scope = clientScope("full-access");
+    const callerScope = clientScope("full-access");
     const read = yield* server
-      .callTool({ name: "oni_thread_read", arguments: { threadId, view: "activity" } })
+      .callTool({
+        name: "oni_thread_read",
+        arguments: { threadId: workflowThreadId, view: "activity" },
+      })
       .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, callerScope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(read.isError).toBe(false);
@@ -1333,59 +1290,39 @@ it.effect("discovers workflow stop targets and requires orchestration capability
       server
         .callTool({
           name: "oni_workflow_stop",
-          arguments: { threadId, subagentId: result.items[0]?.subagentId },
+          arguments: { threadId: workflowThreadId, subagentId: result.items[0]?.subagentId },
         })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-    const denied = yield* call({ ...scope, capabilities: new Set(["worktree"]) });
+    const denied = yield* call({ ...callerScope, capabilities: new Set(["worktree"]) });
     expect(declaredFailure(denied)).toMatchObject({ code: "capability_denied" });
     expect(stopped).toEqual([]);
-    const allowed = yield* call(scope);
+    const allowed = yield* call(callerScope);
     expect(allowed.isError).toBe(false);
     expect(stopped).toEqual([{ threadId: "workflow-parent", subagentId: "workflow-coordinator" }]);
   }).pipe(
     Effect.provide(
-      layerOrchestratorToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
-            getProjectThreadRecords: () =>
-              Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell)),
-            getRunCount: () => Effect.succeed(1),
-            getTimelinePage: () =>
-              Effect.succeed({ items: [row], totalItems: 1, hasMore: false, hasEarlier: false }),
-            stopWorkflow: (input) =>
-              Effect.sync(() => {
-                stopped.push(input);
-              }),
-          }),
-        ),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-        Layer.provide(
-          Layer.merge(
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            HandoffTestkit.layerUnused,
-          ),
-        ),
-      ),
+      layerOrchestratorServer({
+        seedThreads: [shell],
+        wrapThreads: () => ({
+          getRunCount: () => Effect.succeed(1),
+          getTimelinePage: () =>
+            Effect.succeed({ items: [row], totalItems: 1, hasMore: false, hasEarlier: false }),
+          stopWorkflow: (input) =>
+            Effect.sync(() => {
+              stopped.push(input);
+            }),
+        }),
+      }),
     ),
   );
 });
 
-it.effect("only the caller that prepared a pending upload can discard it", () =>
-  Effect.gen(function* () {
+it.effect("only the caller that prepared a pending upload can discard it", () => {
+  const otherThreadId = ThreadId.make("other-thread");
+  return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const call = (
       name: string,
@@ -1407,7 +1344,7 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
     const otherThread = {
       ...scope,
       requestNamespace: "other-session",
-      thread: { ...scope.thread!, threadId: ThreadId.make("other-thread") },
+      thread: { ...scope.thread!, threadId: otherThreadId },
     };
 
     const refused = yield* call("oni_attachment_discard", { attachmentId }, otherThread);
@@ -1430,19 +1367,24 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-attachment-" })),
+        Layer.provide(AssetSigner.layer),
         Layer.provide(
-          DocumentText.layer.pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
+          layerCoreSupport({
+            prefix: "oni-mcp-attachment-",
+            seedThreads: [
+              McpToolAccessTestkit.liveThreadShell(threadId, {
+                activeRunId: RunId.make("run:mcp-core-attachment-1"),
+              }),
+              McpToolAccessTestkit.liveThreadShell(otherThreadId, {
+                activeRunId: RunId.make("run:mcp-core-attachment-2"),
+              }),
+            ],
+          }),
         ),
-        Layer.provide(NodeCrypto.layer),
       ),
     ),
-  ),
-);
+  );
+});
 
 it.effect(
   "oni_pending_request respond returns the answering runId for live, new-run, and steered message answers",
@@ -1463,8 +1405,30 @@ it.effect(
           | { readonly type: "message" },
         itemRunId: RunId | null,
         storedEvents: ReadonlyArray<Record<string, unknown>>,
-      ) =>
-        Effect.gen(function* () {
+      ) => {
+        const projection = {
+          ...McpToolAccessTestkit.idleThreadProjection(
+            McpToolAccessTestkit.liveThreadShell(threadId),
+          ),
+          runtimeRequests: [
+            {
+              id: requestId,
+              kind: "user_input",
+              status: "pending",
+              responseCapability,
+            },
+          ],
+          turnItems: [
+            {
+              id: TurnItemId.make(`item:${requestId}`),
+              type: "user_input_request",
+              requestId,
+              runId: itemRunId,
+              questions: [{ id: "color", header: "Color", question: "Pick", options: [] }],
+            },
+          ],
+        };
+        return Effect.gen(function* () {
           const server = yield* McpServer.McpServer;
           return yield* server
             .callTool({
@@ -1477,55 +1441,26 @@ it.effect(
             );
         }).pipe(
           Effect.provide(
-            layerThreadToolkit.pipe(
-              Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-              Layer.provide(NodeCrypto.layer),
-              Layer.provide(
-                (() => {
-                  const projection = {
-                    ...McpToolAccessTestkit.idleThreadProjection(
-                      McpToolAccessTestkit.liveThreadShell(threadId),
-                    ),
-                    runtimeRequests: [
-                      {
-                        id: requestId,
-                        kind: "user_input",
-                        status: "pending",
-                        responseCapability,
-                      },
-                    ],
-                    turnItems: [
-                      {
-                        id: TurnItemId.make(`item:${requestId}`),
-                        type: "user_input_request",
-                        requestId,
-                        runId: itemRunId,
-                        questions: [
-                          { id: "color", header: "Color", question: "Pick", options: [] },
-                        ],
-                      },
-                    ],
-                  };
-                  return Layer.mock(ThreadManagement.ThreadManagementService)({
-                    getThreadShell: (id) =>
-                      Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
-                    getProjectThreadRecords: () => Effect.succeed(projection as never),
-                    getThreadRecords: () => Effect.succeed(projection as never),
-                    dispatch: () =>
-                      Effect.succeed({
-                        sequence: 42,
-                        storedEvents: storedEvents.map((event) => ({
-                          sequence: 42,
-                          commandId: null,
-                          event,
-                        })),
-                      } as never),
-                  });
-                })(),
-              ),
-            ),
+            layerThreadServer({
+              seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+              wrapThreads: () => ({
+                getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+                getProjectThreadRecords: () => Effect.succeed(projection as never),
+                getThreadRecords: () => Effect.succeed(projection as never),
+                dispatch: () =>
+                  Effect.succeed({
+                    sequence: 42,
+                    storedEvents: storedEvents.map((event) => ({
+                      sequence: 42,
+                      commandId: null,
+                      event,
+                    })),
+                  } as never),
+              }),
+            }),
           ),
         );
+      };
 
       const liveResult = yield* callRespond(
         requestLive,
