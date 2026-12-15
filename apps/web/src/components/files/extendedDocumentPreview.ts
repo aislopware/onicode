@@ -872,6 +872,13 @@ const RTF_CHARACTERS = new Map([
   ["rtlmark", "\u200f"],
 ]);
 
+// LibreOffice writes Word's Symbol and Wingdings list bullets as private-use characters, which no
+// system font draws. It does not always name the font in the marker, so the marker decides.
+const RTF_LIST_BULLETS = new Map([
+  [0xf0b7, "\u2022"],
+  [0xf0a7, "\u25aa"],
+]);
+
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
@@ -935,6 +942,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     font: 0,
     fontTable: false,
     fontFile: false,
+    listText: false,
     decoder: new TextDecoder("windows-1252"),
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
@@ -1264,10 +1272,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           font: defaultFont,
         };
       else if (word === "uc") state.uc = Math.max(0, arg);
+      else if (word === "listtext") state.listText = true;
       else if (word === "u") {
         fallback = 0;
-        // TextEdit writes a soft line break as U+2028, where Chromium does not break the line.
-        if (arg !== 0x2028) emit(String.fromCharCode(arg < 0 ? arg + 65536 : arg));
+        const code = arg < 0 ? arg + 65536 : arg;
+        // Chromium does not break lines at Unicode line and paragraph separators.
+        if (code !== 0x2028 && code !== 0x2029)
+          emit((state.listText && RTF_LIST_BULLETS.get(code)) || String.fromCharCode(code));
         else if (!hidden()) {
           flush();
           startParagraph();
