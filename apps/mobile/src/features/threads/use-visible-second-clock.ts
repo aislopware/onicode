@@ -53,9 +53,5 @@ function useVisibleClock<A extends string | number>(
   // While paused the snapshot still reads the shared tick, so resuming shows
   // the current time rather than the one the clock stopped on.
   const getSnapshot = () => read(clock.getSnapshot());
-  return useSyncExternalStore(
-    ticking ? clock.subscribe : subscribeNever,
-    getSnapshot,
-    getSnapshot,
-  );
+  return useSyncExternalStore(ticking ? clock.subscribe : subscribeNever, getSnapshot, getSnapshot);
 }

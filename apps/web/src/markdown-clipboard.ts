@@ -263,11 +263,7 @@ function serializeDetails(details: Element): string {
 
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
 
-function autolinksBareWithFollowing(
-  label: string,
-  href: string,
-  following: () => string,
-): boolean {
+function autolinksBareWithFollowing(label: string, href: string, following: () => string): boolean {
   if (!autolinksBare(label, href)) return false;
   if (!/^https?:/i.test(href)) return true;
   // Ask Words where the link ends: a trailing "?" stays outside, but "?q" joins the URL.

@@ -570,7 +570,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   yield* scanDirectory(
     path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills"),
     ANTIGRAVITY_BUILTIN_SKILL_SCOPE,
-    "directory",
+    "root",
   ).pipe(Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }));
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
 });

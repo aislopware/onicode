@@ -3,7 +3,7 @@ import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { useAudioPlayerStatus } from "expo-audio";
 import { useGT, useMessages } from "gt-react-native";
-import { use, useEffect, useRef, useState } from "react";
+import { use, useContext, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, View } from "react-native";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useFormattingLocale } from "../../i18n/formattingLocale";

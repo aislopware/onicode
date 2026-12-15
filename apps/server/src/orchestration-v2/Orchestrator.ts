@@ -1371,10 +1371,7 @@ function worktreeSetupPending(
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
-  return nextUnheldQueuedRun(
-    projection,
-    (run) => !pullRequestWatchWakeAwaitsRead(projection, run),
-  );
+  return nextUnheldQueuedRun(projection, (run) => !pullRequestWatchWakeAwaitsRead(projection, run));
 }
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
 // model, so a queued one runs on the thread's current pick rather than the one frozen at queue time.
@@ -21927,13 +21924,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.interrupt
-                : Effect.logWarning(
-                    "Failed to start the queue after a pull request watch change",
-                    {
-                      threadId: command.threadId,
-                      cause,
-                    },
-                  ),
+                : Effect.logWarning("Failed to start the queue after a pull request watch change", {
+                    threadId: command.threadId,
+                    cause,
+                  }),
             ),
           );
         }

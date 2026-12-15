@@ -356,7 +356,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           canSendNow: !workspaceMissing && (workflow?.canSendNow ?? false),
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
-          text: withoutVoiceReferences(text, context, attachments),
+          text: withoutVoiceReferences(text, message?.context, attachments),
         });
         const title =
           controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);

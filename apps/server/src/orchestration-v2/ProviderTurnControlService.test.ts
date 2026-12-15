@@ -218,6 +218,7 @@ function layerProjectionStore(
       getThreadSnapshotWindow: () => Effect.die("unused getThreadSnapshotWindow"),
       getPullRequestSnapshot: () => Effect.die("unused getPullRequestSnapshot"),
       getPendingHandoffSnapshot: () => Effect.die("unused getPendingHandoffSnapshot"),
+      findWelcomeThreadId: () => Effect.die("unused findWelcomeThreadId"),
     }),
   );
 }

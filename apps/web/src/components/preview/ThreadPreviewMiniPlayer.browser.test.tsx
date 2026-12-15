@@ -98,7 +98,7 @@ function TimelinePreviewHarness({
   useEffect(() => {
     onFollowState?.({
       liveFollowEnabled: follow.timelineLiveFollowEnabled,
-      pressPageUp: () => follow.onComposerPageScrollKeyDownStable("PageUp"),
+      pressPageUp: () => follow.onComposerPageScrollKeyDownStable("PageUp", false),
     });
   });
   return (

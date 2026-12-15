@@ -517,7 +517,7 @@ describe("Antigravity usage limits", () => {
         const usage = yield* makeAntigravityUsageProbe({
           profileDirectory,
           authMethod: "oauth-personal",
-          environment: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+          environment: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
           executable: Effect.succeed({ executablePath, version: "1.5.22" }),
         });
         const limits = yield* usage.probe;

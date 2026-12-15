@@ -744,6 +744,7 @@ describe("IdleCompactionService", () => {
           projectId: data.thread.projectId,
           threadId,
           threadMode: "continue" as const,
+          sendMode: "queue" as const,
           workspaceStrategy: { type: "root" as const },
           modelSelection,
           runtimeMode: "full-access" as const,

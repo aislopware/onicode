@@ -68,7 +68,7 @@ export type MigrationOutcome = "migrated" | "mismatch" | "failed" | "skipped";
 export interface StoredSourceAlias {
   readonly dir: string;
   readonly volumeId: string;
-  readonly transcriptDirs?: Readonly<Record<string, string>>;
+  readonly transcriptDirs?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface StoredSourceRow {

@@ -630,7 +630,9 @@ function UserTimelineRow({
   const userAudio = userFiles.filter(
     (file) =>
       voiceMessageDuration(file) !== null ||
-      (file.downloadable !== false && filePreviewKind(file) === "audio" && browserCanPlayAudio(file)),
+      (file.downloadable !== false &&
+        filePreviewKind(file) === "audio" &&
+        browserCanPlayAudio(file)),
   );
   const otherUserFiles = userFiles.filter(
     (file) => !isVideoAttachment(file) && !userAudio.includes(file),
