@@ -53,7 +53,7 @@ const DISPLAY_URI_MAX_CHARS = 200;
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const HTTP_URI = /^https?:\/\//i;
 const TRUNCATION_BRACKET_NOTICE =
-  /\b(?:truncat(?:ed|ion)|omitted|elided|snipped|cropped|abbreviated|shortened|cut\s+at\s+\d|capped\s+at\s+\d|trimmed\s+to\s+\d|showing\s+(?:first\s+)?\d[\d,]*|first\s+\d[\d,]*\s+(?:chars?|characters?|bytes?|lines?|items?|rows?|entries)|(?:\d[\d,]*|\+)\s*more\s+(?:chars?|characters?|bytes?|lines?|items?|rows?|entries)|(?:full|whole|complete)\s+(?:output|result|response|payload|content|text)|read\s+(?:the\s+)?resource)\b/iu;
+  /\b(?:truncat(?:ed|ion)|omitted|elided|snipped|cropped|abbreviated|shortened|cut\s+at\s+\d|capped\s+at\s+\d|trimmed\s+to\s+\d|showing\s+(?:first\s+)?\d[\d,]*|first\s+\d[\d,]*\s+(?:chars?|characters?|bytes?|lines?|items?|rows?|entries)|\d[\d,]*\+?\s*more\s+(?:chars?|characters?|bytes?|lines?|items?|rows?|entries)|(?:full|whole|complete)\s+(?:output|result|response|payload|content|text)|read\s+(?:the\s+)?resource)\b/iu;
 const TRUNCATION_LINE_START =
   /^(?:output\s+)?(?:truncat(?:ed|ion)|cut\s+at\s+\d|omitted|showing\s+(?:first\s+)?\d[\d,]*|full\s+(?:output|result)|the\s+(?:whole|full)\s+result)\b/iu;
 const TRUNCATION_CONTINUATION_LINE =
@@ -149,14 +149,17 @@ const matchingOpenBracket = (close: string): string | undefined =>
 const isBracketTruncationInner = (inner: string): boolean => {
   const trimmed = inner.trim();
   if (trimmed.length === 0) return false;
-  // Never mistake JSON arrays/objects/quoted/primitive lists (e.g. `[{"type":"resource"}]` or
-  // `[null, "output truncated"]`) for truncation notices.
+  // Never mistake JSON arrays/objects/quoted/primitive lists (e.g. `[{"type":"resource"}]`,
+  // `[null, "output truncated"]`, or `[1,234,"truncated"]`) for truncation notices, while still
+  // allowing thousands-grouped counts like `(1,000 more lines omitted)` or `[1,500+ more lines]`.
   const first = trimmed[0];
   if (
     first === '"' ||
     first === "{" ||
     first === "[" ||
-    /^(?:true|false|null|-?\d+(?:\.\d+)?)\s*,/u.test(trimmed)
+    /^(?:(?:true|false|null)\s*,|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s+,|,(?!\d{3}(?:,\d{3})*(?:\+|\s))))/u.test(
+      trimmed,
+    )
   ) {
     return false;
   }

@@ -1657,7 +1657,18 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
           '{"items":[1,2,3]}',
         ),
       );
+      // Thousands-grouped counts inside bracketed notices must still match, while JSON number lists fail.
+      assert.isTrue(
+        matchesResourcePrefix('{"items":[1,2 (1,000 more lines omitted)', '{"items":[1,2,3]}'),
+      );
+      assert.isTrue(
+        shouldTriggerResourceLinkFollow(["row1\n[21,669 more characters]", "[1,500+ more lines]"]),
+      );
+      assert.isTrue(shouldTriggerResourceLinkFollow(["row1\n(1,000 more lines omitted)"]));
+      assert.isTrue(shouldTriggerResourceLinkFollow(["row1\n[1,500+ more lines]"]));
       // Negative security/correctness guards: JSON data, unrelated trailing lines, and mid-line divergences must NEVER match.
+      assert.isFalse(matchesResourcePrefix('{"items":[1,234,"output truncated"]', '{"items":[]}'));
+      assert.isFalse(matchesResourcePrefix('{"items":[1e5, "output truncated"]', '{"items":[]}'));
       assert.isFalse(
         matchesResourcePrefix('{"items":\nOutput truncated\nUNRELATED BODY', '{"items":[1,2]}'),
       );
