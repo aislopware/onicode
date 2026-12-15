@@ -9961,3 +9961,4 @@ c555ad9bce	take	Ported no-mock-soup-in-tests stub-bag ban (45 files), omitted 12
 19430c503c	take	fix(web): find a PDF word whose line ends in a hyphen before a digit (#56512)
 d5d7094f3a	skip	Removed T3 Connect surface (apps/server/src/cloud/ConnectReachability.ts absent)
 4028185ae2	take	Preserved Capy text-foreground while adding dir={textDirection(title)}
+710bcb938c	take	Preserved useOpenLink import alongside textDirection in PullRequestTimelineTab
