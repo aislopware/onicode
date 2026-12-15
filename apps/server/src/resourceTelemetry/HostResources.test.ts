@@ -15,7 +15,6 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeProjectStoreV2 } from "../../testkit/WsRpcTestLayers.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as Config from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -155,7 +154,12 @@ const layerWorkspace = (workspace: Workspace = {}) =>
     }),
     Layer.succeed(
       ProjectStore.ProjectStoreV2,
-      makeProjectStoreV2({
+      ProjectStore.ProjectStoreV2.of({
+        apply: () => Effect.die("unused in HostResources.test"),
+        get: () => Effect.die("unused in HostResources.test"),
+        list: () => Effect.die("unused in HostResources.test"),
+        findActiveByWorkspaceRoot: () => Effect.die("unused in HostResources.test"),
+        getShell: () => Effect.die("unused in HostResources.test"),
         listShells: () =>
           Effect.succeed([
             ...(workspace.projectRoots ?? []).map((workspaceRoot) => ({
