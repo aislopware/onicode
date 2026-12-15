@@ -9976,3 +9976,4 @@ de41c45bcb	take	fix(web): right-to-left created and subagent thread titles keep 
 b3f514a82f	take	fix(web): terminal links open Sass stack frames at their line and column (#56539)
 3f72e615d9	take	Added textDirection to LinkedThreadPage without unused isElectron import
 a63d17a330	take	fix(web): right-to-left agent titles keep their opening words in the Subagents panel (#56545)
+f55844c0cb	take	fix(web): right-to-left project names keep their opening words in the project icon picker (#56554)
