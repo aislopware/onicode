@@ -619,6 +619,7 @@ describe("DesktopDriver", () => {
     ["screen_capture_consent_denied", { code: "permission_denied", reason: "host_authorization" }],
     ["background_unavailable", { code: "unavailable" }],
     ["delivery_failed", { code: "unavailable" }],
+    ["user_busy", { code: "unavailable" }],
     ["invalid_element_token", { code: "invalid_arguments" }],
     [
       "target_focus_unconfirmed",
