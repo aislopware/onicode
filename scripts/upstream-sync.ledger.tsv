@@ -9791,3 +9791,4 @@ ef11ba5684	take	Ported pop-out Home/End/menu focus without pulling Wave 125e Bac
 fa17dd505d	take	Consolidated server document/textGen tests; omitted removed AgentAwarenessRelay
 50d2dd9e3f	take	perf(client-runtime): resolve each test file's source once when ordering a diff (#56203)
 18847fc44b	take	Used Onicode graphemeFloor/trimCutPrefix in pullRequestDetail.logic.ts
+93e840e1d7	take	Ported Arabic/Urdu/Persian voice dictation spacing (and Hindi danda punctuation cleanly)
