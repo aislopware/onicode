@@ -64,14 +64,17 @@ export const sweep = Effect.gen(function* () {
   );
   if (patches.length === 0) return;
 
-  yield* serverSettings.updateSettings({
-    projectSettingsOverrides: Object.fromEntries(
-      patches.flatMap((patch) => Object.entries(patch.projectSettingsOverrides ?? {})),
-    ),
-    projectSettingsOverrideKeys: Object.fromEntries(
-      patches.flatMap((patch) => Object.entries(patch.projectSettingsOverrideKeys ?? {})),
-    ),
-  });
+  yield* serverSettings.updateSettings(
+    {
+      projectSettingsOverrides: Object.fromEntries(
+        patches.flatMap((patch) => Object.entries(patch.projectSettingsOverrides ?? {})),
+      ),
+      projectSettingsOverrideKeys: Object.fromEntries(
+        patches.flatMap((patch) => Object.entries(patch.projectSettingsOverrideKeys ?? {})),
+      ),
+    },
+    { origin: "internal" },
+  );
 }).pipe(
   Effect.asVoid,
   Effect.catchCause((cause) =>

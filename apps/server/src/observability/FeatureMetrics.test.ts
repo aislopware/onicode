@@ -201,8 +201,8 @@ describe("FeatureMetrics", () => {
   });
 
   it("forbids Sentry-scrubbed words in profile_sync.* and vault_provider.* names, attributes, and enum values", () => {
-    // Allow "authored" (design-doc backfill outcome) while rejecting auth/oauth credential words.
-    const forbidden = /(?:^|[_.-])(?:auth(?![a-z])|authorization|oauth)|secret|token|key|password/i;
+    // Sentry scrubs any substring matching `auth`, `secret`, `token`, `key`, or `password` (including `"authored"`).
+    const forbidden = /auth|secret|token|key|password/i;
     const syncAndVault = FeatureMetrics.FEATURE_METRICS.filter(
       (metric) =>
         metric.name.startsWith("profile_sync.") || metric.name.startsWith("vault_provider."),
@@ -317,7 +317,7 @@ describe("FeatureMetrics", () => {
         }),
         FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
           ns: "memory",
-          outcome: "authored",
+          outcome: "written",
         }),
         FeatureMetrics.sample(FeatureMetrics.profileSyncCoverage, 3, {
           ns: "notes",
@@ -354,7 +354,7 @@ describe("FeatureMetrics", () => {
           type: "count",
           name: "profile_sync.backfill",
           value: 1,
-          attributes: { ns: "memory", outcome: "authored" },
+          attributes: { ns: "memory", outcome: "written" },
         },
         {
           type: "distribution",

@@ -37,6 +37,7 @@ import * as RepoBindings from "../persistence/RepoBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettingsModule from "../serverSettings.ts";
 import { backfillCursorKey, upgradeGrandfatherCursorKey } from "./ProfileBackfill.ts";
 import {
   generateMemberKeys,
@@ -2458,16 +2459,21 @@ describe("ProfileSyncService", () => {
             applyRepoSettings: (_key: string, payload: SyncedRepoSettingsPayload) =>
               Effect.sync(() => {
                 applyRepoSettingsCalls += 1;
-                settings = {
-                  ...settings,
-                  projectSettingsOverrides: {
-                    ...settings.projectSettingsOverrides,
-                    [p1]: {
-                      ...settings.projectSettingsOverrides[p1],
-                      ...payload.overrides,
+                if (Object.keys(payload.overrides).length === 0) {
+                  const { [p1]: _removed, ...rest } = settings.projectSettingsOverrides;
+                  settings = { ...settings, projectSettingsOverrides: rest };
+                } else {
+                  settings = {
+                    ...settings,
+                    projectSettingsOverrides: {
+                      ...settings.projectSettingsOverrides,
+                      [p1]: {
+                        ...settings.projectSettingsOverrides[p1],
+                        ...payload.overrides,
+                      },
                     },
-                  },
-                };
+                  };
+                }
                 return { matchedCount: 1 };
               }),
           },
@@ -2976,6 +2982,588 @@ describe("ProfileSyncService", () => {
           }),
         );
         expect(removeErr.reason).toBe("storage_error");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "audit #9: ServerSettings mutation choke point syncs model favorites/prefs surgically without tombstoning un-projected fleet favorites, skips no-op migrations, and backfills model-prefs once",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const claudeId = ProviderInstanceId.make("claudeAgent");
+        const settingsLayer = ServerSettingsModule.layerTest({
+          favorites: [
+            { provider: claudeId, model: "model-a" },
+            { provider: claudeId, model: "model-b" },
+          ],
+          providerModelPreferences: {
+            [claudeId]: {
+              hiddenModels: ["legacy-hidden"],
+              modelOrder: ["model-a", "model-b"],
+            },
+          },
+        });
+        const settingsCtx = yield* Layer.build(settingsLayer);
+        const settingsService = Context.get(
+          settingsCtx,
+          ServerSettingsModule.ServerSettingsService,
+        );
+
+        const sync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-model-prefs"),
+          label: "Mini",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+            ),
+          ),
+        );
+
+        expect(yield* sync.isActive).toBe(false);
+        const created = yield* sync.createProfile({ profileName: "Model Prefs Fleet" });
+        expect(yield* sync.isActive).toBe(true);
+        const statusBefore = yield* sync.status();
+        expect(statusBefore.feedSeq).toBeGreaterThanOrEqual(0);
+
+        // Simulate a 3rd favorite already present in the fleet ledger that local settings do NOT have yet.
+        const keys = Option.getOrThrow(yield* crypto.loadMemberKeys());
+        const nowMs = yield* Clock.currentTimeMillis;
+        yield* ledger.authorEntry({
+          ns: "model-favorite",
+          key: `${claudeId}/model-fleet-only`,
+          value: encodeEntryJsonPayload({ provider: claudeId, model: "model-fleet-only" }),
+          wallNowMs: nowMs,
+          signPrivDer: keys.signPrivDer,
+        });
+
+        // Toggle a new favorite via synthetic patch op -> publishes ONLY model-c and MUST NOT tombstone model-fleet-only!
+        yield* settingsService.updateSettings({
+          setModelFavorites: [{ provider: claudeId, model: "model-c", favorite: true }],
+        });
+        const fleetEntry = yield* ledger.getEntry("model-favorite", `${claudeId}/model-fleet-only`);
+        expect(fleetEntry?.deleted).toBe(0);
+        const addedEntry = yield* ledger.getEntry("model-favorite", `${claudeId}/model-c`);
+        expect(addedEntry?.deleted).toBe(0);
+
+        // Remove model-b -> tombstones ONLY model-b while model-fleet-only remains intact!
+        yield* settingsService.updateSettings({
+          setModelFavorites: [{ provider: claudeId, model: "model-b", favorite: false }],
+        });
+        expect((yield* ledger.getEntry("model-favorite", `${claudeId}/model-b`))?.deleted).toBe(1);
+        expect(
+          (yield* ledger.getEntry("model-favorite", `${claudeId}/model-fleet-only`))?.deleted,
+        ).toBe(0);
+
+        // Synthetic hidden models & order ops publish to model-pref/<instanceId>.
+        yield* settingsService.updateSettings({
+          setModelsHidden: [
+            { provider: claudeId, model: "legacy-hidden", hidden: false },
+            { provider: claudeId, model: "model-hidden-1", hidden: true },
+          ],
+        });
+        yield* settingsService.updateSettings({
+          setProviderModelOrder: { provider: claudeId, modelOrder: ["model-c", "model-a"] },
+        });
+        const prefEntry = yield* ledger.getEntry("model-pref", claudeId);
+        expect(prefEntry?.deleted).toBe(0);
+        expect(decodeEntryJsonPayload(prefEntry!.value)).toEqual({
+          hiddenModels: ["model-hidden-1"],
+          modelOrder: ["model-c", "model-a"],
+        });
+
+        // No-op migrateModelPreferences must NOT advance feedSeq or author stale entries.
+        const feedSeqBeforeNoop = (yield* sync.status()).feedSeq ?? 0;
+        yield* settingsService.updateSettings({
+          migrateModelPreferences: {
+            favorites: [{ provider: claudeId, model: "stale-migrated" }],
+            providerModelPreferences: {},
+          },
+        });
+        expect((yield* sync.status()).feedSeq ?? 0).toBe(feedSeqBeforeNoop);
+        expect(yield* ledger.getEntry("model-favorite", `${claudeId}/stale-migrated`)).toBeNull();
+
+        // One-time model-prefs backfill runs on reconcile and records its cursor.
+        yield* sync.reconcileNow({ force: true });
+        const modelPrefsCursor = backfillCursorKey("model-prefs", created.profileId!, "v1");
+        expect(yield* ledger.getCursor(modelPrefsCursor)).toBeGreaterThan(0);
+        expect((yield* ledger.getEntry("model-favorite", `${claudeId}/model-a`))?.deleted).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "audit #11 & #12: publishLocalSharedInstruction tombstones on clear and applyRepoExec materializes approved repo-exec scripts",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const persistLayer = Layer.mergeAll(RepoBindings.layer, ProjectStore.layer).pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        );
+        const persistCtx = yield* Layer.build(persistLayer);
+        const repoBindings = Context.get(persistCtx, RepoBindings.RepoBindingRepository);
+        const settingsCtx = yield* Layer.build(ServerSettingsModule.layerTest());
+        const settingsService = Context.get(
+          settingsCtx,
+          ServerSettingsModule.ServerSettingsService,
+        );
+
+        const projectId = ProjectId.make("proj-repo-exec-1");
+        const repoScopeKey = "github.com/acme/repo-exec-app";
+        yield* repoBindings.bind({
+          projectId,
+          repoScopeKey,
+          boundVia: "manual",
+          remoteUrlAtBind: "https://github.com/acme/repo-exec-app.git",
+        });
+
+        const sync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-repo-exec"),
+          label: "Exec Host",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+              Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+            ),
+          ),
+        );
+
+        yield* sync.createProfile({ profileName: "Exec Fleet" });
+
+        // Shared instruction publish -> clear writes a real tombstone (deleted: 1, value: null).
+        const pub = yield* sync.publishLocalSharedInstruction({
+          scope: "shared",
+          text: "Always run tests.",
+        });
+        expect(pub.published).toBe(true);
+        const clear = yield* sync.publishLocalSharedInstruction({
+          scope: "shared",
+          text: "   ",
+        });
+        expect(clear.published).toBe(true);
+        const instrEntry = yield* ledger.getEntry("instructions", "shared");
+        expect(instrEntry?.deleted).toBe(1);
+        expect(instrEntry?.value).toBeNull();
+        // Clearing again is a no-op.
+        const clearAgain = yield* sync.publishLocalSharedInstruction({
+          scope: "shared",
+          text: "",
+        });
+        expect(clearAgain.published).toBe(false);
+
+        // Approved repo-exec/defaultProjectScripts applies via composeDefaultHooks().applyRepoExec.
+        const keys = Option.getOrThrow(yield* crypto.loadMemberKeys());
+        const scriptsPayload = [
+          {
+            id: "dev",
+            name: "Dev",
+            command: "vp run dev",
+            icon: "play" as const,
+            runOnWorktreeCreate: false,
+          },
+        ];
+        const execKey = `${repoScopeKey}/defaultProjectScripts`;
+        const nowMs = yield* Clock.currentTimeMillis;
+        yield* ledger.authorEntry({
+          ns: "repo-exec",
+          key: execKey,
+          value: encodeEntryJsonPayload(scriptsPayload),
+          wallNowMs: nowMs,
+          signPrivDer: keys.signPrivDer,
+        });
+        yield* sync.reconcileNow({ force: true });
+        const pending = yield* sync.pendingApprovals();
+        const repoExecPending = pending.find((p) => p.ns === "repo-exec" && p.key === execKey);
+        expect(repoExecPending).toBeDefined();
+
+        yield* sync.approve({
+          ns: "repo-exec",
+          key: execKey,
+          execHash: repoExecPending!.execHash,
+        });
+        const appliedSettings = yield* settingsService.getSettings;
+        expect(appliedSettings.projectSettingsOverrides[projectId]?.defaultProjectScripts).toEqual(
+          scriptsPayload,
+        );
+        // After approval + apply, repo-exec must NOT remain held in coverage.
+        const statusAfter = yield* sync.status();
+        expect(statusAfter.coverage?.settings.held).toBe(0);
+
+        // Regression (Opus #1): a repo-exec tombstone for a key never applied on this machine must
+        // NOT wipe purely local project scripts on another newly bound repo.
+        const localOnlyProjectId = ProjectId.make("proj-repo-exec-local-only");
+        const localOnlyRepoKey = "github.com/acme/local-only-scripts";
+        yield* settingsService.updateProjectSettingsOverride(
+          localOnlyProjectId,
+          { defaultProjectScripts: scriptsPayload },
+          { origin: "internal" },
+        );
+        yield* ledger.authorEntry({
+          ns: "repo-exec",
+          key: `${localOnlyRepoKey}/defaultProjectScripts`,
+          value: null,
+          deleted: 1,
+          wallNowMs: (yield* Clock.currentTimeMillis) + 10,
+          signPrivDer: keys.signPrivDer,
+        });
+        yield* repoBindings.bind({
+          projectId: localOnlyProjectId,
+          repoScopeKey: localOnlyRepoKey,
+          boundVia: "manual",
+          remoteUrlAtBind: "https://github.com/acme/local-only-scripts.git",
+        });
+        yield* sync.reconcileNow({ force: true });
+        const afterTombstone = yield* settingsService.getSettings;
+        expect(
+          afterTombstone.projectSettingsOverrides[localOnlyProjectId]?.defaultProjectScripts,
+        ).toEqual(scriptsPayload);
+
+        // Regression (Neon #3): projecting a remote model-favorite preserves pre-existing local
+        // favorites so converge-then-union backfill unions both instead of wiping local ones.
+        yield* settingsService.updateSettings(
+          { favorites: [{ provider: ProviderInstanceId.make("claudeAgent"), model: "local-fav" }] },
+          { origin: "internal" },
+        );
+        yield* ledger.authorEntry({
+          ns: "model-favorite",
+          key: "antigravity/remote-fav",
+          value: encodeEntryJsonPayload({ provider: "antigravity", model: "remote-fav" }),
+          wallNowMs: (yield* Clock.currentTimeMillis) + 20,
+          signPrivDer: keys.signPrivDer,
+        });
+        yield* sync.reconcileNow({ force: true });
+        const afterFavProjection = yield* settingsService.getSettings;
+        expect(afterFavProjection.favorites).toEqual(
+          expect.arrayContaining([
+            { provider: "claudeAgent", model: "local-fav" },
+            { provider: "antigravity", model: "remote-fav" },
+          ]),
+        );
+
+        // Regression (Opus #6): local-only settings writes do not publish to the fleet ledger.
+        const feedBeforeLocalWrite = (yield* sync.status()).feedSeq;
+        yield* settingsService.updateSettings({
+          dismissedMcpSignIns: ["https://mcp.local.example"],
+        });
+        expect((yield* sync.status()).feedSeq).toBe(feedBeforeLocalWrite);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "replays transiently failed live settings publish before first-reconcile projection without losing the edit",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const settingsCtx = yield* Layer.build(ServerSettingsModule.layerTest());
+        const settingsService = Context.get(
+          settingsCtx,
+          ServerSettingsModule.ServerSettingsService,
+        );
+
+        // Bootstrap a profile with an older ledger value for branchNamePrefix, then close its scope
+        // so its mutation hook unregisters before the simulated restart.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const initialSync = yield* makeWithOptions({
+              environmentId: EnvironmentId.make("env-retry-pre-proj"),
+              label: "Retry Host",
+              platform: { os: "darwin", arch: "arm64" },
+            }).pipe(
+              Effect.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ProfileLedger, ledger),
+                  Layer.succeed(ProfileCrypto, crypto),
+                  Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+                  Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+                ),
+              ),
+            );
+            yield* initialSync.createProfile({ profileName: "Retry Fleet" });
+            yield* settingsService.updateSettings({ branchNamePrefix: "old-prefix" });
+          }),
+        );
+        const initialEntry = yield* ledger.getEntry("settings", "branchNamePrefix");
+        expect(decodeEntryJsonPayload(initialEntry!.value)).toBe("old-prefix");
+
+        // Restart service (firstReconcileRef = false, hasProjectedOnceRef = false) with a ledger
+        // whose first live authorBatch fails transiently.
+        let failOnce = true;
+        const flakyLedger: typeof ledger = {
+          ...ledger,
+          authorBatch: (input) => {
+            if (
+              failOnce &&
+              input.items.some((item) => item.ns === "settings" && item.key === "branchNamePrefix")
+            ) {
+              failOnce = false;
+              return Effect.fail(
+                new ProfileLedgerError({ operation: "authorBatch", detail: "SQLITE_BUSY" }),
+              );
+            }
+            return ledger.authorBatch(input);
+          },
+        };
+
+        const restartedSync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-retry-pre-proj"),
+          label: "Retry Host",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, flakyLedger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+            ),
+          ),
+        );
+
+        // Live edit commits locally before first reconcile, while publication transiently fails.
+        yield* settingsService.updateSettings({ branchNamePrefix: "new-prefix" });
+        expect(failOnce).toBe(false);
+        expect((yield* settingsService.getSettings).branchNamePrefix).toBe("new-prefix");
+        expect(
+          decodeEntryJsonPayload((yield* ledger.getEntry("settings", "branchNamePrefix"))!.value),
+        ).toBe("old-prefix");
+
+        // First reconcile replays the failed live publish BEFORE projection so "old-prefix"
+        // cannot overwrite local "new-prefix" and discard the queued retry.
+        yield* restartedSync.reconcileNow({ force: true });
+        expect((yield* settingsService.getSettings).branchNamePrefix).toBe("new-prefix");
+        expect(
+          decodeEntryJsonPayload((yield* ledger.getEntry("settings", "branchNamePrefix"))!.value),
+        ).toBe("new-prefix");
+
+        // Superseding local write after a transient failure must not be overwritten by replay.
+        failOnce = true;
+        yield* settingsService.updateSettings({ branchNamePrefix: "failed-middle" });
+        yield* settingsService.updateSettings({ branchNamePrefix: "final-winner" });
+        yield* restartedSync.reconcileNow({ force: true });
+        expect((yield* settingsService.getSettings).branchNamePrefix).toBe("final-winner");
+        expect(
+          decodeEntryJsonPayload((yield* ledger.getEntry("settings", "branchNamePrefix"))!.value),
+        ).toBe("final-winner");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "editing a local-only project override does not tombstone unprojected repo-settings or repo-exec in the same scope",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const persistLayer = Layer.mergeAll(RepoBindings.layer, ProjectStore.layer).pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        );
+        const persistCtx = yield* Layer.build(persistLayer);
+        const repoBindings = Context.get(persistCtx, RepoBindings.RepoBindingRepository);
+        const settingsCtx = yield* Layer.build(ServerSettingsModule.layerTest());
+        const settingsService = Context.get(
+          settingsCtx,
+          ServerSettingsModule.ServerSettingsService,
+        );
+
+        const projectId = ProjectId.make("proj-local-edit-scope");
+        const repoScopeKey = "github.com/acme/unprojected-repo";
+        yield* repoBindings.bind({
+          projectId,
+          repoScopeKey,
+          boundVia: "manual",
+          remoteUrlAtBind: "https://github.com/acme/unprojected-repo.git",
+        });
+
+        const sync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-local-edit-scope"),
+          label: "Scope Host",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+              Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+            ),
+          ),
+        );
+        yield* sync.createProfile({ profileName: "Scope Fleet" });
+
+        // Seed unprojected repo-settings and repo-exec entries directly into the ledger.
+        const keys = Option.getOrThrow(yield* crypto.loadMemberKeys());
+        const nowMs = yield* Clock.currentTimeMillis;
+        const execKey = `${repoScopeKey}/defaultProjectScripts`;
+        yield* ledger.authorEntry({
+          ns: "repo-settings",
+          key: repoScopeKey,
+          value: encodeEntryJsonPayload({ overrides: { defaultThreadEnvMode: "worktree" } }),
+          wallNowMs: nowMs,
+          signPrivDer: keys.signPrivDer,
+        });
+        yield* ledger.authorEntry({
+          ns: "repo-exec",
+          key: execKey,
+          value: encodeEntryJsonPayload([
+            {
+              id: "test",
+              name: "Test",
+              command: "vp test",
+              icon: "play" as const,
+              runOnWorktreeCreate: false,
+            },
+          ]),
+          wallNowMs: nowMs + 1,
+          signPrivDer: keys.signPrivDer,
+        });
+
+        // Edit a local-only project override on the same bound project before projection runs.
+        yield* settingsService.updateProjectSettingsOverride(projectId, {
+          defaultRuntimeMode: "full-access",
+        });
+
+        // Neither unprojected repo-settings nor repo-exec may be tombstoned.
+        expect((yield* ledger.getEntry("repo-settings", repoScopeKey))?.deleted).toBe(0);
+        expect((yield* ledger.getEntry("repo-exec", execKey))?.deleted).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "clears omitted shared MCP switches on repo-settings projection while preserving local pins/transports, and authorBatchDetailed reports mutated=false on absentOnly collisions",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const persistLayer = Layer.mergeAll(RepoBindings.layer, ProjectStore.layer).pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        );
+        const persistCtx = yield* Layer.build(persistLayer);
+        const repoBindings = Context.get(persistCtx, RepoBindings.RepoBindingRepository);
+        const settingsCtx = yield* Layer.build(ServerSettingsModule.layerTest());
+        const settingsService = Context.get(
+          settingsCtx,
+          ServerSettingsModule.ServerSettingsService,
+        );
+
+        const projectId = ProjectId.make("proj-mcp-switch-clear");
+        const repoScopeKey = "github.com/acme/mcp-switch-repo";
+        yield* repoBindings.bind({
+          projectId,
+          repoScopeKey,
+          boundVia: "manual",
+          remoteUrlAtBind: "https://github.com/acme/mcp-switch-repo.git",
+        });
+
+        const sync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-mcp-switch-clear"),
+          label: "Switch Host",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+              Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+            ),
+          ),
+        );
+        yield* sync.createProfile({ profileName: "Switch Fleet" });
+
+        // Seed local project overrides with: 1 shared switch, 1 .mcp.json pin, 1 local transport.
+        yield* settingsService.updateProjectSettingsOverride(
+          projectId,
+          {
+            mcpServers: {
+              ["docs" as McpServerName]: { enabled: false },
+              ["pinned" as McpServerName]: {
+                enabled: true,
+                repository: { name: "pinned", sha256: "abc123" },
+              },
+              ["local-exec" as McpServerName]: {
+                enabled: true,
+                transport: { type: "stdio", command: "node", args: ["srv.js"], env: [] },
+              },
+            },
+          },
+          { origin: "internal" },
+        );
+
+        // Project a repo-settings snapshot that omits the shared "docs" switch.
+        const keys = Option.getOrThrow(yield* crypto.loadMemberKeys());
+        const nowMs = yield* Clock.currentTimeMillis;
+        yield* ledger.authorEntry({
+          ns: "repo-settings",
+          key: repoScopeKey,
+          value: encodeEntryJsonPayload({ overrides: { defaultAutoPull: true } }),
+          wallNowMs: nowMs + 10,
+          signPrivDer: keys.signPrivDer,
+        });
+        yield* sync.reconcileNow({ force: true });
+
+        const projectedMcp = (yield* settingsService.getSettings).projectSettingsOverrides[
+          projectId
+        ]?.mcpServers;
+        expect(projectedMcp?.["docs" as McpServerName]).toBeUndefined();
+        expect(projectedMcp?.["pinned" as McpServerName]?.repository).toEqual({
+          name: "pinned",
+          sha256: "abc123",
+        });
+        expect(projectedMcp?.["local-exec" as McpServerName]?.transport).toBeDefined();
+
+        // authorBatchDetailed returns exact transactional mutated=false on absentOnly collision.
+        const steps = yield* ledger.authorBatchDetailed({
+          items: [
+            {
+              ns: "repo-settings",
+              key: repoScopeKey,
+              value: encodeEntryJsonPayload({ overrides: { defaultAutoPull: false } }),
+              absentOnly: true,
+            },
+            {
+              ns: "settings",
+              key: "branchNamePrefix",
+              value: encodeEntryJsonPayload("fresh-prefix"),
+              absentOnly: true,
+            },
+          ],
+          wallNowMs: nowMs + 20,
+          signPrivDer: keys.signPrivDer,
+        });
+        expect(steps[0]?.mutated).toBe(false);
+        expect(steps[1]?.mutated).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

@@ -20,6 +20,7 @@ import {
   type EnvironmentId,
   type ProfileMemberId,
   type ProfileSyncAttentionItem,
+  type ProfileSyncMemberSummary,
   type ProfileSyncPendingApproval,
   type ProfileSyncStatus,
 } from "@onicode/contracts";
@@ -113,6 +114,8 @@ export function useProfileSyncAttentionSummary(): {
     readonly environmentId: EnvironmentId;
     readonly label: string;
   }>;
+  readonly primaryJoinedStatus?: ProfileSyncStatus | null;
+  readonly primaryJoinedMembers?: ReadonlyArray<ProfileSyncMemberSummary>;
   readonly totalCount: number;
   readonly pendingApprovalCount: number;
   readonly hasCritical: boolean;
@@ -124,6 +127,7 @@ export function useProfileSyncAttentionSummary(): {
   );
   const key = environmentIdsKey(eligible.map((entry) => entry.environmentId));
   const statuses = useAtomValue(profileSyncStatusesAtom(key));
+  const membersLists = useAtomValue(profileSyncMembersListAtom(key));
   const approvalsLists = useAtomValue(profileSyncPendingApprovalsListAtom(key));
   const attentionLists = useAtomValue(profileSyncAttentionListAtom(key));
 
@@ -132,6 +136,8 @@ export function useProfileSyncAttentionSummary(): {
     readonly environmentId: EnvironmentId;
     readonly label: string;
   }> = [];
+  let primaryJoinedStatus: ProfileSyncStatus | null = null;
+  let primaryJoinedMembers: ReadonlyArray<ProfileSyncMemberSummary> = [];
   let totalCount = 0;
   let pendingApprovalCount = 0;
   let hasCritical = false;
@@ -139,9 +145,16 @@ export function useProfileSyncAttentionSummary(): {
   for (let index = 0; index < eligible.length; index += 1) {
     const env = eligible[index]!;
     const statusResult = statuses[index];
+    const membersResult = membersLists[index];
     const approvalsResult = approvalsLists[index];
     const attentionResult = attentionLists[index];
     const status = statusResult ? AsyncResult.getOrElse(statusResult, () => null) : null;
+    if (primaryJoinedStatus === null && status !== null && status.profileId !== null) {
+      primaryJoinedStatus = status;
+      primaryJoinedMembers = membersResult
+        ? (AsyncResult.getOrElse(membersResult, () => null)?.members ?? [])
+        : [];
+    }
     const isJoined =
       statusResult !== undefined && AsyncResult.isSuccess(statusResult)
         ? statusResult.value.profileId !== null
@@ -179,7 +192,15 @@ export function useProfileSyncAttentionSummary(): {
     if (critical) hasCritical = true;
   }
 
-  return { buckets, joinedEnvironments, totalCount, pendingApprovalCount, hasCritical };
+  return {
+    buckets,
+    joinedEnvironments,
+    primaryJoinedStatus,
+    primaryJoinedMembers,
+    totalCount,
+    pendingApprovalCount,
+    hasCritical,
+  };
 }
 
 const PIPE_TICKET_TIMEOUT_MS = 8_000;

@@ -190,15 +190,22 @@ const InstructionsScopeText = Schema.Struct({
 const InstructionsReadTool = Tool.make("oni_instructions_read", {
   ...instructionsShared,
   description:
-    "Read the user's saved Onicode instructions: `environment` for every project here, `project` for one (yours unless `projectId`). Your conversation starts with them in `<user_instructions>`.",
+    "Read the user's saved Onicode instructions: `environment` for this machine, `shared` when synced across machines, `project` for one project (yours unless `projectId`), and `repo` when synced across checkouts of that repository. Your conversation starts with them in `<user_instructions>`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
   }),
   success: Schema.Struct({
     environment: InstructionsScopeText,
+    shared: Schema.optionalKey(InstructionsScopeText),
     project: Schema.optionalKey(
       Schema.Struct({ projectId: ProjectId, ...InstructionsScopeText.fields }),
+    ),
+    repo: Schema.optionalKey(
+      Schema.Struct({
+        repoScopeKey: Schema.optionalKey(Schema.String),
+        ...InstructionsScopeText.fields,
+      }),
     ),
     warnBytes: Schema.Number,
   }),
@@ -256,10 +263,11 @@ const PluginsReadTool = Tool.make("oni_plugins_read", {
 const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
   ...instructionsShared,
   description:
-    "Ask the user to replace a scope's saved instructions with `text`, the whole new text (read first; keep what stays). They approve or decline on a card; nothing changes before. Use only when asked to edit saved instructions; save 'remember this', preferences, workflow rules and corrections as memory notes with `oni_memory_save` instead. `project`: yours unless `projectId` (required on a linked `environmentId`, full-access outside plan mode). Waits for the answer.",
+    "Ask the user to replace a scope's saved instructions with `text`, the whole new text (read first; keep what stays). They approve or decline on a card; nothing changes before. Use only when asked to edit saved instructions; save 'remember this', preferences, workflow rules and corrections as memory notes with `oni_memory_save` instead. `project`: yours unless `projectId` (required on a linked `environmentId`, full-access outside plan mode). Set optional `syncedScope` (`shared` with `scope: environment`, or `repo` with `scope: project`) to edit synced fleet/repository instructions. Waits for the answer.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     scope: Schema.Literals(["environment", "project"]),
+    syncedScope: Schema.optional(Schema.Literals(["shared", "repo"])),
     projectId: Schema.optional(ProjectId),
     text: AgentInstructionsText,
     reason: Schema.optional(
@@ -285,9 +293,11 @@ const InstructionsPeerTool = Tool.make("oni_instructions_peer", {
   parameters: Schema.Struct({
     action: Schema.Literals(["prepare", "write"]),
     scope: Schema.Literals(["environment", "project"]),
+    syncedScope: Schema.optional(Schema.Literals(["shared", "repo"])),
     projectId: Schema.optional(ProjectId),
     text: Schema.optional(Schema.String),
     expectedUpdatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+    expectedRepoScopeKey: Schema.optional(Schema.String),
   }),
   success: Schema.Struct({
     projectTitle: Schema.optionalKey(Schema.String),
@@ -296,6 +306,8 @@ const InstructionsPeerTool = Tool.make("oni_instructions_peer", {
     bytes: Schema.Number,
     warnBytes: Schema.optionalKey(Schema.Number),
     oversized: Schema.Boolean,
+    syncedScopeApplied: Schema.optionalKey(Schema.Literals(["shared", "repo"])),
+    repoScopeKey: Schema.optionalKey(Schema.String),
   }),
 })
   .annotate(Tool.Destructive, true)

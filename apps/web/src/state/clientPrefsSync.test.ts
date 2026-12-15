@@ -1,7 +1,27 @@
-import { ProfileId } from "@onicode/contracts";
+import { ProfileId, ProfileSyncError } from "@onicode/contracts";
+import * as Cause from "effect/Cause";
 import { describe, expect, it } from "vite-plus/test";
 
-import { sameClientSyncShadow } from "./clientPrefsSync";
+import {
+  isInvalidClientPrefCause,
+  reconcileMultiWriterReadback,
+  sameClientSyncShadow,
+} from "./clientPrefsSync";
+
+describe("isInvalidClientPrefCause", () => {
+  it("matches ProfileSyncError(invalid_input) from older servers rejecting new shared keys", () => {
+    const err = new ProfileSyncError({
+      reason: "invalid_input",
+      detail: 'Client preference "sendShortcut" is machine-local and cannot be synced.',
+    });
+    expect(isInvalidClientPrefCause(Cause.fail(err))).toBe(true);
+    expect(
+      isInvalidClientPrefCause(
+        Cause.fail(new ProfileSyncError({ reason: "not_in_profile", detail: "Not joined." })),
+      ),
+    ).toBe(false);
+  });
+});
 
 describe("sameClientSyncShadow", () => {
   const profileId = ProfileId.make("profile-1");
@@ -56,5 +76,36 @@ describe("sameClientSyncShadow", () => {
         },
       }),
     ).toBe(false);
+  });
+});
+
+describe("reconcileMultiWriterReadback", () => {
+  it("reads each pushed key back from its own writer so delayed replication never reverts an earlier writer's key", () => {
+    const result = reconcileMultiWriterReadback({
+      batches: [
+        {
+          // Older writer accepted wordWrap and rejected sendShortcut.
+          pushed: [{ key: "wordWrap", value: true }],
+          remoteEntries: {
+            wordWrap: { value: true, hlcWall: 1_000, hlcCnt: 1 },
+          },
+        },
+        {
+          // Newer writer accepted sendShortcut before wordWrap replicated from the older writer.
+          pushed: [{ key: "sendShortcut", value: "cmd-enter" }],
+          remoteEntries: {
+            wordWrap: { value: false, hlcWall: 500, hlcCnt: 0 },
+            sendShortcut: { value: "cmd-enter", hlcWall: 1_005, hlcCnt: 0 },
+          },
+        },
+      ],
+      baseKeys: {},
+      pendingKeys: new Set(),
+      fallbackWall: 2_000,
+    });
+
+    expect(result.concurrentRemotePatch).toEqual({});
+    expect(result.nextKeys.wordWrap).toMatchObject({ hlcWall: 1_000, hlcCnt: 1 });
+    expect(result.nextKeys.sendShortcut).toMatchObject({ hlcWall: 1_005, hlcCnt: 0 });
   });
 });

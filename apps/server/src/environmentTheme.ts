@@ -1106,7 +1106,7 @@ const make = Effect.gen(function* () {
         });
       }
       yield* publishSemaphore.withPermits(1)(
-        settings.updateSettings(atomicThemeDefaultToSettingsPatch(input)).pipe(
+        settings.updateSettings(atomicThemeDefaultToSettingsPatch(input), { origin: "sync" }).pipe(
           Effect.mapError(
             (cause) =>
               new EnvironmentThemeNotSelectedError({

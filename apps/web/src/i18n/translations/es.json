@@ -8305,7 +8305,8 @@
   "43bf8f748f083289": "Enfocar la siguiente área de trabajo",
   "b67bb846c01caafa": "Enfocar el área de trabajo anterior",
   "534ca1f3a56c84db": "Abrir ajustes",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " conectados"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " equipos accesibles"],
+  "a0332660060b1512": [["profile"], " · 1 equipo"],
   "6417f116a1e36ea4": "Gestiona las máquinas sincronizadas y los ajustes del perfil",
   "0126f4b43b8300da": "Sincronización: Estado",
   "1dcd675544052ac0": "Sincronización: Revisar elementos pendientes",
@@ -13107,6 +13108,18 @@
   "46f3ce2313cc1fbf": "Vincular al hilo",
   "3891abbe6d922b98": "Desvincular del hilo",
   "01f7169b86ed1667": "Aprobación de cambio de instrucciones",
+  "9d215baa73f22369": [
+    "¿Cambiar tus instrucciones sincronizadas en todos tus equipos (a través de ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "¿Cambiar tus instrucciones sincronizadas en todos tus equipos?",
+  "c91b372b597bc44d": "¿Cambiar tus instrucciones sincronizadas del repositorio en todos tus equipos?",
+  "39fddc8bec6890ed": [
+    "¿Cambiar tus instrucciones sincronizadas del repositorio para ",
+    ["project"],
+    " en todos tus equipos?"
+  ],
   "3645a1cab6073fae": [
     "¿Cambiar tus instrucciones para todos los proyectos en ",
     ["environment"],
@@ -22765,7 +22778,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " equipos accesibles"],
   "062d35b77066ccc5": "1 equipo",
   "1e09bda1a46f3985": "Cobertura de sincronización",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " de ",
     ["totalRepos"],
@@ -22773,10 +22786,15 @@
     ["synced"],
     " de ",
     ["totalNotes"],
-    " notas sincronizadas"
+    " notas sincronizadas · ",
+    ["syncedInstructions"],
+    " de ",
+    ["totalInstructions"],
+    " instrucciones sincronizadas"
   ],
   "d83089669a5cd9ca": [["count"], " con remoto cambiado"],
-  "8b276c8eecc61ac3": [["count"], " retenidas"],
+  "60159d7e799bf746": [["count"], " notas retenidas"],
+  "92e642e8d5f339e5": [["count"], " instrucciones retenidas"],
   "a8fcd117cea78144": [["count"], " cifradas"],
   "bbbe435fa85cb367": "Cifrado de extremo a extremo con la clave de cada equipo. Sincroniza claves API y tokens OAuth de proveedores, cabeceras/env y sesiones OAuth de MCP, tokens de control de versiones y claves de voz. Los inicios de sesión de Claude CLI permanecen en el llavero del sistema.",
   "090209815d74f169": "Máquinas en este perfil",

@@ -3,6 +3,11 @@ import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import {
+  deriveProfileSyncHealth,
+  inferMemberTransport,
+  isMemberReachable,
+} from "@onicode/client-runtime/state/profileSyncHealth";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
@@ -18,7 +23,7 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -59,6 +64,13 @@ const PROFILE_ADMIN_SCOPES = [
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
 ] as const;
+
+const REACHABILITY_TICK_MS = 60_000;
+const subscribeReachabilityClock = (onChange: () => void) => {
+  const timer = setInterval(onChange, REACHABILITY_TICK_MS);
+  return () => clearInterval(timer);
+};
+const getReachabilityClockBucket = () => Math.floor(Date.now() / REACHABILITY_TICK_MS);
 
 export function SettingsSyncedMachinesRouteScreen() {
   const gt = useGT();
@@ -283,6 +295,12 @@ function EnvironmentSyncSection(props: {
 
   const [profileNameDraft, setProfileNameDraft] = useState("");
   const [alwaysOnDraft, setAlwaysOnDraft] = useState(false);
+  const reachabilityClockBucket = useSyncExternalStore(
+    subscribeReachabilityClock,
+    getReachabilityClockBucket,
+    getReachabilityClockBucket,
+  );
+  const reachabilityNowMs = reachabilityClockBucket * REACHABILITY_TICK_MS;
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [joinProgress, setJoinProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -718,6 +736,14 @@ function EnvironmentSyncSection(props: {
 
   const members = sortProfileSyncMembers(membersQuery.data?.members ?? []);
   const selfMember = members.find((member) => member.isSelf) ?? null;
+  const connectedEnvironmentIds = new Set(allConnected.map((target) => target.environmentId));
+  const relayEnabled = status.relay?.enabled === true && status.relayUsable !== false;
+  const syncHealth = deriveProfileSyncHealth(
+    status,
+    members,
+    connectedEnvironmentIds,
+    reachabilityNowMs,
+  );
   const attentionItems = attentionQuery.data?.items ?? [];
   const disputeItems = attentionItems.filter(
     (item) => item.kind === "mutual_removal" || item.kind === "duplicate_replica",
@@ -852,23 +878,21 @@ function EnvironmentSyncSection(props: {
             <StatusPill
               size="compact"
               label={
-                status.memberCount <= 1
+                syncHealth.totalPeerCount === 0
                   ? gt`Ready`
-                  : status.connectedPeerCount > 0 || status.lastReconciledAt !== null
-                    ? gt`Synced`
-                    : gt`Waiting for peer`
+                  : syncHealth.allPeersReachable
+                    ? gt`Synced · ${{ count: syncHealth.activeMemberCount }} machines`
+                    : syncHealth.reachablePeerCount > 0
+                      ? gt`${{ reachable: syncHealth.reachablePeerCount + 1 }}/${{ total: syncHealth.activeMemberCount }} reachable`
+                      : gt`Waiting for peer`
               }
               pillClassName={
-                status.memberCount <= 1 ||
-                status.connectedPeerCount > 0 ||
-                status.lastReconciledAt !== null
+                syncHealth.totalPeerCount === 0 || syncHealth.allPeersReachable
                   ? "bg-adaptive-emerald-500-a12-a16"
                   : "bg-subtle"
               }
               textClassName={
-                status.memberCount <= 1 ||
-                status.connectedPeerCount > 0 ||
-                status.lastReconciledAt !== null
+                syncHealth.totalPeerCount === 0 || syncHealth.allPeersReachable
                   ? "text-adaptive-emerald-700-300"
                   : "text-foreground-secondary"
               }
@@ -1010,18 +1034,39 @@ function EnvironmentSyncSection(props: {
                       />
                     ) : null}
                     {member.status === "active" && !member.isSelf ? (
-                      <StatusPill
-                        size="compact"
-                        label={member.connected ? gt`Online` : gt`Offline`}
-                        pillClassName={
-                          member.connected ? "bg-adaptive-emerald-500-a12-a16" : "bg-subtle"
-                        }
-                        textClassName={
-                          member.connected
-                            ? "text-adaptive-emerald-700-300"
-                            : "text-foreground-secondary"
-                        }
-                      />
+                      (() => {
+                        const reachable = isMemberReachable(
+                          member,
+                          connectedEnvironmentIds,
+                          relayEnabled,
+                          reachabilityNowMs,
+                        );
+                        const transport = inferMemberTransport(member, relayEnabled);
+                        const pillLabel = member.connected
+                          ? gt`Online`
+                          : reachable
+                            ? transport === "relay"
+                              ? gt`Via relay`
+                              : transport === "pipe" ||
+                                  connectedEnvironmentIds.has(member.environmentId)
+                                ? gt`Via app`
+                                : gt`Recently synced`
+                            : gt`Offline`;
+                        return (
+                          <StatusPill
+                            size="compact"
+                            label={pillLabel}
+                            pillClassName={
+                              reachable ? "bg-adaptive-emerald-500-a12-a16" : "bg-subtle"
+                            }
+                            textClassName={
+                              reachable
+                                ? "text-adaptive-emerald-700-300"
+                                : "text-foreground-secondary"
+                            }
+                          />
+                        );
+                      })()
                     ) : member.status !== "active" ? (
                       <StatusPill
                         size="compact"

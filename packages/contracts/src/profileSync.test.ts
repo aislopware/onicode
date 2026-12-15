@@ -21,7 +21,9 @@ import {
   ProfileSyncStatus,
   RepoBindingVia,
   requiredScopesForProfileSyncApproval,
+  SERVER_SETTINGS_PATCH_TARGET_KEYS,
   SERVER_SETTINGS_SYNC,
+  serverSettingsKeysForPatch,
 } from "./profileSync.ts";
 import {
   ClientSettingsSchema,
@@ -323,6 +325,7 @@ describe("profileSync contracts", () => {
       "pullRequestLinksOpenInApp",
       "screenReaderAnnouncements",
       "screenReaderWindowTitle",
+      "sendShortcut",
       "showSkillsInSlashMenu",
       "sideThreadOpenTarget",
       "sidebarProjectGroupingMode",
@@ -371,6 +374,19 @@ describe("profileSync contracts", () => {
     expect(SERVER_SETTINGS_SYNC.favorites).toBe("shared");
     expect(SERVER_SETTINGS_SYNC.githubStarPromptDismissed).toBe("shared");
     expect(SERVER_SETTINGS_SYNC.providerModelPreferences).toBe("shared");
+    expect(SERVER_SETTINGS_PATCH_TARGET_KEYS.setModelFavorites).toEqual(["favorites"]);
+    expect(SERVER_SETTINGS_PATCH_TARGET_KEYS.setModelsHidden).toEqual(["providerModelPreferences"]);
+    expect(SERVER_SETTINGS_PATCH_TARGET_KEYS.setProviderModelOrder).toEqual([
+      "providerModelPreferences",
+    ]);
+    expect(
+      Array.from(
+        serverSettingsKeysForPatch({
+          setModelFavorites: [{ provider: "claudeAgent" as never, model: "opus", favorite: true }],
+          setModelsHidden: [{ provider: "claudeAgent" as never, model: "haiku", hidden: true }],
+        }),
+      ).sort(),
+    ).toEqual(["favorites", "providerModelPreferences"]);
 
     // Old mobile builds decode RepoBindingVia strictly; never add new literals.
     expect([...RepoBindingVia.literals]).toEqual([

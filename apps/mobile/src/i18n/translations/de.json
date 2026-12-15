@@ -13052,7 +13052,8 @@
   "951217d1dad24180": "Gegenseitiger Entfernungskonflikt",
   "0934582aa2da8be9": "Doppeltes Replikat erkannt",
   "5d91deb6e6c5cb88": "Bereit",
-  "bc8a80b073b7c898": "Synchronisiert",
+  "b0448bb421176d00": ["Synchronisiert · ", ["count"], " Geräte"],
+  "82de051b3539149b": [["reachable"], "/", ["total"], " erreichbar"],
   "631361fd3c8e6929": "Wartet auf Peer",
   "3af997dd5e9d4fd5": [
     [
@@ -13101,6 +13102,9 @@
   "26ae99e654c28a70": "Dieser Rechner",
   "38e3dd905a62005d": "Immer aktiv",
   "b700919b0b439148": "Online",
+  "968bc154dca86a5b": "Über Relay",
+  "6a83528b6d58fdf6": "Über App",
+  "a3774a17a70ddeed": "Kürzlich synchronisiert",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Strittig",
   "956adcc722552806": "Entfernt",
@@ -14367,6 +14371,18 @@
   "47e42d183b693f86": "Einmal erlauben",
   "24f078c46b1fd531": "Für die Sitzung erlauben",
   "92c2bd8b839ab9ac": "Ablehnen",
+  "7c7ed449fe05e981": [
+    "Ihre synchronisierten Anweisungen auf allen Geräten ändern (über ",
+    ["environment"],
+    ")"
+  ],
+  "3bc0cc77924498e5": "Ihre synchronisierten Anweisungen auf allen Geräten ändern",
+  "d3af5123613e3c45": "Ihre synchronisierten Repository-Anweisungen auf allen Geräten ändern",
+  "861bd9410893f50e": [
+    "Ihre synchronisierten Repository-Anweisungen für ",
+    ["project"],
+    " auf allen Geräten ändern"
+  ],
   "b70c4454e81d7ad2": ["Deine Anweisungen für alle Projekte auf ", ["environment"], " ändern"],
   "069ee2ef41ca8cc6": ["Deine Anweisungen für dieses Projekt auf ", ["environment"], " ändern"],
   "3cbd67047b01afc9": ["Deine Anweisungen für ", ["project"], " auf ", ["environment"], " ändern"],

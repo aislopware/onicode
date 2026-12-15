@@ -33,7 +33,7 @@ const DEFAULT_BACKFILL_CHUNK_SIZE = 50;
 
 const UTF8_ENCODER = new TextEncoder();
 
-export type BackfillCursorKind = "memory" | "instructions" | "repo-settings";
+export type BackfillCursorKind = "memory" | "instructions" | "repo-settings" | "model-prefs";
 
 export function backfillCursorKey(
   kind: BackfillCursorKind,
@@ -214,7 +214,7 @@ export interface BackfillMemoryScopeResult {
 
 const emitBackfillCount = (
   ns: "memory" | "instructions" | "settings",
-  outcome: "authored" | "present" | "tombstoned" | "held" | "failed",
+  outcome: "written" | "present" | "tombstoned" | "held" | "failed",
   value: number,
 ) =>
   value > 0
@@ -476,7 +476,7 @@ export const backfillMemoryScope = Effect.fn("ProfileBackfill.backfillMemoryScop
       .pipe(Effect.mapError(toStorageError("setMemoryBackfillCursor")));
   }
 
-  yield* emitBackfillCount("memory", "authored", authored);
+  yield* emitBackfillCount("memory", "written", authored);
   yield* emitBackfillCount("memory", "present", present);
   yield* emitBackfillCount("memory", "tombstoned", tombstoned);
   yield* emitBackfillCount("memory", "held", held);
@@ -715,7 +715,7 @@ export const backfillRepoInstructions = Effect.fn("ProfileBackfill.backfillRepoI
         .applyRepoInstruction(input.repoScopeKey, screened.text)
         .pipe(Effect.tapError(() => emitBackfillCount("instructions", "failed", 1)));
       const { movedProjects, leftLocalProjects } = yield* clearUnchangedProjectInstructions();
-      yield* emitBackfillCount("instructions", "authored", 1);
+      yield* emitBackfillCount("instructions", "written", 1);
       const doneAtMs = yield* Clock.currentTimeMillis;
       yield* input.ledger
         .setCursor(cursorKey, Math.max(1, doneAtMs))
@@ -907,7 +907,7 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
       .pipe(Effect.mapError(toStorageError("setRepoSettingsBackfillCursor")));
   }
 
-  yield* emitBackfillCount("settings", "authored", authored);
+  yield* emitBackfillCount("settings", "written", authored);
   yield* emitBackfillCount("settings", "present", present);
   yield* emitBackfillCount("settings", "tombstoned", tombstoned);
 

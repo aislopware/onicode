@@ -8307,7 +8307,8 @@
   "43bf8f748f083289": "Focar a próxima área do workspace",
   "b67bb846c01caafa": "Focar a área anterior do workspace",
   "534ca1f3a56c84db": "Abrir configurações",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " conectados"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " máquinas acessíveis"],
+  "a0332660060b1512": [["profile"], " · 1 máquina"],
   "6417f116a1e36ea4": "Gerenciar máquinas sincronizadas e configurações do perfil",
   "0126f4b43b8300da": "Sincronização: Status",
   "1dcd675544052ac0": "Sincronização: Revisar itens pendentes",
@@ -13134,6 +13135,18 @@
   "46f3ce2313cc1fbf": "Vincular à thread",
   "3891abbe6d922b98": "Desvincular da thread",
   "01f7169b86ed1667": "Aprovação de alteração das instruções",
+  "9d215baa73f22369": [
+    "Alterar suas instruções sincronizadas em todas as suas máquinas (via ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "Alterar suas instruções sincronizadas em todas as suas máquinas?",
+  "c91b372b597bc44d": "Alterar suas instruções sincronizadas do repositório em todas as suas máquinas?",
+  "39fddc8bec6890ed": [
+    "Alterar suas instruções sincronizadas do repositório para ",
+    ["project"],
+    " em todas as suas máquinas?"
+  ],
   "3645a1cab6073fae": ["Alterar suas instruções para todos os projetos em ", ["environment"], "?"],
   "9c4a2d52b8680a8d": ["Alterar suas instruções para este projeto em ", ["environment"], "?"],
   "f85a63fa388698a4": ["Alterar suas instruções para ", ["project"], " em ", ["environment"], "?"],
@@ -22754,7 +22767,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " máquinas acessíveis"],
   "062d35b77066ccc5": "1 máquina",
   "1e09bda1a46f3985": "Cobertura de sincronização",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " de ",
     ["totalRepos"],
@@ -22762,10 +22775,15 @@
     ["synced"],
     " de ",
     ["totalNotes"],
-    " notas sincronizadas"
+    " notas sincronizadas · ",
+    ["syncedInstructions"],
+    " de ",
+    ["totalInstructions"],
+    " instruções sincronizadas"
   ],
   "d83089669a5cd9ca": [["count"], " remoto alterado"],
-  "8b276c8eecc61ac3": [["count"], " retidas"],
+  "60159d7e799bf746": [["count"], " notas retidas"],
+  "92e642e8d5f339e5": [["count"], " instruções retidas"],
   "a8fcd117cea78144": [["count"], " criptografadas"],
   "bbbe435fa85cb367": "Criptografado de ponta a ponta com a chave de cada máquina. Sincroniza chaves de API e tokens OAuth de provedores, cabeçalhos/env e logins OAuth de MCP, tokens de controle de versão e chaves de voz. Logins da Claude CLI permanecem no chaveiro do sistema.",
   "090209815d74f169": "Máquinas neste perfil",

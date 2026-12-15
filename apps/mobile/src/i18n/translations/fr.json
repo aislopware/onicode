@@ -13103,7 +13103,8 @@
   "951217d1dad24180": "Conflit de suppression mutuelle",
   "0934582aa2da8be9": "Réplique dupliquée détectée",
   "5d91deb6e6c5cb88": "Prêt",
-  "bc8a80b073b7c898": "Synchronisé",
+  "b0448bb421176d00": ["Synchronisé · ", ["count"], " machines"],
+  "82de051b3539149b": [["reachable"], "/", ["total"], " joignables"],
   "631361fd3c8e6929": "En attente d’un pair",
   "3af997dd5e9d4fd5": [
     [
@@ -13156,6 +13157,9 @@
   "26ae99e654c28a70": "Cette machine",
   "38e3dd905a62005d": "Toujours active",
   "b700919b0b439148": "En ligne",
+  "968bc154dca86a5b": "Via relais",
+  "6a83528b6d58fdf6": "Via l’app",
+  "a3774a17a70ddeed": "Synchronisé récemment",
   "63017a5a1c6eb4e8": "Hors ligne",
   "0e36a73f51f30816": "En conflit",
   "956adcc722552806": "Supprimée",
@@ -14416,6 +14420,18 @@
   "47e42d183b693f86": "Autoriser une fois",
   "24f078c46b1fd531": "Autoriser pour la session",
   "92c2bd8b839ab9ac": "Refuser",
+  "7c7ed449fe05e981": [
+    "Modifier vos instructions synchronisées sur toutes vos machines (via ",
+    ["environment"],
+    ")"
+  ],
+  "3bc0cc77924498e5": "Modifier vos instructions synchronisées sur toutes vos machines",
+  "d3af5123613e3c45": "Modifier vos instructions de dépôt synchronisées sur toutes vos machines",
+  "861bd9410893f50e": [
+    "Modifier vos instructions de dépôt synchronisées pour ",
+    ["project"],
+    " sur toutes vos machines"
+  ],
   "b70c4454e81d7ad2": ["Modifier vos instructions pour tous les projets sur ", ["environment"]],
   "069ee2ef41ca8cc6": ["Modifier vos instructions pour ce projet sur ", ["environment"]],
   "3cbd67047b01afc9": ["Modifier vos instructions pour ", ["project"], " sur ", ["environment"]],

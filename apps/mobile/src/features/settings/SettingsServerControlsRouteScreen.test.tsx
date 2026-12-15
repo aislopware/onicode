@@ -63,6 +63,7 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
 vi.mock("../../state/profileSync", () => ({
   offersProfileSync: () => false,
+  profileSyncMachineOverridesListAtom: () => ({}),
   profileSyncEnvironment: {
     environmentProfileIdMapAtom: () => ({}),
   },

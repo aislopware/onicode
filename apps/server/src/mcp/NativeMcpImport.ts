@@ -458,11 +458,13 @@ const make = Effect.gen(function* () {
     }
 
     if (Object.keys(environment).length > 0) {
-      yield* settingsService.updateSettings({ mcpServers: environment });
+      yield* settingsService.updateSettings({ mcpServers: environment }, { origin: "internal" });
     }
     for (const [projectId, servers] of projectServers) {
       for (const [name, entry] of servers) {
-        yield* settingsService.updateProjectMcpServer(projectId, McpServerName.make(name), entry);
+        yield* settingsService.updateProjectMcpServer(projectId, McpServerName.make(name), entry, {
+          origin: "internal",
+        });
       }
     }
     if (ledgerChanged) {
