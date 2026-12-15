@@ -9264,3 +9264,4 @@ c665700549	take	Kept Onicode Schema/TestClock/contracts imports alongside ChildP
 4819838c06	take	perf(server): stored agent events skip a second full decode (#55066)
 7a42ea8c94	skip	Retired PR #968 surface: t3-code__tool_call MCP proxy does not exist in Onicode (uses Bun Unified Code Mode)
 f044320ed9	take	perf(client-runtime): place history gap seams in one pass (#55069)
+02f7515905	skip	Adopt-vs-Keep: Onicode movedThreadCopyKeys already short-circuits via threads.some() with fewer allocations
