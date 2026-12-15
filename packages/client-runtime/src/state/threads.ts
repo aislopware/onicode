@@ -42,6 +42,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import {
@@ -77,6 +78,7 @@ import {
   mergeRestoredHistoryMessagesIntoProjection,
   nextEarlierHistoryContinuationBudget,
   oldestHistorySeam,
+  type ThreadHistoryGap,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -140,19 +142,52 @@ function historyMetaFromSnapshot(
 ): ThreadHistoryMeta {
   const historyCursor = snapshot.historyCursor ?? null;
   const hasMoreHistory = snapshot.hasMoreHistory ?? false;
-  const topSeam =
-    historyCursor === null ? undefined : oldestHistorySeam(snapshot.projection.visibleTurnItems);
-  const gaps =
+  const visible = snapshot.projection.visibleTurnItems;
+  const topSeam = historyCursor === null ? undefined : oldestHistorySeam(visible);
+  const runIdByOrdinal = new Map<number, string | null>();
+  for (const row of visible) {
+    runIdByOrdinal.set(row.item.ordinal, row.item.runId);
+  }
+  const explicitGaps: ReadonlyArray<ThreadHistoryGap> | undefined =
     snapshot.historyGaps && snapshot.historyGaps.length > 0
-      ? snapshot.historyGaps.map((gap) => ({
-          cursor: gap.cursor,
-          seamItemId: gap.seamItemId,
-          ordinal: gap.ordinal,
-          afterOrdinal: gap.afterOrdinal,
-          ...(gap.hiddenCount === undefined ? {} : { hiddenCount: gap.hiddenCount }),
-          ...(gap.inCurrentTurn === undefined ? {} : { inCurrentTurn: gap.inCurrentTurn }),
-        }))
+      ? snapshot.historyGaps.map((gap) => {
+          const beforeRunId = runIdByOrdinal.get(gap.afterOrdinal);
+          const seamRunId = runIdByOrdinal.get(gap.ordinal);
+          return {
+            cursor: gap.cursor,
+            seamItemId: gap.seamItemId,
+            ordinal: gap.ordinal,
+            afterOrdinal: gap.afterOrdinal,
+            ...(gap.hiddenCount === undefined ? {} : { hiddenCount: gap.hiddenCount }),
+            ...(gap.inCurrentTurn === undefined ? {} : { inCurrentTurn: gap.inCurrentTurn }),
+            ...(beforeRunId !== null && beforeRunId !== undefined && beforeRunId === seamRunId
+              ? { runId: beforeRunId }
+              : {}),
+          };
+        })
       : undefined;
+  // The window leads with its newest turn's prompt; the rows after it start the gap's seam.
+  const prompt = visible[0];
+  const gapSeam =
+    explicitGaps !== undefined || snapshot.historyGapCursor === undefined
+      ? undefined
+      : oldestHistorySeam(visible.slice(1));
+  const seamRunId = visible.find((row) => row.sourceItemId === gapSeam?.seamItemId)?.item.runId;
+  const gap: ThreadHistoryGap | undefined =
+    explicitGaps !== undefined ||
+    snapshot.historyGapCursor === undefined ||
+    prompt === undefined ||
+    gapSeam === undefined
+      ? undefined
+      : {
+          ...gapSeam,
+          afterOrdinal: prompt.item.ordinal,
+          cursor: snapshot.historyGapCursor,
+          ...(prompt.item.runId !== null && prompt.item.runId === seamRunId
+            ? { runId: prompt.item.runId }
+            : {}),
+        };
+  const gaps = explicitGaps ?? (gap === undefined ? undefined : [gap]);
   return {
     historyCursor,
     ...(topSeam === undefined ? {} : { topSeam }),
@@ -198,6 +233,12 @@ function snapshotToPersist(
       hasMoreHistory: history.hasMoreHistory,
       latestLocalTurnOrdinal: history.latestLocalTurnOrdinal,
       ...(historyGaps === undefined ? {} : { historyGaps }),
+      // Only the snapshot's own gap reaches here: loading a page expands the history.
+      ...(history.gaps?.length === 1 &&
+      history.gaps[0]!.hiddenCount === undefined &&
+      history.gaps[0]!.inCurrentTurn === undefined
+        ? { historyGapCursor: history.gaps[0]!.cursor }
+        : {}),
     };
   }
   return { snapshotSequence, projection };
@@ -263,7 +304,10 @@ function matchesThreadSnapshot(
   current: ThreadResumeSnapshot,
   projection: OrchestrationV2ThreadProjection | null,
   sequence: number,
-  history: Pick<ThreadHistoryMeta, "historyCursor" | "hasMoreHistory" | "latestLocalTurnOrdinal">,
+  history: Pick<
+    ThreadHistoryMeta,
+    "historyCursor" | "hasMoreHistory" | "latestLocalTurnOrdinal" | "gaps"
+  >,
 ): boolean {
   if (current.sequence !== sequence || Option.getOrNull(current.state.data) !== projection)
     return false;
@@ -271,6 +315,7 @@ function matchesThreadSnapshot(
   return (
     currentHistory.historyCursor === history.historyCursor &&
     currentHistory.hasMoreHistory === history.hasMoreHistory &&
+    currentHistory.gaps?.[0]?.cursor === history.gaps?.[0]?.cursor &&
     (!(history.hasMoreHistory || history.historyCursor !== null) ||
       currentHistory.latestLocalTurnOrdinal === history.latestLocalTurnOrdinal)
   );
@@ -327,6 +372,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+  const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
@@ -1350,6 +1396,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Ref.set(deferTurnsDisabled, true);
           const reloadResult = yield* snapshotLoader.load(preparedOption.value, threadId, {
             deferTurns: false,
+            ...(historyGap ? { historyGap } : {}),
           });
           if (reloadResult._tag === "present") {
             const applied = yield* applyLock.withPermits(1)(
@@ -1794,7 +1841,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             yield* snapshotLoader.load(
               prepared,
               threadId,
-              allowDeferredTurns ? undefined : { deferTurns: false },
+              allowDeferredTurns && !historyGap
+                ? undefined
+                : {
+                    ...(historyGap ? { historyGap } : {}),
+                    ...(allowDeferredTurns ? {} : { deferTurns: false }),
+                  },
             );
           switch (httpResult._tag) {
             case "present": {
@@ -1863,6 +1915,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                     acceptCompactIds: true as const,
                     acceptPrunedOffWindowMessages: true as const,
                     acceptHistoryGaps: true as const,
+                    ...(historyGap ? { acceptHistoryGap: true as const } : {}),
                   }
                 : {}),
               acceptDedupedBodies: true as const,

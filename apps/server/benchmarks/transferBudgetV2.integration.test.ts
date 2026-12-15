@@ -107,6 +107,7 @@ const CLIENT_BOUNDED_OPT_INS = {
   deferWork: "1",
   deferTurns: "1",
   historyGaps: "1",
+  historyGap: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
   dedupeBodies: "1",
@@ -139,6 +140,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptPrunedOffWindowMessages: true,
   acceptCodeModeProgress: true,
   acceptHistoryGaps: true,
+  acceptHistoryGap: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {

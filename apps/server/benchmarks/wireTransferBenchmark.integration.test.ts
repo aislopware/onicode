@@ -266,6 +266,7 @@ const CLIENT_BOUNDED_OPT_INS = {
   deferTurns: "1",
   pruneOffWindowMessages: "1",
   historyGaps: "1",
+  historyGap: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
   dedupeBodies: "1",
@@ -298,6 +299,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptPrunedOffWindowMessages: true,
   acceptCodeModeProgress: true,
   acceptHistoryGaps: true,
+  acceptHistoryGap: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
