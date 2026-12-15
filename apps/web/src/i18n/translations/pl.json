@@ -10478,8 +10478,8 @@
   "bbcecf4812943489": "Zaktualizuj",
   "0f653542ff9c0cae": [["action"], " dla ", ["serverLabel"]],
   "048a22fa4de22f96": "Zaktualizuj aplikację desktopową na tym komputerze, aby zaktualizować ten serwer.",
-  "8b78e8fb13d395e4": "Sekcja bez tytułu",
   "c99dada618af798a": "Wprowadzenie",
+  "8b78e8fb13d395e4": "Sekcja bez tytułu",
   "e30ea3a67b2af286": ["Specyficzne dla komputera: ", ["markers"]],
   "d016468aeddc1f00": "(puste)",
   "00e6389e6909c28c": "Udostępnij sekcje na wszystkich komputerach",
@@ -23154,7 +23154,9 @@
   "d889b11010134a16": "Nadpisano lokalnie",
   "c43a49756f9f1333": "Współdzielony profil",
   "3c99f6570374198e": "Domyślne",
+  "f62879f2969f5c26": "Nie udało się nadpisać w tym checkoucie",
   "678eb1d78f94aa45": "Nie udało się nadpisać na tym komputerze",
+  "b3f86ce10b027384": "Nie udało się przywrócić ustawień współdzielonego repozytorium",
   "108f48fc55587241": "Nie udało się przywrócić ustawienia profilu",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -25767,6 +25769,11 @@
   "2cd5344147152fed": "Połącz wybrane checkouty albo zaktualizuj ich środowiska, aby zapisać nadpisanie projektu.",
   "7adfab5b775b2fbe": ["Połącz ", ["environment"], ", aby zapisać to ustawienie."],
   "12036a935185b94f": "Połącz środowisko, aby zapisać to ustawienie.",
+  "6a695326dd1f2232": [
+    "Zaktualizowano lokalnie na ",
+    ["environments"],
+    ", ale udostępniony profil nie został zaktualizowany, ponieważ każda połączona maszyna nadpisuje to ustawienie lokalnie. Zresetuj lokalne nadpisania, aby zsynchronizować."
+  ],
   "a13bf104e9658b64": "Połącz wybrane checkouty albo zaktualizuj ich środowiska, aby zresetować to nadpisanie.",
   "ccbf9b85953438d9": "Połącz środowiska, aby zresetować te nadpisania.",
   "bb07d11abf370eed": "Szczegóły zasad w tle",
@@ -26046,6 +26053,7 @@
     ". Wybierz to środowisko, aby osobno wybrać jego model."
   ],
   "b5550427288c7e1b": "To połączenie nie ma uprawnień do zmiany tych ustawień.",
+  "8b0e3c386f79d141": "Zapisano lokalnie; udostępniony profil nie został zaktualizowany",
   "1c87438d92076772": ["Nie udało się zapisać na ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Nie udało się rozpocząć nagrywania skrótu.",
   "d5b3aa8dfac0544b": "Dodaj do skrótu literę, cyfrę lub klawisz funkcyjny.",

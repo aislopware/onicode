@@ -61,4 +61,29 @@ describe("shareSections", () => {
     );
     expect(result.nextLocalText).toBe("## Host\nConnect via ssh host-a.");
   });
+
+  it("does not split on ## lines inside fenced code blocks", () => {
+    const markdown = [
+      "## Script notes",
+      "Run this helper:",
+      "```bash",
+      "## Build step comment inside fence",
+      "echo ok",
+      "```",
+      "~~~yaml",
+      "## YAML comment inside tilde fence",
+      "key: value",
+      "~~~",
+      "",
+      "## Next section",
+      "Real heading outside fences.",
+    ].join("\n");
+
+    const sections = parseInstructionSections(markdown);
+    expect(sections).toHaveLength(2);
+    expect(sections[0]?.heading).toBe("Script notes");
+    expect(sections[0]?.content).toContain("## Build step comment inside fence");
+    expect(sections[0]?.content).toContain("## YAML comment inside tilde fence");
+    expect(sections[1]?.heading).toBe("Next section");
+  });
 });

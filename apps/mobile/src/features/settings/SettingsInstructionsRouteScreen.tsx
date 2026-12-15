@@ -18,6 +18,7 @@ import {
   type AgentInstructionsEntry,
   type AgentInstructionsScope,
   type EnvironmentId,
+  type IsoDateTime,
   type ProfileId,
   type ProjectId,
   type SyncedInstructionsEntry,
@@ -247,7 +248,13 @@ function InstructionsTierGroup(props: {
     projectId,
     projectTitle,
   } = props.group;
-  const [shareOpen, setShareOpen] = useState(false);
+  const [shareSnapshot, setShareSnapshot] = useState<{
+    readonly sessionId: number;
+    readonly localText: string;
+    readonly localUpdatedAt: IsoDateTime | null;
+    readonly sharedText: string;
+    readonly sharedUpdatedAt: IsoDateTime | null;
+  } | null>(null);
   const canWriteLocal = useAtomValue(instructionsEnvironment.write.permissionAtom(environmentId));
   const canWriteShared = useAtomValue(
     instructionsEnvironment.writeShared.permissionAtom(environmentId),
@@ -347,7 +354,20 @@ function InstructionsTierGroup(props: {
     sharedEntry !== undefined &&
     canWriteShared &&
     canWriteLocal &&
+    props.drafts[sharedKey] === undefined &&
+    props.drafts[envKey] === undefined &&
     data.environment.text.trim().length > 0;
+
+  const handleOpenShareSections = () => {
+    if (sharedEntry === undefined) return;
+    setShareSnapshot((prev) => ({
+      sessionId: (prev?.sessionId ?? 0) + 1,
+      localText: data.environment.text,
+      localUpdatedAt: data.environment.updatedAt,
+      sharedText: sharedEntry.text,
+      sharedUpdatedAt: sharedEntry.updatedAt,
+    }));
+  };
 
   const handleApplyShareSplit = async ({
     nextSharedText,
@@ -356,14 +376,14 @@ function InstructionsTierGroup(props: {
     readonly nextSharedText: string;
     readonly nextLocalText: string;
   }) => {
+    const snapshot = shareSnapshot;
+    if (snapshot === null) return false;
     const sharedResult = await writeSharedCmd({
       environmentId,
       input: {
         scope: { type: "shared" },
         text: nextSharedText,
-        ...(data.shared?.updatedAt !== undefined
-          ? { expectedUpdatedAt: data.shared.updatedAt }
-          : {}),
+        expectedUpdatedAt: snapshot.sharedUpdatedAt,
       },
     });
     if (sharedResult._tag !== "Success") {
@@ -380,7 +400,7 @@ function InstructionsTierGroup(props: {
       input: {
         scope: { type: "environment" },
         text: nextLocalText,
-        expectedUpdatedAt: data.environment.updatedAt,
+        expectedUpdatedAt: snapshot.localUpdatedAt,
       },
     });
     if (localResult._tag !== "Success") {
@@ -391,6 +411,7 @@ function InstructionsTierGroup(props: {
         );
       }
       props.onDraft(sharedKey, undefined);
+      setShareSnapshot(null);
       query.refresh();
       return false;
     }
@@ -470,13 +491,14 @@ function InstructionsTierGroup(props: {
             draft={props.drafts[envKey]}
             onDraft={(next) => props.onDraft(envKey, next)}
             onRefresh={query.refresh}
-            {...(canShareSections ? { onShareSections: () => setShareOpen(true) } : {})}
+            {...(canShareSections ? { onShareSections: handleOpenShareSections } : {})}
           />
-          {shareOpen && sharedEntry !== undefined ? (
+          {shareSnapshot !== null ? (
             <ShareSectionsSheet
-              localText={data.environment.text}
-              sharedText={sharedEntry.text}
-              onClose={() => setShareOpen(false)}
+              key={shareSnapshot.sessionId}
+              localText={shareSnapshot.localText}
+              sharedText={shareSnapshot.sharedText}
+              onClose={() => setShareSnapshot(null)}
               onApply={handleApplyShareSplit}
             />
           ) : null}
@@ -817,20 +839,29 @@ function ShareSectionsSheet(props: {
           </Text>
         ) : (
           <ListSection>
-            {sections.map((section) => (
-              <ListToggleRow
-                key={section.id}
-                label={section.heading}
-                description={
-                  section.machineSpecificReasons.length > 0
-                    ? gt`Machine-specific: ${{ reasons: section.machineSpecificReasons.join(", ") }}`
-                    : section.content.split("\n").slice(0, 2).join(" ")
-                }
-                value={selectedIds.has(section.id)}
-                disabled={saving}
-                onValueChange={(next) => toggleSection(section.id, next)}
-              />
-            ))}
+            {sections.map((section) => {
+              const snippetLines = section.content.split("\n");
+              const bodyLines = section.isPreamble ? snippetLines : snippetLines.slice(1);
+              const previewText = bodyLines
+                .map((line) => line.trim())
+                .filter((line) => line.length > 0)
+                .slice(0, 2)
+                .join(" ");
+              return (
+                <ListToggleRow
+                  key={section.id}
+                  label={section.heading}
+                  description={
+                    section.machineSpecificReasons.length > 0
+                      ? gt`Machine-specific: ${{ reasons: section.machineSpecificReasons.join(", ") }}`
+                      : previewText
+                  }
+                  value={selectedIds.has(section.id)}
+                  disabled={saving}
+                  onValueChange={(next) => toggleSection(section.id, next)}
+                />
+              );
+            })}
           </ListSection>
         )}
         <View className="flex-row justify-end gap-2 pt-2">

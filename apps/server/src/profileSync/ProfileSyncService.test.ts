@@ -3583,13 +3583,17 @@ describe("ProfileSyncService", () => {
         const path = yield* Path.Path;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "onicode-sync-backfill-" });
 
-        // Seed real local skill, custom theme + CSS, and user keybinding delta on disk.
+        // Seed real local skill (with two byte-identical files to verify deduped blobHash approval),
+        // custom theme + CSS, and user keybinding delta on disk.
         const helperSkillDir = path.join(baseDir, "userdata", "skills", "helper");
-        yield* fs.makeDirectory(helperSkillDir, { recursive: true });
+        yield* fs.makeDirectory(path.join(helperSkillDir, "a"), { recursive: true });
+        yield* fs.makeDirectory(path.join(helperSkillDir, "b"), { recursive: true });
         yield* fs.writeFileString(
           path.join(helperSkillDir, "SKILL.md"),
           "---\nname: helper\ndescription: Helper skill\n---\nHelp.\n",
         );
+        yield* fs.writeFileString(path.join(helperSkillDir, "a", "__init__.py"), "");
+        yield* fs.writeFileString(path.join(helperSkillDir, "b", "__init__.py"), "");
 
         const themesDir = path.join(baseDir, "userdata", "themes");
         yield* fs.makeDirectory(themesDir, { recursive: true });
@@ -3694,10 +3698,12 @@ describe("ProfileSyncService", () => {
         );
         const memberId = created.memberId!;
 
-        // All four namespaces were backfilled absent-only and self-approved where Class B.
+        // All four namespaces were backfilled absent-only and self-approved where Class B,
+        // including deduplicated execHash matching for skills with identical files.
         const skillEntry = yield* ledger.getEntry("skill", "helper");
         expect(skillEntry?.deleted).toBe(0);
         expect(yield* ledger.getApproval("skill", "helper")).not.toBeNull();
+        expect(yield* sync.pendingApprovals()).toEqual([]);
 
         const themeEntry = yield* ledger.getEntry("theme", "sunset-custom");
         const themeCssEntry = yield* ledger.getEntry("theme-css", "sunset-custom");
@@ -3827,11 +3833,42 @@ describe("ProfileSyncService", () => {
         yield* nodeB.sync.reconcileNow({ force: true });
 
         // Before approving provider-exec/claude-extra, Node B keeps builtinId in the pool
-        // but withholds unapproved claude-extra, and skips overridden defaultProjectScripts.
+        // but withholds unapproved claude-extra, skips overridden defaultProjectScripts,
+        // and does not nag for approval of overridden settings-exec/defaultProjectScripts.
         expect(nodeB.getSettings().providerPools[poolId]?.members.map((m) => m.instanceId)).toEqual(
           [builtinId],
         );
         expect(nodeB.getSettings().defaultProjectScripts).toEqual([]);
+        const pendingBeforeEdit = yield* nodeB.sync.pendingApprovals();
+        expect(
+          pendingBeforeEdit.some(
+            (p) => p.ns === "settings-exec" && p.key === "defaultProjectScripts",
+          ),
+        ).toBe(false);
+
+        // Editing providerPools on Node B while claude-extra is withheld must preserve claude-extra
+        // in the shared ledger and on Node A instead of dropping it across the fleet.
+        const editedSettingsB: ServerSettings = {
+          ...nodeB.getSettings(),
+          providerPools: {
+            ...nodeB.getSettings().providerPools,
+            [poolId]: {
+              ...nodeB.getSettings().providerPools[poolId]!,
+              mode: "balanced_headroom",
+            },
+          } as ServerSettings["providerPools"],
+        };
+        nodeB.setSettings(editedSettingsB);
+        yield* nodeB.sync.publishLocalSettingsChange({
+          userSettings: editedSettingsB,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+        yield* nodeA.sync.reconcileNow({ force: true });
+        expect(nodeA.getSettings().providerPools[poolId]?.mode).toBe("balanced_headroom");
+        expect(nodeA.getSettings().providerPools[poolId]?.members.map((m) => m.instanceId)).toEqual(
+          [builtinId, execId],
+        );
 
         // A second reconcile before approval must keep claude-extra withheld (even though Class A
         // provider/claude-extra already materialized) and avoid redundant settings writes.
@@ -3854,6 +3891,51 @@ describe("ProfileSyncService", () => {
         expect(nodeB.getSettings().providerPools[poolId]?.members.map((m) => m.instanceId)).toEqual(
           [builtinId, execId],
         );
+
+        // Even after approving settings-exec/defaultProjectScripts (if previously approved before override),
+        // an active machine override keeps local defaultProjectScripts protected from remote updates.
+        yield* nodeB.sync.resetToShared({ ns: "settings-exec", key: "defaultProjectScripts" });
+        const pendingScripts = (yield* nodeB.sync.pendingApprovals()).find(
+          (p) => p.ns === "settings-exec" && p.key === "defaultProjectScripts",
+        );
+        expect(pendingScripts).toBeDefined();
+        yield* nodeB.sync.approve({
+          ns: "settings-exec",
+          key: "defaultProjectScripts",
+          execHash: pendingScripts!.execHash,
+        });
+        expect(nodeB.getSettings().defaultProjectScripts).toHaveLength(1);
+        yield* nodeB.sync.setMachineOverride({
+          ns: "settings-exec",
+          key: "defaultProjectScripts",
+          enabled: true,
+        });
+        const updatedScriptsA: ServerSettings = {
+          ...nodeA.getSettings(),
+          defaultProjectScripts: [
+            ...nodeA.getSettings().defaultProjectScripts,
+            {
+              id: "lint",
+              name: "Lint",
+              command: "vp run check",
+              icon: "lint",
+              runOnWorktreeCreate: false,
+            },
+          ],
+        };
+        nodeA.setSettings(updatedScriptsA);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: updatedScriptsA,
+          explicitlyChangedKeys: new Set(["defaultProjectScripts"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(nodeB.getSettings().defaultProjectScripts).toHaveLength(1);
+        expect(
+          (yield* nodeB.sync.pendingApprovals()).some(
+            (p) => p.ns === "settings-exec" && p.key === "defaultProjectScripts",
+          ),
+        ).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

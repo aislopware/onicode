@@ -673,14 +673,18 @@ export function SettingInheritance({
     const boundRepoKey = boundRecord?.repoScopeKey ?? null;
     const overrideTarget = resolveMachineOverrideTarget(key, target.projectId, boundRepoKey);
     const checkoutOverridden =
-      boundRepoKey !== null &&
-      (overridesFromQuery?.some(
-        (record) =>
-          (record.ns === "repo-settings" &&
-            (record.key === boundRepoKey || record.key === `${boundRepoKey}/${String(key)}`)) ||
-          (record.ns === "repo-exec" && record.key === `${boundRepoKey}/${String(key)}`),
-      ) ??
-        false);
+      boundRepoKey !== null && overrideTarget?.scope === "checkout"
+        ? explicitOverrideSet !== undefined
+          ? explicitOverrideSet.has(`${overrideTarget.ns}/${overrideTarget.key}`) ||
+            (overrideTarget.ns === "repo-settings" &&
+              explicitOverrideSet.has(`repo-settings/${boundRepoKey}/${String(key)}`))
+          : (overridesFromQuery?.some((record) =>
+              overrideTarget.ns === "repo-exec"
+                ? record.ns === "repo-exec" && record.key === overrideTarget.key
+                : record.ns === "repo-settings" &&
+                  (record.key === boundRepoKey || record.key === `${boundRepoKey}/${String(key)}`),
+            ) ?? false)
+        : false;
     const activeOverridden =
       overrideTarget?.scope === "checkout" ? checkoutOverridden : machineOverridden;
     const managedPolicy = environment.serverConfig.managedPolicy;

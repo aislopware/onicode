@@ -21,7 +21,10 @@ import {
   type ServerSettingsPatch,
 } from "@onicode/contracts";
 import { hasMachineOverrideForServerKeys } from "@onicode/client-runtime/state/profileSyncHealth";
-import { filterLegacySharedSettingsTargets } from "@onicode/client-runtime/state/shared-settings";
+import {
+  environmentProfileIdOf,
+  filterLegacySharedSettingsTargets,
+} from "@onicode/client-runtime/state/shared-settings";
 import type { EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
 import { resolveServerBackgroundActivitySettings } from "@onicode/shared/backgroundActivitySettings";
 import {
@@ -505,14 +508,16 @@ export function planScopedSettingsPatch(
                     let remaining = ordered;
                     while (remaining.length > 0) {
                       const leader = remaining[0]!;
-                      const leaderProfileId =
-                        options.profileIdByEnvironment?.get(leader.environmentId) ?? null;
+                      const leaderProfileId = environmentProfileIdOf(
+                        leader,
+                        options.profileIdByEnvironment,
+                      );
+                      const leaderWritable = isWritable(leader.environmentId);
+                      const leaderOverridden = hasOverrideForPatch(leader.environmentId);
                       const leaderCanPublishShared =
-                        leaderProfileId !== null &&
-                        isWritable(leader.environmentId) &&
-                        !hasOverrideForPatch(leader.environmentId);
+                        leaderProfileId !== null && leaderWritable && !leaderOverridden;
                       chosen.push(leader);
-                      if (leaderCanPublishShared) {
+                      if (leaderCanPublishShared || (leaderProfileId !== null && !leaderWritable)) {
                         const filtered = filterLegacySharedSettingsTargets(
                           remaining,
                           leader,
@@ -521,14 +526,21 @@ export function planScopedSettingsPatch(
                         remaining = filtered.filter(
                           (candidate) => candidate.environmentId !== leader.environmentId,
                         );
+                      } else if (leaderProfileId !== null && leaderWritable && leaderOverridden) {
+                        overriddenSharedLabels.push(leader.label);
+                        remaining = remaining.filter((candidate) => {
+                          if (candidate.environmentId === leader.environmentId) return false;
+                          // Skip non-writable peers in the same overridden profile so they don't fail the batch.
+                          if (
+                            environmentProfileIdOf(candidate, options.profileIdByEnvironment) ===
+                              leaderProfileId &&
+                            !isWritable(candidate.environmentId)
+                          ) {
+                            return false;
+                          }
+                          return true;
+                        });
                       } else {
-                        if (
-                          leaderProfileId !== null &&
-                          isWritable(leader.environmentId) &&
-                          hasOverrideForPatch(leader.environmentId)
-                        ) {
-                          overriddenSharedLabels.push(leader.label);
-                        }
                         remaining = remaining.filter(
                           (candidate) => candidate.environmentId !== leader.environmentId,
                         );

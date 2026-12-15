@@ -9442,8 +9442,8 @@
   "bbcecf4812943489": "Uppdatera",
   "0f653542ff9c0cae": [["action"], " för ", ["serverLabel"]],
   "048a22fa4de22f96": "Uppdatera skrivbordsappen på den datorn för att uppdatera den här servern.",
-  "8b78e8fb13d395e4": "Namnlöst avsnitt",
   "c99dada618af798a": "Introduktion",
+  "8b78e8fb13d395e4": "Namnlöst avsnitt",
   "e30ea3a67b2af286": ["Datorspecifikt: ", ["markers"]],
   "d016468aeddc1f00": "(tom)",
   "00e6389e6909c28c": "Dela avsnitt på alla datorer",
@@ -21347,7 +21347,9 @@
   "d889b11010134a16": "Åsidosatt lokalt",
   "c43a49756f9f1333": "Delad profil",
   "3c99f6570374198e": "Standard",
+  "f62879f2969f5c26": "Det gick inte att åsidosätta i denna utcheckning",
   "678eb1d78f94aa45": "Kunde inte åsidosätta på den här datorn",
+  "b3f86ce10b027384": "Det gick inte att återställa till delat arkiv",
   "108f48fc55587241": "Kunde inte återställa till delad profil",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -23896,6 +23898,11 @@
   "2cd5344147152fed": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att spara en projektåsidosättning.",
   "7adfab5b775b2fbe": ["Anslut ", ["environment"], " för att spara inställningen."],
   "12036a935185b94f": "Anslut en miljö för att spara inställningen.",
+  "6a695326dd1f2232": [
+    "Uppdaterades lokalt på ",
+    ["environments"],
+    ", men den delade profilen uppdaterades inte eftersom varje ansluten dator åsidosätter denna inställning lokalt. Återställ lokala åsidosättningar för att synkronisera."
+  ],
   "a13bf104e9658b64": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att återställa åsidosättningen.",
   "ccbf9b85953438d9": "Anslut miljöerna för att återställa åsidosättningarna.",
   "bb07d11abf370eed": "Detaljer om bakgrundspolicy",
@@ -24175,6 +24182,7 @@
     ". Välj den miljön för att välja dess modell separat."
   ],
   "b5550427288c7e1b": "Den här anslutningen saknar behörighet att ändra de här inställningarna.",
+  "8b0e3c386f79d141": "Sparades lokalt; delad profil uppdaterades inte",
   "1c87438d92076772": ["Kunde inte spara på ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Kunde inte starta inspelning av kortkommando.",
   "d5b3aa8dfac0544b": "Lägg till en bokstav, siffra eller funktionstangent i ditt kortkommando.",

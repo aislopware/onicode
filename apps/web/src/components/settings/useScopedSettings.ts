@@ -129,14 +129,14 @@ function useRunScopedPlan() {
       },
       persistClientSettingsPatch,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
+      if (plan.sharedSyncWarning && savedEnvironmentCount > 0) {
+        toastManager.add({
+          type: "warning",
+          title: m(msg("Saved locally; shared profile not updated")),
+          description: plan.sharedSyncWarning,
+        });
+      }
       if (failedEnvironments.length === 0) {
-        if (plan.sharedSyncWarning && savedEnvironmentCount > 0) {
-          toastManager.add({
-            type: "warning",
-            title: m(msg("Saved locally; shared profile not updated")),
-            description: plan.sharedSyncWarning,
-          });
-        }
         return;
       }
       onFailed?.();

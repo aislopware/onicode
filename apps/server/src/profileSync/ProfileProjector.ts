@@ -248,7 +248,7 @@ export function computeExecHash(
   payload: unknown,
   blobHashes: ReadonlyArray<string> = [],
 ): string {
-  const sortedBlobs = [...blobHashes].sort(compareLex);
+  const sortedBlobs = Array.from(new Set(blobHashes)).sort(compareLex);
   const canonicalPayload = canonicalizeJson(payload ?? null);
   return sha256Hex(
     concatBytes(
@@ -1568,7 +1568,106 @@ export function isEntryMachineOverridden(
   if (ns === "model-favorite" && overrides.has("settings/favorites")) return true;
   if (ns === "model-pref" && overrides.has("settings/providerModelPreferences")) return true;
   if (ns === "mcp-switch" && overrides.has(`mcp/${key}`)) return true;
+  if (ns === "theme-default" && key === "theme" && overrides.has("settings/defaultTheme")) {
+    return true;
+  }
+  if (
+    ns === "theme-default" &&
+    key === "appearance" &&
+    overrides.has("settings/defaultAppearance")
+  ) {
+    return true;
+  }
   return false;
+}
+
+/**
+ * Preserves withheld (unapproved custom `provider-exec`) pool members from the live ledger
+ * `settings/providerPools` entry when publishing local edits so editing any pool on a machine
+ * with a pending approval never drops unapproved members across the fleet.
+ */
+export function preserveWithheldProviderPoolMembers(input: {
+  readonly outgoingPools: unknown;
+  readonly existingLedgerPools: unknown;
+  readonly withheldProviderExecIds: ReadonlySet<string>;
+}): unknown {
+  if (
+    input.withheldProviderExecIds.size === 0 ||
+    !isRecord(input.outgoingPools) ||
+    !isRecord(input.existingLedgerPools)
+  ) {
+    return input.outgoingPools;
+  }
+  let changed = false;
+  const mergedPools: Record<string, unknown> = {};
+  for (const [poolId, rawOutgoing] of Object.entries(input.outgoingPools)) {
+    const rawExisting = input.existingLedgerPools[poolId];
+    if (
+      !isRecord(rawOutgoing) ||
+      !Array.isArray(rawOutgoing.members) ||
+      !isRecord(rawExisting) ||
+      !Array.isArray(rawExisting.members)
+    ) {
+      mergedPools[poolId] = rawOutgoing;
+      continue;
+    }
+    const poolDriver = typeof rawOutgoing.driver === "string" ? rawOutgoing.driver : null;
+    const outgoingMemberIds = new Set<string>();
+    for (const member of rawOutgoing.members) {
+      if (isRecord(member) && typeof member.instanceId === "string") {
+        outgoingMemberIds.add(member.instanceId);
+      }
+    }
+    const missingWithheld: Array<{
+      readonly member: unknown;
+      readonly anchorId: string | null;
+      readonly originalIndex: number;
+    }> = [];
+    let lastNonWithheldId: string | null = null;
+    for (let idx = 0; idx < rawExisting.members.length; idx += 1) {
+      const member = rawExisting.members[idx];
+      const id =
+        isRecord(member) && typeof member.instanceId === "string" ? member.instanceId : null;
+      if (
+        id !== null &&
+        input.withheldProviderExecIds.has(id) &&
+        id !== poolDriver &&
+        !outgoingMemberIds.has(id)
+      ) {
+        missingWithheld.push({ member, anchorId: lastNonWithheldId, originalIndex: idx });
+      } else if (id !== null && outgoingMemberIds.has(id)) {
+        lastNonWithheldId = id;
+      }
+    }
+    if (missingWithheld.length === 0) {
+      mergedPools[poolId] = rawOutgoing;
+      continue;
+    }
+    const nextMembers = [...rawOutgoing.members];
+    for (const entry of missingWithheld) {
+      if (entry.anchorId !== null) {
+        const anchorIdx = nextMembers.findIndex(
+          (candidate) => isRecord(candidate) && candidate.instanceId === entry.anchorId,
+        );
+        if (anchorIdx >= 0) {
+          nextMembers.splice(anchorIdx + 1, 0, entry.member);
+          continue;
+        }
+      }
+      nextMembers.splice(Math.min(entry.originalIndex, nextMembers.length), 0, entry.member);
+    }
+    mergedPools[poolId] = { ...rawOutgoing, members: nextMembers };
+    changed = true;
+  }
+  return changed ? mergedPools : input.outgoingPools;
+}
+
+/** Whether a local `providerInstances[id]` entry already contains synced execution settings. */
+export function providerInstanceHasSyncedExecConfig(
+  instanceId: string,
+  instance: ProviderInstanceConfig | undefined,
+): boolean {
+  return instance !== undefined && splitProviderInstanceForSync(instanceId, instance).exec !== null;
 }
 
 /**
@@ -2198,6 +2297,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
 
     for (const entry of input.entries) {
       if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) continue;
+      if (isEntryMachineOverridden(overrides, entry.ns, entry.key)) {
+        skippedOverrideCount += 1;
+        yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+        continue;
+      }
       const detail = evaluateProjectionDetailed({
         entry,
         wallNowMs,
@@ -2261,6 +2365,21 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         );
       }
     }
+    const existingInstancesForPoolGate = currentSettings?.providerInstances ?? {};
+    const shouldWithholdPoolMember = (id: string, poolDriver: string | null): boolean => {
+      if (!heldProviderExecIds.has(id)) return false;
+      if (poolDriver !== null && id === poolDriver) return false;
+      return !providerInstanceHasSyncedExecConfig(
+        id,
+        existingInstancesForPoolGate[id as ProviderInstanceId],
+      );
+    };
+    const providerPoolsNeedReevaluation =
+      heldProviderExecIds.size > 0 &&
+      currentSettings !== null &&
+      Object.values(currentSettings.providerPools).some((pool) =>
+        pool.members.some((member) => shouldWithholdPoolMember(member.instanceId, pool.driver)),
+      );
     const settingsPatch: Record<string, unknown> = {};
     const workingSettings: Record<string, unknown> | null =
       currentSettings !== null
@@ -2341,7 +2460,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
         }
-        if (alreadyApplied) continue;
+        if (alreadyApplied && !(entry.key === "providerPools" && providerPoolsNeedReevaluation)) {
+          continue;
+        }
         if (entry.key.startsWith("sourceControlHost.")) {
           const kind = entry.key.slice("sourceControlHost.".length);
           if (entry.deleted > 0) {
@@ -2391,33 +2512,19 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               heldProviderExecIds.size > 0 &&
               isRecord(validated)
             ) {
-              const existingInstances = currentSettings?.providerInstances ?? {};
               const filteredPools: Record<string, unknown> = {};
               for (const [poolId, rawPool] of Object.entries(validated)) {
                 if (!isRecord(rawPool) || !Array.isArray(rawPool.members)) {
                   filteredPools[poolId] = rawPool;
                   continue;
                 }
+                const poolDriver = typeof rawPool.driver === "string" ? rawPool.driver : null;
                 const keptMembers = rawPool.members.filter((member) => {
                   const id =
                     isRecord(member) && typeof member.instanceId === "string"
                       ? member.instanceId
                       : null;
-                  if (
-                    id === null ||
-                    !heldProviderExecIds.has(id) ||
-                    (typeof rawPool.driver === "string" && id === rawPool.driver)
-                  ) {
-                    return true;
-                  }
-                  if (input.approvals?.has(`provider-exec/${id}`) === true) {
-                    return true;
-                  }
-                  const existing = existingInstances[id as ProviderInstanceId];
-                  if (
-                    existing !== undefined &&
-                    splitProviderInstanceForSync(id, existing).exec !== null
-                  ) {
+                  if (id === null || !shouldWithholdPoolMember(id, poolDriver)) {
                     return true;
                   }
                   providerPoolsDeferred = true;

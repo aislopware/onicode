@@ -67,9 +67,28 @@ export function parseInstructionSections(
     readonly isPreamble: boolean;
     readonly lines: string[];
   } | null = null;
+  let openFence: { readonly char: "`" | "~"; readonly length: number } | null = null;
 
   for (const line of lines) {
-    if (/^##\s+/.test(line)) {
+    const trimmedStart = line.trimStart();
+    if (openFence === null) {
+      const fenceOpen = /^(`{3,}|~{3,})/.exec(trimmedStart);
+      if (fenceOpen !== null) {
+        const marker = fenceOpen[1]!;
+        const rest = trimmedStart.slice(marker.length);
+        // Backtick info strings cannot contain backticks per CommonMark.
+        if (marker[0] !== "`" || !rest.includes("`")) {
+          openFence = { char: marker[0] as "`" | "~", length: marker.length };
+        }
+      }
+    } else {
+      const fenceClose = new RegExp(`^${openFence.char}{${openFence.length},}[ \\t]*$`);
+      if (fenceClose.test(trimmedStart)) {
+        openFence = null;
+      }
+    }
+
+    if (openFence === null && /^##\s+/.test(line)) {
       if (current !== null && current.lines.join("\n").trim().length > 0) {
         rawSections.push(current);
       }

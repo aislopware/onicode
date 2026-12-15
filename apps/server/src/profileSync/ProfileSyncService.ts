@@ -31,6 +31,7 @@ import {
   PROJECT_SCOPED_SYNC_RULES,
   ProjectScript,
   type ProjectSettingsOverrides,
+  type ProviderInstanceId,
   type RepositoryIdentity,
   type ScheduledTaskId,
   SERVER_SETTINGS_SYNC,
@@ -163,7 +164,9 @@ import {
   type NativeShadowState,
   parseRepoExecKey,
   policyPathsForEntry,
+  preserveWithheldProviderPoolMembers,
   projectEntriesToLocalStores,
+  providerInstanceHasSyncedExecConfig,
   type ProjectorStoreHooks,
   resolveMemberSignPubHex,
   sanitizeSharedRepoOverridesForSync,
@@ -2724,6 +2727,36 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           readonly encoded: Uint8Array;
         }> = [];
         const extractedKeySet = new Set<string>();
+        let cachedWithheldProviderExecIds: ReadonlySet<string> | null = null;
+        const loadWithheldProviderExecIds = Effect.fnUntraced(function* () {
+          if (cachedWithheldProviderExecIds !== null) return cachedWithheldProviderExecIds;
+          const withheld = new Set<string>();
+          const execEntries = yield* ledger
+            .listEntries("provider-exec")
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("listProviderExecForPools")));
+          for (const execEntry of execEntries) {
+            if (execEntry.deleted > 0) continue;
+            if (isEntryMachineOverridden(overrideSet, "provider-exec", execEntry.key)) continue;
+            const localInstance =
+              input.userSettings.providerInstances[execEntry.key as ProviderInstanceId];
+            if (providerInstanceHasSyncedExecConfig(execEntry.key, localInstance)) continue;
+            const approval = yield* ledger
+              .getApproval("provider-exec", execEntry.key)
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("getProviderExecApprovalForPools")));
+            const execPayload = decodeEntryJsonPayload(execEntry.value);
+            const expectedExecHash = computeExecHash(
+              "provider-exec",
+              execEntry.key,
+              execPayload,
+              execEntry.blobHashes,
+            );
+            if (approval === null || approval.execHash !== expectedExecHash) {
+              withheld.add(execEntry.key);
+            }
+          }
+          cachedWithheldProviderExecIds = withheld;
+          return withheld;
+        });
 
         for (const item of extracted) {
           const fullKey = `${item.ns}/${item.key}`;
@@ -2737,17 +2770,33 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               continue;
             }
           }
-          const encoded = encodeEntryJsonPayload(item.payload);
           const existing = yield* ledger
             .getEntry(item.ns, item.key)
             .pipe(Effect.mapError(mapCauseToProfileSyncError("checkExistingSettingsEntry")));
           if (input.absentOnly === true && existing !== null) {
             continue;
           }
+          let publishPayload = item.payload;
+          if (
+            item.ns === "settings" &&
+            item.key === "providerPools" &&
+            existing !== null &&
+            existing.deleted === 0
+          ) {
+            const withheldProviderExecIds = yield* loadWithheldProviderExecIds();
+            if (withheldProviderExecIds.size > 0) {
+              publishPayload = preserveWithheldProviderPoolMembers({
+                outgoingPools: item.payload,
+                existingLedgerPools: decodeEntryJsonPayload(existing.value),
+                withheldProviderExecIds,
+              });
+            }
+          }
+          const encoded = encodeEntryJsonPayload(publishPayload);
           if (existing !== null && existing.deleted === 0) {
             const existingPayload = decodeEntryJsonPayload(existing.value);
             const sameContent =
-              canonicalizeJson(existingPayload) === canonicalizeJson(item.payload);
+              canonicalizeJson(existingPayload) === canonicalizeJson(publishPayload);
             if (input.adoptFleetOnCollision === true) {
               if (!sameContent) {
                 yield* ledger
@@ -2763,7 +2812,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           }
           batch.push({ ns: item.ns, key: item.key, value: encoded });
           if (isClassBApprovalTarget(item.ns, item.key)) {
-            selfApproveItems.push({ ns: item.ns, key: item.key, payload: item.payload, encoded });
+            selfApproveItems.push({
+              ns: item.ns,
+              key: item.key,
+              payload: publishPayload,
+              encoded,
+            });
           }
         }
 
@@ -3168,6 +3222,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       const pending: Array<ProfileSyncPendingApproval> = [];
       for (const entry of state.entries) {
         if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) continue;
+        if (isEntryMachineOverridden(state.machineOverrideKeys, entry.ns, entry.key)) continue;
         const detail = evaluateProjectionDetailed({
           entry,
           wallNowMs: state.wallNowMs,
@@ -3240,6 +3295,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     const nowIso = isoFromMs(state.wallNowMs);
     for (const entry of state.entries) {
       if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) continue;
+      if (isEntryMachineOverridden(state.machineOverrideKeys, entry.ns, entry.key)) continue;
       const detail = evaluateProjectionDetailed({
         entry,
         wallNowMs: state.wallNowMs,
@@ -3701,7 +3757,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
 
       if (SETTINGS_COVERAGE_NAMESPACES.has(entry.ns)) {
-        if (state.machineOverrideKeys.has(`${entry.ns}/${entry.key}`)) {
+        if (isEntryMachineOverridden(state.machineOverrideKeys, entry.ns, entry.key)) {
           settingsLocal += 1;
         } else if (entry.ns === "repo-exec" && hooks.applyRepoExec === undefined) {
           // Unwired repo-exec entries stay held rather than being silently dropped or applied.
@@ -3953,10 +4009,29 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             ? { exportSyncableNotes: input.exportSyncableNotes }
             : {}),
           publishSemaphore,
-          onDisplacedConsolidationTask: (taskId) =>
-            Option.isSome(scheduledTasksOpt)
-              ? scheduledTasksOpt.value.delete({ id: taskId }).pipe(Effect.ignore)
-              : Effect.void,
+          onDisplacedConsolidationTask: Effect.fn("ProfileSync.onDisplacedConsolidationTask")(
+            function* (taskId) {
+              if (Option.isSome(scheduledTasksOpt)) {
+                yield* scheduledTasksOpt.value.delete({ id: taskId }).pipe(Effect.ignore);
+              }
+              yield* publishSemaphore
+                .withPermits(1)(
+                  Effect.gen(function* () {
+                    const key = `${ctx.profile.memberId}/${taskId}`;
+                    const existing = yield* ledger.getEntry("schedule", key);
+                    if (existing === null || existing.deleted > 0) return;
+                    const wallNowMs = yield* Clock.currentTimeMillis;
+                    yield* ledger.authorBatch({
+                      items: [{ ns: "schedule", key, value: null, deleted: 1 }],
+                      wallNowMs,
+                      signPrivDer: ctx.keys.signPrivDer,
+                    });
+                    yield* countAuthoredItems([{ ns: "schedule" }]);
+                  }),
+                )
+                .pipe(Effect.ignore);
+            },
+          ),
         });
         yield* isBackfillCursorDone(repoMemCursor);
       }
@@ -4231,31 +4306,17 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 const wallNowMs = yield* Clock.currentTimeMillis;
                 const nowIso = isoFromMs(wallNowMs);
                 const batch: Array<AuthorBatchItem> = [];
-                const selfApproveSkills: Array<{
-                  readonly slug: string;
+                const payloadBySlug = new Map<
+                  string,
+                  { readonly payload: SyncedSkillPayload; readonly encoded: Uint8Array }
+                >();
+                const healApprovals: Array<{
+                  readonly entry: SignedLedgerEntry;
                   readonly execHash: string;
                   readonly encoded: Uint8Array;
                 }> = [];
 
                 for (const skill of exportedSkillsRes.success) {
-                  const existing = yield* ledger
-                    .getEntry("skill", skill.slug)
-                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSkillCheck")));
-                  if (existing !== null) continue;
-
-                  const bytesByPath = new Map(skill.files.map((file) => [file.path, file.bytes]));
-                  const blobHashes: Array<string> = [];
-                  for (const entry of skill.manifest) {
-                    const bytes = bytesByPath.get(entry.path);
-                    if (bytes !== undefined) {
-                      const stored = yield* ledger
-                        .putBlob(bytes, wallNowMs)
-                        .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSkillBlob")));
-                      blobHashes.push(stored.hash);
-                    } else {
-                      blobHashes.push(entry.sha256);
-                    }
-                  }
                   const payload: SyncedSkillPayload = {
                     slug: skill.slug,
                     manifest: skill.manifest,
@@ -4263,6 +4324,60 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     ...(skill.description !== undefined ? { description: skill.description } : {}),
                   };
                   const encoded = encodeEntryJsonPayload(payload);
+                  const existing = yield* ledger
+                    .getEntry("skill", skill.slug)
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSkillCheck")));
+                  if (existing !== null) {
+                    // Heal interrupted backfill retries where authoring committed before putApproval.
+                    if (
+                      existing.deleted === 0 &&
+                      existing.originMemberId === ctx.profile.memberId
+                    ) {
+                      const existingPayload = decodeEntryJsonPayload(existing.value);
+                      if (canonicalizeJson(existingPayload) === canonicalizeJson(payload)) {
+                        const existingExecHash = computeExecHash(
+                          "skill",
+                          skill.slug,
+                          existingPayload,
+                          existing.blobHashes,
+                        );
+                        const existingApproval = yield* ledger
+                          .getApproval("skill", skill.slug)
+                          .pipe(
+                            Effect.mapError(
+                              mapCauseToProfileSyncError("backfillSkillApprovalCheck"),
+                            ),
+                          );
+                        if (
+                          existingApproval === null ||
+                          existingApproval.execHash !== existingExecHash
+                        ) {
+                          healApprovals.push({
+                            entry: existing,
+                            execHash: existingExecHash,
+                            encoded,
+                          });
+                        }
+                      }
+                    }
+                    continue;
+                  }
+
+                  const bytesByPath = new Map(skill.files.map((file) => [file.path, file.bytes]));
+                  const uniqueBlobHashes = new Set<string>();
+                  for (const entry of skill.manifest) {
+                    if (uniqueBlobHashes.has(entry.sha256)) continue;
+                    const bytes = bytesByPath.get(entry.path);
+                    if (bytes !== undefined) {
+                      const stored = yield* ledger
+                        .putBlob(bytes, wallNowMs)
+                        .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSkillBlob")));
+                      uniqueBlobHashes.add(stored.hash);
+                    } else {
+                      uniqueBlobHashes.add(entry.sha256);
+                    }
+                  }
+                  const blobHashes = Array.from(uniqueBlobHashes);
                   batch.push({
                     ns: "skill",
                     key: skill.slug,
@@ -4270,15 +4385,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     blobHashes,
                     absentOnly: true,
                   });
-                  selfApproveSkills.push({
-                    slug: skill.slug,
-                    execHash: computeExecHash("skill", skill.slug, payload, blobHashes),
-                    encoded,
-                  });
+                  payloadBySlug.set(skill.slug, { payload, encoded });
                 }
 
                 let insertedCount = 0;
-                const insertedSlugs = new Set<string>();
+                const insertedSteps: Array<{
+                  readonly entry: SignedLedgerEntry;
+                  readonly payload: SyncedSkillPayload;
+                  readonly encoded: Uint8Array;
+                }> = [];
                 if (batch.length > 0) {
                   const steps = yield* ledger
                     .authorBatchDetailed({
@@ -4292,7 +4407,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     const step = steps[idx]!;
                     if (step.mutated) {
                       insertedBatch.push(batch[idx]!);
-                      insertedSlugs.add(step.entry.key);
+                      const meta = payloadBySlug.get(step.entry.key);
+                      if (meta !== undefined) {
+                        insertedSteps.push({
+                          entry: step.entry,
+                          payload: meta.payload,
+                          encoded: meta.encoded,
+                        });
+                      }
                     }
                   }
                   insertedCount = insertedBatch.length;
@@ -4300,17 +4422,49 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     yield* countAuthoredItems(insertedBatch);
                   }
                 }
-                for (const approved of selfApproveSkills) {
-                  if (!insertedSlugs.has(approved.slug)) continue;
+                for (const inserted of insertedSteps) {
+                  const execHash = computeExecHash(
+                    "skill",
+                    inserted.entry.key,
+                    inserted.payload,
+                    inserted.entry.blobHashes,
+                  );
                   yield* ledger
                     .putApproval({
                       ns: "skill",
-                      key: approved.slug,
-                      execHash: approved.execHash,
-                      snapshot: approved.encoded,
+                      key: inserted.entry.key,
+                      execHash,
+                      snapshot: inserted.encoded,
                       approvedAt: nowIso,
                     })
                     .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveBackfillSkill")));
+                  yield* ledger
+                    .setAppliedProjectionHash({
+                      ns: "skill",
+                      key: inserted.entry.key,
+                      entryId: inserted.entry.entryId,
+                      contentHash: inserted.entry.contentHash,
+                    })
+                    .pipe(Effect.ignore);
+                }
+                for (const healed of healApprovals) {
+                  yield* ledger
+                    .putApproval({
+                      ns: "skill",
+                      key: healed.entry.key,
+                      execHash: healed.execHash,
+                      snapshot: healed.encoded,
+                      approvedAt: nowIso,
+                    })
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("healBackfillSkillApproval")));
+                  yield* ledger
+                    .setAppliedProjectionHash({
+                      ns: "skill",
+                      key: healed.entry.key,
+                      entryId: healed.entry.entryId,
+                      contentHash: healed.entry.contentHash,
+                    })
+                    .pipe(Effect.ignore);
                 }
                 return insertedCount;
               }),
@@ -4366,6 +4520,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 const wallNowMs = yield* Clock.currentTimeMillis;
                 const nowIso = isoFromMs(wallNowMs);
                 const themeBatch: Array<AuthorBatchItem> = [];
+                const eligibleCssThemeIds = new Set<string>();
                 const pendingCssByThemeId = new Map<
                   string,
                   {
@@ -4374,43 +4529,57 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     readonly encoded: Uint8Array;
                   }
                 >();
+                const healCssApprovals: Array<{
+                  readonly themeId: string;
+                  readonly execHash: string;
+                  readonly encoded: Uint8Array;
+                }> = [];
 
                 for (const item of exportedThemesRes.success) {
                   const existingTheme = yield* ledger
                     .getEntry("theme", item.themeId)
                     .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCheck")));
-                  if (existingTheme !== null) continue;
-
-                  const blobHashes: Array<string> = [];
-                  let bgRef: {
-                    readonly extension: EnvironmentTheme.SyncedThemeBackground["extension"];
-                    readonly sha256: string;
-                  } | null = null;
-                  if (item.background !== undefined) {
-                    const stored = yield* ledger
-                      .putBlob(item.background.bytes, wallNowMs)
-                      .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeBgBlob")));
-                    blobHashes.push(stored.hash);
-                    bgRef = { extension: item.background.extension, sha256: stored.hash };
+                  if (existingTheme === null) {
+                    const blobHashes: Array<string> = [];
+                    let bgRef: {
+                      readonly extension: EnvironmentTheme.SyncedThemeBackground["extension"];
+                      readonly sha256: string;
+                    } | null = null;
+                    if (item.background !== undefined) {
+                      const stored = yield* ledger
+                        .putBlob(item.background.bytes, wallNowMs)
+                        .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeBgBlob")));
+                      blobHashes.push(stored.hash);
+                      bgRef = { extension: item.background.extension, sha256: stored.hash };
+                    }
+                    themeBatch.push({
+                      ns: "theme",
+                      key: item.themeId,
+                      value: encodeEntryJsonPayload({
+                        theme: item.theme,
+                        ...(item.background !== undefined ? { background: bgRef } : {}),
+                      }),
+                      blobHashes,
+                      absentOnly: true,
+                    });
+                  } else if (
+                    existingTheme.deleted === 0 &&
+                    existingTheme.originMemberId === ctx.profile.memberId
+                  ) {
+                    // Retry durability: allow missing CSS or approval heal for our own live theme.
+                    eligibleCssThemeIds.add(item.themeId);
+                  } else {
+                    continue;
                   }
-                  themeBatch.push({
-                    ns: "theme",
-                    key: item.themeId,
-                    value: encodeEntryJsonPayload({
-                      theme: item.theme,
-                      ...(item.background !== undefined ? { background: bgRef } : {}),
-                    }),
-                    blobHashes,
-                    absentOnly: true,
-                  });
 
                   if (item.css !== undefined && item.css.length > 0) {
+                    const cssPayload = { css: item.css };
+                    const encodedCss = encodeEntryJsonPayload(cssPayload);
+                    const cssExecHash = computeExecHash("theme-css", item.themeId, cssPayload, []);
                     const existingCss = yield* ledger
                       .getEntry("theme-css", item.themeId)
                       .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCssCheck")));
                     if (existingCss === null) {
-                      const cssPayload = { css: item.css };
-                      const encodedCss = encodeEntryJsonPayload(cssPayload);
                       pendingCssByThemeId.set(item.themeId, {
                         item: {
                           ns: "theme-css",
@@ -4418,15 +4587,34 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                           value: encodedCss,
                           absentOnly: true,
                         },
-                        execHash: computeExecHash("theme-css", item.themeId, cssPayload, []),
+                        execHash: cssExecHash,
                         encoded: encodedCss,
                       });
+                    } else if (
+                      existingCss.deleted === 0 &&
+                      existingCss.originMemberId === ctx.profile.memberId &&
+                      canonicalizeJson(decodeEntryJsonPayload(existingCss.value)) ===
+                        canonicalizeJson(cssPayload)
+                    ) {
+                      const existingApproval = yield* ledger
+                        .getApproval("theme-css", item.themeId)
+                        .pipe(
+                          Effect.mapError(
+                            mapCauseToProfileSyncError("backfillThemeCssApprovalCheck"),
+                          ),
+                        );
+                      if (existingApproval === null || existingApproval.execHash !== cssExecHash) {
+                        healCssApprovals.push({
+                          themeId: item.themeId,
+                          execHash: cssExecHash,
+                          encoded: encodedCss,
+                        });
+                      }
                     }
                   }
                 }
 
                 let insertedCount = 0;
-                const insertedThemeIds = new Set<string>();
                 if (themeBatch.length > 0) {
                   const themeSteps = yield* ledger
                     .authorBatchDetailed({
@@ -4440,7 +4628,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     const step = themeSteps[idx]!;
                     if (step.mutated) {
                       insertedThemes.push(themeBatch[idx]!);
-                      insertedThemeIds.add(step.entry.key);
+                      eligibleCssThemeIds.add(step.entry.key);
                     }
                   }
                   insertedCount += insertedThemes.length;
@@ -4456,7 +4644,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                   readonly encoded: Uint8Array;
                 }> = [];
                 for (const [themeId, candidate] of pendingCssByThemeId) {
-                  if (!insertedThemeIds.has(themeId)) continue;
+                  if (!eligibleCssThemeIds.has(themeId)) continue;
                   cssBatch.push(candidate.item);
                   cssApprovals.push({
                     themeId,
@@ -4498,6 +4686,19 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     })
                     .pipe(
                       Effect.mapError(mapCauseToProfileSyncError("selfApproveBackfillThemeCss")),
+                    );
+                }
+                for (const healed of healCssApprovals) {
+                  yield* ledger
+                    .putApproval({
+                      ns: "theme-css",
+                      key: healed.themeId,
+                      execHash: healed.execHash,
+                      snapshot: healed.encoded,
+                      approvedAt: nowIso,
+                    })
+                    .pipe(
+                      Effect.mapError(mapCauseToProfileSyncError("healBackfillThemeCssApproval")),
                     );
                 }
                 return insertedCount;
@@ -4617,7 +4818,44 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
     }
 
-    // 2f. Owned scheduled task replicas (absent-only, member-scoped keys).
+    // 3. Backfill each actively bound repository scope before exporting schedules so displaced
+    // consolidation tasks from repo memory rekeying are cleaned up first.
+    if (Option.isSome(repoBindingsOpt)) {
+      const bindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
+      const projects = yield* listActiveProjects();
+      const projectById = new Map(projects.map((project) => [project.projectId, project] as const));
+      const groupedByRepo = new Map<string, Array<ProfileSyncProjectSummary>>();
+
+      for (const binding of bindings) {
+        if (binding.boundVia === "unlinked" || binding.repoScopeKey === null) continue;
+        const list = groupedByRepo.get(binding.repoScopeKey) ?? [];
+        const proj = projectById.get(binding.projectId);
+        if (proj !== undefined) {
+          list.push(proj);
+        }
+        groupedByRepo.set(binding.repoScopeKey, list);
+      }
+
+      for (const [repoScopeKey, boundProjects] of Array.from(groupedByRepo.entries())) {
+        const repoRes = yield* runBackfillForRepo(ctx, {
+          repoScopeKey,
+          boundProjects,
+          explicitJoinOrBind: opts?.explicitJoinOrBind ?? false,
+          ...(opts?.promoteLocalRepoSettings !== undefined
+            ? { promoteLocalRepoSettings: opts.promoteLocalRepoSettings }
+            : {}),
+          ...(opts?.force !== undefined ? { force: opts.force } : {}),
+          ...(opts?.chunkSize !== undefined ? { chunkSize: opts.chunkSize } : {}),
+          projectFirst: false,
+          exportSyncableNotes: exportSyncableNotesOnce,
+        });
+        if (repoRes.memoryResult !== null) memoryResults.push(repoRes.memoryResult);
+        instructionsMoved += repoRes.instructionsMoved;
+        settingsAuthored += repoRes.settingsAuthored;
+      }
+    }
+
+    // 4. Owned scheduled task replicas (absent-only, member-scoped keys, after repo rekeying).
     if (
       Option.isSome(scheduledTasksOpt) &&
       scheduledTasksOpt.value.exportOwnedScheduleReplicas !== undefined &&
@@ -4727,42 +4965,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             });
           }
         }
-      }
-    }
-
-    // 3. Backfill each actively bound repository scope.
-    if (Option.isSome(repoBindingsOpt)) {
-      const bindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
-      const projects = yield* listActiveProjects();
-      const projectById = new Map(projects.map((project) => [project.projectId, project] as const));
-      const groupedByRepo = new Map<string, Array<ProfileSyncProjectSummary>>();
-
-      for (const binding of bindings) {
-        if (binding.boundVia === "unlinked" || binding.repoScopeKey === null) continue;
-        const list = groupedByRepo.get(binding.repoScopeKey) ?? [];
-        const proj = projectById.get(binding.projectId);
-        if (proj !== undefined) {
-          list.push(proj);
-        }
-        groupedByRepo.set(binding.repoScopeKey, list);
-      }
-
-      for (const [repoScopeKey, boundProjects] of Array.from(groupedByRepo.entries())) {
-        const repoRes = yield* runBackfillForRepo(ctx, {
-          repoScopeKey,
-          boundProjects,
-          explicitJoinOrBind: opts?.explicitJoinOrBind ?? false,
-          ...(opts?.promoteLocalRepoSettings !== undefined
-            ? { promoteLocalRepoSettings: opts.promoteLocalRepoSettings }
-            : {}),
-          ...(opts?.force !== undefined ? { force: opts.force } : {}),
-          ...(opts?.chunkSize !== undefined ? { chunkSize: opts.chunkSize } : {}),
-          projectFirst: false,
-          exportSyncableNotes: exportSyncableNotesOnce,
-        });
-        if (repoRes.memoryResult !== null) memoryResults.push(repoRes.memoryResult);
-        instructionsMoved += repoRes.instructionsMoved;
-        settingsAuthored += repoRes.settingsAuthored;
       }
     }
 
@@ -7393,6 +7595,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         .clearMachineOverrideKey(input.ns, input.key)
         .pipe(Effect.mapError(mapCauseToProfileSyncError("clearMachineOverrideKey")));
       yield* ledger.deleteAppliedProjectionHash(input.ns, input.key).pipe(Effect.ignore);
+      const clearedOverrideSet = new Set<string>([`${input.ns}/${input.key}`]);
+      const appliedRows = yield* ledger
+        .listAppliedProjectionHashes()
+        .pipe(Effect.orElseSucceed(() => []));
+      for (const row of appliedRows) {
+        if (isEntryMachineOverridden(clearedOverrideSet, row.ns, row.key)) {
+          yield* ledger.deleteAppliedProjectionHash(row.ns, row.key).pipe(Effect.ignore);
+        }
+      }
       yield* runProjection(ctx);
     }
 

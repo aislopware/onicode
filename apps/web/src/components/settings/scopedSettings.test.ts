@@ -1104,4 +1104,38 @@ describe("sync profile leader selection", () => {
     expect(plan.sharedSyncWarning).toContain("Mac Mini, MacBook Pro");
     expect(plan.sharedSyncWarning).toContain("shared profile was not updated");
   });
+
+  it("skips read-only peers in an overridden profile and falls back to serverConfig.profileId when status map omits a peer", () => {
+    const profileA = ProfileId.make("profile-a");
+    const baseWritable = environment("Overridden Writable");
+    const baseReadOnly = environment("Read-only Peer");
+    const overriddenWritable = {
+      ...baseWritable,
+      serverConfig: { ...baseWritable.serverConfig!, profileId: profileA },
+    };
+    const readOnlyPeer = {
+      ...baseReadOnly,
+      serverConfig: { ...baseReadOnly.serverConfig!, profileId: profileA },
+    };
+    const envs = [overriddenWritable, readOnlyPeer];
+    const scopeAll = resolveSettingsScope({}, [], envs);
+
+    const plan = planScopedSettingsPatch(
+      scopeAll,
+      envs,
+      { defaultAutoPull: true },
+      {
+        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>(),
+        writableEnvironmentIds: new Set([overriddenWritable.environmentId]),
+        machineOverridesByEnvironment: new Map([
+          [overriddenWritable.environmentId, new Set(["settings/defaultAutoPull"])],
+        ]),
+      },
+    );
+
+    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
+      overriddenWritable.environmentId,
+    ]);
+    expect(plan.sharedSyncWarning).toContain("Overridden Writable");
+  });
 });

@@ -9500,8 +9500,8 @@
   "bbcecf4812943489": "Atualizar",
   "0f653542ff9c0cae": [["action"], " para ", ["serverLabel"]],
   "048a22fa4de22f96": "Atualize o app para desktop nessa máquina para atualizar este servidor.",
-  "8b78e8fb13d395e4": "Seção sem título",
   "c99dada618af798a": "Introdução",
+  "8b78e8fb13d395e4": "Seção sem título",
   "e30ea3a67b2af286": ["Específico da máquina: ", ["markers"]],
   "d016468aeddc1f00": "(vazio)",
   "00e6389e6909c28c": "Compartilhar seções em todas as máquinas",
@@ -21470,7 +21470,9 @@
   "d889b11010134a16": "Sobrescrito localmente",
   "c43a49756f9f1333": "Perfil compartilhado",
   "3c99f6570374198e": "Padrão",
+  "f62879f2969f5c26": "Não foi possível substituir neste checkout",
   "678eb1d78f94aa45": "Não foi possível sobrescrever nesta máquina",
+  "b3f86ce10b027384": "Não foi possível redefinir para o repositório compartilhado",
   "108f48fc55587241": "Não foi possível redefinir para o perfil compartilhado",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -24015,6 +24017,11 @@
   "2cd5344147152fed": "Conecte os checkouts selecionados ou atualize os ambientes deles para salvar uma substituição do projeto.",
   "7adfab5b775b2fbe": ["Conecte ", ["environment"], " para salvar esta configuração."],
   "12036a935185b94f": "Conecte um ambiente para salvar esta configuração.",
+  "6a695326dd1f2232": [
+    "Atualizado localmente em ",
+    ["environments"],
+    ", mas o perfil compartilhado não foi atualizado porque todas as máquinas conectadas substituem esta configuração localmente. Redefina as substituições locais para sincronizar."
+  ],
   "a13bf104e9658b64": "Conecte os checkouts selecionados ou atualize os ambientes deles para redefinir esta substituição.",
   "ccbf9b85953438d9": "Conecte os ambientes para redefinir estas substituições.",
   "bb07d11abf370eed": "Detalhes da política de segundo plano",
@@ -24294,6 +24301,7 @@
     ". Selecione esse ambiente para escolher o modelo dele separadamente."
   ],
   "b5550427288c7e1b": "Esta conexão não tem permissão para alterar estas configurações.",
+  "8b0e3c386f79d141": "Salvo localmente; perfil compartilhado não atualizado",
   "1c87438d92076772": ["Não foi possível salvar em ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Não foi possível iniciar a gravação do atalho.",
   "d5b3aa8dfac0544b": "Adicione uma letra, um número ou uma tecla de função ao seu atalho.",
