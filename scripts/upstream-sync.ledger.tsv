@@ -9980,3 +9980,4 @@ f55844c0cb	take	fix(web): right-to-left project names keep their opening words i
 9a97fececf	take	Ported Bitbucket missing-credentials error preserving useEnvironmentQueryError and Relay-free test
 f217caf54d	take	Ported multi-server workflowRunsAboutEverywhere preserving secretBrokerGrants and omitting removed mobile-nitro
 5b0a0a88c4	take	fix(web): right-to-left titles keep their opening words in the expanded HTML render (#56552)
+300d889711	take	Preserved ~/icons XIcon alongside textDirection in GlobalVoiceInputIndicator
