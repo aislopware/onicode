@@ -8,6 +8,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
 import { formatFilePathForClipboard } from "@onicode/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -98,6 +99,33 @@ import { textDirection } from "~/textDirection";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
+
+const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null);
+
+const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
+  const [environmentId, projectId, currentWorktreePath] = JSON.parse(key) as [
+    EnvironmentId,
+    ProjectId,
+    string | null,
+  ];
+  const projectRefs = [scopeProjectRef(environmentId, projectId)];
+  return Atom.make((get) =>
+    resolvePreviousWorktreeSeed({
+      threads: get(environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs)),
+      currentWorktreePath,
+    }),
+  ).pipe(
+    Atom.withEquality(
+      (previous: PreviousWorktreeSeed | null, next: PreviousWorktreeSeed | null) =>
+        previous === next ||
+        (previous !== null &&
+          next !== null &&
+          previous.branch === next.branch &&
+          previous.worktreePath === next.worktreePath),
+    ),
+    Atom.setIdleTTL(5 * 60_000),
+  );
+});
 
 export interface BranchToolbarHandle {
   openBranchPicker: () => void;
