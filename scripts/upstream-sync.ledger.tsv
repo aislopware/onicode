@@ -9583,3 +9583,4 @@ cf49ef199f	take	Ported fenced-HTML streaming preservation keeping scanLineCodeSp
 a3d964bcdc	take	fix(web): prompt suggestion no longer jumps 1px when accepted with Tab (#55679)
 309082c293	take	Reorganized orchestration-v2 into PascalCase stories/, replays/, testkit/, renamed Onicode-only stories, updated changed-tests.test.ts and shardWeights.json, omitted missing docs/internals/15_testing.md
 75f8e9fa26	take	perf(server): ACP terminal output validates and trims large ASCII output faster (#55673)
+8f8dbc782d	take	Ported Antigravity built-in skills fix preserving commandsForUnvisitedWorkspace and onQuotaExhausted in AntigravityProvider.ts
