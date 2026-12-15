@@ -9894,3 +9894,4 @@ a96d2185e8	take	Ported dash shell error line extraction in terminal path links
 812201944e	take	Ported folded prompt scrollbar clip preserving formatAttachmentSize and Capy focus ring
 49a0894438	take	Ported cloud speech HTTP error body trace preserving cloudTranscribeTimeout
 395d70fba5	take	Ported nested-list-in-quote clipboard fix (with isQuote helper for parallel branch consistency)
+b6f4e8d5c1	take	perf(shared): skip frame splitting on notebook lines without redraws (#56609)
