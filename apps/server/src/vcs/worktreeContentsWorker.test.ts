@@ -252,4 +252,44 @@ describe("removeWorktreeContents", () => {
       }
     }),
   );
+
+  it("unlinks moved symlinks before rm and retries if rm silently leaves the staging folder behind", async () => {
+    const root = makeTempRoot("oni-wt-dangling-link-");
+    const worktreePath = NodePath.join(root, "wt");
+    const targetDir = NodePath.join(worktreePath, "packages", "app");
+    const linkDir = NodePath.join(worktreePath, ".next");
+    NodeFS.mkdirSync(targetDir, { recursive: true });
+    NodeFS.mkdirSync(linkDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(targetDir, "index.ts"), "export {};\n");
+    NodeFS.symlinkSync(targetDir, NodePath.join(linkDir, "app-link"));
+    NodeFS.writeFileSync(NodePath.join(worktreePath, ".git"), "gitdir: /tmp/admin\n");
+
+    const unlinked: Array<string> = [];
+    let rmCalls = 0;
+    const wrappedFs: typeof NodeFS = {
+      ...NodeFS,
+      promises: {
+        ...NodeFS.promises,
+        unlink: (async (target: NodeFS.PathLike) => {
+          unlinked.push(String(target));
+          return NodeFS.promises.unlink(target);
+        }) as typeof NodeFS.promises.unlink,
+        rm: (async (target: NodeFS.PathLike, options?: NodeFS.RmOptions) => {
+          rmCalls += 1;
+          if (rmCalls === 1) {
+            // Simulate Electron 44 on Windows returning without removing `aside`.
+            return;
+          }
+          return NodeFS.promises.rm(target, options);
+        }) as typeof NodeFS.promises.rm,
+      },
+    };
+
+    await removeWorktreeContents(worktreePath, { fs: wrappedFs });
+
+    expect(unlinked.some((entry) => entry.endsWith(NodePath.join(".next", "app-link")))).toBe(true);
+    expect(rmCalls).toBe(2);
+    expect(NodeFS.existsSync(worktreePath)).toBe(false);
+    expect(listRemovingSiblings(root)).toEqual([]);
+  });
 });

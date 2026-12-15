@@ -9910,3 +9910,4 @@ e38bc730d7	take	fix(web): a wrapped paragraph in a Word text box copies as one l
 b7f3f6fb73	take	fix(web): show no date for inferred archive folders (#56623)
 f69fbf0982	take	Remapped countLineBreaks regex perf to largeFilePreviewRoute.ts
 e0ac5b27ba	take	Ported run-based frontmatter masking preserving leadingFrontmatterLength
+5f94171778	take	Hybrid worktreeContentsWorker: ported dangling-junction unlink and existsSync retry preserving async worker
