@@ -9181,3 +9181,4 @@ b9cf6132ed	take	omitted removed CloudEnvironmentConnectList.tsx and T3 Connect n
 29ef2e201d	take	fix(server): don't save stale revisions when marking PR files viewed (#54854)
 60ba45b13e	take	fix(web): right-to-left EPUB chapter titles read right to left in the chapter list (#54856)
 6cb4a1f533	take	ported web markdownTextDirection inline-math ignore and wordsHast test; kept Onicode's native enriched-markdown word-majority writingDirection on mobile (dropped mobile markdownWithTextDirection hunks)
+2c80a465c9	take	fix(web): a right-to-left environment name reads in order in the scheduled task Runs on picker (#54866)
