@@ -1555,7 +1555,7 @@ export function planComposerTurn(input: {
     shouldQueueBehindActiveRun:
       compactBeforeSend ||
       input.sendQueuesBehindSetup ||
-      (input.phase === "running" &&
+      ((input.phase === "running" || input.phase === "connecting") &&
         (dispatchMode === "queue" || (dispatchMode === "steer" && isSlashCommand(message)))),
   };
 }
