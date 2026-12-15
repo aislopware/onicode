@@ -9783,3 +9783,4 @@ c5aa9501ab	take	Render ODP slide name fields using TestArchive (no JSZip)
 30ea744a56	take	fix(web): keep Unicode paragraph breaks in RTF previews (#56134)
 eb75b8a225	take	Match inline Windows paths in thread find preserving ColdPayloadStore and displayedPlanMarkdown
 f3738bbef3	take	fix(voice): dictation adds a space after the Hindi and Bangla full stop (#56128)
+0aadebfd3a	take	Skip retainedMessageIds pass in mobile threadActivity.ts when anchoredMessages is empty
