@@ -9335,3 +9335,4 @@ ade55e2c2f	take	Kept Onicode virtualized LegendList<LinkedItem> and watchStartin
 f65f5ae260	take	Kept Onicode sameApartFromStreamedContent with upstream lastSeen hint
 d673dd10a9	take	test(web): timeline end-follow test ignores the initial pin's queued scroll event (#55192)
 f45ca9beb7	take	fix(web): PR footnotes after lifted media in a table cell link and number correctly (#55173)
+a4abc054a5	take	perf(server): local git status reads the branch remote and its URL in one git call (#55146)
