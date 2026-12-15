@@ -497,6 +497,17 @@ func rustFfiScopeListAndBoundApproveRoundTrip() async throws {
             )
         )
     }
+    // Mismatched selectedFieldNames overriding a descriptor-bound field MUST fail with boundFieldMismatch
+    await #expect(throws: ApproverEngineError.self) {
+        _ = try await engine.approveDescriptor(
+            ApproveDescriptorInput(
+                brokerIdHex: brokerIdHex,
+                signedDescriptorB64: signedDescB64,
+                verdict: 1,
+                selectedFieldNames: ["totp"]
+            )
+        )
+    }
     #expect(try store.loadState().counter == 0)
 
     // Real end-to-end HPKE seal + P-256 low-S signed Decision via Rust FFI

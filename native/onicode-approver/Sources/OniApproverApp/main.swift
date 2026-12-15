@@ -53,6 +53,7 @@ private func failAndExit(_ error: Error, exitCode: Int32 = 1) -> Never {
         case .brokerNotPinned: code = "broker_not_pinned"
         case .brokerIdMismatch: code = "broker_id_mismatch"
         case .boundCipherMismatch: code = "bound_cipher_mismatch"
+        case .boundFieldMismatch: code = "bound_field_mismatch"
         case .boundItemNotInScope: code = "bound_item_not_in_scope"
         case .missingVaultScope: code = "missing_vault_scope"
         case .missingPairingChallenge: code = "missing_pairing_challenge"

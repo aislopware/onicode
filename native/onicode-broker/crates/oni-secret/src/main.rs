@@ -114,6 +114,11 @@ fn resolve_socket_path() -> Result<PathBuf, String> {
 
     // 2. Tier A default-on managed broker in private user app userdata (`0700`).
     let mut managed_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(state_dir) = env::var("ONICODE_BROKER_STATE_DIR")
+        && !state_dir.trim().is_empty()
+    {
+        managed_dirs.push(PathBuf::from(state_dir.trim()));
+    }
     if let Ok(oni_home) = env::var("ONICODE_HOME")
         && !oni_home.trim().is_empty()
     {

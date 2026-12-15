@@ -4,6 +4,7 @@ public enum ApproverEngineError: Error, LocalizedError, Sendable {
     case brokerNotPinned(String?)
     case brokerIdMismatch(expected: String, actual: String)
     case boundCipherMismatch(bound: String, selected: String)
+    case boundFieldMismatch(bound: [String], selected: [String])
     case boundItemNotInScope(String)
     case missingPairingChallenge
     case missingVaultScope
@@ -22,6 +23,8 @@ public enum ApproverEngineError: Error, LocalizedError, Sendable {
             return "Descriptor broker_id '\(actual)' does not match pinned broker '\(expected)'."
         case .boundCipherMismatch(let bound, let selected):
             return "Selected cipher '\(selected)' conflicts with descriptor-bound cipher '\(bound)'."
+        case .boundFieldMismatch(let bound, let selected):
+            return "Selected fields \(selected) conflict with descriptor-bound fields \(bound)."
         case .boundItemNotInScope(let uuid):
             return "Descriptor-bound Bitwarden item '\(uuid)' is not present in the local approved scope."
         case .missingPairingChallenge:
@@ -727,6 +730,22 @@ public final class ApproverEngine: Sendable {
         let broker = preview.broker
         let verified = preview.verified
 
+        let descriptorFields = verified.descriptor.items
+            .flatMap { $0.fields.map(\.name) }
+            .filter { !$0.isEmpty }
+        if let requestedFields = input.selectedFieldNames, !requestedFields.isEmpty {
+            if !descriptorFields.isEmpty {
+                let boundSet = Set(descriptorFields)
+                let disallowed = requestedFields.filter { !boundSet.contains($0) }
+                if !disallowed.isEmpty {
+                    throw ApproverEngineError.boundFieldMismatch(
+                        bound: descriptorFields,
+                        selected: requestedFields
+                    )
+                }
+            }
+        }
+
         let sealedScope: String
         let kScope: Data
         if input.verdict == 1 {
@@ -754,9 +773,15 @@ public final class ApproverEngine: Sendable {
                 let hostsText = verified.verifiedHosts.isEmpty ? "broker request" : verified.verifiedHosts.joined(separator: ", ")
                 reason = String("Decline secret request for \(hostsText)".prefix(WysiwysFormatter.maxLocalizedReasonChars))
             } else {
-                reason = verified.compactReason.isEmpty
+                let baseReason = verified.compactReason.isEmpty
                     ? "Approve secret lease for \(verified.verifiedHosts.joined(separator: ", "))"
-                    : String(verified.compactReason.prefix(WysiwysFormatter.maxLocalizedReasonChars))
+                    : verified.compactReason
+                if let requestedFields = input.selectedFieldNames, !requestedFields.isEmpty, descriptorFields.isEmpty {
+                    let fieldList = requestedFields.map { sanitizePromptFragment($0, maxChars: 24) }.joined(separator: ",")
+                    reason = String("\(baseReason) [\(fieldList)]".prefix(WysiwysFormatter.maxLocalizedReasonChars))
+                } else {
+                    reason = String(baseReason.prefix(WysiwysFormatter.maxLocalizedReasonChars))
+                }
             }
             presence = try await signer.evaluateFreshPresence(localizedReason: reason)
         } else {

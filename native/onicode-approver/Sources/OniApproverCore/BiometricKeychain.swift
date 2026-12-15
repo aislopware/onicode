@@ -508,13 +508,15 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
             throw ApproverKeychainError.randomGenerationFailed(status)
         }
         let added = try addKeychainBlobIfAbsent(bytes, account: account, useDataProtection: useDataProtection)
-        if !added,
-           let winner = try loadKeychainBlob(account: account, useDataProtection: useDataProtection),
-           winner.count == 32
-        {
-            return winner
+        if added {
+            return bytes
         }
-        return bytes
+        guard let winner = try loadKeychainBlob(account: account, useDataProtection: useDataProtection),
+              winner.count == 32
+        else {
+            throw ApproverKeychainError.keychainFailure(errSecDecode)
+        }
+        return winner
     }
 
     private func ensurePublicKey(
