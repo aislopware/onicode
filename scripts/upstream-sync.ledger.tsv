@@ -9698,3 +9698,4 @@ c9967b3b74	take	Keep Reply links on fork merge-back using oni.threads.read
 005df83e01	take	Keep both pathspec magic test and vanishing/ignored untracked-file review tests
 6f1e24a078	take	Keep TimelineMinimap stripRef and both thinking/task tests alongside pop-out minimap test
 c9090f482c	take	Use display names and per-model effort levels from fx while keeping more_count cut check
+0f3c0e5c63	skip	Removed apps/mobile-nitro only; classic RN already passes m to submitCodexFeedback
