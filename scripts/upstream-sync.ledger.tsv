@@ -9803,3 +9803,4 @@ e82e651101	take	fix(shared): preview .bash_logout and .zlogout attachments as te
 8c2a8a8741	skip	Removed T3 Nightly channel; Onicode uses single-channel better-update
 167a917b29	take	fix(shared): keep read-aloud lead-in within the current Chinese or Japanese sentence (#56205)
 4124a43251	take	Ported threadList.ts flat-row send order; threadListLayout.test.ts arrives with Wave 125e merge
+fe6520a805	take	perf(client-runtime): stop scoring model fields when none can beat the current match (#56234)
