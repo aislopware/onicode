@@ -9738,3 +9738,4 @@ a302be94a7	take	fix(client-runtime): project action no longer closes its termina
 e0f8becf5f	take	Keep raw voice note recording across question prompt switches preserving Onicode voice tests
 c40ea9e92a	take	Discover skills from active Antigravity profile preserving extraWorkspaceRoots and highest-first precedence
 df8cda9094	take	fix(web): refocus terminal find input when the find shortcut is pressed inside it (#56055)
+419f4c8070	take	Resolve scheduled worktree strategy in plain folders holding repositories preserving ProfileSync schedule state
