@@ -9754,3 +9754,4 @@ c7accae9b2	take	perf(web): link pull request dialog no longer re-renders on stre
 ef8f9935bc	take	Migrate MCP server tests off mock soup allowlist (dropped retired McpGateway & Feedback, preserved all 52 Onicode tests)
 2dd5ee96c8	take	Migrate cli/speech/process/terminal tests off allowlist (dropped up.connect, kept 6 Onicode tests + WindowsKillJobProvider seam)
 8f4bf760ed	take	Migrate root server tests off allowlist with Onicode WsRpcTestLayers and 20 preserved Onicode tests
+57891c20e0	take	Avoid re-rendering PR tab icons on thread shell updates preserving useServerConfig
