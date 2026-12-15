@@ -4232,11 +4232,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         ? []
         : (existing?.origins ?? []).filter((origin) => {
             const normalized = normalizeAdvertisableOrigin(origin);
-            return (
-              normalized !== null &&
-              normalized.startsWith("https://") &&
-              normalized.includes(".ts.net")
-            );
+            if (normalized === null) return false;
+            try {
+              const parsed = new URL(normalized);
+              return parsed.protocol === "https:" && parsed.hostname.endsWith(".ts.net");
+            } catch {
+              return false;
+            }
           });
     const combinedOrigins = discovered.hasSource
       ? [...new Set([...explicitOrigins, ...discovered.origins, ...preservedTsNetOrigins])]
