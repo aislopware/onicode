@@ -63,8 +63,10 @@ const readKeychainSecret = Effect.fn("ChromiumKeys.readKeychainSecret")(function
   const secret = yield* Effect.tryPromise({
     try: () => new Keyring.AsyncEntry(service, account).getPassword(),
     catch: (cause) => {
-      const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
-      const missing = /no (matching )?entry|not found/i.test(message);
+      const error = cause as { code?: unknown; message?: unknown } | undefined;
+      const missing =
+        error?.code === "NoEntry" ||
+        /no (matching )?entry|not found/i.test(String(error?.message ?? ""));
       return new ChromiumKeyError({
         reason: missing ? "keychainItemMissing" : "needsKeychainApproval",
         cause,
