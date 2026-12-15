@@ -534,7 +534,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 2 as const;
+export const ANTIGRAVITY_CACHE_VERSION = 2 as const;
 const USAGE_CACHE_SQLITE_FILE_NAME = "usage-cache.sqlite";
 
 type SerializedCandidate = readonly [

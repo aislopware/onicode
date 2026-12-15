@@ -15,6 +15,7 @@ import {
 
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
+  ANTIGRAVITY_CACHE_VERSION,
   decodeAntigravityDatabasePayload,
   decodeAntigravityUsageCache,
   encodeAntigravityDatabasePayload,
@@ -53,7 +54,7 @@ const RETIREMENT_EXCLUDED_PROVIDER_SQL = RETIREMENT_EXCLUDED_PROVIDERS.map(() =>
 
 const CURRENT_SCAN_CACHE_JSON_VERSION = USAGE_SCAN_CACHE_VERSION;
 const MIN_SCAN_CACHE_JSON_VERSION = 4;
-const CURRENT_ANTIGRAVITY_CACHE_JSON_VERSION = 1;
+const CURRENT_ANTIGRAVITY_CACHE_JSON_VERSION = ANTIGRAVITY_CACHE_VERSION;
 const OPEN_BUSY_RETRY_DELAYS_MS = [25, 75, 150, 300] as const;
 
 export interface UsageCacheOpenOptions {

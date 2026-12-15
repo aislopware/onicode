@@ -1,5 +1,6 @@
 import {
   AgentDeviceHeader,
+  agentDeviceHealthCapabilities,
   CHECKED_RPC_CAPABILITY,
   JsonRpcErrorCode,
   MAX_RPC_BYTES,
@@ -25,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { AgentDeviceProxy, type ProxyFailure } from "./AgentDeviceProxy.ts";
+import { AgentRegistry } from "./AgentRegistry.ts";
 import { HubConfig } from "./HubConfig.ts";
 import { agentDeviceToken, FarmAuth, timingSafeSha256Equal } from "./Identity.ts";
 import { LeaseAllocator } from "./LeaseAllocator.ts";
@@ -240,6 +242,7 @@ export class UnifiedAgentDevice extends Context.Service<
       const config = yield* HubConfig;
       const auth = yield* FarmAuth;
       const leases = yield* LeaseStore;
+      const registry = yield* AgentRegistry;
       const allocator = yield* LeaseAllocator;
       const lifecycle = yield* LeaseLifecycle;
       const sessions = yield* UnifiedSessions;
@@ -558,12 +561,24 @@ export class UnifiedAgentDevice extends Context.Service<
         yield* auth.requireNoHandover(principal);
 
         if (request.method === "GET" && (rest === "" || rest === "health")) {
+          const adAgents = (yield* registry.agentStatuses).filter(
+            (agent) => agent.capabilities.agent_device,
+          );
+          let capabilities: ReadonlyArray<string> = [CHECKED_RPC_CAPABILITY];
+          if (adAgents.length > 0) {
+            const sets = adAgents.map(
+              (agent) => new Set(agentDeviceHealthCapabilities(agent.agent_device_version)),
+            );
+            const first = agentDeviceHealthCapabilities(adAgents[0]?.agent_device_version);
+            capabilities = first.filter((cap) => sets.every((set) => set.has(cap)));
+            if (capabilities.length === 0) capabilities = [CHECKED_RPC_CAPABILITY];
+          }
           return jsonResponse({
             ok: true,
             service: "agent-device-proxy",
             version: config.version,
             rpcProtocolVersion: RPC_PROTOCOL_VERSION,
-            capabilities: [CHECKED_RPC_CAPABILITY],
+            capabilities,
           });
         }
 

@@ -780,11 +780,18 @@ fn impl_approve_from_scope(raw: &str) -> Result<ApproveFromScopeRes, FfiErr> {
                     let matched: Vec<_> = entry
                         .field_meta
                         .iter()
-                        .filter(|m| explicit.iter().any(|n| n == &m.name))
+                        .filter(|m| {
+                            explicit.iter().any(|n| n == &m.name)
+                                && (item_req.fields.is_empty()
+                                    || item_req
+                                        .fields
+                                        .iter()
+                                        .any(|f| f.name.eq_ignore_ascii_case(&m.name)))
+                        })
                         .collect();
                     if matched.is_empty() {
                         return Err(VaultError::ScopeViolation(format!(
-                            "none of the selected fields {:?} exist in item '{}'",
+                            "none of the selected fields {:?} are permitted for item '{}'",
                             explicit, entry.name
                         ))
                         .into());
@@ -1484,9 +1491,41 @@ fn impl_parse_pair_uri(raw: &str) -> Result<ParsePairUriRes, FfiErr> {
     })
 }
 
+#[derive(Deserialize)]
+struct VerifyEd25519Req {
+    broker_ed25519_pk_b64: String,
+    domain_tag: String,
+    payload_b64: String,
+    sig_b64: String,
+}
+
+#[derive(Serialize)]
+struct VerifyEd25519Res {
+    valid: bool,
+}
+
+fn impl_verify_ed25519(req_json: &str) -> Result<VerifyEd25519Res, FfiErr> {
+    let req: VerifyEd25519Req =
+        serde_json::from_str(req_json).map_err(|e| format!("bad json: {e}"))?;
+    let valid = (|| -> Option<bool> {
+        let pk_vec = B64URL.decode(&req.broker_ed25519_pk_b64).ok()?;
+        let pk_arr: [u8; 32] = pk_vec.try_into().ok()?;
+        let payload = B64URL.decode(&req.payload_b64).ok()?;
+        let sig_vec = B64URL.decode(&req.sig_b64).ok()?;
+        let sig_arr: [u8; 64] = sig_vec.try_into().ok()?;
+        let vk = VerifyingKey::from_bytes(&pk_arr).ok()?;
+        let sig = ed25519_dalek::Signature::from_bytes(&sig_arr);
+        let msg = domain_separated(&req.domain_tag, &payload);
+        Some(vk.verify_strict(&msg, &sig).is_ok())
+    })()
+    .unwrap_or(false);
+    Ok(VerifyEd25519Res { valid })
+}
+
 /// Unified panic-safe JSON operation dispatcher shared by C-ABI (`oni_vault_call`) and Android JNI.
 pub fn dispatch_json_op(op: &str, req_json: &str) -> String {
     match std::panic::catch_unwind(AssertUnwindSafe(|| match op {
+        "verify_ed25519" => format_json_response(impl_verify_ed25519(req_json)),
         "verify_and_summarize" => format_json_response(impl_verify_and_summarize(req_json)),
         #[cfg(any(test, debug_assertions))]
         "unwrap_user_key" => format_json_response(impl_unwrap_user_key(req_json)),
@@ -1864,5 +1903,215 @@ mod tests {
             .unwrap();
         let opened = hpke_open_value(&kem_sk, &desc_hash, &appr_key_id, &sv).unwrap();
         assert_eq!(opened.value, b"cf-atomic-secret-xyz");
+    }
+
+    #[test]
+    fn verify_ed25519_checks_domain_separated_signatures() {
+        use ed25519_dalek::{Signer as _, SigningKey};
+        let sk = SigningKey::from_bytes(&[0x55; 32]);
+        let payload = b"hello-broker-payload";
+        let msg = domain_separated("onicode.test.v1", payload);
+        let sig = sk.sign(&msg);
+        let req = json!({
+            "broker_ed25519_pk_b64": B64URL.encode(sk.verifying_key().to_bytes()),
+            "domain_tag": "onicode.test.v1",
+            "payload_b64": B64URL.encode(payload),
+            "sig_b64": B64URL.encode(sig.to_bytes()),
+        });
+        let ok_resp: Value =
+            serde_json::from_str(&dispatch_json_op("verify_ed25519", &req.to_string())).unwrap();
+        assert_eq!(ok_resp["ok"], true);
+        assert_eq!(ok_resp["data"]["valid"], true);
+
+        let bad_tag = json!({
+            "broker_ed25519_pk_b64": B64URL.encode(sk.verifying_key().to_bytes()),
+            "domain_tag": "onicode.other.v1",
+            "payload_b64": B64URL.encode(payload),
+            "sig_b64": B64URL.encode(sig.to_bytes()),
+        });
+        let bad_resp: Value =
+            serde_json::from_str(&dispatch_json_op("verify_ed25519", &bad_tag.to_string()))
+                .unwrap();
+        assert_eq!(bad_resp["ok"], true);
+        assert_eq!(bad_resp["data"]["valid"], false);
+    }
+
+    #[test]
+    fn approve_from_scope_enforces_per_item_field_binding_with_explicit_selection() {
+        let broker_ed = EdSigningKey::generate(&mut UnwrapErr(SysRng));
+        let (kem_sk, kem_pk) = generate_hpke_keypair().unwrap();
+
+        let uuid_a = "11111111-1111-1111-1111-111111111111";
+        let bytes_a = uuid_str_to_16_bytes(uuid_a).unwrap().to_vec();
+        let uuid_b = "22222222-2222-2222-2222-222222222222";
+        let bytes_b = uuid_str_to_16_bytes(uuid_b).unwrap().to_vec();
+
+        let desc = Descriptor {
+            tag: TAG_DESCRIPTOR.into(),
+            broker_id: vec![0x11; 16],
+            request_id: vec![0x22; 16],
+            created_at: 1_797_000_000,
+            expires_at: 1_797_000_900,
+            nonce: vec![0x33; 16],
+            origin: OriginMeta {
+                thread_id: "t-multi".into(),
+                run_id: "r-multi".into(),
+                scheduled_task_id: None,
+            },
+            agent_note: "multi".into(),
+            items: vec![
+                ItemReq {
+                    vault: 0,
+                    org_id: None,
+                    cipher_id: bytes_a,
+                    fields: vec![FieldRef {
+                        kind: 0,
+                        name: "username".into(),
+                    }],
+                },
+                ItemReq {
+                    vault: 0,
+                    org_id: None,
+                    cipher_id: bytes_b,
+                    fields: vec![FieldRef {
+                        kind: 0,
+                        name: "password".into(),
+                    }],
+                },
+            ],
+            exposure: 1,
+            routes: vec![RouteRule {
+                host: "api.example.com".into(),
+                port: 443,
+                methods: vec!["GET".into()],
+                path_globs: vec!["/*".into()],
+                template: "bearer".into(),
+                tier: 1,
+                allow_private_ip: false,
+                ssh_host_key_sha256: vec![],
+            }],
+            lifetime: LifetimeSpec {
+                mode: 1,
+                idle_secs: 600,
+                max_secs: 3600,
+                windows: vec![],
+            },
+            budget: BudgetSpec {
+                max_requests: 10,
+                max_bytes: 65536,
+                max_distinct_paths: 5,
+            },
+            seal_to: kem_pk.to_vec(),
+            seal_kind: 0,
+            ledger_head: vec![0x00; 32],
+        };
+        let signed_desc = sign_descriptor(&broker_ed, &desc).unwrap();
+        let signed_desc_b64 = B64URL.encode(encode_canonical(&signed_desc).unwrap());
+
+        let mut scope = ScopeKeyring::default();
+        for (uuid, name, user_val, pass_val) in [
+            (
+                uuid_a,
+                "Item A",
+                b"alice".as_slice(),
+                b"item-a-secret".as_slice(),
+            ),
+            (
+                uuid_b,
+                "Item B",
+                b"bob".as_slice(),
+                b"item-b-secret".as_slice(),
+            ),
+        ] {
+            scope.entries.insert(
+                uuid.into(),
+                ScopeKeyringEntry {
+                    cipher_id: uuid.into(),
+                    name: name.into(),
+                    folder_name: None,
+                    org_id: None,
+                    org_name: None,
+                    provenance: 0,
+                    tier: Some(oni_proto::types::SecretTier::TierB),
+                    host_pins: vec!["api.example.com".into()],
+                    field_meta: vec![
+                        crate::scope::ScopeFieldMeta {
+                            name: "username".into(),
+                            kind: 0,
+                            secret: false,
+                            enc_string: None,
+                            ct_hash_hex: "aa".repeat(32),
+                            env_name: None,
+                        },
+                        crate::scope::ScopeFieldMeta {
+                            name: "password".into(),
+                            kind: 0,
+                            secret: true,
+                            enc_string: None,
+                            ct_hash_hex: "bb".repeat(32),
+                            env_name: None,
+                        },
+                    ],
+                    pinned: true,
+                    changed_since_pin: false,
+                    item_key_64: None,
+                    approved_fields: BTreeMap::from([
+                        ("username".into(), user_val.to_vec()),
+                        ("password".into(), pass_val.to_vec()),
+                    ]),
+                    ct_hashes: BTreeMap::from([
+                        ("username".into(), "aa".repeat(32)),
+                        ("password".into(), "bb".repeat(32)),
+                    ]),
+                },
+            );
+        }
+        let k_scope = [0x88u8; 32];
+        let sealed_scope_b64 = B64URL.encode(scope.seal(&k_scope).unwrap());
+        let appr_sk = P256SigningKey::generate();
+        let appr_key_id =
+            compute_approver_key_id(appr_sk.verifying_key().to_sec1_point(false).as_bytes());
+
+        let resp_str = dispatch_json_op(
+            "approve_from_scope",
+            &json!({
+                "broker_ed25519_pk_b64": B64URL.encode(broker_ed.verifying_key().to_bytes()),
+                "signed_descriptor_b64": signed_desc_b64,
+                "allow_dev_tag": false,
+                "k_scope_b64": B64URL.encode(k_scope),
+                "sealed_scope_b64": sealed_scope_b64,
+                "appr_key_id_b64": B64URL.encode(appr_key_id),
+                "counter": 1,
+                "signed_at": 1_797_000_010,
+                "verdict": 1,
+                "selected_field_names": ["username", "password"],
+            })
+            .to_string(),
+        );
+        let parsed: Value = serde_json::from_str(&resp_str).unwrap();
+        assert_eq!(parsed["ok"], true, "{parsed}");
+        let sealed_arr = parsed["data"]["sealed_values_cbor_b64"].as_array().unwrap();
+        // Only 2 fields total (Item A username + Item B password) — NEVER Item A password!
+        assert_eq!(sealed_arr.len(), 2);
+        let desc_hash: [u8; 32] = hex::decode(parsed["data"]["desc_hash_hex"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let sv0: oni_proto::types::SealedValue =
+            decode_canonical(&B64URL.decode(sealed_arr[0].as_str().unwrap()).unwrap()).unwrap();
+        let sv1: oni_proto::types::SealedValue =
+            decode_canonical(&B64URL.decode(sealed_arr[1].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(
+            hpke_open_value(&kem_sk, &desc_hash, &appr_key_id, &sv0)
+                .unwrap()
+                .value,
+            b"alice"
+        );
+        assert_eq!(
+            hpke_open_value(&kem_sk, &desc_hash, &appr_key_id, &sv1)
+                .unwrap()
+                .value,
+            b"item-b-secret"
+        );
     }
 }

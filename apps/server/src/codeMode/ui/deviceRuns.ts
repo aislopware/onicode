@@ -9,6 +9,7 @@ import {
   type OniError,
   oniError,
 } from "@onicode/contracts";
+import { isMutatingIosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
 import * as LocatorEngine from "@onicode/locator-engine/engine";
 import type { ScriptLocatorExpr, ScriptRootRef } from "@onicode/locator-engine/expression";
 import type { AgentDeviceClient } from "agent-device";
@@ -23,7 +24,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import type { ExecContext } from "../CodeModeContext.ts";
 import { CodeModeLanes } from "../CodeModeLanes.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
-import { codeModeScriptPath } from "../codeModeScriptPath.ts";
+import { codeModeScriptPath, writeCodeModeScriptFile } from "../codeModeScriptPath.ts";
 import { HubExecControl } from "../HubExecControl.ts";
 import { AgentDeviceClients, type AgentDeviceTarget } from "./AgentDeviceClients.ts";
 import { callError, DeviceDriver, deviceFailure, type ScreenRoot } from "./DeviceDriver.ts";
@@ -42,6 +43,7 @@ type Input<T extends { readonly Type: unknown }> = T["Type"];
 type CommandName = keyof typeof DEVICE_COMMANDS;
 
 const decodeAction = Schema.decodeUnknownEffect(DeviceActionInput);
+const decodeJsonText = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const deviceSupportOff = () =>
   oniError("unavailable", "Device support is off.", {
@@ -122,14 +124,73 @@ const COMMAND_CALLS: {
   apps: (client, [args], signal) =>
     client.apps.list({ ...defined({ appsFilter: args?.appsFilter }), signal }),
   appState: (client, _args, signal) => client.command.appState({ signal }),
+  capabilities: (client, _args, signal) => client.devices.capabilities({ signal }),
+  artifacts: (client, _args, signal) => client.sessions.artifacts({ signal }),
+  audit: (client, _args, signal) => client.capture.audit({ signal }),
+  diff: (client, [args], signal) =>
+    client.capture.diff({
+      kind: "snapshot",
+      ...defined({
+        interactiveOnly: args?.interactiveOnly,
+        depth: args?.depth,
+        scope: args?.scope,
+        raw: args?.raw,
+      }),
+      signal,
+    }),
   clipboardRead: (client, _args, signal) => client.command.clipboard({ action: "read", signal }),
   logs: (client, [args], signal) => client.observability.logs({ action: args.action, signal }),
+  network: (client, [args], signal) =>
+    client.observability.network({
+      ...defined({
+        // SDK omits action from positionals when undefined, which shifts `limit` into position 0.
+        action: args?.action ?? (args?.limit !== undefined ? "dump" : undefined),
+        limit: args?.limit,
+        include: args?.include,
+      }),
+      signal,
+    }),
+  events: (client, [args], signal) =>
+    client.observability.events({
+      ...defined({ cursor: args?.cursor, limit: args?.limit }),
+      signal,
+    }),
   clipboardWrite: (client, [args], signal) =>
     client.command.clipboard({ action: "write", text: args.text, signal }),
   logsControl: (client, [args], signal) =>
     client.observability.logs({
       action: args.action,
-      ...defined({ message: args.message }),
+      ...defined({ message: args.message, restart: args.restart }),
+      signal,
+    }),
+  perf: (client, [args], signal) =>
+    client.observability.perf({
+      area: args.area,
+      ...defined({
+        subject: args.subject,
+        action: args.action,
+        kind: args.kind,
+        template: args.template,
+        out: args.out,
+        tracePath: args.tracePath,
+      }),
+      signal,
+    }),
+  audio: (client, [args], signal) =>
+    client.observability.audio({
+      ...defined({
+        action: args?.action,
+        probeAction: args?.probeAction,
+        // SDK omits durationMs from positionals when undefined, which shifts `bucketMs` into durationMs.
+        durationMs: args?.durationMs ?? (args?.bucketMs !== undefined ? 10_000 : undefined),
+        bucketMs: args?.bucketMs,
+      }),
+      signal,
+    }),
+  trace: (client, [args], signal) =>
+    client.recording.trace({
+      action: args.action,
+      ...defined({ path: args.path }),
       signal,
     }),
   alert: (client, [args], signal) =>
@@ -144,6 +205,22 @@ const COMMAND_CALLS: {
         ? { app: args.url, snapshot: false, signal }
         : { app: args.app, url: args.url, snapshot: false, signal },
     ),
+  push: (client, [args], signal) =>
+    client.apps.push({
+      app: args.app,
+      payload: args.payload as Parameters<AgentDeviceClient["apps"]["push"]>[0]["payload"],
+      signal,
+    }),
+  triggerEvent: (client, [args], signal) =>
+    client.apps.triggerEvent({
+      event: args.event,
+      ...defined({
+        payload: args.payload as Parameters<
+          AgentDeviceClient["apps"]["triggerEvent"]
+        >[0]["payload"],
+      }),
+      signal,
+    }),
   settings: (client, [args], signal) =>
     client.settings.update({
       setting: args.setting,
@@ -163,6 +240,24 @@ const COMMAND_CALLS: {
       ...defined({ mode: args.mode, app: args.app }),
       signal,
     } as Parameters<AgentDeviceClient["settings"]["update"]>[0]),
+  keyboard: (client, [args], signal) =>
+    client.command.keyboard({
+      ...defined({ action: args?.action }),
+      signal,
+    }),
+  scroll: (client, [args], signal) =>
+    client.interactions.scroll({
+      direction: args.direction,
+      ...defined({
+        amount: args.amount,
+        pixels: args.pixels,
+        durationMs: args.durationMs,
+        until: args.until,
+        maxPasses: args.maxPasses,
+      }),
+      ...settleOf(args),
+      signal,
+    }),
   swipe: (client, [args], signal) =>
     client.interactions.swipe({
       from: { x: args.from.x, y: args.from.y },
@@ -188,7 +283,13 @@ const COMMAND_CALLS: {
   record: (client, [args], signal) =>
     client.recording.record({
       action: args.action,
-      ...defined({ path: args.path, fps: args.fps, hideTouches: args.hideTouches }),
+      ...defined({
+        path: args.path,
+        fps: args.fps,
+        quality: args.quality,
+        hideTouches: args.hideTouches,
+        recordingScope: args.recordingScope,
+      }),
       signal,
     }),
   back: (client, _args, signal) => client.command.back({ signal }),
@@ -197,6 +298,20 @@ const COMMAND_CALLS: {
     client.command.orientation({ orientation: args.orientation, signal }),
   uninstall: (client, [args], signal) => client.apps.uninstall({ app: args.app, signal }),
   closeApp: (client, [args], signal) => client.apps.close({ app: args.app, signal }),
+  debugSymbols: (client, [args]) =>
+    client.debug.symbols({
+      artifact: args.artifact,
+      ...defined({ dsym: args.dsym, searchPath: args.searchPath, out: args.out }),
+    }),
+  metroReload: (client, [args]) =>
+    client.metro.reload(
+      defined({
+        metroHost: args?.metroHost,
+        metroPort: args?.metroPort,
+        bundleUrl: args?.bundleUrl,
+        timeoutMs: args?.timeoutMs,
+      }),
+    ),
 };
 
 /**
@@ -721,6 +836,94 @@ export const makeRuns = Effect.gen(function* () {
         ...(installed.appId === undefined ? {} : { appId: installed.appId }),
       };
     }),
+    "device.iosDiag": Effect.fn("deviceRuns.iosDiag")(function* (ctx: ExecContext, args: unknown) {
+      const [op, options] = (args as Input<typeof DEVICE_INPUTS.iosDiag>).args;
+      const on =
+        options === undefined
+          ? undefined
+          : defined({ deviceId: options.deviceId, hostId: options.hostId });
+      const session = yield* pick(ctx, on);
+      const outPath =
+        options?.out === undefined ? undefined : yield* codeModeScriptPath(ctx, options.out);
+      if ((op.op === "memgraph" || op.op === "container_pull") && outPath === undefined) {
+        return yield* oniError(
+          "invalid_arguments",
+          `iOS '${op.op}' returns raw file/binary data; pass { out: './path' }.`,
+          { reason: "missing_out_path" },
+        );
+      }
+
+      const call = devices
+        .iosDiag({
+          hostId: session.hostId,
+          deviceId: session.deviceId,
+          op,
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            deviceFailure(error, { hostId: session.hostId, deviceId: session.deviceId }),
+          ),
+        );
+
+      const mutating = isMutatingIosDiagOp(op);
+      const result = mutating
+        ? yield* onDevice(ctx, session, call).pipe(
+            Effect.ensuring(
+              Effect.sync(() => drivers.invalidateScreen(ctx, session.hostId, session.deviceId)),
+            ),
+          )
+        : yield* call;
+
+      const sizeBytes = result.bytes.byteLength;
+      if (outPath !== undefined) {
+        yield* writeCodeModeScriptFile(outPath, result.bytes);
+        return {
+          op: op.op,
+          contentType: result.contentType,
+          sizeBytes,
+          outPath,
+        };
+      }
+
+      const lowerType = result.contentType.toLowerCase();
+      if (lowerType.includes("ndjson")) {
+        const text = new TextDecoder("utf-8").decode(result.bytes);
+        const records: Array<unknown> = [];
+        for (const rawLine of text.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (line === "") continue;
+          const parsed = yield* decodeJsonText(line).pipe(Effect.orElseSucceed(() => line));
+          records.push(parsed);
+        }
+        return { op: op.op, contentType: result.contentType, sizeBytes, data: records };
+      }
+      if (lowerType.includes("json")) {
+        const text = new TextDecoder("utf-8").decode(result.bytes);
+        const parsed = yield* Effect.option(decodeJsonText(text));
+        if (Option.isSome(parsed)) {
+          return {
+            op: op.op,
+            contentType: result.contentType,
+            sizeBytes,
+            data: parsed.value,
+          };
+        }
+        return { op: op.op, contentType: result.contentType, sizeBytes, text };
+      }
+      if (sizeBytes > 512 * 1024 || result.bytes.includes(0)) {
+        return yield* oniError(
+          "result_too_large",
+          `iOS diagnostic '${op.op}' returned ${sizeBytes} bytes of binary/large data; pass { out: './path' } to save it to disk.`,
+          { reason: "missing_out_path" },
+        );
+      }
+      return {
+        op: op.op,
+        contentType: result.contentType,
+        sizeBytes,
+        text: new TextDecoder("utf-8").decode(result.bytes),
+      };
+    }),
     "device.screen.screenshot": Effect.fn("deviceRuns.screenshot")(function* (
       ctx: ExecContext,
       args: unknown,
@@ -750,15 +953,60 @@ export const makeRuns = Effect.gen(function* () {
     }),
   } satisfies OpRuns;
 
+  const isAbsolutePath = (raw: string) => raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw);
+
+  // Resolve client-local output paths against the script's checkout (`ctx.cwd`) rather than the
+  // SDK client's `binding.installDirectory`, while leaving template names and absolute remote
+  // tracePath values intact.
+  const resolveCommandArgs = Effect.fn("deviceRuns.resolveCommandArgs")(function* <
+    K extends CommandName,
+  >(ctx: ExecContext, name: K, list: CommandArgs<K>): Effect.fn.Return<CommandArgs<K>> {
+    if (name === "perf") {
+      const [args, on] = list as CommandArgs<"perf">;
+      const out = args.out === undefined ? undefined : yield* codeModeScriptPath(ctx, args.out);
+      const tracePath =
+        args.tracePath === undefined
+          ? undefined
+          : isAbsolutePath(args.tracePath)
+            ? args.tracePath
+            : yield* codeModeScriptPath(ctx, args.tracePath);
+      if (out === args.out && tracePath === args.tracePath) return list;
+      return [{ ...args, ...defined({ out, tracePath }) }, on] as unknown as CommandArgs<K>;
+    }
+    if (name === "trace") {
+      const [args, on] = list as CommandArgs<"trace">;
+      if (args.path === undefined) return list;
+      const resolved = yield* codeModeScriptPath(ctx, args.path);
+      return [{ ...args, path: resolved }, on] as unknown as CommandArgs<K>;
+    }
+    if (name === "record") {
+      const [args, on] = list as CommandArgs<"record">;
+      if (args.path === undefined) return list;
+      const resolved = yield* codeModeScriptPath(ctx, args.path);
+      return [{ ...args, path: resolved }, on] as unknown as CommandArgs<K>;
+    }
+    if (name === "debugSymbols") {
+      const [args, on] = list as CommandArgs<"debugSymbols">;
+      const artifact = yield* codeModeScriptPath(ctx, args.artifact);
+      const dsym = args.dsym === undefined ? undefined : yield* codeModeScriptPath(ctx, args.dsym);
+      const searchPath =
+        args.searchPath === undefined ? undefined : yield* codeModeScriptPath(ctx, args.searchPath);
+      const out = args.out === undefined ? undefined : yield* codeModeScriptPath(ctx, args.out);
+      return [{ artifact, ...defined({ dsym, searchPath, out }) }, on] as unknown as CommandArgs<K>;
+    }
+    return list;
+  });
+
   const commandRuns = Object.fromEntries(
     keysOf(DEVICE_COMMANDS).map((name) => [
       `device.command.${name}`,
       (ctx: ExecContext, args: unknown) =>
         Effect.gen(function* () {
-          const list = (args as { readonly args: CommandArgs<typeof name> }).args;
+          const rawList = (args as { readonly args: CommandArgs<typeof name> }).args;
           const takesArgs = DEVICE_COMMANDS[name].input.fields.args.elements.length > 1;
-          const on = (takesArgs ? list[1] : list[0]) as On | undefined;
+          const on = (takesArgs ? rawList[1] : rawList[0]) as On | undefined;
           const session = yield* pick(ctx, on);
+          const list = yield* resolveCommandArgs(ctx, name, rawList);
           const access = DEVICE_COMMANDS[name].access;
           const call = COMMAND_CALLS[name] as (
             client: AgentDeviceClient,

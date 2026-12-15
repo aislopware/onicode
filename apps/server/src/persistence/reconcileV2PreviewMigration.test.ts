@@ -146,12 +146,13 @@ describe("V2 preview upgrade", () => {
         [165, "RestoreScheduledSessionRuns"],
         [166, "CodeModeCallsThreadBlobsIndex"],
         [167, "EffectClaimIndex"],
-        [168, "TurnItemFoldPlanningIndexes"],
-        [169, "LimitRecoveryWakeIndex"],
-        [170, "PendingHandoffIndex"],
-        [171, "ThreadWorktreeLookupIndex"],
-        [172, "IssueThreadIndex"],
-        [173, "ScheduledTaskSendMode"],
+        [168, "SecretRequestLeases"],
+        [169, "TurnItemFoldPlanningIndexes"],
+        [170, "LimitRecoveryWakeIndex"],
+        [171, "PendingHandoffIndex"],
+        [172, "ThreadWorktreeLookupIndex"],
+        [173, "IssueThreadIndex"],
+        [174, "ScheduledTaskSendMode"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

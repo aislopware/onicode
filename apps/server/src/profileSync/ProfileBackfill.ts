@@ -33,7 +33,15 @@ const DEFAULT_BACKFILL_CHUNK_SIZE = 50;
 
 const UTF8_ENCODER = new TextEncoder();
 
-export type BackfillCursorKind = "memory" | "instructions" | "repo-settings" | "model-prefs";
+export type BackfillCursorKind =
+  | "memory"
+  | "instructions"
+  | "repo-settings"
+  | "model-prefs"
+  | "skill"
+  | "theme"
+  | "keybinding"
+  | "schedule";
 
 export function backfillCursorKey(
   kind: BackfillCursorKind,

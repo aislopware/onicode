@@ -2989,6 +2989,73 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:secret-broker:list-catalog",
       tag: WS_METHODS.secretBrokerListCatalog,
     }),
+    secretBrokerListApprovers: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:list-approvers",
+      tag: WS_METHODS.secretBrokerListApprovers,
+    }),
+    secretBrokerPairStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:pair-start",
+      tag: WS_METHODS.secretBrokerPairStart,
+    }),
+    secretBrokerPairSubmit: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:pair-submit",
+      tag: WS_METHODS.secretBrokerPairSubmit,
+    }),
+    secretBrokerPairConfirm: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:pair-confirm",
+      tag: WS_METHODS.secretBrokerPairConfirm,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
+    }),
+    secretBrokerPublishCatalog: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:publish-catalog",
+      tag: WS_METHODS.secretBrokerPublishCatalog,
+    }),
+    secretBrokerCreateOvernightPassSigned: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:create-overnight-pass-signed",
+      tag: WS_METHODS.secretBrokerCreateOvernightPassSigned,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
+    }),
+    secretBrokerAdminActionSigned: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:admin-action-signed",
+      tag: WS_METHODS.secretBrokerAdminActionSigned,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
+    }),
+    secretBrokerApproverProbe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:approver-probe",
+      tag: WS_METHODS.secretBrokerApproverProbe,
+    }),
+    secretBrokerApproverPair: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:approver-pair",
+      tag: WS_METHODS.secretBrokerApproverPair,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
+    }),
+    secretBrokerApproverSync: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:approver-sync",
+      tag: WS_METHODS.secretBrokerApproverSync,
+    }),
+    secretBrokerApproverListScope: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:approver-list-scope",
+      tag: WS_METHODS.secretBrokerApproverListScope,
+    }),
+    secretBrokerApproverPreview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:approver-preview",
+      tag: WS_METHODS.secretBrokerApproverPreview,
+    }),
+    secretBrokerApproverApprove: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:approver-approve",
+      tag: WS_METHODS.secretBrokerApproverApprove,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
+    }),
+    secretBrokerApproverOvernightPass: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:approver-overnight-pass",
+      tag: WS_METHODS.secretBrokerApproverOvernightPass,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
+    }),
+    secretBrokerApproverAdminAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:approver-admin-action",
+      tag: WS_METHODS.secretBrokerApproverAdminAction,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
+    }),
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,

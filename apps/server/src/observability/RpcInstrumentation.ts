@@ -358,12 +358,27 @@ const RPC_AGGREGATES = {
   [WS_METHODS.secretProvidersSearchItems]: "secretProviders",
   [WS_METHODS.secretBrokerStatus]: "secretBroker",
   [WS_METHODS.secretBrokerListGrants]: "secretBroker",
+  [WS_METHODS.secretBrokerListApprovers]: "secretBroker",
+  [WS_METHODS.secretBrokerPairStart]: "secretBroker",
+  [WS_METHODS.secretBrokerPairSubmit]: "secretBroker",
+  [WS_METHODS.secretBrokerPairConfirm]: "secretBroker",
+  [WS_METHODS.secretBrokerPublishCatalog]: "secretBroker",
   [WS_METHODS.secretBrokerRevokeGrant]: "secretBroker",
   [WS_METHODS.secretBrokerRevokeAll]: "secretBroker",
   [WS_METHODS.secretBrokerCreateOvernightPass]: "secretBroker",
+  [WS_METHODS.secretBrokerCreateOvernightPassSigned]: "secretBroker",
+  [WS_METHODS.secretBrokerAdminActionSigned]: "secretBroker",
   [WS_METHODS.secretBrokerShredOvernightPass]: "secretBroker",
   [WS_METHODS.secretBrokerListDeferred]: "secretBroker",
   [WS_METHODS.secretBrokerListCatalog]: "secretBroker",
+  [WS_METHODS.secretBrokerApproverProbe]: "secretBroker",
+  [WS_METHODS.secretBrokerApproverPair]: "secretBroker",
+  [WS_METHODS.secretBrokerApproverSync]: "secretBroker",
+  [WS_METHODS.secretBrokerApproverListScope]: "secretBroker",
+  [WS_METHODS.secretBrokerApproverPreview]: "secretBroker",
+  [WS_METHODS.secretBrokerApproverApprove]: "secretBroker",
+  [WS_METHODS.secretBrokerApproverOvernightPass]: "secretBroker",
+  [WS_METHODS.secretBrokerApproverAdminAction]: "secretBroker",
   [WS_METHODS.workflowsSetTriggersEnabled]: "workflows",
   [WS_METHODS.workflowsGetControlState]: "workflows",
   [WS_METHODS.workflowsClearTriggerQuarantine]: "workflows",
@@ -400,7 +415,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.profileSyncImportBackup]: "profileSync",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
-const RPC_SPAN_PREFIX = "ws.rpc";
+export const RPC_SPAN_PREFIX = "ws.rpc";
 const DEFAULT_RPC_SPAN_ATTRIBUTES = {
   "rpc.transport": "websocket",
   "rpc.system": "effect-rpc",

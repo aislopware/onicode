@@ -164,6 +164,21 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   HTTPS/WSS, an SSH tunnel, or verified Tailscale is required; raw CGNAT
   ranges and spoofed proxy headers are never trusted); bypassing that transport
   check is in scope (see 5).
+- **Zero-Exposure Bitwarden Broker boundaries.** The zero-exposure broker ships
+  enabled by default in Managed mode (same OS user, protecting against agent
+  exfiltration and credential leakage across threads) and optionally upgrades to
+  Isolated mode (separate OS user via `sudo onicode-broker install --client-uid $(id -u)`). On mobile
+  approvers, Bitwarden vault sync executes directly on-device via native
+  `liboni_vault_core` and credentials never traverse `onicode-server`. On macOS
+  Desktop, the local Settings UI (`secretBrokerApproverSync`, gated to local
+  environments) forwards the user's Bitwarden credentials over localhost to the
+  local `onicode-server` solely to pipe them on stdin into the local signed
+  `Onicode Approver.app` binary; `onicode-server` never writes them to disk or
+  retains them after spawning the approver. Pairing confirmation in Isolated mode
+  requires reading the 6-digit SAS directly from the approver's native prompt and
+  confirming via `sudo` (or biometric authorization from an already-enrolled
+  approver); hardening the SAS derivation against an actively compromised server
+  via commit-then-reveal is tracked in issue #1182.
 - **BYO Encrypted Relay availability after member removal.** Removing a profile
   member rotates per-sender `SK_M` keys, protecting the confidentiality of all
   future updates on a Folder or S3 relay. Revoking a lost device's ability to
@@ -185,6 +200,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Push gateway: [`infra/push-gateway/cloudflare.config.ts`](infra/push-gateway/cloudflare.config.ts) & [`infra/push-gateway/src/payloads.ts`](infra/push-gateway/src/payloads.ts) (stateless worker, App Attest / Play Integrity device attestation, grant revocation, session-owned devices, closed `PushMessage` schema)
 - Cross-environment profile sync: [`profileSync/ProfileCrypto.ts`](apps/server/src/profileSync/ProfileCrypto.ts), [`profileSync/ProfileMembership.ts`](apps/server/src/profileSync/ProfileMembership.ts), [`profileSync/ProfileTransport.ts`](apps/server/src/profileSync/ProfileTransport.ts), [`profileSync/ProfileRelay.ts`](apps/server/src/profileSync/ProfileRelay.ts), [`profileSync/ProfileProjector.ts`](apps/server/src/profileSync/ProfileProjector.ts), [`profileSync/ProfileSyncService.ts`](apps/server/src/profileSync/ProfileSyncService.ts), [`profileSync/DesktopProfilePipe.ts`](apps/desktop/src/profileSync/DesktopProfilePipe.ts)
 - Bitwarden secret provider transport gate: [`packages/secret-provider-bitwarden/src/server/driver.ts`](packages/secret-provider-bitwarden/src/server/driver.ts)
+- Zero-exposure Bitwarden broker & hardware approvers: [`native/onicode-broker`](native/onicode-broker), [`native/onicode-approver`](native/onicode-approver), [`apps/server/src/secrets/BrokerSupervisor.ts`](apps/server/src/secrets/BrokerSupervisor.ts), [`apps/server/src/secrets/BrokerClient.ts`](apps/server/src/secrets/BrokerClient.ts), [`apps/server/src/secrets/ApproverClient.ts`](apps/server/src/secrets/ApproverClient.ts), [`apps/mobile/modules/oni-biometric-vault`](apps/mobile/modules/oni-biometric-vault)
 
 ## How to audit and triage
 

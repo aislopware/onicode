@@ -444,6 +444,37 @@ export const serveLogs = Effect.fn("StreamServer.serveLogs")(function* (
   yield* socket.close();
 });
 
+/**
+ * Sends iOS diagnostic output in 64 KiB binary chunks followed by an EOF JSON trailer and clean
+ * 1000 close; races against peer close so client/hub aborts cancel in-flight diagnostics.
+ */
+export const serveIosDiag = Effect.fn("StreamServer.serveIosDiag")(function* (
+  socket: StreamSocket,
+  runDiag: Effect.Effect<Uint8Array, DriverError>,
+) {
+  const outcome = yield* Effect.raceFirst(
+    Effect.result(runDiag).pipe(Effect.map((result) => ({ _tag: "Result" as const, result }))),
+    waitForSocketClose(socket).pipe(Effect.as({ _tag: "PeerClosed" as const })),
+  );
+  if (outcome._tag === "PeerClosed") {
+    yield* socket.close(1000, "");
+    return;
+  }
+  if (outcome.result._tag === "Failure") {
+    yield* socket.close(
+      CLOSE_STREAM_OPEN_FAILED,
+      truncateUtf8Bytes(outcome.result.failure.message),
+    );
+    return yield* outcome.result.failure;
+  }
+  const bytes = outcome.result.success;
+  for (let offset = 0; offset < bytes.length; offset += LOGS_CHUNK_BYTES) {
+    yield* socket.sendBinary(bytes.subarray(offset, offset + LOGS_CHUNK_BYTES));
+  }
+  yield* socket.sendText(`{"eof":true,"bytes":${bytes.byteLength}}`);
+  yield* socket.close(1000, "");
+});
+
 const encodeScreenConfig = (config: {
   readonly width: number;
   readonly height: number;

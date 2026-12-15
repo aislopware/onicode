@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { oniError } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 
 import type { ExecContext } from "./CodeModeContext.ts";
@@ -26,3 +27,13 @@ export const codeModeScriptPath = (ctx: Pick<ExecContext, "cwd">, raw: string) =
       }
     }
   }).pipe(Effect.withSpan("CodeMode.scriptPath"));
+
+/** Writes raw bytes to a script-resolved destination path, creating parent directories as needed. */
+export const writeCodeModeScriptFile = (targetPath: string, bytes: Uint8Array) =>
+  Effect.tryPromise({
+    try: async () => {
+      await NodeFSP.mkdir(NodePath.dirname(targetPath), { recursive: true });
+      await NodeFSP.writeFile(targetPath, bytes);
+    },
+    catch: (cause) => oniError("internal", `Failed to write ${targetPath}: ${String(cause)}`),
+  }).pipe(Effect.withSpan("CodeMode.writeScriptFile"));

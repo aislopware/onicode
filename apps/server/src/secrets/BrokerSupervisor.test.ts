@@ -318,4 +318,170 @@ describe("BrokerSupervisor", () => {
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.live(
+    "auto-starts by default on macOS/Linux when env is unset and respects ONICODE_SECRET_BROKER_ENABLED=0 opt-out",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        if (platform === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-broker-default-on-" });
+        const markerFile = path.join(dir, "spawned.marker");
+        const fakeBin = path.join(dir, "onicode-broker");
+        yield* fs.writeFileString(fakeBin, `#!/bin/sh\necho started >> "${markerFile}"\nexit 1\n`);
+        yield* fs.chmod(fakeBin, 0o755);
+
+        // With ONICODE_SECRET_BROKER_ENABLED=0, neither layer init nor explicit ensureReady spawns.
+        const optOutScope = yield* Scope.make();
+        try {
+          const optOutLayer = BrokerSupervisor.layerWithOptions({
+            isolatedSocketCandidates: [path.join(dir, "missing.sock")],
+          }).pipe(
+            Layer.provideMerge(SecretBrokerBinary.layer),
+            Layer.provideMerge(ServerConfig.layerTest(dir, dir)),
+            Layer.provideMerge(
+              Layer.succeed(HostProcess.Environment, {
+                ONICODE_BROKER_PATH: fakeBin,
+                ONICODE_SECRET_BROKER_ENABLED: "0",
+              }),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          );
+          const optOutServices = yield* Layer.buildWithScope(optOutLayer, optOutScope);
+          const optOutSnap = yield* Effect.gen(function* () {
+            const sup = yield* BrokerSupervisor.BrokerSupervisor;
+            return yield* sup.ensureReady;
+          }).pipe(Effect.provide(optOutServices));
+          assert.strictEqual(optOutSnap.mode, "unavailable");
+          assert.isFalse(yield* fs.exists(markerFile).pipe(Effect.orElseSucceed(() => false)));
+        } finally {
+          yield* Scope.close(optOutScope, Exit.void);
+        }
+
+        // With default env (unset), layer initialization auto-starts in the background.
+        const defaultScope = yield* Scope.make();
+        try {
+          const defaultLayer = BrokerSupervisor.layerWithOptions({
+            isolatedSocketCandidates: [path.join(dir, "missing.sock")],
+          }).pipe(
+            Layer.provideMerge(SecretBrokerBinary.layer),
+            Layer.provideMerge(ServerConfig.layerTest(dir, dir)),
+            Layer.provideMerge(
+              Layer.succeed(HostProcess.Environment, {
+                ONICODE_BROKER_PATH: fakeBin,
+              }),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          );
+          yield* Layer.buildWithScope(defaultLayer, defaultScope);
+          yield* Effect.promise(() =>
+            expect
+              .poll(
+                async () => {
+                  try {
+                    const { existsSync } = await import("node:fs");
+                    return existsSync(markerFile);
+                  } catch {
+                    return false;
+                  }
+                },
+                { timeout: 2_000 },
+              )
+              .toBe(true),
+          );
+        } finally {
+          yield* Scope.close(defaultScope, Exit.void);
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "adopts a live managed broker socket owned by another server without unlinking it on re-probe or scope close",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        if (platform === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({
+          directory: "/tmp",
+          prefix: "oni-adopt-",
+        });
+        const managedDir = path.join(dir, "userdata", "broker");
+        const managedSock = path.join(managedDir, "control.sock");
+        yield* fs.makeDirectory(managedDir, { recursive: true, mode: 0o700 });
+
+        const fakeBin = path.join(dir, "onicode-broker");
+        const spawnMarker = path.join(dir, "should-not-spawn.marker");
+        yield* fs.writeFileString(fakeBin, `#!/bin/sh\necho spawned > "${spawnMarker}"\nexit 1\n`);
+        yield* fs.chmod(fakeBin, 0o755);
+
+        const externalServer = yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            startMockStatusBroker(managedSock, {
+              version: "0.2.0",
+              protocolVersion: 1,
+              mode: "managed",
+              devMode: false,
+              brokerId: "other-server-broker",
+              activeLeaseCount: 0,
+              overnightPassCount: 0,
+              overnightPassIds: [],
+              unattendedSuspended: false,
+              approverCount: 1,
+              auditCount: 2,
+              auditHeadHex: "bb",
+            }),
+          ),
+          (srv) => Effect.promise(() => new Promise<void>((resolve) => srv.close(() => resolve()))),
+        );
+        assert.isDefined(externalServer);
+
+        const supervisorScope = yield* Scope.make();
+        try {
+          const testLayer = BrokerClient.layer.pipe(
+            Layer.provideMerge(
+              BrokerSupervisor.layerWithOptions({
+                autoStart: false,
+                isolatedSocketCandidates: [path.join(dir, "missing-isolated.sock")],
+              }),
+            ),
+            Layer.provideMerge(SecretBrokerBinary.layer),
+            Layer.provideMerge(ServerConfig.layerTest(dir, dir)),
+            Layer.provideMerge(
+              Layer.succeed(HostProcess.Environment, { ONICODE_BROKER_PATH: fakeBin }),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          );
+          const services = yield* Layer.buildWithScope(testLayer, supervisorScope);
+          yield* Effect.gen(function* () {
+            const sup = yield* BrokerSupervisor.BrokerSupervisor;
+            const first = yield* sup.ensureReady;
+            assert.strictEqual(first.mode, "managed");
+            assert.strictEqual(first.socketPath, managedSock);
+            assert.isNull(first.managedPid);
+
+            // Second ensureReady must re-probe and keep the external socket intact.
+            const second = yield* sup.ensureReady;
+            assert.strictEqual(second.mode, "managed");
+            assert.strictEqual(second.socketPath, managedSock);
+            assert.isNull(second.managedPid);
+
+            const client = yield* BrokerClient.BrokerClient;
+            const status = yield* client.status;
+            assert.isTrue(status.available);
+            assert.strictEqual(status.brokerId, "other-server-broker");
+          }).pipe(Effect.provide(services));
+        } finally {
+          yield* Scope.close(supervisorScope, Exit.void);
+        }
+
+        // External server's live socket must still exist after this supervisor shuts down,
+        // and our fake broker binary must never have been spawned.
+        assert.isTrue(yield* fs.exists(managedSock).pipe(Effect.orElseSucceed(() => false)));
+        assert.isFalse(yield* fs.exists(spawnMarker).pipe(Effect.orElseSucceed(() => false)));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

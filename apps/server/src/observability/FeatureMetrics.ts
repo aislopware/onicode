@@ -750,7 +750,19 @@ export const profileSyncBackfill = counter(
   "profile_sync.backfill",
   "Profile sync backfill outcomes by namespace.",
   {
-    ns: ["memory", "instructions", "settings", "repo_settings", "repo_exec", "other"],
+    // Use "shortcuts" (not "keybinding") so Sentry's `key` substring scrubber never replaces it.
+    ns: [
+      "memory",
+      "instructions",
+      "settings",
+      "repo_settings",
+      "repo_exec",
+      "skill",
+      "theme",
+      "shortcuts",
+      "schedule",
+      "other",
+    ],
     // Use "written" (not "authored") so Sentry's `auth` substring scrubber never replaces it with "[Filtered]".
     outcome: ["written", "present", "tombstoned", "held", "failed"],
   },
@@ -781,6 +793,51 @@ export const vaultBrokerLifecycle = counter(
   {
     mode: ["isolated", "managed", "unavailable"],
     event: ["started", "adopted", "restarted", "crashed", "version_drift", "stopped"],
+  },
+);
+
+export const vaultBrokerOperations = counter(
+  "vault_broker.operation",
+  "Zero-exposure broker and local approver RPC outcomes by operation and mode.",
+  {
+    op: [
+      "status",
+      "pair_start",
+      "pair_submit",
+      "pair_confirm",
+      "approver_pair",
+      "approver_sync",
+      "publish_catalog",
+      "list_grants",
+      "revoke_grant",
+      "revoke_all",
+      "overnight_pass",
+      "shred_pass",
+      "admin_action",
+      "fetch_sealed",
+    ],
+    outcome: ["ok", "denied", "unavailable", "failed"],
+    mode: ["isolated", "managed", "dev", "unavailable"],
+  },
+);
+
+export const vaultBrokerApprovals = counter(
+  "vault_broker.approval",
+  "Zero-exposure lease approval decisions by surface, verdict, and outcome.",
+  {
+    surface: ["desktop_touch_id", "mobile_biometric", "deferred"],
+    verdict: ["approve", "decline"],
+    outcome: ["granted", "declined", "cancelled", "failed"],
+  },
+);
+
+export const vaultBrokerFetchDuration = distribution(
+  "vault_broker.fetch.duration",
+  "millisecond",
+  "Latency of zero-exposure broker sealed HTTP requests.",
+  {
+    outcome: ["ok", "denied", "unavailable", "failed"],
+    scrubbed: "boolean",
   },
 );
 
@@ -1098,6 +1155,9 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncCoverage,
   vaultProviderLockedReads,
   vaultBrokerLifecycle,
+  vaultBrokerOperations,
+  vaultBrokerApprovals,
+  vaultBrokerFetchDuration,
   antigravitySteerNow,
   mediaImageRejections,
   providerCorruptedMedia,

@@ -25,6 +25,11 @@ export interface CommandSpec {
   readonly cwd?: string | undefined;
   readonly stdin?: Uint8Array | undefined;
   readonly timeout?: Duration.Input | undefined;
+  /**
+   * When true, a timeout stops the process cleanly (`SIGINT` with 2s `SIGKILL` escalation)
+   * and returns the stdout/stderr collected so far with `status: 0` instead of `CommandTimeoutError`.
+   */
+  readonly captureOnTimeout?: boolean | undefined;
 }
 
 export interface CommandOutput {
@@ -104,6 +109,7 @@ export const stdoutText = (output: CommandOutput): string => lossy.decode(output
 export const stderrText = (output: CommandOutput): string => lossy.decode(output.stderr);
 
 const DEFAULT_TIMEOUT = Duration.minutes(10);
+const CAPTURE_ON_TIMEOUT_MAX_BYTES = 16 << 20;
 
 const childEnv = (spec: {
   readonly env?: Readonly<Record<string, string>> | undefined;
@@ -118,20 +124,38 @@ const childEnv = (spec: {
 const collect = <E>(stream: Stream.Stream<Uint8Array, E>) =>
   Stream.runCollect(stream).pipe(Effect.map(concatBytes));
 
+const drainInto = <E>(
+  stream: Stream.Stream<Uint8Array, E>,
+  chunks: Array<Uint8Array>,
+  maxBytes: number,
+) => {
+  let total = 0;
+  return Stream.runForEach(stream, (chunk) =>
+    Effect.sync(() => {
+      if (total >= maxBytes) return;
+      const remaining = maxBytes - total;
+      const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
+      chunks.push(slice);
+      total += slice.byteLength;
+    }),
+  );
+};
+
 const makeReal = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-  const runOnce = Effect.fnUntraced(function* (spec: CommandSpec) {
+  const spawnChild = (spec: CommandSpec) => {
     const toSpawnError = (cause: unknown) =>
       new CommandSpawnError({ program: spec.program, cause });
-    const handle = yield* spawner
+    return spawner
       .spawn(
         ChildProcess.make(spec.program, [...spec.args], {
           ...childEnv(spec),
           ...(spec.cwd === undefined ? {} : { cwd: spec.cwd }),
-          // A plain child, so the timeout's SIGKILL reaches it and nothing else.
+          // A plain child, so the timeout's signal reaches it and nothing else.
           detached: false,
-          killSignal: "SIGKILL",
+          killSignal: spec.captureOnTimeout === true ? "SIGINT" : "SIGKILL",
+          ...(spec.captureOnTimeout === true ? { forceKillAfter: Duration.seconds(2) } : {}),
           stdin: spec.stdin === undefined ? "ignore" : Stream.make(spec.stdin),
         }),
       )
@@ -139,6 +163,12 @@ const makeReal = Effect.gen(function* () {
         Effect.mapError(toSpawnError),
         Effect.catchDefect((cause) => Effect.fail(toSpawnError(cause))),
       );
+  };
+
+  const runOnce = Effect.fnUntraced(function* (spec: CommandSpec) {
+    const toSpawnError = (cause: unknown) =>
+      new CommandSpawnError({ program: spec.program, cause });
+    const handle = yield* spawnChild(spec);
     const [stdout, stderr, exit] = yield* Effect.all(
       [collect(handle.stdout), collect(handle.stderr), handle.exitStatus],
       { concurrency: "unbounded" },
@@ -150,9 +180,39 @@ const makeReal = Effect.gen(function* () {
     } satisfies CommandOutput;
   });
 
+  const runCaptureOnTimeout = Effect.fnUntraced(function* (
+    spec: CommandSpec,
+    timeout: Duration.Duration,
+  ) {
+    const toSpawnError = (cause: unknown) =>
+      new CommandSpawnError({ program: spec.program, cause });
+    const stdoutChunks: Array<Uint8Array> = [];
+    const stderrChunks: Array<Uint8Array> = [];
+    const outcome = yield* Effect.gen(function* () {
+      const handle = yield* spawnChild(spec);
+      const [, , exit] = yield* Effect.all(
+        [
+          drainInto(handle.stdout, stdoutChunks, CAPTURE_ON_TIMEOUT_MAX_BYTES),
+          drainInto(handle.stderr, stderrChunks, CAPTURE_ON_TIMEOUT_MAX_BYTES),
+          handle.exitStatus,
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.mapError(toSpawnError));
+      return exit._tag === "Exited" ? exit.code : -1;
+    }).pipe(Effect.scoped, Effect.timeoutOption(timeout));
+    return {
+      status: outcome._tag === "Some" ? outcome.value : 0,
+      stdout: concatBytes(stdoutChunks),
+      stderr: concatBytes(stderrChunks),
+    } satisfies CommandOutput;
+  });
+
   const run = Effect.fn("CommandRunner.run")(function* (spec: CommandSpec) {
     yield* Effect.annotateCurrentSpan("command.program", spec.program.replace(/^.*\//, ""));
     const timeout = Duration.fromInputUnsafe(spec.timeout ?? DEFAULT_TIMEOUT);
+    if (spec.captureOnTimeout === true) {
+      return yield* runCaptureOnTimeout(spec, timeout);
+    }
     const output = yield* runOnce(spec).pipe(Effect.scoped, Effect.timeoutOption(timeout));
     if (output._tag === "None") {
       return yield* new CommandTimeoutError({

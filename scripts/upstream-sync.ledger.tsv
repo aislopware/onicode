@@ -9336,7 +9336,7 @@ f65f5ae260	take	Kept Onicode sameApartFromStreamedContent with upstream lastSeen
 d673dd10a9	take	test(web): timeline end-follow test ignores the initial pin's queued scroll event (#55192)
 f45ca9beb7	take	fix(web): PR footnotes after lifted media in a table cell link and number correctly (#55173)
 a4abc054a5	take	perf(server): local git status reads the branch remote and its URL in one git call (#55146)
-7fa8e16a98	skip	mobile-nitro removed; classic RN ThreadComposer already floats ComposerDictationLevelPill and always renders ComposerAttachmentButton
+7fa8e16a98	take	Ported classic RN ThreadComposer floating ComposerDictationLevelPill (restoring after #3640); omitted removed mobile-nitro hunk
 4395299265	take	fix(metrics): fake GitHub answers the Enterprise detail query so the pull request panel renders (#55159)
 ca3911d095	take	perf(web): thread pop-outs no longer split the main bundle into extra chunks (#54936)
 cbacaf9f69	take	Merged cleanly; verified PR #1012 bucket.disabled and keyring isolation preserved

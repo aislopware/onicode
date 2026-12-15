@@ -21,6 +21,11 @@ import {
   FarmPayloadTooLarge,
   FarmUnauthorized,
 } from "@onicode/devicefarm-contracts/errors";
+import {
+  iosDiagContentType,
+  IosDiagOp,
+  type IosDiagOp as IosDiagOpType,
+} from "@onicode/devicefarm-contracts/iosDiag";
 import { sniffImage, type ImageContentType } from "@onicode/devicefarm-contracts/serveSim";
 import {
   type Access,
@@ -352,6 +357,16 @@ export interface LeaseLogsOptions {
   readonly bearerToken?: string | undefined;
 }
 
+export interface LeaseIosDiagOptions {
+  readonly token?: string | undefined;
+  readonly bearerToken?: string | undefined;
+}
+
+export interface IosDiagResult {
+  readonly bytes: Uint8Array;
+  readonly contentType: string;
+}
+
 export interface ScreenshotResult {
   readonly bytes: Uint8Array;
   readonly mimeType: ImageContentType;
@@ -647,6 +662,11 @@ export interface FarmClientShape {
     id: string,
     options?: LeaseLogsOptions,
   ) => Effect.Effect<string, FarmClientError>;
+  readonly leaseIosDiag: (
+    id: string,
+    op: IosDiagOpType,
+    options?: LeaseIosDiagOptions,
+  ) => Effect.Effect<IosDiagResult, FarmClientError>;
   readonly agentDeviceRpc: (
     access: Access,
     method: string,
@@ -965,6 +985,50 @@ export const makeFarmClient = Effect.fn("FarmClient.make")(function* (options: F
       .pipe(Effect.catch(mapEndpointError(`GET /v1/leases/${id}/logs`)));
   });
 
+  const encodeIosDiagOp = Schema.encodeEffect(IosDiagOp);
+
+  const leaseIosDiag = Effect.fn("FarmClient.leaseIosDiag")(function* (
+    id: string,
+    op: IosDiagOpType,
+    opts?: LeaseIosDiagOptions,
+  ): Effect.fn.Return<IosDiagResult, FarmClientError> {
+    const encoded = yield* encodeIosDiagOp(op).pipe(
+      Effect.mapError(
+        (cause) =>
+          new FarmBadRequest({
+            code: "INVALID_IOS_DIAG_OP",
+            error: `invalid iOS diagnostic op: ${cause.message}`,
+          }),
+      ),
+    );
+    const queryToken = nonEmptyTrimmed(opts?.token);
+    const bearer = nonEmptyTrimmed(opts?.bearerToken);
+    const suffix = queryToken === undefined ? "" : `?token=${urlencode(queryToken)}`;
+    let req = yield* HttpClientRequest.post(
+      `${baseUrl}/v1/leases/${urlencode(id)}/ios/diag${suffix}`,
+    ).pipe(
+      HttpClientRequest.bodyJson(encoded),
+      Effect.mapError(
+        (cause) => new FarmTransportError({ operation: "encode iOS diag request", cause }),
+      ),
+    );
+    if (bearer !== undefined) {
+      req = HttpClientRequest.bearerToken(req, bearer);
+    }
+    const resp = yield* executeRaw(
+      `POST /v1/leases/${id}/ios/diag`,
+      req,
+      bearer !== undefined ? rawHttp : authedHttp,
+    );
+    const buf = yield* resp.arrayBuffer.pipe(
+      Effect.mapError(
+        (cause) => new FarmTransportError({ operation: "read iOS diag body", cause }),
+      ),
+    );
+    const contentType = resp.headers["content-type"] ?? iosDiagContentType(op);
+    return { bytes: new Uint8Array(buf), contentType };
+  });
+
   const resolveAgentDeviceBase = (access: Access): Result.Result<string, FarmBadRequest> => {
     const raw = nonEmptyTrimmed(access.agent_device_url ?? undefined);
     if (raw === undefined) {
@@ -1210,6 +1274,7 @@ export const makeFarmClient = Effect.fn("FarmClient.make")(function* (options: F
     deviceScreenshot,
     leaseScreenshot,
     leaseLogs,
+    leaseIosDiag,
     agentDeviceRpc,
     agentDeviceHealth,
     events,

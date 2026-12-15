@@ -1,5 +1,6 @@
 import {
   type DeviceActionInput,
+  DeviceActionUnavailableError,
   DeviceBootError,
   type DeviceCloseInput,
   type DeviceConfigureInput,
@@ -89,6 +90,7 @@ import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 import * as FarmDeviceHost from "./FarmDeviceHost.ts";
+import type { IosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { makeExpoApi } from "./ExpoApi.ts";
@@ -192,6 +194,12 @@ export interface DeviceInstallAppInput {
   readonly deviceId: DeviceId;
   readonly path: string;
   readonly appId?: string | undefined;
+}
+
+export interface DeviceIosDiagInput {
+  readonly hostId?: DeviceHostId | undefined;
+  readonly deviceId: DeviceId;
+  readonly op: IosDiagOp;
 }
 
 export interface DeviceReadiness extends DeviceHost.DeviceHostReady {
@@ -332,6 +340,9 @@ export class DeviceService extends Context.Service<
     readonly installApp: (
       input: DeviceInstallAppInput,
     ) => Effect.Effect<DeviceHost.DeviceInstallAppResult, DeviceError>;
+    readonly iosDiag: (
+      input: DeviceIosDiagInput,
+    ) => Effect.Effect<DeviceHost.DeviceIosDiagResult, DeviceError>;
     readonly touchLease: (input: {
       readonly hostId?: DeviceHostId | undefined;
       readonly deviceId: DeviceId;
@@ -1880,6 +1891,27 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     },
   );
 
+  const iosDiag: DeviceService["Service"]["iosDiag"] = Effect.fn("DeviceService.iosDiag")(
+    function* (input) {
+      const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
+      if (device.platform !== "ios" || !ready.devices.iosDiag) {
+        return yield* new DeviceActionUnavailableError({
+          operation: `iosDiag:${input.op.op}`,
+          platform: device.platform,
+          reason: "unsupported",
+        });
+      }
+      if (ready.devices.touchLease) yield* ready.devices.touchLease(device.id);
+      const result = yield* ready.devices.iosDiag(device, input.op);
+      return {
+        hostId: ready.hostId,
+        deviceId: device.id,
+        bytes: result.bytes,
+        contentType: result.contentType,
+      };
+    },
+  );
+
   const touchLease: DeviceService["Service"]["touchLease"] = Effect.fn("DeviceService.touchLease")(
     function* (input) {
       const ready = yield* currentReadiness(input.hostId);
@@ -2258,6 +2290,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       screenshot,
       logs,
       installApp,
+      iosDiag,
       touchLease,
       locateDevice,
       locateSession,

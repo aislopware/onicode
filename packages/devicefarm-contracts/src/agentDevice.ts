@@ -55,10 +55,30 @@ const compareTriples = (
 ): number => left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
 
 const CHECKED_RPC_MIN_TRIPLE: readonly [number, number, number] = [0, 21, 46];
+const V022_MIN_TRIPLE: readonly [number, number, number] = [0, 22, 0];
 
 export const supportsCheckedRpc = (version: string | undefined): boolean => {
   const triple = version === undefined ? undefined : parseSemverTriple(version);
   return triple !== undefined && compareTriples(triple, CHECKED_RPC_MIN_TRIPLE) >= 0;
+};
+
+export const CHECKED_RPC_CAPABILITY = "checked-rpc";
+
+/** Capabilities advertised on `/health` when proxying `agent-device >= 0.22.0`. */
+export const AGENT_DEVICE_V022_CAPABILITIES = [
+  CHECKED_RPC_CAPABILITY,
+  "script-artifacts",
+  "android-dp-coordinates",
+  "session-lease-id",
+] as const;
+
+export const agentDeviceHealthCapabilities = (
+  version: string | undefined,
+): ReadonlyArray<string> => {
+  const triple = version === undefined ? undefined : parseSemverTriple(version);
+  return triple !== undefined && compareTriples(triple, V022_MIN_TRIPLE) >= 0
+    ? [...AGENT_DEVICE_V022_CAPABILITIES]
+    : [CHECKED_RPC_CAPABILITY];
 };
 
 /** Why an `x-agent-device-rpc-protocol` header is refused, or `undefined` when absent or `3`. */
@@ -79,8 +99,6 @@ export const AgentDeviceProxyHealth = Schema.Struct({
   version: skipNone(Schema.String),
 });
 export type AgentDeviceProxyHealth = typeof AgentDeviceProxyHealth.Type;
-
-export const CHECKED_RPC_CAPABILITY = "checked-rpc";
 
 /** `flags` keys that select or widen the target device; the hub replaces them with the lease's pin. */
 export const TARGETING_FLAGS = [

@@ -1,5 +1,4 @@
 import {
-  formatWysiwysGrantView,
   secretRequestAnswerInput,
   secretRequestDestination,
   secretRequestDisplay,
@@ -46,9 +45,14 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import {
+  approveSecretDescriptor,
+  listVaultScopeItems,
+  parseVaultNativeError,
+  previewSecretDescriptor,
   probeBiometricVault,
-  signBiometricApproval,
   type BiometryProbeResult,
+  type CatalogItemSummary,
+  type DescriptorPreviewResult,
 } from "../../../modules/oni-biometric-vault/src/index";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
@@ -124,28 +128,103 @@ function ZeroExposureMobileLeaseCard(props: {
     available: false,
     biometryType: "unavailable",
     secureEnclave: false,
+    vaultCoreLinked: false,
   });
+  const [previewState, setPreviewState] = useState<{
+    readonly key: string;
+    readonly preview: DescriptorPreviewResult | null;
+    readonly error: string | null;
+  } | null>(null);
+  const [scopeItems, setScopeItems] = useState<ReadonlyArray<CatalogItemSummary>>([]);
+  const [selectedCipherId, setSelectedCipherId] = useState<string | null>(null);
+  const [acknowledgedKey, setAcknowledgedKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- probes native Face ID / BiometricPrompt hardware capability on mount without firing auth
+  const descriptorKey = `${item.signedDescriptorB64 ?? ""}:${selectedCipherId ?? ""}`;
+  const acknowledgeChanged = acknowledgedKey === descriptorKey;
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- probes native Face ID / BiometricPrompt capability and local Bitwarden scope on mount without firing auth
   useEffect(() => {
     let active = true;
     void probeBiometricVault().then((res) => {
       if (active) setBiometry(res);
     });
+    void listVaultScopeItems()
+      .then((items) => {
+        if (active) setScopeItems(items);
+      })
+      .catch(() => {
+        if (active) setScopeItems([]);
+      });
     return () => {
       active = false;
     };
   }, []);
 
-  const wysiwys = formatWysiwysGrantView({
-    exposure: "sealed",
-    lifetime: "thread",
-    targetHosts: item.targetHosts ?? [],
-    agentReason: item.reason,
-  });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- cryptographically verifies broker Ed25519 signature and re-summarizes whenever descriptor or selected item changes
+  useEffect(() => {
+    if (!item.signedDescriptorB64) return;
+    let active = true;
+    const key = `${item.signedDescriptorB64}:${selectedCipherId ?? ""}`;
+    void previewSecretDescriptor({
+      signedDescriptorB64: item.signedDescriptorB64,
+      ...(selectedCipherId ? { selectedCipherId } : {}),
+    })
+      .then((preview) => {
+        if (!active) return;
+        setPreviewState({ key, preview, error: null });
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const parsed = parseVaultNativeError(err);
+        setPreviewState({
+          key,
+          preview: null,
+          error: parsed.message || gt`Unable to verify broker signature on this device.`,
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [gt, item.signedDescriptorB64, selectedCipherId]);
+
+  const previewLoading = Boolean(item.signedDescriptorB64) && previewState?.key !== descriptorKey;
+  const verifiedPreview =
+    item.signedDescriptorB64 && previewState?.key === descriptorKey ? previewState.preview : null;
+  const previewError = !item.signedDescriptorB64
+    ? gt`Missing broker-signed descriptor. Ask the agent to retry.`
+    : previewState?.key === descriptorKey
+      ? previewState.error
+      : null;
+
+  const needsItemPicker = verifiedPreview !== null && !verifiedPreview.hasBoundItems;
+  const selectedScopeItem =
+    selectedCipherId === null
+      ? null
+      : (scopeItems.find((candidate) => candidate.itemId === selectedCipherId) ?? null);
+  const requiresChangedAck =
+    verifiedPreview !== null &&
+    (verifiedPreview.anyBoundItemChanged || selectedScopeItem?.changedSincePin === true);
+  const canApprove =
+    !submitting &&
+    biometry.available &&
+    verifiedPreview !== null &&
+    (!needsItemPicker || selectedCipherId !== null) &&
+    (!requiresChangedAck || acknowledgeChanged);
+
+  const hostsLine =
+    verifiedPreview === null
+      ? null
+      : verifiedPreview.verified.verifiedHosts.length > 0
+        ? verifiedPreview.verified.verifiedHosts.join(", ")
+        : gt`No network hosts`;
+  const verifiedItemsLine =
+    verifiedPreview !== null && verifiedPreview.verified.verifiedItems.length > 0
+      ? verifiedPreview.verified.verifiedItems.join(", ")
+      : null;
+  const unverifiedAgentNote = verifiedPreview?.verified.unverifiedAgentNote ?? null;
 
   const approveLabel =
     biometry.biometryType === "face_id"
@@ -155,7 +234,7 @@ function ZeroExposureMobileLeaseCard(props: {
         : gt`Approve with Biometrics`;
 
   const handleApprove = () => {
-    if (inFlight.current) return;
+    if (inFlight.current || !canApprove || verifiedPreview === null) return;
     if (!item.brokerRequestId || !item.signedDescriptorB64) {
       setError(gt`Missing broker-signed descriptor. Ask the agent to retry.`);
       return;
@@ -165,24 +244,19 @@ function ZeroExposureMobileLeaseCard(props: {
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
-    const verifiedSummary = `Approve ${item.label} [${wysiwys.hostsLine}]`;
-    void signBiometricApproval({
-      requestId: brokerRequestId,
-      verifiedSummary,
-      messageB64Url: signedDescriptorB64,
+    void approveSecretDescriptor({
+      brokerIdHex: verifiedPreview.broker.brokerIdHex,
+      signedDescriptorB64,
+      verdict: 1,
+      ...(needsItemPicker && selectedCipherId ? { selectedCipherId } : {}),
+      ...(requiresChangedAck ? { acknowledgeChanged } : {}),
     })
       .then(async (signed) => {
-        if (!signed.signedDecisionB64) {
-          setError(
-            gt`Hardware signature verified, but this mobile build does not yet bundle the Bitwarden vault sealer (liboni_vault_core).`,
-          );
-          return;
-        }
         const input = secretRequestAnswerInput(item, {
           type: "sealed_lease",
           brokerRequestId,
           signedDecisionB64: signed.signedDecisionB64,
-          itemLabel: item.label,
+          itemLabel: signed.resolvedItemName || item.label,
         });
         if (input === null) return;
         const result = await answer({ environmentId: props.environmentId, input });
@@ -191,7 +265,8 @@ function ZeroExposureMobileLeaseCard(props: {
         }
       })
       .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : gt`Biometric approval cancelled.`);
+        const parsed = parseVaultNativeError(err);
+        setError(parsed.message || gt`Biometric approval cancelled.`);
       })
       .finally(() => {
         inFlight.current = false;
@@ -201,15 +276,52 @@ function ZeroExposureMobileLeaseCard(props: {
 
   const handleDecline = async () => {
     if (inFlight.current) return;
-    const input = secretRequestAnswerInput(item, { type: "decline" });
-    if (input === null) return;
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
-    const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
+    const finish = () => {
       inFlight.current = false;
       setSubmitting(false);
-    });
+    };
+    let usedSignedDecline = false;
+    let reply: SecretRequestReply = { type: "decline" };
+    if (
+      verifiedPreview !== null &&
+      biometry.available &&
+      item.brokerRequestId &&
+      item.signedDescriptorB64
+    ) {
+      const signedDecline = await approveSecretDescriptor({
+        brokerIdHex: verifiedPreview.broker.brokerIdHex,
+        signedDescriptorB64: item.signedDescriptorB64,
+        verdict: 0,
+        ...(selectedCipherId ? { selectedCipherId } : {}),
+      }).catch(() => null);
+      if (signedDecline !== null) {
+        usedSignedDecline = true;
+        reply = {
+          type: "sealed_lease",
+          brokerRequestId: item.brokerRequestId,
+          signedDecisionB64: signedDecline.signedDecisionB64,
+          itemLabel: item.label,
+        };
+      }
+    }
+    const input = secretRequestAnswerInput(item, reply);
+    if (input === null) {
+      finish();
+      return;
+    }
+    let result = await answer({ environmentId: props.environmentId, input });
+    // If the broker is offline or rejected the signed decline, fall back to a plain decline
+    // so the user is never stuck with an undismissable pending lease card.
+    if (usedSignedDecline && result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+      const plainInput = secretRequestAnswerInput(item, { type: "decline" });
+      if (plainInput !== null) {
+        result = await answer({ environmentId: props.environmentId, input: plainInput });
+      }
+    }
+    finish();
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
@@ -226,21 +338,130 @@ function ZeroExposureMobileLeaseCard(props: {
         </Text>
       </View>
 
-      <View className="gap-1.5 rounded-xl border border-border bg-card p-3">
-        <Text className="font-oni-medium text-xs text-foreground">{wysiwys.exposureLabel}</Text>
-        <Text className="font-mono text-xs text-foreground-muted">
-          {gt`Hosts: ${{ hosts: wysiwys.hostsLine }}`}
-        </Text>
-        <Text className="font-sans text-xs text-foreground-muted">{wysiwys.lifetimeLabel}</Text>
-      </View>
+      {verifiedPreview !== null ? (
+        <View className="gap-1.5 rounded-xl border border-border bg-card p-3">
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="font-oni-medium text-xs text-foreground">
+              {verifiedPreview.verified.exposureLabel}
+            </Text>
+            <Text className="font-mono text-[11px] text-foreground-muted">
+              {verifiedPreview.verified.brokerMode}
+            </Text>
+          </View>
+          {verifiedItemsLine !== null ? (
+            <Text className="font-oni-medium text-xs text-foreground">
+              {gt`Item: ${{ item: verifiedItemsLine }}`}
+            </Text>
+          ) : null}
+          <Text className="font-mono text-xs text-foreground-muted">
+            {gt`Hosts: ${{ hosts: hostsLine ?? "" }}`}
+          </Text>
+          <Text className="font-sans text-xs text-foreground-muted">
+            {verifiedPreview.verified.lifetimeLabel}
+          </Text>
+        </View>
+      ) : previewLoading ? (
+        <View className="gap-1 rounded-xl border border-border bg-card p-3">
+          <Text className="font-sans text-xs text-foreground-muted">
+            {gt`Verifying broker signature…`}
+          </Text>
+        </View>
+      ) : (
+        <View className="gap-1 rounded-xl border border-danger-border bg-danger/10 p-3">
+          <Text className="font-oni-medium text-xs text-danger-foreground">
+            {gt`Broker descriptor not verified`}
+          </Text>
+          <Text className="font-sans text-xs text-danger-foreground">
+            {previewError ??
+              gt`Pair this device with your broker in Settings → Agents → Secret providers before approving leases.`}
+          </Text>
+        </View>
+      )}
 
-      {wysiwys.unverifiedAgentNote ? (
+      {needsItemPicker ? (
+        <View className="gap-2 rounded-xl border border-border bg-card p-3">
+          <Text className="font-oni-medium text-xs text-foreground">
+            {gt`Select Bitwarden item`}
+          </Text>
+          {scopeItems.length > 0 ? (
+            <View className="flex-row flex-wrap gap-2">
+              {scopeItems.map((candidate) => {
+                const hasDuplicateName =
+                  scopeItems.filter((other) => other.name === candidate.name).length > 1;
+                const disambiguator = hasDuplicateName
+                  ? candidate.folderName ||
+                    candidate.orgName ||
+                    candidate.hosts[0] ||
+                    candidate.itemId.slice(0, 8)
+                  : null;
+                const baseLabel = disambiguator
+                  ? `${candidate.name} · ${disambiguator}`
+                  : candidate.name;
+                return (
+                  <Chip
+                    key={candidate.itemId}
+                    label={candidate.changedSincePin ? `${baseLabel} (${gt`changed`})` : baseLabel}
+                    size="small"
+                    selected={candidate.itemId === selectedCipherId}
+                    disabled={submitting}
+                    onPress={() => {
+                      setSelectedCipherId(candidate.itemId);
+                      setError(null);
+                    }}
+                  />
+                );
+              })}
+            </View>
+          ) : (
+            <Text className="font-sans text-xs text-foreground-muted">
+              {gt`No synced Bitwarden scope items on this device. Sync your vault in Settings → Agents → Secret providers first.`}
+            </Text>
+          )}
+        </View>
+      ) : null}
+
+      {requiresChangedAck ? (
+        <View className="gap-2 rounded-xl border border-warning-border bg-warning p-3">
+          <Text className="font-oni-medium text-xs text-warning-foreground">
+            {gt`Secret item changed since pinning`}
+          </Text>
+          <Text className="font-sans text-xs text-warning-foreground">
+            {gt`Confirm that you expect this rotated Bitwarden value before granting access.`}
+          </Text>
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: acknowledgeChanged, disabled: submitting }}
+            disabled={submitting}
+            className="flex-row items-center gap-2 py-1"
+            onPress={() =>
+              setAcknowledgedKey((prev) => (prev === descriptorKey ? null : descriptorKey))
+            }
+          >
+            <View
+              className={`h-4 w-4 items-center justify-center rounded border ${
+                acknowledgeChanged
+                  ? "border-foreground bg-foreground"
+                  : "border-warning-foreground bg-transparent"
+              }`}
+            >
+              {acknowledgeChanged ? (
+                <Text className="font-oni-bold text-[10px] text-background">✓</Text>
+              ) : null}
+            </View>
+            <Text className="flex-1 font-oni-medium text-xs text-warning-foreground">
+              {gt`I verified this changed Bitwarden item`}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {unverifiedAgentNote ? (
         <View className="gap-0.5">
           <Text className="font-oni-medium text-xs text-foreground-muted">
             {gt`Agent note (unverified)`}
           </Text>
           <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
-            {wysiwys.unverifiedAgentNote}
+            {unverifiedAgentNote}
           </Text>
         </View>
       ) : null}
@@ -259,7 +480,7 @@ function ZeroExposureMobileLeaseCard(props: {
         label={approveLabel}
         tone="primary"
         fullWidth
-        disabled={submitting || !biometry.available}
+        disabled={!canApprove}
         loading={submitting}
         onPress={handleApprove}
       />

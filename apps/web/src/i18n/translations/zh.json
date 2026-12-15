@@ -8788,8 +8788,8 @@
   "bbcecf4812943489": "更新",
   "0f653542ff9c0cae": ["为 ", ["serverLabel"], " ", ["action"]],
   "048a22fa4de22f96": "请在那台机器上更新桌面应用以更新此服务器。",
-  "8b78e8fb13d395e4": "未命名小节",
   "c99dada618af798a": "简介",
+  "8b78e8fb13d395e4": "未命名小节",
   "e30ea3a67b2af286": ["本机专用：", ["markers"]],
   "d016468aeddc1f00": "（空）",
   "00e6389e6909c28c": "在所有机器间共享小节",
@@ -11174,11 +11174,15 @@
   "1343fa5222d5cc68": "Zero-Exposure",
   "dff48450eeb5c241": "Queued for Morning Digest",
   "86217d2c339a91a6": "Agent note (unverified):",
+  "c3b6e611331b71e4": "凭据条目",
   "6b101d7f35abe6e9": "Exposure",
   "70d33fdee61af6c5": "Pinned hosts",
   "8ad8e36589d5f16d": "Lifetime",
-  "69afdda3fb168ea3": "Approve with Touch ID via Onicode Approver or Face ID on your paired phone.",
+  "5e903ad8b646ff26": "已更改",
+  "aa52869d48ea2c15": "在此 Mac 上使用 Touch ID 或在已配对的手机上使用 Face ID 批准。",
+  "d2058c665a540217": "在已配对手机上使用 Face ID 批准，或在「设置 → 密钥」中同步 Bitwarden 以启用 Mac Touch ID。",
   "d11234c744676a1e": ["显示", ["label"]],
+  "7aa48edaaad00ba2": "此 Bitwarden 条目自固定以来已更改。批准前请确认你预期此轮换后的密钥。",
   "6711c473686e0a6d": [
     "发送到",
     " ",
@@ -11202,6 +11206,7 @@
       "v": "v"
     }
   ],
+  "10b11c6a42b6f939": "使用 Touch ID 批准",
   "993dcd04611f9571": "安全保存",
   "37369a29116b293b": "返回子智能体列表",
   "c4e024a0269050de": ["删除侧聊“", ["title"], "”？"],
@@ -19988,7 +19993,9 @@
   "d889b11010134a16": "已在本地覆盖",
   "c43a49756f9f1333": "共享配置文件",
   "3c99f6570374198e": "默认",
+  "f62879f2969f5c26": "无法在此检出中覆盖",
   "678eb1d78f94aa45": "无法在本机覆盖",
+  "b3f86ce10b027384": "无法重置为共享仓库设置",
   "108f48fc55587241": "无法重置为共享配置文件",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -22295,40 +22302,111 @@
   "bd08b2a44eec87d0": "Could not revoke grants",
   "603f26c01c08d18e": "8h Overnight Pass created",
   "5fb086d0d8bd4dcb": "Overnight Pass crypto-shredded",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
-  "0849e0cded477b34": "Separate-UID broker holding hardware-approved Bitwarden leases in RAM. Secret values never enter agent or model context.",
-  "c1efd121979da97c": "Running (dev)",
-  "5c02552052d3cc47": "Running (isolated UID)",
-  "a47be7a0c7b9d215": "Install with `sudo onicode-broker install` or start dev mode with `onicode-broker serve --dev`.",
+  "92274c87ce5f86c0": "已配对 Mac Touch ID 审批器",
+  "2fdccc4f5405e14e": ["验证码 ", ["sas"]],
+  "dddbe2d7b11211aa": "在终端中确认配对",
+  "c78cfbcfc58b7d8f": "使用 Touch ID 提示中显示的 6 位 SAS 验证码运行下方命令。",
+  "fe52b0ea0879496c": "无法配对 Mac 审批器",
+  "0e18f93cbe3f2c7c": ["已配对 ", ["device"]],
+  "7d5cef08ae708933": "同步 Bitwarden 密码库需要 localhost、HTTPS、Tailscale 或 SSH 隧道。",
+  "3953eb83aa71c4df": ["已同步 ", ["count"], " 个 Bitwarden 条目"],
+  "252359ea798d31b5": "已将签名目录发布到代理。",
+  "fb0250227430cc33": "已将保管库范围本地同步到 Onicode Approver。",
+  "91c4257d984d6e75": "需要双重验证。请在下方输入你的 2FA 验证码。",
+  "031c5ca0c688fe7c": "零暴露 Bitwarden 代理",
+  "6fca7aec97966725": "经硬件批准的 Bitwarden 密钥租约仅保存在代理内存中。保管库密钥和明文密钥绝不进入代理或模型上下文。",
+  "69b408175d8e00fd": "可升级",
+  "dceda3199e5a3a4d": [["count"], " 个范围条目"],
+  "e49886f521295c3e": "已复制命令",
+  "9cf4d5aa7762b02f": "已撤销",
+  "c62678df59fc5dff": "已配对",
+  "65941298f076b0e0": ["计数器 ", ["count"]],
   "0e646f6fd36d63d1": "Unattended",
   "304b30d8f98d6fe8": "No external hosts",
   "1dbacc7329de245a": [["used"], "/", ["max"], " reqs"],
   "3dea043465d3d105": "(Tier A · individual biometric required)",
   "0cae8c6b08281c9a": "(Tier B)",
   "cd34751954c4050c": "No hosts",
+  "44a28f255ea3ef5d": "代理配对二维码",
+  "e6cef9859ddb441e": "已复制配对 URI",
+  "b71f07e27501d16c": "运行中 · 隔离 UID",
+  "a5bd5700d4ea0652": "运行中 · 托管模式",
+  "39f8cfd4dd2ef108": "运行中 · 开发模式",
+  "f512d4b94030e10c": "身份验证器应用 (TOTP)",
+  "2141a2e91982916e": "电子邮件验证码",
+  "e32a96f7f2b2eaf2": "Duo",
+  "6234f27fb4c359e0": "YubiKey OTP",
+  "2d65c467895061bf": ["提供方 ", ["provider"]],
   "d298ff8a0424837b": "Revoke all",
   "1b75828544873679": "Broker daemon",
-  "c2c54891a4aacd51": [
-    "Paired approvers: ",
+  "21e6b8c4077d47a9": [
+    "已配对审批器：",
     {
       "i": 1,
       "v": "v"
     },
-    " · Active grants:",
+    " · 活动租约：",
     " ",
     {
       "i": 2,
       "v": "v"
     },
-    " · Audit entries: ",
+    " · 审计条目：",
+    " ",
     {
       "i": 3,
       "v": "v"
     }
   ],
+  "0033c9751df9945f": [
+    "正在托管模式下开箱运行。如需独立 UID 操作系统隔离，请运行",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "。"
+  ],
+  "ea35849a9504e173": [
+    "代理守护进程离线。请检查日志或使用",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 安装隔离模式。"
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
+  "95d2bd894325ad56": "硬件审批器与 Bitwarden 保管库",
+  "2e7159762b6dec0a": [
+    "本地 Touch ID 审批器已就绪",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "。配对此 Mac 或手机即可使用硬件生物识别批准租约并同步 Bitwarden。"
+  ],
+  "34ebc27b93603f5a": "配对你的 iOS 或 Android 设备，使用 Face ID 或生物识别批准零暴露 Bitwarden 租约。",
+  "65fe102cb781a2d4": "配对此 Mac",
+  "0a21dfe2172f1a39": "同步 Bitwarden",
+  "3677f46b6a2bc158": "配对手机",
+  "7fca8431944f2891": "在终端中确认代理配对",
+  "860536f38d101662": "将占位符替换为 Touch ID 提示中显示的 6 位 SAS 验证码。",
   "f854a6bdf7e17f7d": "Morning Digest",
+  "1a07d69f1bd4ede0": "配对硬件审批器",
+  "52565b281799c27a": "在 Onicode Mobile 中扫描此二维码或粘贴配对 URI，然后输入手机上显示的 6 位验证码。",
+  "4b4c412e739e6e7d": "6 位验证码 (SAS)",
+  "b8585a2fa8b6d13a": "确认配对",
+  "254efcd762a64e51": "同步 Bitwarden 保管库",
+  "59977f630da3502c": "凭据通过本地 Onicode Approver 进行只读认证并封装在 Mac 钥匙串中。保管库密钥和明文密钥绝不由 Onicode Server 存储，也绝不暴露给代理。",
+  "65592ec105e60e87": "Bitwarden 服务器 URL",
+  "effdcd633af15789": "邮箱",
+  "d6325cbcf878c003": "主密码",
+  "5325c26cf217667c": "API 密钥",
+  "6487464f6e862a22": "客户端密钥",
+  "1ef79e9093b542d6": "验证码",
+  "24b2048d8c535982": "同步并发布目录",
   "91cc78b8513ee55c": [["domains"], " 和 ", ["last"]],
   "ef7f1a8e77e6e07d": [
     [
@@ -22446,6 +22524,11 @@
   "2cd5344147152fed": "请连接所选工作副本，或更新它们所在的环境，以保存项目覆盖设置。",
   "7adfab5b775b2fbe": ["连接 ", ["environment"], " 以保存此设置。"],
   "12036a935185b94f": "连接一个环境以保存此设置。",
+  "6a695326dd1f2232": [
+    "已在 ",
+    ["environments"],
+    " 本地更新，但由于所有已连接的设备都在本地覆盖了此设置，共享配置未更新。请重置本地覆盖以恢复同步。"
+  ],
   "a13bf104e9658b64": "请连接所选工作副本，或更新它们所在的环境，以重置此覆盖设置。",
   "ccbf9b85953438d9": "请连接这些环境以重置覆盖设置。",
   "bb07d11abf370eed": "后台策略详情",
@@ -22724,6 +22807,7 @@
     " 上不可用。请选择该环境，再单独为它选择模型。"
   ],
   "b5550427288c7e1b": "此连接无权修改这些设置。",
+  "8b0e3c386f79d141": "已本地保存；共享配置未更新",
   "1c87438d92076772": ["无法在 ", ["label"], " 上保存：", ["message"]],
   "ec5403735cffbcd4": "无法开始录制快捷键。",
   "d5b3aa8dfac0544b": "请在快捷键中添加字母、数字或功能键。",
@@ -24267,6 +24351,6 @@
   "bbf04c5214fca9bb": "发送方式",
   "4b4347a583a51a97": "需要你",
   "2b33fbdee40824e8": "需要你",
-  "94d9357656f20c22": ["等待你操作 · ",["tasks"]],
+  "94d9357656f20c22": ["等待你操作 · ", ["tasks"]],
   "b1ce6149856a7fd3": "等待你操作"
 }

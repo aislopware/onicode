@@ -44,6 +44,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
+import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
@@ -85,6 +86,39 @@ describe("AntigravityAdapterV2 flavor", () => {
       assert.strictEqual(yield* flavor.onicodeDelivery!, "plugin");
     }),
   );
+
+  it("classifies sign-in and transport prompt failures", () => {
+    const signIn = flavor.promptFailure?.(
+      new EffectAcpErrors.AcpTransportError({
+        detail: ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+        cause: "no browser",
+      }),
+    );
+    assert.equal(signIn?.class, "permission_error");
+
+    const noBrowser = flavor.promptFailure?.(
+      EffectAcpErrors.AcpRequestError.internalError("No browser is available here to sign in."),
+    );
+    assert.equal(noBrowser?.class, "permission_error");
+    assert.equal(noBrowser?.code, "-32603");
+
+    const auth = flavor.promptFailure?.(
+      new EffectAcpErrors.AcpRequestError({ code: -32000, errorMessage: "Auth required" }),
+    );
+    assert.equal(auth?.class, "permission_error");
+    assert.equal(auth?.code, "-32000");
+
+    const transport = flavor.promptFailure?.(
+      new EffectAcpErrors.AcpTransportError({ detail: "pipe closed", cause: "EOF" }),
+    );
+    assert.equal(transport?.class, "transport_error");
+
+    const provider = flavor.promptFailure?.(
+      EffectAcpErrors.AcpRequestError.internalError("upstream error"),
+    );
+    assert.equal(provider?.class, "provider_error");
+    assert.equal(provider?.code, "-32603");
+  });
 });
 
 describe("AntigravityAdapterV2 reads outside the thread's folders", () => {

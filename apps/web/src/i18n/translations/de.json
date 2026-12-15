@@ -9527,8 +9527,8 @@
   "bbcecf4812943489": "Aktualisieren",
   "0f653542ff9c0cae": [["action"], " für ", ["serverLabel"]],
   "048a22fa4de22f96": "Aktualisiere die Desktop-App auf diesem Rechner, um diesen Server zu aktualisieren.",
-  "8b78e8fb13d395e4": "Unbenannter Abschnitt",
   "c99dada618af798a": "Einleitung",
+  "8b78e8fb13d395e4": "Unbenannter Abschnitt",
   "e30ea3a67b2af286": ["Rechnerspezifisch: ", ["markers"]],
   "d016468aeddc1f00": "(leer)",
   "00e6389e6909c28c": "Abschnitte auf allen Rechnern teilen",
@@ -12122,11 +12122,15 @@
   "1343fa5222d5cc68": "Zero-Exposure",
   "dff48450eeb5c241": "Queued for Morning Digest",
   "86217d2c339a91a6": "Agent note (unverified):",
+  "c3b6e611331b71e4": "Geheimniseintrag",
   "6b101d7f35abe6e9": "Exposure",
   "70d33fdee61af6c5": "Pinned hosts",
   "8ad8e36589d5f16d": "Lifetime",
-  "69afdda3fb168ea3": "Approve with Touch ID via Onicode Approver or Face ID on your paired phone.",
+  "5e903ad8b646ff26": "geändert",
+  "aa52869d48ea2c15": "Mit Touch ID auf diesem Mac oder Face ID auf deinem gekoppelten Smartphone genehmigen.",
+  "d2058c665a540217": "Mit Face ID auf deinem gekoppelten Smartphone genehmigen oder Bitwarden unter Einstellungen → Geheimnisse synchronisieren, um Mac Touch ID zu aktivieren.",
   "d11234c744676a1e": [["label"], " anzeigen"],
+  "7aa48edaaad00ba2": "Dieses Bitwarden-Element wurde seit dem Anheften geändert. Bestätige vor dem Genehmigen, dass das rotierte Geheimnis erwartet wird.",
   "6711c473686e0a6d": [
     "Geht an",
     " ",
@@ -12150,6 +12154,7 @@
       "v": "v"
     }
   ],
+  "10b11c6a42b6f939": "Mit Touch ID genehmigen",
   "993dcd04611f9571": "Sicher speichern",
   "37369a29116b293b": "Zurück zu Subagenten",
   "c4e024a0269050de": ["Nebenchat „", ["title"], "“ löschen?"],
@@ -21450,7 +21455,9 @@
   "d889b11010134a16": "Lokal überschrieben",
   "c43a49756f9f1333": "Geteiltes Profil",
   "3c99f6570374198e": "Standard",
+  "f62879f2969f5c26": "Konnte in diesem Checkout nicht überschrieben werden",
   "678eb1d78f94aa45": "Konnte auf diesem Rechner nicht überschrieben werden",
+  "b3f86ce10b027384": "Konnte nicht auf das geteilte Repository zurückgesetzt werden",
   "108f48fc55587241": "Konnte nicht auf das geteilte Profil zurückgesetzt werden",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -23842,40 +23849,111 @@
   "bd08b2a44eec87d0": "Could not revoke grants",
   "603f26c01c08d18e": "8h Overnight Pass created",
   "5fb086d0d8bd4dcb": "Overnight Pass crypto-shredded",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
-  "0849e0cded477b34": "Separate-UID broker holding hardware-approved Bitwarden leases in RAM. Secret values never enter agent or model context.",
-  "c1efd121979da97c": "Running (dev)",
-  "5c02552052d3cc47": "Running (isolated UID)",
-  "a47be7a0c7b9d215": "Install with `sudo onicode-broker install` or start dev mode with `onicode-broker serve --dev`.",
+  "92274c87ce5f86c0": "Mac Touch ID-Genehmiger gekoppelt",
+  "2fdccc4f5405e14e": ["Bestätigungscode ", ["sas"]],
+  "dddbe2d7b11211aa": "Kopplung im Terminal bestätigen",
+  "c78cfbcfc58b7d8f": "Führe den folgenden Befehl mit dem 6-stelligen SAS-Code aus der Touch ID-Abfrage aus.",
+  "fe52b0ea0879496c": "Mac-Genehmiger konnte nicht gekoppelt werden",
+  "0e18f93cbe3f2c7c": [["device"], " gekoppelt"],
+  "7d5cef08ae708933": "Die Bitwarden-Tresor-Synchronisierung erfordert localhost, HTTPS, Tailscale oder einen SSH-Tunnel.",
+  "3953eb83aa71c4df": [["count"], " Bitwarden-Elemente synchronisiert"],
+  "252359ea798d31b5": "Signierter Katalog beim Broker veröffentlicht.",
+  "fb0250227430cc33": "Tresorbereich lokal mit Onicode Approver synchronisiert.",
+  "91c4257d984d6e75": "Zwei-Faktor-Verifizierung erforderlich. Gib unten deinen 2FA-Code ein.",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "6fca7aec97966725": "Hardware-genehmigte Bitwarden-Geheimnis-Leases werden strikt im Broker-RAM gehalten. Tresorschlüssel und Klartext-Geheimnisse gelangen niemals in den Agenten- oder Modellkontext.",
+  "69b408175d8e00fd": "Upgrade verfügbar",
+  "dceda3199e5a3a4d": [["count"], " Elemente im Bereich"],
+  "e49886f521295c3e": "Befehl kopiert",
+  "9cf4d5aa7762b02f": "Widerrufen",
+  "c62678df59fc5dff": "Gekoppelt",
+  "65941298f076b0e0": ["Zähler ", ["count"]],
   "0e646f6fd36d63d1": "Unattended",
   "304b30d8f98d6fe8": "No external hosts",
   "1dbacc7329de245a": [["used"], "/", ["max"], " reqs"],
   "3dea043465d3d105": "(Tier A · individual biometric required)",
   "0cae8c6b08281c9a": "(Tier B)",
   "cd34751954c4050c": "No hosts",
+  "44a28f255ea3ef5d": "QR-Code für Broker-Kopplung",
+  "e6cef9859ddb441e": "Kopplungs-URI kopiert",
+  "b71f07e27501d16c": "Aktiv · Isolierte UID",
+  "a5bd5700d4ea0652": "Aktiv · Verwaltet",
+  "39f8cfd4dd2ef108": "Aktiv · Dev",
+  "f512d4b94030e10c": "Authenticator-App (TOTP)",
+  "2141a2e91982916e": "E-Mail-Code",
+  "e32a96f7f2b2eaf2": "Duo",
+  "6234f27fb4c359e0": "YubiKey OTP",
+  "2d65c467895061bf": ["Anbieter ", ["provider"]],
   "d298ff8a0424837b": "Revoke all",
   "1b75828544873679": "Broker daemon",
-  "c2c54891a4aacd51": [
-    "Paired approvers: ",
+  "21e6b8c4077d47a9": [
+    "Gekoppelte Genehmiger: ",
     {
       "i": 1,
       "v": "v"
     },
-    " · Active grants:",
+    " · Aktive Freigaben:",
     " ",
     {
       "i": 2,
       "v": "v"
     },
-    " · Audit entries: ",
+    " · Audit-Einträge:",
+    " ",
     {
       "i": 3,
       "v": "v"
     }
   ],
+  "0033c9751df9945f": [
+    "Läuft standardmäßig im verwalteten Modus. Für OS-Isolation mit eigener UID führe",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aus."
+  ],
+  "ea35849a9504e173": [
+    "Der Broker-Daemon ist offline. Prüfe die Protokolle oder installiere den isolierten Modus mit",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
+  "95d2bd894325ad56": "Hardware-Genehmiger & Bitwarden-Tresor",
+  "2e7159762b6dec0a": [
+    "Lokaler Touch ID-Genehmiger bereit",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Kopple diesen Mac oder ein Smartphone, um Leases zu genehmigen und Bitwarden mit Hardware-Biometrie zu synchronisieren."
+  ],
+  "34ebc27b93603f5a": "Kopple dein iOS- oder Android-Gerät, um Zero-Exposure-Bitwarden-Leases mit Face ID oder Biometrie zu genehmigen.",
+  "65fe102cb781a2d4": "Diesen Mac koppeln",
+  "0a21dfe2172f1a39": "Bitwarden synchronisieren",
+  "3677f46b6a2bc158": "Smartphone koppeln",
+  "7fca8431944f2891": "Broker-Kopplung im Terminal bestätigen",
+  "860536f38d101662": "Ersetze den Platzhalter durch den 6-stelligen SAS-Code aus deiner Touch ID-Abfrage.",
   "f854a6bdf7e17f7d": "Morning Digest",
+  "1a07d69f1bd4ede0": "Hardware-Genehmiger koppeln",
+  "52565b281799c27a": "Scanne diesen QR-Code oder füge die Kopplungs-URI in Onicode Mobile ein und gib dann den 6-stelligen Bestätigungscode ein, der auf deinem Smartphone angezeigt wird.",
+  "4b4c412e739e6e7d": "6-stelliger Bestätigungscode (SAS)",
+  "b8585a2fa8b6d13a": "Kopplung bestätigen",
+  "254efcd762a64e51": "Bitwarden-Tresor synchronisieren",
+  "59977f630da3502c": "Anmeldedaten authentifizieren schreibgeschützt über deinen lokalen Onicode Approver und werden im Mac-Schlüsselbund versiegelt. Tresorschlüssel und Klartext-Geheimnisse werden niemals von Onicode Server gespeichert oder Agenten offengelegt.",
+  "65592ec105e60e87": "Bitwarden-Server-URL",
+  "effdcd633af15789": "E-Mail",
+  "d6325cbcf878c003": "Master-Passwort",
+  "5325c26cf217667c": "API-Schlüssel",
+  "6487464f6e862a22": "Client-Geheimnis",
+  "1ef79e9093b542d6": "Bestätigungscode",
+  "24b2048d8c535982": "Synchronisieren & Katalog veröffentlichen",
   "91cc78b8513ee55c": [["domains"], " und ", ["last"]],
   "ef7f1a8e77e6e07d": [
     [
@@ -24001,6 +24079,11 @@
   "2cd5344147152fed": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um eine Projektüberschreibung zu speichern.",
   "7adfab5b775b2fbe": ["Verbinde ", ["environment"], ", um diese Einstellung zu speichern."],
   "12036a935185b94f": "Verbinde eine Umgebung, um diese Einstellung zu speichern.",
+  "6a695326dd1f2232": [
+    "Lokal auf ",
+    ["environments"],
+    " aktualisiert, aber das geteilte Profil wurde nicht aktualisiert, da jeder verbundene Rechner diese Einstellung lokal überschreibt. Setze lokale Überschreibungen zurück, um zu synchronisieren."
+  ],
   "a13bf104e9658b64": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um diese Überschreibung zurückzusetzen.",
   "ccbf9b85953438d9": "Verbinde die Umgebungen, um diese Überschreibungen zurückzusetzen.",
   "bb07d11abf370eed": "Details zur Hintergrundrichtlinie",
@@ -24279,6 +24362,7 @@
     " nicht verfügbar. Wähle diese Umgebung, um ihr Modell separat festzulegen."
   ],
   "b5550427288c7e1b": "Dieser Verbindung fehlt die Berechtigung, diese Einstellungen zu ändern.",
+  "8b0e3c386f79d141": "Lokal gespeichert; geteiltes Profil nicht aktualisiert",
   "1c87438d92076772": ["Speichern auf ", ["label"], " fehlgeschlagen: ", ["message"]],
   "ec5403735cffbcd4": "Aufnahme des Tastenkürzels konnte nicht gestartet werden.",
   "d5b3aa8dfac0544b": "Füge deinem Tastenkürzel einen Buchstaben, eine Ziffer oder eine Funktionstaste hinzu.",
@@ -25971,6 +26055,6 @@
   "bbf04c5214fca9bb": "Zustellung",
   "4b4347a583a51a97": "Braucht dich",
   "2b33fbdee40824e8": "Braucht dich",
-  "94d9357656f20c22": ["Wartet auf dich · ",["tasks"]],
+  "94d9357656f20c22": ["Wartet auf dich · ", ["tasks"]],
   "b1ce6149856a7fd3": "Wartet auf dich"
 }

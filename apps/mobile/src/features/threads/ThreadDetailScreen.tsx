@@ -796,6 +796,7 @@ function ThreadDetailBody(
     }
     setGoalCommandPending(false);
   };
+  const onCloseBackground = props.onCloseBackground;
   const tasks = props.selectedThread.pendingBackgroundTasks;
   const { userAction, background } = splitPendingBackgroundWork(tasks, messages);
   const extensionStatus = props.extensionStatuses?.length
@@ -853,7 +854,7 @@ function ThreadDetailBody(
               .join(", ")}`,
       onOpen: () => {
         Keyboard.dismiss();
-        props.onCloseBackground?.();
+        onCloseBackground?.();
         navigation.navigate("ThreadBackgroundWork", {
           environmentId: props.environmentId,
           threadId: props.selectedThread.id,
@@ -870,7 +871,7 @@ function ThreadDetailBody(
     };
   };
   // The background line shows only while its toggle is on; the user's line always shows.
-  const backgroundLine = props.onCloseBackground ? workLine("background", background, true) : null;
+  const backgroundLine = onCloseBackground ? workLine("background", background, true) : null;
   const userActionLine = workLine("user-action", userAction, backgroundLine === null);
   const lifecycleLine = ((): ThreadStatusLineModel | null => {
     if (contentPresentationKind !== "ready" || !(lifecycleSnoozed || settled || woke)) return null;

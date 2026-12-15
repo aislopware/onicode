@@ -124,4 +124,53 @@ describe("device prelude", () => {
         assert.deepStrictEqual(snap.args, [{ interactiveOnly: true }]);
       }),
   );
+
+  it.effect(
+    "sends perf, network, audit, events, trace, artifacts and capabilities with expected args",
+    () =>
+      Effect.gen(function* () {
+        const calls = yield* sent(`
+        await device.command.perf({ area: "frames" });
+        await device.command.perf({ area: "cpu", subject: "profile", action: "start", kind: "xctrace", template: "Time Profiler" });
+        await device.command.network({ action: "dump", include: "headers" });
+        await device.command.audit();
+        await device.command.events(null, { deviceId: "U1" });
+        await device.command.trace({ action: "start", path: "./s.trace" });
+        await device.command.artifacts();
+        await device.command.capabilities();
+        await device.command.debugSymbols({ artifact: "./a.ips", dsym: "./App.dSYM" });
+        await device.command.metroReload({ metroPort: 8081 });
+        await device.iosDiag({ op: "fps", duration_secs: 5 });
+      `);
+        assert.deepStrictEqual(
+          calls.map((call) => call.op),
+          [
+            "device.command.perf",
+            "device.command.perf",
+            "device.command.network",
+            "device.command.audit",
+            "device.command.events",
+            "device.command.trace",
+            "device.command.artifacts",
+            "device.command.capabilities",
+            "device.command.debugSymbols",
+            "device.command.metroReload",
+            "device.iosDiag",
+          ],
+        );
+        assert.deepStrictEqual(calls[0]?.args, { args: [{ area: "frames" }] });
+        assert.deepStrictEqual(calls[1]?.args, {
+          args: [
+            {
+              area: "cpu",
+              subject: "profile",
+              action: "start",
+              kind: "xctrace",
+              template: "Time Profiler",
+            },
+          ],
+        });
+        assert.deepStrictEqual(calls[4]?.args, { args: [null, { deviceId: "U1" }] });
+      }),
+  );
 });

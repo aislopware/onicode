@@ -85,6 +85,7 @@ import {
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
+import { APP_CONTEXT_DELTA_HEADER } from "@onicode/provider-core/server/appContextPrefix";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 
@@ -610,6 +611,100 @@ describe("ClaudeAdapterV2 standing instructions", () => {
       assert.isAtLeast(at, from, line);
       from = at + line.length;
     }
+  });
+});
+
+describe("ClaudeAdapterV2 query options (Onicode)", () => {
+  it("passes the thread's other folders, every --add-dir and --plugin-dir launch directory, and installed plugins to Claude, but no --mcp-config", () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-add-dir",
+      resume: false,
+      cwd: "/workspace",
+      workspace: {
+        folders: [{ name: "api", path: "/repos/api", isGitRepository: true }],
+        extraRoots: ["/repos/api"],
+      },
+      attachmentsDir: "/attachments",
+      settings: {
+        ...AUTO_COMPACT_CLAUDE_SETTINGS,
+        launchArgs:
+          '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --mcp-config ./servers.json --append-system-prompt "--plugin-dir=./prompt"',
+      },
+      pluginViews: ["/plugins/views/claude/kit/abc"],
+    });
+    assert.deepEqual(options.additionalDirectories, [
+      "/workspace",
+      "/repos/api",
+      "/attachments",
+      "../apps",
+      "../lib",
+      "/shared",
+    ]);
+    assert.isUndefined(options.extraArgs?.["add-dir"]);
+    // Workspace folders move to Turn-1 appContext so snapshotted system prompts stay static.
+    const systemPrompt = options.systemPrompt as {
+      readonly append?: string;
+      readonly snapshot?: boolean;
+      readonly excludeDynamicSections?: boolean;
+    };
+    assert.notInclude(systemPrompt.append ?? "", "<workspace_folders>");
+    assert.isTrue(systemPrompt.snapshot);
+    assert.isTrue(systemPrompt.excludeDynamicSections);
+    const dynamicContext = ClaudeAdapterV2.claudeDynamicAppContext({
+      runtimePolicy: {
+        cwd: "/workspace",
+        workspace: {
+          folders: [
+            { name: "web", path: "/workspace", isGitRepository: true },
+            { name: "api", path: "/repos/api", isGitRepository: true },
+          ],
+          extraRoots: ["/repos/api"],
+        },
+      },
+      capabilities: new Set(["code-mode", "device", "browser-use", "preview-driver"]),
+    });
+    const workspaceEntry = dynamicContext.find((entry) => entry.key === "workspace_folders");
+    assert.include(
+      workspaceEntry?.text ?? "",
+      "<workspace_folders>\nThis project spans several folders.",
+    );
+    assert.include(
+      workspaceEntry?.text ?? "",
+      "- api (Git repository): /repos/api\n</workspace_folders>",
+    );
+    const surfacesEntry = dynamicContext.find((entry) => entry.key === "code_mode_surfaces");
+    assert.include(surfacesEntry?.text ?? "", "`device.*`");
+    assert.include(surfacesEntry?.text ?? "", "browser: for browser work");
+    const resumed = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-resumed-static",
+      resume: true,
+      cwd: "/other-workspace",
+    });
+    const resumedPrompt = resumed.systemPrompt as {
+      readonly snapshot?: boolean;
+      readonly excludeDynamicSections?: boolean;
+    };
+    assert.isTrue(resumedPrompt.snapshot);
+    assert.isTrue(resumedPrompt.excludeDynamicSections);
+    assert.deepEqual(options.plugins, [
+      { type: "local", path: "./a" },
+      { type: "local", path: "./b.zip" },
+      // Onicode serves an installed plugin's MCP servers itself.
+      { type: "local", path: "/plugins/views/claude/kit/abc", skipMcpDiscovery: true },
+    ]);
+    assert.isUndefined(options.extraArgs?.["plugin-dir"]);
+    assert.isUndefined(options.extraArgs?.["mcp-config"]);
+    const bare = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-bare-plugin-dir",
+      resume: false,
+      cwd: "/workspace",
+      settings: { ...AUTO_COMPACT_CLAUDE_SETTINGS, launchArgs: "--plugin-dir --verbose" },
+    });
+    assert.isUndefined(bare.plugins);
+    assert.isNull(bare.extraArgs?.["plugin-dir"]);
   });
 });
 
@@ -3694,6 +3789,594 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* TestClock.adjust("10 seconds");
         assert.deepEqual(moves, []);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #38284 an MCP app's update-model-context note must reach Claude's next turn
+  it.effect("sends MCP app model context with the next Claude turn", () =>
+    Effect.gen(function* () {
+      const backgrounding = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        freshQueueOnReopen: true,
+        backgroundTasks: () =>
+          Deferred.succeed(backgrounding, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(true),
+          ),
+      });
+      type Note = { readonly key: string; readonly text: string; readonly lineDelta?: true };
+      const noteSetAt = "2026-11-23T14:02:17.000Z";
+      const runTurn = Effect.fnUntraced(function* (
+        ordinal: number,
+        note: string,
+        extra: ReadonlyArray<Note> = [],
+        text = "What did the app report?",
+        modelSelection?: ModelSelection,
+      ) {
+        const offered = harness.offeredMessages.length;
+        yield* harness.runtime.startTurn({
+          ...makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`mcp-app-context-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text,
+            attachments: [],
+            ...(modelSelection === undefined ? {} : { modelSelection }),
+          }),
+          appContext: [{ key: "mcp_app_item-1", text: note, updatedAt: noteSetAt }, ...extra],
+        });
+        return lastOffered(offered);
+      });
+      // Fails when the call offered no prompt, so a notInclude cannot read an older one.
+      const lastOffered = (before: number) => {
+        assert.equal(harness.offeredMessages.length, before + 1);
+        const content = harness.offeredMessages.at(-1)?.message.content;
+        return typeof content === "string"
+          ? content
+          : (content ?? []).map((block) => (block.type === "text" ? block.text : "")).join("\n");
+      };
+      const steer = Effect.fnUntraced(function* (
+        ordinal: number,
+        note: string,
+        extra: ReadonlyArray<Note> = [],
+      ) {
+        const attemptId = `mcp-app-context-${ordinal}`;
+        const offered = harness.offeredMessages.length;
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: RunId.make(`run-${attemptId}`),
+          providerThread: harness.providerThread,
+          providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(`steer-${attemptId}-${harness.offeredMessages.length}`),
+            text: "What did the app report now?",
+            attachments: [],
+          },
+          appContext: [{ key: "mcp_app_item-1", text: note }, ...extra],
+        });
+        return lastOffered(offered);
+      });
+      const finishTurn = Effect.fnUntraced(function* (ordinal: number) {
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: `mcp-app-context-result-${ordinal}`, result: "Done." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+      });
+
+      const interruptTurn = Effect.fnUntraced(function* (ordinal: number) {
+        yield* harness.runtime.interruptTurn({
+          providerThread: harness.providerThread,
+          providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:mcp-app-context-${ordinal}`,
+          }),
+        });
+        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "interrupted");
+      });
+      const compact = (uuid: string) =>
+        harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "compact_boundary",
+            compact_metadata: { trigger: "auto", pre_tokens: 1500, post_tokens: 400 },
+            uuid,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+
+      assert.include(yield* runTurn(0, "Created Jira issue PROJ-42"), "PROJ-42");
+      // A turn that does not complete may not have put the note in Claude's history.
+      yield* interruptTurn(0);
+      assert.include(yield* runTurn(1, "Created Jira issue PROJ-42"), "PROJ-42");
+      yield* finishTurn(1);
+      // Only a leading `/name` runs as a command and holds its note; a leading path does not.
+      // Without an Ultrathink prefix the prompt opens with the text itself.
+      const high = { ...CLAUDE_TEST_MODEL_SELECTION, options: [{ id: "effort", value: "high" }] };
+      const otherTurn = (ordinal: number, note: string, text: string) =>
+        runTurn(
+          ordinal,
+          "Created Jira issue PROJ-42",
+          [{ key: `mcp_app_item-${ordinal}`, text: note }],
+          text,
+          high,
+        );
+      assert.include(yield* otherTurn(100, "Log note", "/tmp/app.log crashed"), "Log note");
+      yield* finishTurn(100);
+      assert.notInclude(yield* otherTurn(101, "Command note", " /review"), "Command note");
+      yield* finishTurn(101);
+      // Already in Claude's history: resending it every turn would only grow the context.
+      assert.notInclude(yield* runTurn(2, "Created Jira issue PROJ-42"), "PROJ-42");
+      // regression: #38541 a note the app changes mid-turn rides on the next steer, once.
+      assert.notInclude(yield* steer(2, "Created Jira issue PROJ-42"), "PROJ-42");
+      assert.include(yield* steer(2, "Created Jira issue PROJ-44"), "PROJ-44");
+      assert.notInclude(yield* steer(2, "Created Jira issue PROJ-44"), "PROJ-44");
+      yield* finishTurn(2);
+      assert.notInclude(yield* runTurn(3, "Created Jira issue PROJ-44"), "PROJ-44");
+      yield* finishTurn(3);
+      // The memory index goes whole once, then as the lines that changed since Claude's copy. A
+      // dropped steer's delta is not marked seen; after a compaction the index goes whole again.
+      const memoryIndex = (revision = 0): ReadonlyArray<Note> => [
+        {
+          key: "onicode_memory",
+          lineDelta: true,
+          text: [
+            "Onicode's memory.",
+            "## This repository",
+            ...Array.from({ length: 30 }, (_, n) =>
+              [3, 7, 11].slice(0, revision).includes(n)
+                ? `- [Note ${n}](note-${n}.md) (project): fact ${n}, revised`
+                : `- [Note ${n}](note-${n}.md) (project): fact ${n}`,
+            ),
+          ].join("\n"),
+        },
+      ];
+      const revisedLine = "+- [Note 3](note-3.md) (project): fact 3, revised";
+      assert.include(yield* runTurn(200, "Created Jira issue PROJ-44", memoryIndex()), "fact 29");
+      yield* finishTurn(200);
+      assert.notInclude(
+        yield* runTurn(201, "Created Jira issue PROJ-44", memoryIndex()),
+        "Onicode's memory",
+      );
+      const deltaSteer = harness.offeredMessages.length;
+      const delta = yield* steer(201, "Created Jira issue PROJ-44", memoryIndex(1));
+      assert.include(delta, `${APP_CONTEXT_DELTA_HEADER}\n## This repository\n${revisedLine}<`);
+      assert.notInclude(delta, "fact 29");
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(deltaSteer),
+          state: "cancelled",
+          uuid: "00000000-0000-4000-8000-000000097001",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* finishTurn(201);
+      const resentDelta = yield* runTurn(202, "Created Jira issue PROJ-44", memoryIndex(1));
+      assert.include(resentDelta, revisedLine);
+      assert.notInclude(resentDelta, "fact 29");
+      yield* compact("00000000-0000-4000-8000-000000097002");
+      yield* finishTurn(202);
+      assert.include(yield* runTurn(203, "Created Jira issue PROJ-44", memoryIndex(1)), "fact 29");
+      yield* finishTurn(203);
+      // A second steer cannot build on the first one's copy, which Claude may drop: it goes whole.
+      assert.notInclude(
+        yield* runTurn(204, "Created Jira issue PROJ-44", memoryIndex(1)),
+        "Onicode's memory",
+      );
+      const firstSteer = harness.offeredMessages.length;
+      assert.include(
+        yield* steer(204, "Created Jira issue PROJ-44", memoryIndex(2)),
+        APP_CONTEXT_DELTA_HEADER,
+      );
+      const wholeSteer = yield* steer(204, "Created Jira issue PROJ-44", memoryIndex(3));
+      assert.include(wholeSteer, "fact 29");
+      assert.notInclude(wholeSteer, APP_CONTEXT_DELTA_HEADER);
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(firstSteer),
+          state: "cancelled",
+          uuid: "00000000-0000-4000-8000-000000097003",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* finishTurn(204);
+      assert.notInclude(
+        yield* runTurn(205, "Created Jira issue PROJ-44", memoryIndex(3)),
+        "Onicode's memory",
+      );
+      yield* finishTurn(205);
+      assert.include(yield* runTurn(4, "Created Jira issue PROJ-43"), "PROJ-43");
+      yield* compact("00000000-0000-4000-8000-000000038284");
+      yield* finishTurn(4);
+      // Compaction summarizes the note away, so the next turn carries it again.
+      // The resent note says when it was set, so it does not read as news.
+      assert.match(
+        yield* runTurn(5, "Created Jira issue PROJ-43"),
+        new RegExp(
+          `<external_mcp_app_item-1 nonce="[\\w-]+" updated_at="${noteSetAt}">Created Jira issue PROJ-43`,
+        ),
+      );
+      yield* finishTurn(5);
+      // A stopped turn's prompt can stay in Claude's history while its last steer is dropped
+      // unread, so no note the turn sent counts as delivered.
+      assert.include(yield* runTurn(6, "Created Jira issue PROJ-44"), "PROJ-44");
+      assert.include(yield* steer(6, "Created Jira issue PROJ-43"), "PROJ-43");
+      yield* interruptTurn(6);
+      assert.include(yield* runTurn(7, "Created Jira issue PROJ-43"), "PROJ-43");
+      yield* finishTurn(7);
+      // A dropped steer takes back only the notes that still stand as it sent them.
+      assert.notInclude(yield* runTurn(8, "Created Jira issue PROJ-43"), "PROJ-43");
+      const boardB = { key: "mcp_app_item-2", text: "Board B1" };
+      const boardC = { key: "mcp_app_item-3", text: "Board C1" };
+      const droppedSteer = harness.offeredMessages.length;
+      assert.include(yield* steer(8, "Created Jira issue PROJ-43", [boardB]), "Board B1");
+      const readSteer = yield* steer(8, "Created Jira issue PROJ-43", [boardB, boardC]);
+      assert.notInclude(readSteer, "Board B1");
+      assert.include(readSteer, "Board C1");
+      for (const [index, state] of [
+        [droppedSteer, "cancelled"],
+        [droppedSteer + 1, "started"],
+      ] as const) {
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: harness.promptUuid(index),
+            state,
+            uuid: `00000000-0000-4000-8000-00000003829${index - droppedSteer}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      }
+      yield* finishTurn(8);
+      const afterDrop = yield* runTurn(9, "Created Jira issue PROJ-43", [boardB, boardC]);
+      assert.include(afterDrop, "Board B1");
+      assert.notInclude(afterDrop, "Board C1");
+      // Two dropped steers that replaced the same note leave the one Claude read.
+      const boardB2 = { key: boardB.key, text: "Board B2" };
+      const sameKey = harness.offeredMessages.length;
+      assert.include(yield* steer(9, "Created Jira issue PROJ-43", [boardB2]), "Board B2");
+      assert.include(
+        yield* steer(9, "Created Jira issue PROJ-43", [{ key: boardB.key, text: "Board B3" }]),
+        "Board B3",
+      );
+      for (const index of [sameKey, sameKey + 1]) {
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: harness.promptUuid(index),
+            state: "cancelled",
+            uuid: `00000000-0000-4000-8000-00000003830${index - sameKey}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      }
+      yield* finishTurn(9);
+      const afterSameKeyDrops = yield* runTurn(10, "Created Jira issue PROJ-43", [boardB2]);
+      assert.notInclude(afterSameKeyDrops, "PROJ-43");
+      assert.include(afterSameKeyDrops, "Board B2");
+      // A steer dropped after a compaction takes back nothing: a later steer resent its note.
+      const boardD = { key: "mcp_app_item-4", text: "Board D1" };
+      const beforeCompaction = harness.offeredMessages.length;
+      assert.include(yield* steer(10, "Created Jira issue PROJ-43", [boardD]), "Board D1");
+      yield* compact("00000000-0000-4000-8000-000000038310");
+      assert.include(yield* steer(10, "Created Jira issue PROJ-43", [boardD]), "Board D1");
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(beforeCompaction),
+          state: "cancelled",
+          uuid: "00000000-0000-4000-8000-000000038311",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      assert.notInclude(yield* steer(10, "Created Jira issue PROJ-43", [boardD]), "Board D1");
+      // Dropped steers hand a note back to the steer it replaced, even when two sent the same text.
+      const boardE = (text: string) => [{ key: "mcp_app_item-5", text }];
+      const firstBoardE = harness.offeredMessages.length;
+      for (const text of ["Board E0", "Board E1", "Board E2", "Board E1", "Board E3"]) {
+        assert.include(yield* steer(10, "Created Jira issue PROJ-43", boardE(text)), text);
+      }
+      for (const [index, state] of [
+        [0, "started"],
+        [1, "cancelled"],
+        [2, "started"],
+        [3, "started"],
+        [4, "cancelled"],
+      ] as const) {
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: harness.promptUuid(firstBoardE + index),
+            state,
+            uuid: `00000000-0000-4000-8000-00000003832${index}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      }
+      // Claude last read "Board E1", so the earlier "Board E0" goes again.
+      const resent = yield* steer(10, "Created Jira issue PROJ-43", boardE("Board E0"));
+      assert.include(resent, "Board E0");
+      // A steer sent after compaction resends notes even while a foreground subagent runs,
+      // and schedules moving that subagent to the background after the grace window.
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "task_started",
+          task_id: "mcp-app-context-task",
+          tool_use_id: "mcp-app-context-tool",
+          description: "Audit",
+          subagent_type: "general-purpose",
+          is_backgrounded: false,
+          task_type: "local_agent",
+          prompt: "Audit.",
+          uuid: "00000000-0000-4000-8000-000000038285",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* compact("00000000-0000-4000-8000-000000038286");
+      assert.include(yield* steer(10, "Created Jira issue PROJ-43"), "PROJ-43");
+      yield* TestClock.adjust("3 seconds");
+      yield* Deferred.await(backgrounding);
+      yield* Deferred.succeed(release, undefined);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("shows automatic compaction before its boundary and completes the same item", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const observeCompactions = Effect.fnUntraced(function* (uuid: string) {
+        // A later notice receipt confirms the event subscriber consumed preceding updates.
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "system",
+            subtype: "informational",
+            content: "Context checkpoint",
+            level: "warning",
+            session_id: WAKE_NATIVE_SESSION,
+            uuid,
+          }),
+        );
+        yield* Queue.take(harness.systemNoticeReceipts);
+        return harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "compaction"
+            ? [event.turnItem]
+            : [],
+        );
+      });
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("claude-auto-compact-attempt"),
+          text: "Continue working.",
+          attachments: [],
+        }),
+        userInstructions: '<user_instructions source="onicode">\nUse pnpm.\n</user_instructions>',
+        appContext: [{ key: "onicode_memory", text: "- staging-db: port 6650", lineDelta: true }],
+      });
+      for (const index of [1, 2]) {
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "status",
+            status: "compacting",
+            uuid: `00000000-0000-4000-8000-00000000021${index}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      }
+      const beforeBoundary = yield* observeCompactions("00000000-0000-4000-8000-000000000215");
+      assert.lengthOf(beforeBoundary, 1);
+      const running = beforeBoundary[0]!;
+      assert.equal(running.status, "running");
+      assert.isNull(running.completedAt);
+      assert.isNotNull(running.startedAt);
+
+      yield* TestClock.adjust(1_000);
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "status",
+          status: null,
+          compact_result: "success",
+          uuid: "00000000-0000-4000-8000-000000000222",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      const reported = yield* observeCompactions("00000000-0000-4000-8000-000000000223");
+      assert.lengthOf(reported, 2);
+      assert.equal(reported[1]?.id, running.id);
+      assert.equal(reported[1]?.status, "completed");
+      assert.isUndefined(reported[1]?.afterTokenCount);
+      assert.isEmpty(harness.terminalEvents());
+      yield* TestClock.adjust(1_000);
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 1500, post_tokens: 400 },
+          uuid: "00000000-0000-4000-8000-000000000213",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      const afterBoundary = yield* observeCompactions("00000000-0000-4000-8000-000000000216");
+      assert.lengthOf(afterBoundary, 3);
+      const completed = afterBoundary[2]!;
+      assert.equal(completed.status, "completed");
+      assert.equal(completed.id, running.id);
+      assert.equal(completed.ordinal, running.ordinal);
+      assert.deepEqual(completed.startedAt, running.startedAt);
+      assert.equal(completed.beforeTokenCount, 1500);
+      assert.equal(completed.afterTokenCount, 400);
+      // Its SessionStart hook restated the turn's instructions, so the next prompt need not.
+      assert.isTrue(completed.instructionsRestated);
+      // The rest of the turn runs on the summary and the kept prompt, which carried only the notes
+      // that changed, so the hook gives the turn's notes back whole as well.
+      const restated = yield* Effect.forEach(
+        (harness.getOpenedOptions()?.hooks?.SessionStart ?? []).flatMap((matcher) => matcher.hooks),
+        (hook) =>
+          Effect.promise(() =>
+            hook(
+              {
+                hook_event_name: "SessionStart",
+                source: "compact",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+              },
+              undefined,
+              { signal: new AbortController().signal },
+            ),
+          ),
+        { concurrency: "unbounded" },
+      );
+      const restatedText = JSON.stringify(restated);
+      assert.include(restatedText, "Use pnpm.");
+      assert.include(restatedText, "staging-db: port 6650");
+      assert.deepEqual(completed.completedAt, reported[1]?.completedAt);
+
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "manual", pre_tokens: 2000, post_tokens: 500 },
+          uuid: "00000000-0000-4000-8000-000000000217",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "status",
+          status: "compacting",
+          uuid: "00000000-0000-4000-8000-000000000218",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      const nextCompactions = yield* observeCompactions("00000000-0000-4000-8000-000000000219");
+      assert.lengthOf(nextCompactions, 5);
+      const boundaryOnly = nextCompactions[3]!;
+      const nextRunning = nextCompactions[4]!;
+      assert.equal(boundaryOnly.status, "completed");
+      assert.notEqual(boundaryOnly.id, completed.id);
+      assert.isAbove(boundaryOnly.ordinal, completed.ordinal);
+      assert.equal(boundaryOnly.beforeTokenCount, 2000);
+      assert.equal(boundaryOnly.afterTokenCount, 500);
+      assert.equal(nextRunning.status, "running");
+      assert.notEqual(nextRunning.id, boundaryOnly.id);
+      assert.isAbove(nextRunning.ordinal, boundaryOnly.ordinal);
+
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "status",
+          status: null,
+          permissionMode: "default",
+          uuid: "00000000-0000-4000-8000-000000000233",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      assert.deepEqual(
+        yield* observeCompactions("00000000-0000-4000-8000-000000000234"),
+        nextCompactions,
+      );
+
+      let retryRunning = nextRunning;
+      for (const [index, outcome] of [
+        { compact_result: "failed", compact_error: "Temporary compaction failure." },
+        {},
+      ].entries()) {
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "status",
+            status: null,
+            ...outcome,
+            uuid: `00000000-0000-4000-8000-00000000024${index}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        const stopped = yield* observeCompactions(`00000000-0000-4000-8000-00000000025${index}`);
+        assert.lengthOf(stopped, 6 + index * 2);
+        const settled = stopped.at(-1)!;
+        assert.equal(settled.id, retryRunning.id);
+        assert.equal(settled.ordinal, retryRunning.ordinal);
+        assert.deepEqual(settled.startedAt, retryRunning.startedAt);
+        assert.equal(
+          settled.status,
+          outcome.compact_result === "failed" ? "failed" : "interrupted",
+        );
+        assert.equal(
+          settled.title,
+          outcome.compact_result === "failed"
+            ? "Context compaction failed"
+            : "Context compaction stopped",
+        );
+        assert.isNotNull(settled.completedAt);
+        assert.isEmpty(harness.terminalEvents());
+
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "status",
+            status: "compacting",
+            uuid: `00000000-0000-4000-8000-00000000026${index}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        const retried = yield* observeCompactions(`00000000-0000-4000-8000-00000000027${index}`);
+        assert.lengthOf(retried, stopped.length + 1);
+        retryRunning = retried.at(-1)!;
+        assert.equal(retryRunning.status, "running");
+        assert.notEqual(retryRunning.id, settled.id);
+        assert.isAbove(retryRunning.ordinal, settled.ordinal);
+      }
+
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 3000, post_tokens: 600 },
+          uuid: "00000000-0000-4000-8000-000000000220",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      const allCompactions = yield* observeCompactions("00000000-0000-4000-8000-000000000221");
+      assert.lengthOf(allCompactions, 10);
+      assert.equal(allCompactions[9]?.id, retryRunning.id);
+      assert.equal(allCompactions[9]?.ordinal, retryRunning.ordinal);
+      assert.equal(allCompactions[9]?.status, "completed");
+      assert.equal(allCompactions[9]?.beforeTokenCount, 3000);
+      assert.equal(allCompactions[9]?.afterTokenCount, 600);
+
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000214",
+          result: "Work complete.",
+        }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "compaction"
+            ? [event.turnItem]
+            : [],
+        ),
+        allCompactions,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   describe("Claude code mode", () => {

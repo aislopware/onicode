@@ -10478,8 +10478,8 @@
   "bbcecf4812943489": "Zaktualizuj",
   "0f653542ff9c0cae": [["action"], " dla ", ["serverLabel"]],
   "048a22fa4de22f96": "Zaktualizuj aplikację desktopową na tym komputerze, aby zaktualizować ten serwer.",
-  "8b78e8fb13d395e4": "Sekcja bez tytułu",
   "c99dada618af798a": "Wprowadzenie",
+  "8b78e8fb13d395e4": "Sekcja bez tytułu",
   "e30ea3a67b2af286": ["Specyficzne dla komputera: ", ["markers"]],
   "d016468aeddc1f00": "(puste)",
   "00e6389e6909c28c": "Udostępnij sekcje na wszystkich komputerach",
@@ -13255,11 +13255,15 @@
   "1343fa5222d5cc68": "Zero-Exposure",
   "dff48450eeb5c241": "Queued for Morning Digest",
   "86217d2c339a91a6": "Agent note (unverified):",
+  "c3b6e611331b71e4": "Element sekretu",
   "6b101d7f35abe6e9": "Exposure",
   "70d33fdee61af6c5": "Pinned hosts",
   "8ad8e36589d5f16d": "Lifetime",
-  "69afdda3fb168ea3": "Approve with Touch ID via Onicode Approver or Face ID on your paired phone.",
+  "5e903ad8b646ff26": "zmieniono",
+  "aa52869d48ea2c15": "Zatwierdź za pomocą Touch ID na tym Macu lub Face ID na sparowanym telefonie.",
+  "d2058c665a540217": "Zatwierdź przez Face ID na sparowanym telefonie lub zsynchronizuj Bitwarden w Ustawienia → Sekrety, aby włączyć Touch ID na Macu.",
   "d11234c744676a1e": ["Pokaż ", ["label"]],
+  "7aa48edaaad00ba2": "Ten element Bitwarden zmienił się od czasu przypięcia. Przed zatwierdzeniem potwierdź, że oczekujesz zrotowanego sekretu.",
   "6711c473686e0a6d": [
     "Trafia do",
     " ",
@@ -13283,6 +13287,7 @@
       "v": "v"
     }
   ],
+  "10b11c6a42b6f939": "Zatwierdź za pomocą Touch ID",
   "993dcd04611f9571": "Zapisz bezpiecznie",
   "37369a29116b293b": "Wróć do subagentów",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
@@ -23105,7 +23110,9 @@
   "d889b11010134a16": "Nadpisano lokalnie",
   "c43a49756f9f1333": "Współdzielony profil",
   "3c99f6570374198e": "Domyślne",
+  "f62879f2969f5c26": "Nie udało się nadpisać w tym checkoucie",
   "678eb1d78f94aa45": "Nie udało się nadpisać na tym komputerze",
+  "b3f86ce10b027384": "Nie udało się przywrócić ustawień współdzielonego repozytorium",
   "108f48fc55587241": "Nie udało się przywrócić ustawienia profilu",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -25549,40 +25556,111 @@
   "bd08b2a44eec87d0": "Could not revoke grants",
   "603f26c01c08d18e": "8h Overnight Pass created",
   "5fb086d0d8bd4dcb": "Overnight Pass crypto-shredded",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
-  "0849e0cded477b34": "Separate-UID broker holding hardware-approved Bitwarden leases in RAM. Secret values never enter agent or model context.",
-  "c1efd121979da97c": "Running (dev)",
-  "5c02552052d3cc47": "Running (isolated UID)",
-  "a47be7a0c7b9d215": "Install with `sudo onicode-broker install` or start dev mode with `onicode-broker serve --dev`.",
+  "92274c87ce5f86c0": "Sparowano zatwierdzacz Mac Touch ID",
+  "2fdccc4f5405e14e": ["Kod weryfikacyjny ", ["sas"]],
+  "dddbe2d7b11211aa": "Potwierdź parowanie w Terminalu",
+  "c78cfbcfc58b7d8f": "Uruchom poniższe polecenie z 6-cyfrowym kodem SAS pokazanym w monicie Touch ID.",
+  "fe52b0ea0879496c": "Nie udało się sparować zatwierdzacza Mac",
+  "0e18f93cbe3f2c7c": ["Sparowano ", ["device"]],
+  "7d5cef08ae708933": "Synchronizacja sejfu Bitwarden wymaga połączenia przez localhost, HTTPS, Tailscale lub tunel SSH.",
+  "3953eb83aa71c4df": ["Zsynchronizowano ", ["count"], " elementów Bitwarden"],
+  "252359ea798d31b5": "Podpisany katalog został opublikowany w brokerze.",
+  "fb0250227430cc33": "Zakres sejfu zsynchronizowano lokalnie z Onicode Approver.",
+  "91c4257d984d6e75": "Wymagana weryfikacja dwuetapowa. Wprowadź kod 2FA poniżej.",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "6fca7aec97966725": "Zatwierdzane sprzętowo dzierżawy sekretów Bitwarden są przechowywane wyłącznie w pamięci RAM brokera. Klucze sejfu i jawne sekrety nigdy nie trafiają do kontekstu agenta ani modelu.",
+  "69b408175d8e00fd": "Dostępna aktualizacja",
+  "dceda3199e5a3a4d": [["count"], " elementów w zakresie"],
+  "e49886f521295c3e": "Skopiowano polecenie",
+  "9cf4d5aa7762b02f": "Odwołano",
+  "c62678df59fc5dff": "Sparowano",
+  "65941298f076b0e0": ["Licznik ", ["count"]],
   "0e646f6fd36d63d1": "Unattended",
   "304b30d8f98d6fe8": "No external hosts",
   "1dbacc7329de245a": [["used"], "/", ["max"], " reqs"],
   "3dea043465d3d105": "(Tier A · individual biometric required)",
   "0cae8c6b08281c9a": "(Tier B)",
   "cd34751954c4050c": "No hosts",
+  "44a28f255ea3ef5d": "Kod QR parowania brokera",
+  "e6cef9859ddb441e": "Skopiowano URI parowania",
+  "b71f07e27501d16c": "Działa · Izolowany UID",
+  "a5bd5700d4ea0652": "Działa · Zarządzany",
+  "39f8cfd4dd2ef108": "Działa · Dev",
+  "f512d4b94030e10c": "Aplikacja uwierzytelniająca (TOTP)",
+  "2141a2e91982916e": "Kod e-mail",
+  "e32a96f7f2b2eaf2": "Duo",
+  "6234f27fb4c359e0": "YubiKey OTP",
+  "2d65c467895061bf": ["Dostawca ", ["provider"]],
   "d298ff8a0424837b": "Revoke all",
   "1b75828544873679": "Broker daemon",
-  "c2c54891a4aacd51": [
-    "Paired approvers: ",
+  "21e6b8c4077d47a9": [
+    "Sparowani zatwierdzacze: ",
     {
       "i": 1,
       "v": "v"
     },
-    " · Active grants:",
+    " · Aktywne uprawnienia:",
     " ",
     {
       "i": 2,
       "v": "v"
     },
-    " · Audit entries: ",
+    " · Wpisy audytu:",
+    " ",
     {
       "i": 3,
       "v": "v"
     }
   ],
+  "0033c9751df9945f": [
+    "Działa od razu w trybie zarządzanym. Aby uzyskać izolację systemu z osobnym UID, uruchom",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "ea35849a9504e173": [
+    "Daemon brokera jest offline. Sprawdź logi lub zainstaluj tryb izolowany za pomocą",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
+  "95d2bd894325ad56": "Sprzętowe zatwierdzacze i sejf Bitwarden",
+  "2e7159762b6dec0a": [
+    "Lokalny zatwierdzacz Touch ID gotowy",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Sparuj tego Maca lub telefon, aby zatwierdzać dzierżawy i synchronizować Bitwarden biometrią sprzętową."
+  ],
+  "34ebc27b93603f5a": "Sparuj urządzenie iOS lub Android, aby zatwierdzać dzierżawy Bitwarden bez ujawniania danych za pomocą Face ID lub biometrii.",
+  "65fe102cb781a2d4": "Sparuj tego Maca",
+  "0a21dfe2172f1a39": "Synchronizuj Bitwarden",
+  "3677f46b6a2bc158": "Sparuj telefon",
+  "7fca8431944f2891": "Potwierdź parowanie brokera w Terminalu",
+  "860536f38d101662": "Zastąp symbol zastępczy 6-cyfrowym kodem SAS pokazanym w monicie Touch ID.",
   "f854a6bdf7e17f7d": "Morning Digest",
+  "1a07d69f1bd4ede0": "Sparuj sprzętowy zatwierdzacz",
+  "52565b281799c27a": "Zeskanuj ten kod QR lub wklej URI parowania w Onicode Mobile, a następnie wprowadź 6-cyfrowy kod weryfikacyjny wyświetlany na telefonie.",
+  "4b4c412e739e6e7d": "6-cyfrowy kod weryfikacyjny (SAS)",
+  "b8585a2fa8b6d13a": "Potwierdź parowanie",
+  "254efcd762a64e51": "Synchronizuj sejf Bitwarden",
+  "59977f630da3502c": "Poświadczenia uwierzytelniają się tylko do odczytu przez lokalny Onicode Approver i są pieczętowane w pęku kluczy Maca. Klucze sejfu i jawne sekrety nigdy nie są przechowywane przez Onicode Server ani ujawniane agentom.",
+  "65592ec105e60e87": "URL serwera Bitwarden",
+  "effdcd633af15789": "E-mail",
+  "d6325cbcf878c003": "Hasło główne",
+  "5325c26cf217667c": "Klucz API",
+  "6487464f6e862a22": "Sekret klienta",
+  "1ef79e9093b542d6": "Kod weryfikacyjny",
+  "24b2048d8c535982": "Synchronizuj i opublikuj katalog",
   "91cc78b8513ee55c": [["domains"], " i ", ["last"]],
   "ef7f1a8e77e6e07d": [
     [
@@ -25718,6 +25796,11 @@
   "2cd5344147152fed": "Połącz wybrane checkouty albo zaktualizuj ich środowiska, aby zapisać nadpisanie projektu.",
   "7adfab5b775b2fbe": ["Połącz ", ["environment"], ", aby zapisać to ustawienie."],
   "12036a935185b94f": "Połącz środowisko, aby zapisać to ustawienie.",
+  "6a695326dd1f2232": [
+    "Zaktualizowano lokalnie na ",
+    ["environments"],
+    ", ale udostępniony profil nie został zaktualizowany, ponieważ każda połączona maszyna nadpisuje to ustawienie lokalnie. Zresetuj lokalne nadpisania, aby zsynchronizować."
+  ],
   "a13bf104e9658b64": "Połącz wybrane checkouty albo zaktualizuj ich środowiska, aby zresetować to nadpisanie.",
   "ccbf9b85953438d9": "Połącz środowiska, aby zresetować te nadpisania.",
   "bb07d11abf370eed": "Szczegóły zasad w tle",
@@ -25996,6 +26079,7 @@
     ". Wybierz to środowisko, aby osobno wybrać jego model."
   ],
   "b5550427288c7e1b": "To połączenie nie ma uprawnień do zmiany tych ustawień.",
+  "8b0e3c386f79d141": "Zapisano lokalnie; udostępniony profil nie został zaktualizowany",
   "1c87438d92076772": ["Nie udało się zapisać na ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Nie udało się rozpocząć nagrywania skrótu.",
   "d5b3aa8dfac0544b": "Dodaj do skrótu literę, cyfrę lub klawisz funkcyjny.",
@@ -27856,6 +27940,6 @@
   "bbf04c5214fca9bb": "Dostarczanie",
   "4b4347a583a51a97": "Czeka na ciebie",
   "2b33fbdee40824e8": "Czeka na ciebie",
-  "94d9357656f20c22": ["Czeka na ciebie · ",["tasks"]],
+  "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "b1ce6149856a7fd3": "Czeka na ciebie"
 }

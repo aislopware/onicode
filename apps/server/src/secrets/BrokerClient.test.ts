@@ -75,7 +75,8 @@ describe("BrokerClient", () => {
                   return {
                     ok: {
                       version: "0.1.0",
-                      devMode: true,
+                      mode: "managed",
+                      devMode: false,
                       brokerId: "broker-test",
                       activeLeaseCount: 1,
                       overnightPassCount: 1,
@@ -93,7 +94,7 @@ describe("BrokerClient", () => {
                         {
                           grantId: "g_abc",
                           itemLabel: "env: Cloudflare",
-                          threadId: "t-1",
+                          threadId: String(params.threadId ?? "t-1"),
                           unattended: false,
                           hosts: ["api.cloudflare.com"],
                           fieldNames: ["CF_USER_API_KEY"],
@@ -105,8 +106,62 @@ describe("BrokerClient", () => {
                       ],
                     },
                   };
-                case "grant.request":
+                case "approver.list":
+                  return {
+                    ok: {
+                      approvers: [
+                        {
+                          apprKeyIdB64: "appr-key-1",
+                          deviceLabel: "MacBook Pro",
+                          lastCounter: 4,
+                          revoked: false,
+                          pairedAt: 1700000000,
+                        },
+                      ],
+                    },
+                  };
+                case "approver.pair_start":
+                  return {
+                    ok: {
+                      pairingId: "pair-1",
+                      uri: "onicode://broker-pair?v=1",
+                      expiresAt: 1999999999,
+                    },
+                  };
+                case "approver.pair_submit":
+                  return {
+                    ok: {
+                      pairingId: String(params.pairingId),
+                      apprKeyIdB64: "appr-key-1",
+                      deviceLabel: "MacBook Pro",
+                      status: "awaiting_confirmation",
+                    },
+                  };
+                case "approver.pair_confirm":
+                  return {
+                    ok: {
+                      paired: true,
+                      apprKeyIdB64: "appr-key-1",
+                      deviceLabel: "MacBook Pro",
+                    },
+                  };
+                case "catalog.publish_signed":
+                  return { ok: { saved: true, itemCount: 2, updatedAt: 1700000100 } };
+                case "overnight.create_pass_signed":
+                  return { ok: { passId: "pass_signed_1", expiresAt: 1999999999 } };
+                case "admin.action_signed":
+                  return { ok: { action: "revoke_all", result: { revoked: 1 } } };
+                case "grant.request": {
                   assert.isTrue(Array.isArray(params.items) && params.items.length === 1);
+                  const firstItem = (params.items as ReadonlyArray<Record<string, unknown>>)[0];
+                  assert.deepStrictEqual(
+                    firstItem?.cipher_id,
+                    [
+                      0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+                      0xee, 0xff, 0x00,
+                    ],
+                  );
+                  assert.deepStrictEqual(firstItem?.fields, []);
                   return {
                     ok: {
                       requestId: "req-1",
@@ -114,16 +169,20 @@ describe("BrokerClient", () => {
                       descHashHex: "abcd",
                     },
                   };
+                }
                 case "relay.push_decision":
                   return {
                     ok: {
                       status: "granted",
                       grantId: "g_abc",
+                      callerToken: "tok_caller_123",
                       expiresAt: 1999999999,
                       env: { CF_USER_API_KEY: "oni_sec_v1_placeholder" },
                     },
                   };
                 case "fetch":
+                  assert.strictEqual(params.thread_id, "t-1");
+                  assert.strictEqual(params.caller_token, "tok_caller_123");
                   return {
                     ok: {
                       status: 200,
@@ -148,21 +207,49 @@ describe("BrokerClient", () => {
           const client = yield* BrokerClient.BrokerClient;
           const st = yield* client.status;
           assert.isTrue(st.available);
+          assert.strictEqual(st.mode, "managed");
           assert.strictEqual(st.brokerId, "broker-test");
           assert.strictEqual(st.activeLeaseCount, 1);
           assert.deepStrictEqual(st.overnightPassIds, ["pass_abc"]);
 
-          const listed = yield* client.listGrants;
+          const listed = yield* client.listGrants("t-1");
           assert.strictEqual(listed.grants.length, 1);
           assert.strictEqual(listed.grants[0]?.grantId, "g_abc");
           assert.deepStrictEqual(listed.grants[0]?.hosts, ["api.cloudflare.com"]);
 
+          const approvers = yield* client.listApprovers;
+          assert.strictEqual(approvers.approvers.length, 1);
+          assert.strictEqual(approvers.approvers[0]?.deviceLabel, "MacBook Pro");
+
+          const started = yield* client.pairStart;
+          assert.strictEqual(started.pairingId, "pair-1");
+          const submitted = yield* client.pairSubmit({
+            pairingId: "pair-1",
+            signedRegistrationB64: "cmVn",
+          });
+          assert.strictEqual(submitted.status, "awaiting_confirmation");
+          const confirmed = yield* client.pairConfirm({
+            pairingId: "pair-1",
+            sas: "123456",
+          });
+          assert.isTrue(confirmed.paired);
+
+          const published = yield* client.publishCatalogSigned("Y2F0YWxvZw");
+          assert.isTrue(published.saved);
+          assert.strictEqual(published.itemCount, 2);
+
+          const signedPass = yield* client.createOvernightPassSigned("cGFzcw");
+          assert.strictEqual(signedPass.passId, "pass_signed_1");
+
+          const adminRes = yield* client.adminActionSigned("YWRtaW4");
+          assert.strictEqual(adminRes.action, "revoke_all");
+
           const desc = yield* client.requestDescriptor({
             threadId: "t-1",
             runId: "r-1",
+            itemId: "11223344-5566-7788-99aa-bbccddeeff00",
             itemLabel: "env: Cloudflare",
             reason: "Purge cache",
-            fields: ["CF_USER_API_KEY"],
             targetHosts: ["api.cloudflare.com"],
             ttlSecs: 57600,
           });
@@ -174,17 +261,27 @@ describe("BrokerClient", () => {
           });
           assert.strictEqual(decided.status, "granted");
           assert.strictEqual(decided.grantId, "g_abc");
+          assert.strictEqual(decided.callerToken, "tok_caller_123");
 
           const fetched = yield* client.fetchSealed({
             grant_id: "g_abc",
             method: "GET",
             url: "https://api.cloudflare.com/client/v4/zones",
+            thread_id: "t-1",
+            caller_token: "tok_caller_123",
           });
           assert.strictEqual(fetched.status, 200);
           assert.isTrue(fetched.scrubbed);
           assert.deepStrictEqual(seenMethods, [
             "status",
             "lease.list",
+            "approver.list",
+            "approver.pair_start",
+            "approver.pair_submit",
+            "approver.pair_confirm",
+            "catalog.publish_signed",
+            "overnight.create_pass_signed",
+            "admin.action_signed",
             "grant.request",
             "relay.push_decision",
             "fetch",
@@ -215,7 +312,7 @@ describe("BrokerClient", () => {
       assert.isDefined(server);
       const err = yield* Effect.gen(function* () {
         const client = yield* BrokerClient.BrokerClient;
-        return yield* client.listGrants;
+        return yield* client.listGrants();
       }).pipe(Effect.provide(BrokerClient.layerForSocket(sock)), Effect.flip);
       assert.strictEqual(err.code, "broker_unavailable");
     }).pipe(Effect.provide(NodeServices.layer)),
