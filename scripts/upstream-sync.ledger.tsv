@@ -9972,3 +9972,4 @@ e233cbec04	take	perf(web): skip whitespace removal for identical lines when expa
 de41c45bcb	take	fix(web): right-to-left created and subagent thread titles keep their opening words in the timeline (#56537)
 9e5b804b49	take	fix(web): grep matches on a comment line link to their file (#56531)
 2939698ab1	take	Ported Claude PowerShell command mapping and test cleanly
+0025e0ff03	take	fix(shared): link SvelteKit param matcher routes in Markdown and inline code (#56528)
