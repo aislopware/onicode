@@ -187,6 +187,7 @@ export interface AntigravityAdapterV2Options {
     readonly resetAt?: string | null | undefined;
   }) => Effect.Effect<void>;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
+  readonly viewedIdlePolicy?: Parameters<typeof makeAcpAdapterV2>[0]["viewedIdlePolicy"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
@@ -1334,6 +1335,11 @@ export function makeAntigravityAcpAdapterFlavor(
   };
 }
 
+export const antigravityViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
+  timeoutMs: 10 * 60 * 1000,
+  invalidated,
+});
+
 export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(function* (
   options: AntigravityAdapterV2Options,
 ) {
@@ -1352,6 +1358,7 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
+    viewedIdlePolicy: options.viewedIdlePolicy ?? antigravityViewedIdlePolicy,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.continuationRequests === undefined
       ? {}

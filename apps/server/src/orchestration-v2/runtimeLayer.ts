@@ -165,7 +165,6 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       ProviderInstallationGate.layer,
       ThreadCommandExecutor.layer,
       ThreadViewers.layer,
-      layerRuntimePolicy,
     ),
   ),
 );

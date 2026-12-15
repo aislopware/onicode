@@ -1906,6 +1906,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         Stream.runForEach((event) =>
           Effect.sync(() => {
             events.push(event);
+            if (event.type === "turn_item.updated") runtime.onTurnItemDelivered?.(event.turnItem);
           }).pipe(
             Effect.andThen(
               event.type === "turn.terminal"
