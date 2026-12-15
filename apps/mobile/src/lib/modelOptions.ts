@@ -177,7 +177,7 @@ export function serverConfigForCwd<C extends OniServerConfig | null | undefined>
 }
 
 /** A saved selection can name a model by an alias, such as Antigravity's default. */
-function findSelectedModel(
+export function findSelectedModel(
   provider: OniServerConfig["providers"][number] | undefined,
   model: string,
 ) {

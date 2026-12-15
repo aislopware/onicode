@@ -18,6 +18,7 @@ import hugeiconsArrowShrink01 from "@hugeicons/core-free-icons/ArrowShrink01Icon
 import hugeiconsArrowUp01 from "@hugeicons/core-free-icons/ArrowUp01Icon";
 import hugeiconsArrowUp02 from "@hugeicons/core-free-icons/ArrowUp02Icon";
 import hugeiconsArrowUpRight02 from "@hugeicons/core-free-icons/ArrowUpRight02Icon";
+import hugeiconsAudioWaveform from "@hugeicons/core-free-icons/AudioWaveformIcon";
 import hugeiconsBox from "@hugeicons/core-free-icons/BoxIcon";
 import hugeiconsBrain from "@hugeicons/core-free-icons/BrainIcon";
 import hugeiconsBug01 from "@hugeicons/core-free-icons/Bug01Icon";
@@ -307,6 +308,7 @@ const IconUserQuestion = createIcon(hugeiconsUserQuestion01);
 const IconUserX = createIcon(hugeiconsUserRemove01);
 const IconUsers = createIcon(hugeiconsUsers);
 const IconVolume = createIcon(hugeiconsVolumeHigh);
+const IconWaveSine = createIcon(hugeiconsAudioWaveform);
 const IconWifi = createIcon(hugeiconsWifi01);
 const IconWifiOff = createIcon(hugeiconsWifiOff01);
 const IconWorld = createIcon(hugeiconsGlobe02);
@@ -461,6 +463,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "sun.max": IconSun,
   "stop.fill": IconPlayerStopFilled,
   "speaker.wave.2": IconVolume,
+  waveform: IconWaveSine,
   target: IconTarget,
   terminal: IconTerminal2,
   "text.alignleft": IconAlignLeft,

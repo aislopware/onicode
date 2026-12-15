@@ -25932,5 +25932,11 @@
     "Os agentes locais e suas ferramentas usam cerca de ",
     ["usage"],
     ". O macOS pode incluir essa memória no total do Onicode."
-  ]
+  ],
+  "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
+  "86e2b95d33827ca8": "Configurações de voz",
+  "fb3692e31c480e22": "Gravar áudio",
+  "2d65ecab1d4b2e9e": "Prévia de áudio",
+  "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
+  "50b334d6f70f8d11": "Áudio original"
 }

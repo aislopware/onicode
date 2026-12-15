@@ -26055,5 +26055,11 @@
     "Les agents locaux et leurs outils utilisent environ ",
     ["usage"],
     ". macOS peut inclure cette mémoire dans le total de Onicode."
-  ]
+  ],
+  "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
+  "86e2b95d33827ca8": "Paramètres vocaux",
+  "fb3692e31c480e22": "Enregistrer un son",
+  "2d65ecab1d4b2e9e": "Aperçu audio",
+  "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
+  "50b334d6f70f8d11": "Audio brut"
 }

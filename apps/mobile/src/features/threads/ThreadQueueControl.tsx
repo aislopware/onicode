@@ -16,7 +16,10 @@ import {
   resolveQueuedRunSendNow,
 } from "@onicode/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@onicode/shared/composerTrigger";
-import { resolveUserMessagePresentation } from "@onicode/client-runtime/user-message";
+import {
+  resolveUserMessagePresentation,
+  withoutVoiceReferences,
+} from "@onicode/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
@@ -353,7 +356,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           canSendNow: !workspaceMissing && (workflow?.canSendNow ?? false),
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
-          text,
+          text: withoutVoiceReferences(text, context, attachments),
         });
         const title =
           controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);

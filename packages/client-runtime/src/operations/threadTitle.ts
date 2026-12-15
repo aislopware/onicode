@@ -4,6 +4,7 @@ import { assistantCitationsToPlainText } from "@onicode/shared/assistantCitation
 import { replaceComposerContextReferences } from "@onicode/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@onicode/shared/composerInlineTokens";
 import { markdownMathRanges } from "@onicode/shared/markdownMath";
+import { voiceMessageDuration } from "@onicode/shared/speech";
 import { truncate } from "@onicode/shared/String";
 import { NEW_THREAD_TITLE, UNTITLED_THREAD_TITLE } from "@onicode/shared/threadTitles";
 
@@ -11,7 +12,9 @@ import { collectComposerModelMentions } from "../composerModelMentions.ts";
 
 export interface ThreadTitleSeedInput {
   readonly text: string;
-  readonly attachments: ReadonlyArray<Pick<ChatAttachment, "type" | "name">>;
+  readonly attachments: ReadonlyArray<
+    Pick<ChatAttachment, "type" | "name" | "sizeBytes" | "mimeType">
+  >;
   readonly fallbackLabels?: ReadonlyArray<string | null | undefined>;
 }
 
@@ -69,7 +72,9 @@ export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = 
     return attachedImagesTitle(images.length, resolve);
   }
 
-  const attachmentName = normalizeTitleSeed(input.attachments[0]?.name ?? "");
+  const first = input.attachments[0];
+  if (first && voiceMessageDuration(first) !== null) return resolve(msg("Voice"));
+  const attachmentName = normalizeTitleSeed(first?.name ?? "");
   if (attachmentName.length > 0) {
     return truncate(resolve(msg`File: ${{ name: attachmentName }}`));
   }

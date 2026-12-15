@@ -25955,5 +25955,11 @@
     "Lokale Agenten und ihre Tools nutzen etwa ",
     ["usage"],
     ". macOS kann diesen Speicher zu Onicode zählen."
-  ]
+  ],
+  "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
+  "86e2b95d33827ca8": "Spracheinstellungen",
+  "fb3692e31c480e22": "Audio aufnehmen",
+  "2d65ecab1d4b2e9e": "Audiovorschau",
+  "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
+  "50b334d6f70f8d11": "Originalaudio"
 }
