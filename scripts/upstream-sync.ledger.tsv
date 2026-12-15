@@ -9769,3 +9769,4 @@ f5ddf59a31	take	fix(web): Files panel retries a save that failed while disconnec
 94fc14678a	take	Keep all tracked repos in scheduled worktree runs and add Onicode desktop scenario
 99085e4924	take	Migrate provider, textGeneration, and usage tests off mock soup allowlist preserving 56 Onicode tests
 7e935590a0	take	Keep text generation model scoped per environment preserving Sync Profiles helpers and removing 1 web i18n key
+8cc6bfaea3	take	fix(web): find a Turkish dotted capital I typed as a plain i in PDF find (#56111)
