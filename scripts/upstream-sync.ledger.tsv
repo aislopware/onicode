@@ -9547,3 +9547,4 @@ b1601126ca	take	Ported Claude workflow stopped/cached status preserving Code Mod
 ce87a8f83c	take	Ported background checkpoint prepareObjects recovery reusing publishPrivateObjects with Semaphore(2) and submodule rewind cancel
 c02b8e489f	take	feat(github): trace the points each GraphQL query costs (#55618)
 55371183d9	take	fix(voice): preserve Bangla word spacing in automatic dictation (#55599)
+013fecb269	take	perf(server): use active shell index in searchableThreadCondition (#55606)
