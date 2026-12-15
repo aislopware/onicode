@@ -9392,3 +9392,4 @@ add994eab1	take	ported background compaction for delegate follow-ups; preserved 
 f4947e0561	take	perf(shared): streamed text finds its run without scanning every run (#55291)
 03e252428e	take	Adapted extracted AppImage manual-update flow for single-channel better-update feed, Onicode branding/icons, and 11-locale GT catalogs
 f361afb0b2	take	Cleanly ported GitHub rate-limit reserve fix
+301fdf76d5	take	Ported long-thread opening perf fix preserving PR #1135/#1142 Cold Payloads
