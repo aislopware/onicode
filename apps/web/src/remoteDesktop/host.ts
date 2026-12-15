@@ -239,6 +239,9 @@ export function createRemoteDesktopHost(
         clipboard: null,
       };
       sessions.set(id, session);
+      // Mark the viewer active before ICE gathering so background throttling stays off
+      // throughout handshake even if the host window is hidden; `close(id)` rolls back on error.
+      void bridge.setViewers(sessions.size);
       try {
         if (!track) throw new Error("The host could not capture its screen.");
         track.contentHint = "detail";

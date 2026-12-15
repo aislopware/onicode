@@ -27,9 +27,11 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
   if (!painter || !backdropPainter || !behindBodyPainter) return () => {};
 
   const root = canvas.ownerDocument.documentElement;
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const view = canvas.ownerDocument.defaultView ?? window;
+  const reducedMotion = view.matchMedia("(prefers-reduced-motion: reduce)");
   let timer: number | undefined;
   let onScreen = true;
+  let focused = canvas.ownerDocument.hasFocus();
   let backdropKey = "";
   let behindBodyFill: CanvasPattern | string = "transparent";
   let controlColors: Record<string, string> = {};
@@ -38,12 +40,12 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
   const paint = () => {
     timer = undefined;
     const width = canvas.offsetWidth;
-    if (width === 0 || !onScreen || document.hidden) return;
+    if (width === 0 || !onScreen || canvas.ownerDocument.hidden) return;
 
     const now = new Date();
-    const still = reducedMotion.matches;
+    const still = reducedMotion.matches || !focused;
     const minute = Math.floor(now.getTime() / 60_000);
-    const scale = window.devicePixelRatio || 1;
+    const scale = view.devicePixelRatio || 1;
     const scene: SkyScene = {
       width,
       dark: root.classList.contains("dark"),
@@ -55,8 +57,8 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
     const key = `${width}|${scale}|${scene.dark}|${minute}`;
     const events = still ? [] : skyEventsAt(scene.epochMs / 1000);
     // A picture with nothing moving is looked at once a second and painted when something starts.
-    if (holdingStill && key === backdropKey && events.length === 0) {
-      timer = window.setTimeout(paint, 1000);
+    if (!still && holdingStill && key === backdropKey && events.length === 0) {
+      timer = view.setTimeout(paint, 1000);
       return;
     }
     if (key !== backdropKey) {
@@ -91,11 +93,11 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
       : holdingStill
         ? 1000
         : 1000 / framesPerSecond;
-    timer = window.setTimeout(paint, wait);
+    timer = view.setTimeout(paint, wait);
   };
 
   const repaint = () => {
-    window.clearTimeout(timer);
+    view.clearTimeout(timer);
     backdropKey = "";
     paint();
   };
@@ -111,15 +113,38 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
   const resume = () => {
     if (timer === undefined) paint();
   };
-  document.addEventListener("visibilitychange", resume);
+  const onFocus = () => {
+    focused = true;
+    view.clearTimeout(timer);
+    timer = undefined;
+    paint();
+  };
+  const onBlur = () => {
+    focused = false;
+    holdingStill = false;
+    view.clearTimeout(timer);
+    timer = undefined;
+    if (backdropKey === "") {
+      paint();
+    } else if (onScreen && !canvas.ownerDocument.hidden) {
+      const nowMs = Date.now();
+      const nextMinuteMs = (Math.floor(nowMs / 60_000) + 1) * 60_000;
+      timer = view.setTimeout(paint, Math.max(1000, nextMinuteMs - nowMs));
+    }
+  };
+  canvas.ownerDocument.addEventListener("visibilitychange", resume);
+  view.addEventListener("focus", onFocus);
+  view.addEventListener("blur", onBlur);
   reducedMotion.addEventListener("change", repaint);
 
   return () => {
-    window.clearTimeout(timer);
+    view.clearTimeout(timer);
     stopObservingSize();
     themeObserver.disconnect();
     screenObserver.disconnect();
-    document.removeEventListener("visibilitychange", resume);
+    canvas.ownerDocument.removeEventListener("visibilitychange", resume);
+    view.removeEventListener("focus", onFocus);
+    view.removeEventListener("blur", onBlur);
     reducedMotion.removeEventListener("change", repaint);
     for (const name of Object.keys(controlColors)) controlsHost.style.removeProperty(name);
   };

@@ -63,9 +63,11 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
   let armed: {
     readonly source: Electron.DesktopCapturerSource;
     readonly frameTreeNodeId: number;
+    readonly window: Electron.BrowserWindow;
   } | null = null;
   const claimedSessions = new WeakSet<Electron.Session>();
   let hosting = false;
+  let viewerCount = 0;
   let quitting = false;
   let keptWindow: Electron.BrowserWindow | null = null;
   let awake: number | null = null;
@@ -73,6 +75,17 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
   let clipboardSeen: number | null = null;
   const mayControl = () =>
     hosting && mac && Electron.systemPreferences.isTrustedAccessibilityClient(false);
+  const syncBackgroundThrottling = (window: Electron.BrowserWindow) => {
+    if (window.isDestroyed()) return;
+    // Only keep background throttling off while actively capturing or serving viewers:
+    // incoming viewer offers arrive over WebSocket and IPC even while the hidden renderer
+    // is throttled, whereas leaving throttling off while idle burns CPU/GPU continuously.
+    holdBackgroundThrottlingOff(
+      window.webContents,
+      "remote-desktop",
+      hosting && (viewerCount > 0 || armed !== null),
+    );
+  };
 
   const mainWindow = Effect.fn("desktop.ipc.remoteDesktop.mainWindow", {
     attributes: routineSpan,
@@ -171,8 +184,16 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
       handler: Effect.fn("desktop.ipc.remoteDesktop.setHosting")(function* (active, event) {
         const window = yield* mainWindow(event);
         hosting = active;
-        // A hidden host still answers new viewers; throttled timers would stall that.
-        holdBackgroundThrottlingOff(window.webContents, "remote-desktop", active);
+        if (!active) {
+          viewerCount = 0;
+          armed = null;
+          if (awake !== null) {
+            Electron.powerSaveBlocker.stop(awake);
+            awake = null;
+          }
+          clipboardSeen = null;
+        }
+        syncBackgroundThrottling(window);
         if (active) keepWindow(window);
       }),
     }),
@@ -186,7 +207,10 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
       handler: Effect.fn("desktop.ipc.remoteDesktop.armCapture")(function* (displayId, event) {
         const window = yield* mainWindow(event);
         armed = null;
-        if (displayId === null) return false;
+        if (displayId === null) {
+          syncBackgroundThrottling(window);
+          return false;
+        }
         const sources = yield* Effect.promise(() =>
           Electron.desktopCapturer
             .getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } })
@@ -199,15 +223,20 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
         const source =
           sources.find((candidate) => candidate.display_id === displayId) ??
           (sources.every((candidate) => candidate.display_id === "") ? sources[index] : undefined);
-        if (!source) return false;
+        if (!source) {
+          syncBackgroundThrottling(window);
+          return false;
+        }
         const contents = window.webContents;
-        armed = { source, frameTreeNodeId: contents.mainFrame.frameTreeNodeId };
+        armed = { source, frameTreeNodeId: contents.mainFrame.frameTreeNodeId, window };
+        syncBackgroundThrottling(window);
         if (!claimedSessions.has(contents.session)) {
           claimedSessions.add(contents.session);
           claimDisplayMediaRequests(contents.session, (request) => {
             const capture = armed;
             if (!capture || request.frame?.frameTreeNodeId !== capture.frameTreeNodeId) return null;
             armed = null;
+            syncBackgroundThrottling(capture.window);
             return { video: capture.source };
           });
         }
@@ -263,7 +292,9 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
       payload: NonNegativeInt,
       result: Schema.Void,
       handler: Effect.fn("desktop.ipc.remoteDesktop.setViewers")(function* (count, event) {
-        yield* mainWindow(event);
+        const window = yield* mainWindow(event);
+        viewerCount = count;
+        syncBackgroundThrottling(window);
         const watched = hosting && count > 0;
         if (!watched) {
           if (awake !== null) Electron.powerSaveBlocker.stop(awake);

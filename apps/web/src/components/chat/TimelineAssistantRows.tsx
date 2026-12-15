@@ -25,6 +25,7 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
@@ -189,7 +190,10 @@ function AssistantForkButton({
       }
       label={<T>Fork from this response</T>}
     >
-      <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-status-pulse")} />
+      <GitForkIcon
+        ref={observeVisibleAnimation}
+        className={cn("size-3", busy && "motion-safe:visible-animate-status-pulse")}
+      />
     </SharedTooltipTrigger>
   );
 }

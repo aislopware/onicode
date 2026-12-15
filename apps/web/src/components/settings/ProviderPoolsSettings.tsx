@@ -28,6 +28,7 @@ import { m as resolveNow } from "~/i18n/messages";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -311,7 +312,8 @@ export function ProviderPoolsSettings(props: {
                 onClick={() => void handleSyncManagedClaude()}
               >
                 <RefreshCwIcon
-                  className={cn("size-3.5", syncingManaged && "animate-spin")}
+                  ref={syncingManaged ? observeVisibleAnimation : undefined}
+                  className={cn("size-3.5", syncingManaged && "motion-safe:visible-animate-spin")}
                   aria-hidden
                 />
                 {syncingManaged ? gt`Syncing…` : gt`Sync Managed Claude pools`}

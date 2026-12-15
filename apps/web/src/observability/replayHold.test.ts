@@ -93,4 +93,44 @@ describe("createReplayHold", () => {
     hold.syncAddress();
     expect(replay.getReplayId()).toBe("replay-2");
   });
+
+  it("pauses buffering while hidden without aborting an in-flight send, and resumes when visible", async () => {
+    const { replay, calls, flushStarted } = fakeReplay();
+    let isPrivate = false;
+    let hidden = false;
+    const hold = createReplayHold(
+      replay,
+      () => isPrivate,
+      () => hidden,
+    );
+
+    hidden = true;
+    hold.syncAddress();
+    expect(calls).toEqual(["stop replay-1"]);
+    expect(replay.getReplayId()).toBeUndefined();
+
+    // Staying private keeps buffering paused even once visible again.
+    isPrivate = true;
+    hidden = false;
+    hold.syncAddress();
+    expect(replay.getReplayId()).toBeUndefined();
+
+    isPrivate = false;
+    hold.syncAddress();
+    expect(replay.getReplayId()).toBe("replay-2");
+
+    // Hiding mid-send lets the error's flush complete but holds off starting a fresh buffer.
+    const report = hold.sendBuffered();
+    const finish = await flushStarted();
+    hidden = true;
+    hold.syncAddress();
+    expect(calls).toEqual(["stop replay-1", "buffer replay-2", "flush replay-2"]);
+    finish();
+    expect(await report).toBe("replay-2");
+    expect(replay.getReplayId()).toBeUndefined();
+
+    hidden = false;
+    hold.syncAddress();
+    expect(replay.getReplayId()).toBe("replay-3");
+  });
 });

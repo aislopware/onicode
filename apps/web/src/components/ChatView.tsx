@@ -1947,11 +1947,13 @@ export default function ChatView(props: ChatViewProps) {
       }) as const,
   );
   const timelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
-  const readPromptHistory = createPromptHistoryReader({
-    threadRef: isServerThread ? routeThreadDetailRef : null,
-    entries: timelineEntries,
-    renderedRows: serverVisibleTurnItems,
-  });
+  const readPromptHistory = useStableCallback(
+    createPromptHistoryReader({
+      threadRef: isServerThread ? routeThreadDetailRef : null,
+      entries: timelineEntries,
+      renderedRows: serverVisibleTurnItems,
+    }),
+  );
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );

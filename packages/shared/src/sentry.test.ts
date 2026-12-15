@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as SentryCore from "@sentry/core";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
@@ -214,6 +215,91 @@ describe("scrubSentryPayload", () => {
       page: "onicode://app/",
       data: { from: "/#/threads/1", to: "/#/new" },
       plain: "a?b",
+    });
+  });
+
+  it("shares untouched subtrees by reference and handles keys, toJSON, dates, and cycles", () => {
+    const largeStylesheet = {
+      type: 2,
+      tagName: "style",
+      textContent:
+        'svg { background: url("http://www.w3.org/2000/svg"); color: #fff; content: "?"; }',
+    };
+    const clean = { meta: largeStylesheet, values: [1, true, null, "ok"] };
+    expect(scrubSentryPayload(clean, "")).toBe(clean);
+
+    const snapshot = {
+      type: 4,
+      data: { href: "onicode://app/#/threads/1?prompt=secret" },
+      node: largeStylesheet,
+    };
+    const scrubbedSnapshot = scrubSentryPayload(snapshot, "");
+    expect(scrubbedSnapshot).not.toBe(snapshot);
+    expect(scrubbedSnapshot.data.href).toBe("onicode://app/");
+    expect(scrubbedSnapshot.node).toBe(largeStylesheet);
+
+    const date = DateTime.toDate(DateTime.makeUnsafe("2026-12-15T00:00:00.000Z"));
+    const bytes = new Uint8Array([1, 2, 3]);
+    const keyed = {
+      "/Users/ada/repo": new URL("https://example.com/a?token=secret"),
+      date,
+      bytes,
+    };
+    const scrubbedKeyed = scrubSentryPayload(keyed, "/Users/ada");
+    expect(scrubbedKeyed).toEqual({
+      "~/repo": "https://example.com/a",
+      date,
+      bytes,
+    });
+    expect(scrubbedKeyed.date).toBe(date);
+    expect(scrubbedKeyed.bytes).toBe(bytes);
+
+    const cyclic: { self?: unknown; url: string } = { url: "https://example.com/p?x=1" };
+    cyclic.self = cyclic;
+    const scrubbedCyclic = scrubSentryPayload(cyclic, "");
+    expect(scrubbedCyclic.url).toBe("https://example.com/p");
+    expect(scrubbedCyclic.self).toBe(scrubbedCyclic);
+    expect(cyclic.url).toBe("https://example.com/p?x=1");
+
+    // Nested cycle visited BEFORE the scrubbed sibling field must still relink to the scrubbed copy.
+    const nested: { child?: { back: unknown }; secret: string } = {
+      secret: "/Users/ada/token",
+    };
+    nested.child = { back: nested };
+    const scrubbedNested = scrubSentryPayload(nested, "/Users/ada");
+    expect(scrubbedNested.secret).toBe("~/token");
+    expect(scrubbedNested.child?.back).toBe(scrubbedNested);
+    expect(nested.secret).toBe("/Users/ada/token");
+
+    // Array cycle and self-returning toJSON() must both be scrubbed without leaking originals.
+    const cyclicArray: unknown[] = ["https://example.com/q?k=1"];
+    cyclicArray.push(cyclicArray);
+    const scrubbedArray = scrubSentryPayload(cyclicArray, "");
+    expect(scrubbedArray[0]).toBe("https://example.com/q");
+    expect(scrubbedArray[1]).toBe(scrubbedArray);
+
+    const selfToJson = {
+      url: "https://example.com/self?token=secret",
+      toJSON() {
+        return this;
+      },
+    };
+    expect(scrubSentryPayload(selfToJson, "").url).toBe("https://example.com/self");
+
+    // Prefix digits, non-scheme `://`, and adversarial repetitions remain linear and accurate.
+    expect(
+      scrubSentryPayload(
+        {
+          prefixed: "123https://example.com/a?secret=1",
+          numericScheme: "123://not-a-scheme?keep=1",
+          repeated: `${"a://".repeat(2_000)}?tail=secret`,
+        },
+        "",
+      ),
+    ).toEqual({
+      prefixed: "123https://example.com/a",
+      numericScheme: "123://not-a-scheme?keep=1",
+      repeated: "a://".repeat(2_000),
     });
   });
 });

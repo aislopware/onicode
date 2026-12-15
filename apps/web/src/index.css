@@ -704,39 +704,29 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(oni-mobi
     var(--app-scrollbar-lane) 100%;
 }
 
-@keyframes live-tool-shine {
-  from {
-    background-position:
-      -5.5rem 0,
-      0 0;
-  }
-  to {
-    background-position:
-      calc(100% + 5.5rem) 0,
-      0 0;
-  }
-}
-
-@utility live-tool-shine {
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
-      linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
-    background-size:
-      5.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
+/* When the page is hidden or occluded, pause every CSS animation in the document
+   so off-screen indicators and transitions never wake the compositor or GPU. */
+html[data-document-hidden] *,
+html[data-document-hidden] *::before,
+html[data-document-hidden] *::after {
+  animation-play-state: paused !important;
 }
 
 @utility visible-animate-spin {
-  animation: var(--animate-spin);
+  /* Stepped at 24fps so spinners stay smooth without waking 120Hz displays every 8ms. */
+  animation: spin 1s steps(24) infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
+}
+
+@utility visible-animate-status-pulse {
+  animation: var(--animate-status-pulse);
+  animation-play-state: var(--visible-animation-state, paused);
+}
+
+@utility visible-animate-status-ping {
+  animation: var(--animate-status-ping);
+  animation-play-state: var(--visible-animation-state, paused);
 }
 
 @keyframes live-activity-focus {
@@ -787,7 +777,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(oni-mobi
     transparent 100%
   );
   mask-repeat: no-repeat;
-  animation: live-activity-focus 2.4s linear infinite;
+  /* Stepped at 15fps (~36 steps over 2.4s) so the masked sweep never wakes 120Hz displays on every vsync. */
+  animation: live-activity-focus 2.4s steps(36) infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -800,7 +791,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(oni-mobi
 
 @utility live-activity-focus-counter {
   width: 100%;
-  animation: live-activity-focus-counter 2.4s linear infinite;
+  animation: live-activity-focus-counter 2.4s steps(36) infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 

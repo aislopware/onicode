@@ -4,6 +4,7 @@ import { isMacPlatform } from "@onicode/shared/keybindings";
 import { create } from "zustand";
 
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
+import { syncDocumentHiddenAnimationAttribute } from "./lib/visibleAnimation";
 
 export interface ThreadPopout {
   readonly key: string;
@@ -164,15 +165,19 @@ function mirrorDocumentStyles(child: Document): () => void {
   const syncRoot = () => {
     const source = document.documentElement;
     for (const name of child.documentElement.getAttributeNames()) {
+      // Each pop-out window tracks its own visibility state independently of the main window.
+      if (name === "data-document-hidden") continue;
       if (!source.hasAttribute(name)) child.documentElement.removeAttribute(name);
     }
     for (const name of source.getAttributeNames()) {
+      if (name === "data-document-hidden") continue;
       child.documentElement.setAttribute(name, source.getAttribute(name) ?? "");
     }
     child.documentElement.classList.toggle("wco", overlay?.visible === true);
   };
   syncHead();
   syncRoot();
+  const stopHiddenSync = syncDocumentHiddenAnimationAttribute(child);
   // A theme's own CSS is a constructed sheet, which only the document that made it can use.
   const view = child.defaultView;
   const themeCopy = view ? new view.CSSStyleSheet() : null;
@@ -189,6 +194,7 @@ function mirrorDocumentStyles(child: Document): () => void {
     headObserver.disconnect();
     rootObserver.disconnect();
     overlay?.removeEventListener("geometrychange", syncRoot);
+    stopHiddenSync();
     stopThemeCss();
   };
 }
