@@ -453,6 +453,7 @@ export const CLIENT_SETTINGS_SYNC = {
   sidebarRowLayout: "shared",
   sidebarRowLayoutSetAt: "shared",
   sidebarWorkingShelfEnabled: "shared",
+  sidebarThreadGroupTint: "shared",
   sidebarProjectGroupingMode: "shared",
   sidebarProjectGroupingOverrides: "shared",
   sidebarProjectSortOrder: "shared",

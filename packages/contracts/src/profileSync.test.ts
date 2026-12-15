@@ -336,6 +336,7 @@ describe("profileSync contracts", () => {
       "sidebarProjectSortOrder",
       "sidebarRowLayout",
       "sidebarRowLayoutSetAt",
+      "sidebarThreadGroupTint",
       "sidebarThreadSortOrder",
       "sidebarWorkingShelfEnabled",
       "speechCorrectionWord",

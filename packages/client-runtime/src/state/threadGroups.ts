@@ -242,9 +242,10 @@ export function listedThreadGroups<T extends Listed>(
   threads: readonly T[],
   isSettled: (thread: T) => boolean = (thread) => thread.settledOverride === "settled",
 ): ThreadGroup[] {
+  // A member that joined from an older client may lack the icon.
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
     .filter((members) => members.some((thread) => !isSettled(thread)))
-    .map((members) => members[0]!.group!)
+    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -257,7 +258,9 @@ export function createListedThreadGroupsCache() {
   let previousKey = "";
   return <T extends Listed>(threads: readonly T[], isSettled?: (thread: T) => boolean) => {
     const groups = listedThreadGroups(threads, isSettled);
-    const key = groups.map((group) => `${group.id}\u0000${group.name}`).join("\n");
+    const key = groups
+      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
+      .join("\n");
     if (key !== previousKey) {
       previous = groups;
       previousKey = key;
