@@ -9866,3 +9866,4 @@ fce5eb1b9c	take	Adapted Codex Always-allow suppression to CODEX_ONI_MCP_SERVER
 5836201b7b	take	Removed orphaned comment and added readiness retry test
 11f9c3a4b3	take	fix(server): voice notes no longer fail Codex turns on ChatGPT sharing (#56364)
 dc52a4e5f5	take	Preserved locale-aware threadLinkMatcher and threadTitleText with threadLinkPickerThreadsAtomFamily
+9fe0367adc	skip	Adopt-vs-Keep: kept Onicode cached formatDiffCount (packages/client-runtime/src/diffCount.ts)
