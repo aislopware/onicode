@@ -9431,3 +9431,4 @@ ba49058b3c	take	fix(cursor-origin): keep detected and pasted links to the same p
 d72ee55dc0	take	Adapted automatic pull includeNumstat: false into Onicode pullCurrentBranchWhenIdle
 8cb9a58986	take	Ported macOS low-memory agent footprint feature across native C/Rust oni_physical_footprint, providers, desktop sidebar, classic RN HostPressureBanner, and regenerated 11-locale Onicode GT catalogs
 013b4b8d2f	take	Ported quiet scheduled-check settlement preserving payloadField Cold Payloads, canFastSettleDelegated, and wire-compatible latestRunQuiet
+8b56fc1097	take	Dropped mobile-nitro ForkButton.tsx; applied quietThreadAtom item-support optimization across client-runtime, web, and classic RN
