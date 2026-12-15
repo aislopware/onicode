@@ -28,6 +28,9 @@ import {
   shouldRenderMarkdownImageAsFileLink,
 } from "@onicode/shared/markdownLinks";
 import { mediaKindFromPath } from "@onicode/shared/mediaPreview";
+import { useAtomValue } from "@effect/atom-react";
+import { isWindowsDrivePath } from "@onicode/shared/path";
+import { serverEnvironment } from "~/state/server";
 import { THREAD_FIND_BLOCK_TAGS } from "@onicode/shared/threadFindBlockTags";
 import {
   buildMarkdownFootnotesSection,
@@ -54,6 +57,7 @@ const NO_EXTENSIONS: MarkdownExtensions = {};
 interface LinkBase {
   readonly cwd: string;
   readonly dir: string;
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 function plainText(node: Nodes): string {
@@ -70,7 +74,11 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
     return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir) : null;
   }
   if (node.tagName === "code" && node.properties.dataInlineCode != null) {
-    return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir);
+    const meta = resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir);
+    // ChatMarkdown keeps inline `C:\x` as code on a host that cannot open drive paths.
+    return base.windowsDrivePaths === false && meta && isWindowsDrivePath(meta.filePath)
+      ? null
+      : meta;
   }
   if (node.tagName === "img") {
     const source = chatMarkdownImageSource(node.properties);
@@ -318,6 +326,7 @@ export function ChunkedMarkdown(props: {
     return index === null ? null : { index, id: slug };
   }
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
@@ -331,6 +340,7 @@ export function ChunkedMarkdown(props: {
   const linkBase: LinkBase = {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
+    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
   };
   const findText = (row: number) => {
     const item = items[row];
