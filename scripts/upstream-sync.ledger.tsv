@@ -9481,3 +9481,4 @@ a8d73480d3	take	Ported Ctrl+Shift+comma/period effort keybindings preserving sho
 61078d8080	take	Ported TurnItemFoldPlanningIndexes as Migration 168 preserving Cold Payloads cold_stub_json/hydrateAssistantFoldRows/payloadField and inline_work_output <> 1
 f5019b8c8a	take	Ported deferred-restart remote update takeover keeping Onicode statfs-unavailable test
 65b36e2915	skip	Removed mobile-nitro dev warning pill and nitro-ui-dev patch; classic RN uses LogBox.ignoreAllLogs()
+60bcac9083	take	Ported composer Home/End scroll-to-conversation-ends preserving gapJournal cleanup in threads.ts and try/finally hold release in useTimelineFollow.ts
