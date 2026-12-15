@@ -16621,5 +16621,11 @@
   "ae5217891f33d8de": "Acceso del agente 24 h",
   "e2e8254c030c566c": "Oculto para el agente",
   "36cb362e5532a52c": "Desactivar la barra lateral simple",
-  "2538540e3b2f58ed": "Activar la barra lateral simple"
+  "2538540e3b2f58ed": "Activar la barra lateral simple",
+  "902921ef8be25448": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de Onicode.",
+  "548991cdbcfca669": [
+    "Los agentes locales y sus herramientas usan unos ",
+    ["usage"],
+    ". macOS puede incluirlos en el consumo de memoria de Onicode."
+  ]
 }

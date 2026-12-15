@@ -16466,5 +16466,11 @@
   "ae5217891f33d8de": "Agentåtkomst i 24 h",
   "e2e8254c030c566c": "Dolt för agenten",
   "36cb362e5532a52c": "Stäng av enkelt sidofält",
-  "2538540e3b2f58ed": "Slå på enkelt sidofält"
+  "2538540e3b2f58ed": "Slå på enkelt sidofält",
+  "902921ef8be25448": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Onicode.",
+  "548991cdbcfca669": [
+    "Lokala agenter och deras verktyg använder cirka ",
+    ["usage"],
+    ". macOS kan räkna in detta i minnesanvändningen för Onicode."
+  ]
 }

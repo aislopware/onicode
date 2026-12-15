@@ -16622,5 +16622,11 @@
   "ae5217891f33d8de": "24 Std. Agentenzugriff",
   "e2e8254c030c566c": "Vor Agent verborgen",
   "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
-  "2538540e3b2f58ed": "Schlichte Seitenleiste einschalten"
+  "2538540e3b2f58ed": "Schlichte Seitenleiste einschalten",
+  "902921ef8be25448": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von Onicode zählen.",
+  "548991cdbcfca669": [
+    "Lokale Agenten und ihre Tools nutzen etwa ",
+    ["usage"],
+    ". macOS kann diesen Speicher zu Onicode zählen."
+  ]
 }

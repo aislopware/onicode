@@ -17970,5 +17970,11 @@
   "ae5217891f33d8de": "Dostęp agenta 24 h",
   "e2e8254c030c566c": "Ukryte przed agentem",
   "36cb362e5532a52c": "Wyłącz nieciekawy panel boczny",
-  "2538540e3b2f58ed": "Włącz nieciekawy panel boczny"
+  "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
+  "902921ef8be25448": "macOS może wliczać pamięć lokalnych agentów i ich narzędzi do pamięci używanej przez Onicode.",
+  "548991cdbcfca669": [
+    "Lokalni agenci i ich narzędzia używają około ",
+    ["usage"],
+    ". macOS może wliczać tę pamięć do zużycia Onicode."
+  ]
 }

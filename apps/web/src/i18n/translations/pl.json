@@ -27796,5 +27796,15 @@
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "bfd4ecb7c3b3287e": "Otwórz stronę pobierania",
-  "430e1cb20d083490": ["Zaktualizuj ręcznie Onicode do wersji ", ["version"], " na tym komputerze."]
+  "430e1cb20d083490": [
+    "Zaktualizuj ręcznie Onicode do wersji ",
+    ["version"],
+    " na tym komputerze."
+  ],
+  "902921ef8be25448": "macOS może wliczać pamięć lokalnych agentów i ich narzędzi do pamięci używanej przez Onicode.",
+  "548991cdbcfca669": [
+    "Lokalni agenci i ich narzędzia używają około ",
+    ["usage"],
+    ". macOS może wliczać tę pamięć do zużycia Onicode."
+  ]
 }

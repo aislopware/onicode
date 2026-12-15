@@ -16658,5 +16658,11 @@
   "ae5217891f33d8de": "Accès agent 24 h",
   "e2e8254c030c566c": "Masqué pour l’agent",
   "36cb362e5532a52c": "Désactiver la barre latérale classique",
-  "2538540e3b2f58ed": "Activer la barre latérale classique"
+  "2538540e3b2f58ed": "Activer la barre latérale classique",
+  "902921ef8be25448": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de Onicode.",
+  "548991cdbcfca669": [
+    "Les agents locaux et leurs outils utilisent environ ",
+    ["usage"],
+    ". macOS peut inclure cette mémoire dans le total de Onicode."
+  ]
 }

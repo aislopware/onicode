@@ -25733,5 +25733,11 @@
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
-  "430e1cb20d083490": ["Uppdatera Onicode till ", ["version"], " manuellt på den här datorn."]
+  "430e1cb20d083490": ["Uppdatera Onicode till ", ["version"], " manuellt på den här datorn."],
+  "902921ef8be25448": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Onicode.",
+  "548991cdbcfca669": [
+    "Lokala agenter och deras verktyg använder cirka ",
+    ["usage"],
+    ". macOS kan räkna in detta i minnesanvändningen för Onicode."
+  ]
 }

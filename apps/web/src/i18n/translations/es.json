@@ -25908,5 +25908,11 @@
     "Actualiza Onicode a la versión ",
     ["version"],
     " manualmente en este equipo."
+  ],
+  "902921ef8be25448": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de Onicode.",
+  "548991cdbcfca669": [
+    "Los agentes locales y sus herramientas usan unos ",
+    ["usage"],
+    ". macOS puede incluirlos en el consumo de memoria de Onicode."
   ]
 }

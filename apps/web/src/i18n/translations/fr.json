@@ -26015,5 +26015,11 @@
     "Sur cette machine, mettez Onicode à jour manuellement vers la version ",
     ["version"],
     "."
+  ],
+  "902921ef8be25448": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de Onicode.",
+  "548991cdbcfca669": [
+    "Les agents locaux et leurs outils utilisent environ ",
+    ["usage"],
+    ". macOS peut inclure cette mémoire dans le total de Onicode."
   ]
 }

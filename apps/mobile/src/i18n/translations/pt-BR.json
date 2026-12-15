@@ -16602,5 +16602,11 @@
   "ae5217891f33d8de": "Acesso do agente 24 h",
   "e2e8254c030c566c": "Oculto para o agente",
   "36cb362e5532a52c": "Desativar a barra lateral sem graça",
-  "2538540e3b2f58ed": "Ativar a barra lateral sem graça"
+  "2538540e3b2f58ed": "Ativar a barra lateral sem graça",
+  "902921ef8be25448": "O macOS pode incluir os agentes locais e suas ferramentas no uso de memória do Onicode.",
+  "548991cdbcfca669": [
+    "Os agentes locais e suas ferramentas usam cerca de ",
+    ["usage"],
+    ". O macOS pode incluir essa memória no total do Onicode."
+  ]
 }

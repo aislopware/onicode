@@ -4,6 +4,7 @@ import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
   hideHostPressure,
+  macOSMemoryMessage,
 } from "@onicode/client-runtime/host-pressure-dismissals";
 import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
 import {
@@ -127,7 +128,13 @@ function SingleMachineDetails(props: { readonly entry: StrainedHost }) {
             <WarningTitle title={kindTitle(gt, kind, null)} />
           ) : null}
           <AppText textRole="caption" className="text-foreground-muted">
-            {kindExplanation(gt, kind, pressure, locale, resolve)}
+            {kind === "memory" && pressure.macOSMemory
+              ? resolve(
+                  macOSMemoryMessage(pressure.macOSMemory, (bytes) =>
+                    formatBytes(bytes, locale, resolve),
+                  ),
+                )
+              : kindExplanation(gt, kind, pressure, locale, resolve)}
           </AppText>
         </View>
       ))}
@@ -191,6 +198,15 @@ function MachinesDetails(props: {
               type="monochrome"
             />
           </Pressable>
+          {entry.kinds.includes("memory") && entry.pressure.macOSMemory ? (
+            <AppText textRole="caption" className="text-foreground-muted">
+              {resolve(
+                macOSMemoryMessage(entry.pressure.macOSMemory, (bytes) =>
+                  formatBytes(bytes, locale, resolve),
+                ),
+              )}
+            </AppText>
+          ) : null}
           <AgentRows entry={entry} />
         </View>
       ))}

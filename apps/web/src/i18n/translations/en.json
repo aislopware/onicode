@@ -25581,5 +25581,11 @@
   "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
   "c38ec1ad5100c82e": "Manual update required",
   "bfd4ecb7c3b3287e": "Open downloads",
-  "430e1cb20d083490": ["Update Onicode to ", ["version"], " manually on this machine."]
+  "430e1cb20d083490": ["Update Onicode to ", ["version"], " manually on this machine."],
+  "902921ef8be25448": "macOS can include local agents and their tools in Onicode’s memory total.",
+  "548991cdbcfca669": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Onicode’s memory total."
+  ]
 }

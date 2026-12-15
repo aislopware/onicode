@@ -62,7 +62,7 @@ import {
 } from "@onicode/contracts";
 import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import { SKILL_MENTION_PATTERN } from "@onicode/shared/composerInlineTokens";
-import { AgentScope } from "@onicode/shared/AgentScope";
+import { trackAgentProcess, AgentScope } from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   COMPUTER_USE_TOOL_SOURCE,
@@ -2376,6 +2376,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               }),
           ),
         );
+        yield* trackAgentProcess(agentScope, scope, handle.pid, "codex");
         if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
         // Its shells carry each thread's ONICODE_THREAD_ID, so port discovery reads listeners' threads.
         yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>

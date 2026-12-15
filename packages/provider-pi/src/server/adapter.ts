@@ -1,7 +1,7 @@
 import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeUtil from "node:util";
-import { AgentScope } from "@onicode/shared/AgentScope";
+import { trackAgentProcess, AgentScope } from "@onicode/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@onicode/shared/model";
 import { readToolOutputImage } from "@onicode/shared/toolOutput";
 import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
@@ -609,7 +609,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             args: scopedLaunch.args,
             cwd,
             env: launch.env,
-            hold: scopeUnit === undefined ? undefined : (pid) => agentScope.hold(scopeUnit, pid),
+            hold: (pid) =>
+              scopeUnit === undefined
+                ? trackAgentProcess(agentScope, connectionScope, pid, "pi", input.threadId)
+                : agentScope.hold(scopeUnit, pid),
           });
           // Its tools carry ONICODE_THREAD_ID, so port discovery must scan while Pi runs.
           const trackAgent = host.trackAgent;
