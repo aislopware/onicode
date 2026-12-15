@@ -9719,3 +9719,4 @@ f13cb95093	take	fix(web): pasted double underscores no longer turn into bold (#5
 0eab39a4a6	skip	Removed apps/mobile-nitro only; classic RN ThreadComposer/ThreadDetailScreen already suppress /usage-limits and /clear while editing queued messages
 16d62dfe67	take	fix(provider-pi): cancel unread steers when Pi exits (#56040)
 0a4ca6240f	take	Avoid ThreadWorkspaceDialog/Sheet re-renders on streaming shell ticks (classic RN kept, mobile-nitro omitted, isImeKeyDown preserved)
+b1b101fc60	take	perf(server): skip completed runs when sending to a long thread (#56022)
