@@ -10,13 +10,10 @@ import {
   secretRequestPrivacyNote,
   SECRET_REQUEST_PHONE_NOTE,
   secretRequestReasonParts,
-  secretRequestReference,
-  secretRequestSources,
   secretRequestValue,
   type SecretRequestInput,
   type SecretRequestItem,
   type SecretRequestReply,
-  type SecretRequestSource,
 } from "@onicode/client-runtime/secret-request";
 import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
@@ -24,13 +21,11 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import {
-  AuthProvidersManageScope,
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretBrokerApproverPreviewResult,
   type SecretBrokerCatalogItem,
-  type SecretProviderId,
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -50,7 +45,6 @@ import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useProject, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isLocalEnvironment } from "../settings/providerSignInRouting";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -59,7 +53,6 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { SecretSourceSelect } from "../settings/SecretSourceInput";
 import { WorkLogRow } from "./WorkLog";
 
 export function SecretRequestCard(props: {
@@ -485,7 +478,6 @@ function ZeroExposureLeaseCard(props: {
   );
 }
 
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 // Nudged down to sit on the first line of a note that wraps.
 const NOTE_ICON_CLASS = "mt-px size-3.5 shrink-0";
 
@@ -546,13 +538,6 @@ function PendingSecretRequestForm(props: {
   });
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const multiple = item.fields !== undefined;
-  // The server accepts a reference answer only with this scope; without it the card is typed.
-  const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
-  // A reference answers one value, so a card with fields is always typed.
-  const sources =
-    multiple || !canUseReferences
-      ? NO_SOURCES
-      : secretRequestSources(config, config?.settings.secretProviders ?? {}, messages);
   const thread = useQuietThreadShell(scopeThreadRef(props.environmentId, item.threadId));
   const project = useProject(
     thread === null ? null : scopeProjectRef(props.environmentId, thread.projectId),
@@ -561,10 +546,7 @@ function PendingSecretRequestForm(props: {
     environmentLabel: config?.environment.label,
     project,
   });
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
-  const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
@@ -572,10 +554,7 @@ function PendingSecretRequestForm(props: {
   const inputs = secretRequestInputs(item, messages);
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
-  const canSave =
-    source === null
-      ? secretRequestAnswerInput(item, { type: "save", values }) !== null
-      : reference.trim().length > 0;
+  const canSave = secretRequestAnswerInput(item, { type: "save", values }) !== null;
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
@@ -592,7 +571,6 @@ function PendingSecretRequestForm(props: {
       setSubmitting(false);
     });
     if (result._tag === "Success") {
-      setReference("");
       return;
     }
     setValues(typed);
@@ -607,13 +585,7 @@ function PendingSecretRequestForm(props: {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (source === null) {
-      void send({ type: "save", values });
-    } else if (secretRequestReference(source, reference) === undefined) {
-      setError(source.invalidReferenceMessage);
-    } else {
-      void send({ type: "reference", source, reference });
-    }
+    void send({ type: "save", values });
   };
 
   const reason = secretRequestReasonParts(item);
@@ -705,44 +677,9 @@ function PendingSecretRequestForm(props: {
         ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {sources.length > 0 ? (
-            <SecretSourceSelect
-              value={source?.id ?? null}
-              sources={sources}
-              label={item.label}
-              disabled={submitting}
-              onValueChange={(next) => {
-                setSourceId(next);
-                setError(null);
-              }}
-            />
-          ) : null}
           {multiple ? null : (
             <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
-              {source === null ? (
-                inputs.map(field)
-              ) : (
-                <InputGroup>
-                  {prefix !== null ? <SecretVariablePrefix prefix={prefix} /> : null}
-                  <InputGroupInput
-                    id={inputId(0)}
-                    font="mono"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    placeholder={source.referencePlaceholder}
-                    value={reference}
-                    disabled={submitting}
-                    aria-invalid={error !== null || undefined}
-                    aria-describedby={describedBy}
-                    onChange={(event) => {
-                      setReference(event.currentTarget.value);
-                      setError(null);
-                    }}
-                  />
-                </InputGroup>
-              )}
+              {inputs.map(field)}
             </div>
           )}
           {/* One group, so a narrow pane wraps both buttons together. */}

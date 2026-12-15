@@ -1086,7 +1086,6 @@ function makeTestPluginServiceLayer(sessionTools: PluginToolsSnapshot) {
       rescanNative: Effect.die("unused in test"),
       importNative: () => Effect.die("unused in test"),
       setShareWithMachines: () => Effect.die("unused in test"),
-      clearRemovedSecretProviderReferences: () => Effect.succeed(0),
       exportSyncablePlugin: () => Effect.die("unused in test"),
       applyApprovedSyncedPlugin: () => Effect.die("unused in test"),
       removeSyncedPlugin: () => Effect.die("unused in test"),

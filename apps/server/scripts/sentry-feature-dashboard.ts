@@ -277,10 +277,10 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
     title: `${DASHBOARD_TITLE}: Providers, Browser & Storage`,
     widgets: [
       widget(
-        "Vault provider locked reads",
-        FeatureMetrics.vaultProviderLockedReads,
-        ["providerKind", "outcome"],
-        "categorical_bar",
+        "Vault legacy references cleared",
+        FeatureMetrics.vaultLegacyReferencesCleared,
+        ["surface"],
+        "bar",
       ),
       widget(
         "Vault broker lifecycle",

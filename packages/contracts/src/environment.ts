@@ -19,16 +19,8 @@ export const ORCHESTRATION_PROTOCOL_HEADER = "x-oni-orchestration-protocol";
 
 /** Wire shapes a client understands, comma-separated; a client that omits one gets the older shape. */
 export const CLIENT_CAPABILITIES_QUERY_PARAM = "clientCapabilities";
-/** Secret fields may hold a secret provider reference instead of a string. */
-export const SETTINGS_SECRET_REFERENCES_CAPABILITY = "settingsSecretReferences";
 /** Usage limit sources may be of kind "http", not only "cliproxy". */
 export const HTTP_USAGE_LIMIT_SOURCES_CAPABILITY = "httpUsageLimitSources";
-/** MCP server variables and OAuth client secrets may hold a SecretReference. */
-export const MCP_SECRET_REFERENCES_CAPABILITY = "mcpSecretReferences";
-/** Plugin userConfig entries may hold a SecretReference beside `{ stored: true }`. */
-export const PLUGIN_SECRET_REFERENCES_CAPABILITY = "pluginSecretReferences";
-/** Issue tracker account tokens may hold a SecretReference. */
-export const ISSUE_TRACKER_SECRET_REFERENCES_CAPABILITY = "issueTrackerSecretReferences";
 /** Client understands Sync Profiles and skips legacy multi-env fan-out for same-profile environments. */
 export const PROFILE_SYNC_CAPABILITY = "profileSync";
 
@@ -132,8 +124,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Settings patches take `{ update }` text generator entries; older servers reject them. */
   textGeneratorUpdates: Schema.optionalKey(Schema.Boolean),
   agentMcpServerUpdates: Schema.optionalKey(Schema.Boolean),
-  /** Serves `server.checkSecretSource`; hide the secret check where it is absent. */
-  secretSourceCheck: Schema.optionalKey(Schema.Boolean),
   secretLeases: Schema.optionalKey(Schema.Boolean),
   secretBroker: Schema.optionalKey(Schema.Boolean),
   projectWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
@@ -317,14 +307,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   profileSyncVouchSession: Schema.optionalKey(Schema.Boolean),
   /** Server accepts `/profile-sync/pipe` blind E2E SIGMA-I pipes for remote-only desktops. */
   profilePipe: Schema.optionalKey(Schema.Boolean),
-  /** Server supports `SecretReference` in MCP server variables and OAuth client secrets. */
-  mcpSecretReferences: Schema.optionalKey(Schema.Boolean),
-  /** Server supports `SecretReference` in plugin `userConfig` values. */
-  pluginSecretReferences: Schema.optionalKey(Schema.Boolean),
-  /** Server supports `SecretReference` in standalone issue tracker accounts. */
-  issueTrackerSecretReferences: Schema.optionalKey(Schema.Boolean),
-  /** Server exposes interactive secret provider lifecycle RPCs (`status`, `unlock`, `searchItems`). */
-  secretProviderLifecycle: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

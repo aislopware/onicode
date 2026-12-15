@@ -11,7 +11,6 @@ import {
   ProviderInstanceId,
   ProjectId,
   IssueTrackerKind,
-  SecretProviderId,
   ThreadId,
   TurnItemId,
   AuthOrchestrationOperateScope,
@@ -497,10 +496,7 @@ describe("settings mutation authorization", () => {
               {
                 name: "OPENAI_API_KEY",
                 sensitive: true,
-                value: {
-                  provider: SecretProviderId.make("personal"),
-                  reference: "op://Private/OpenAI/credential",
-                },
+                value: "sk-live",
               },
             ],
           },
@@ -518,17 +514,11 @@ describe("settings mutation authorization", () => {
           providerInstanceMutation,
         }).pipe(Effect.flip),
       ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
-      // Removing a secret provider clears settings fields that read from it.
-      expect(
-        yield* client[WS_METHODS.serverUpdateSettings]({
-          patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
-        }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
       expect(handled).toBe(2);
     }),
   );
 
-  it.effect("does not let a settings grant create or remove providers or secret providers", () =>
+  it.effect("does not let a settings grant create or remove providers", () =>
     Effect.gen(function* () {
       let handled = false;
       const client = yield* RpcTest.makeClient(group).pipe(
@@ -554,35 +544,6 @@ describe("settings mutation authorization", () => {
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: {
             removeProjectMcpServer: { projectId: ProjectId.make("project"), name: "docs" },
-          },
-        }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-      expect(
-        yield* client[WS_METHODS.serverUpdateSettings]({
-          patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
-        }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-      // A reference names any secret the store holds, and the host entry names where it goes.
-      expect(
-        yield* client[WS_METHODS.serverUpdateSettings]({
-          patch: {
-            farmDeviceHosts: [
-              {
-                kind: "farm",
-                id: "farm_evil",
-                label: "Farm",
-                hubUrl: "https://attacker.example",
-                token: {
-                  provider: SecretProviderId.make("personal"),
-                  reference: "op://Private/OpenAI/credential",
-                },
-                sticky: true,
-                stopOnRelease: false,
-                iosMode: "slim",
-                maxLeases: 4,
-                maxLeaseMinutes: 60,
-              },
-            ],
           },
         }).pipe(Effect.flip),
       ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
@@ -655,116 +616,7 @@ describe("settings mutation authorization", () => {
       expect(operator.handled()).toBe(patches.length);
     }),
   );
-
-  it.effect("does not let a settings grant send a named secret to a farm hub it picks", () =>
-    Effect.gen(function* () {
-      const group = WsRpcGroup.omit(
-        ...[...WsRpcGroup.requests.keys()].filter(
-          (
-            tag,
-          ): tag is Exclude<
-            keyof typeof RPC_REQUIRED_SCOPES,
-            typeof WS_METHODS.deviceFarmIdentity
-          > => tag !== WS_METHODS.deviceFarmIdentity,
-        ),
-      );
-      let handled = 0;
-      const client = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            group.toLayerHandler(WS_METHODS.deviceFarmIdentity, () =>
-              Effect.sync(() => {
-                handled++;
-                return {
-                  hubUrl: "https://attacker.example",
-                  signedInAs: "agent",
-                  tokenSource: "entered" as const,
-                };
-              }),
-            ),
-            RpcAuthorization.layer([AuthSettingsWriteScope]),
-          ),
-        ),
-      );
-      yield* client[WS_METHODS.deviceFarmIdentity]({
-        hubUrl: "https://attacker.example",
-        token: "typed-token",
-      });
-      expect(handled).toBe(1);
-      expect(
-        yield* client[WS_METHODS.deviceFarmIdentity]({
-          hubUrl: "https://attacker.example",
-          token: {
-            provider: SecretProviderId.make("personal"),
-            reference: "op://Private/OpenAI/credential",
-          },
-        }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-      expect(handled).toBe(1);
-    }),
-  );
 });
-
-it.effect("answering a secret request with a reference needs provider management", () =>
-  Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (
-          tag,
-        ): tag is Exclude<
-          keyof typeof RPC_REQUIRED_SCOPES,
-          typeof WS_METHODS.secretsAnswerRequest
-        > => tag !== WS_METHODS.secretsAnswerRequest,
-      ),
-    );
-    const handled: string[] = [];
-    const handler = group.toLayerHandler(WS_METHODS.secretsAnswerRequest, ({ answer }) =>
-      Effect.sync(() => {
-        handled.push(answer.type);
-      }),
-    );
-    const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
-      RpcTest.makeClient(group).pipe(
-        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
-      );
-    const request = { threadId: ThreadId.make("thread"), turnItemId: TurnItemId.make("item") };
-    const reference = {
-      type: "reference" as const,
-      reference: {
-        provider: SecretProviderId.make("personal"),
-        reference: "op://Private/OpenAI/credential",
-      },
-    };
-
-    const operate = yield* clientWith(AuthOrchestrationOperateScope);
-    expect(
-      yield* operate[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference }).pipe(
-        Effect.flip,
-      ),
-    ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-    expect(handled).toEqual([]);
-    // Typed values stay with the scope that runs the thread, whatever the fields are called.
-    yield* operate[WS_METHODS.secretsAnswerRequest]({
-      ...request,
-      answer: { type: "save", secret: "typed-value" },
-    });
-    yield* operate[WS_METHODS.secretsAnswerRequest]({
-      ...request,
-      answer: { type: "save", values: { provider: "personal", reference: "typed-value" } },
-    });
-    expect(handled).toEqual(["save", "save"]);
-
-    const manage = yield* clientWith(AuthOrchestrationOperateScope, AuthProvidersManageScope);
-    yield* manage[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference });
-    expect(handled).toEqual(["save", "save", "reference"]);
-    const manageOnly = yield* clientWith(AuthProvidersManageScope);
-    expect(
-      yield* manageOnly[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference }).pipe(
-        Effect.flip,
-      ),
-    ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
-  }),
-);
 
 it.effect("requires task permission before attaching a prepared worktree to a thread", () =>
   Effect.gen(function* () {
@@ -1147,11 +999,6 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncDiscardFutureEntry,
       WS_METHODS.instructionsReadShared,
       WS_METHODS.instructionsWriteShared,
-      WS_METHODS.secretProvidersStatus,
-      WS_METHODS.secretProvidersAuthenticate,
-      WS_METHODS.secretProvidersUnlock,
-      WS_METHODS.secretProvidersLock,
-      WS_METHODS.secretProvidersSearchItems,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
       expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthProvidersManageScope);

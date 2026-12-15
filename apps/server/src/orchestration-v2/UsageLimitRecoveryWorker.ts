@@ -4,10 +4,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { CommandId, MessageId, type OrchestrationV2DomainEvent } from "@onicode/contracts";
+import { buildFailoverContinuationPrompt } from "@onicode/provider-core/server/handoffBudget";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { PoolHealthTracker } from "../provider/PoolHealthTracker.ts";
+import { classifyPoolFailureSignal } from "../provider/poolFailureClassifier.ts";
 import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -16,13 +19,16 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@onicode/shared/observability";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
-// Events that can make a thread a candidate or change its command; streaming items cannot.
+// Events that can make a thread a candidate or change its command (including background-task
+// drain on `provider-thread.updated` / `subagent.updated` so held failovers wake immediately — D10).
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("thread.") ||
   event.type === "run.created" ||
   event.type === "run.updated" ||
   event.type === "runtime-request.updated" ||
   event.type.startsWith("provider-session.") ||
+  event.type === "provider-thread.updated" ||
+  event.type === "subagent.updated" ||
   (event.type === "turn-item.updated" && event.payload.type === "error");
 
 const makeSweep = Effect.gen(function* () {
@@ -32,18 +38,40 @@ const makeSweep = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const poolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
   const providerRegistryOption = yield* Effect.serviceOption(ProviderRegistry);
+  const healthTrackerOption = yield* Effect.serviceOption(PoolHealthTracker);
+  const schedulerOption = yield* Effect.serviceOption(Scheduler.Scheduler);
   const due = DueHint.make();
-  yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-      affectsLimitRecovery(event) ? due.invalidate : Effect.void,
+
+  const invalidateAndKick = due.invalidate.pipe(
+    Effect.andThen(
+      Option.isSome(schedulerOption)
+        ? (schedulerOption.value.kick?.("usage-limit-recovery") ?? Effect.void).pipe(Effect.ignore)
+        : Effect.void,
     ),
   );
-  yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+
+  yield* forkParked(
+    Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+      if (!affectsLimitRecovery(event)) return Effect.void;
+      // Background task / subagent drain immediately wakes any held failover candidate (<50ms).
+      if (event.type === "provider-thread.updated" || event.type === "subagent.updated") {
+        return invalidateAndKick;
+      }
+      return due.invalidate;
+    }),
+  );
+  yield* forkParked(Stream.runForEach(settings.streamChanges, () => invalidateAndKick));
   if (Option.isSome(providerRegistryOption)) {
     yield* forkParked(
       Stream.runForEach(providerRegistryOption.value.streamChanges, () => due.invalidate),
     );
   }
+  if (Option.isSome(healthTrackerOption)) {
+    yield* forkParked(
+      Stream.runForEach(healthTrackerOption.value.streamChanges, () => invalidateAndKick),
+    );
+  }
+
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -54,7 +82,8 @@ const makeSweep = Effect.gen(function* () {
     let earliestPoolWakeMs = Infinity;
     const failedOverThreadIds = new Set<string>();
 
-    // Opt-in 1-hop pool auto-failover (acts only on confirmed quota failures for Auto threads).
+    // Multi-hop pool auto-failover & same-account pool recovery (handles confirmed quota,
+    // escalated throttle/unknown 429s, auth expiry, and non-outage 5xx/crash).
     if (Option.isSome(poolRouterOption)) {
       const poolRouter = poolRouterOption.value;
       const failoverCandidates = yield* projections.getFailoverCandidates({ now });
@@ -84,15 +113,73 @@ const makeSweep = Effect.gen(function* () {
           );
           continue;
         }
+
+        const failureKind =
+          candidate.failureClass !== undefined
+            ? classifyPoolFailureSignal({
+                class: candidate.failureClass,
+                code: candidate.failureCode ?? null,
+                message: candidate.failureMessage ?? "",
+                limitKind: candidate.limitKind,
+                ...(candidate.failureVerificationUrl === undefined
+                  ? {}
+                  : { verificationUrl: candidate.failureVerificationUrl }),
+              })
+            : candidate.limitKind === "quota"
+              ? "quota_hard"
+              : candidate.limitKind === "throttle"
+                ? "throttle"
+                : "unknown_limit";
+        if (failureKind === null) continue;
+
         const target = yield* poolRouter.selectFailoverTarget({
           threadId: candidate.id,
           currentSelection: candidate.modelSelection,
           accountRouting: candidate.accountRouting,
           projectId: candidate.projectId,
           limitKind: candidate.limitKind,
+          failureKind,
+          ...(candidate.visitedInstanceIds !== undefined
+            ? { visitedInstanceIds: new Set(candidate.visitedInstanceIds) }
+            : {}),
+          ...(candidate.hopsSoFar !== undefined ? { hopsSoFar: candidate.hopsSoFar } : {}),
+          allowSameInstance: preferences.autoResumeLimitedThreads,
+          failedRunCompletedAtMs: DateTime.toEpochMillis(
+            candidate.latestRunCompletedAt ?? candidate.updatedAt,
+          ),
           activeRunsByInstance,
         });
+
         if (target !== null) {
+          // Build deterministic working-state continuation packet (U4) for cross-account moves;
+          // same-account resume keeps the concise continuation text.
+          let continuationText = "Continue where you left off.";
+          if (!target.sameAccountResume) {
+            const failedRunContext = yield* projections
+              .getThreadRecords(candidate.id, ["turnItems"], {
+                turnItemRunIds: [candidate.latestRunId],
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            const latestTodo = failedRunContext?.turnItems.findLast(
+              (item): item is Extract<typeof item, { readonly type: "todo_list" }> =>
+                item.type === "todo_list",
+            );
+            if (failedRunContext !== null) {
+              continuationText = buildFailoverContinuationPrompt({
+                failedInstanceId: candidate.modelSelection.instanceId,
+                reason:
+                  failureKind === "auth_broken"
+                    ? "authentication expired"
+                    : failureKind === "provider_5xx" || failureKind === "spawn_crash"
+                      ? "provider error"
+                      : "usage limit reached",
+                failedRunItems: failedRunContext.turnItems,
+                latestTodoList: latestTodo,
+                worktreePath: failedRunContext.thread.worktreePath,
+              });
+            }
+          }
+
           const failoverKey = `pool-failover:${candidate.id}:${candidate.latestRunId}`;
           const outcome = yield* threads
             .dispatch({
@@ -103,32 +190,48 @@ const makeSweep = Effect.gen(function* () {
               modelSelection: target.targetModelSelection,
               accountRouting: candidate.accountRouting,
               failoverContinuationOfRunId: candidate.latestRunId,
-              text: "Continue where you left off.",
+              text: continuationText,
               attachments: [],
               dispatchMode: { type: "start_immediately" },
               createdBy: "agent",
               creationSource: "server",
             })
             .pipe(
-              Effect.map((result) => ({
-                createdRun: result.storedEvents.some(
+              Effect.flatMap((result) => {
+                const createdRunEvent = result.storedEvents.find(
                   (stored) => stored.event.type === "run.created",
-                ),
-                replayed: result.replayed,
-              })),
+                );
+                const createdRunId =
+                  createdRunEvent?.event.type === "run.created"
+                    ? createdRunEvent.event.payload?.id
+                    : undefined;
+                // Bind reservation to a freshly created run; release on replay/no-op.
+                const bindOrRelease =
+                  createdRunId !== undefined && !result.replayed
+                    ? poolRouter.bindReservationToRun(target.reservationId, createdRunId)
+                    : poolRouter.releaseReservation(target.reservationId);
+                return bindOrRelease.pipe(
+                  Effect.as({
+                    createdRun: createdRunEvent !== undefined,
+                    replayed: result.replayed,
+                  }),
+                );
+              }),
               Effect.catchCause((cause) =>
                 Effect.logWarning("orchestration-v2.pool-failover.dispatch-failed", {
                   threadId: candidate.id,
                   targetInstanceId: target.targetInstanceId,
                   cause,
-                }).pipe(Effect.as({ createdRun: false, replayed: false })),
+                }).pipe(
+                  Effect.andThen(poolRouter.releaseReservation(target.reservationId)),
+                  Effect.as({ createdRun: false, replayed: false }),
+                ),
               ),
-              Effect.ensuring(poolRouter.releaseReservation(target.reservationId)),
             );
           if (outcome.createdRun) {
             acted = true;
             failedOverThreadIds.add(candidate.id);
-            if (!outcome.replayed) {
+            if (!outcome.replayed && !target.sameAccountResume) {
               yield* poolRouter.recordFailoverHop({
                 threadId: candidate.id,
                 fromInstanceId: candidate.modelSelection.instanceId,

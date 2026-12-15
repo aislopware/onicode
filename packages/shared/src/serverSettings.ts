@@ -28,6 +28,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
+import { mergeProviderPoolsPreservingV2 } from "./providerPools.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
@@ -508,7 +509,6 @@ export function applyServerSettingsPatch(
     providerPools: providerPoolsPatch,
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
-    secretProviders: secretProvidersPatch,
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
@@ -713,23 +713,29 @@ export function applyServerSettingsPatch(
             ...Object.fromEntries(
               Object.entries(sourceControlHostsPatch).map(([kind, fields]) => {
                 const saved = current.sourceControlHosts[kind];
-                return [
-                  kind,
-                  {
-                    ...saved,
-                    ...fields,
-                    // Older clients send the whole token map; a host missing from it keeps its saved
-                    // token. An empty map still clears them all.
-                    ...(Predicate.isObject(fields.tokens) && Object.keys(fields.tokens).length > 0
-                      ? {
-                          tokens: {
-                            ...byHost(saved?.tokens),
-                            ...byHost(fields.tokens),
-                          },
-                        }
-                      : {}),
-                  },
-                ];
+                const mergedHost: Record<string, unknown> = {
+                  ...saved,
+                  ...fields,
+                  // Older clients send the whole token map; a host missing from it keeps its saved
+                  // token. An empty map still clears them all.
+                  ...(Predicate.isObject(fields.tokens) && Object.keys(fields.tokens).length > 0
+                    ? {
+                        tokens: {
+                          ...byHost(saved?.tokens),
+                          ...byHost(fields.tokens),
+                        },
+                      }
+                    : {}),
+                };
+                // Saving or intentionally clearing a flat credential field clears the local migration
+                // `credentialRetired` guard so the user can configure a literal token or re-opt into env/CLI auth.
+                if (
+                  ("accessToken" in fields || "apiToken" in fields || "token" in fields) &&
+                  !("credentialRetired" in fields)
+                ) {
+                  delete mergedHost.credentialRetired;
+                }
+                return [kind, mergedHost];
               }),
             ),
           },
@@ -767,7 +773,7 @@ export function applyServerSettingsPatch(
       : {}),
     ...(providerPoolsPatch !== undefined
       ? {
-          providerPools: mergeSettingsEntries(current.providerPools, providerPoolsPatch),
+          providerPools: mergeProviderPoolsPreservingV2(current.providerPools, providerPoolsPatch),
         }
       : {}),
     ...(usageLimitSourcesPatch !== undefined
@@ -793,9 +799,6 @@ export function applyServerSettingsPatch(
             ),
           ),
         }
-      : {}),
-    ...(secretProvidersPatch !== undefined
-      ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
       : {}),
     ...(usagePriceOverridesPatch !== undefined
       ? {

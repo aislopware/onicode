@@ -83,9 +83,6 @@ import {
   runDeviceAction,
 } from "./DeviceActions.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
-import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
@@ -2354,7 +2351,6 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const secrets = yield* SecretResolver.SecretResolver;
   const scope = yield* Scope.Scope;
   const hosts = new Map<DeviceHostId, DeviceHost.DeviceHost["Service"]>([
     [localHost.id, localHost],
@@ -2700,7 +2696,6 @@ export const make = Effect.gen(function* () {
           : ((yield* settings.getSettings).easDeviceHosts.find((host) => host.id === input.hostId)
               ?.accessToken ?? "");
       const credential = yield* EasDeviceHost.resolveSavedExpoCredential(
-        secrets,
         input.accessToken ?? saved,
       );
       const viewer = yield* makeExpoApi(yield* HttpClient.HttpClient, credential).viewer;
@@ -2744,10 +2739,10 @@ export const make = Effect.gen(function* () {
           : (yield* settings.getSettings).farmDeviceHosts.find((host) => host.id === input.hostId);
       const resolved = input.token
         ? {
-            token: yield* requireSettingsSecret(secrets, input.token),
+            token: input.token,
             source: "entered" as const,
           }
-        : yield* FarmDeviceHost.resolveFarmToken(secrets, hubUrl, savedHost, environment);
+        : yield* FarmDeviceHost.resolveFarmToken(hubUrl, savedHost, environment);
       const source = resolved?.source ?? ("none" as const);
       const identity = yield* FarmDeviceHost.farmIdentity(hubUrl, resolved?.token ?? null).pipe(
         Effect.tapError(() =>
@@ -2779,8 +2774,6 @@ export const make = Effect.gen(function* () {
     Effect.catchTags({
       ServerSettingsError: () =>
         Effect.fail(new DeviceFarmIdentityError({ reason: "Could not read the saved token." })),
-      SettingsSecretUnresolvedError: (error) =>
-        Effect.fail(new DeviceFarmIdentityError({ reason: error.message })),
     }),
     Effect.provide(farmContext),
   );
@@ -2798,10 +2791,7 @@ export const make = Effect.gen(function* () {
   };
 });
 
-export const layer = Layer.effect(DeviceService, make).pipe(
-  Layer.provide(LocalDeviceHost.layer),
-  Layer.provide(SecretResolverLayer.layer),
-);
+export const layer = Layer.effect(DeviceService, make).pipe(Layer.provide(LocalDeviceHost.layer));
 
 export const stateStream = (service: DeviceService["Service"]): Stream.Stream<DeviceServiceState> =>
   Stream.unwrap(

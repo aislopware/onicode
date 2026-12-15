@@ -394,6 +394,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
   );
   let lastUsageReadAt: number | undefined;
+  let lastExhaustedAtMs: number | undefined;
+  let initialPublishSettled = false;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
@@ -410,40 +412,91 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ) {
       return;
     }
+    const probeStartedAtMs = now;
     const fiber = yield* FiberHandle.run(
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
         Effect.flatMap((result: AntigravityUsageResult) =>
-          SubscriptionRef.update(metadata, (state) => {
+          SubscriptionRef.modify(metadata, (state) => {
             const { cliEmail, ...probed } = result;
             const { draft } = state;
             const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
-            return {
-              ...state,
-              // An older health check or session must not relabel these windows.
-              authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
-              draft: {
-                ...draft,
-                auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
-                usageLimits: cliRead
-                  ? probed
-                  : resolveUsageLimitsAfterProbe({
-                      published: draft.usageLimits,
-                      probed,
-                    }),
+            // An older probe started before a quota refusal must not overwrite exhaustion.
+            if (lastExhaustedAtMs !== undefined && probeStartedAtMs <= lastExhaustedAtMs) {
+              return [undefined, state] as const;
+            }
+            const nextLimits = cliRead
+              ? probed
+              : resolveUsageLimitsAfterProbe({
+                  published: draft.usageLimits,
+                  probed,
+                });
+            const nextAuthRevision = cliRead ? state.authRevision + 1 : state.authRevision;
+            return [
+              {
+                cliRead,
+                nextLimits,
+                authRevision: nextAuthRevision,
+                authLabel: draft.auth.label,
               },
-            };
+              {
+                ...state,
+                // An older health check or session must not relabel these windows.
+                authRevision: nextAuthRevision,
+                draft: {
+                  ...draft,
+                  auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
+                  ...(nextLimits === undefined ? {} : { usageLimits: nextLimits }),
+                },
+              },
+            ] as const;
           }),
         ),
-        // Enrichment cannot change published limits; a health check publishes them.
-        Effect.andThen(
-          Deferred.await(republish).pipe(
+        // Publish non-empty usage readings immediately via applyUsageLimits (zero 90s health-check
+        // lag for Reset-Boundary Sniper probes). Fall back to republish when auth email changed or
+        // when publishing empty/unavailable limits (which `applyUsageLimits` does not replace).
+        Effect.flatMap((published) => {
+          if (published === undefined) return Effect.void;
+          const canApplyDirectly =
+            initialPublishSettled &&
+            !published.cliRead &&
+            published.nextLimits !== undefined &&
+            published.nextLimits.windows.length > 0;
+          if (canApplyDirectly) {
+            return SubscriptionRef.get(metadata).pipe(
+              Effect.flatMap((latest) => {
+                // Re-check lastExhaustedAtMs so an in-flight read started before a refusal
+                // can never overwrite `onQuotaExhausted` inside the forked publish fiber.
+                if (
+                  latest.authRevision !== published.authRevision ||
+                  latest.draft.usageLimits?.needsUsageAccess ||
+                  (lastExhaustedAtMs !== undefined && probeStartedAtMs <= lastExhaustedAtMs)
+                ) {
+                  return Effect.void;
+                }
+                return Deferred.await(applyUsageLimits).pipe(
+                  Effect.flatMap((apply) =>
+                    apply({
+                      checkedAt: published.nextLimits!.checkedAt,
+                      windows: published.nextLimits!.windows,
+                      complete: true,
+                      ...(published.authLabel ? { authLabel: published.authLabel } : {}),
+                    }),
+                  ),
+                  Effect.ignoreCause({ log: true }),
+                );
+              }),
+              Effect.forkIn(scope),
+              Effect.asVoid,
+            );
+          }
+          return Deferred.await(republish).pipe(
             Effect.flatten,
             Effect.provideService(PublishingUsage, true),
             Effect.ignoreCause({ log: true }),
             Effect.forkIn(scope),
-          ),
-        ),
+          );
+        }),
       ),
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
       { onlyIfMissing: true, startImmediately: false },
@@ -454,6 +507,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
+    lastExhaustedAtMs = undefined;
     yield* FiberHandle.clear(usageRead);
     if (options.clearUsage) yield* options.clearUsage;
   });
@@ -608,6 +662,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
   yield* Deferred.succeed(republish, managed.refresh);
   yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);
+  yield* managed.streamChanges.pipe(
+    Stream.runForEach(() =>
+      Effect.sync(() => {
+        initialPublishSettled = true;
+      }),
+    ),
+    Effect.forkIn(scope),
+  );
 
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -865,10 +927,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Date.parse(input.resetAt) > nowMs
         ? DateTime.formatIso(DateTime.makeUnsafe(input.resetAt))
         : undefined;
-    // Cancel any in-flight `agy usage --json` probe and bump the cooldown so an older probe
-    // cannot overwrite the 100% exhaustion seconds later.
-    yield* FiberHandle.clear(usageRead);
+    // Record refusal timestamp so any probe started before this refusal cannot overwrite exhaustion,
+    // without cancelling probes started after exhaustion or locking out explicit sniper probes.
+    lastExhaustedAtMs = nowMs;
     lastUsageReadAt = nowMs;
+    const normalizedResetMs = normalizedResetAt !== undefined ? Date.parse(normalizedResetAt) : NaN;
+    const indicatesWeeklyExhaustion =
+      Number.isFinite(normalizedResetMs) && normalizedResetMs - nowMs > 6 * 60 * 60_000;
     const result = yield* SubscriptionRef.modify(metadata, (state) => {
       const currentLimits = state.draft.usageLimits;
       if (state.draft.auth.status !== "authenticated" || currentLimits?.needsUsageAccess) {
@@ -888,7 +953,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         const windowPool = window.id.match(/^(gemini|3p)-/u)?.[1];
         const applies =
           poolPrefix === undefined || windowPool === undefined || windowPool === poolPrefix;
-        if (!applies || window.kind !== "session") return window;
+        if (!applies) return window;
+        // Mark weekly window ONLY when resetAt exceeds a 5h block (weekly exhaustion) or when no
+        // resetAt was reported while weekly is already nearly full (>=98%). Never overwrite a weekly
+        // window's real future resetsAt with a <=6h session reset!
+        const markWeekly =
+          window.kind === "weekly" &&
+          (indicatesWeeklyExhaustion ||
+            (normalizedResetAt === undefined && window.usedPercent >= 98));
+        if (window.kind !== "session" && !markWeekly) return window;
         matched = true;
         const { resetsAt: existingResetsAt, ...windowRest } = window;
         const validExistingResetsAt =
@@ -897,7 +970,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           Date.parse(existingResetsAt) > nowMs
             ? existingResetsAt
             : undefined;
-        const resetsAt = normalizedResetAt ?? validExistingResetsAt;
+        const resetsAt =
+          window.kind === "weekly"
+            ? indicatesWeeklyExhaustion
+              ? normalizedResetAt
+              : validExistingResetsAt
+            : (normalizedResetAt ?? validExistingResetsAt);
         return {
           ...windowRest,
           usedPercent: 100,

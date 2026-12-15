@@ -1,106 +1,85 @@
 # Secrets
 
-Onicode can read credentials from a secret provider, so the credential stays in your password
-manager and Onicode saves only a reference to it. Agents can also ask you for a secret in a
-private card instead of in the chat.
+Onicode protects credentials in two ways: the **Zero-Exposure Bitwarden Broker** lets agents make
+authenticated API, CLI, and SSH calls without ever seeing the underlying secret, and private
+**secret request cards** let you hand a one-off credential to an agent without pasting it into chat.
 
-## Secret providers
+## Zero-Exposure Bitwarden Broker
 
-Onicode supports **1Password** and **Bitwarden**. The matching CLI runs on the machine that hosts
-the Onicode server; when you use Onicode on another machine or from your phone, that is the remote
-host, not the device in front of you.
+The zero-exposure broker ships enabled by default on **macOS** and **Linux (glibc)** hosts. It pairs
+your Bitwarden or Vaultwarden account with a hardware-backed approver — **Onicode Approver** (Touch
+ID / Secure Enclave on macOS) or the **Onicode mobile app** (Face ID, Touch ID, or Android
+biometrics) — so vault decryption and grant signing stay off the agent's path.
 
-If you use [Synced machines](./synced-machines.md), secret provider definitions can sync across
-your machines (with local approval on each receiving machine), while sign-ins, API keys, and
-unlocked sessions always stay local to each host.
+### How it works
 
-### 1Password
+1. **Zero-exposure grants:** When an agent asks for a credential via a Bitwarden lease, your
+   approver displays the exact item, fields, target hosts, and lifetime signed by the broker
+   (**What You See Is What You Sign**) and seals the secret directly to the broker's ephemeral HPKE
+   key after biometric approval.
+2. **Host-pinned injection & response scrubbing:** The broker injects the credential only into
+   requests targeting the approved hosts (via `oni.secrets.fetch`, sealed proxy, or pinned SSH
+   agent) and scrubs matching secret material from responses and logs. Plaintext never enters the
+   agent context, thread transcript, or environment.
+3. **Managed vs. Isolated mode:**
+   - **Managed mode (default):** Starts automatically with `onicode-server` as your OS user. It
+     isolates secrets from agent prompts, thread transcripts, and cross-thread leaks with zero
+     extra setup.
+   - **Isolated mode (optional hardening):** Runs the broker under a dedicated OS user
+     (`sudo onicode-broker install --client-uid $(id -u)`), so even a full-access shell on the host
+     cannot read broker memory or sealed state. Pairing confirmation in Isolated mode uses a
+     6-digit Short Authentication String (SAS) verified on the approver.
 
-Onicode reads 1Password secrets with the
-[1Password CLI](https://developer.1password.com/docs/cli/) (`op`), so `op` must be installed and
-signed in on the server host.
+### Set up Bitwarden
 
-A desktop sign-in asks for approval on that machine, which a remote user cannot answer. On a remote
-or headless server, sign `op` in with a [service account](./secrets-1password-service-account.md) or a
-[Connect server](./secrets-1password-connect.md) instead.
+Open **Settings → Secrets** on desktop (or **Settings → Agents → Secrets** on mobile):
 
-To add one, open **Settings → Secrets**, select **Add provider**, choose **1Password**, and enter a
-name and the 1Password account: the shorthand, sign-in address (without `https://`), or ID that
-`op account list` shows.
+1. **Pair an approver:** Pair this Mac's `Onicode Approver` (Touch ID) or your paired phone
+   (Face ID / Touch ID / Android biometrics) with the environment's broker.
+2. **Sync your Bitwarden vault:** Sign in to official Bitwarden cloud or enter your self-hosted
+   Bitwarden / Vaultwarden server URL.
+   - On **mobile**, vault sync runs directly on your phone inside the native vault core; your
+     Bitwarden credentials never pass through `onicode-server`.
+   - On **macOS desktop**, syncing the local approver requires a secure local connection
+     (`localhost`, HTTPS/WSS, an SSH tunnel, or verified Tailscale; plaintext non-loopback `http://`
+     and `ws://`, raw CGNAT ranges, and spoofed proxy headers are refused). Your master password is
+     never written to disk.
+3. **Manage leases and overnight passes:** Active leases, deferred requests, overnight passes, and
+   morning activity digests can be reviewed or revoked at any time from **Settings → Secrets** on
+   desktop or mobile.
 
-### Bitwarden
+> **Host support:** The native broker runs on macOS and Linux (glibc). Windows and musl Linux hosts
+> do not run the broker; Settings shows a notice there and direct stored credentials plus private
+> secret request cards remain available.
 
-Onicode reads Bitwarden secrets with the [Bitwarden CLI](https://bitwarden.com/help/cli/) (`bw`),
-so `bw` must be installed on the server host. Each Bitwarden provider runs in its own isolated
-app-data directory so Onicode never interferes with or invalidates a `bw` session you use in your
-terminal.
+### Migrating from earlier secret providers
 
-To set up Bitwarden:
-
-1. Open **Settings → Secrets**, select **Add provider**, and choose **Bitwarden**. Leave the server
-   URL blank for official Bitwarden cloud, or enter your self-hosted Bitwarden or Vaultwarden URL.
-2. Sign in with your Bitwarden personal API key (**Client ID** and **Client secret**). Those
-   credentials go straight to the server and are never synced.
-3. Unlock the vault with your master password. Your master password is never saved, and the
-   unlocked session lives only in server memory until you lock it or the server stops.
-
-Signing in to Bitwarden with an API key (`authenticate`) and unlocking it with a master password
-(`unlock`) remotely from desktop or mobile both work only over localhost, real TLS
-(`https://`/`wss://`), an SSH tunnel, or a verified Tailscale connection. Plaintext `http://` and
-`ws://` LAN connections, raw CGNAT addresses (`100.64.0.0/10`) without a verified Tailscale route,
-and spoofed proxy headers are refused.
-
-While a Bitwarden vault is unlocked in server memory on a host, full-access agents and other
-processes running as your OS user on that host can trigger reads through the unlocked provider.
-Lock the vault in **Settings → Secrets** when you no longer need it unlocked.
-
-## Use a secret reference
-
-Credential fields across Settings support secret references, including provider environment
-variables and credentials, [MCP servers](./tools.md) (environment variables, headers, and OAuth
-client secrets), [plugins](./plugins.md) (secret configuration fields),
-[issue trackers](./source-control.md), source control tokens, text generators, usage limit keys,
-cloud speech credentials, and device host tokens.
-
-Pick **Value** next to a field to save the credential itself, or pick a secret provider and enter a
-reference:
-
-- **1Password:** `op://vault/item/field` (use **Copy Secret Reference** in 1Password).
-- **Bitwarden:** `bw://<item-uuid>/<field>`, where `<field>` is `password`, `username`, `notes`, or
-  `field:<name>` for a custom field (TOTP codes are not exposed). Using the item UUID keeps the
-  reference valid if you rename the item.
-
-Select the check button next to a reference to read it now. If it reads, features using it pick up
-the new value. Onicode reads secrets when it needs them, such as when a provider or MCP server
-starts; update the credential in 1Password or Bitwarden and refresh to use the new value.
-
-## When a secret cannot be read
-
-If 1Password or Bitwarden is locked or signed out, the provider or feature that needs the secret
-shows an error naming the secret provider. Unlock 1Password on the server's machine (or unlock
-Bitwarden in **Settings → Secrets**), then refresh in **Settings → Providers**. Onicode never
-replaces a saved credential it cannot read with another login.
-
-## Remove a secret provider
-
-When you remove a secret provider in **Settings → Secrets**, Onicode lists the fields that read
-from it. Removing it clears those fields, so set them again before you need them. Your vault in
-1Password or Bitwarden is not touched.
+Earlier versions of Onicode supported 1Password (`op://`) and Bitwarden CLI (`bw://`) secret
+references in Settings. Those legacy integrations have been removed in favor of the open-source
+Zero-Exposure Bitwarden Broker. On upgrade, Onicode preserves your settings, threads, and database,
+and fails closed on any retired secret reference by clearing the legacy reference and disabling the
+affected provider instance, MCP server, or text generator until you reconfigure it.
 
 ## When an agent asks for a secret
 
 An agent that needs a token or password shows a secret request card in the thread instead of asking
-you to paste it into the chat. Type or paste the value and select **Save securely**, or select
-**Decline**. You can answer from desktop or mobile. A login can come as one card with a field for
-each value, such as an email and a password. The eye button shows what you typed in a masked field.
+you to paste it into the chat.
 
-On your phone, a password manager can fill the card, so nothing is copied or pasted. On iOS, tap
-**Passwords** above the keyboard to fill a saved password. On iOS 18 and later you can also touch
-and hold the field and choose **AutoFill → Passwords**: a password manager that supports it, such
-as Bitwarden, then lets you pick any field of any item, such as a custom field, a note, or an SSH
-key. On Android, pick the suggestion your password manager shows for the field. A masked field takes
-a login's password and an unmasked one, such as an email, its username, so keep a token you want
-to fill this way as a login's password. The password manager unlocks with Face ID or your
+- **Bitwarden lease cards:** When the broker is paired, the agent can request a zero-exposure lease
+  scoped to specific target hosts and lifetime (`once`, `thread`, `standing`, or `overnight_pass`).
+  Verify the broker-signed preview and approve with biometrics on your Mac or phone, or decline.
+- **Direct value cards:** For one-off credentials, type or paste the value and select **Save
+  securely**, or select **Decline**. You can answer from desktop or mobile. A login can come as
+  one card with a field for each value, such as an email and a password. The eye button shows what
+  you typed in a masked field.
+
+On your phone, a password manager can fill a direct value card, so nothing is copied or pasted. On
+iOS, tap **Passwords** above the keyboard to fill a saved password. On iOS 18 and later you can
+also touch and hold the field and choose **AutoFill → Passwords**: a password manager that supports
+it, such as Bitwarden, then lets you pick any field of any item, such as a custom field, a note, or
+an SSH key. On Android, pick the suggestion your password manager shows for the field. A masked
+field takes a login's password and an unmasked one, such as an email, its username, so keep a token
+you want to fill this way as a login's password. The password manager unlocks with Face ID or your
 fingerprint as it always does.
 
 A desktop field cannot be filled that way. When your phone gets Onicode notifications, the desktop
@@ -109,12 +88,5 @@ card says the request is on your phone too: answer it there and the desktop card
 The card names the project and the machine the value goes to. That line comes from Onicode, while
 the title and the reason are the agent's words, so check where the value goes before you answer.
 
-If the environment has a secret provider, a card that asks for one value also lets you pick it and
-enter a reference instead of the value. A card with several fields takes typed values only.
-Answering with a reference needs permission to manage providers, as saving a reference in Settings
-does; a session without it sees only the value field. Onicode reads the secret once, when you
-answer. If the secret provider is locked, the card says so and the request stays open: unlock it
-and try again, or enter the value.
-
-The value never appears in the conversation. It goes into a private file, one per field, that the
-agent's commands can read for about 24 hours, and the card says so.
+For direct value cards, the value never appears in the conversation. It goes into a private file,
+one per field, that the agent's commands can read for about 24 hours, and the card says so.

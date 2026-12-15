@@ -5,7 +5,6 @@ import {
   ProviderInstanceId,
   TextGeneratorConfig,
 } from "@onicode/contracts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -31,7 +30,6 @@ const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySu
       ),
     ),
     Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
   );
 
 const request = {

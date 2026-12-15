@@ -1,10 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  DeviceHostId,
-  SecretProviderId,
-  ThreadId,
-  type FarmDeviceHostConfig,
-} from "@onicode/contracts";
+import { DeviceHostId, ThreadId, type FarmDeviceHostConfig } from "@onicode/contracts";
 import { FarmConflict, FarmNoneFree, FarmUnauthorized } from "@onicode/devicefarm-contracts/errors";
 import type {
   DeviceView,
@@ -13,7 +8,6 @@ import type {
   WhoAmI,
 } from "@onicode/devicefarm-contracts/views";
 import { FarmClient } from "@onicode/devicefarm-core/client";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
@@ -44,15 +38,6 @@ const makeConfig = (overrides: Partial<FarmDeviceHostConfig> = {}): FarmDeviceHo
   ...overrides,
 });
 
-const makeSecretResolver = (
-  values: Readonly<Record<string, string>>,
-): SecretResolver.SecretResolver["Service"] =>
-  SecretResolver.SecretResolver.of({
-    label: (provider) => Effect.succeed(provider),
-    read: (references) => Effect.succeed(references.map(({ reference }) => values[reference])),
-    invalidate: () => Effect.void,
-  });
-
 const makeHttpLayer = (
   handle: (request: HttpClientRequest.HttpClientRequest, url: URL) => Response | Promise<Response>,
 ) =>
@@ -69,7 +54,6 @@ const baseLayer = (
   handle: (request: HttpClientRequest.HttpClientRequest, url: URL) => Response | Promise<Response>,
   options: {
     readonly env?: NodeJS.ProcessEnv;
-    readonly secrets?: Readonly<Record<string, string>>;
   } = {},
 ) =>
   Layer.mergeAll(
@@ -77,7 +61,6 @@ const baseLayer = (
     NodePath.layer,
     makeHttpLayer(handle),
     Layer.succeed(HostProcess.Environment, options.env ?? {}),
-    Layer.succeed(SecretResolver.SecretResolver, makeSecretResolver(options.secrets ?? {})),
   );
 
 const MINIMAL_PNG = Uint8Array.from([
@@ -235,30 +218,29 @@ describe("FarmDeviceHost helpers", () => {
         FARM_CONFIG: configPath,
         FARM_LOCAL_DIR: localDir,
       };
-      const secrets = makeSecretResolver({ "farm#tok": "resolved-secret" });
 
       // Saved secret wins for same origin, but never leaks to another origin.
       const saved = {
         hubUrl: HUB,
-        token: { provider: SecretProviderId.make("homelab"), reference: "farm#tok" },
+        token: "saved-secret",
       };
-      expect(yield* FarmDeviceHost.resolveFarmToken(secrets, HUB, saved, env)).toEqual({
-        token: "resolved-secret",
+      expect(yield* FarmDeviceHost.resolveFarmToken(HUB, saved, env)).toEqual({
+        token: "saved-secret",
         source: "settings",
       });
       expect(
-        yield* FarmDeviceHost.resolveFarmToken(secrets, "https://other.example.dev", saved, env),
+        yield* FarmDeviceHost.resolveFarmToken("https://other.example.dev", saved, env),
       ).toBeNull();
 
       // Config token_file applies when no settings token is stored.
-      expect(yield* FarmDeviceHost.resolveFarmToken(secrets, HUB, undefined, env)).toEqual({
+      expect(yield* FarmDeviceHost.resolveFarmToken(HUB, undefined, env)).toEqual({
         token: "file-secret",
         source: "config",
       });
 
       // Local daemon token applies to matching loopback hub.
       expect(
-        yield* FarmDeviceHost.resolveFarmToken(secrets, "http://127.0.0.1:57380", undefined, env),
+        yield* FarmDeviceHost.resolveFarmToken("http://127.0.0.1:57380", undefined, env),
       ).toEqual({
         token: "local-secret",
         source: "local",

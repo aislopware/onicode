@@ -9,12 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import {
-  SecretReference,
-  type IssueTrackerAccountId,
-  type IssueTrackerKind,
-} from "@onicode/contracts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
+import type { IssueTrackerAccountId, IssueTrackerKind } from "@onicode/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -36,22 +31,10 @@ export function issueTrackerSecretName(
 const StoredCredential = Schema.fromJsonString(
   Schema.Struct({ token: Schema.String, fields: Schema.Record(Schema.String, Schema.String) }),
 );
-const StoredCredentialWithSecret = Schema.fromJsonString(
-  Schema.Struct({
-    token: Schema.String,
-    fields: Schema.Record(Schema.String, Schema.String),
-    secret: Schema.optionalKey(SecretReference),
-  }),
-);
 const decodeStored = Schema.decodeUnknownOption(StoredCredential);
-const decodeStoredWithSecret = Schema.decodeUnknownOption(StoredCredentialWithSecret);
 const encodeStored = Schema.encodeSync(StoredCredential);
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
-
-interface DecodedStoredCredential extends IssueTrackerCredential {
-  readonly secret?: SecretReference | undefined;
-}
 
 /**
  * A key alone is stored as itself, which is how Linear's was saved before trackers had fields;
@@ -68,20 +51,15 @@ export function decodeIssueTrackerCredential(bytes: Uint8Array): IssueTrackerCre
   return Option.getOrElse(decodeStored(text), () => ({ token: text, fields: {} }));
 }
 
-function decodeStoredCredentialWithSecret(bytes: Uint8Array): DecodedStoredCredential {
-  const text = decoder.decode(bytes);
-  return Option.getOrElse(decodeStoredWithSecret(text), () => decodeIssueTrackerCredential(bytes));
-}
-
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const initialResolver = yield* Effect.serviceOption(SecretResolver.SecretResolver);
 
   const getCredential = Effect.fn("IssueTrackerHostLive.getCredential")(function* (
     tracker: IssueTrackerKind,
   ) {
     const accountId = yield* IssueTrackerHost.IssueTrackerAccount;
-    const storedBytes = yield* secrets.get(issueTrackerSecretName(tracker, accountId)).pipe(
+    const secretName = issueTrackerSecretName(tracker, accountId);
+    const storedBytes = yield* secrets.get(secretName).pipe(
       Effect.mapError(
         (cause) =>
           new IssueTrackerError({
@@ -95,39 +73,15 @@ const make = Effect.gen(function* () {
     );
     if (Option.isNone(storedBytes)) return Option.none<IssueTrackerCredential>();
 
-    const decoded = decodeStoredCredentialWithSecret(storedBytes.value);
-    if (decoded.secret === undefined) {
-      return Option.some<IssueTrackerCredential>({
-        token: decoded.token,
-        fields: decoded.fields,
-      });
-    }
-
-    const resolver = Option.isSome(initialResolver)
-      ? initialResolver
-      : yield* Effect.serviceOption(SecretResolver.SecretResolver);
-    if (Option.isNone(resolver)) {
-      return yield* new IssueTrackerError({
-        tracker,
-        operation: "readCredential",
-        reason: "unauthenticated",
-        detail: `Secret provider "${decoded.secret.provider}" is unavailable.`,
-      });
-    }
-
-    const [resolved] = yield* resolver.value.read([decoded.secret]);
-    if (resolved === undefined || resolved.trim() === "") {
-      const label = yield* resolver.value.label(decoded.secret.provider);
-      return yield* new IssueTrackerError({
-        tracker,
-        operation: "readCredential",
-        reason: "unauthenticated",
-        detail: `Could not read this secret from "${label}". Check the provider's settings and that its store is unlocked.`,
-      });
+    const decoded = decodeIssueTrackerCredential(storedBytes.value);
+    if (decoded.token.trim() === "") {
+      // Legacy reference-backed blobs stored `{ token: "", fields, secret }`; fail closed without
+      // deleting the entry here so we never race `connect()` and Settings preserves saved fields/notice.
+      return Option.none<IssueTrackerCredential>();
     }
 
     return Option.some<IssueTrackerCredential>({
-      token: resolved,
+      token: decoded.token,
       fields: decoded.fields,
     });
   });

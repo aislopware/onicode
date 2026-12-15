@@ -8,7 +8,6 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import { localSynthesisLanguage, localSynthesisRuntime } from "./LocalSpeechSynthesis.ts";
@@ -295,7 +294,6 @@ it.effect("lists ElevenLabs voices by name and sends its key only in its own hea
           Layer.provide(NodeServices.layer),
           Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
           Layer.provide(FetchHttpClient.layer),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
       Effect.provideService(FetchHttpClient.Fetch, upstream),
@@ -345,7 +343,6 @@ it.effect("places ElevenLabs word timings of later pieces after the earlier piec
           Layer.provide(NodeServices.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
           Layer.provide(FetchHttpClient.layer),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
       Effect.provideService(FetchHttpClient.Fetch, upstream),
@@ -634,7 +631,6 @@ it.effect.each(["xai", "openrouter"] as const)(
             Layer.provide(NodeServices.layer),
             Layer.provideMerge(settingsLayer),
             Layer.provide(FetchHttpClient.layer),
-            Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
           ),
         ),
         Effect.provideService(FetchHttpClient.Fetch, upstream),

@@ -489,10 +489,6 @@
       "types": "./src/state/profileSync.ts",
       "default": "./src/state/profileSync.ts"
     },
-    "./state/secret-providers": {
-      "types": "./src/state/secretProviders.ts",
-      "default": "./src/state/secretProviders.ts"
-    },
     "./state/shell": {
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"
@@ -854,7 +850,6 @@
     "@onicode/provider-muse": "workspace:*",
     "@onicode/provider-opencode": "workspace:*",
     "@onicode/provider-pi": "workspace:*",
-    "@onicode/secret-provider-definitions": "workspace:*",
     "@onicode/shared": "workspace:*",
     "@onicode/source-control-core": "workspace:*",
     "@onicode/source-control-definitions": "workspace:*",

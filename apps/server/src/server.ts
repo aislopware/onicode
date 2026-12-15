@@ -108,6 +108,8 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as OpenCodeRuntime from "@onicode/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@onicode/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
+import * as PoolHealthTracker from "./provider/PoolHealthTracker.ts";
+import * as ProviderPoolResetSniper from "./provider/ProviderPoolResetSniper.ts";
 import * as ProviderPoolRouter from "./provider/ProviderPoolRouter.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
@@ -119,8 +121,6 @@ import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts"
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitions.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
-import * as SecretCheck from "./secrets/SecretCheck.ts";
-import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -1416,6 +1416,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(PushDevices.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
+  ProviderPoolResetSniper.layer,
   layerProviderInstallationRefresh,
   layerProviderHostPathRefresh,
   ProviderInstallation.layer,
@@ -1430,14 +1431,14 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ProviderPoolRouter.layer.pipe(Layer.provide(ProviderHostLive.layer)),
     ),
   ),
-  Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(PoolHealthTracker.layer, layerTaskFolders, LayoutCommandApprovalWrites.layer),
+  ),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
   Layer.provideMerge(
     Layer.mergeAll(ProjectStore.layer, ThreadSearch.layer, PendingSettleScripts.layer),
   ),
-  Layer.provideMerge(SecretCheck.layer),
-  Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
   // Installed plugins (their servers and copies for sessions, their rules for instructions).
@@ -1704,11 +1705,7 @@ const layerMakeRoutes = Layer.mergeAll(
         ),
       ),
     ),
-    Layer.provide(
-      OpenRouterSignIn.layer.pipe(
-        Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
-      ),
-    ),
+    Layer.provide(OpenRouterSignIn.layer.pipe(Layer.provideMerge(CloudSpeech.layer))),
     Layer.provide(layerServerSettings),
     Layer.provide(PreviewAutomationBroker.layer),
     Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),

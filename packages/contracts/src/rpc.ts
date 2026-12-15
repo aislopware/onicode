@@ -6,6 +6,8 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import {
+  ProviderPoolMutationInput,
+  ProviderPoolMutationResult,
   ProviderSyncManagedClaudePoolsInput,
   ProviderSyncManagedClaudePoolsResult,
 } from "./providerPool.ts";
@@ -188,21 +190,12 @@ import {
   RepoBindingUnlinkInput,
   RepoBindingsListResult,
   ScheduledTasksListRemoteResult,
-  SecretProviderAuthenticateInput,
-  SecretProviderIdInput,
-  SecretProviderLifecycleError,
-  SecretProviderSearchItemsInput,
-  SecretProviderSearchItemsResult,
-  SecretProviderStatusResult,
-  SecretProviderUnlockInput,
   WorkflowClearTriggerQuarantineInput,
   WorkflowClearTriggerQuarantineResult,
   WorkflowGetControlStateInput,
   WorkflowLocalControlStateResult,
   WorkflowSetTriggersEnabledInput,
 } from "./profileSync.ts";
-import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
-import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
@@ -802,6 +795,7 @@ export const WS_METHODS = {
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerSyncManagedClaudePools: "provider.syncManagedClaudePools",
+  providerMutatePool: "provider.mutatePool",
   providerAuthComplete: "provider.auth.complete",
   chatGptReconnectProfile: "provider.chatgpt.reconnect-profile",
   chatGptImportProfile: "provider.chatgpt.import-profile",
@@ -920,7 +914,6 @@ export const WS_METHODS = {
   peerLinksPairLink: "peerLinks.pairLink",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
-  serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -1012,11 +1005,6 @@ export const WS_METHODS = {
   repoBindingsBind: "repoBindings.bind",
   repoBindingsUnlink: "repoBindings.unlink",
 
-  secretProvidersStatus: "secretProviders.status",
-  secretProvidersAuthenticate: "secretProviders.authenticate",
-  secretProvidersUnlock: "secretProviders.unlock",
-  secretProvidersLock: "secretProviders.lock",
-  secretProvidersSearchItems: "secretProviders.searchItems",
   secretBrokerStatus: "secretBroker.status",
   secretBrokerListGrants: "secretBroker.listGrants",
   secretBrokerListApprovers: "secretBroker.listApprovers",
@@ -1193,8 +1181,6 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      * that read limits at most once per interval, such as Antigravity, read again now.
      */
     limitsOnly: Schema.optional(Schema.Boolean),
-    /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
-    reloadSecrets: Schema.optional(Schema.Boolean),
     /**
      * Reply without snapshots, or with only the requested instance's cwd snapshot. Snapshots then
      * reach the client only through these replies, so another client's scan shows on its next
@@ -1252,6 +1238,12 @@ const WsProviderConsumeResetCreditRpc = Rpc.make(WS_METHODS.providerConsumeReset
 const WsProviderSyncManagedClaudePoolsRpc = Rpc.make(WS_METHODS.providerSyncManagedClaudePools, {
   payload: ProviderSyncManagedClaudePoolsInput,
   success: ProviderSyncManagedClaudePoolsResult,
+  error: ProviderSetupRpcError,
+});
+
+const WsProviderMutatePoolRpc = Rpc.make(WS_METHODS.providerMutatePool, {
+  payload: ProviderPoolMutationInput,
+  success: ProviderPoolMutationResult,
   error: ProviderSetupRpcError,
 });
 
@@ -1654,12 +1646,6 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
   payload: Schema.Struct({}),
   success: SourceControlDiscoveryResult,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource, {
-  payload: Schema.Struct({ source: SecretReference }),
-  success: SecretSourceCheckResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -3284,10 +3270,6 @@ const WsScheduledTasksListRemoteRpc = Rpc.make(WS_METHODS.scheduledTasksListRemo
 
 const ProfileSyncRpcError = Schema.Union([ProfileSyncError, EnvironmentAuthorizationError]);
 const RepoBindingRpcError = Schema.Union([RepoBindingError, EnvironmentAuthorizationError]);
-const SecretProviderRpcError = Schema.Union([
-  SecretProviderLifecycleError,
-  EnvironmentAuthorizationError,
-]);
 
 const WsProfileSyncStatusRpc = Rpc.make(WS_METHODS.profileSyncStatus, {
   payload: Schema.Struct({}),
@@ -3534,36 +3516,6 @@ const WsRepoBindingsUnlinkRpc = Rpc.make(WS_METHODS.repoBindingsUnlink, {
   payload: RepoBindingUnlinkInput,
   success: RepoBindingRecord,
   error: RepoBindingRpcError,
-});
-
-const WsSecretProvidersStatusRpc = Rpc.make(WS_METHODS.secretProvidersStatus, {
-  payload: SecretProviderIdInput,
-  success: SecretProviderStatusResult,
-  error: SecretProviderRpcError,
-});
-
-const WsSecretProvidersAuthenticateRpc = Rpc.make(WS_METHODS.secretProvidersAuthenticate, {
-  payload: SecretProviderAuthenticateInput,
-  success: Schema.Void,
-  error: SecretProviderRpcError,
-});
-
-const WsSecretProvidersUnlockRpc = Rpc.make(WS_METHODS.secretProvidersUnlock, {
-  payload: SecretProviderUnlockInput,
-  success: Schema.Void,
-  error: SecretProviderRpcError,
-});
-
-const WsSecretProvidersLockRpc = Rpc.make(WS_METHODS.secretProvidersLock, {
-  payload: SecretProviderIdInput,
-  success: Schema.Void,
-  error: SecretProviderRpcError,
-});
-
-const WsSecretProvidersSearchItemsRpc = Rpc.make(WS_METHODS.secretProvidersSearchItems, {
-  payload: SecretProviderSearchItemsInput,
-  success: SecretProviderSearchItemsResult,
-  error: SecretProviderRpcError,
 });
 
 const WsSecretBrokerStatusRpc = Rpc.make(WS_METHODS.secretBrokerStatus, {
@@ -3900,6 +3852,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCancelProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderSyncManagedClaudePoolsRpc,
+  WsProviderMutatePoolRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,
   WsChatGptReconnectProfileRpc,
@@ -3947,7 +3900,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,
-  WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,
@@ -4034,11 +3986,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsRepoBindingsListRpc,
   WsRepoBindingsBindRpc,
   WsRepoBindingsUnlinkRpc,
-  WsSecretProvidersStatusRpc,
-  WsSecretProvidersAuthenticateRpc,
-  WsSecretProvidersUnlockRpc,
-  WsSecretProvidersLockRpc,
-  WsSecretProvidersSearchItemsRpc,
   WsSecretBrokerStatusRpc,
   WsSecretBrokerListGrantsRpc,
   WsSecretBrokerRevokeGrantRpc,

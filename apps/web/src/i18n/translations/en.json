@@ -305,6 +305,12 @@
   "84268b33dd4d6be3": [["used"], " used"],
   "148447d8c7194830": [["capacity"], " available"],
   "96ead6e713e45429": [["capacity"], " storage"],
+  "902921ef8be25448": "macOS can include local agents and their tools in Onicode’s memory total.",
+  "548991cdbcfca669": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Onicode’s memory total."
+  ],
   "0d10fae8b000d03a": ["Assignees: ", ["names"]],
   "cd1f04ec5213bc69": ["closed this as ", ["reason"]],
   "37e7b53aa3d58048": "closed this",
@@ -3352,6 +3358,8 @@
     ["number"],
     " needs a path under body, headers or query, and a value."
   ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
   "3818d6407d16a7f9": "Kept out of chat",
@@ -3361,7 +3369,6 @@
   "dbaa012fb7672193": "Also on your phone, where your password manager can fill it",
   "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "Saved securely and kept private",
-  "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
   "dd1d55ebf9de830c": "Could not load the secret request.",
   "c4145484dd087511": "This secret request no longer exists.",
   "8734936c5103fe3d": "This secret request was already answered.",
@@ -3369,12 +3376,6 @@
   "70f4c80811ceb3b1": "The agent that asked has stopped, so this secret can't be used.",
   "0e3767baaf08e8e6": "Could not store the secret.",
   "045c9363e47784ef": "Could not save the secret. Try again.",
-  "7c71b1c524a6e02e": [
-    "Could not read the secret from the secret provider \"",
-    ["provider"],
-    "\". Unlock it and try again, or enter the value."
-  ],
-  "23420c58a977996a": "Could not read the secret from the secret provider.",
   "bfcb7c67650df822": "Agents read it through the MCP server.",
   "f1642d6daf9ca619": ["Loaded by ", ["providers"]],
   "dacd97801a2d6395": ["Onicode gives it to ", ["providers"]],
@@ -8175,6 +8176,9 @@
   "8253bf01dd74b3f5": "Go to file",
   "a98430e73239726f": "Add project",
   "5e80a98bcdfca4b7": "Open WSL folder",
+  "36cb362e5532a52c": "Turn off boring sidebar",
+  "2538540e3b2f58ed": "Turn on boring sidebar",
+  "ccc1e5c173b087a2": "Boring sidebar (group by project)",
   "62b66356b58cb841": "Open pull requests",
   "6e63446be265174c": "Open issues",
   "c4a57796810f295b": "Open workflows",
@@ -9875,6 +9879,40 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -9903,6 +9941,7 @@
     },
     " more in Linked items"
   ],
+  "4d6f7abb7c73b034": "Stack",
   "3326a14ee3ac5341": "Add to chat",
   "54346cbaeca965aa": "Copy",
   "e210444d674a40d1": "Paste",
@@ -10030,6 +10069,7 @@
   "389ceedaf941ccdd": "This Mac has Apple Silicon, but Onicode is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
   "c3c283ec505fc00e": "This Mac has Apple Silicon, but Onicode is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
   "8e58216662e6939a": "This Mac has Apple Silicon, but Onicode is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+  "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
   "58403ab5a809153d": ["Update ", ["version"], " did not apply. Click to retry."],
   "5bfbd8914c1139f8": ["Download failed for ", ["version"], ". Click to retry."],
   "2e6c772c4d4be938": "Update available ready to download",
@@ -10040,6 +10080,7 @@
   "4028a06ca7011326": "Update ready downloaded. Click to restart and install.",
   "37c66d57c4c2cc2d": ["Update ", ["version"], " downloaded. Click to restart and install."],
   "048f1619c9b7a71d": "Update failed",
+  "c38ec1ad5100c82e": "Manual update required",
   "da7dbb06eb0521bc": "Up to date",
   "1d45e88138b4a837": "Update ready to download",
   "f44a122983fb1952": "Update ready to install",
@@ -11134,6 +11175,9 @@
   "4840e3c03b2e5103": "Approving this needs permission to manage providers, which this connection lacks.",
   "6c11f1262e9345cf": "Show the question and its options",
   "8d81f55316b149aa": "Hide the question and its options",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " needs an answer"],
+  "f2491d1cd8ba6272": "The agent needs an answer",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
   "1b88033bee5a9d4e": "Submitting…",
   "90fb00d7799dd2a1": "Submit",
@@ -12297,6 +12341,8 @@
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
   "0424f7ef1bbd30f8": "Limits",
+  "1d28859f957f9a4b": "Used",
+  "b542cf2e60ab1a0a": "Left",
   "4dd4656ecbf1e048": "Set up",
   "f70dcd91536eb023": "Context window",
   "000eb0d8ff801e9b": "Context",
@@ -12308,16 +12354,17 @@
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
-  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
-  "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": [["left"], "% left"],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
+  "41f3328940bf1211": ["Account ", ["initials"]],
   "8e3bdf76bd97ef90": "Signed-in accounts",
+  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
   "f6729ad1815600e9": ["+", ["percent"], "% in ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["From ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
   "bdcef6cf8a531442": [["label"], ": ", ["left"], "% left across ", ["accounts"], " accounts"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
+  "97e259062514b692": [["left"], "% left"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Clipboard API is unavailable while copying admin request.",
   "2009fe299751c846": "Failed to copy admin request to the clipboard.",
@@ -12417,9 +12464,10 @@
   "951e739cd9c63771": "Unarchive the source conversation to merge this one back",
   "3e43ba38dc317506": ["Merge this conversation back into ", ["parentTitle"]],
   "74a75caba8d196d3": "Merge this conversation back into its source",
+  "dff03ea9a1e7f90c": "Close right panel",
+  "06dea1c0b1c820eb": "Open subagents in panel",
   "010274c4de338057": ["Lineage · ", ["runningCount"], " running"],
   "205aebd39280171b": "Lineage",
-  "06dea1c0b1c820eb": "Open subagents in panel",
   "e9cc11706d0f04d4": "More thread actions",
   "e570baebc968676c": ["Side chats · ", ["runningSideChats"], " running"],
   "f3867dc4375508d8": "Side chats",
@@ -14835,7 +14883,6 @@
   "c7d4087c68708029": "Executable setting",
   "d0677b546c962bd9": "Repo scripts / MCP",
   "7730463d403b8486": "Sync relay",
-  "d5e1ea1351765b80": "Secret provider",
   "7949e3e9b0d3ddc1": "Text generator",
   "e7d3f0c6fd5464a4": "Usage limit source",
   "c37913ff6c4b61f8": "Source control host",
@@ -14972,6 +15019,17 @@
   "acd795adf745f820": "Use a pull request URL, 123, or #123.",
   "f0e72f780902f355": "Pull request URL or #42",
   "3e42814d5a07cf27": "Link",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Link pull request",
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "df7748381aa2e73b": [
@@ -16053,6 +16111,12 @@
   "4b06ecc433d44388": "Nobody with access matches that.",
   "5b111d965d62ac52": "The people with access could not be read.",
   "6f3a7b3922cc79e5": "Already asked",
+  "f123603fdca4349c": "Checks failing",
+  "f73f0112ae73e143": "Your review",
+  "a96d64f451f486ff": "Checks running",
+  "c4da46c1c7f9360f": "Review required",
+  "8bab2d861adc005b": "Ready to merge",
+  "6b283ade3bc91978": "Checks passing",
   "3625557b4fc8ba68": "Matched in the description",
   "ad822604a0059e71": "matched in the description",
   "e11c623ba869d152": "No merge method is available for this repository.",
@@ -16668,6 +16732,34 @@
   "4b45e056cfaefaf6": "Dismiss from thread",
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
   "a4e0e1e0bad3dcd8": "No linked pull requests",
@@ -17215,6 +17307,10 @@
   "b248f0d328e78d43": "Loading archived threads",
   "27c561953cf60eb0": "Could not load archived threads",
   "d0091af66f464127": "Checking connected environments.",
+  "a1cf50ddc345b7f3": "Search archived threads",
+  "7396d44bd1e6a2d7": "Clear search",
+  "17465962a6b31078": "No matching archived threads",
+  "bf48d23c0e9359d6": "Try another title, project, or environment.",
   "5792186af998d39a": [
     "Archived",
     " ",
@@ -17613,7 +17709,6 @@
   "d6a83a50104ff552": "Couldn’t save this change. Check your connection and try again.",
   "e1a304bf7c2b8eb1": "API key",
   "4c5ece9751576cc4": [["company"], " API key"],
-  "0dc44541671c825b": [["company"], " API key reference"],
   "3bb51add3e84fb82": "Enter API key",
   "715783d9968a9d2d": "Enter an API key, not a URL or secret reference.",
   "8edea18701ee8b41": "Updating the key keeps dictation enabled.",
@@ -18198,7 +18293,6 @@
   "b7081d2139dc9690": ["Signed in as ", ["account"], " with the access token saved here."],
   "093313bf5d058a1a": ["Signed in as ", ["account"], " with EXPO_TOKEN on the server."],
   "3c13e8661fe5ee4c": ["Signed in as ", ["account"], " with the server's eas login."],
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
   "3b5d8e9f36218fc6": "Idle minutes must be smaller than session minutes.",
   "3ef6796d2484c64f": "Give the host a label and limits within the ranges shown.",
   "8b85290a208e569e": "Add Expo host",
@@ -18954,7 +19048,7 @@
   "7fb7ec3e37bcad13": "Couldn't save. Try again.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-  "ccc1e5c173b087a2": "Boring sidebar (group by project)",
+  "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "2f50aa20dc2b1bf0": "Thread groups",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
   "6601877529f4e924": "Two-line folder rows",
@@ -19198,7 +19292,6 @@
   ],
   "c4119dc5135ee61b": "Search scopes or notes",
   "30ace1d1f40a393f": "Search repositories or notes…",
-  "7396d44bd1e6a2d7": "Clear search",
   "db54cc84af3c4999": "Active repositories",
   "7ad760331c9ae2b1": [
     [
@@ -20973,170 +21066,17 @@
   ],
   "defe064067aaf23a": "Stored secret, enter a new value to replace",
   "baae238d32303934": "Not set",
-  "bb2c3ef156125137": "Bitwarden account must be an email or identifier with no spaces.",
-  "23e35d6114ef4112": "Bitwarden server URL must be a valid http(s) URL.",
-  "0ea635f97b74400f": "Bitwarden server URL must use https:// or http://.",
-  "5756e93ad20b2b02": "Bitwarden server URL must not include embedded credentials.",
-  "7b421fa00833aeca": "Enter a name.",
-  "75302d75e5939d6a": "A secret provider with this name exists.",
-  "ee817488b5716bc0": "Enter the 1Password account.",
-  "96f46fc6fb6f61f4": ["Edit ", ["label"]],
-  "aa3d81888488edf0": "Add a Bitwarden provider",
-  "a6163bffd6001d73": "Add a 1Password provider",
-  "e1f5c9a545aa8e5c": "Bitwarden",
-  "bb3d45845cb2f870": "Personal",
-  "bfea440b9c1f4c9d": "Save changes",
-  "a82722245b133453": [
-    "Provider variables, MCP servers, and relays on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can read secrets by reference using the Bitwarden CLI on that server."
-  ],
-  "8fce5b783b71ed3f": [
-    "Provider variables on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can read values from it by name. Values are read with the op CLI on that server when a provider starts."
-  ],
-  "8d1913010b570f2c": "Bitwarden",
-  "3926856e28fe2c79": "Account (optional)",
-  "daf8daec701f0863": "Account",
-  "b727cbe17f8d34d3": "Email or identifier shown for this Bitwarden vault.",
-  "c3d6c8494c7d4b8f": "The account shorthand, sign-in address without https://, or ID that op account list shows.",
-  "53eb2caf87a62968": "Server URL (optional)",
-  "1da83938f73d1c49": "Leave blank for official Bitwarden cloud, or enter a self-hosted Vaultwarden URL.",
-  "455cb08bf8dff9c6": "Value",
-  "d80eb0fbe8db13df": [["label"], " source"],
-  "9e4041c5f501e710": ["Search vault items for ", ["label"]],
-  "ad6ef4ada3e7db46": "Search vault items",
-  "74ecc10022591413": "Search vault items…",
-  "d9f3b43b0caae8f3": "Could not reach the server",
-  "5e1345a5470b935d": "You cannot check secrets on this environment",
-  "caa8ec64b0e6c62c": "Check that the secret resolves",
-  "30450f0f299c8add": "Checking the secret",
-  "924b88b8cbcda59c": "Secret resolved",
-  "b9142ec18aebf60f": [["label"], " failed: ", ["detail"]],
-  "da2f9537da3bbaf5": [["label"], " resolved"],
-  "efb19324bb4104ae": [["label"], " reference"],
-  "7b4a7b001b62dc5e": ["Check ", ["label"]],
-  "d05f56d2129e990b": "Search",
-  "302ac96c2aa12d8a": "No matching items found. Make sure the vault is unlocked.",
-  "5207923ffaa3ba45": ["Voice · ", ["provider"]],
-  "e9bb575498d34712": "Vault session:",
-  "f4c41486b4a774b1": "No secret providers configured.",
-  "ec641c6126181460": "Add a 1Password or Bitwarden vault, then pick it as the source of a provider variable or relay credential.",
-  "89f807b5e63060fe": "Toggle account visibility",
-  "c65abbd37077ac5b": ["Unsupported provider (", ["kind"], ")"],
-  "ba78c6716c210007": ["Could not lock ", ["label"]],
-  "780f93405e758d08": ["Locked ", ["label"]],
-  "5d91deb6e6c5cb88": "Ready",
-  "2da10feda785e931": "Not signed in",
-  "bc5b6345bd95438a": "CLI missing",
-  "921e608e5fef7ef6": "Error",
-  "ba54cb17e3ff312a": ["Refresh ", ["label"], " status"],
-  "f1e4a92d9e436e77": "Signing in with a Bitwarden API key is disabled over plaintext non-loopback connections (ws://).",
-  "40f517ef5fe04349": "Unlocking with a master password is disabled over plaintext non-loopback connections (ws://).",
-  "6d44634e5e468243": ["Authenticated ", ["label"], " on ", ["machine"]],
-  "2bb05936e1f8feac": ["Unlocked ", ["label"], " on ", ["machine"]],
-  "16036967dc7bb4b1": [
-    "Secret providers are turned off on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "72a8f495ae40cd46": [
-    "Update Onicode on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " to manage its secret providers."
-  ],
-  "13d4f258e93f1dc1": "Connect an environment to manage the secret providers its provider variables read from.",
-  "88466f5a03be2419": "Environment-wide setting. Select an environment to change it.",
-  "528e51fd629b340f": "Sign in (API key)",
-  "a62519ce18490905": "Checking status…",
-  "6000065dab7815ee": "Check status",
-  "29454fd7ccb6b16b": "Lock",
-  "001b1dd0a82b18d7": [
-    "Signing in to or unlocking ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " is disabled over plaintext non-loopback connections (ws://). Connect to ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " over HTTPS, Tailscale, or an SSH tunnel to continue."
-  ],
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "eeafa83cb738f5bb": [
-    "Authenticate the headless Bitwarden CLI on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " using your personal API key. Credentials are passed directly to the server and never synced."
-  ],
-  "a66dcd5fb334e570": "Signing in with a Bitwarden API key requires localhost, HTTPS, Tailscale, or an SSH tunnel.",
-  "9a55a35bbf505ab4": [
-    "Unlock ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "f73d994753ddb35d": [
-    "Enter your Bitwarden master password to unlock the vault session in memory on",
+  "1bd02019c1ce78a4": "Broker host:",
+  "a836dae4eb4b48ea": [
+    "Bitwarden Zero-Exposure Secret Broker is not available on",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Your password is never persisted."
+    ". It is supported on macOS and Linux (glibc) hosts."
   ],
-  "52279fbbe27187e4": "Unlocking with a Bitwarden master password requires localhost, HTTPS, Tailscale, or an SSH tunnel.",
-  "a1d5240b86fa28ba": "Master password",
-  "3a1f900f9fb2ab93": "Unlock vault",
-  "086f5a6d6476d383": [
-    "Remove ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "?"
-  ],
-  "0d5b3b39f92c04e4": "Remove provider",
-  "7702fc857b2ebb7c": [
-    "Nothing reads from ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". The secrets themselves are untouched."
-  ],
-  "e01682f8bd5db19f": [
-    "These read from ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and will be unset. The secrets themselves are untouched."
-  ],
+  "7424bed11fdbed14": "Connect an environment to manage Bitwarden secrets and zero-exposure leases.",
   "1c683ad0ce1116f0": "Allowed",
   "a7074e485249126d": "Not granted",
   "32659cddbd37d220": "These permissions apply to your active route. Other routes may have different permissions.",
@@ -21448,6 +21388,7 @@
   "797e1de9bb2deae5": "See your agents and import projects.",
   "4caaafb5bd6e5556": "Legal",
   "e5be79f0e6294efc": "Notices for dependencies, assets, and optional tools used by Onicode.",
+  "bfd4ecb7c3b3287e": "Open downloads",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
@@ -21846,6 +21787,7 @@
   "909dedb0e298ed7c": "From a git repository, the skills.sh registry, or a folder on this environment.",
   "c317fa79a76d4963": "Source",
   "a5898eda29cd6161": "Search skills.sh",
+  "d05f56d2129e990b": "Search",
   "c2012eda0b042861": "No skills match.",
   "aea955d43377a7fc": "Checking snapshots…",
   "47c140553625f808": "Not supported on this platform.",
@@ -22069,6 +22011,7 @@
     " host uses, or turn a host off."
   ],
   "9e8b725de0072098": "Signed in as",
+  "daf8daec701f0863": "Account",
   "ecb9684abcb07322": [
     "Active ",
     {
@@ -22575,6 +22518,7 @@
   ],
   "970b485c0df86bbd": "Profile name",
   "455f4c6b1b3f320e": "Shown on every machine that uses this profile.",
+  "bb3d45845cb2f870": "Personal",
   "f2628f7853e3ec0f": "Sync credentials",
   "2ed1780299414e17": "End-to-end encrypted sync for provider API keys and OAuth tokens, MCP headers/env and OAuth sign-ins, source control tokens, and voice keys.",
   "0771981219f2d8d2": "Always-on hub",
@@ -23050,6 +22994,7 @@
   "93bcc448d9f131d0": "Sidebar controls",
   "5351d8c32e601f49": "Sidebar selection",
   "4206a8260db40259": "Terminal background",
+  "921e608e5fef7ef6": "Error",
   "f9dacebb4b0c056b": [
     "“",
     ["label"],
@@ -23104,6 +23049,7 @@
   "c73043c3d17a89c8": "Minimize the theme editor",
   "0a6804469217ea0e": "Close the theme editor",
   "b1aab7dd48680521": ["Merge into “", ["label"], "”"],
+  "bfea440b9c1f4c9d": "Save changes",
   "741da9176f6828c5": "Add light palette",
   "4ab1ca1cbcc0fcf8": "Add dark palette",
   "f2ba1c687d850d82": "Theme name",
@@ -23208,6 +23154,7 @@
   "4b88979cfa4d7ef5": ["Use ", ["label"], " theme, currently active"],
   "e05b29979ff43021": ["Use ", ["label"], " theme"],
   "8dbf2dcb39fe9180": ["Duplicate ", ["label"]],
+  "96f46fc6fb6f61f4": ["Edit ", ["label"]],
   "8244be81de37ed4b": ["Export ", ["label"]],
   "e49961fa6e1aa29c": ["Remove themes from ", ["collectionLabel"]],
   "17c9ab9aeaeaba26": ["Remove ", ["label"]],
@@ -23395,6 +23342,14 @@
   "2a942f0bc16dcc63": "HTTP quota source",
   "d0c48c036ea14b08": [["name"], " · Disabled"],
   "c792e744936dbe1b": "Add HTTP source",
+  "086f5a6d6476d383": [
+    "Remove ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
   "4032a03ee5301037": "The saved connection and its credentials are removed from this environment.",
   "d4d5c3f7ad6081dc": "Auto",
   "48127190ce8060ad": "Tap to toggle, hold to talk",
@@ -23456,6 +23411,7 @@
   "466fedece1f482ae": "Model",
   "49948e775d2c43a0": ["This environment can’t transcribe audio: ", ["reason"], "."],
   "a00f790f49e96b07": "Not downloaded",
+  "5d91deb6e6c5cb88": "Ready",
   "75aebd806f505fd2": "Could not download the model",
   "2a1064967909956d": "Could not select the model",
   "7093490e3e3d7f13": "Most accurate",
@@ -23858,6 +23814,7 @@
   "97159b8f9c3349a4": "usage quota rate limit reset recover continue",
   "cac7d70a0cd22347": "hide fold running monitoring threads inbox sidebar shelf",
   "743dda5e37bdd614": "beta folders project tree classic sidebar",
+  "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
   "43eeee8c6cc810b8": "beta boring sidebar folder rows multiline branch pull request details",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "87826b0c9c56666e": "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
@@ -24027,10 +23984,8 @@
   "dcb869c6a04805cc": "export import oniprofile enc passphrase disaster recovery clean epoch",
   "7d3bbd58b76cb2b1": "Repository sync bindings",
   "ccaacda7beae9ba4": "repo bindings sticky remote bind unlink checkout shared repo",
-  "f820aa6f07a35735": "Secret providers",
-  "0742fdf920a460db": "1password bitwarden vault bw op credentials api key unlock lock",
-  "1530004d22f67c92": "Add secret provider",
-  "497f762abd2a7481": "new 1password bitwarden vault bw op cli account server url",
+  "821a333f0704b54c": "Bitwarden secret broker",
+  "0872167d584e5fc2": "bitwarden zero exposure broker vault secrets credentials touch id face id lease overnight pass",
   "32649709cb8bbe90": "notes remember agents saved preferences feedback claude code codex memory import",
   "9a4d81660c8f61be": "consolidate merge duplicate stale notes scheduled task",
   "3ef2f40a87c9dfca": "Archived threads",
@@ -24161,6 +24116,16 @@
     ]
   ],
   "0d3c18666db35887": ["Group actions for ", ["name"]],
+  "9440a93941cd8f94": "Setting up",
+  "9d97a7f9e1151ede": "Goal",
+  "a64bf8a49e0b84ca": "Working",
+  "9842880493c5d4b3": "Waiting",
+  "4e36ecfa529e06a6": "Approval",
+  "853f8ef3cf7eddc8": "Input",
+  "4e2cda7e59c8b279": "Limited",
+  "f2c2d92538d121a6": "Failed",
+  "615d2fdc0a93bb24": "Woke",
+  "3289313a9cc92802": "Done",
   "fff4e0dabbb7668d": "New thread in group",
   "e63f39d2dec63ede": "Unpin group",
   "9f574222c0dc9b59": "Pin group",
@@ -24196,16 +24161,6 @@
   ],
   "5b43574dce682f85": "Error occurred",
   "f923e3ed6cf7fd31": "Snooze thread",
-  "9440a93941cd8f94": "Setting up",
-  "9d97a7f9e1151ede": "Goal",
-  "a64bf8a49e0b84ca": "Working",
-  "9842880493c5d4b3": "Waiting",
-  "4e36ecfa529e06a6": "Approval",
-  "853f8ef3cf7eddc8": "Input",
-  "4e2cda7e59c8b279": "Limited",
-  "f2c2d92538d121a6": "Failed",
-  "615d2fdc0a93bb24": "Woke",
-  "3289313a9cc92802": "Done",
   "915c92ecde05b381": "Pending",
   "5d951bbad16901a1": "Pinned",
   "3c63a2b469ed60dc": [
@@ -24312,6 +24267,7 @@
   "c6463f8a590d28c9": ["Onicode ", ["version"], " is ready"],
   "14eb31f3eb6dda11": "Update",
   "c6e4645356d7463a": "If you leave it, Onicode restarts to update while you are away.",
+  "430e1cb20d083490": ["Update Onicode to ", ["version"], " manually on this machine."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Update release notes",
   "9dd53d8800e2c835": "Intel build on Apple Silicon",
@@ -24735,12 +24691,9 @@
   "59e6cdf357f52c19": "The line is where even spending would be.",
   "82f94ffdb2c10992": "Use a reset credit?",
   "2ddc8e12899a5f25": "Use credit",
-  "41f3328940bf1211": ["Account ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "424d7c2e4a55f637": "Pool",
   "542b6cc324265cb6": "Via",
-  "1d28859f957f9a4b": "Used",
-  "b542cf2e60ab1a0a": "Left",
   "d842db45f35ec58e": "Resets",
   "e686e0ac1986b577": "Even pace",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
@@ -24969,6 +24922,7 @@
   "8a51da6d48b38844": "Cache write",
   "0d0ebe731397aaf5": "Output",
   "1ba73c78066f8f9d": "Other",
+  "df402692553d8fd4": "Other output",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",
   "b451c62a2d45932a": "Ultrafast",
@@ -25601,109 +25555,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "4664bc74668eba7f": "Question",
-  "495fcf43280549d1": [["provider"], " needs an answer"],
-  "f2491d1cd8ba6272": "The agent needs an answer",
-  "36cb362e5532a52c": "Turn off boring sidebar",
-  "2538540e3b2f58ed": "Turn on boring sidebar",
-  "f123603fdca4349c": "Checks failing",
-  "f73f0112ae73e143": "Your review",
-  "a96d64f451f486ff": "Checks running",
-  "c4da46c1c7f9360f": "Review required",
-  "8bab2d861adc005b": "Ready to merge",
-  "6b283ade3bc91978": "Checks passing",
-  "a3d03da7c8b9912e": [
-    "linked",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " linked"],
-        "other": [["count"], " linked"]
-      }
-    ]
-  ],
-  "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " open"],
-        "other": [["count"], " open"]
-      }
-    ]
-  ],
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " wants to merge into ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4d6f7abb7c73b034": "Stack",
-  "0c48e9d021669ff5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
-            }
-          ]
-        ],
-        "other": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "change requests",
-              "mr": "merge requests",
-              "other": "pull requests"
-            }
-          ]
-        ]
-      }
-    ]
-  ],
-  "df402692553d8fd4": "Other output",
-  "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
-  "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
-  "ae5217891f33d8de": "Agent access for 24h",
-  "e2e8254c030c566c": "Hidden from agent",
-  "a1cf50ddc345b7f3": "Search archived threads",
-  "17465962a6b31078": "No matching archived threads",
-  "bf48d23c0e9359d6": "Try another title, project, or environment.",
-  "dff03ea9a1e7f90c": "Close right panel",
-  "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-  "c38ec1ad5100c82e": "Manual update required",
-  "bfd4ecb7c3b3287e": "Open downloads",
-  "430e1cb20d083490": ["Update Onicode to ", ["version"], " manually on this machine."],
-  "902921ef8be25448": "macOS can include local agents and their tools in Onicode’s memory total.",
-  "548991cdbcfca669": [
-    "Local agents and their tools use about ",
-    ["usage"],
-    ". macOS can include this in Onicode’s memory total."
-  ]
+  "f105ebba00bd4f07": "Could not start a review guide"
 }
