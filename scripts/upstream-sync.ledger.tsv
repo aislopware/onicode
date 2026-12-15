@@ -9518,3 +9518,4 @@ aed12d0bd4	skip	Upstream contributor vouch list .github/VOUCHED.td absent on Oni
 ad21b76b17	take	Ported settled-thread PR backfill preserving thread_id/updated_at select and payloadField on every JSON column
 152f725268	take	Ported Stop-during-startup event consumer cleanup preserving stopObservingEvents, 6-arg McpAppModelContext.forProvider, and moving Effect.context inside acquireUseRelease
 37a3f54dfa	take	fix(web): highlight search matches anchored to indentation (#55549)
+f0180fb59b	take	perf(shared): skip Unicode folding for ASCII search text (#55528)
