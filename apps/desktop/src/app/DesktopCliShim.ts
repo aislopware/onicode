@@ -99,6 +99,9 @@ export const renderCliShim = (input: {
     `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
   return [
     ...header,
+    // Clear ONICODE_SECRET_SHIM so `onicode secret` inside an AppImage resolves the bundled
+    // native `oni-secret` inside the mounted image rather than recursing back into `~/.onicode/bin/oni-secret`.
+    "unset ONICODE_SECRET_SHIM",
     // Extract-and-run would make the runtime start the app instead of mounting it.
     "unset APPIMAGE_EXTRACT_AND_RUN",
     // Its own session keeps a group signal (Ctrl-C, SSH hangup) from unmounting it under the
@@ -208,6 +211,8 @@ export const renderSecretShim = (input: {
   if (input.target.kind === "cli") {
     return [
       ...header,
+      // Prevent infinite recursion if a parent environment exported ONICODE_SECRET_SHIM pointing at this wrapper.
+      "unset ONICODE_SECRET_SHIM",
       `cli=${shellWord(input.target.cliShimPath)}`,
       'if [ ! -x "$cli" ]; then',
       `  echo "${MOVED}" >&2`,

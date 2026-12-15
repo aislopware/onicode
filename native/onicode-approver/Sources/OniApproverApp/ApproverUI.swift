@@ -184,8 +184,11 @@ struct WysiwysApprovalView: View {
                     label: "Allowed Hosts",
                     value: verified.verifiedHosts.isEmpty ? "None" : verified.verifiedHosts.joined(separator: ", ")
                 )
-                if !verified.verifiedItems.isEmpty {
-                    LabeledRow(label: "Verified Item", value: verified.verifiedItems.joined(separator: ", "))
+                let displayedItems = preview.hasBoundItems
+                    ? verified.verifiedItems
+                    : (selectedUnboundItem.map { [$0.name] } ?? verified.verifiedItems)
+                if !displayedItems.isEmpty {
+                    LabeledRow(label: "Verified Item", value: displayedItems.joined(separator: ", "))
                 }
                 if !effectiveDisplayedFields.isEmpty {
                     LabeledRow(label: "Fields", value: effectiveDisplayedFields.joined(separator: ", "))

@@ -693,14 +693,18 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     };
 
     const isAppImage = Option.isSome(environment.appImagePath);
-    const persistentSecretShimPath = isAppImage
-      ? Option.isSome(input.cliPath)
-        ? DesktopCliShim.secretShimLauncherPath(environment)
-        : undefined
+    // On AppImage, keep `~/.onicode/bin` on ONICODE_PREPEND_PATH so agents find the persistent
+    // `oni-secret` launcher, but NEVER export ONICODE_SECRET_SHIM pointing to that CLI-delegating
+    // wrapper (doing so would make `onicode secret` inside the mounted AppImage recurse into it).
+    const nativeSecretShimPath = isAppImage
+      ? undefined
       : Option.getOrUndefined(input.secretBrokerBinaries.secretShimPath);
-    const shimBinDir =
-      persistentSecretShimPath !== undefined
-        ? environment.path.dirname(persistentSecretShimPath)
+    const shimBinDir = isAppImage
+      ? Option.isSome(input.cliPath)
+        ? environment.path.dirname(DesktopCliShim.secretShimLauncherPath(environment))
+        : undefined
+      : nativeSecretShimPath !== undefined
+        ? environment.path.dirname(nativeSecretShimPath)
         : undefined;
     const prependedPath =
       shimBinDir !== undefined && environment.platform !== "win32"
@@ -724,8 +728,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ELECTRON_RUN_AS_NODE: "1",
         ONICODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         ONICODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
-        ...(persistentSecretShimPath !== undefined
-          ? { ONICODE_SECRET_SHIM: persistentSecretShimPath }
+        ...(nativeSecretShimPath !== undefined
+          ? { ONICODE_SECRET_SHIM: nativeSecretShimPath }
           : {}),
         ...(prependedPath !== undefined ? { ONICODE_PREPEND_PATH: prependedPath } : {}),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,

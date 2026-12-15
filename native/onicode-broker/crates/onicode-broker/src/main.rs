@@ -182,6 +182,34 @@ async fn main() {
     }
 }
 
+fn read_private_socket_pointer(broker_dir: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let pointer_path = broker_dir.join("active.socket");
+        let meta = std::fs::symlink_metadata(&pointer_path).ok()?;
+        if !meta.file_type().is_file() || (meta.mode() & 0o077) != 0 {
+            return None;
+        }
+        let raw = std::fs::read_to_string(&pointer_path).ok()?;
+        let target = raw.trim();
+        if target.is_empty() {
+            return None;
+        }
+        let sock = PathBuf::from(target);
+        if sock.is_absolute() && sock.exists() {
+            Some(sock)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = broker_dir;
+        None
+    }
+}
+
 fn resolve_cli_socket(explicit: Option<PathBuf>) -> PathBuf {
     if let Some(p) = explicit {
         return p;
@@ -195,12 +223,48 @@ fn resolve_cli_socket(explicit: Option<PathBuf>) -> PathBuf {
     if prod.exists() {
         return prod;
     }
-    let managed_dir = sys::default_managed_state_dir();
-    let managed = sys::default_managed_socket_path(&managed_dir);
-    if managed.exists() {
-        return managed;
+    let mut managed_dirs: Vec<PathBuf> = vec![sys::default_managed_state_dir()];
+    if let Ok(oni_home) = std::env::var("ONICODE_HOME")
+        && !oni_home.trim().is_empty()
+    {
+        let home_base = PathBuf::from(oni_home.trim());
+        managed_dirs.push(home_base.join("userdata").join("broker"));
+        managed_dirs.push(home_base.join("broker"));
+    }
+    for dir in &managed_dirs {
+        if let Some(pointed) = read_private_socket_pointer(dir) {
+            return pointed;
+        }
+        let direct = sys::default_managed_socket_path(dir);
+        if direct.exists() {
+            return direct;
+        }
     }
     prod
+}
+
+#[cfg(target_os = "macos")]
+fn extract_client_uid_from_plist(plist_xml: &str) -> Option<u32> {
+    let mut lines = plist_xml.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() == "<string>--client-uid</string>"
+            && let Some(next) = lines.next()
+            && let Some(inner) = next
+                .trim()
+                .strip_prefix("<string>")
+                .and_then(|s| s.strip_suffix("</string>"))
+            && let Ok(uid) = inner.trim().parse::<u32>()
+        {
+            return Some(uid);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn plist_uses_legacy_paths(plist_xml: &str) -> bool {
+    plist_xml.contains("/var/run/onicode-broker")
+        || plist_xml.contains("<string>/var/db/onicode-broker</string>")
 }
 
 fn cli_uds_rpc(socket_path: &Path, method: &str, params: Value) -> Result<Value, BrokerError> {
@@ -932,26 +996,61 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 }
 
                 let plist_path = "/Library/LaunchDaemons/dev.aislopware.onicode.broker.plist";
-                if legacy_db.is_file() && !new_db.exists() {
-                    // Stop running daemon before moving SQLite files so WAL/SHM stay consistent.
+                let existing_plist = std::fs::read_to_string(plist_path).ok();
+                let needs_plist_migration = existing_plist
+                    .as_deref()
+                    .is_some_and(plist_uses_legacy_paths);
+                let needs_db_migration = legacy_db.is_file() && !new_db.exists();
+
+                if needs_db_migration || needs_plist_migration {
+                    // Stop running daemon before moving SQLite files or rewriting the LaunchDaemon plist
+                    // so WAL/SHM stay consistent and launchd picks up the migrated paths cleanly.
                     let _ = Command::new("/bin/launchctl")
                         .args(["bootout", "system/dev.aislopware.onicode.broker"])
                         .status();
-                    for suffix in ["", "-wal", "-shm"] {
-                        let src = base_dir.join(format!("broker.db{suffix}"));
-                        let dst = state_dir_p.join(format!("broker.db{suffix}"));
-                        if src.exists() {
-                            std::fs::rename(&src, &dst).map_err(|e| {
-                                BrokerError::Sys(format!(
-                                    "migrate {} -> {}: {e}",
-                                    src.display(),
-                                    dst.display()
-                                ))
-                            })?;
-                            let _ = Command::new("/usr/sbin/chown")
-                                .args(["_onicode-broker:_onicode-broker", &dst.to_string_lossy()])
-                                .status();
+                    if needs_db_migration {
+                        for suffix in ["", "-wal", "-shm"] {
+                            let src = base_dir.join(format!("broker.db{suffix}"));
+                            let dst = state_dir_p.join(format!("broker.db{suffix}"));
+                            if src.exists() {
+                                std::fs::rename(&src, &dst).map_err(|e| {
+                                    BrokerError::Sys(format!(
+                                        "migrate {} -> {}: {e}",
+                                        src.display(),
+                                        dst.display()
+                                    ))
+                                })?;
+                                let _ = Command::new("/usr/sbin/chown")
+                                    .args([
+                                        "_onicode-broker:_onicode-broker",
+                                        &dst.to_string_lossy(),
+                                    ])
+                                    .status();
+                            }
                         }
+                    }
+                    if needs_plist_migration {
+                        let preserved_uid = existing_plist
+                            .as_deref()
+                            .and_then(extract_client_uid_from_plist)
+                            .or_else(|| {
+                                std::env::var("SUDO_UID")
+                                    .ok()
+                                    .and_then(|s| s.parse::<u32>().ok())
+                            })
+                            .unwrap_or(501);
+                        let updated_plist = sys::render_launchd_plist(&target, preserved_uid);
+                        std::fs::write(plist_path, updated_plist).map_err(|e| {
+                            BrokerError::Sys(format!("rewrite migrated plist {plist_path}: {e}"))
+                        })?;
+                        std::fs::set_permissions(
+                            plist_path,
+                            std::fs::Permissions::from_mode(0o644),
+                        )
+                        .map_err(|e| BrokerError::Sys(format!("chmod plist {plist_path}: {e}")))?;
+                        let _ = Command::new("/usr/sbin/chown")
+                            .args(["root:wheel", plist_path])
+                            .status();
                     }
                     if Path::new(plist_path).exists() {
                         let boot = Command::new("/bin/launchctl")
@@ -960,7 +1059,7 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                             .map_err(|e| BrokerError::Sys(format!("launchctl bootstrap: {e}")))?;
                         if !boot.success() {
                             return Err(BrokerError::Sys(format!(
-                                "launchctl bootstrap failed after DB migration with {boot}"
+                                "launchctl bootstrap failed after migration with {boot}"
                             )));
                         }
                     }

@@ -876,16 +876,11 @@ public final class ApproverEngine: Sendable {
         let hours = secs / 3600
         let mins = (secs % 3600) / 60
         let remSecs = secs % 60
-        if hours > 0 && mins > 0 {
-            return "\(hours)h \(mins)m"
-        } else if hours > 0 {
-            return "\(hours)h"
-        } else if mins > 0 && remSecs > 0 {
-            return "\(mins)m \(remSecs)s"
-        } else if mins > 0 {
-            return "\(mins)m"
-        }
-        return "\(secs)s"
+        var parts: [String] = []
+        if hours > 0 { parts.append("\(hours)h") }
+        if mins > 0 { parts.append("\(mins)m") }
+        if remSecs > 0 || parts.isEmpty { parts.append("\(remSecs)s") }
+        return parts.joined(separator: " ")
     }
 
     public func createOvernightPass(

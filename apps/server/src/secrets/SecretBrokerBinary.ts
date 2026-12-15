@@ -159,28 +159,30 @@ const make = Effect.fn("secrets.secretBrokerBinary.make")(function* () {
     }
     const candidates = [...resolvedOverrides, ...bundledCandidates];
     return Effect.gen(function* () {
+      let firstNonExecutable: { readonly path: string; readonly mode: number } | undefined;
       for (const candidate of candidates) {
         const stat = yield* fileSystem.stat(candidate).pipe(Effect.option);
         if (Option.isNone(stat)) continue;
         if (stat.value.type !== "File") {
-          return yield* new SecretBrokerBinaryNotExecutable({
-            binary,
-            path: candidate,
-            mode: stat.value.mode,
-          });
+          firstNonExecutable ??= { path: candidate, mode: stat.value.mode };
+          continue;
         }
         const accessible = yield* fileSystem.access(candidate, { ok: true, readable: true }).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         );
         if (!accessible || (stat.value.mode & 0o111) === 0) {
-          return yield* new SecretBrokerBinaryNotExecutable({
-            binary,
-            path: candidate,
-            mode: stat.value.mode,
-          });
+          firstNonExecutable ??= { path: candidate, mode: stat.value.mode };
+          continue;
         }
         return candidate;
+      }
+      if (firstNonExecutable !== undefined) {
+        return yield* new SecretBrokerBinaryNotExecutable({
+          binary,
+          path: firstNonExecutable.path,
+          mode: firstNonExecutable.mode,
+        });
       }
       return yield* new SecretBrokerBinaryNotFound({
         binary,

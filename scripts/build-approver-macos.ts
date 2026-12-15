@@ -120,8 +120,8 @@ function main(): void {
   const version = values.version?.trim() || readDesktopVersion();
   const brokerManifest = NodePath.join(REPO_ROOT, "native/onicode-broker/Cargo.toml");
   const approverPackage = NodePath.join(REPO_ROOT, "native/onicode-approver");
-  const reuseVaultCore =
-    values["reuse-vault-core"] || process.env.ONICODE_DESKTOP_REUSE_SECRET_BROKER === "1";
+  const reuseEnv = process.env.ONICODE_DESKTOP_REUSE_SECRET_BROKER?.trim().toLowerCase();
+  const reuseVaultCore = values["reuse-vault-core"] || reuseEnv === "1" || reuseEnv === "true";
 
   const builtSlices: string[] = [];
 

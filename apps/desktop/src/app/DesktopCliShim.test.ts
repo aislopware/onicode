@@ -255,14 +255,19 @@ describe("renderCliShim", () => {
     );
 
     const cliMock = NodePath.join(root, "bin", "onicode");
-    writeExecutable(cliMock, '#!/bin/sh\necho "cli_args=$*"\n');
+    writeExecutable(cliMock, '#!/bin/sh\necho "shim=$ONICODE_SECRET_SHIM cli_args=$*"\n');
     const appImageShimPath = NodePath.join(root, "bin", "oni-secret-appimage");
     const appImageScript = renderSecretShim({
       target: { kind: "cli", cliShimPath: cliMock },
       oniHome: `${root}/home`,
     });
     expect(appImageScript).toContain(SECRET_SHIM_MARKER);
+    expect(appImageScript).toContain("unset ONICODE_SECRET_SHIM");
     writeExecutable(appImageShimPath, appImageScript);
-    expect(run(appImageShimPath, ["env", "g_456"]).stdout.trim()).toBe("cli_args=secret env g_456");
+    expect(
+      run(appImageShimPath, ["env", "g_456"], {
+        ONICODE_SECRET_SHIM: appImageShimPath,
+      }).stdout.trim(),
+    ).toBe("shim= cli_args=secret env g_456");
   });
 });
