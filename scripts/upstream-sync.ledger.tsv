@@ -9657,3 +9657,4 @@ ffa0098dcc	take	Navigate effort slider and permissions pickers with keyboard in 
 e98af32504	take	Agents can arrange sidebar thread rows with PR #1164 ProfileSync wiring, Code Mode, 9 evals, and 6-key context budget
 feedef6fe3	take	perf(acp-registry): normalize live configuration once when the model catalog is unchanged (#55822)
 ab411e5afe	take	Scheduled task editor uses useQuietThreadShell (classic RN kept, mobile-nitro omitted)
+8ce5e09a4e	take	perf(server): content search checks ignore files once per file while the index warms (#55828)
