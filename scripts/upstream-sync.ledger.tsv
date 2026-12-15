@@ -9508,3 +9508,4 @@ ccf6d99fde	take	Applied only missing 1-line quietThreadShellAtom fix in mobile e
 df03d0a45b	take	Ported findWelcomeThreadId using project_updated_idx + payloadField (Migration 162 safe) and kept getAgentAwarenessSnapshot untouched
 13ae4da0cb	take	Kept Onicode SharedCheckoutGuard + listThreadsWithActiveRun; adopted only runless provider-native subagent union in ProjectionStore
 3ab777e183	take	fix(web): block characters fill the terminal cell, so block art has no seams (#55544)
+f899b4e929	take	Ported PendingHandoffIndex as Migration 170 on (thread_id) only for Migration 162 invariant and preserved snapshotReady/ServerActivation in ThreadHandoff.ts
