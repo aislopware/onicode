@@ -5820,7 +5820,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND status <> 'queued'
                           AND NOT (
                             status = 'cancelled'
-                            AND ${payloadField("payload_json", "$.startedAt")} IS NULL
+                            AND json_extract(payload_json, '$.startedAt') IS NULL
                           )
                         -- latestExecutedRun: the run that ended last (runRanAfter).
                         ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC,
