@@ -228,6 +228,7 @@ effectIt.effect("polls outside the trace that built the scanner", () =>
 
     yield* Effect.gen(function* () {
       const scanner = yield* ownedScanner();
+      yield* scanner.subscribe({ configuredUrls: [], initialSnapshot: [] }, () => Effect.void);
       yield* scanner.retain;
       pollTraceIds.length = 0;
       yield* TestClock.adjust(Duration.seconds(6));
@@ -1155,6 +1156,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* scanner.retain;
+          expect(yield* scanner.scan()).toEqual([]);
           lsofStdout = `${agentListener}${otherListener}`;
           expect(yield* scanner.scan()).toEqual([]);
           yield* scanner.retain;
@@ -1184,11 +1186,10 @@ effectIt.effect.each(["linux", "darwin"] as const)(
           expect(yield* scanner.scan()).toMatchObject([
             { port: agentPort, pid: 4242, agent: { threadId: "thread-agent" } },
           ]);
+          lsofStdout = otherListener;
+          expect(yield* scanner.scan()).toEqual([]);
         }),
       );
-
-      lsofStdout = otherListener;
-      expect(yield* scanner.scan()).toEqual([]);
 
       // The agent leaves a server after lsof takes its snapshot but before it returns.
       const exitDuringLsof = scanner.trackAgent();
@@ -1312,8 +1313,9 @@ effectIt.effect(
 
     return Effect.gen(function* () {
       const scanner = yield* PortScanner.PortDiscovery;
-      // Retaining runs the first scan, where the leader lookup fails and queues a retry.
+      // The first scan's leader lookup fails and queues a retry.
       yield* scanner.retain;
+      expect(yield* scanner.scan()).toEqual([]);
       expect(leaderLookups).toBe(1);
       // The retry scan re-queries the uncached PID and resolves it as CLI-owned.
       expect(yield* scanner.scan()).toEqual([]);
@@ -1906,8 +1908,9 @@ effectIt.effect(
       yield* TestClock.adjust(Duration.seconds(30));
       expect(lsofRuns).toBe(0);
 
-      // Retaining starts polling immediately and ticks on POLL_INTERVAL.
+      // Retaining starts polling immediately for active subscribers and ticks on POLL_INTERVAL.
       const retainScope = yield* Scope.make();
+      yield* scanner.subscribe({ configuredUrls: [], initialSnapshot: [] }, () => Effect.void);
       yield* scanner.retain.pipe(Effect.provideService(Scope.Scope, retainScope));
       const afterRetain = lsofRuns;
       expect(afterRetain).toBeGreaterThan(0);

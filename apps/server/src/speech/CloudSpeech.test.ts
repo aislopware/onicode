@@ -313,7 +313,12 @@ it.effect("scales cloud transcription timeout with audio length above the two-mi
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+          Layer.provide(
+            SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }).pipe(
+              Layer.provide(NodeServices.layer),
+              Layer.provide(NodeCrypto.layer),
+            ),
+          ),
         ),
       ),
     );

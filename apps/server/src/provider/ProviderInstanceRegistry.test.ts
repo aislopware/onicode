@@ -171,56 +171,48 @@ const makeTildeProviderFixtures = Effect.fn(
 });
 
 describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
-  const layerBaseDeps = Layer.mock(CodexManagedTokenBroker.CodexManagedTokenBroker)({
-    endpoint: Effect.succeed("unused-private-pipe"),
-  }).pipe(
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    Layer.provideMerge(
-      Layer.mock(CodexInstallation.CodexInstallation)({
-        managedDirectory: "unused-managed-installation",
+  const layerBaseInfra = Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    layerTestHttpClient,
+    ModelManifest.layerTest,
+    ServerSettings.layerTest({ enableProviderUpdateChecks: false }),
+    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("00000000-0000-4000-8000-000000000001")),
+    }),
+    layerBackgroundPolicyAlwaysRun,
+    Layer.succeed(
+      ProviderEventLoggers.ProviderEventLoggers,
+      ProviderEventLoggers.NoOpProviderEventLoggers,
+    ),
+    ProviderLatestVersions.layer,
+    McpProviderSessions.layer,
+    CodeModeTestkit.driverServicesLayer,
+    ProviderInstallationGate.layer,
+    ResetCreditCoordinator.layerTest,
+    Layer.succeed(
+      CodexManagedTokenBroker.CodexManagedTokenBroker,
+      CodexManagedTokenBroker.CodexManagedTokenBroker.of({
+        endpoint: Effect.succeed("unused-private-pipe"),
+        awaitIdle: Effect.void,
       }),
     ),
-    Layer.provideMerge(Layer.mock(ServerSecretStore.ServerSecretStore)({})),
-    Layer.provideMerge(Layer.mock(SecretResolver.SecretResolver)({})),
+  );
+  // Built first so it is released last: its temp dir holds the npm cache that version
+  // lookups forked into ProviderLatestVersions' scope still write into while it closes.
+  const layerBaseDeps = Layer.mergeAll(
+    ServerSecretStore.layer,
+    SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
+    CodexInstallation.CodexInstallation.layer.pipe(
+      Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+    ),
+  ).pipe(
     Layer.provideMerge(
-      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-        getEnvironmentId: Effect.succeed(
-          EnvironmentId.make("00000000-0000-4000-8000-000000000001"),
-        ),
+      ServerConfig.layerTest(process.cwd(), {
+        prefix: "provider-instance-registry-test",
       }),
     ),
-    Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
-    Layer.provideMerge(ServerSettings.layerTest()),
-    Layer.provideMerge(layerTestHttpClient),
-    Layer.provideMerge(ServerSettings.layerTest()),
-    Layer.provideMerge(
-      Layer.succeed(
-        ProviderEventLoggers.ProviderEventLoggers,
-        ProviderEventLoggers.NoOpProviderEventLoggers,
-      ),
-    ),
-    // A real lookup runs `npm view` with its cache in the temp base dir and can outlive that
-    // dir's removal at teardown; no test here checks version advisories.
-    Layer.provideMerge(
-      Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
-        cached: () => Effect.succeed(null),
-        lastKnown: () => Effect.succeed(null),
-        invalidate: () => Effect.void,
-        invalidateAll: Effect.void,
-      }),
-    ),
-    Layer.provideMerge(McpProviderSessions.layer),
-    Layer.provideMerge(CodeModeTestkit.driverServicesLayer),
-    Layer.provideMerge(ProviderInstallationGate.layer),
-    Layer.provideMerge(ModelManifest.layerTest),
-    Layer.provideMerge(ResetCreditCoordinator.layerTest),
-    // Built first so it is released last: its temp dir holds the npm cache that version
-    // lookups forked into ProviderLatestVersions' scope still write into while it closes.
-    Layer.provideMerge(
-      ServerConfig.layerTest(process.cwd(), { prefix: "provider-instance-registry-test" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    ),
+    Layer.provideMerge(layerBaseInfra),
   );
   const layerBase = ProviderHostLive.layer.pipe(Layer.provideMerge(layerBaseDeps));
   const layerTest = ProviderOrchestrationAdapterInfrastructure.layer.pipe(

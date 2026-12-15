@@ -339,14 +339,28 @@ const layerStartupDependencies = (options: {
   const layerAuth = EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provideMerge(ServerEnvironment.layerIdentity),
     Layer.provide(layerCoreBase),
+  );
+  const layerServerEnvironment = Layer.succeed(
+    ServerEnvironment.ServerEnvironment,
+    ServerEnvironment.ServerEnvironment.of({
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("startup-test-environment")),
+      getDescriptor: Effect.succeed({
+        environmentId: EnvironmentId.make("startup-test-environment"),
+        label: "Test environment",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.0.0-test",
+        capabilities: { repositoryIdentity: true },
+      }),
+    }),
   );
 
   return Layer.mergeAll(
     layerCoreBase,
     layerProjectService,
     layerAuth,
+    layerServerEnvironment,
     ServerLifecycleEvents.layer,
     layerGit,
     layerWorkflow,
@@ -366,19 +380,6 @@ const layerStartupDependencies = (options: {
       }),
     ),
     Layer.succeed(
-      ServerEnvironment.ServerEnvironment,
-      ServerEnvironment.ServerEnvironment.of({
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("startup-test-environment")),
-        getDescriptor: Effect.succeed({
-          environmentId: EnvironmentId.make("startup-test-environment"),
-          label: "Test environment",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0-test",
-          capabilities: { repositoryIdentity: true },
-        }),
-      }),
-    ),
-    Layer.succeed(
       ThreadLaunch.ThreadLaunchService,
       ThreadLaunch.ThreadLaunchService.of({
         launch:
@@ -392,7 +393,6 @@ const layerStartupDependencies = (options: {
             )),
         checkWorktreeBase: () => Effect.void,
         isNonGitProject: () => Effect.succeed(false),
-        childWorktreeRepositories: () => Effect.undefined,
         resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
         retryPreparation: () =>
           Effect.fail(
@@ -414,17 +414,7 @@ const layerStartupDependencies = (options: {
           prepareTrial: () => Effect.undefined,
         }),
     ),
-    Layer.succeed(
-      ExternalLauncher.ExternalLauncher,
-      ExternalLauncher.ExternalLauncher.of({
-        resolveAvailableEditors: () => Effect.succeed([]),
-        resolveFileManagerRevealKind: () => Effect.undefined,
-        resolveSettledAvailableEditors: () => Effect.succeed([]),
-        resolveSettledFileManagerRevealKind: () => Effect.undefined,
-        launchBrowser: () => Effect.void,
-        launchEditor: () => Effect.void,
-      }),
-    ),
+    ExternalLauncher.layer.pipe(Layer.provide(layerCoreBase)),
     Layer.succeed(
       HttpServer.HttpServer,
       HttpServer.make({
@@ -669,6 +659,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
         git,
         layerStubVcsDriverRegistry,
         FileSystem.layerNoop({ realPath: Effect.succeed }),
+        Path.layer,
       ]),
     );
     const projects = ["/slow", "/fast"].map((workspaceRoot) => ({

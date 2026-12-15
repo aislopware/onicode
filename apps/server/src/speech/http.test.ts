@@ -34,6 +34,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import type * as NetAddress from "effect/net/NetAddress";
+import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SpeechService from "./SpeechService.ts";
@@ -42,7 +43,12 @@ import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { speechHttpApiLayer } from "./http.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
@@ -136,6 +142,17 @@ const makeSpeechService = (overrides: Partial<SpeechService.SpeechService["Servi
 
 const serverConfigLayer = ServerConfig.layerTest(process.cwd(), { prefix: "oni-speech-http-" });
 const serverSettingsLayer = ServerSettings.ServerSettingsService.layerTest();
+const nodeLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+const sourceControlRegistryLayer = Layer.effect(
+  SourceControlProviderRegistry.SourceControlProviderRegistry,
+  SourceControlProviderRegistry.makeWithProviders([]),
+).pipe(
+  Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
+  Layer.provide(TestSourceControlHost.layer()),
+  Layer.provide(serverSettingsLayer),
+  Layer.provide(serverConfigLayer),
+  Layer.provide(nodeLayer),
+);
 const baseDependencies = Layer.mergeAll(
   ProviderRegistry.layerEmpty,
   serverSettingsLayer,
@@ -144,19 +161,15 @@ const baseDependencies = Layer.mergeAll(
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(serverSettingsLayer),
     Layer.provide(serverConfigLayer),
-    Layer.provide(NodeCrypto.layer),
-    Layer.provide(NodeServices.layer),
+    Layer.provide(nodeLayer),
   ),
-  Layer.succeed(
-    TextGeneration.TextGeneration,
-    TextGeneration.TextGeneration.of({
-      generateCommitMessage: () => Effect.die("not used"),
-      generatePrContent: () => Effect.die("not used"),
-      generateBranchName: () => Effect.die("not used"),
-      generateThreadTitle: () => Effect.die("not used"),
-      generateReviewGuide: () => Effect.die("not used"),
-      generateTranscriptionPostProcessing: () => Effect.die("not used"),
-    }),
+  TextGeneration.layer.pipe(
+    Layer.provide(ProviderInstanceRegistry.layerEmpty),
+    Layer.provide(sourceControlRegistryLayer),
+    Layer.provide(ProviderInstallationGate.layer),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(serverSettingsLayer),
+    Layer.provide(nodeLayer),
   ),
 );
 
@@ -166,8 +179,21 @@ const makeVoiceRoutes = (options: {
   readonly local?: Partial<LocalSpeechSynthesis.LocalSpeechSynthesis["Service"]>;
   readonly streams?: Partial<SpeechSynthesisStreams.SpeechSynthesisStreams["Service"]>;
   readonly speech?: Partial<SpeechService.SpeechService["Service"]>;
+  readonly textGeneration?: Partial<TextGeneration.TextGeneration["Service"]>;
 }) => {
   const cloudLayer = makeCloudSpeech(options.cloud);
+  const textGenerationLayer =
+    options.textGeneration === undefined
+      ? baseDependencies
+      : Layer.mergeAll(
+          baseDependencies,
+          Layer.effect(
+            TextGeneration.TextGeneration,
+            Effect.map(TextGeneration.TextGeneration, (real) =>
+              TextGeneration.TextGeneration.of({ ...real, ...options.textGeneration }),
+            ),
+          ).pipe(Layer.provide(baseDependencies)),
+        );
   return HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
     Layer.provide(speechHttpApiLayer),
     Layer.provide(
@@ -182,7 +208,7 @@ const makeVoiceRoutes = (options: {
     Layer.provide(makeSpeechSynthesisStreams(options.streams)),
     Layer.provide(makeSpeechService(options.speech)),
     Layer.provide(options.auth),
-    Layer.provide(baseDependencies),
+    Layer.provide(textGenerationLayer),
   );
 };
 
@@ -618,16 +644,10 @@ effectIt.effect(
       const secret = "sk-test0123456789abcdefghij";
       // CLI output: banner and echoed prompt first, the error last.
       const detail = `${"stderr line\n".repeat(2_000)}Authorization: Bearer ${secret}\n${reason}`;
-      const failingCleanup = Layer.mergeAll(
-        dependencies,
-        Layer.succeed(
-          TextGeneration.TextGeneration,
-          TextGeneration.TextGeneration.of({
-            generateCommitMessage: () => Effect.die("not used"),
-            generatePrContent: () => Effect.die("not used"),
-            generateBranchName: () => Effect.die("not used"),
-            generateThreadTitle: () => Effect.die("not used"),
-            generateReviewGuide: () => Effect.die("not used"),
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        makeVoiceRoutes({
+          auth: principal(AuthOrchestrationOperateScope),
+          textGeneration: {
             generateTranscriptionPostProcessing: () =>
               Effect.fail(
                 new TextGenerationError({
@@ -635,15 +655,8 @@ effectIt.effect(
                   detail,
                 }),
               ),
-          }),
-        ),
-      );
-      const { handler, dispose } = HttpRouter.toWebHandler(
-        HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
-          Layer.provide(speechHttpApiLayer),
-          Layer.provide(principal(AuthOrchestrationOperateScope)),
-          Layer.provide(Layer.mock(SpeechService.SpeechService)({})),
-          Layer.provide(failingCleanup),
+          },
+        }).pipe(
           // Cleanup makes a real temporary directory; the HTTP services only carry a no-op filesystem.
           Layer.provide(NodeServices.layer),
           Layer.provide(HttpServer.layerServices),
@@ -651,7 +664,9 @@ effectIt.effect(
         { disableLogger: true },
       );
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const context = yield* Layer.build(Layer.mergeAll(failingCleanup, NodeServices.layer));
+      const context = yield* Layer.build(
+        baseDependencies.pipe(Layer.provideMerge(NodeServices.layer)),
+      );
       const response = yield* Effect.promise(() =>
         handler(
           new Request("http://localhost/api/voice/post-process", {

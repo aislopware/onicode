@@ -46,35 +46,6 @@ class PeerTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.mcpOAuth)
   .add(EnvironmentHttpApi.groups.peerLink) {}
 
-const unusedCloudLink = (method: string) => () => Effect.die(`unused CloudLink.${method}`);
-
-const layerUnlinkedCloudLink = Layer.succeed(
-  CloudLink.CloudLink,
-  CloudLink.CloudLink.of({
-    linkProof: unusedCloudLink("linkProof"),
-    applyRelayConfig: unusedCloudLink("applyRelayConfig"),
-    linkState: () =>
-      Effect.succeed({
-        linked: false,
-        cloudUserId: null,
-        relayUrl: null,
-        relayIssuer: null,
-        publishAgentActivity: false,
-      }),
-    unlink: unusedCloudLink("unlink"),
-    updatePreferences: unusedCloudLink("updatePreferences"),
-    updateLiveActivityPreference: unusedCloudLink("updateLiveActivityPreference"),
-    answerHealthRequest: unusedCloudLink("answerHealthRequest"),
-    mintCredential: unusedCloudLink("mintCredential"),
-    reconcileDesiredLinkIfStillDesired: unusedCloudLink("reconcileDesiredLinkIfStillDesired"),
-    linkFromHostRequest: unusedCloudLink("linkFromHostRequest"),
-    registerManagedTunnelRecovery: unusedCloudLink("registerManagedTunnelRecovery"),
-    recoverManagedTunnel: unusedCloudLink("recoverManagedTunnel"),
-    startManagedTunnelIfOriginConfirmed: unusedCloudLink("startManagedTunnelIfOriginConfirmed"),
-    releaseManagedTunnelOnShutdown: unusedCloudLink("releaseManagedTunnelOnShutdown"),
-  }),
-);
-
 export const descriptorOf = (
   environmentId: string,
   label: string,

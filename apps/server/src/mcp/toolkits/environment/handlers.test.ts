@@ -44,6 +44,7 @@ import * as AgentInstructions from "../../../persistence/AgentInstructions.ts";
 import * as Plugins from "../../../persistence/Plugins.ts";
 import * as PluginService from "../../../plugins/PluginService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -130,7 +131,9 @@ const layerEnvironment = (
     readonly getLiveThreadRecords?: ThreadManagement.ThreadManagementService["Service"]["getLiveThreadRecords"];
     readonly repository?: Partial<RepositoryMcpServers.RepositoryMcpServers["Service"]>;
     readonly instructions?: Partial<InstructionsService.InstructionsService["Service"]>;
-    readonly instructionsProposals?: Partial<InstructionsProposals.InstructionsProposals["Service"]>;
+    readonly instructionsProposals?: Partial<
+      InstructionsProposals.InstructionsProposals["Service"]
+    >;
     readonly plugins?: Partial<PluginService.PluginService["Service"]>;
     readonly hubApproval?: Partial<HubApprovalRegistry.HubApprovalRegistry["Service"]>;
     readonly peerForwarding?: Partial<PeerForwarding.PeerForwarding["Service"]>;
@@ -302,13 +305,9 @@ const layerEnvironment = (
           capabilities: new Set(["orchestration" as const]),
           issuedAt: 0,
         }),
-        Layer.succeed(
-          HostResources.HostResources,
-          HostResources.HostResources.of({
-            read: Effect.die("unused"),
-            pressure: Stream.empty,
-            readPressure: Effect.die("unused"),
-          }),
+        HostResources.layer.pipe(
+          Layer.provide(NativeTelemetryClient.layerTest()),
+          Layer.provide(layerSignIn),
         ),
       ),
     ),
@@ -465,7 +464,7 @@ it.effect(
       return transport?.type === "http" ? transport.oauth : undefined;
     };
     const runWithGmail = <A, E>(
-      program: Effect.Effect<A, E, EnvironmentToolkit | Settings.ServerSettingsService>,
+      program: Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerEnvironment>>>,
     ) =>
       program.pipe(
         Effect.provideService(HostProcess.Environment, {}),

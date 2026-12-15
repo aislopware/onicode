@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -14,6 +15,7 @@ import * as NetService from "@onicode/shared/Net";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../service/bootService.ts";
 import { posixLauncherScript } from "../service/pinnedRuntime.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import {
   findOwnedLauncher,
   findRecordedLaunchers,
@@ -22,6 +24,21 @@ import {
 } from "./uninstall.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
+
+const makeSystemdProcessRunner = () =>
+  ProcessRunner.ProcessRunner.of({
+    run: (input) =>
+      Effect.succeed({
+        stdout: "",
+        stderr: "",
+        code: ChildProcessSpawner.ExitCode(input.command === "busctl" ? 1 : 0),
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      }),
+  });
 
 it.layer(layerTest)("onicode uninstall command", (it) => {
   it.effect.each([
@@ -51,29 +68,65 @@ it.layer(layerTest)("onicode uninstall command", (it) => {
   ])("$label", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-cli-test-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-service-home-" });
+      const unitPath = path.join(
+        home,
+        ".config",
+        "systemd",
+        "user",
+        BootService.BOOT_SERVICE_UNIT_FILE,
+      );
+      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
+      yield* fs.writeFileString(
+        unitPath,
+        BootService.renderBootServiceUnit({
+          program: ["/home/me/.onicode/runtime/versions/1.0.0/onicode", "__service-launcher"],
+          baseDir: "/home/me/.onicode",
+          logPath: "/home/me/.onicode/userdata/logs/boot-service.log",
+          unitPath,
+        }),
+      );
       const uninstalls: Array<true> = [];
       let reads = 0;
-      const bootService = BootService.BootService.of({
-        status: Effect.sync(() => ({
-          supported: true,
-          installed: true,
-          current: true,
-          ...(input.installedBaseDir === undefined
-            ? {}
-            : { installedBaseDir: input.installedBaseDir }),
-          ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.onicode" } : {}),
-          unitPath: "/home/me/.config/systemd/user/onicode.service",
-          logPath: "/home/me/.onicode/userdata/logs/boot-service.log",
-        })),
-        withStopped: (operation) => operation,
-        restart: Effect.die("unexpected restart"),
-        install: () => Effect.die("unexpected install"),
-        uninstall: Effect.sync(() => {
-          uninstalls.push(true);
-          return true;
-        }),
-      });
+      const realBootServiceLayer = BootService.layer({
+        baseDir,
+        logsDir: path.join(baseDir, "userdata", "logs"),
+        cliVersion: packageJson.version,
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ProcessRunner.ProcessRunner, makeSystemdProcessRunner()),
+            Layer.succeed(HostProcess.Platform, "linux"),
+            Layer.succeed(HostProcess.UserId, 1000),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: home } })),
+          ),
+        ),
+      );
+      const bootServiceLayer = Layer.effect(
+        BootService.BootService,
+        Effect.map(BootService.BootService, (real) =>
+          BootService.BootService.of({
+            ...real,
+            status: Effect.sync(() => ({
+              supported: true,
+              installed: true,
+              current: true,
+              ...(input.installedBaseDir === undefined
+                ? {}
+                : { installedBaseDir: input.installedBaseDir }),
+              ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.onicode" } : {}),
+              unitPath: "/home/me/.config/systemd/user/onicode.service",
+              logPath: "/home/me/.onicode/userdata/logs/boot-service.log",
+            })),
+            uninstall: Effect.sync(() => {
+              uninstalls.push(true);
+              return true;
+            }),
+          }),
+        ),
+      ).pipe(Layer.provide(realBootServiceLayer));
 
       const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
         "--base-dir",
@@ -82,7 +135,7 @@ it.layer(layerTest)("onicode uninstall command", (it) => {
       ]).pipe(
         Effect.andThen(TestConsole.logLines),
         Effect.map((lines) => lines.join("\n")),
-        Effect.provideService(BootService.BootService, bootService),
+        Effect.provide(bootServiceLayer),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provideService(HostProcess.IsExecutable, false),
         Effect.provide(
@@ -116,26 +169,27 @@ it.layer(layerTest)("onicode uninstall command", (it) => {
         const launcher = path.join(binDir, "onicode");
         yield* fs.makeDirectory(binDir, { recursive: true });
         yield* fs.symlink(installed, launcher);
-        const bootService = BootService.BootService.of({
-          status: Effect.succeed({
-            supported: true,
-            installed: false,
-            current: false,
-            unitPath: path.join(home, "onicode.service"),
-            logPath: path.join(home, "boot-service.log"),
-          }),
-          withStopped: (operation) => operation,
-          restart: Effect.die("unexpected restart"),
-          install: () => Effect.die("unexpected install"),
-          uninstall: Effect.die("unexpected service removal"),
-        });
+        const bootServiceLayer = BootService.layer({
+          baseDir,
+          logsDir: path.join(baseDir, "userdata", "logs"),
+          cliVersion: packageJson.version,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProcessRunner.ProcessRunner, makeSystemdProcessRunner()),
+              Layer.succeed(HostProcess.Platform, "linux"),
+              Layer.succeed(HostProcess.UserId, 1000),
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: home } })),
+            ),
+          ),
+        );
 
         yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
           "--base-dir",
           baseDir,
           "--yes",
         ]).pipe(
-          Effect.provideService(BootService.BootService, bootService),
+          Effect.provide(bootServiceLayer),
           Effect.provideService(HostProcess.Environment, { PATH: binDir }),
           Effect.provideService(HostProcess.HomeDirectory, home),
           Effect.provideService(HostProcess.IsExecutable, true),
