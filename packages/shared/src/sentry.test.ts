@@ -155,41 +155,70 @@ describe("makeSentrySpanBridge", () => {
   );
 
   it.effect(
-    "marks expected failures as OK with onicode.expected_outcome while real errors stay ERROR",
+    "marks expected failures as OK across ancestor chains and guards throwing predicates",
     () =>
       Effect.gen(function* () {
         const fake = makeFakeSentry({ sampleRoots: true });
         const bridge = makeSentrySpanBridge(nativeTracer, {
           api: fake.api,
           now: () => 0,
-          isExpectedFailure: (spanName, cause) =>
-            spanName === "expected-probe" &&
-            cause.reasons.every(
-              (reason) =>
-                reason._tag === "Fail" &&
-                typeof reason.error === "object" &&
-                reason.error !== null &&
-                "_tag" in reason.error &&
-                reason.error._tag === "NotFound",
-            ),
+          isExpectedFailure: (spanName, cause, ancestors) => {
+            if (spanName === "throwing-check") throw new Error("predicate threw");
+            return (
+              ancestors.includes("expected-probe") &&
+              cause.reasons.every(
+                (reason) =>
+                  reason._tag === "Fail" &&
+                  typeof reason.error === "object" &&
+                  reason.error !== null &&
+                  "_tag" in reason.error &&
+                  reason.error._tag === "NotFound",
+              )
+            );
+          },
         });
         yield* Effect.fail({ _tag: "NotFound" }).pipe(
+          Effect.withSpan("sql.transaction"),
           Effect.withSpan("expected-probe"),
           Effect.withTracer(bridge.tracer),
           Effect.ignore,
         );
-        yield* Effect.fail({ _tag: "Boom" }).pipe(
-          Effect.withSpan("expected-probe"),
+        yield* Effect.fail({ _tag: "NotFound" }).pipe(
+          Effect.withSpan("sql.transaction"),
+          Effect.withSpan("write-mutation"),
           Effect.withTracer(bridge.tracer),
           Effect.ignore,
         );
+        yield* Effect.fail({ _tag: "NotFound" }).pipe(
+          Effect.withSpan("throwing-check"),
+          Effect.withTracer(bridge.tracer),
+          Effect.ignore,
+        );
+        // Both root and child span under expected-probe stay OK with expected_outcome.
+        expect(fake.started[0]?.name).toBe("expected-probe");
         expect(fake.started[0]?.status).toEqual({ code: SentryCore.SPAN_STATUS_OK });
         expect(fake.started[0]?.attributes["onicode.expected_outcome"]).toBe(true);
-        expect(fake.started[1]?.status).toEqual({
+        expect(fake.started[1]?.name).toBe("sql.transaction");
+        expect(fake.started[1]?.status).toEqual({ code: SentryCore.SPAN_STATUS_OK });
+        expect(fake.started[1]?.attributes["onicode.expected_outcome"]).toBe(true);
+        // Same child span under a write mutation stays ERROR.
+        expect(fake.started[2]?.name).toBe("write-mutation");
+        expect(fake.started[2]?.status).toEqual({
           code: SentryCore.SPAN_STATUS_ERROR,
-          message: "Boom",
+          message: "NotFound",
         });
-        expect(fake.started[1]?.attributes["onicode.expected_outcome"]).toBeUndefined();
+        expect(fake.started[3]?.name).toBe("sql.transaction");
+        expect(fake.started[3]?.status).toEqual({
+          code: SentryCore.SPAN_STATUS_ERROR,
+          message: "NotFound",
+        });
+        // A throwing predicate still ends the span with ERROR status.
+        expect(fake.started[4]?.name).toBe("throwing-check");
+        expect(fake.started[4]?.ended).toBe(true);
+        expect(fake.started[4]?.status).toEqual({
+          code: SentryCore.SPAN_STATUS_ERROR,
+          message: "NotFound",
+        });
       }),
   );
 });

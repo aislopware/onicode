@@ -178,7 +178,7 @@ const MAX_SKILL_FINGERPRINT_CACHE = 512;
 const MAX_SKILL_FINGERPRINT_WATCHED_PATHS = 64;
 const SKILL_FINGERPRINT_CACHE_TTL_MS = 30_000;
 const SKILL_FINGERPRINT_MTIME_SETTLE_MS = 2_000;
-const ANTIGRAVITY_CACHE_DIR = "antigravity-cache";
+const ANTIGRAVITY_CACHE_DIR = "antigravity-cache-v1";
 const MAX_ANTIGRAVITY_CACHE_ENTRIES = 256;
 const ANTIGRAVITY_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const ANTIGRAVITY_CACHE_TOUCH_INTERVAL_MS = 60 * 60 * 1000;
@@ -374,22 +374,29 @@ async function copySkillTree(srcDir: string, destDir: string): Promise<void> {
   await walkCopy(realRoot, destDir, 0);
 }
 
-/** Hardlinks files from a cached skill tree into a view with real directories (CoW copy fallback on EXDEV). */
-async function hardlinkTree(srcDir: string, dstDir: string): Promise<void> {
+/** Copies a cached skill tree with CoW clones so writes in a view never mutate the shared cache. */
+async function cloneTree(srcDir: string, dstDir: string): Promise<void> {
   await NodeFSP.mkdir(dstDir, { recursive: true });
   const dirents = await NodeFSP.readdir(srcDir, { withFileTypes: true });
   for (const dirent of dirents) {
     const srcChild = `${srcDir}/${dirent.name}`;
     const dstChild = `${dstDir}/${dirent.name}`;
     if (dirent.isDirectory()) {
-      await hardlinkTree(srcChild, dstChild);
+      await cloneTree(srcChild, dstChild);
     } else if (dirent.isFile()) {
-      try {
-        await NodeFSP.link(srcChild, dstChild);
-      } catch {
-        await NodeFSP.copyFile(srcChild, dstChild, NodeFS.constants.COPYFILE_FICLONE);
-      }
+      await NodeFSP.copyFile(srcChild, dstChild, NodeFS.constants.COPYFILE_FICLONE);
     }
+  }
+}
+
+async function lstatKindAndMtime(
+  targetPath: string,
+): Promise<{ readonly isDirectory: boolean; readonly mtimeMs: number } | undefined> {
+  try {
+    const stat = await NodeFSP.lstat(targetPath);
+    return { isDirectory: stat.isDirectory(), mtimeMs: stat.mtimeMs };
+  } catch {
+    return undefined;
   }
 }
 
@@ -404,7 +411,7 @@ const make = Effect.gen(function* () {
   const cacheRoot = path.join(paths.delivery, ANTIGRAVITY_CACHE_DIR);
   const startupNowMs = yield* Clock.currentTimeMillis;
 
-  // Drop transient per-run views while keeping the content-addressed Antigravity copy cache warm.
+  // Drop transient per-run views and old cache versions while keeping the current copy cache warm.
   const deliveryEntries = yield* fs
     .readDirectory(paths.delivery)
     .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
@@ -414,33 +421,43 @@ const make = Effect.gen(function* () {
       .remove(path.join(paths.delivery, entry), { recursive: true, force: true })
       .pipe(Effect.ignore);
   }
-  const cacheEntries = yield* fs
-    .readDirectory(cacheRoot)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  const retainedCache: Array<{ readonly dir: string; readonly mtimeMs: number }> = [];
-  for (const entry of cacheEntries) {
-    const dir = path.join(cacheRoot, entry);
-    if (entry.startsWith(".")) {
-      yield* fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore);
-      continue;
+  const cacheRootInfo = yield* Effect.promise(() => lstatKindAndMtime(cacheRoot));
+  if (cacheRootInfo !== undefined && !cacheRootInfo.isDirectory) {
+    // Never follow a symlink or leave a colliding file at cacheRoot.
+    yield* fs.remove(cacheRoot, { recursive: true, force: true }).pipe(Effect.ignore);
+  } else if (cacheRootInfo !== undefined) {
+    const cacheEntries = yield* fs
+      .readDirectory(cacheRoot)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const retainedCache: Array<{ readonly dir: string; readonly mtimeMs: number }> = [];
+    for (const entry of cacheEntries) {
+      const dir = path.join(cacheRoot, entry);
+      if (entry.startsWith(".")) {
+        yield* fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore);
+        continue;
+      }
+      const info = yield* Effect.promise(() => lstatKindAndMtime(dir));
+      if (info === undefined || !info.isDirectory) {
+        yield* fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore);
+        continue;
+      }
+      let mtimeMs = info.mtimeMs;
+      if (mtimeMs > startupNowMs) {
+        const clampedSec = Math.floor(startupNowMs / 1000);
+        yield* fs.utimes(dir, clampedSec, clampedSec).pipe(Effect.ignore);
+        mtimeMs = startupNowMs;
+      }
+      if (startupNowMs - mtimeMs > ANTIGRAVITY_CACHE_MAX_AGE_MS) {
+        yield* fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore);
+        continue;
+      }
+      retainedCache.push({ dir, mtimeMs });
     }
-    const stat = yield* fs.stat(dir).pipe(Effect.option);
-    if (stat._tag === "None" || stat.value.type !== "Directory") {
-      yield* fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore);
-      continue;
-    }
-    const mtimeMs =
-      stat.value.mtime._tag === "Some" ? stat.value.mtime.value.getTime() : startupNowMs;
-    if (startupNowMs - mtimeMs > ANTIGRAVITY_CACHE_MAX_AGE_MS) {
-      yield* fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore);
-      continue;
-    }
-    retainedCache.push({ dir, mtimeMs });
-  }
-  if (retainedCache.length > MAX_ANTIGRAVITY_CACHE_ENTRIES) {
-    retainedCache.sort((left, right) => right.mtimeMs - left.mtimeMs);
-    for (const stale of retainedCache.slice(MAX_ANTIGRAVITY_CACHE_ENTRIES)) {
-      yield* fs.remove(stale.dir, { recursive: true, force: true }).pipe(Effect.ignore);
+    if (retainedCache.length > MAX_ANTIGRAVITY_CACHE_ENTRIES) {
+      retainedCache.sort((left, right) => right.mtimeMs - left.mtimeMs);
+      for (const stale of retainedCache.slice(MAX_ANTIGRAVITY_CACHE_ENTRIES)) {
+        yield* fs.remove(stale.dir, { recursive: true, force: true }).pipe(Effect.ignore);
+      }
     }
   }
 
@@ -534,8 +551,17 @@ const make = Effect.gen(function* () {
     } satisfies ClaudeSkillDelivery;
   });
 
+  const touchAntigravityCacheDir = Effect.fnUntraced(function* (cacheDir: string, nowMs: number) {
+    const info = yield* Effect.promise(() => lstatKindAndMtime(cacheDir));
+    if (info === undefined || !info.isDirectory) return;
+    if (nowMs - info.mtimeMs > ANTIGRAVITY_CACHE_TOUCH_INTERVAL_MS || info.mtimeMs > nowMs) {
+      const nowSec = Math.floor(nowMs / 1000);
+      yield* fs.utimes(cacheDir, nowSec, nowSec).pipe(Effect.ignore);
+    }
+  });
+
   /**
-   * Ensures one skill copy exists in `<delivery>/antigravity-cache/<key>` and hardlinks it into
+   * Ensures one skill copy exists in `<delivery>/antigravity-cache-v1/<key>` and CoW-clones it into
    * `skillsDir/<slug>`. Isolated per skill so one unreadable/cyclic skill cannot drop the whole view.
    */
   const materializeAntigravitySkill = Effect.fn("SkillDelivery.materializeAntigravitySkill")(
@@ -543,8 +569,16 @@ const make = Effect.gen(function* () {
       const cacheKey = viewKey([skill.slug, fingerprint, skill.directory]);
       const cacheDir = path.join(cacheRoot, cacheKey);
       const ready = yield* Effect.gen(function* () {
-        const existingStat = yield* fs.stat(cacheDir).pipe(Effect.option);
-        if (existingStat._tag === "None" || existingStat.value.type !== "Directory") {
+        const existing = yield* Effect.promise(() => lstatKindAndMtime(cacheDir));
+        if (existing === undefined || !existing.isDirectory) {
+          if (existing !== undefined) {
+            // Remove a colliding file or symlink before renaming the freshly copied directory into place.
+            yield* fs.remove(cacheDir, { recursive: true, force: true }).pipe(Effect.ignore);
+          }
+          const rootInfo = yield* Effect.promise(() => lstatKindAndMtime(cacheRoot));
+          if (rootInfo !== undefined && !rootInfo.isDirectory) {
+            yield* fs.remove(cacheRoot, { recursive: true, force: true }).pipe(Effect.ignore);
+          }
           yield* fs.makeDirectory(cacheRoot, { recursive: true });
           const temp = path.join(cacheRoot, `.${cacheKey}.${yield* randomUuidV4}`);
           yield* Effect.tryPromise({
@@ -557,18 +591,11 @@ const make = Effect.gen(function* () {
             ),
           );
         } else {
-          const mtimeMs =
-            existingStat.value.mtime._tag === "Some"
-              ? existingStat.value.mtime.value.getTime()
-              : nowMs;
-          if (nowMs - mtimeMs > ANTIGRAVITY_CACHE_TOUCH_INTERVAL_MS) {
-            const nowSec = Math.floor(nowMs / 1000);
-            yield* fs.utimes(cacheDir, nowSec, nowSec).pipe(Effect.ignore);
-          }
+          yield* touchAntigravityCacheDir(cacheDir, nowMs);
         }
         const targetDir = path.join(skillsDir, skill.slug);
         yield* Effect.tryPromise({
-          try: () => hardlinkTree(cacheDir, targetDir),
+          try: () => cloneTree(cacheDir, targetDir),
           catch: (cause) => new Cause.UnknownError(cause, "Could not materialize a skill view."),
         }).pipe(
           Effect.onError(() =>
@@ -635,6 +662,15 @@ const make = Effect.gen(function* () {
           }
         }),
       );
+      // Keep active cache entries fresh across long server uptimes even on warm view hits.
+      const touched = new Set<string>();
+      for (const { skill, fingerprint } of fingerprinted) {
+        const slugKey = lower(skill.slug);
+        if (touched.has(slugKey)) continue;
+        touched.add(slugKey);
+        const cacheDir = path.join(cacheRoot, viewKey([skill.slug, fingerprint, skill.directory]));
+        yield* touchAntigravityCacheDir(cacheDir, now);
+      }
       const materialized = new Set(
         (yield* fs
           .readDirectory(path.join(skillsDirectory, ".agents", "skills"))
@@ -671,9 +707,15 @@ const make = Effect.gen(function* () {
       ...(excludeDirectory === undefined ? [] : [excludeDirectory]),
     ];
     const directory = skillsDirectory ?? excludeDirectory!;
+    const separateExcludeDirectory =
+      skillsDirectory !== undefined && excludeDirectory !== undefined
+        ? excludeDirectory
+        : undefined;
     return {
       directory,
-      ...(excludeDirectory === undefined ? {} : { excludeDirectory }),
+      ...(separateExcludeDirectory === undefined
+        ? {}
+        : { excludeDirectory: separateExcludeDirectory }),
       addDirs,
       deliveredSkills,
     } satisfies AntigravitySkillDelivery;

@@ -1,3 +1,4 @@
+import { ORCHESTRATION_V2_WS_METHODS } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { scrubSentryPayload } from "@onicode/shared/sentryScrub";
 import * as Cause from "effect/Cause";
@@ -7,6 +8,7 @@ import * as Predicate from "effect/Predicate";
 
 import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "./FeatureMetrics.ts";
+import { RPC_SPAN_PREFIX } from "./RpcInstrumentation.ts";
 import packageJson from "../../package.json" with { type: "json" };
 
 // Release builds name their Sentry project here. The repository names none, so forks send nothing.
@@ -39,9 +41,15 @@ const ignoredSpanNames = new Set([
   "RELEASE SAVEPOINT",
 ]);
 
-const EXPECTED_THREAD_NOT_FOUND_SPAN_NAMES: ReadonlySet<string> = new Set([
-  "ws.rpc.orchestrationV2.getThreadProjection",
-  "ws.rpc.orchestrationV2.subscribeThread",
+// Read/subscribe entry spans where a missing or deleted thread is an expected client probe.
+// Matching against the span's ancestor chain suppresses intermediate child spans (such as
+// sql.transaction and ProjectionStore.readProjection) without masking write-path failures.
+const EXPECTED_THREAD_NOT_FOUND_ENTRY_SPANS: ReadonlySet<string> = new Set([
+  `${RPC_SPAN_PREFIX}.${ORCHESTRATION_V2_WS_METHODS.getThreadProjection}`,
+  `${RPC_SPAN_PREFIX}.${ORCHESTRATION_V2_WS_METHODS.subscribeThread}`,
+  `${RPC_SPAN_PREFIX}.${ORCHESTRATION_V2_WS_METHODS.getTurnItem}`,
+  `${RPC_SPAN_PREFIX}.${ORCHESTRATION_V2_WS_METHODS.getThreadFamily}`,
+  `${RPC_SPAN_PREFIX}.${ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff}`,
   "ws.orchestrationV2.subscribeThread",
   "ws.orchestrationV2.threadSnapshotThenLive",
   "http.orchestration.loadThreadSnapshot",
@@ -51,39 +59,38 @@ const EXPECTED_THREAD_NOT_FOUND_SPAN_NAMES: ReadonlySet<string> = new Set([
   "environment.orchestration.threadTranscript",
   "environment.orchestration.threadHistoryPage",
   "orchestrationV2.threadManagement.getThreadTranscript",
-  "ThreadManagementService.getThreadHistoryPage",
-  "ThreadManagementService.getThreadRecords",
-  "OrchestratorV2.getThreadProjection",
-  "OrchestratorV2.getThreadSnapshot",
-  "OrchestratorV2.getThreadSnapshotWindow",
-  "OrchestratorV2.getThreadHistoryPage",
-  "OrchestratorV2.getThreadRecords",
-  "ProjectionStore.getThread",
-  "ProjectionStore.requireThread",
-  "ProjectionStore.readCanonicalProjection",
 ]);
 
 function isExpectedThreadNotFoundError(error: unknown, depth = 0): boolean {
-  if (depth > 5 || !Predicate.isObject(error)) return false;
-  if (Predicate.isTagged(error, "ProjectionStoreThreadNotFoundError")) return true;
-  if (
-    Predicate.isTagged(error, "EnvironmentResourceNotFoundError") &&
-    Predicate.hasProperty(error, "reason") &&
-    error.reason === "thread_not_found"
-  ) {
-    return true;
+  if (depth > 5) return false;
+  try {
+    if (!Predicate.isObject(error)) return false;
+    if (Predicate.isTagged(error, "ProjectionStoreThreadNotFoundError")) return true;
+    if (
+      Predicate.isTagged(error, "EnvironmentResourceNotFoundError") &&
+      Predicate.hasProperty(error, "reason") &&
+      error.reason === "thread_not_found"
+    ) {
+      return true;
+    }
+    return Predicate.hasProperty(error, "cause")
+      ? isExpectedThreadNotFoundError(error.cause, depth + 1)
+      : false;
+  } catch {
+    return false;
   }
-  return Predicate.hasProperty(error, "cause")
-    ? isExpectedThreadNotFoundError(error.cause, depth + 1)
-    : false;
 }
 
-/** Expected deleted/missing thread probes on read/subscribe paths do not mark Sentry spans as errors. */
+/** Expected deleted/missing thread probes under read/subscribe entry spans stay OK in Sentry. */
 export function isExpectedServerSpanFailure(
   spanName: string,
   cause: Cause.Cause<unknown>,
+  ancestorSpanNames: ReadonlyArray<string> = [spanName],
 ): boolean {
-  if (!EXPECTED_THREAD_NOT_FOUND_SPAN_NAMES.has(spanName)) return false;
+  const inReadProbe =
+    EXPECTED_THREAD_NOT_FOUND_ENTRY_SPANS.has(spanName) ||
+    ancestorSpanNames.some((name) => EXPECTED_THREAD_NOT_FOUND_ENTRY_SPANS.has(name));
+  if (!inReadProbe) return false;
   if (Cause.hasDies(cause) || Cause.hasInterrupts(cause) || cause.reasons.length === 0) {
     return false;
   }

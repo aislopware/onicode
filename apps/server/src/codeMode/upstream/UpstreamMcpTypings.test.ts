@@ -357,6 +357,70 @@ it("degrades large servers through tiers 1 -> 2 -> 3 deterministically without s
   assert.include(first.text, "Other servers: pending (loading)");
   // Large servers stay compact instead of blowing up the per-turn note.
   assert.isBelow(first.text.length, 4_000);
+
+  // Per-server char caps: <=12 verbose tools degrade Tier 1 -> Tier 2; <=24 wide-schema tools degrade Tier 2 -> Tier 3.
+  const wideProps = Object.fromEntries(
+    Array.from({ length: 18 }, (_, i) => [`very_long_parameter_name_${i}`, { type: "string" }]),
+  );
+  const mediumProps = Object.fromEntries(
+    Array.from({ length: 5 }, (_, i) => [`descriptive_field_name_${i}`, { type: "string" }]),
+  );
+  const verboseSmall = {
+    kind: "listed" as const,
+    listing: {
+      tools: Array.from({ length: 12 }, (_, idx) =>
+        tool({
+          name: `verbose_${idx}`,
+          description: "Long description text ".repeat(20),
+          inputSchema: { type: "object", properties: mediumProps },
+        }),
+      ),
+      resources: false,
+    },
+    digest: "vs",
+  };
+  const wideMedium = {
+    kind: "listed" as const,
+    listing: {
+      tools: Array.from({ length: 15 }, (_, idx) =>
+        tool({
+          name: `wide_${idx}`,
+          description: "Short.",
+          inputSchema: { type: "object", properties: wideProps },
+        }),
+      ),
+      resources: false,
+    },
+    digest: "wm",
+    split: false,
+  };
+  const charCapped = UpstreamMcpTypings.serverSignatures([
+    ["verbose", verboseSmall],
+    ["wide", wideMedium],
+  ]);
+  assert.isTrue(charCapped.omitted);
+  assert.include(charCapped.text, "mcp.verbose (mcp-verbose.d.ts):\n  verbose_0(");
+  assert.notInclude(charCapped.text, "Long description text");
+  assert.include(charCapped.text, "mcp.wide (mcp-wide.d.ts): wide_0, wide_1");
+
+  // Global 12 KB budget overflow pushes excess servers into the `Other servers:` footer.
+  const manyServers = Array.from(
+    { length: 60 },
+    (_, idx) =>
+      [
+        `srv_${String(idx).padStart(2, "0")}`,
+        {
+          kind: "listed" as const,
+          listing: { tools: makeTools(35, 1), resources: false },
+          digest: `d-${idx}`,
+          split: true,
+        },
+      ] as const,
+  );
+  const overflow = UpstreamMcpTypings.serverSignatures(manyServers);
+  assert.isTrue(overflow.omitted);
+  assert.include(overflow.text, "Other servers:");
+  assert.isAtMost(overflow.text.length, 12_500);
 });
 
 it.effect("seeds initialListings inside setServers in a single index pass", () =>

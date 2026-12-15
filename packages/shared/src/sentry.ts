@@ -35,6 +35,7 @@ type SentryApi = Pick<typeof SentryCore, "startInactiveSpan" | "startNewTrace">;
 interface OpenSentrySpan {
   readonly span: SentryCore.Span;
   readonly startedAtMs: number;
+  readonly ancestorSpanNames: ReadonlyArray<string>;
   /** Set when the span ends while children that share it are still open. */
   ended: boolean;
 }
@@ -43,7 +44,11 @@ export interface SentrySpanBridgeOptions {
   /** Micro-spans too frequent to be worth sending; their children attach to the nearest sent span. */
   readonly ignoredSpanNames?: ReadonlySet<string>;
   /** Expected failure outcomes (e.g. client probes for deleted threads) recorded as OK instead of error. */
-  readonly isExpectedFailure?: (spanName: string, cause: Cause.Cause<unknown>) => boolean;
+  readonly isExpectedFailure?: (
+    spanName: string,
+    cause: Cause.Cause<unknown>,
+    ancestorSpanNames: ReadonlyArray<string>,
+  ) => boolean;
   readonly now?: () => number;
   readonly api?: SentryApi;
 }
@@ -67,7 +72,11 @@ export function makeSentrySpanBridge(
   const ignored = options.ignoredSpanNames ?? new Set<string>();
   const open = new Map<string, OpenSentrySpan>();
 
-  const startSegment = (name: string, effectTraceId: string): OpenSentrySpan => ({
+  const startSegment = (
+    name: string,
+    effectTraceId: string,
+    ancestorSpanNames: ReadonlyArray<string>,
+  ): OpenSentrySpan => ({
     span: api.startNewTrace(() =>
       api.startInactiveSpan({
         name,
@@ -75,6 +84,7 @@ export function makeSentrySpanBridge(
       }),
     ),
     startedAtMs: now(),
+    ancestorSpanNames,
     ended: false,
   });
 
@@ -89,6 +99,9 @@ export function makeSentrySpanBridge(
         parent !== undefined &&
         !parent.ended &&
         now() - parent.startedAtMs <= SEGMENT_MAX_PARENT_AGE_MS;
+      const ancestorSpanNames = parentIsCurrent
+        ? [...parent.ancestorSpanNames, span.name]
+        : [span.name];
 
       let entry: OpenSentrySpan;
       if (parentIsCurrent && (!span.sampled || ignored.has(span.name))) {
@@ -100,12 +113,13 @@ export function makeSentrySpanBridge(
         entry = {
           span: api.startInactiveSpan({ name: span.name, parentSpan: parent.span }),
           startedAtMs: now(),
+          ancestorSpanNames,
           ended: false,
         };
       } else if (!span.sampled || ignored.has(span.name)) {
         return span;
       } else {
-        entry = startSegment(span.name, span.traceId);
+        entry = startSegment(span.name, span.traceId, ancestorSpanNames);
       }
 
       open.set(span.spanId, entry);
@@ -113,6 +127,7 @@ export function makeSentrySpanBridge(
       return new BridgedSpan(
         span,
         owned ? entry.span : undefined,
+        ancestorSpanNames,
         () => {
           open.delete(span.spanId);
           if (owned) entry.ended = true;
@@ -157,18 +172,29 @@ class BridgedSpan implements Tracer.Span {
   readonly _tag = "Span";
   private readonly inner: Tracer.Span;
   private readonly sentrySpan: SentryCore.Span | undefined;
+  private readonly ancestorSpanNames: ReadonlyArray<string>;
   private readonly release: () => void;
   private readonly isExpectedFailure:
-    | ((spanName: string, cause: Cause.Cause<unknown>) => boolean)
+    | ((
+        spanName: string,
+        cause: Cause.Cause<unknown>,
+        ancestorSpanNames: ReadonlyArray<string>,
+      ) => boolean)
     | undefined;
   constructor(
     inner: Tracer.Span,
     sentrySpan: SentryCore.Span | undefined,
+    ancestorSpanNames: ReadonlyArray<string>,
     release: () => void,
-    isExpectedFailure?: (spanName: string, cause: Cause.Cause<unknown>) => boolean,
+    isExpectedFailure?: (
+      spanName: string,
+      cause: Cause.Cause<unknown>,
+      ancestorSpanNames: ReadonlyArray<string>,
+    ) => boolean,
   ) {
     this.inner = inner;
     this.sentrySpan = sentrySpan;
+    this.ancestorSpanNames = ancestorSpanNames;
     this.release = release;
     this.isExpectedFailure = isExpectedFailure;
   }
@@ -208,7 +234,15 @@ class BridgedSpan implements Tracer.Span {
     const sentrySpan = this.sentrySpan;
     if (sentrySpan === undefined || !sentrySpan.isRecording()) return;
     if (Exit.isFailure(exit)) {
-      if (this.isExpectedFailure?.(this.inner.name, exit.cause) === true) {
+      let expected = false;
+      if (this.isExpectedFailure !== undefined) {
+        try {
+          expected = this.isExpectedFailure(this.inner.name, exit.cause, this.ancestorSpanNames);
+        } catch {
+          expected = false;
+        }
+      }
+      if (expected) {
         sentrySpan.setAttribute("onicode.expected_outcome", true);
         sentrySpan.setStatus({ code: SentryCore.SPAN_STATUS_OK });
       } else {

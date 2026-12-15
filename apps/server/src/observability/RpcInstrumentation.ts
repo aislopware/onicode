@@ -400,7 +400,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.profileSyncImportBackup]: "profileSync",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
-const RPC_SPAN_PREFIX = "ws.rpc";
+export const RPC_SPAN_PREFIX = "ws.rpc";
 const DEFAULT_RPC_SPAN_ATTRIBUTES = {
   "rpc.transport": "websocket",
   "rpc.system": "effect-rpc",
