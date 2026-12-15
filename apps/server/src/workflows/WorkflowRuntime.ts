@@ -464,6 +464,7 @@ export class WorkflowDefinitions extends Context.Service<
       readonly stagingRoot: string;
       readonly closure: WorkflowImportClosure;
       readonly triggersEnabled?: boolean;
+      readonly runsOnBlocked?: boolean;
     }) => Effect.Effect<WorkflowDefinitionChangeResult>;
     /** Stops all 5 trigger kinds immediately and deletes the synced workflow once `unfinishedRuns === 0`. */
     readonly drainAndDeleteSyncedWorkflow: (input: {
@@ -1456,6 +1457,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       readonly stagingRoot: string;
       readonly closure: WorkflowImportClosure;
       readonly triggersEnabled?: boolean;
+      readonly runsOnBlocked?: boolean;
     }) {
       if (
         !isValidSyncedWorkflowFilename(input.closure.entryFile) ||
@@ -1672,6 +1674,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         yield* triggerControl.setState(definition.name, {
           triggersEnabled,
           draining: false,
+          ...(input.runsOnBlocked === true ? { runsOnBlocked: true } : {}),
           syncOwned: true,
           fileName: input.closure.entryFile,
           ...(closureSubdir === undefined ? {} : { closureDir: closureSubdir }),

@@ -960,6 +960,7 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncStatus,
       WS_METHODS.profileSyncMembers,
       WS_METHODS.profileSyncListMemberDigests,
+      WS_METHODS.profileSyncListMemberExecTrust,
       WS_METHODS.profileSyncPendingApprovals,
       WS_METHODS.profileSyncAttention,
       WS_METHODS.profileSyncListMachineOverrides,
@@ -992,7 +993,6 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncCreate,
       WS_METHODS.profileSyncPrepareJoin,
       WS_METHODS.profileSyncAdmit,
-      WS_METHODS.profileSyncCompleteJoin,
       WS_METHODS.profileSyncRemoveMember,
       WS_METHODS.profileSyncLeave,
       WS_METHODS.profileSyncResolveDispute,
@@ -1008,12 +1008,43 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
         AuthProvidersManageScope,
       ]);
     }
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.profileSyncCompleteJoin, { trustAdmitter: false }),
+    ).toEqual([AuthAccessWriteScope, AuthSettingsWriteScope, AuthProvidersManageScope]);
+    expect(clientRpcRequiredScopes(WS_METHODS.profileSyncCompleteJoin, {})).toEqual([
+      AuthAccessWriteScope,
+      AuthSettingsWriteScope,
+      AuthProvidersManageScope,
+      AuthTerminalOperateScope,
+      AuthOrchestrationOperateScope,
+    ]);
     expect(requiredScopeForRpcMethod(WS_METHODS.profileSyncVouchClientSession)).toBe(
       AuthAccessWriteScope,
     );
     expect(clientRpcRequiredScopes(WS_METHODS.profileSyncVouchClientSession, {})).toEqual([
       AuthAccessWriteScope,
     ]);
+    expect(requiredScopeForRpcMethod(WS_METHODS.profileSyncListMachineInstructions)).toBe(
+      AuthProvidersManageScope,
+    );
+    expect(clientRpcRequiredScopes(WS_METHODS.profileSyncListMachineInstructions, {})).toEqual([
+      AuthProvidersManageScope,
+    ]);
+    expect(requiredScopeForRpcMethod(WS_METHODS.profileSyncSetMemberExecTrust)).toBe(
+      AuthAccessWriteScope,
+    );
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.profileSyncSetMemberExecTrust, { enabled: true }),
+    ).toEqual([
+      AuthAccessWriteScope,
+      AuthSettingsWriteScope,
+      AuthProvidersManageScope,
+      AuthTerminalOperateScope,
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.profileSyncSetMemberExecTrust, { enabled: false }),
+    ).toEqual([AuthAccessWriteScope, AuthSettingsWriteScope, AuthProvidersManageScope]);
 
     for (const method of [
       WS_METHODS.profileSyncRejectApproval,
@@ -1425,6 +1456,126 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
             key: "s3",
           }),
         ).toMatchObject({ reverted: true });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "requires all five execution scopes for profileSync.completeJoin unless trustAdmitter is false",
+    () =>
+      Effect.gen(function* () {
+        const tested = [WS_METHODS.profileSyncCompleteJoin] as const;
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+              !(tested as ReadonlyArray<string>).includes(tag),
+          ),
+        );
+        const handlers = group.toLayerHandler(WS_METHODS.profileSyncCompleteJoin, () =>
+          Effect.succeed({
+            active: true,
+            status: {
+              active: true,
+              profileId: "prof-1" as never,
+              profileName: "Fleet",
+              memberId: "mem-1" as never,
+              replicaId: "rep-1" as never,
+              protocolVersion: 1,
+              minProtocolVersion: 1,
+              belowMinProtocol: false,
+              clockState: "ok" as const,
+              clockSkewMs: 0,
+              membersCount: 2,
+              activeMembersCount: 2,
+              pendingApprovalsCount: 0,
+              attentionCount: 0,
+              credentialSyncEnabled: true,
+              alwaysOn: false,
+              relay: { kind: "none" as const },
+              connectedPeerCount: 0,
+              knownPeerCount: 1,
+            },
+          } as never),
+        );
+        const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+          );
+
+        const minimalBundle = {
+          profileId: "prof-1" as never,
+          profileName: "Fleet",
+          founderMemberId: "mem-founder" as never,
+          admitEntriesJson: "[]",
+          peerOrigins: [],
+        };
+
+        const adminOnly = yield* clientWith(
+          AuthAccessWriteScope,
+          AuthSettingsWriteScope,
+          AuthProvidersManageScope,
+        );
+        const missingOrchestration = yield* clientWith(
+          AuthAccessWriteScope,
+          AuthSettingsWriteScope,
+          AuthProvidersManageScope,
+          AuthTerminalOperateScope,
+        );
+        const missingTerminal = yield* clientWith(
+          AuthAccessWriteScope,
+          AuthSettingsWriteScope,
+          AuthProvidersManageScope,
+          AuthOrchestrationOperateScope,
+        );
+        const allFive = yield* clientWith(
+          AuthAccessWriteScope,
+          AuthSettingsWriteScope,
+          AuthProvidersManageScope,
+          AuthTerminalOperateScope,
+          AuthOrchestrationOperateScope,
+        );
+
+        // Omitted or true trustAdmitter requires all 5 execution scopes.
+        expect(
+          yield* adminOnly[WS_METHODS.profileSyncCompleteJoin]({ bundle: minimalBundle }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredScope: AuthTerminalOperateScope });
+        expect(
+          yield* adminOnly[WS_METHODS.profileSyncCompleteJoin]({
+            bundle: minimalBundle,
+            trustAdmitter: true,
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredScope: AuthTerminalOperateScope });
+        expect(
+          yield* missingOrchestration[WS_METHODS.profileSyncCompleteJoin]({
+            bundle: minimalBundle,
+            trustAdmitter: true,
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
+        expect(
+          yield* missingTerminal[WS_METHODS.profileSyncCompleteJoin]({
+            bundle: minimalBundle,
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredScope: AuthTerminalOperateScope });
+
+        // Explicit trustAdmitter: false succeeds with only the 3 admin scopes.
+        expect(
+          yield* adminOnly[WS_METHODS.profileSyncCompleteJoin]({
+            bundle: minimalBundle,
+            trustAdmitter: false,
+          }),
+        ).toMatchObject({ active: true });
+
+        // All 5 scopes allow omitted and true trustAdmitter.
+        expect(
+          yield* allFive[WS_METHODS.profileSyncCompleteJoin]({ bundle: minimalBundle }),
+        ).toMatchObject({ active: true });
+        expect(
+          yield* allFive[WS_METHODS.profileSyncCompleteJoin]({
+            bundle: minimalBundle,
+            trustAdmitter: true,
+          }),
+        ).toMatchObject({ active: true });
       }).pipe(Effect.scoped),
   );
 });

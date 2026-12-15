@@ -150,12 +150,16 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   them alongside the original machine triggers clone-guard detection and pauses
   sync until resolved, rather than preventing key extraction by someone who
   already holds the disk backup.
-- **Full-access peer-link fan-out of Class A state.** A full-access peer link
-  already acts with the receiving OS user's reach; if that host belongs to a
-  sync profile, Class A writes it makes (such as shared settings, shared
-  memory, or shared instructions) propagate to the other members of the
-  profile. Class B executable or credential-routing changes still stop at local
-  human approval on each receiver.
+- **Full-access peer-link fan-out and directional execution trust.** A full-access
+  peer link acts with the receiving OS user's reach; when Profile Sync is active, an
+  untrusted peer link is clamped to `auto` runtime mode without lowering the
+  administrator ceiling, while receiver-local `member_exec_trust` (default-denied under
+  `ManagedPolicy`) allows auto-applying eligible Class B updates from a pinned origin
+  member outside the hard approval boundary (`secret-provider`, `relay`, `device-host`,
+  remote-loading `theme-css`, and `runsOn` changes). Synced issue-tracker credentials
+  require an approved owning `issue-tracker-account` entry and a matching destination
+  fingerprint, and account metadata updates never re-bind a stored token onto a different
+  destination host.
 - **Zero-Exposure Bitwarden Broker boundaries.** The zero-exposure broker ships
   enabled by default in Managed mode (same OS user, protecting against agent
   exfiltration and credential leakage across threads) and optionally upgrades to

@@ -18,7 +18,14 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import { EnvironmentHttpApi, type RepositoryIdentity } from "@onicode/contracts";
+import {
+  EnvironmentHttpApi,
+  managedSyncMaxPluginBundleBytes,
+  PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
+  type PluginId,
+  type PluginList,
+  type RepositoryIdentity,
+} from "@onicode/contracts";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as MacOsKeychain from "@onicode/shared/macosKeychain";
@@ -89,6 +96,7 @@ import * as RepoBindings from "./persistence/RepoBindings.ts";
 import * as ProfileCrypto from "./profileSync/ProfileCrypto.ts";
 import { canonicalizeJson, sha256Hex } from "./profileSync/ProfileCrypto.ts";
 import * as ProfileLedger from "./profileSync/ProfileLedger.ts";
+import type { SyncedPluginPayload } from "./profileSync/ProfileProjector.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import {
   isProfileSyncUpgradePath,
@@ -716,6 +724,13 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     const profileSync = yield* ProfileSyncService.ProfileSyncService;
     const skillStore = yield* SkillStore.SkillStore;
     const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
+    const pluginService = yield* PluginService.PluginService;
+    const keybindings = yield* Keybindings.Keybindings;
+    const managedPolicyOpt = yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy);
+    const maxPluginBundleBytes = managedSyncMaxPluginBundleBytes(
+      Option.isSome(managedPolicyOpt) ? managedPolicyOpt.value.summary : undefined,
+      PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
+    );
 
     const knownSkillSlugs = new Set<string>();
     const knownSkillHashes = new Map<string, string>();
@@ -938,6 +953,199 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       Effect.forkScoped,
     );
 
+    // Watch local installed plugins and publish changes/removals (echoes filtered by full payload digest).
+    // Track installed IDs cheaply even when sync is off (zero startup bundle hashing); lazily seed
+    // payload digests once sync activates without dropping the first change after enablement.
+    let pluginDigestsSeeded = false;
+    const knownPluginIds = new Set<string>();
+    const knownPluginDigests = new Map<string, string>();
+    const exportCurrentSyncablePlugins = Effect.fn("ProfileSyncWatchers.exportCurrentPlugins")(
+      function* (list: PluginList) {
+        const exported: Array<{
+          readonly id: PluginId;
+          readonly payload: SyncedPluginPayload;
+          readonly blobs: ReadonlyMap<string, Uint8Array>;
+          readonly digest: string;
+        }> = [];
+        for (const item of list.plugins) {
+          const res = yield* pluginService
+            .exportSyncablePlugin(item.id, { maxBundleBytes: maxPluginBundleBytes })
+            .pipe(Effect.result);
+          if (res._tag !== "Success" || res.success.status !== "ok") continue;
+          const exp = res.success;
+          // Skip incomplete oversized git exports (`files: []` with non-zero tree bytes).
+          if (exp.totalBytes > 0 && exp.files.length === 0) continue;
+          const blobs = new Map<string, Uint8Array>();
+          for (const file of exp.files) {
+            blobs.set(file.sha256, file.bytes);
+          }
+          const payload: SyncedPluginPayload = {
+            id: exp.id,
+            kind: exp.kind,
+            contentHash: exp.contentHash,
+            ...(exp.git !== undefined ? { git: exp.git } : {}),
+            manifest: exp.files.map((file) => ({
+              path: file.path,
+              executable: file.executable,
+              sha256: file.sha256,
+              size: file.size,
+            })),
+            shareableConfig: exp.shareableConfig,
+          };
+          exported.push({
+            id: exp.id,
+            payload,
+            blobs,
+            digest: sha256Hex(canonicalizeJson(payload)),
+          });
+        }
+        return exported;
+      },
+    );
+
+    const initialPluginList = yield* pluginService.list.pipe(
+      Effect.orElseSucceed((): PluginList => ({ plugins: [] })),
+    );
+    for (const item of initialPluginList.plugins) {
+      knownPluginIds.add(item.id);
+    }
+    if (yield* profileSync.isActive) {
+      for (const item of yield* exportCurrentSyncablePlugins(initialPluginList)) {
+        knownPluginIds.add(item.id);
+        knownPluginDigests.set(item.id, item.digest);
+      }
+      pluginDigestsSeeded = true;
+    }
+
+    yield* pluginService.changes.pipe(
+      Stream.runForEach((list) =>
+        Effect.gen(function* () {
+          const active = yield* profileSync.isActive;
+          const installedIds = new Set<string>(list.plugins.map((item) => item.id));
+          if (!active) {
+            pluginDigestsSeeded = false;
+            knownPluginIds.clear();
+            knownPluginDigests.clear();
+            for (const id of installedIds) knownPluginIds.add(id);
+            return;
+          }
+          const current = yield* exportCurrentSyncablePlugins(list);
+          // Compute deletions against ALL installed plugin IDs so transient export errors or
+          // oversized bundles NEVER tombstone a still-installed plugin across the fleet.
+          const deletedIds = Array.from(knownPluginIds).filter((id) => !installedIds.has(id));
+          // When digests weren't seeded yet (sync activated after boot), publish all exported
+          // plugins to `publishLocalPluginChange`, which diffs against the ledger and skips unchanged items.
+          const changed = (
+            pluginDigestsSeeded
+              ? current.filter((item) => knownPluginDigests.get(item.id) !== item.digest)
+              : current
+          ).map(({ id, payload, blobs }) => ({ id, payload, blobs }));
+          if (changed.length === 0 && deletedIds.length === 0) {
+            pluginDigestsSeeded = true;
+            return;
+          }
+          const ok = yield* profileSync
+            .publishLocalPluginChange({ plugins: changed, deletedIds })
+            .pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to publish local plugin changes to profile sync", {
+                  error,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+          if (ok) {
+            pluginDigestsSeeded = true;
+            for (const deletedId of deletedIds) {
+              knownPluginIds.delete(deletedId);
+              knownPluginDigests.delete(deletedId);
+            }
+            for (const id of installedIds) {
+              knownPluginIds.add(id);
+            }
+            for (const item of current) {
+              knownPluginDigests.set(item.id, item.digest);
+            }
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
+    // Watch keybindings.json disk edits and publish deltas (projection echoes filtered via echo digest).
+    const hostPlatform = yield* HostProcess.Platform;
+    const keybindingBucket: Keybindings.KeybindingSyncPlatform =
+      hostPlatform === "darwin" ? "mac" : "other";
+    const knownKeybindingDeltas = new Map<string, string>();
+    const initialKeybindings = yield* keybindings
+      .exportUserKeybindingDeltas(hostPlatform)
+      .pipe(Effect.orElseSucceed(() => []));
+    for (const delta of initialKeybindings) {
+      knownKeybindingDeltas.set(delta.ruleKey, canonicalizeJson(delta.rule));
+    }
+
+    yield* keybindings.streamChanges.pipe(
+      Stream.runForEach((event) =>
+        Effect.gen(function* () {
+          // Never tombstone fleet keybindings when keybindings.json is malformed/partially written,
+          // while still syncing valid edits when only a single unrelated entry has an invalid-entry warning.
+          if (event.issues.some((issue) => issue.kind === "keybindings.malformed-config")) return;
+          const active = yield* profileSync.isActive;
+          const current = yield* keybindings
+            .exportUserKeybindingDeltas(hostPlatform)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (current === null) return;
+          if (!active) {
+            knownKeybindingDeltas.clear();
+            for (const delta of current) {
+              knownKeybindingDeltas.set(delta.ruleKey, canonicalizeJson(delta.rule));
+            }
+            return;
+          }
+          const currentByKey = new Map<
+            string,
+            { readonly rule: Keybindings.SyncedKeybindingDeltaPatch["rule"]; readonly json: string }
+          >();
+          const diffs: Array<Keybindings.SyncedKeybindingDeltaPatch> = [];
+          for (const delta of current) {
+            const json = canonicalizeJson(delta.rule);
+            currentByKey.set(delta.ruleKey, { rule: delta.rule, json });
+            if (knownKeybindingDeltas.get(delta.ruleKey) !== json) {
+              diffs.push({ ruleKey: delta.ruleKey, rule: delta.rule });
+            }
+          }
+          for (const previousKey of Array.from(knownKeybindingDeltas.keys())) {
+            if (!currentByKey.has(previousKey)) {
+              diffs.push({ ruleKey: previousKey, rule: null });
+            }
+          }
+          if (diffs.length === 0) return;
+          const publishRes = yield* profileSync
+            .publishLocalKeybindingDeltas({
+              platform: keybindingBucket,
+              entries: diffs,
+              fromDiskWatcher: true,
+            })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to publish disk keybinding edits to profile sync", {
+                  error,
+                }).pipe(Effect.as(null)),
+              ),
+            );
+          // Only advance the watcher baseline when the publish was not failed or deferred during
+          // an active projection write, so concurrent user edits are never silently dropped.
+          if (publishRes !== null && publishRes.skippedDuringProjection !== true) {
+            knownKeybindingDeltas.clear();
+            for (const [ruleKey, entry] of currentByKey) {
+              knownKeybindingDeltas.set(ruleKey, entry.json);
+            }
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
     // Run boot reconcile immediately to release the scheduled-task gate, then reconcile peers periodically.
     yield* profileSync.reconcileNow({ force: false }).pipe(
       Effect.catch((error) =>
@@ -985,6 +1193,7 @@ const layerProfileSyncRuntime = Layer.mergeAll(
 ).pipe(
   Layer.provide(PeerLinks.layer),
   Layer.provide(IssueTrackerBindings.layer),
+  Layer.provide(IssueTrackerRegistry.layer),
   Layer.provide(AgentInstructions.layer),
   Layer.provide(layerReconcileGateSlot),
   Layer.provide(layerMcpOAuthSyncCoordinatorSlot),
