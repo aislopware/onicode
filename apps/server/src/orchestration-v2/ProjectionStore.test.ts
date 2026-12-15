@@ -39,14 +39,17 @@ import {
   isLiveSubagentShell,
   isListedThreadLineage,
 } from "@onicode/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -76,6 +79,14 @@ import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
+import {
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "./testkit/PersistenceFixtures.ts";
 
 declare module "node:sqlite" {
   interface StatementSync {
@@ -339,6 +350,105 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
 
   return threadId;
 });
+
+it.effect("loads a shell snapshot while the writer connection is occupied", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "shell-reader-" });
+    const database = SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite"));
+    const projectionLayer = ProjectionStore.layer.pipe(
+      Layer.provide(NodeCrypto.layerDigest),
+      Layer.provideMerge(database),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const writer = yield* sql
+        .withTransaction(
+          sql`SELECT 1`.pipe(
+            Effect.andThen(Deferred.succeed(held, undefined)),
+            Effect.andThen(Deferred.await(release)),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(held);
+      const snapshot = yield* projections.getShellSnapshot();
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(writer);
+      assert.deepEqual(snapshot.threads, []);
+    }).pipe(Effect.provide(projectionLayer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("getRuntimeRecoveryProjection reads live items through active partial indexes", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:recovery-partial-indexes");
+    const firstRunId = RunId.make("run:recovery-partial-indexes:1");
+    const secondRunId = RunId.make("run:recovery-partial-indexes:2");
+    const firstProviderThreadId = ProviderThreadId.make(
+      "provider-thread:recovery-partial-indexes:1",
+    );
+    const secondProviderThreadId = ProviderThreadId.make(
+      "provider-thread:recovery-partial-indexes:2",
+    );
+    const at = DateTime.makeUnsafe("2026-09-28T12:00:00.000Z");
+
+    yield* store.apply(
+      threadCreatedEvent("event:recovery-partial:thread", makeThread(threadId, at)),
+    );
+    yield* store.apply(
+      providerThreadUpdatedEvent(
+        "event:recovery-partial:provider-thread",
+        makeProviderThread(threadId, firstProviderThreadId, at, {
+          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
+        }),
+      ),
+    );
+    yield* store.apply(
+      runEvent(
+        "event:recovery-partial:run-1",
+        "run.created",
+        makeRun(threadId, firstRunId, at, {
+          ordinal: 1,
+          providerThreadId: firstProviderThreadId,
+        }),
+      ),
+    );
+    yield* store.apply(
+      runEvent(
+        "event:recovery-partial:run-2",
+        "run.created",
+        makeRun(threadId, secondRunId, at, {
+          ordinal: 2,
+          providerThreadId: secondProviderThreadId,
+        }),
+      ),
+    );
+
+    const { statements, tracer } = traceSqlStatements();
+    const recovery = yield* store
+      .getRuntimeRecoveryProjection(threadId)
+      .pipe(Effect.withTracer(tracer));
+    assert.deepEqual(
+      recovery.runs.map((run) => run.id),
+      [firstRunId, secondRunId],
+    );
+    assert.lengthOf(statements, 2);
+    for (const statement of statements.filter((query) => query.includes("turn_items"))) {
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${statement}`,
+      )).map((row) => row.detail);
+      for (const detail of plan) {
+        assert.notMatch(detail, /turn_items_(thread_ordinal|thread_run)_idx \(thread_id=\?\)$/);
+      }
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("routes full projection reads to readers and retains uncommitted writer state", () =>
   Effect.gen(function* () {

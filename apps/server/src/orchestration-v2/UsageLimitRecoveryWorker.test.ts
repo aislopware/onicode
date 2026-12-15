@@ -1,82 +1,164 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   ProviderPoolId,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
 } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as Orchestrator from "./Orchestrator.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
+import {
+  makeRun,
+  makeThread,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "./testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
-    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
     const startMs = Date.parse("2026-07-01T09:00:00.000Z");
+    yield* TestClock.setTime(startMs);
+    const startAt = DateTime.makeUnsafe(startMs);
     const queries = yield* Queue.unbounded<number>();
-    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-    const layer = UsageLimitRecoveryWorker.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Scheduler.layer,
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getLimitRecoveryCandidates: () =>
-              Clock.currentTimeMillis.pipe(
-                Effect.flatMap((nowMs) => Queue.offer(queries, nowMs - startMs)),
-                Effect.as([]),
-              ),
-            // One armed thread resets at 60s.
-            getLimitRecoveryWakeAt: (now) =>
-              Effect.succeed(
-                DateTime.toEpochMillis(now) < startMs + 60_000 ? startMs + 60_000 : null,
-              ),
-          }),
-          Layer.mock(ThreadManagement.ThreadManagementService)({}),
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            streamDomainEvents: Stream.fromQueue(events),
-          }),
-          Layer.mock(ServerSettings.ServerSettingsService)({
-            getSettings: Effect.succeed({
-              autoResumeLimitedThreads: true,
-              snoozeLimitedThreads: false,
-            } as never),
-            streamChanges: Stream.never,
-          }),
-        ),
-      ),
+    const settings = {
+      autoResumeLimitedThreads: true,
+      snoozeLimitedThreads: false,
+    };
+
+    const databaseLayer = SqlitePersistence.layerMemory;
+    const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+      { name: "usage-limit-recovery-worker" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer, runEffectWorker: false, settings },
     );
+    const observedProjectionStore = Layer.effect(
+      ProjectionStore.ProjectionStoreV2,
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        return ProjectionStore.ProjectionStoreV2.of({
+          ...store,
+          getLimitRecoveryCandidates: (now) =>
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((nowMs) => Queue.offer(queries, nowMs - startMs)),
+              Effect.andThen(store.getLimitRecoveryCandidates(now)),
+            ),
+        });
+      }),
+    ).pipe(Layer.provide(baseRuntime));
+
+    const workerDeps = Layer.mergeAll(
+      baseRuntime,
+      observedProjectionStore,
+      Scheduler.layer,
+      ServerSettings.layerTest(settings),
+    );
+
+    const threadId = ThreadId.make("thread:limit-recovery-idle-sweep");
+    const armedRunId = RunId.make("run:limit-recovery-armed");
+    const failedRunId = RunId.make("run:limit-recovery-failed");
+
     yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      // Seed one armed thread whose resetAt is 60s ahead so SQLite reports a 60s wake time.
+      const thread = makeThread(threadId, startAt, {
+        limitRecovery: {
+          runId: armedRunId,
+          resetAt: DateTime.formatIso(DateTime.makeUnsafe(startMs + 60_000)),
+          autoResume: true,
+        },
+      });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("event:limit-sweep:thread", thread, startAt),
+          runEvent(
+            "event:limit-sweep:armed-run",
+            "run.created",
+            makeRun(threadId, armedRunId, startAt, {
+              status: "completed",
+              completedAt: startAt,
+            }),
+            startAt,
+          ),
+        ],
+      });
+
+      yield* Layer.build(UsageLimitRecoveryWorker.layer);
+
       assert.equal(yield* Queue.take(queries), 0);
       // Eleven idle ticks before the recorded wake time, then the wake tick itself.
       yield* TestClock.adjust("60 seconds");
       assert.equal(yield* Queue.take(queries), 60_000);
-      yield* Queue.offer(events, {
-        type: "turn-item.updated",
-        payload: { type: "assistant_message" },
-      } as never);
+
+      const streamingEvent: OrchestrationV2DomainEvent = turnItemUpdatedEvent(
+        "event:limit-sweep:assistant-delta",
+        {
+          id: TurnItemId.make("item:limit-sweep:assistant"),
+          threadId,
+          runId: armedRunId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "running",
+          title: null,
+          startedAt: DateTime.makeUnsafe(startMs + 60_000),
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe(startMs + 60_000),
+          type: "assistant_message",
+          messageId: MessageId.make("message:limit-sweep:assistant"),
+          text: "working",
+          streaming: true,
+        },
+        DateTime.makeUnsafe(startMs + 60_000),
+      );
+      yield* sink.write({ events: [streamingEvent] });
       yield* TestClock.adjust("30 seconds");
-      yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
+
+      const failedAt = DateTime.makeUnsafe(startMs + 90_000);
+      yield* sink.write({
+        events: [
+          runEvent(
+            "event:limit-sweep:failed-run",
+            "run.updated",
+            makeRun(threadId, failedRunId, failedAt, {
+              ordinal: 2,
+              status: "failed",
+              completedAt: failedAt,
+            }),
+            failedAt,
+          ),
+        ],
+      });
       yield* TestClock.adjust("5 seconds");
-      // A streaming item at 90s does not wake it; the failed run does on the 95s tick.
+      // A streaming item does not wake the worker; the failed run does on the 95s tick.
       assert.equal(yield* Queue.take(queries), 95_000);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(workerDeps));
   }),
 );
 
@@ -116,14 +198,44 @@ describe("limitRecoveryCommand arming", () => {
   });
 });
 
+const makeTestPoolRouter = (
+  overrides: Partial<ProviderPoolRouter["Service"]>,
+): Layer.Layer<ProviderPoolRouter> =>
+  Layer.succeed(
+    ProviderPoolRouter,
+    ProviderPoolRouter.of({
+      listEffectivePools: () => Effect.succeed([]),
+      selectForNewThread: ({ modelSelection, accountRouting }) =>
+        Effect.succeed({
+          modelSelection,
+          ...(accountRouting ? { accountRouting } : {}),
+          switched: false,
+        }),
+      selectForDelegation: () => Effect.succeed(null),
+      releaseReservation: () => Effect.void,
+      selectFailoverTarget: () => Effect.succeed(null),
+      recordFailoverHop: () => Effect.void,
+      earliestResetForPool: () => Effect.succeed(null),
+      syncManagedClaudePools: () =>
+        Effect.succeed({
+          managed: false,
+          pools: [],
+        }),
+      ...overrides,
+    }),
+  );
+
 describe("pool auto-failover and earliest pool reset", () => {
   it.effect(
     "dispatches failoverContinuationOfRunId for eligible quota failures and skips threads with active background work",
     () =>
       Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+        const startMs = Date.parse("2026-07-01T09:00:00.000Z");
+        yield* TestClock.setTime(startMs);
+        const startAt = DateTime.makeUnsafe(startMs);
         const dispatched = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
         const recordedHops = yield* Ref.make<Array<string>>([]);
+        const hopRecorded = yield* Deferred.make<void>();
         const poolId = ProviderPoolId.make("claude-managed");
         const activeThread = ThreadId.make("thread:failover-eligible");
         const bgThread = ThreadId.make("thread:failover-bg-busy");
@@ -165,65 +277,110 @@ describe("pool auto-failover and earliest pool reset", () => {
           },
         ];
 
-        const layer = UsageLimitRecoveryWorker.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Scheduler.layer,
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                getFailoverCandidates: () => Effect.succeed(candidates),
-                countActiveRunsByProviderInstance: () => Effect.succeed(new Map()),
-                getLimitRecoveryCandidates: () => Effect.succeed([]),
-                getLimitRecoveryWakeAt: () => Effect.succeed(null),
-              }),
-              Layer.mock(ThreadManagement.ThreadManagementService)({
-                dispatch: (command) =>
-                  Queue.offer(dispatched, command).pipe(
-                    Effect.as({
-                      replayed: false,
-                      storedEvents: [{ event: { type: "run.created" } }],
-                    } as never),
-                  ),
-              }),
-              Layer.mock(Orchestrator.OrchestratorV2)({
-                streamDomainEvents: Stream.never,
-              }),
-              Layer.mock(ServerSettings.ServerSettingsService)({
-                getSettings: Effect.succeed({
-                  autoResumeLimitedThreads: false,
-                  snoozeLimitedThreads: false,
-                } as never),
-                streamChanges: Stream.never,
-              }),
-              Layer.mock(ProviderPoolRouter)({
-                selectFailoverTarget: (input) =>
-                  Effect.succeed(
-                    input.threadId === activeThread
-                      ? {
-                          targetInstanceId: ProviderInstanceId.make("claude-team"),
-                          targetModelSelection: {
-                            ...input.currentSelection,
-                            instanceId: ProviderInstanceId.make("claude-team"),
-                          },
-                          poolId,
-                          reservationId: "res-1",
-                          fromZone: "default",
-                          toZone: "default",
-                        }
-                      : null,
-                  ),
-                releaseReservation: () => Effect.void,
-                recordFailoverHop: (hop) =>
-                  Ref.update(recordedHops, (hops) => [
-                    ...hops,
-                    `${hop.threadId}:${hop.fromInstanceId}->${hop.toInstanceId}`,
-                  ]),
-                earliestResetForPool: () => Effect.succeed(null),
-              }),
-            ),
-          ),
+        const settings = {
+          autoResumeLimitedThreads: false,
+          snoozeLimitedThreads: false,
+          providerInstances: {
+            claudeAgent: { driver: "claudeAgent" as const, enabled: true },
+            "claude-team": { driver: "claudeAgent" as const, enabled: true },
+          },
+        };
+        const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+          { name: "usage-limit-failover-eligible" },
+          ProviderAdapterRegistry.layerFromAdapters([]),
+          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
+        );
+        const observedStore = Layer.effect(
+          ProjectionStore.ProjectionStoreV2,
+          Effect.gen(function* () {
+            const store = yield* ProjectionStore.ProjectionStoreV2;
+            return ProjectionStore.ProjectionStoreV2.of({
+              ...store,
+              getFailoverCandidates: () => Effect.succeed(candidates),
+              countActiveRunsByProviderInstance: () => Effect.succeed(new Map()),
+              getLimitRecoveryCandidates: () => Effect.succeed([]),
+              getLimitRecoveryWakeAt: () => Effect.succeed(null),
+            });
+          }),
+        ).pipe(Layer.provide(baseRuntime));
+        const observedThreads = Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.gen(function* () {
+            const threads = yield* ThreadManagement.ThreadManagementService;
+            return ThreadManagement.ThreadManagementService.of({
+              ...threads,
+              dispatch: (command) =>
+                Queue.offer(dispatched, command).pipe(
+                  Effect.as({
+                    sequence: 1,
+                    storedEvents: [
+                      {
+                        sequence: 1,
+                        commandId: command.commandId,
+                        event: runEvent(
+                          `event:dispatched:${command.commandId}`,
+                          "run.created",
+                          makeRun(
+                            "threadId" in command
+                              ? command.threadId
+                              : ThreadId.make("thread:unused"),
+                            RunId.make("run:failover-dispatched"),
+                            startAt,
+                          ),
+                          startAt,
+                        ),
+                      },
+                    ],
+                  }),
+                ),
+            });
+          }),
+        ).pipe(Layer.provide(baseRuntime));
+
+        const workerDeps = Layer.mergeAll(
+          baseRuntime,
+          observedStore,
+          observedThreads,
+          Scheduler.layer,
+          ServerSettings.layerTest(settings),
+          makeTestPoolRouter({
+            selectFailoverTarget: (input) =>
+              Effect.succeed(
+                input.threadId === activeThread
+                  ? {
+                      targetInstanceId: ProviderInstanceId.make("claude-team"),
+                      targetModelSelection: {
+                        ...input.currentSelection,
+                        instanceId: ProviderInstanceId.make("claude-team"),
+                      },
+                      poolId,
+                      reservationId: "res-1",
+                      fromZone: "default",
+                      toZone: "default",
+                    }
+                  : null,
+              ),
+            recordFailoverHop: (hop) =>
+              Ref.update(recordedHops, (hops) => [
+                ...hops,
+                `${hop.threadId}:${hop.fromInstanceId}->${hop.toInstanceId}`,
+              ]).pipe(Effect.andThen(Deferred.succeed(hopRecorded, undefined))),
+          }),
         );
 
         yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          yield* sink.write({
+            events: [
+              threadCreatedEvent(
+                "event:failover:active",
+                makeThread(activeThread, startAt),
+                startAt,
+              ),
+              threadCreatedEvent("event:failover:bg", makeThread(bgThread, startAt), startAt),
+            ],
+          });
+          yield* Layer.build(UsageLimitRecoveryWorker.layer);
           const command = yield* Queue.take(dispatched);
           assert.equal(command.type, "message.dispatch");
           if (command.type === "message.dispatch") {
@@ -235,9 +392,10 @@ describe("pool auto-failover and earliest pool reset", () => {
             );
             assert.deepEqual(command.accountRouting, { mode: "auto", poolId });
           }
+          yield* Deferred.await(hopRecorded);
           const hops = yield* Ref.get(recordedHops);
           assert.deepEqual(hops, [`${activeThread}:claudeAgent->claude-team`]);
-        }).pipe(Effect.provide(layer));
+        }).pipe(Effect.provide(workerDeps));
       }),
   );
 
@@ -246,6 +404,7 @@ describe("pool auto-failover and earliest pool reset", () => {
     () =>
       Effect.gen(function* () {
         const startMs = Date.parse("2026-07-01T09:00:00.000Z");
+        const startAt = DateTime.makeUnsafe(startMs);
         const earliestResetIso = "2026-07-01T09:01:00.000Z";
         const earliestResetMs = Date.parse(earliestResetIso);
         yield* TestClock.setTime(startMs);
@@ -276,66 +435,110 @@ describe("pool auto-failover and earliest pool reset", () => {
           snoozedUntil: DateTime.makeUnsafe("2026-07-01T12:00:00.000Z"),
         };
 
-        const layer = UsageLimitRecoveryWorker.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Scheduler.layer,
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                getFailoverCandidates: () => Effect.succeed([candidate]),
-                countActiveRunsByProviderInstance: () => Effect.succeed(new Map()),
-                getLimitRecoveryCandidates: () => Effect.succeed([]),
-                getLimitRecoveryWakeAt: () => Effect.succeed(null),
-              }),
-              Layer.mock(ThreadManagement.ThreadManagementService)({
-                dispatch: (command) =>
-                  Queue.offer(dispatched, command).pipe(
-                    Effect.as({
-                      replayed: false,
-                      storedEvents: [{ event: { type: "run.created" } }],
-                    } as never),
-                  ),
-              }),
-              Layer.mock(Orchestrator.OrchestratorV2)({
-                streamDomainEvents: Stream.never,
-              }),
-              Layer.mock(ServerSettings.ServerSettingsService)({
-                getSettings: Effect.succeed({
-                  autoResumeLimitedThreads: false,
-                  snoozeLimitedThreads: true,
-                } as never),
-                streamChanges: Stream.never,
-              }),
-              Layer.mock(ProviderPoolRouter)({
-                selectFailoverTarget: (input) =>
-                  Clock.currentTimeMillis.pipe(
-                    Effect.map((now) =>
-                      now >= earliestResetMs
-                        ? {
-                            targetInstanceId: ProviderInstanceId.make("claude-au"),
-                            targetModelSelection: {
-                              ...input.currentSelection,
-                              instanceId: ProviderInstanceId.make("claude-au"),
-                            },
-                            poolId,
-                            reservationId: "res-2",
-                          }
-                        : null,
-                    ),
-                  ),
-                releaseReservation: () => Effect.void,
-                recordFailoverHop: () => Effect.void,
-                earliestResetForPool: () =>
-                  Effect.succeed({
-                    poolId,
-                    resetsAt: earliestResetIso,
-                    instanceId: ProviderInstanceId.make("claude-au"),
+        const settings = {
+          autoResumeLimitedThreads: false,
+          snoozeLimitedThreads: true,
+          providerInstances: {
+            claudeAgent: { driver: "claudeAgent" as const, enabled: true },
+            "claude-au": { driver: "claudeAgent" as const, enabled: true },
+          },
+        };
+        const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+          { name: "usage-limit-failover-exhausted" },
+          ProviderAdapterRegistry.layerFromAdapters([]),
+          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
+        );
+        const observedStore = Layer.effect(
+          ProjectionStore.ProjectionStoreV2,
+          Effect.gen(function* () {
+            const store = yield* ProjectionStore.ProjectionStoreV2;
+            return ProjectionStore.ProjectionStoreV2.of({
+              ...store,
+              getFailoverCandidates: () => Effect.succeed([candidate]),
+              countActiveRunsByProviderInstance: () => Effect.succeed(new Map()),
+              getLimitRecoveryCandidates: () => Effect.succeed([]),
+              getLimitRecoveryWakeAt: () => Effect.succeed(null),
+            });
+          }),
+        ).pipe(Layer.provide(baseRuntime));
+        const observedThreads = Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.gen(function* () {
+            const threads = yield* ThreadManagement.ThreadManagementService;
+            return ThreadManagement.ThreadManagementService.of({
+              ...threads,
+              dispatch: (command) =>
+                Queue.offer(dispatched, command).pipe(
+                  Effect.as({
+                    sequence: 1,
+                    storedEvents: [
+                      {
+                        sequence: 1,
+                        commandId: command.commandId,
+                        event: runEvent(
+                          `event:dispatched:${command.commandId}`,
+                          "run.created",
+                          makeRun(
+                            "threadId" in command
+                              ? command.threadId
+                              : ThreadId.make("thread:unused"),
+                            RunId.make("run:failover-dispatched"),
+                            startAt,
+                          ),
+                          startAt,
+                        ),
+                      },
+                    ],
                   }),
+                ),
+            });
+          }),
+        ).pipe(Layer.provide(baseRuntime));
+
+        const workerDeps = Layer.mergeAll(
+          baseRuntime,
+          observedStore,
+          observedThreads,
+          Scheduler.layer,
+          ServerSettings.layerTest(settings),
+          makeTestPoolRouter({
+            selectFailoverTarget: (input) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.map((now) =>
+                  now >= earliestResetMs
+                    ? {
+                        targetInstanceId: ProviderInstanceId.make("claude-au"),
+                        targetModelSelection: {
+                          ...input.currentSelection,
+                          instanceId: ProviderInstanceId.make("claude-au"),
+                        },
+                        poolId,
+                        reservationId: "res-2",
+                      }
+                    : null,
+                ),
+              ),
+            earliestResetForPool: () =>
+              Effect.succeed({
+                poolId,
+                resetsAt: earliestResetIso,
+                instanceId: ProviderInstanceId.make("claude-au"),
               }),
-            ),
-          ),
+          }),
         );
 
         yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          yield* sink.write({
+            events: [
+              threadCreatedEvent(
+                "event:failover:exhausted",
+                makeThread(threadId, startAt),
+                startAt,
+              ),
+            ],
+          });
+          yield* Layer.build(UsageLimitRecoveryWorker.layer);
           // Before the 60s reset, nothing dispatches; at 60s, the recorded earliest-pool wake fires.
           yield* TestClock.adjust("60 seconds");
           const command = yield* Queue.take(dispatched);
@@ -345,7 +548,7 @@ describe("pool auto-failover and earliest pool reset", () => {
             assert.equal(command.modelSelection?.instanceId, ProviderInstanceId.make("claude-au"));
             assert.equal(command.failoverContinuationOfRunId, RunId.make("run:all-exhausted"));
           }
-        }).pipe(Effect.provide(layer));
+        }).pipe(Effect.provide(workerDeps));
       }),
   );
 });

@@ -9557,3 +9557,4 @@ dc229fab2d	take	Ported ThreadWorktreeLookupIndex as Migration 171 and updated Pr
 4c852816ea	take	Adapted copied/pasted bare URL suffix boundary check onto shared pastedMarkdownLinks + web wordsHast markdownTree
 740d3f84fc	take	perf(web): index large plain-text files 4× faster (#55616)
 ae27e22be8	take	Ported AgentSessionScanner resolveHomes filtering preserving isExcludedProjectPath and Onicode tests
+f6b4b45b71	take	Cleared 24 orchestration-v2 suites from mock-soup allowlist, migrated PR #1016 steer-overtake test to EffectOutbox.test.ts, preserved Code Mode/Cold Payloads/Antigravity/failover tests
