@@ -9359,3 +9359,4 @@ d5b731c2c3	take	dropped mobile-nitro LabsScreen and nitro-only mobile i18n key 4
 2a81d47ea6	take	omitted removed feedback_request test; preserved label span classes and simplified answerPreview span class
 6f35d51267	take	fix(desktop): SnapShot setup refuses a taken shortcut in Hyprland Lua configs (#55178)
 cfcd22c44f	take	fix(web): show the matching pull request number in thread search (#53569)
+c3e1569788	take	merged useComposerSelection imports cleanly; verified model/composer/draft/mobile tests
