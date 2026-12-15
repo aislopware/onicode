@@ -24,6 +24,7 @@
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "build:broker": "cargo build --locked --release --manifest-path native/onicode-broker/Cargo.toml",
     "build:approver": "node scripts/build-approver-macos.ts",
+    "build:mobile-vault-core": "node scripts/build-mobile-vault-core.ts",
     "check": "effect-tsgo vp check",
     "check:changed": "node scripts/check-changed.ts",
     "report:server": "node scripts/metrics/server/server-metrics.ts",

@@ -10,9 +10,12 @@ android {
   defaultConfig {
     minSdkVersion rootProject.ext.minSdkVersion
     targetSdkVersion rootProject.ext.targetSdkVersion
-    externalNativeBuild {
-      cmake {
-        arguments "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+    consumerProguardFiles 'consumer-rules.pro'
+
+    def requestedArchitectures = project.findProperty('reactNativeArchitectures')
+    if (requestedArchitectures) {
+      ndk {
+        abiFilters(*requestedArchitectures.split(','))
       }
     }
   }

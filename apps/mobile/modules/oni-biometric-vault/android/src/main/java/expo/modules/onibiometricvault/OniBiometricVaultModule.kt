@@ -1,266 +1,264 @@
 package expo.modules.onibiometricvault
 
-import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyPermanentlyInvalidatedException
-import android.security.keystore.KeyProperties
-import android.util.Base64
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.math.BigInteger
-import java.security.GeneralSecurityException
-import java.security.KeyPairGenerator
-import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.PrivateKey
-import java.security.ProviderException
-import java.security.Signature
-import java.security.interfaces.ECPublicKey
-import java.security.spec.ECGenParameterSpec
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
+/**
+ * Expo native module exposing hardware-backed zero-exposure Bitwarden vault approval on Android.
+ * - Never signs arbitrary JS-supplied bytes and never displays unverified JS prompt strings.
+ * - All Bitwarden crypto, UserKey/OrgKey unwrapping, and HPKE sealing run inside `liboni_vault_core.so`.
+ */
 class OniBiometricVaultModule : Module() {
-  companion object {
-    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-    private const val KEY_ALIAS = "dev.aislopware.onicode.approver.scope.p256"
-    private const val B64URL_FLAGS = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-    private val P256_N =
-      BigInteger(
-        "FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551",
-        16
-      )
-    private val P256_HALF_N = P256_N.shiftRight(1)
+  private val workerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+  private val syncExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+  private var cachedEngine: OniBiometricVaultEngine? = null
+  private val engineLock = Any()
 
-    private fun toFixed32(v: BigInteger): ByteArray {
-      val raw = v.toByteArray()
-      val out = ByteArray(32)
-      return when {
-        raw.size == 32 -> raw
-        raw.size > 32 -> {
-          System.arraycopy(raw, raw.size - 32, out, 0, 32)
-          out
+  private fun requireEngine(): OniBiometricVaultEngine =
+    synchronized(engineLock) {
+      cachedEngine ?: run {
+        val ctx =
+          appContext.reactContext
+            ?: throw MobileVaultEngineException("NO_CONTEXT", "React context unavailable.")
+        val keystore =
+          OniVaultKeystore(
+            context = ctx.applicationContext,
+            activityProvider = { appContext.currentActivity as? FragmentActivity },
+            workerExecutor = workerExecutor
+          )
+        val stateDir = File(ctx.applicationContext.noBackupFilesDir, "oni-approver")
+        OniBiometricVaultEngine.create(
+          stateDir = stateDir,
+          signer = keystore,
+          syncExecutor = syncExecutor
+        ).also {
+          cachedEngine = it
         }
-        else -> {
-          System.arraycopy(raw, 0, out, 32 - raw.size, raw.size)
-          out
-        }
       }
     }
 
-    /** Converts ASN.1 DER ECDSA signature into 64-byte raw low-S `r || s` matching `oni-proto`. */
-    private fun derToRawLowS(der: ByteArray): ByteArray {
-      require(der.size >= 8 && der[0] == 0x30.toByte()) { "Invalid DER ECDSA signature" }
-      var idx = 2
-      if ((der[1].toInt() and 0x80) != 0) {
-        val lenBytes = der[1].toInt() and 0x7F
-        idx = 2 + lenBytes
-      }
-      require(der[idx] == 0x02.toByte()) { "Missing DER integer r" }
-      val rLen = der[idx + 1].toInt() and 0xFF
-      val rBytes = der.copyOfRange(idx + 2, idx + 2 + rLen)
-      idx += 2 + rLen
-      require(der[idx] == 0x02.toByte()) { "Missing DER integer s" }
-      val sLen = der[idx + 1].toInt() and 0xFF
-      val sBytes = der.copyOfRange(idx + 2, idx + 2 + sLen)
-
-      val r = BigInteger(1, rBytes)
-      var s = BigInteger(1, sBytes)
-      if (s > P256_HALF_N) {
-        s = P256_N.subtract(s)
-      }
-      val out = ByteArray(64)
-      System.arraycopy(toFixed32(r), 0, out, 0, 32)
-      System.arraycopy(toFixed32(s), 0, out, 32, 32)
-      return out
-    }
-
-    /** Encodes ECPublicKey as 65-byte uncompressed SEC1 (`0x04 || X(32) || Y(32)`). */
-    private fun ecPublicKeyToSec1(pub: ECPublicKey): ByteArray {
-      val out = ByteArray(65)
-      out[0] = 0x04
-      System.arraycopy(toFixed32(pub.w.affineX), 0, out, 1, 32)
-      System.arraycopy(toFixed32(pub.w.affineY), 0, out, 33, 32)
-      return out
-    }
-  }
-
-  private fun ensureHardwareKey(ks: KeyStore) {
-    if (ks.containsAlias(KEY_ALIAS)) return
-    val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE_PROVIDER)
-    val builder =
-      KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_SIGN)
-        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-        .setDigests(KeyProperties.DIGEST_SHA256)
-        .setUserAuthenticationRequired(true)
-        .setInvalidatedByBiometricEnrollment(true)
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      // timeoutSeconds = 0 forces fresh biometric presence on every single approval signature.
-      builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      try {
-        builder.setIsStrongBoxBacked(true)
-        kpg.initialize(builder.build())
-        kpg.generateKeyPair()
-        return
-      } catch (_: ProviderException) {
-        builder.setIsStrongBoxBacked(false)
-      }
-    }
-    kpg.initialize(builder.build())
-    kpg.generateKeyPair()
-  }
-
-  private class PendingSignContext(
-    val requestId: String,
-    val verifiedSummary: String,
-    val messageBytes: ByteArray,
-    val signature: Signature,
-    val publicKeySec1: ByteArray,
-    val keyId: ByteArray
-  )
-
-  private fun handleSignApproval(
-    requestId: String,
-    verifiedSummary: String,
-    messageB64Url: String,
-    promise: Promise
+  @Suppress("TooGenericExceptionCaught")
+  private fun runOnExecutor(
+    executor: ExecutorService,
+    promise: Promise,
+    block: (OniBiometricVaultEngine) -> Unit
   ) {
-    val activity = appContext.currentActivity as? FragmentActivity
-    val messageBytes =
+    executor.execute {
       try {
-        Base64.decode(messageB64Url, Base64.URL_SAFE or Base64.NO_WRAP)
-      } catch (_: IllegalArgumentException) {
+        block(requireEngine())
+      } catch (e: LinkageError) {
+        val (code, msg) = classifyVaultThrowable(e)
+        promise.reject(code, msg, e)
+      } catch (e: Exception) {
+        val (code, msg) = classifyVaultThrowable(e)
+        promise.reject(code, msg, e)
+      }
+    }
+  }
+
+  private fun runAsync(promise: Promise, block: (OniBiometricVaultEngine) -> Unit) =
+    runOnExecutor(workerExecutor, promise, block)
+
+  private fun validateCollectionPins(pins: Map<String, String>?): Map<String, String>? =
+    OniVaultPinValidator.validateCollectionPins(pins)
+
+  private fun validateItemPins(pins: Map<String, JSONObject>?): Map<String, JSONObject>? =
+    OniVaultPinValidator.validateItemPins(pins)
+
+  private fun parseSyncRequest(requestJson: String): AndroidSyncVaultRequest {
+    val obj = JSONObject(requestJson)
+    val colPins =
+      if (obj.has("collectionPins") && !obj.isNull("collectionPins")) {
+        validateCollectionPins(obj.getJSONObject("collectionPins").toStringMap())
+      } else {
         null
       }
+    val itemPins =
+      if (obj.has("itemPins") && !obj.isNull("itemPins")) {
+        validateItemPins(obj.getJSONObject("itemPins").toJsonObjectMap())
+      } else {
+        null
+      }
+    return AndroidSyncVaultRequest(
+      serverUrl = obj.getString("serverUrl"),
+      authJson = obj.getJSONObject("auth"),
+      deviceName = obj.optNullableString("deviceName"),
+      collectionPins = colPins,
+      itemPins = itemPins,
+      extraCaPem = obj.optNullableString("extraCaPem"),
+      publishToBrokerIdHex = obj.optNullableString("publishToBrokerIdHex"),
+      allowLoopbackHttp = false
+    )
+  }
 
-    if (activity == null) {
-      promise.reject("NO_ACTIVITY", "FragmentActivity unavailable for biometric prompt.", null)
-    } else if (messageBytes == null) {
-      promise.reject("INVALID_PAYLOAD", "Invalid base64url payload.", null)
-    } else {
-      val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-      ensureHardwareKey(ks)
+  private fun parseApproveRequest(requestJson: String): AndroidApproveDescriptorRequest {
+    val obj = JSONObject(requestJson)
+    val selectedFields =
+      if (obj.has("selectedFieldNames") && !obj.isNull("selectedFieldNames")) {
+        obj.getJSONArray("selectedFieldNames").toStringList()
+      } else {
+        null
+      }
+    return AndroidApproveDescriptorRequest(
+      brokerIdHex = obj.optNullableString("brokerIdHex"),
+      signedDescriptorB64 = obj.getString("signedDescriptorB64"),
+      verdict = obj.optInt("verdict", 1),
+      selectedCipherId = obj.optNullableString("selectedCipherId"),
+      selectedFieldNames = selectedFields,
+      acknowledgeChanged = obj.optBoolean("acknowledgeChanged", false),
+      allowDevTag = false
+    )
+  }
 
-      val privateKey = ks.getKey(KEY_ALIAS, null) as PrivateKey
-      val ecPub = ks.getCertificate(KEY_ALIAS).publicKey as ECPublicKey
-      val publicKeySec1 = ecPublicKeyToSec1(ecPub)
-      val keyId = MessageDigest.getInstance("SHA-256").digest(publicKeySec1).copyOfRange(0, 16)
+  private fun parseAdminActionRequest(requestJson: String): AndroidAdminActionRequest {
+    val obj = JSONObject(requestJson)
+    return AndroidAdminActionRequest(
+      brokerIdHex = obj.optNullableString("brokerIdHex"),
+      action = obj.getString("action"),
+      targetId = obj.optNullableString("targetId"),
+      useRevokeKey = obj.optBoolean("useRevokeKey", false)
+    )
+  }
 
-      val signature =
-        try {
-          Signature.getInstance("SHA256withECDSA").apply { initSign(privateKey) }
-        } catch (_: KeyPermanentlyInvalidatedException) {
-          ks.deleteEntry(KEY_ALIAS)
-          promise.reject(
-            "KEY_INVALIDATED",
-            "Biometric key was invalidated after enrollment change. Re-pair this device.",
-            null
-          )
+  private fun handleSetScopePins(requestJson: String, promise: Promise) {
+    runAsync(promise) { engine ->
+      val obj = JSONObject(requestJson)
+      val colPins =
+        if (obj.has("collectionPins") && !obj.isNull("collectionPins")) {
+          validateCollectionPins(obj.getJSONObject("collectionPins").toStringMap())
+        } else {
           null
         }
-
-      if (signature != null) {
-        launchBiometricPrompt(
-          activity = activity,
-          ctx =
-            PendingSignContext(
-              requestId = requestId,
-              verifiedSummary = verifiedSummary,
-              messageBytes = messageBytes,
-              signature = signature,
-              publicKeySec1 = publicKeySec1,
-              keyId = keyId
-            ),
-          promise = promise
-        )
-      }
+      val itemPins =
+        if (obj.has("itemPins") && !obj.isNull("itemPins")) {
+          validateItemPins(obj.getJSONObject("itemPins").toJsonObjectMap())
+        } else {
+          null
+        }
+      engine.setScopePins(
+        collectionPins = colPins,
+        itemPins = itemPins,
+        onSuccess = { promise.resolve(it) },
+        onError = rejectOnError(promise)
+      )
     }
   }
 
-  private fun launchBiometricPrompt(
-    activity: FragmentActivity,
-    ctx: PendingSignContext,
-    promise: Promise
-  ) {
-    val executor = ContextCompat.getMainExecutor(activity)
-    activity.runOnUiThread {
-      val callback =
-        object : BiometricPrompt.AuthenticationCallback() {
-          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-            try {
-              val unlockedSig = result.cryptoObject?.signature ?: ctx.signature
-              unlockedSig.update(ctx.messageBytes)
-              val rawLowS = derToRawLowS(unlockedSig.sign())
-              promise.resolve(
-                mapOf(
-                  "requestId" to ctx.requestId,
-                  "signatureRawLowSB64Url" to Base64.encodeToString(rawLowS, B64URL_FLAGS),
-                  "publicKeySec1B64Url" to Base64.encodeToString(ctx.publicKeySec1, B64URL_FLAGS),
-                  "approverKeyIdB64Url" to Base64.encodeToString(ctx.keyId, B64URL_FLAGS),
-                  "biometryType" to "biometric_strong"
-                )
-              )
-            } catch (e: GeneralSecurityException) {
-              promise.reject("SIGN_FAILED", e.message ?: "Biometric signing failed", e)
-            } catch (e: IllegalArgumentException) {
-              promise.reject("SIGN_FAILED", e.message ?: "Invalid ECDSA signature", e)
-            }
-          }
+  private fun handleProbeBiometry(promise: Promise) {
+    runAsync(promise) { engine ->
+      val bio = engine.signer.probeBiometry()
+      promise.resolve(
+        mapOf(
+          "available" to bio.available,
+          "biometryType" to bio.biometryType,
+          "secureEnclave" to bio.secureEnclave,
+          "vaultCoreLinked" to true
+        )
+      )
+    }
+  }
 
-          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-            promise.reject("AUTH_CANCELLED", errString.toString(), null)
-          }
-        }
-      val promptInfo =
-        BiometricPrompt.PromptInfo.Builder()
-          .setTitle("Approve Secret Access")
-          .setSubtitle(ctx.verifiedSummary.take(150))
-          .setNegativeButtonText("Decline")
-          .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-          .build()
+  private fun rejectOnError(promise: Promise): (String, String) -> Unit =
+    { code, msg -> promise.reject(code, msg, null) }
 
-      BiometricPrompt(activity, executor, callback)
-        .authenticate(promptInfo, BiometricPrompt.CryptoObject(ctx.signature))
+  private fun handlePairBroker(uri: String, label: String?, promise: Promise) {
+    runAsync(promise) { it.pairBroker(uri, label, promise::resolve, rejectOnError(promise)) }
+  }
+
+  private fun handleUnpinBroker(brokerIdHex: String, promise: Promise) {
+    runAsync(promise) { it.unpinBroker(brokerIdHex, promise::resolve, rejectOnError(promise)) }
+  }
+
+  private fun handleResetIdentity(promise: Promise) {
+    runAsync(promise) { it.resetApproverIdentity(promise::resolve, rejectOnError(promise)) }
+  }
+
+  private fun handleSyncVault(reqJson: String, promise: Promise) {
+    runOnExecutor(syncExecutor, promise) {
+      it.syncVault(parseSyncRequest(reqJson), promise::resolve, rejectOnError(promise))
+    }
+  }
+
+  private fun handleApproveDescriptor(reqJson: String, promise: Promise) {
+    runAsync(promise) {
+      it.approveDescriptor(parseApproveRequest(reqJson), promise::resolve, rejectOnError(promise))
+    }
+  }
+
+  private fun handleSignAdminAction(reqJson: String, promise: Promise) {
+    runAsync(promise) {
+      it.signAdminAction(parseAdminActionRequest(reqJson), promise::resolve, rejectOnError(promise))
+    }
+  }
+
+  private fun handleCreateOvernightPass(brokerId: String?, maxSecs: Int, promise: Promise) {
+    runAsync(promise) {
+      it.createOvernightPass(brokerId, maxSecs.toLong(), promise::resolve, rejectOnError(promise))
     }
   }
 
   override fun definition() =
     ModuleDefinition {
       Name("OniBiometricVault")
-
-      AsyncFunction("probeBiometry") {
-        val ctx = appContext.reactContext
-        if (ctx == null) {
-          return@AsyncFunction mapOf(
-            "available" to false,
-            "biometryType" to "unavailable",
-            "secureEnclave" to false
-          )
-        }
-        val bm = BiometricManager.from(ctx)
-        val status = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-        val biometryType =
-          if (status == BiometricManager.BIOMETRIC_SUCCESS) "biometric_strong" else "unavailable"
-        mapOf(
-          "available" to (status == BiometricManager.BIOMETRIC_SUCCESS),
-          "biometryType" to biometryType,
-          "secureEnclave" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-        )
+      OnDestroy {
+        workerExecutor.shutdownNow()
+        syncExecutor.shutdownNow()
       }
-
-      AsyncFunction("signApprovalDecision") {
-          requestId: String,
-          verifiedSummary: String,
-          messageB64Url: String,
+      AsyncFunction("probeBiometry") { promise: Promise -> handleProbeBiometry(promise) }
+      AsyncFunction("probeVault") { promise: Promise ->
+        runAsync(promise) { promise.resolve(it.probe(includePublicKeys = true)) }
+      }
+      AsyncFunction("verifyBrokerEd25519") {
+          pk: String,
+          tag: String,
+          payload: String,
+          sig: String,
           promise: Promise
         ->
-        handleSignApproval(requestId, verifiedSummary, messageB64Url, promise)
+        runAsync(promise) { promise.resolve(it.verifyBrokerEd25519(pk, tag, payload, sig)) }
+      }
+      AsyncFunction("pairBroker") { uri: String, label: String?, promise: Promise ->
+        handlePairBroker(uri, label, promise)
+      }
+      AsyncFunction("unpinBroker") { brokerIdHex: String, promise: Promise ->
+        handleUnpinBroker(brokerIdHex, promise)
+      }
+      AsyncFunction("resetApproverIdentity") { promise: Promise ->
+        handleResetIdentity(promise)
+      }
+      AsyncFunction("syncVault") { reqJson: String, promise: Promise ->
+        handleSyncVault(reqJson, promise)
+      }
+      AsyncFunction("listScopeItems") { promise: Promise ->
+        runAsync(promise) { promise.resolve(it.listScopeItems().map { item -> item.toJsMap() }) }
+      }
+      AsyncFunction("setScopePins") { reqJson: String, promise: Promise ->
+        handleSetScopePins(reqJson, promise)
+      }
+      AsyncFunction("previewDescriptor") {
+          brokerId: String?,
+          signedDesc: String,
+          cipherId: String?,
+          promise: Promise
+        ->
+        runAsync(promise) {
+          promise.resolve(it.previewDescriptor(brokerId, signedDesc, cipherId, false).toJsMap())
+        }
+      }
+      AsyncFunction("approveDescriptor") { reqJson: String, promise: Promise ->
+        handleApproveDescriptor(reqJson, promise)
+      }
+      AsyncFunction("signAdminAction") { reqJson: String, promise: Promise ->
+        handleSignAdminAction(reqJson, promise)
+      }
+      AsyncFunction("createOvernightPass") { brokerId: String?, maxSecs: Int, promise: Promise ->
+        handleCreateOvernightPass(brokerId, maxSecs, promise)
       }
     }
 }
