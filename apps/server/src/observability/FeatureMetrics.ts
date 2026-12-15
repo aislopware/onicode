@@ -990,9 +990,20 @@ export const providerIdlePool = counter(
 
 export const providerPoolActions = counter(
   "provider_pool.action",
-  "Multi-account provider pool routing, failover, and managed pool sync outcomes.",
+  "Multi-account provider pool routing, failover, snap-back, config mutation, and managed pool sync outcomes.",
   {
-    action: ["route_thread", "route_delegate", "failover", "sync_managed_pools"],
+    action: [
+      "route_thread",
+      "route_next_turn",
+      "route_delegate",
+      "route_utility",
+      "failover",
+      "same_account_resume",
+      "snap_back",
+      "mutate_pool",
+      "sniper_wake",
+      "sync_managed_pools",
+    ],
     provider: PROVIDER_KINDS,
     outcome: ["ok", "unchanged", "blocked_guard", "exhausted", "failed"],
   },

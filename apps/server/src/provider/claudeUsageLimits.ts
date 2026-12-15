@@ -202,10 +202,19 @@ export function claudeUsageResponseToLimits(input: {
       usedPercent: spendPercent,
     });
   }
+  const overageState =
+    extra === undefined || extra === null
+      ? undefined
+      : !extra.is_enabled
+        ? ("off" as const)
+        : extra.monthly_limit === 0
+          ? ("zero_cap" as const)
+          : ("on" as const);
   return {
     limits: {
       ...makeUsageLimits({ checkedAt, windows }),
       ...(extra?.is_enabled && extra.monthly_limit === 0 ? { zeroSpendCap: true } : {}),
+      ...(overageState === undefined ? {} : { overageState }),
     },
     names: { overageIncluded },
   };

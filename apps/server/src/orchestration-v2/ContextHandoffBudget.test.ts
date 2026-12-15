@@ -270,7 +270,7 @@ describe("handoff budget", () => {
       const candidates = [
         user(1, "Fix the export"),
         edit,
-        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(200))),
+        ...Array.from({ length: 700 }, (_, i) => assistant(i + 3, "x".repeat(250))),
         check,
         assistant(204, "Done"),
       ];
@@ -373,7 +373,7 @@ describe("handoff budget", () => {
             contextUsage: { usedTokens: 0, maxTokens: 1_000_000 },
           },
         }),
-        64_000,
+        256_000,
       );
     }
     assert.equal(handoffBudget({ ...base, tokenCap: 2_000 }), 8_000);

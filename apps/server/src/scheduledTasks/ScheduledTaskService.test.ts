@@ -846,7 +846,10 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
               }),
           }),
           NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, {
+            register: () => Effect.void,
+            kick: () => Effect.void,
+          }),
         ),
       ),
     );
@@ -1038,7 +1041,10 @@ it.effect("a Run Now whose caller goes away mid-launch still binds the launched 
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, {
+            register: () => Effect.void,
+            kick: () => Effect.void,
+          }),
         ),
       ),
     );
@@ -1095,7 +1101,10 @@ it.effect("a launch that fails because the project is gone records that reason",
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, {
+            register: () => Effect.void,
+            kick: () => Effect.void,
+          }),
         ),
       ),
     );
@@ -1166,7 +1175,10 @@ it.effect.each([
               isScratchProject: () => Effect.succeed(false),
             }),
             NodeCrypto.layer,
-            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+            Layer.succeed(Scheduler.Scheduler, {
+              register: () => Effect.void,
+              kick: () => Effect.void,
+            }),
           ),
         ),
       );
@@ -1409,7 +1421,10 @@ it.effect("an editor's save is refused once the fields it loaded changed elsewhe
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, {
+            register: () => Effect.void,
+            kick: () => Effect.void,
+          }),
         ),
       ),
     );
@@ -1775,6 +1790,7 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
                     ),
                   )
                 : Effect.void,
+            kick: () => Effect.void,
           }),
         ),
       ),

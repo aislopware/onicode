@@ -254,7 +254,10 @@ describe("OrchestratorMcpService.capabilities refresh", () => {
           layerSettings,
           ManagedPolicy.layerTest(),
           ProcessRunner.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          Layer.succeed(Scheduler.Scheduler, {
+            register: () => Effect.void,
+            kick: () => Effect.void,
+          }),
           ProviderLatestVersions.layer,
           layerTestHttpClient,
         ).pipe(Layer.provideMerge(layerPlatform));

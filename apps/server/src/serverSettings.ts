@@ -12,6 +12,9 @@ import {
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
+  type ProviderPoolMutationInput,
+  type ProviderPoolMutationResult,
+  type ServerProvider,
   defaultInstanceIdForDriver,
   isProviderDriverKind,
   ProviderDriverKind,
@@ -61,6 +64,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@onicode/shared/serverSettings";
+import { applyProviderPoolMutation } from "@onicode/shared/providerPools";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -280,28 +284,13 @@ export function applyProviderInstanceMutation(
     const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
     projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
   }
-  const providerPools = { ...settings.providerPools };
-  let poolsChanged = false;
-  for (const [poolId, pool] of Object.entries(settings.providerPools)) {
-    if (!pool.members.some((member) => member.instanceId === mutation.instanceId)) continue;
-    poolsChanged = true;
-    const remainingMembers = pool.members.filter(
-      (member) => member.instanceId !== mutation.instanceId,
-    );
-    if (remainingMembers.length === 0) {
-      delete providerPools[poolId as keyof typeof providerPools];
-    } else {
-      providerPools[poolId as keyof typeof providerPools] = {
-        ...pool,
-        members: remainingMembers,
-      };
-    }
-  }
+  // Do NOT strip removed local instances from shared `providerPools` (D14): on multi-machine
+  // setups (e.g. MacBook Pro vs Mac mini), missing local instances stay dormant in resolution
+  // without wiping members configured on peer machines. Explicit removal uses `provider.mutatePool`.
   return {
     ...settings,
     providerInstances,
     projectSettingsOverrides,
-    ...(poolsChanged ? { providerPools } : {}),
   };
 }
 
@@ -651,6 +640,13 @@ export class ServerSettingsService extends Context.Service<
       options?: ServerSettingsWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Atomically mutates one provider pool under the settings write lock. */
+    readonly mutateProviderPool?: (
+      mutation: ProviderPoolMutationInput,
+      providers?: ReadonlyArray<ServerProvider>,
+      options?: ServerSettingsWriteOptions,
+    ) => Effect.Effect<ProviderPoolMutationResult, ServerSettingsError>;
+
     /** Sets keys of one project's stored overrides, atomically with other writes; null removes one. */
     readonly updateProjectSettingsOverride: (
       projectId: ProjectId,
@@ -796,6 +792,33 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         options,
         mutation,
       ),
+    mutateProviderPool: Effect.fn("ServerSettingsService.mutateProviderPool")(
+      function* (mutation, providers, options) {
+        let result: ProviderPoolMutationResult | null = null;
+        const after = yield* updateTestSettings(
+          { providerPools: {} },
+          (currentSettings) => {
+            const mutated = applyProviderPoolMutation({
+              providerPools: currentSettings.providerPools,
+              mutation,
+              providers,
+            });
+            result = mutated;
+            return Effect.succeed({
+              ...currentSettings,
+              providerPools: mutated.providerPools,
+            });
+          },
+          options,
+        );
+        const committed = result!;
+        return {
+          poolId: committed.poolId,
+          pool: after.providerPools[committed.poolId] ?? null,
+          providerPools: after.providerPools,
+        };
+      },
+    ),
     updateProjectSettingsOverride: (projectId, changes, options) =>
       updateTestSettings(
         { projectSettingsOverrides: {} },
@@ -2390,6 +2413,48 @@ const make = Effect.gen(function* () {
         options,
         mutation,
       ),
+    mutateProviderPool: Effect.fn("ServerSettingsService.mutateProviderPool")(
+      function* (mutation, providers, options) {
+        let computedPoolId: ProviderPoolMutationResult["poolId"] | null = null;
+        const after = yield* updateAndPersistSettings(
+          (current) => {
+            const mutated = applyProviderPoolMutation({
+              providerPools: current.providerPools,
+              mutation,
+              providers,
+            });
+            computedPoolId = mutated.poolId;
+            const poolPatch: Record<string, ProviderPoolMutationResult["pool"]> = {
+              [mutated.poolId]: mutated.pool,
+            };
+            return {
+              apply: { providerPools: poolPatch },
+              vet: { providerPools: poolPatch },
+              persist: { providerPools: poolPatch },
+            };
+          },
+          (current) => {
+            const mutated = applyProviderPoolMutation({
+              providerPools: current.providerPools,
+              mutation,
+              providers,
+            });
+            computedPoolId = mutated.poolId;
+            return Effect.succeed({
+              ...current,
+              providerPools: mutated.providerPools,
+            });
+          },
+          options,
+        );
+        const poolId = computedPoolId!;
+        return {
+          poolId,
+          pool: after.providerPools[poolId] ?? null,
+          providerPools: after.providerPools,
+        };
+      },
+    ),
     updateProjectMcpServer: (projectId, name, server, options) =>
       updateAndPersistSettings(
         (current) =>
