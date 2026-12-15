@@ -36,7 +36,7 @@ import type { BackgroundCompactionSource } from "../BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "../BackgroundCompactionService.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { CLAUDE_PROVIDER, ClaudeProviderCapabilitiesV2 } from "./ClaudeAdapterV2.ts";
 import {
   collectClaudeCompactionProjectDirs,

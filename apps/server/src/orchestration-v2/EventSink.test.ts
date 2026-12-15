@@ -88,7 +88,7 @@ import {
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
   turnItemUpdatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
+} from "../../testkit/PersistenceFixtures.ts";
 
 const layer = EventSink.layer.pipe(
   Layer.provideMerge(

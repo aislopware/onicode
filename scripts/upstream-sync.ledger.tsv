@@ -9590,3 +9590,4 @@ d163cd04ee	take	fix(github): protect quota reserves and keep REST and GraphQL li
 d1b8acdbb9	take	perf(web): first command palette search folds ASCII titles 4x faster (#55664)
 a0f3448b05	take	fix(shared): MCP apps render in Firefox again (#55705)
 27a7299ec7	take	Ported GitHub branch PR lookup batching across sync sweep preserving interceptGitExecute and object prListGate compatibility
+63e468df07	take	Lift stories/, replays/, testkit/, and benchmarks/ to apps/server root including Onicode stories/testkit/importers

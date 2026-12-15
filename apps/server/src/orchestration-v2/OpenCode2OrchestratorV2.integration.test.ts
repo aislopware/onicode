@@ -24,9 +24,9 @@ import {
   OpenCode2OrchestratorReplayHarness,
 } from "./Adapters/OpenCode2AdapterV2.testkit.ts";
 import { OPENCODE_PROVIDER } from "@onicode/provider-opencode/testing";
-import { provideDeterministicTestRuntime } from "./testkit/DeterministicRuntime.ts";
-import type { OrchestratorV2ScenarioStep } from "./testkit/OrchestratorScenario.ts";
-import { runOrchestratorV2ProviderReplayScenario } from "./testkit/ProviderReplayHarness.ts";
+import { provideDeterministicTestRuntime } from "../../testkit/DeterministicRuntime.ts";
+import type { OrchestratorV2ScenarioStep } from "../../testkit/OrchestratorScenario.ts";
+import { runOrchestratorV2ProviderReplayScenario } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
 import { readProviderReplayTranscript } from "@onicode/provider-testing/replayTranscript";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -457,7 +457,10 @@ describe("OpenCode 2 through the orchestrator", () => {
       const name = "opencode2-fork";
       const cwd = yield* checkpointWorkspace(name);
       const recorded = yield* readProviderReplayTranscript(
-        new URL("./testkit/fixtures/opencode2_fork/opencode_transcript.ndjson", import.meta.url),
+        new URL(
+          "../../testkit/fixtures/opencode2_fork/opencode_transcript.ndjson",
+          import.meta.url,
+        ),
       );
 
       const sessionID = String(recorded.metadata?.["nativeSessionId"]);
@@ -674,7 +677,7 @@ describe("OpenCode 2 through the orchestrator", () => {
     const cwd = yield* checkpointWorkspace(input.name);
     const recorded = yield* readProviderReplayTranscript(
       new URL(
-        "./testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
+        "../../testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
         import.meta.url,
       ),
     );
@@ -834,7 +837,7 @@ describe("OpenCode 2 through the orchestrator", () => {
         const cwd = yield* checkpointWorkspace("opencode2-background-in-turn");
         const recorded = yield* readProviderReplayTranscript(
           new URL(
-            "./testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
+            "../../testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
             import.meta.url,
           ),
         );

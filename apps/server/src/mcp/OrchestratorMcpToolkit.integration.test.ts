@@ -41,7 +41,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   decodeProviderReplayNdjson,
   materializeReplayTranscriptWorkspace,
@@ -103,7 +103,7 @@ const codexSelection = {
 } satisfies ModelSelection;
 
 const delegatedTaskStatusTranscriptFile = new URL(
-  "../orchestration-v2/testkit/fixtures/delegated_task_status/codex_transcript.ndjson",
+  "../../testkit/fixtures/delegated_task_status/codex_transcript.ndjson",
   import.meta.url,
 );
 

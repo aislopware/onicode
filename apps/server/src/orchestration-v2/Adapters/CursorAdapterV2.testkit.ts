@@ -20,7 +20,7 @@ import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import { ProviderAdapterDriverCreateError } from "@onicode/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
+import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
 import * as CursorAgentSdk from "@onicode/provider-cursor/server/CursorAgentSdk";
 import {
   CURSOR_DEFAULT_INSTANCE_ID,

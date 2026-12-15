@@ -67,7 +67,7 @@ import {
   makePrepareTerminalLaunch,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import { layerNoTaskFolders } from "../orchestration-v2/testkit/ProviderTurnStartFixtures.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@onicode/shared/PtyAdapter";

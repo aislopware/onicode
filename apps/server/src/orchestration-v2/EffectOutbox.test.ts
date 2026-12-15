@@ -44,7 +44,7 @@ import {
   TEST_PROVIDER_DRIVER,
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
+} from "../../testkit/PersistenceFixtures.ts";
 
 const { layerDatabase, layerEffectOutbox, layerAll: layerTest } = makePersistenceLayers();
 const layerIsolatedOutbox = Layer.fresh(EffectOutbox.layer.pipe(Layer.provideMerge(layerDatabase)));

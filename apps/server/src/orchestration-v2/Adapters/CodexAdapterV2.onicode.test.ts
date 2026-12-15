@@ -53,7 +53,7 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as PortScanner from "../../preview/PortScanner.ts";

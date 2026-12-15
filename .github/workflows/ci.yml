@@ -667,8 +667,8 @@ jobs:
           mkdir -p apps/server/tmp
           vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 \
             --weights apps/server/src/testUtils/shardWeights.json \
-            --uncached apps/server/integration/transferBudgetV2.integration.test.ts \
-            --uncached apps/server/integration/wireTransferBenchmark.integration.test.ts \
+            --uncached apps/server/benchmarks/transferBudgetV2.integration.test.ts \
+            --uncached apps/server/benchmarks/wireTransferBenchmark.integration.test.ts \
             --verify-hits ${{ github.event_name == 'pull_request' && 1 || 3 }} \
             ${{ github.event_name == 'schedule' && '--no-cache' || '' }} apps/server
 
@@ -681,7 +681,7 @@ jobs:
             node_modules/.vite/task-cache
           key: ${{ steps.vitest_cache.outputs.cache-primary-key }}
 
-      # integration/transferBudgetV2.integration.test.ts writes the report; exactly one shard runs it.
+      # benchmarks/transferBudgetV2.integration.test.ts writes the report; exactly one shard runs it.
       - name: Publish transfer budget report
         if: always()
         run: |

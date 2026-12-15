@@ -25,7 +25,7 @@ import {
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
-import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
+import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
 import { materializeReplayTranscriptWorkspace } from "@onicode/provider-testing/replayTranscript";
 import { makeMuseAdapterV2 } from "@onicode/provider-muse/server";
 
