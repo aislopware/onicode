@@ -9541,3 +9541,4 @@ a568185547	take	fix(speech): filler removal preserves names written with decompo
 d2428acaec	take	fix(client-runtime): nest Claude agents under the agent that launched them (#52886)
 b1601126ca	take	Ported Claude workflow stopped/cached status preserving Code Mode, ~/icons, environmentId server clock, and 11-locale Cached i18n key
 05d7839f66	take	Preserved getFormattingLocale() default in scheduledTasksSettings.logic.ts and optional locale in weekdayLabel.ts (omitted removed mobile-nitro)
+99657b216e	take	perf(web): skip reprocessing line breaks in streaming code blocks (#55558)
