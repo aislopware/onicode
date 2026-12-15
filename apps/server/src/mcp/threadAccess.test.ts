@@ -129,3 +129,14 @@ it("a code-mode exec stays a live caller after its run settles and under another
   expect(backgroundSubagentRunId(settled, claude)).toBeUndefined();
   expect(backgroundSubagentRunId(active, claude, codeExec)).toBeUndefined();
 });
+
+it.effect("tells callers when an environmentId was passed as threadId", () =>
+  Effect.gen(function* () {
+    const error = yield* readBare([], client, ThreadId.make(client.environmentId));
+
+    expect(error.code).toBe("thread_not_found");
+    expect(error.message).toContain("this environment's id, not a thread id");
+    expect(error.message).toContain("oni-thread://v2/<environmentId>/<threadId>");
+    expect(error.message).not.toContain("oni_environment_links");
+  }),
+);
