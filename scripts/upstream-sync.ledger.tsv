@@ -9185,3 +9185,4 @@ b9cf6132ed	take	omitted removed CloudEnvironmentConnectList.tsx and T3 Connect n
 beb0dbd08f	take	fix(shared): thread search finds an alert marker shown inside an insight callout (#54860)
 512367af8d	take	kept both sr-only split and insight-after-list tests in threadFindText.test.ts
 cb2809db16	take	preserved modelsOnly and staleUsage refresh in OrchestratorMcpService, Effect.interruptible in RemoteDelegation, validateModelSelection+agentMode in handlers, 6-key agentContextBudget.json remeasured for Code Mode, and Onicode names in orchestration.ndjson
+e79fcd4f40	take	applied $.needsGlob inside Onicode holdsEveryToken helper while keeping shownInThreadCondition
