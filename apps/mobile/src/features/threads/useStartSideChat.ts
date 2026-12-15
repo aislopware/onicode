@@ -27,8 +27,10 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useWorkspacePageStillShows } from "../layout/workspace/useWorkspacePageStillShows";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -167,6 +169,13 @@ export function useStartSideChat() {
       discard();
       return false;
     }
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: source.environmentId,
+      threadTitle: titleSeed || sideChat.title,
+      projectTitle:
+        appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
+          .label ?? "Onicode",
+    });
     // If the user has moved on from the page that started it, leave them there.
     if (pageStillShows()) {
       openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
