@@ -9892,3 +9892,4 @@ e575d0165d	take	Preserved draftThreadHasTerminal alongside sendingDraftsByThread
 3e93f059a7	take	Ported workspace scan & readDirectoryEntries perf preserving stalled-mount guards, ClaudeSkills watchedPaths/archive, and omitting 3 removed files
 38de7cbfb6	take	fix(web): keep checkbox states when copying tables (#56407)
 15ae5ee209	take	fix(web): show keyboard focus outlines in forced-colors mode (#47774)
+53a55f7c46	take	Ported NVDA usage row aria-label preserving KeyboardEvent import and ~/icons
