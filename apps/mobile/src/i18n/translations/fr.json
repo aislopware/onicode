@@ -16626,5 +16626,27 @@
   "7d2f836f6eff012a": "Des choses peuvent casser",
   "a5c40a364c408a84": "Certaines agissent sur vos fils et vos machines : attendez-vous à quelques imperfections.",
   "d0a912f64f4ba86f": "Vous gardez la main",
-  "d168aa43f84324d6": "Vérifier le projet et la branche de base"
+  "d168aa43f84324d6": "Vérifier le projet et la branche de base",
+  "bb69bfede12c1c8b": "Supprimer",
+  "52326d7a70b668ee": ["Supprimer ", ["model"], " ?"],
+  "601c3677eaed3bf5": [
+    "Le modèle sera retiré de ",
+    ["environment"],
+    ". S’il est lié, le fichier d’origine restera sur le disque."
+  ],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " cessera d’utiliser ",
+    ["path"],
+    ". Le fichier restera sur le disque."
+  ],
+  "17fa7b92208c0ff6": [
+    "La suppression libérera ",
+    ["size"],
+    " sur ",
+    ["environment"],
+    ". Il faudra télécharger à nouveau le modèle pour le réutiliser."
+  ],
+  "3a77f85dc1edd82f": ["Supprimer ", ["model"]],
+  "61dcc4eb4e4ea337": "Impossible de supprimer le modèle"
 }

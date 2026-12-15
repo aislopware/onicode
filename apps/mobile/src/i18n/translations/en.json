@@ -16361,5 +16361,21 @@
   "7d2f836f6eff012a": "Things can break",
   "a5c40a364c408a84": "Some act on your threads and machines, so expect rough edges.",
   "d0a912f64f4ba86f": "You stay in control",
-  "d168aa43f84324d6": "Check project and base branch"
+  "d168aa43f84324d6": "Check project and base branch",
+  "bb69bfede12c1c8b": "Delete",
+  "52326d7a70b668ee": ["Delete ", ["model"], "?"],
+  "601c3677eaed3bf5": [
+    "This removes the model from ",
+    ["environment"],
+    ". If it’s linked, the original file stays on disk."
+  ],
+  "2d3af88fb4399ee0": [["environment"], " will stop using ", ["path"], ". The file stays on disk."],
+  "17fa7b92208c0ff6": [
+    ["environment"],
+    " will free ",
+    ["size"],
+    " and need to download it again to use it."
+  ],
+  "3a77f85dc1edd82f": ["Delete ", ["model"]],
+  "61dcc4eb4e4ea337": "Could not delete the model"
 }

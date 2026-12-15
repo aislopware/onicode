@@ -9238,3 +9238,4 @@ af958dc882	skip	Already solved in Onicode shared C++ oni_terminal_core.cpp Forma
 421ccb9021	take	Adapted promptLinks.test.ts: excluded archived projects and kept explicit null archivedAt coverage with aislopware/onicode fixtures
 0b9d4c1d95	take	Preserved Onicode savingIndexes, beginSaveImage, endGallerySave, onDraw, and Pictures/Onicode paths
 3c7cb963a7	skip	ImportProjectsSection does not exist in Onicode ProjectsSettings.tsx
+fc9d1b57cf	take	Adapted mobile-nitro voice model delete to classic RN VoiceModelSection.tsx (ThreadSwipeable + long-press + accessibilityActions + scope/link-aware Dialog.confirm) and merged 11-locale i18n keys
