@@ -1691,4 +1691,86 @@ describe("code-mode live progress reducer", () => {
     });
     expect(retargetBeforeBg).toBe(withFgProgress);
   });
+
+  it("drops unloaded live updates inside an active history gap while updating pinned and tail items", () => {
+    const runningRun: OrchestrationV2Run = { ...run, status: "running", completedAt: null };
+    const pinnedPrompt = commandItem("item-pinned", "pinned", 1);
+    const seamTail = commandItem("item-seam", "tail", 50);
+    const base: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      runs: [runningRun],
+      turnItems: [pinnedPrompt, seamTail],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: pinnedPrompt.id,
+          item: pinnedPrompt,
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: seamTail.id,
+          item: seamTail,
+        },
+      ],
+    };
+    const options = {
+      partialTimeline: true,
+      gaps: [{ afterOrdinal: 1, ordinal: 50 }],
+    } as const;
+
+    // An unloaded item strictly inside the gap (ordinal 25) must stay dropped (Invariant I3).
+    const insideGap = commandItem("item-hidden", "hidden", 25);
+    const afterInsideGap = applyOrchestrationV2ProjectionEvent(
+      base,
+      {
+        id: EventId.make("evt-gap-drop"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: insideGap,
+      },
+      options,
+    );
+    expect(afterInsideGap).toBe(base);
+
+    // An existing pinned item (ordinal 1) still updates in place.
+    const updatedPinned = { ...pinnedPrompt, output: "pinned-updated" };
+    const afterPinnedUpdate = applyOrchestrationV2ProjectionEvent(
+      base,
+      {
+        id: EventId.make("evt-pinned-update"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: updatedPinned,
+      },
+      options,
+    );
+    expect(afterPinnedUpdate?.turnItems.find((item) => item.id === pinnedPrompt.id)).toEqual(
+      updatedPinned,
+    );
+
+    // A new tail item at/above the gap boundary (ordinal 51) still appends normally.
+    const tailAppend = commandItem("item-tail-new", "tail-new", 51);
+    const afterTailAppend = applyOrchestrationV2ProjectionEvent(
+      afterPinnedUpdate!,
+      {
+        id: EventId.make("evt-tail-append"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: tailAppend,
+      },
+      options,
+    );
+    expect(afterTailAppend?.visibleTurnItems.map((row) => row.item.id)).toEqual([
+      pinnedPrompt.id,
+      seamTail.id,
+      tailAppend.id,
+    ]);
+  });
 });

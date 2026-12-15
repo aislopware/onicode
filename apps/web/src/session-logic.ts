@@ -24,8 +24,9 @@ import type { HtmlRenderReference } from "@onicode/shared/htmlRender";
 import { turnItemDetailRevision } from "@onicode/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@onicode/shared/mcpApp";
 import {
-  htmlRenderFromToolItem,
+  htmlRendersFromToolItem,
   mcpAppFromToolItem,
+  runCodeShouldKeepCompanionRow,
   sentMessageFromToolItem,
 } from "@onicode/shared/toolOutput";
 import {
@@ -243,6 +244,7 @@ export function derivePendingUserInputs(
 const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"]["type"]>([
   "fork",
   "handoff",
+  "thread_created",
   "run_interrupt_request",
   "run_interrupt_result",
   "secret_request",
@@ -662,37 +664,70 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
-    const htmlRender =
+    const htmlRenders =
       item.type === "dynamic_tool" && item.status === "completed"
-        ? htmlRenderFromToolItem(item)
-        : undefined;
-    if (htmlRender !== undefined) {
-      entries.push({
-        id: item.id,
-        kind: "html-render",
-        createdAt,
-        historyOrdinal: item.ordinal,
-        runId: item.runId,
-        htmlRender,
-        ...attemptMetadata,
-      });
-      continue;
-    }
-
+        ? htmlRendersFromToolItem(item)
+        : [];
     const sentMessage =
       item.type === "dynamic_tool" && item.status === "completed"
         ? sentMessageFromToolItem(item)
         : undefined;
-    if (sentMessage !== undefined) {
-      entries.push({
-        id: item.id,
-        kind: "sent-message",
-        createdAt,
-        historyOrdinal: item.ordinal,
-        runId: item.runId,
-        text: sentMessage,
-        ...attemptMetadata,
+    if (htmlRenders.length > 0 || sentMessage !== undefined) {
+      const keepWorkRow =
+        item.type === "dynamic_tool" &&
+        runCodeShouldKeepCompanionRow(item, {
+          htmlRenderCount: htmlRenders.length,
+          hasSentMessage: sentMessage !== undefined,
+        });
+      if (keepWorkRow) {
+        entries.push({
+          id: item.id,
+          kind: "work",
+          createdAt,
+          entry: projectedWorkEntry(row, input.resolve ?? m),
+          ...attemptMetadata,
+        });
+        const mcpApp = mcpAppFromToolItem(item);
+        if (mcpApp !== undefined) {
+          entries.push({
+            id: `mcp-app:${item.id}`,
+            kind: "mcp-app",
+            createdAt,
+            historyOrdinal: item.ordinal,
+            runId: item.runId,
+            sourceThreadId: row.sourceThreadId,
+            itemId: row.sourceItemId,
+            revision: turnItemDetailRevision(item),
+            mcpApp,
+            ...attemptMetadata,
+          });
+        }
+      }
+      htmlRenders.forEach((htmlRender, renderIndex) => {
+        entries.push({
+          id:
+            !keepWorkRow && renderIndex === 0 && sentMessage === undefined
+              ? item.id
+              : `${item.id}:html-render:${renderIndex}`,
+          kind: "html-render",
+          createdAt,
+          historyOrdinal: item.ordinal,
+          runId: item.runId,
+          htmlRender,
+          ...attemptMetadata,
+        });
       });
+      if (sentMessage !== undefined) {
+        entries.push({
+          id: !keepWorkRow && htmlRenders.length === 0 ? item.id : `${item.id}:sent-message`,
+          kind: "sent-message",
+          createdAt,
+          historyOrdinal: item.ordinal,
+          runId: item.runId,
+          text: sentMessage,
+          ...attemptMetadata,
+        });
+      }
       continue;
     }
 
@@ -903,6 +938,20 @@ export function isStreamingTurnItemTextUpdate(
  * Messages and question answers take part in cross-entry dedupe, and anchored
  * messages are placed by createdAt, so those changes rebuild.
  */
+function projectsMultipleDynamicToolEntries(item: OrchestrationV2TurnItem): boolean {
+  if (item.type !== "dynamic_tool") return false;
+  if (mcpAppFromToolItem(item) !== undefined) return true;
+  if (item.status !== "completed") return false;
+  const htmlRenders = htmlRendersFromToolItem(item);
+  const sentMessage = sentMessageFromToolItem(item);
+  if (htmlRenders.length === 0 && sentMessage === undefined) return false;
+  if (htmlRenders.length > 1 || (htmlRenders.length > 0 && sentMessage !== undefined)) return true;
+  return runCodeShouldKeepCompanionRow(item, {
+    htmlRenderCount: htmlRenders.length,
+    hasSentMessage: sentMessage !== undefined,
+  });
+}
+
 function canRederiveInPlace(
   input: TimelineEntriesInput,
   previousItem: OrchestrationV2ProjectedTurnItem,
@@ -914,9 +963,9 @@ function canRederiveInPlace(
     item.item.type !== "user_message" &&
     item.item.type !== "assistant_message" &&
     item.item.type !== "user_input_request" &&
-    // An app call projects two entries; in-place reuse replaces one.
-    (previousItem.item.type !== "dynamic_tool" ||
-      mcpAppFromToolItem(previousItem.item) === undefined) &&
+    // Multi-entry tool projections (MCP app or companion html-render / sent-message) rebuild.
+    !projectsMultipleDynamicToolEntries(previousItem.item) &&
+    !projectsMultipleDynamicToolEntries(item.item) &&
     ((input.anchoredMessages?.length ?? 0) === 0 ||
       projectedItemCreatedAt(item) === projectedItemCreatedAt(previousItem))
   );

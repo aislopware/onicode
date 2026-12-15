@@ -19,6 +19,7 @@ import {
   subagentGroupSummary,
 } from "@onicode/client-runtime/state/subagent-display";
 import {
+  codeModeDelegatedTaskIdsToDedupe,
   countSubagentsBlockingRun,
   createSubagentWakeMatcher,
   isLiveSubagentTurnItem,
@@ -102,7 +103,8 @@ import type { HtmlRenderReference } from "@onicode/shared/htmlRender";
 import type { McpAppReference } from "@onicode/shared/mcpApp";
 import {
   compactDynamicToolOutput,
-  htmlRenderFromToolItem,
+  htmlRendersFromToolItem,
+  runCodeShouldKeepCompanionRow,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
 } from "@onicode/shared/toolOutput";
@@ -1311,16 +1313,26 @@ function groupAdjacentActivities(
         item.type === "dynamic_tool" &&
         item.runId !== null &&
         (item.status === "running" || item.status === "completed") &&
-        resolveOniMcpToolDefinition(item.toolName)?.summaryAction === "delegate" &&
         !workEntryDisplayIndicatesToolFailure(entry.activity.workEntry)
       ) {
-        const output = compactDynamicToolOutput(item.output);
-        if (
-          !output?.isError &&
-          output?.taskId !== undefined &&
-          childrenByRun.get(item.runId)?.has(output.taskId)
-        )
-          continue;
+        const output = compactDynamicToolOutput(item.output, item.toolName);
+        const runChildren = childrenByRun.get(item.runId);
+        if (!output?.isError && runChildren !== undefined) {
+          if (
+            resolveOniMcpToolDefinition(item.toolName)?.summaryAction === "delegate" &&
+            output?.taskId !== undefined &&
+            runChildren.has(output.taskId)
+          ) {
+            continue;
+          }
+          const codeModeTaskIds = codeModeDelegatedTaskIdsToDedupe(item, output);
+          if (
+            codeModeTaskIds !== null &&
+            codeModeTaskIds.every((taskId) => runChildren.has(taskId))
+          ) {
+            continue;
+          }
+        }
       }
     }
     if (isEmptyMessage(entry)) {
@@ -1645,7 +1657,14 @@ function groupFeedEntriesByRun(
       wakes.matches(entry.activities[0]?.projectedItem.item, previousKey)
     ) {
       wakeTargetByRunId.set(ownRunId, previousKey);
-      wakeEntryIds.add(entry.id);
+      const wakeItem = entry.activities[0]?.projectedItem.item;
+      if (
+        wakeItem?.type === "notification" &&
+        wakeItem.outcome === "completed" &&
+        wakeItem.source.kind === "delegated_task"
+      ) {
+        wakeEntryIds.add(entry.id);
+      }
     }
     // Resumed subagents keep their original turn position and fold, leaving later run folds under their own prompts.
     const resolvedRunId =
@@ -3431,40 +3450,74 @@ export function buildThreadFeed(
       continue;
     }
     const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
-    const render =
+    const htmlRenders =
       item.type === "dynamic_tool" && item.status === "completed"
-        ? htmlRenderFromToolItem(item)
-        : undefined;
-    if (render) {
-      const entry: RawThreadFeedEntry = {
-        type: "html-render",
-        id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
-        historyEndOrdinal: item.ordinal,
-        createdAt,
-        runId: item.runId,
-        render,
-      };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
-      entries.push(entry);
-      entryRows.push(index);
-      continue;
-    }
+        ? htmlRendersFromToolItem(item)
+        : [];
     const sentMessage =
       item.type === "dynamic_tool" && item.status === "completed"
         ? sentMessageFromToolItem(item)
         : undefined;
-    if (sentMessage !== undefined) {
-      const entry: RawThreadFeedEntry = {
-        type: "sent-message",
-        id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
-        historyEndOrdinal: item.ordinal,
-        createdAt,
-        runId: item.runId,
-        text: sentMessage,
-      };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
-      entries.push(entry);
-      entryRows.push(index);
+    if (htmlRenders.length > 0 || sentMessage !== undefined) {
+      const keepWorkRow =
+        item.type === "dynamic_tool" &&
+        runCodeShouldKeepCompanionRow(item, {
+          htmlRenderCount: htmlRenders.length,
+          hasSentMessage: sentMessage !== undefined,
+        });
+      const rowEntries: RawThreadFeedEntry[] = [];
+      if (keepWorkRow) {
+        const activity = toFeedActivity(row, attemptId, resolve);
+        rowEntries.push({
+          type: "activity",
+          id: activity.id,
+          createdAt,
+          runId: item.runId,
+          activity,
+        });
+        const app = mcpAppFromToolItem(item);
+        if (app) {
+          rowEntries.push({
+            type: "mcp-app",
+            id: `mcp-app:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+            historyEndOrdinal: item.ordinal,
+            createdAt,
+            runId: item.runId,
+            sourceThreadId: row.sourceThreadId,
+            itemId: row.sourceItemId,
+            revision: turnItemDetailRevision(item),
+            app,
+          });
+        }
+      }
+      htmlRenders.forEach((render, renderIndex) => {
+        rowEntries.push({
+          type: "html-render",
+          id:
+            renderIndex === 0
+              ? `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`
+              : `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}:${renderIndex}`,
+          historyEndOrdinal: item.ordinal,
+          createdAt,
+          runId: item.runId,
+          render,
+        });
+      });
+      if (sentMessage !== undefined) {
+        rowEntries.push({
+          type: "sent-message",
+          id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+          historyEndOrdinal: item.ordinal,
+          createdAt,
+          runId: item.runId,
+          text: sentMessage,
+        });
+      }
+      projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+      for (const entry of rowEntries) {
+        entries.push(entry);
+        entryRows.push(index);
+      }
       continue;
     }
     if (item.type === "user_message" || item.type === "assistant_message") {

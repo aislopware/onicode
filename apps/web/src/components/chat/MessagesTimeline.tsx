@@ -1766,6 +1766,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   });
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
+  const gapBySeamId = new Map(
+    (historyControls?.gaps ?? []).map((gap) => [gap.seamItemId, gap] as const),
+  );
   const onLoadGap = historyControls?.onLoadGap;
   const gapControls = (rowId: string | null) =>
     onLoadGap
@@ -1774,6 +1777,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ?.map((seam) => (
             <TimelineHistoryGap
               key={seam}
+              gap={gapBySeamId.get(seam)}
               loading={historyLoading}
               onLoad={() => onLoadGap(seam)}
             />
@@ -1993,13 +1997,28 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
 }
 
 function TimelineHistoryGap({
+  gap,
   loading = false,
   onLoad,
 }: {
+  gap?: ThreadHistoryGapSeam | undefined;
   loading?: boolean;
   onLoad: () => Promise<unknown>;
 }) {
   const gt = useGT();
+  const hiddenCount = gap?.hiddenCount;
+  const label =
+    gap?.inCurrentTurn === true
+      ? loading
+        ? gt`Loading earlier steps…`
+        : hiddenCount !== undefined && hiddenCount > 0
+          ? hiddenCount === 1
+            ? gt`Load 1 earlier step in this turn`
+            : gt`Load ${hiddenCount} earlier steps in this turn`
+          : gt`Load earlier steps in this turn`
+      : loading
+        ? gt`Loading skipped turns…`
+        : gt`Load skipped turns`;
   return (
     <div className="messages-timeline-row-frame">
       <div className="chat-content-lane pb-4">
@@ -2010,7 +2029,7 @@ function TimelineHistoryGap({
             void onLoad();
           }}
         >
-          {loading ? gt`Loading skipped turns…` : gt`Load skipped turns`}
+          {label}
         </TimelineHistoryDivider>
       </div>
     </div>

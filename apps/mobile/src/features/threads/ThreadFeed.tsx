@@ -5100,6 +5100,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {onLoadGap ? (
             <ThreadFeedGapControls
               seams={gapSeamsByRow.get(info.item.id)}
+              gaps={props.historyControls?.gaps}
               loading={historyLoading}
               onLoadGap={onLoadGap}
             />
@@ -5345,6 +5346,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     {onLoadGap ? (
                       <ThreadFeedGapControls
                         seams={footerGapSeams}
+                        gaps={props.historyControls?.gaps}
                         loading={historyLoading}
                         onLoadGap={onLoadGap}
                       />
@@ -5443,15 +5445,18 @@ function deriveGapSeams(
 
 function ThreadFeedGapControls(props: {
   readonly seams: ReadonlyArray<string> | undefined;
+  readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
   readonly loading?: boolean;
   readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
 }) {
   if (!props.seams?.length) return null;
+  const gapBySeamId = new Map((props.gaps ?? []).map((gap) => [gap.seamItemId, gap] as const));
   return (
     <>
       {props.seams.map((seam) => (
         <ThreadFeedGapControl
           key={seam}
+          gap={gapBySeamId.get(seam)}
           loading={props.loading}
           onLoad={() => props.onLoadGap(seam)}
         />
@@ -5460,15 +5465,36 @@ function ThreadFeedGapControls(props: {
   );
 }
 
-function ThreadFeedGapControl(props: { loading?: boolean; onLoad: () => Promise<unknown> }) {
+function ThreadFeedGapControl(props: {
+  gap?: ThreadHistoryGapSeam | undefined;
+  loading?: boolean;
+  onLoad: () => Promise<unknown>;
+}) {
   const gt = useGT();
   const loading = props.loading === true;
+  const hiddenCount = props.gap?.hiddenCount;
+  const label =
+    props.gap?.inCurrentTurn === true
+      ? loading
+        ? gt`Loading earlier steps…`
+        : hiddenCount !== undefined && hiddenCount > 0
+          ? hiddenCount === 1
+            ? gt`Load 1 earlier step in this turn`
+            : gt`Load ${hiddenCount} earlier steps in this turn`
+          : gt`Load earlier steps in this turn`
+      : loading
+        ? gt`Loading skipped activity…`
+        : gt`Load skipped activity`;
+  const accessibilityLabel =
+    props.gap?.inCurrentTurn === true
+      ? gt`Load earlier steps in this turn`
+      : gt`Load skipped activity`;
   return (
     <View className="mb-3 items-center px-2">
       <Button
-        label={loading ? gt`Loading skipped activity…` : gt`Load skipped activity`}
+        label={label}
         tone="secondary"
-        accessibilityLabel={gt`Load skipped activity`}
+        accessibilityLabel={accessibilityLabel}
         disabled={loading}
         onPress={() => {
           void props.onLoad();

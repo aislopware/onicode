@@ -10,9 +10,16 @@ import type {
   RunId,
   ThreadId,
 } from "@onicode/contracts";
-import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@onicode/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+  RUN_CODE_TOOL_NAME,
+} from "@onicode/contracts";
 import { firstLineTitle } from "@onicode/shared/firstLineTitle";
-import { resolveOniMcpToolDefinition } from "@onicode/shared/oniMcpToolPresentation";
+import {
+  resolveOniMcpToolDefinition,
+  resolveOniMcpToolId,
+} from "@onicode/shared/oniMcpToolPresentation";
 import { graphemeFloor } from "@onicode/shared/String";
 import { compactDynamicToolOutput } from "@onicode/shared/toolOutput";
 import { mFallback, msg, plural, part, type M } from "gt-i18n";
@@ -180,13 +187,50 @@ const isTurnItemList = (
   found: OrchestrationV2TurnItem | ReadonlyArray<OrchestrationV2TurnItem>,
 ): found is ReadonlyArray<OrchestrationV2TurnItem> => Array.isArray(found);
 
+/** True when a completed non-error `run_code` item only delegated tasks and has their IDs. */
+export function codeModeDelegatedTaskIdsToDedupe(
+  item: OrchestrationV2TurnItem,
+  output = item.type === "dynamic_tool"
+    ? compactDynamicToolOutput(item.output, item.toolName)
+    : undefined,
+): ReadonlyArray<string> | null {
+  if (
+    item.type !== "dynamic_tool" ||
+    item.status !== "completed" ||
+    resolveOniMcpToolId(item.toolName) !== RUN_CODE_TOOL_NAME ||
+    output?.isError === true ||
+    output?.onlyDelegation !== true ||
+    output.delegatedTaskIds === undefined ||
+    output.delegatedTaskIds.length === 0
+  ) {
+    return null;
+  }
+  return output.delegatedTaskIds;
+}
+
 function isDelegateLaunch(item: OrchestrationV2TurnItem): boolean {
-  return (
-    item.type === "dynamic_tool" &&
-    (item.status === "running" || item.status === "completed") &&
-    resolveOniMcpToolDefinition(item.toolName)?.summaryAction === "delegate" &&
-    compactDynamicToolOutput(item.output)?.isError !== true
-  );
+  if (item.type !== "dynamic_tool" || (item.status !== "running" && item.status !== "completed")) {
+    return false;
+  }
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (output?.isError === true) return false;
+  if (resolveOniMcpToolDefinition(item.toolName)?.summaryAction === "delegate") {
+    return true;
+  }
+  if (resolveOniMcpToolId(item.toolName) !== RUN_CODE_TOOL_NAME) return false;
+  if (output?.onlyDelegation === true || (output?.delegatedTaskIds?.length ?? 0) > 0) {
+    return true;
+  }
+  if (
+    item.status === "running" &&
+    item.codeModeSummary &&
+    item.codeModeSummary.actions.length > 0
+  ) {
+    return item.codeModeSummary.actions.every(
+      (action) => action.kind === "oni_op" && action.op === "oni.tasks.delegate",
+    );
+  }
+  return false;
 }
 
 /** A child can finish after another prompt. Only join a wake to a known launching turn. */

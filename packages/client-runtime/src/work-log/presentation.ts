@@ -26,7 +26,7 @@ import {
   collectToolFilePaths,
   formatSearchToolLabel,
 } from "@onicode/shared/toolActivity";
-import { toolOutputIndicatesFailure } from "@onicode/shared/toolOutput";
+import { compactDynamicToolOutput, toolOutputIndicatesFailure } from "@onicode/shared/toolOutput";
 
 import {
   summarizeOniToolCalls,
@@ -327,7 +327,61 @@ export function resolveWorkEntryToolPresentation(
       failed ? "failed" : status,
       resolve,
     );
-    if (codeModePresentation !== null) return codeModePresentation;
+    if (codeModePresentation !== null) {
+      if (
+        !failed &&
+        status === "completed" &&
+        entry.structuredPayload?.type === "dynamic_tool" &&
+        entry.structuredPayload.codeModeSummary?.explicitTitle !== true
+      ) {
+        const compactOutput = compactDynamicToolOutput(output, workEntryToolName(entry));
+        const delegateAction = resolveCodeModeDelegateSummaryAction(entry.structuredPayload);
+        const actions = entry.structuredPayload.codeModeSummary?.actions ?? [];
+        const singleAction = actions.length <= 1;
+        const prOutcomeOp = compactOutput?.prOutcomeOp;
+        const isPrCreateOutcome =
+          prOutcomeOp === "oni.pullRequests.create" ||
+          (prOutcomeOp === undefined &&
+            singleAction &&
+            (delegateAction === "create-pr" ||
+              actions.some(
+                (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.create",
+              )));
+        const isPrMergeOutcome =
+          prOutcomeOp === "oni.pullRequests.merge" ||
+          (prOutcomeOp === undefined &&
+            singleAction &&
+            (delegateAction === "merge-pr" ||
+              actions.some(
+                (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.merge",
+              )));
+        const isPrUpdateOutcome = prOutcomeOp === "oni.pullRequests.update";
+        const outcomeLabel =
+          isPrCreateOutcome && compactOutput?.created === false
+            ? oniToolOutcomeLabel(
+                "create-pr",
+                { input: undefined, output: compactOutput, outcome: "completed" },
+                resolve,
+              )
+            : isPrMergeOutcome &&
+                compactOutput?.state !== undefined &&
+                compactOutput.state !== "merged"
+              ? oniToolOutcomeLabel(
+                  "merge-pr",
+                  { input: undefined, output: compactOutput, outcome: "completed" },
+                  resolve,
+                )
+              : isPrUpdateOutcome && compactOutput?.state === "closed"
+                ? resolve(msg("Closed a pull request"))
+                : isPrUpdateOutcome && compactOutput?.state === "open"
+                  ? resolve(msg("Reopened a pull request"))
+                  : undefined;
+        if (outcomeLabel !== undefined) {
+          return { ...codeModePresentation, displayName: outcomeLabel };
+        }
+      }
+      return codeModePresentation;
+    }
   }
   const presentation = resolveOniMcpToolPresentation(
     definition,

@@ -78,6 +78,7 @@ interface CompactToolOutput {
   unlinkedCount?: number;
   created?: boolean;
   state?: "open" | "closed" | "merged";
+  prOutcomeOp?: "oni.pullRequests.create" | "oni.pullRequests.update" | "oni.pullRequests.merge";
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
@@ -575,6 +576,13 @@ export function compactDynamicToolOutput(
       }
     }
     if (Predicate.isObject(effects.prOutcome)) {
+      if (
+        effects.prOutcome.op === "oni.pullRequests.create" ||
+        effects.prOutcome.op === "oni.pullRequests.update" ||
+        effects.prOutcome.op === "oni.pullRequests.merge"
+      ) {
+        output.prOutcomeOp = effects.prOutcome.op;
+      }
       if (typeof effects.prOutcome.created === "boolean") {
         output.created = effects.prOutcome.created;
       }
@@ -605,10 +613,15 @@ export function compactDynamicToolOutput(
       const count = data[key];
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
     }
-    if (typeof data.created === "boolean" && output.created === undefined) {
+    if (
+      output.prOutcomeOp === undefined &&
+      typeof data.created === "boolean" &&
+      output.created === undefined
+    ) {
       output.created = data.created;
     }
     if (
+      output.prOutcomeOp === undefined &&
       output.state === undefined &&
       (data.state === "open" || data.state === "closed" || data.state === "merged")
     ) {
@@ -806,6 +819,55 @@ export function sentMessageFromToolItem(item: {
   }
   const output = compactDynamicToolOutput(item.output, item.toolName);
   return output?.isError ? undefined : output?.sentMessage;
+}
+
+/**
+ * Whether a completed `run_code` item that produced HTML render(s) or a sent message also did
+ * other notable work (memory save, MCP app, delegation, thread read, PR mutation, or extra ops)
+ * and should keep its script work row alongside companion render/message entries.
+ */
+export function runCodeShouldKeepCompanionRow(
+  item: {
+    readonly toolName: string | null | undefined;
+    readonly output?: unknown;
+    readonly codeModeSummary?:
+      | {
+          readonly actions?: ReadonlyArray<{ readonly kind: string; readonly op?: string }>;
+          readonly totalActions: number;
+        }
+      | undefined;
+  },
+  counts: { readonly htmlRenderCount: number; readonly hasSentMessage: boolean },
+): boolean {
+  if (!runsScript(item.toolName)) return false;
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (
+    (output?.memory?.length ?? 0) > 0 ||
+    output?.[MCP_APP_OUTPUT_KEY] !== undefined ||
+    (output?.delegatedTaskIds?.length ?? 0) > 0 ||
+    output?.thread !== undefined ||
+    output?.prOutcomeOp !== undefined ||
+    output?.created !== undefined ||
+    output?.state !== undefined
+  ) {
+    return true;
+  }
+  if (counts.htmlRenderCount > 0 && counts.hasSentMessage) return true;
+  const summary = item.codeModeSummary;
+  if (summary === undefined) return false;
+  if (summary.actions !== undefined) {
+    if (summary.totalActions > summary.actions.length) return true;
+    return summary.actions.some(
+      (action) =>
+        !(
+          action.kind === "oni_op" &&
+          action.op === "oni.html.render" &&
+          counts.htmlRenderCount > 0
+        ),
+    );
+  }
+  const specialOps = (counts.htmlRenderCount > 0 ? 1 : 0) + (counts.hasSentMessage ? 1 : 0);
+  return summary.totalActions > specialOps;
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */

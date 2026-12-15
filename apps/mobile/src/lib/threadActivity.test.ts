@@ -3937,3 +3937,93 @@ it("extracts rolling live thoughtSteps with stable monotonic keys and Thought fo
     summary: "Thought for 14s",
   });
 });
+
+it("deduplicates onlyDelegation run_code rows and keeps companion rows for multi-op html renders on mobile", () => {
+  const runId = RunId.make("run-cm-mobile");
+  const t0 = "2026-12-15T00:00:00.000Z";
+  const taskId = NodeId.make("node:delegated-task:m1");
+  const feed = buildThreadFeed([
+    projected(
+      {
+        ...base("rc-del", t0, 1),
+        runId,
+        type: "dynamic_tool",
+        toolName: "mcp__onicode__run_code",
+        input: { code: "await oni.tasks.delegate(...)" },
+        codeModeSummary: {
+          actions: [{ kind: "oni_op", op: "oni.tasks.delegate", tool: "delegate_task" }],
+          totalActions: 1,
+        },
+        output: {
+          ok: true,
+          execId: "exec-m1",
+          status: "completed",
+          text: "{}",
+          effects: { delegated: [{ taskId }], onlyDelegation: true },
+        },
+      },
+      0,
+    ),
+    projected(
+      {
+        ...base("sub-m1", t0, 2),
+        runId,
+        type: "subagent",
+        subagentId: taskId,
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        childThreadId: ThreadId.make("child-m1"),
+        prompt: "Audit mobile",
+        result: "Done",
+      },
+      1,
+    ),
+    projected(
+      {
+        ...base("rc-render-multi", t0, 3),
+        runId,
+        type: "dynamic_tool",
+        toolName: "mcp__onicode__run_code",
+        input: { code: "await oni.memory.save(...); await oni.html.render(...)" },
+        codeModeSummary: {
+          actions: [
+            { kind: "oni_op", op: "oni.memory.save", tool: "memory_save" },
+            { kind: "oni_op", op: "oni.html.render", tool: "html_render" },
+          ],
+          totalActions: 2,
+        },
+        output: {
+          ok: true,
+          execId: "exec-m2",
+          status: "completed",
+          text: "done",
+          effects: {
+            htmlRenders: [
+              {
+                attachmentId: "att-m1",
+                title: "Mobile chart",
+                height: 280,
+                mimeType: "text/html",
+                sizeBytes: 1000,
+              },
+            ],
+          },
+        },
+      },
+      2,
+    ),
+  ]);
+
+  const activityItemIds = feed.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.map((activity) => activity.projectedItem.item.id)
+      : [],
+  );
+  expect(activityItemIds).not.toContain("rc-del");
+  expect(activityItemIds).toContain("sub-m1");
+  expect(activityItemIds).toContain("rc-render-multi");
+  expect(
+    feed.some((entry) => entry.type === "html-render" && entry.render.attachmentId === "att-m1"),
+  ).toBe(true);
+});
