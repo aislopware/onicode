@@ -9565,3 +9565,4 @@ ec77b45e5f	skip	Removed mobile-nitro inner dividers only; classic RN gets identi
 a9f959a2d2	take	fix(mobile): drop the lines between rows inside a thread group (#55603)
 66da5e192a	take	Used indexedField in selectShellThreadRows with Onicode 103/118/132/162 migration comment refs
 1d667c9095	take	Ported streaming block checkpoints preserving scanLineCodeSpans, checkedHeadings guard for linksToHeading, and all 7 document-wide syntax checks
+d45b51089b	skip	Removed Clerk/Welcome screens; Onicode PR #1156 route-options.ts already ships ownsSideInsets
