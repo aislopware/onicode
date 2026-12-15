@@ -212,7 +212,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsEnvironments: msg("Environments"),
   SettingsSyncedMachines: msg("Synced machines"),
   SettingsSyncAttention: msg("Needs attention"),
-  SettingsSecretProviders: msg("Secret providers"),
+  SettingsSecretProviders: msg("Secrets"),
   SyncApprovalSheet: msg("Review synced item"),
   SyncRemoveMemberSheet: msg("Remove & revoke machine"),
   SettingsEnvironmentDetail: msg("Environment"),

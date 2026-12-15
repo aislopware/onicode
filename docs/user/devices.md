@@ -152,8 +152,8 @@ If your server already has `farm` CLI hubs configured (`~/.config/farm/config.to
 or a local `~/.farm` daemon), Onicode detects them automatically for one-click setup.
 
 - **Authentication:** Leave the bearer token blank when your server connects over Tailscale WhoIs
-  or uses credentials from its `farm` CLI config. Add a bearer token (or secret provider reference)
-  for remote or token-authenticated hubs. Use HTTPS or a Tailscale tailnet whenever sending a
+  or uses credentials from its `farm` CLI config. Add a bearer token for remote or
+  token-authenticated hubs. Use HTTPS or a Tailscale tailnet whenever sending a
   bearer token, because the token is attached to hub requests.
 - **Sticky leases & virtual device shutdown:** Sticky leases prefer re-leasing the same device
   between sessions. Turning on **Stop virtual devices on return** shuts down virtual simulators,

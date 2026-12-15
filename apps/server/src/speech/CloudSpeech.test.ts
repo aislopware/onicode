@@ -1,7 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@onicode/contracts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -23,13 +22,6 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
   "sends only to %s using its own saved key",
   (provider) =>
     Effect.gen(function* () {
-      const reference = {
-        provider: SecretProviderId.make("work"),
-        reference: "op://Work/Voice/key",
-      };
-      let resolved: string | undefined;
-      let cached: string | undefined;
-      const read = vi.fn(() => Effect.sync(() => [(cached ??= resolved)]));
       const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
       const service = yield* CloudSpeech.CloudSpeech.pipe(
         Effect.provide(
@@ -37,16 +29,6 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
             Layer.provide(NodeServices.layer),
             Layer.provide(FetchHttpClient.layer),
             Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-            Layer.provide(
-              Layer.mock(SecretResolver.SecretResolver)({
-                read,
-                label: () => Effect.succeed("Work"),
-                invalidate: () =>
-                  Effect.sync(() => {
-                    cached = undefined;
-                  }),
-              }),
-            ),
           ),
         ),
       );
@@ -112,77 +94,6 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       expect((yield* service.configured)[provider]).toBe(false);
       yield* Effect.flip(transcribe());
       expect(upstream).toHaveBeenCalledTimes(2);
-      yield* service.setKey(provider, reference);
-      expect((yield* service.configured)[provider]).toBe(true);
-      expect(read).not.toHaveBeenCalled();
-      resolved = "resolved-fixture";
-      expect(yield* transcribe()).toBe("hello");
-      expect(read).toHaveBeenCalledWith([reference]);
-      expect(sentKey(upstream.mock.calls[2]?.[1])).toBe("resolved-fixture");
-      resolved = undefined;
-      expect(yield* Effect.flip(transcribe())).toMatchObject({
-        provider,
-        reason: "unreadable-key",
-      });
-      expect(upstream).toHaveBeenCalledTimes(3);
-    }),
-);
-
-it.effect.each([
-  {
-    provider: "xai",
-    window: "between pieces",
-    text: "Read this sentence aloud. ".repeat(200),
-    model: "",
-    uploads: 1,
-  },
-  // An empty voice makes OpenRouter's request builder fetch the catalog for a default.
-  {
-    provider: "openrouter",
-    window: "while the request is built",
-    text: "Read this reply.",
-    model: "acme/voice",
-    uploads: 0,
-  },
-] as const)(
-  "stops a reply when its vault-backed key locks $window",
-  ({ provider, text, model, uploads }) =>
-    Effect.gen(function* () {
-      const reference = {
-        provider: SecretProviderId.make("work"),
-        reference: "op://Work/Voice/key",
-      };
-      let secret: string | undefined = "vault-key";
-      const upstream = vi.fn<typeof fetch>(async (input) => {
-        secret = undefined;
-        return new URL(String(input)).pathname.endsWith("/models")
-          ? Response.json({ data: [{ id: "acme/voice", supported_voices: ["reader"] }] })
-          : new Response(Uint8Array.of(0xff, 0xfb), { headers: { "content-type": "audio/mpeg" } });
-      });
-      const service = yield* CloudSpeech.CloudSpeech.pipe(
-        Effect.provide(
-          CloudSpeech.layer.pipe(
-            Layer.provide(NodeServices.layer),
-            Layer.provide(FetchHttpClient.layer),
-            Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-            Layer.provide(
-              Layer.mock(SecretResolver.SecretResolver)({
-                read: () => Effect.sync(() => [secret]),
-                label: () => Effect.succeed("Work"),
-                invalidate: () => Effect.void,
-              }),
-            ),
-          ),
-        ),
-      );
-      yield* service.setKey(provider, reference);
-      const failure = yield* service
-        .stream(provider, { text, model, voice: "", speed: 1, language: "en" })
-        .pipe(Stream.runDrain, Effect.flip, Effect.provideService(FetchHttpClient.Fetch, upstream));
-      expect(failure).toMatchObject({ reason: "unreadable-key" });
-      expect(
-        upstream.mock.calls.filter(([url]) => !new URL(String(url)).pathname.endsWith("/models")),
-      ).toHaveLength(uploads);
     }),
 );
 
@@ -198,7 +109,6 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
     );
@@ -233,7 +143,6 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
     );
@@ -303,7 +212,6 @@ it.effect("scales cloud transcription timeout with audio length above the two-mi
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
     );

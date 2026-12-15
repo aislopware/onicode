@@ -2,7 +2,6 @@
 // Only code mode's connections read them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
 import type { ResolvedMcpServer } from "@onicode/contracts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -21,7 +20,6 @@ import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { pastedUrl } from "@onicode/shared/oauthCallback";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { resolveMcpServerSecrets } from "../mcpServerSecrets.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import {
   parseCredentialDestination,
@@ -213,10 +211,8 @@ const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
   configuredOAuth(server)?.clientSecret?.value || undefined;
-const hasConfiguredSecret = (server: ResolvedMcpServer) => {
-  const clientSecret = configuredOAuth(server)?.clientSecret;
-  return Boolean(clientSecret?.value || clientSecret?.secret !== undefined);
-};
+const hasConfiguredSecret = (server: ResolvedMcpServer) =>
+  Boolean(configuredOAuth(server)?.clientSecret?.value);
 
 /**
  * Where a client from settings may sign in: the issuer pinned in settings, else, when it has a
@@ -380,20 +376,7 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
-  const secretResolverOpt = yield* Effect.serviceOption(SecretResolver.SecretResolver);
   const syncCoordinatorOpt = yield* Effect.serviceOption(McpOAuthSyncCoordinator);
-  const resolveServerClientSecret = Effect.fnUntraced(function* (server: ResolvedMcpServer) {
-    if (
-      Option.isNone(secretResolverOpt) ||
-      server.transport.type !== "http" ||
-      server.transport.oauth?.clientSecret?.secret === undefined ||
-      server.transport.oauth.clientSecret.value.length > 0
-    ) {
-      return server;
-    }
-    const [resolved] = yield* resolveMcpServerSecrets(secretResolverOpt.value, [server]);
-    return resolved ?? server;
-  });
   const pending = new Map<string, PendingSignIn>();
   const discovered = new Map<string, { readonly at: number; readonly value: Discovered }>();
   // Per server, so one slow sign-in server never holds another server's requests.
@@ -697,8 +680,7 @@ const make = Effect.gen(function* () {
     return { clientId, issuedClientSecret: stringOf(response.body?.client_secret) };
   });
 
-  const start = Effect.fn("McpClientOAuth.start")(function* (rawServer: ResolvedMcpServer) {
-    const server = yield* resolveServerClientSecret(rawServer);
+  const start = Effect.fn("McpClientOAuth.start")(function* (server: ResolvedMcpServer) {
     const key = yield* keyOf(server);
     const signOutsAtStart = signOuts.get(key) ?? 0;
     const url = urlOf(server);
@@ -776,10 +758,9 @@ const make = Effect.gen(function* () {
   }, signInStage("started"));
 
   const complete = Effect.fn("McpClientOAuth.complete")(function* (
-    rawServer: ResolvedMcpServer,
+    server: ResolvedMcpServer,
     callbackUrl: string,
   ) {
-    const server = yield* resolveServerClientSecret(rawServer);
     const key = yield* keyOf(server);
     const attempt = pending.get(key);
     const now = yield* Clock.currentTimeMillis;
@@ -993,20 +974,19 @@ const make = Effect.gen(function* () {
                 tookOverRefresh = true;
               }
             }
-            const resolvedServer = yield* resolveServerClientSecret(server);
             // A caller that stops must not abandon a refresh between the issuer rotating the
-            // grant and its save. Waiting for the lock or secret resolver stays interruptible,
+            // grant and its save. Waiting for the lock stays interruptible,
             // and each request still ends at its own timeout.
             return yield* Effect.gen(function* () {
               const refreshed = yield* tokenRequest(
-                resolvedServer,
+                server,
                 token.tokenEndpoint,
                 {
                   grant_type: "refresh_token",
                   refresh_token: refreshToken,
                   resource: token.resource,
                 },
-                { id: token.clientId, secret: clientSecretOf(resolvedServer, token) },
+                { id: token.clientId, secret: clientSecretOf(server, token) },
                 token.basicAuth === true,
               ).pipe(Effect.result);
               if (refreshed._tag === "Failure") {

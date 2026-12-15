@@ -21,7 +21,9 @@ import {
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import * as SourceControlProvider from "@onicode/source-control-core/server/SourceControlProvider";
+import { readSourceControlHostSettings } from "@onicode/source-control-core/shared/definition";
 import { isSshRemoteUrl } from "@onicode/shared/sourceControl";
+import * as GitCafeClient from "../shared/definition.ts";
 import { parsePullRequestUrl } from "../shared/definition.ts";
 
 import * as GitCafeApi from "./GitCafeApi.ts";
@@ -102,7 +104,7 @@ const cliDiscovery = {
 export const parseAuth = cliDiscovery.parseAuth;
 
 export const makeDiscovery = Effect.gen(function* () {
-  const { process } = yield* SourceControlHost.SourceControlHost;
+  const { process, settings } = yield* SourceControlHost.SourceControlHost;
   const credentials = yield* GitCafeCredentials.GitCafeCredentials;
   return {
     type: "managed-cli",
@@ -110,31 +112,42 @@ export const makeDiscovery = Effect.gen(function* () {
     label: cliDiscovery.label,
     installHint: cliDiscovery.installHint,
     probe: (cwd: string) =>
-      credentials.cliEnv(AUTH_HOST).pipe(
-        Effect.result,
-        Effect.flatMap((env) =>
-          probeSourceControlProvider({
-            cwd,
-            spec: cliDiscovery,
-            process: {
-              run: (input) =>
-                process.run({
-                  ...input,
-                  env: { ...input.env, ...(Result.isSuccess(env) ? env.success : {}) },
-                }),
-            },
-          }).pipe(
+      settings.get.pipe(
+        Effect.map((current) => {
+          const parsed = readSourceControlHostSettings(
+            GitCafeClient.settings,
+            current.sourceControlHosts[GitCafeClient.definition.kind],
+          );
+          return parsed.token.trim() === "" && parsed.credentialRetired === true;
+        }),
+        Effect.orElseSucceed(() => false),
+        Effect.flatMap((credentialRetired) =>
+          credentials.cliEnv(AUTH_HOST).pipe(
+            Effect.flatMap((env) =>
+              probeSourceControlProvider({
+                cwd,
+                spec: cliDiscovery,
+                process: {
+                  run: (input) =>
+                    process.run({
+                      ...input,
+                      env: { ...input.env, ...env },
+                    }),
+                },
+              }),
+            ),
             Effect.map((item) =>
-              Result.isSuccess(env)
-                ? item
-                : {
+              credentialRetired
+                ? {
                     ...item,
                     auth: providerAuth({
                       status: "unauthenticated",
                       host: AUTH_HOST,
-                      detail: env.failure.message,
+                      detail:
+                        "Saved GitCafe credential used a retired secret provider. Enter a new token in Settings → Source control & issues.",
                     }),
-                  },
+                  }
+                : item,
             ),
           ),
         ),

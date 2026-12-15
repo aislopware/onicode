@@ -185,12 +185,13 @@ import Migration0166 from "./Migrations/166_CodeModeCallsThreadBlobsIndex.ts";
 import Migration0167 from "./Migrations/167_EffectClaimIndex.ts";
 import Migration0168 from "./Migrations/168_SecretRequestLeases.ts";
 import Migration0169 from "./Migrations/169_ProviderPoolHealth.ts";
-import Migration0170 from "./Migrations/170_TurnItemFoldPlanningIndexes.ts";
-import Migration0171 from "./Migrations/171_LimitRecoveryWakeIndex.ts";
-import Migration0172 from "./Migrations/172_PendingHandoffIndex.ts";
-import Migration0173 from "./Migrations/173_ThreadWorktreeLookupIndex.ts";
-import Migration0174 from "./Migrations/174_IssueThreadIndex.ts";
-import Migration0175 from "./Migrations/175_ScheduledTaskSendMode.ts";
+import Migration0170 from "./Migrations/170_DropLegacyPluginSecretReferences.ts";
+import Migration0171 from "./Migrations/171_TurnItemFoldPlanningIndexes.ts";
+import Migration0172 from "./Migrations/172_LimitRecoveryWakeIndex.ts";
+import Migration0173 from "./Migrations/173_PendingHandoffIndex.ts";
+import Migration0174 from "./Migrations/174_ThreadWorktreeLookupIndex.ts";
+import Migration0175 from "./Migrations/175_IssueThreadIndex.ts";
+import Migration0176 from "./Migrations/176_ScheduledTaskSendMode.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -363,12 +364,13 @@ const migrationEntries = [
   [167, "EffectClaimIndex", Migration0167],
   [168, "SecretRequestLeases", Migration0168],
   [169, "ProviderPoolHealth", Migration0169],
-  [170, "TurnItemFoldPlanningIndexes", Migration0170],
-  [171, "LimitRecoveryWakeIndex", Migration0171],
-  [172, "PendingHandoffIndex", Migration0172],
-  [173, "ThreadWorktreeLookupIndex", Migration0173],
-  [174, "IssueThreadIndex", Migration0174],
-  [175, "ScheduledTaskSendMode", Migration0175],
+  [170, "DropLegacyPluginSecretReferences", Migration0170],
+  [171, "TurnItemFoldPlanningIndexes", Migration0171],
+  [172, "LimitRecoveryWakeIndex", Migration0172],
+  [173, "PendingHandoffIndex", Migration0173],
+  [174, "ThreadWorktreeLookupIndex", Migration0174],
+  [175, "IssueThreadIndex", Migration0175],
+  [176, "ScheduledTaskSendMode", Migration0176],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

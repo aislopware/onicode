@@ -1127,7 +1127,6 @@ export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
 /** The boolean `ONICODE_FEATURE_FLAGS` a server started with. Unset flags are off. */
 export const ServerFeatureFlags = Schema.Struct({
-  secretProviders: Schema.optionalKey(Schema.Boolean),
   tanstackSource: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
@@ -1177,12 +1176,6 @@ export const ServerConfig = Schema.Struct({
   /** Server resolves skill labels from its provider catalog when `searchThread` omits `skills`. */
   threadFindServerSkills: Schema.optionalKey(Schema.Boolean),
   featureFlags: Schema.optionalKey(ServerFeatureFlags),
-  /** Settings patches may carry `secretProviders`; older servers drop the key without an error. */
-  secretProviderSettings: Schema.optionalKey(Schema.Boolean),
-  /** Secret settings may point at a secret provider; older servers drop the reference. */
-  secretReferences: Schema.optionalKey(Schema.Boolean),
-  /** A secret request card may be answered with a secret provider reference. */
-  secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   /** Server supports zero-exposure broker leases, deferred Morning Digest, and Overnight Passes. */
   secretLeases: Schema.optionalKey(Schema.Boolean),
   secretBroker: Schema.optionalKey(Schema.Boolean),

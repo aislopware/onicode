@@ -328,6 +328,12 @@
   "84268b33dd4d6be3": [["used"], " belegt"],
   "148447d8c7194830": [["capacity"], " verfügbar"],
   "96ead6e713e45429": [["capacity"], " Speicherplatz"],
+  "902921ef8be25448": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von Onicode zählen.",
+  "548991cdbcfca669": [
+    "Lokale Agenten und ihre Tools nutzen etwa ",
+    ["usage"],
+    ". macOS kann diesen Speicher zu Onicode zählen."
+  ],
   "0d10fae8b000d03a": ["Zugewiesene Personen: ", ["names"]],
   "cd1f04ec5213bc69": ["hat dies als ", ["reason"], " geschlossen"],
   "37e7b53aa3d58048": "hat dies geschlossen",
@@ -3392,6 +3398,10 @@
   "ea21c65daf87e2cb": "Gib einen Namen für diese Ansicht ein.",
   "e904762129dd1de6": ["Verwende höchstens ", ["max"], " Zeichen."],
   "171d2bd28d10fcc1": "Eine Ansicht mit diesem Namen existiert bereits.",
+  "cb6e80b32c4159b4": "Einreihen",
+  "a49146194dd37d55": "Wartet, bis die aktuelle Runde endet, und startet dann eine neue Runde.",
+  "db00c929f2ff47c0": "Umlenken oder starten",
+  "8f978068b714399f": "Lenkt die aktuelle Runde um, wenn sie neue Eingaben annehmen kann. Andernfalls verhält es sich wie „Einreihen“, das eine neue Runde startet, wenn der Thread inaktiv ist.",
   "e72bf3694ce42fdd": "ist gleich",
   "128f0ff976464016": "ist ungleich",
   "5b87f053a6eade85": "ist einer von",
@@ -3413,6 +3423,8 @@
     ["number"],
     " braucht einen Pfad unter body, headers oder query und einen Wert."
   ],
+  "ae5217891f33d8de": "24 Std. Agentenzugriff",
+  "e2e8254c030c566c": "Vor Agent verborgen",
   "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
   "3818d6407d16a7f9": "Nicht im Chat",
@@ -3420,9 +3432,9 @@
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a5d0450a81e31cfa": "Geheimnis einfügen",
   "dbaa012fb7672193": "Auch auf deinem Telefon, wo dein Passwortmanager es ausfüllen kann",
+  "280f5129804c69ed": [["label"], " (optional)"],
   "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
-  "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
   "dd1d55ebf9de830c": "Die Geheimnisanfrage konnte nicht geladen werden.",
   "c4145484dd087511": "Diese Geheimnisanfrage existiert nicht mehr.",
   "8734936c5103fe3d": "Diese Geheimnisanfrage wurde bereits beantwortet.",
@@ -3430,12 +3442,6 @@
   "70f4c80811ceb3b1": "Der Agent, der gefragt hat, wurde gestoppt, daher kann dieses Geheimnis nicht verwendet werden.",
   "0e3767baaf08e8e6": "Das Geheimnis konnte nicht gespeichert werden.",
   "045c9363e47784ef": "Das Geheimnis konnte nicht gespeichert werden. Versuche es erneut.",
-  "7c71b1c524a6e02e": [
-    "Das Geheimnis konnte nicht aus dem Geheimnisanbieter „",
-    ["provider"],
-    "“ gelesen werden. Entsperre ihn und versuche es erneut, oder gib den Wert ein."
-  ],
-  "23420c58a977996a": "Das Geheimnis konnte nicht aus dem Geheimnisanbieter gelesen werden.",
   "bfcb7c67650df822": "Agenten lesen ihn über den MCP-Server.",
   "f1642d6daf9ca619": ["Geladen von ", ["providers"]],
   "dacd97801a2d6395": ["Onicode gibt ihn an ", ["providers"]],
@@ -3727,6 +3733,7 @@
   "d35e15e79ab8b8eb": "Unbenannter Thread",
   "52e0f2acd8eefc92": "Angehängtes Bild",
   "a9406cb603a18154": "Angehängte Bilder",
+  "c9fdb65e43b1029c": "Spracheingabe",
   "d18a37db2d462005": ["Datei: ", ["name"]],
   "cdf83c4264ef2b11": "Diese Datei konnte nicht geparst werden.",
   "5de3367a5070f933": "Dieses Dokument enthält ungültiges oder nicht unterstütztes XML.",
@@ -4186,6 +4193,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Aus dem Cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -4240,6 +4248,7 @@
   "d6e16bc660376879": ["Läuft · ", ["label"]],
   "82aeb2358dc16045": ["Wartet auf ", ["groups"]],
   "1bd9dfcadea4c554": ["Führt ", ["groups"], " aus"],
+  "94d9357656f20c22": ["Wartet auf dich · ", ["tasks"]],
   "d0a56145cb89b208": "Wartet auf einen Subagenten",
   "b20c254fc4f4c948": "Führt einen Subagenten aus",
   "70e182db5b885c48": "Wartet auf einen Befehl",
@@ -8341,6 +8350,9 @@
   "8253bf01dd74b3f5": "Gehe zu Datei",
   "a98430e73239726f": "Projekt hinzufügen",
   "5e80a98bcdfca4b7": "WSL-Ordner öffnen",
+  "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
+  "2538540e3b2f58ed": "Schlichte Seitenleiste einschalten",
+  "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "62b66356b58cb841": "Pull Requests öffnen",
   "6e63446be265174c": "Issues öffnen",
   "c4a57796810f295b": "Workflows öffnen",
@@ -9548,6 +9560,7 @@
   "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Loslösen (", ["count"], ")"],
   "652b166e9c350086": "Genehmigung ausstehend",
+  "4b4347a583a51a97": "Braucht dich",
   "1fa6718f54a57470": "Wartet auf Eingabe",
   "81637e5d81ca080e": "Verbinde",
   "290697130e4e1406": "Verbindung wird wiederhergestellt",
@@ -10014,6 +10027,36 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "term",
+            "select",
+            {
+              "cr": [["count"], " Änderungsanfrage"],
+              "mr": [["count"], " Merge Request"],
+              "other": [["count"], " Pull Request"]
+            }
+          ]
+        ],
+        "other": [
+          [
+            "term",
+            "select",
+            {
+              "cr": [["count"], " Änderungsanfragen"],
+              "mr": [["count"], " Merge Requests"],
+              "other": [["count"], " Pull Requests"]
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -10042,6 +10085,7 @@
     },
     " weitere unter Verknüpfte Elemente"
   ],
+  "4d6f7abb7c73b034": "Stack",
   "3326a14ee3ac5341": "Zum Chat hinzufügen",
   "54346cbaeca965aa": "Kopieren",
   "e210444d674a40d1": "Einfügen",
@@ -10175,6 +10219,7 @@
   "389ceedaf941ccdd": "Dieser Mac hat Apple Silicon, aber Onicode läuft noch als Intel-Build unter Rosetta. Lade das verfügbare Update herunter, um zum nativen Apple-Silicon-Build zu wechseln.",
   "c3c283ec505fc00e": "Dieser Mac hat Apple Silicon, aber Onicode läuft noch als Intel-Build unter Rosetta. Starte neu, um den heruntergeladenen Apple-Silicon-Build zu installieren.",
   "8e58216662e6939a": "Dieser Mac hat Apple Silicon, aber Onicode läuft noch als Intel-Build unter Rosetta. Das nächste App-Update ersetzt ihn durch den nativen Apple-Silicon-Build.",
+  "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
   "58403ab5a809153d": [
     "Update ",
     ["version"],
@@ -10201,6 +10246,7 @@
     " heruntergeladen. Klicke zum Neustarten und Installieren."
   ],
   "048f1619c9b7a71d": "Update fehlgeschlagen",
+  "c38ec1ad5100c82e": "Manuelles Update erforderlich",
   "da7dbb06eb0521bc": "Auf dem neuesten Stand",
   "1d45e88138b4a837": "Update bereit zum Herunterladen",
   "f44a122983fb1952": "Update bereit zum Installieren",
@@ -10982,6 +11028,8 @@
   "0237efa9069e2814": "Das Modell konnte nicht heruntergeladen werden. Prüfe die Verbindung dieser Umgebung und versuche es erneut.",
   "7e735a3b67b2254b": "Kein Modell passt zu deiner Sprache. Wähle ein Modell oder ändere die Sprache in den Spracheingabe-Einstellungen.",
   "9fd5212336a33d65": "Transkriptionsmodelle konnten nicht geladen werden. Prüfe die Verbindung und versuche es erneut.",
+  "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
+  "86e2b95d33827ca8": "Spracheinstellungen",
   "9e9ada12d7c7276a": "Spracheingabe ist nicht verfügbar",
   "1b2183fa95a0b204": [["provider"], " über ", ["environment"]],
   "f9aca37d9d1c0ab4": "Die Spracheingabe hat keinen Entwurf, in den sie aufnehmen kann.",
@@ -11368,6 +11416,7 @@
   "50fbd8d1734a2f2a": "Wird transkribiert…",
   "bcf43ae7b6c16ae5": "Wird bereinigt…",
   "802c2f17566cc3ae": "Transkription wiederholen",
+  "fb3692e31c480e22": "Audio aufnehmen",
   "21755d6e9eaa5f1c": "Spracheingabe starten",
   "af3f008d527296eb": "Spracheingabe stoppen",
   "6756ae8537340415": "Esc verwirft die Aufnahme",
@@ -12219,6 +12268,7 @@
   "aae1e87a3919b642": "Möglicherweise ist der Speicher knapp. „Stopp erzwingen“ beendet seine Prozesse.",
   "470cef5d9218ea61": "Stopp wird erzwungen…",
   "b9a547b1936fb658": "Stopp erzwingen",
+  "b1ce6149856a7fd3": "Wartet auf dich",
   "3ec95125ff90f5aa": [
     "Wartet · ",
     {
@@ -12539,6 +12589,8 @@
   "552e139c0166cffe": "Im Tempo",
   "e9a32d3bc6c4b17d": "Unter dem Tempo",
   "0424f7ef1bbd30f8": "Limits",
+  "1d28859f957f9a4b": "Verbraucht",
+  "b542cf2e60ab1a0a": "Übrig",
   "4dd4656ecbf1e048": "Einrichten",
   "f70dcd91536eb023": "Kontextfenster",
   "000eb0d8ff801e9b": "Kontext",
@@ -12550,16 +12602,17 @@
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
-  "95937b8d260b6a03": [["timeLeft"], " % des Zeitfensters übrig"],
-  "faee49a94a7f52f7": ["Wird in ", ["duration"], " zurückgesetzt · ", ["time"]],
-  "97e259062514b692": [["left"], " % übrig"],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % verbraucht"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], " % übrig"],
+  "41f3328940bf1211": ["Konto ", ["initials"]],
   "8e3bdf76bd97ef90": "Angemeldete Konten",
+  "95937b8d260b6a03": [["timeLeft"], " % des Zeitfensters übrig"],
   "f6729ad1815600e9": ["+", ["percent"], " % in ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Wird in ", ["duration"], " zurückgesetzt · ", ["time"]],
   "cc79e9adf707d227": ["Von ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % verbraucht"],
   "bdcef6cf8a531442": [["label"], ": ", ["left"], " % übrig über ", ["accounts"], " Konten"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], " % übrig"],
+  "97e259062514b692": [["left"], " % übrig"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Die Zwischenablage-API ist beim Kopieren der Admin-Anfrage nicht verfügbar.",
   "2009fe299751c846": "Die Admin-Anfrage konnte nicht in die Zwischenablage kopiert werden.",
@@ -12667,9 +12720,10 @@
   "951e739cd9c63771": "Hol die Quellunterhaltung aus dem Archiv, um diese zurückzuführen",
   "3e43ba38dc317506": ["Diese Unterhaltung in ", ["parentTitle"], " zurückführen"],
   "74a75caba8d196d3": "Diese Unterhaltung in ihre Quelle zurückführen",
+  "dff03ea9a1e7f90c": "Rechtes Panel schließen",
+  "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
   "010274c4de338057": ["Abstammung · ", ["runningCount"], " laufen"],
   "205aebd39280171b": "Abstammung",
-  "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
   "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
   "f3867dc4375508d8": "Nebenchats",
@@ -13331,10 +13385,10 @@
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "ee0fa654072fd5eb": "Der Entwurf hat diesen Anhang abgelehnt (Duplikat oder Limit für Anhänge erreicht).",
   "9b9e4718603d7ee4": "Antwortmodell für diesen Thread wechseln",
-  "83227f5c789f79cd": "Die Anweisungen bearbeiten, die jeder Agent erhält",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
   "cdba0f49a3696806": "Eine neue Sitzung starten; frühere Nachrichten bleiben sichtbar",
+  "83227f5c789f79cd": "Die Anweisungen bearbeiten, die jeder Agent erhält",
   "5b64e8bec77304dd": "Anbieterbefehl ausführen",
   "e9be2b28ba668425": [["scope"], "-Skill"],
   "574819fc38a37ad1": "Anbieter-Skill ausführen",
@@ -13895,6 +13949,7 @@
   "844e7289a3f27db4": "Datei konnte nicht gespeichert werden",
   "6c987c36a20ce867": "Bitte versuche es erneut.",
   "516b62bc2668a2d5": "Anhang",
+  "2d65ecab1d4b2e9e": "Audiovorschau",
   "2986641f41a54a69": "Zeilenumbruch deaktivieren",
   "cd5b9b44450869c0": "Zeilenumbruch aktivieren",
   "ee361b7450085f83": "Vorschau kopieren",
@@ -13920,11 +13975,14 @@
     "-Dateien unterstützt."
   ],
   "d3170aa2bb08efbd": "Speichere sie, um sie in einer App zu öffnen, die dieses Dateiformat unterstützt.",
+  "f79937298ade6b25": "Audio nicht verfügbar. Öffne die Datei oder versuche die Wiedergabe erneut.",
+  "4da9ab93c5161448": "Aufnahme pausieren",
+  "69ec1271f1d3fabd": "Aufnahme abspielen",
+  "ff2669e4562b9ec4": "Wiedergabeposition der Aufnahme",
   "1b40370b6fb3115f": ["Audio nicht verfügbar. ", ["name"], " öffnen"],
   "fd17ae88c25015b1": ["Audio nicht verfügbar. ", ["name"], " erneut versuchen"],
   "e659068c7ee0070c": [["name"], " wird geladen"],
   "5a75006af1c51b0b": [["name"], " pausieren"],
-  "f79937298ade6b25": "Audio nicht verfügbar. Öffne die Datei oder versuche die Wiedergabe erneut.",
   "21ef54c9ca91c869": [["name"], " erneut versuchen"],
   "f1b86aebe2e914c8": "Die Vorschau dieser Datei hat zu lange gedauert. Schließe sie und versuche es erneut.",
   "2b332e4dfe7a1c02": "Der Dateibetrachter konnte nicht geladen werden. Schließe ihn und versuche es erneut.",
@@ -14860,6 +14918,7 @@
       }
     ]
   ],
+  "3ea437f214bc0c1d": "Zurück",
   "216ab7514aea1d61": "Ohne Agenten starten",
   "f77d000c0710f066": "Aktivieren",
   "867aad9fa51d58df": "Alle einrichten",
@@ -15151,7 +15210,6 @@
   "c7d4087c68708029": "Ausführbare Einstellung",
   "d0677b546c962bd9": "Repo-Skripte / MCP",
   "7730463d403b8486": "Sync-Relay",
-  "d5e1ea1351765b80": "Geheimnisanbieter",
   "7949e3e9b0d3ddc1": "Textgenerator",
   "e7d3f0c6fd5464a4": "Nutzungslimit-Quelle",
   "c37913ff6c4b61f8": "Quellcodeverwaltungs-Host",
@@ -15289,6 +15347,17 @@
   "acd795adf745f820": "Verwende eine Pull-Request-URL, 123 oder #123.",
   "f0e72f780902f355": "Pull-Request-URL oder #42",
   "3e42814d5a07cf27": "Verknüpfen",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "df7748381aa2e73b": [
@@ -16291,6 +16360,12 @@
   "4b06ecc433d44388": "Niemand mit Zugriff passt dazu.",
   "5b111d965d62ac52": "Die Personen mit Zugriff konnten nicht gelesen werden.",
   "6f3a7b3922cc79e5": "Bereits angefragt",
+  "f123603fdca4349c": "Checks fehlgeschlagen",
+  "f73f0112ae73e143": "Dein Review",
+  "a96d64f451f486ff": "Checks laufen",
+  "c4da46c1c7f9360f": "Review erforderlich",
+  "8bab2d861adc005b": "Bereit zum Mergen",
+  "6b283ade3bc91978": "Checks erfolgreich",
   "3625557b4fc8ba68": "In der Beschreibung gefunden",
   "ad822604a0059e71": "in der Beschreibung gefunden",
   "e11c623ba869d152": "Für dieses Repository ist keine Merge-Methode verfügbar.",
@@ -16887,6 +16962,34 @@
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
   "a4e0e1e0bad3dcd8": "Keine verknüpften Pull Requests",
@@ -17440,6 +17543,10 @@
   "b248f0d328e78d43": "Archivierte Threads werden geladen",
   "27c561953cf60eb0": "Archivierte Threads konnten nicht geladen werden",
   "d0091af66f464127": "Verbundene Umgebungen werden geprüft.",
+  "a1cf50ddc345b7f3": "Archivierte Threads durchsuchen",
+  "7396d44bd1e6a2d7": "Suche leeren",
+  "17465962a6b31078": "Keine passenden archivierten Threads",
+  "bf48d23c0e9359d6": "Versuch einen anderen Titel, ein anderes Projekt oder eine andere Umgebung.",
   "5792186af998d39a": [
     "Archiviert ",
     {
@@ -17850,7 +17957,6 @@
   "d6a83a50104ff552": "Diese Änderung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.",
   "e1a304bf7c2b8eb1": "API-Schlüssel",
   "4c5ece9751576cc4": [["company"], "-API-Schlüssel"],
-  "0dc44541671c825b": ["Referenz auf ", ["company"], "-API-Schlüssel"],
   "3bb51add3e84fb82": "API-Schlüssel eingeben",
   "715783d9968a9d2d": "Gib einen API-Schlüssel ein, keine URL oder Geheimnisreferenz.",
   "8edea18701ee8b41": "Beim Aktualisieren des Schlüssels bleibt das Diktat aktiviert.",
@@ -18447,7 +18553,6 @@
   ],
   "093313bf5d058a1a": ["Angemeldet als ", ["account"], " mit EXPO_TOKEN auf dem Server."],
   "3c13e8661fe5ee4c": ["Angemeldet als ", ["account"], " mit dem eas login des Servers."],
-  "5f6aaaac8ca19fe2": "Gib eine gültige Geheimnisreferenz ein.",
   "3b5d8e9f36218fc6": "Leerlaufminuten müssen kleiner als die Sitzungsminuten sein.",
   "3ef6796d2484c64f": "Gib dem Host eine Bezeichnung und Limits innerhalb der angezeigten Bereiche.",
   "8b85290a208e569e": "Expo-Host hinzufügen",
@@ -19211,7 +19316,7 @@
   "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
-  "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
+  "163de303cac06994": "Wähle in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "d15c3375b72fa1de": "Ordner-Threads in zwei Zeilen anzeigen: der Titel, darunter die Elemente, die du in „Darstellung“ auf der Thread-Karte der Seitenleiste platzierst.",
   "6601877529f4e924": "Zweizeilige Ordnerzeilen",
@@ -19462,7 +19567,6 @@
   ],
   "c4119dc5135ee61b": "Bereiche oder Notizen durchsuchen",
   "30ace1d1f40a393f": "Repositories oder Notizen durchsuchen…",
-  "7396d44bd1e6a2d7": "Suche leeren",
   "db54cc84af3c4999": "Aktive Repositories",
   "7ad760331c9ae2b1": [
     [
@@ -19703,9 +19807,6 @@
   "42477c06fd4c7f42": "Mikrofon testen",
   "13b2645dcf3f466a": "Zehn Sekunden aufnehmen und abspielen. Der Ton bleibt auf diesem Gerät.",
   "e4595b357d43aeeb": "Mikrofontest abbrechen",
-  "4da9ab93c5161448": "Aufnahme pausieren",
-  "69ec1271f1d3fabd": "Aufnahme abspielen",
-  "ff2669e4562b9ec4": "Wiedergabeposition der Aufnahme",
   "7dbd7e8943e8931f": "Mikrofon wird geöffnet…",
   "efa31f38b611e912": "Diese Aufnahme konnte nicht abgespielt werden. Versuch erneut aufzunehmen.",
   "4d8e39af5dac3ee2": "Alle Sprachen",
@@ -20949,6 +21050,7 @@
   "b0526919863fa87e": "Geplante Aufgabe konnte nicht aktualisiert werden",
   "1c4e8f979f5fe1f0": "Lauscht",
   "ee29435a561b86a5": "Nicht geplant",
+  "7434809c62781474": "In Warteschlange",
   "9eef6c4b1c023fee": [["title"], " aktivieren"],
   "8e922e5211799412": ["Aktionen für ", ["title"]],
   "8b56e0605e19e3dc": "Geplante Ausführung",
@@ -21013,6 +21115,7 @@
   "54a91ff60df73f67": "Läuft auf",
   "38a217dd7e45602f": "Umgebung nicht verfügbar",
   "7fb7c49543b38696": "z. B. Nach Sentry-Issues suchen",
+  "bbf04c5214fca9bb": "Zustellung",
   "fcc3128b08de70fe": "Projekt auswählen",
   "855b8ea5de8616f2": "Checkout-Pfad",
   "86d681e02962bb29": "Prompt",
@@ -21240,170 +21343,17 @@
   ],
   "defe064067aaf23a": "Gespeichertes Geheimnis, gib einen neuen Wert ein, um es zu ersetzen",
   "baae238d32303934": "Nicht festgelegt",
-  "bb2c3ef156125137": "Das Bitwarden-Konto muss eine E-Mail-Adresse oder Kennung ohne Leerzeichen sein.",
-  "23e35d6114ef4112": "Die Bitwarden-Server-URL muss eine gültige http(s)-URL sein.",
-  "0ea635f97b74400f": "Die Bitwarden-Server-URL muss https:// oder http:// verwenden.",
-  "5756e93ad20b2b02": "Die Bitwarden-Server-URL darf keine eingebetteten Zugangsdaten enthalten.",
-  "7b421fa00833aeca": "Gib einen Namen ein.",
-  "75302d75e5939d6a": "Ein Geheimnisanbieter mit diesem Namen existiert bereits.",
-  "ee817488b5716bc0": "Gib das 1Password-Konto ein.",
-  "96f46fc6fb6f61f4": [["label"], " bearbeiten"],
-  "aa3d81888488edf0": "Bitwarden-Anbieter hinzufügen",
-  "a6163bffd6001d73": "1Password-Anbieter hinzufügen",
-  "e1f5c9a545aa8e5c": "Bitwarden",
-  "bb3d45845cb2f870": "Persönlich",
-  "bfea440b9c1f4c9d": "Änderungen speichern",
-  "a82722245b133453": [
-    "Anbietervariablen, MCP-Server und Relays auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " können Geheimnisse per Referenz über die Bitwarden-CLI auf diesem Server lesen."
-  ],
-  "8fce5b783b71ed3f": [
-    "Anbietervariablen auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " können Werte daraus per Name lesen. Die Werte werden beim Start eines Anbieters mit der op-CLI auf diesem Server gelesen."
-  ],
-  "8d1913010b570f2c": "Bitwarden",
-  "3926856e28fe2c79": "Konto (optional)",
-  "daf8daec701f0863": "Konto",
-  "b727cbe17f8d34d3": "E-Mail-Adresse oder Kennung für diesen Bitwarden-Tresor.",
-  "c3d6c8494c7d4b8f": "Das Konto-Kürzel, die Anmeldeadresse ohne https:// oder die ID, die op account list anzeigt.",
-  "53eb2caf87a62968": "Server-URL (optional)",
-  "1da83938f73d1c49": "Für die offizielle Bitwarden-Cloud leer lassen oder eine selbst gehostete Vaultwarden-URL eingeben.",
-  "455cb08bf8dff9c6": "Wert",
-  "d80eb0fbe8db13df": ["Quelle für ", ["label"]],
-  "9e4041c5f501e710": ["Tresor-Einträge für ", ["label"], " durchsuchen"],
-  "ad6ef4ada3e7db46": "Tresor-Einträge durchsuchen",
-  "74ecc10022591413": "Tresor-Einträge durchsuchen…",
-  "d9f3b43b0caae8f3": "Server nicht erreichbar",
-  "5e1345a5470b935d": "Du kannst in dieser Umgebung keine Geheimnisse prüfen",
-  "caa8ec64b0e6c62c": "Prüfen, ob das Geheimnis aufgelöst wird",
-  "30450f0f299c8add": "Geheimnis wird geprüft",
-  "924b88b8cbcda59c": "Geheimnis aufgelöst",
-  "b9142ec18aebf60f": [["label"], " fehlgeschlagen: ", ["detail"]],
-  "da2f9537da3bbaf5": [["label"], " aufgelöst"],
-  "efb19324bb4104ae": ["Referenz für ", ["label"]],
-  "7b4a7b001b62dc5e": [["label"], " prüfen"],
-  "d05f56d2129e990b": "Suchen",
-  "302ac96c2aa12d8a": "Keine passenden Einträge gefunden. Stelle sicher, dass der Tresor entsperrt ist.",
-  "5207923ffaa3ba45": ["Spracheingabe · ", ["provider"]],
-  "e9bb575498d34712": "Tresor-Sitzung:",
-  "f4c41486b4a774b1": "Keine Geheimnisanbieter konfiguriert.",
-  "ec641c6126181460": "Füge einen 1Password- oder Bitwarden-Tresor hinzu und wähle ihn dann als Quelle für eine Anbietervariable oder Relay-Zugangsdaten aus.",
-  "89f807b5e63060fe": "Kontosichtbarkeit umschalten",
-  "c65abbd37077ac5b": ["Nicht unterstützter Anbieter (", ["kind"], ")"],
-  "ba78c6716c210007": [["label"], " konnte nicht gesperrt werden"],
-  "780f93405e758d08": [["label"], " gesperrt"],
-  "5d91deb6e6c5cb88": "Bereit",
-  "2da10feda785e931": "Nicht angemeldet",
-  "bc5b6345bd95438a": "CLI fehlt",
-  "921e608e5fef7ef6": "Fehler",
-  "ba54cb17e3ff312a": ["Status von ", ["label"], " aktualisieren"],
-  "f1e4a92d9e436e77": "Die Anmeldung mit einem Bitwarden-API-Schlüssel ist über unverschlüsselte Nicht-Loopback-Verbindungen (ws://) deaktiviert.",
-  "40f517ef5fe04349": "Das Entsperren mit einem Master-Passwort ist über unverschlüsselte Nicht-Loopback-Verbindungen (ws://) deaktiviert.",
-  "6d44634e5e468243": [["label"], " auf ", ["machine"], " authentifiziert"],
-  "2bb05936e1f8feac": [["label"], " auf ", ["machine"], " entsperrt"],
-  "16036967dc7bb4b1": [
-    "Geheimnisanbieter sind auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " deaktiviert."
-  ],
-  "72a8f495ae40cd46": [
-    "Aktualisiere Onicode auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", um seine Geheimnisanbieter zu verwalten."
-  ],
-  "13d4f258e93f1dc1": "Verbinde eine Umgebung, um die Geheimnisanbieter zu verwalten, aus denen ihre Anbietervariablen lesen.",
-  "88466f5a03be2419": "Umgebungsweite Einstellung. Wähle eine Umgebung, um sie zu ändern.",
-  "528e51fd629b340f": "Anmelden (API-Schlüssel)",
-  "a62519ce18490905": "Status wird geprüft…",
-  "6000065dab7815ee": "Status prüfen",
-  "29454fd7ccb6b16b": "Sperren",
-  "001b1dd0a82b18d7": [
-    "Das Anmelden bei oder Entsperren von ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ist über unverschlüsselte Nicht-Loopback-Verbindungen (ws://) deaktiviert. Verbinden Sie sich über HTTPS, Tailscale oder einen SSH-Tunnel mit ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", um fortzufahren."
-  ],
-  "100ae635775a379a": [
-    "Bei ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " anmelden"
-  ],
-  "eeafa83cb738f5bb": [
-    "Authentifiziere die Headless-Bitwarden-CLI auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " mit deinem persönlichen API-Schlüssel. Zugangsdaten werden direkt an den Server gesendet und niemals synchronisiert."
-  ],
-  "a66dcd5fb334e570": "Die Anmeldung mit einem Bitwarden-API-Schlüssel erfordert localhost, HTTPS, Tailscale oder einen SSH-Tunnel.",
-  "9a55a35bbf505ab4": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " entsperren"
-  ],
-  "f73d994753ddb35d": [
-    "Gib dein Bitwarden-Master-Passwort ein, um die Tresor-Sitzung im Arbeitsspeicher auf",
+  "1bd02019c1ce78a4": "Broker-Host:",
+  "a836dae4eb4b48ea": [
+    "Der Bitwarden Zero-Exposure Secret Broker ist auf",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    " zu entsperren. Dein Passwort wird niemals dauerhaft gespeichert."
+    " nicht verfügbar. Er wird auf macOS- und Linux-(glibc)-Hosts unterstützt."
   ],
-  "52279fbbe27187e4": "Das Entsperren mit einem Bitwarden-Master-Passwort erfordert localhost, HTTPS, Tailscale oder einen SSH-Tunnel.",
-  "a1d5240b86fa28ba": "Master-Passwort",
-  "3a1f900f9fb2ab93": "Tresor entsperren",
-  "086f5a6d6476d383": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " entfernen?"
-  ],
-  "0d5b3b39f92c04e4": "Anbieter entfernen",
-  "7702fc857b2ebb7c": [
-    "Nichts liest aus ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Die Geheimnisse selbst bleiben unberührt."
-  ],
-  "e01682f8bd5db19f": [
-    "Diese lesen aus ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " und werden geleert. Die Geheimnisse selbst bleiben unberührt."
-  ],
+  "7424bed11fdbed14": "Verbinde eine Umgebung, um Bitwarden-Geheimnisse und Zero-Exposure-Leases zu verwalten.",
   "1c683ad0ce1116f0": "Erlaubt",
   "a7074e485249126d": "Nicht gewährt",
   "32659cddbd37d220": "Diese Berechtigungen gelten für deine aktive Route. Andere Routen können andere Berechtigungen haben.",
@@ -21715,6 +21665,7 @@
   "797e1de9bb2deae5": "Sieh deine Agenten und importiere Projekte.",
   "4caaafb5bd6e5556": "Rechtliches",
   "e5be79f0e6294efc": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die Onicode verwendet.",
+  "bfd4ecb7c3b3287e": "Downloads öffnen",
   "cbf6a6bbc17e75e1": "Einen Hinweis anzeigen, wenn ein anderer Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet, während die App aktiv ist.",
   "83ca942c7163904f": "Gleiche Repositorys aus verschiedenen Umgebungen zusammenfassen.",
   "609da998ca13521e": "Reihenfolge der Projekte in der Projektauswahl der Seitenleiste und in der Befehlspalette.",
@@ -22117,6 +22068,7 @@
   "909dedb0e298ed7c": "Aus einem Git-Repository, der skills.sh-Registry oder einem Ordner in dieser Umgebung.",
   "c317fa79a76d4963": "Quelle",
   "a5898eda29cd6161": "skills.sh durchsuchen",
+  "d05f56d2129e990b": "Suchen",
   "c2012eda0b042861": "Keine passenden Skills.",
   "aea955d43377a7fc": "Snapshots werden geprüft…",
   "47c140553625f808": "Auf dieser Plattform nicht unterstützt.",
@@ -22340,6 +22292,7 @@
     "-Host verwendet, oder schalte einen Host aus."
   ],
   "9e8b725de0072098": "Angemeldet als",
+  "daf8daec701f0863": "Konto",
   "ecb9684abcb07322": [
     "Aktives ",
     {
@@ -22869,6 +22822,7 @@
   ],
   "970b485c0df86bbd": "Profilname",
   "455f4c6b1b3f320e": "Wird auf jedem Gerät angezeigt, das dieses Profil verwendet.",
+  "bb3d45845cb2f870": "Persönlich",
   "f2628f7853e3ec0f": "Zugangsdaten synchronisieren",
   "2ed1780299414e17": "Ende-zu-Ende-verschlüsselte Synchronisierung für Provider-API-Schlüssel und OAuth-Tokens, MCP-Header/Umgebungsvariablen und OAuth-Anmeldungen, Quellcode-Tokens und Sprachschlüssel.",
   "0771981219f2d8d2": "Immer aktiver Hub",
@@ -23345,6 +23299,7 @@
   "93bcc448d9f131d0": "Bedienelemente der Seitenleiste",
   "5351d8c32e601f49": "Auswahl in der Seitenleiste",
   "4206a8260db40259": "Terminal-Hintergrund",
+  "921e608e5fef7ef6": "Fehler",
   "f9dacebb4b0c056b": [
     "„",
     ["label"],
@@ -23411,6 +23366,7 @@
   "c73043c3d17a89c8": "Design-Editor minimieren",
   "0a6804469217ea0e": "Design-Editor schließen",
   "b1aab7dd48680521": ["Mit „", ["label"], "“ zusammenführen"],
+  "bfea440b9c1f4c9d": "Änderungen speichern",
   "741da9176f6828c5": "Helle Palette hinzufügen",
   "4ab1ca1cbcc0fcf8": "Dunkle Palette hinzufügen",
   "f2ba1c687d850d82": "Name des Designs",
@@ -23515,6 +23471,7 @@
   "4b88979cfa4d7ef5": ["Design ", ["label"], " verwenden, aktuell aktiv"],
   "e05b29979ff43021": ["Design ", ["label"], " verwenden"],
   "8dbf2dcb39fe9180": [["label"], " duplizieren"],
+  "96f46fc6fb6f61f4": [["label"], " bearbeiten"],
   "8244be81de37ed4b": [["label"], " exportieren"],
   "e49961fa6e1aa29c": ["Designs aus ", ["collectionLabel"], " entfernen"],
   "17c9ab9aeaeaba26": [["label"], " entfernen"],
@@ -23702,6 +23659,13 @@
   "2a942f0bc16dcc63": "HTTP-Kontingentquelle",
   "d0c48c036ea14b08": [["name"], " · Deaktiviert"],
   "c792e744936dbe1b": "HTTP-Quelle hinzufügen",
+  "086f5a6d6476d383": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " entfernen?"
+  ],
   "4032a03ee5301037": "Die gespeicherte Verbindung und ihre Zugangsdaten werden aus dieser Umgebung entfernt.",
   "d4d5c3f7ad6081dc": "Automatisch",
   "48127190ce8060ad": "Tippen zum Umschalten, halten zum Sprechen",
@@ -23763,6 +23727,7 @@
   "466fedece1f482ae": "Modell",
   "49948e775d2c43a0": ["Diese Umgebung kann kein Audio transkribieren: ", ["reason"], "."],
   "a00f790f49e96b07": "Nicht heruntergeladen",
+  "5d91deb6e6c5cb88": "Bereit",
   "75aebd806f505fd2": "Das Modell konnte nicht heruntergeladen werden",
   "2a1064967909956d": "Das Modell konnte nicht ausgewählt werden",
   "7093490e3e3d7f13": "Genaueste",
@@ -23806,6 +23771,8 @@
   "4aff6a945816a99f": "Namen und Begriffe in deiner Schreibweise, auf diesem Gerät gespeichert.",
   "745975a3581da25c": "Transkripte bereinigen",
   "5d9225bd1bc83965": "Standardmäßig aus. Sendet das Transkript und angrenzenden Entwurfstext, nie Audio, an das Bereinigungsmodell.",
+  "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
+  "50b334d6f70f8d11": "Originalaudio",
   "c24ee4d1a8a1787a": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste.",
   "6b881c141776e1a9": "Tastenkürzel zum Diktieren",
   "e8cf331376ab432d": "Modus des Tastenkürzels zum Diktieren",
@@ -24086,6 +24053,7 @@
   ],
   "a13bf104e9658b64": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um diese Überschreibung zurückzusetzen.",
   "ccbf9b85953438d9": "Verbinde die Umgebungen, um diese Überschreibungen zurückzusetzen.",
+  "dc82fe53ac351523": "Diese Einstellung gibt es in der Onicode-Version dieser Umgebung nicht mehr.",
   "bb07d11abf370eed": "Details zur Hintergrundrichtlinie",
   "c0b6755ebd063022": "Überschreibung auf Standard zurücksetzen",
   "e84e6c201ab89df1": "Auf übernommenen Wert zurücksetzen",
@@ -24119,7 +24087,6 @@
   "bc8eac5a8919c85d": "Wartung",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Info",
-  "c9fdb65e43b1029c": "Spracheingabe",
   "b9bb3d505fb6423f": "Versionskontrolle & Issues",
   "b5833e5aa46f8faa": "Freigabe & Zugriff",
   "aba29d437ae25c42": "Präferenzen",
@@ -24174,6 +24141,7 @@
   "97159b8f9c3349a4": "nutzung kontingent rate limit zurücksetzen wiederherstellen fortsetzen",
   "cac7d70a0cd22347": "ausblenden einklappen laufende überwachende threads posteingang seitenleiste in arbeit ablage",
   "743dda5e37bdd614": "beta ordner projektbaum klassische seitenleiste",
+  "5e44213d3518a6cd": "beta gruppe zusammengehörige threads seitenleiste rechner zur Gruppe hinzufügen in Gruppe verschieben organisieren nach Thema Projekte Forks Subagenten",
   "43eeee8c6cc810b8": "beta schlichte seitenleiste ordner zeilen mehrzeilig branch pull request details",
   "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster",
   "87826b0c9c56666e": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat zen nur endgültige antworten",
@@ -24343,10 +24311,8 @@
   "dcb869c6a04805cc": "export import oniprofile enc passphrase notfallwiederherstellung saubere epoche",
   "7d3bbd58b76cb2b1": "Repository-Sync-Zuordnungen",
   "ccaacda7beae9ba4": "repo zuordnungen fest remote binden trennen checkout geteiltes repo",
-  "f820aa6f07a35735": "Geheimnisanbieter",
-  "0742fdf920a460db": "1password bitwarden tresor bw op zugangsdaten api schlüssel entsperren sperren",
-  "1530004d22f67c92": "Geheimnisanbieter hinzufügen",
-  "497f762abd2a7481": "neu 1password bitwarden tresor bw op cli konto server url",
+  "821a333f0704b54c": "Bitwarden Secret Broker",
+  "0872167d584e5fc2": "bitwarden zero exposure broker tresor geheimnisse zugangsdaten touch id face id lease nachtpass",
   "32649709cb8bbe90": "notizen merken agenten gespeichert vorlieben feedback claude code codex gedächtnis import",
   "9a4d81660c8f61be": "konsolidieren zusammenführen doppelt duplikate veraltet notizen geplante aufgabe",
   "3ef2f40a87c9dfca": "Archivierte Threads",
@@ -24478,6 +24444,17 @@
     ]
   ],
   "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
+  "9440a93941cd8f94": "Wird eingerichtet",
+  "9d97a7f9e1151ede": "Ziel",
+  "a64bf8a49e0b84ca": "Arbeitet",
+  "9842880493c5d4b3": "Wartet",
+  "4e36ecfa529e06a6": "Genehmigung",
+  "853f8ef3cf7eddc8": "Eingabe",
+  "2b33fbdee40824e8": "Braucht dich",
+  "4e2cda7e59c8b279": "Limitiert",
+  "f2c2d92538d121a6": "Fehlgeschlagen",
+  "615d2fdc0a93bb24": "Aufgeweckt",
+  "3289313a9cc92802": "Fertig",
   "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
   "e63f39d2dec63ede": "Gruppe loslösen",
   "9f574222c0dc9b59": "Gruppe anheften",
@@ -24513,16 +24490,6 @@
   ],
   "5b43574dce682f85": "Fehler aufgetreten",
   "f923e3ed6cf7fd31": "Thread zurückstellen",
-  "9440a93941cd8f94": "Wird eingerichtet",
-  "9d97a7f9e1151ede": "Ziel",
-  "a64bf8a49e0b84ca": "Arbeitet",
-  "9842880493c5d4b3": "Wartet",
-  "4e36ecfa529e06a6": "Genehmigung",
-  "853f8ef3cf7eddc8": "Eingabe",
-  "4e2cda7e59c8b279": "Limitiert",
-  "f2c2d92538d121a6": "Fehlgeschlagen",
-  "615d2fdc0a93bb24": "Aufgeweckt",
-  "3289313a9cc92802": "Fertig",
   "915c92ecde05b381": "Ausstehend",
   "5d951bbad16901a1": "Angeheftet",
   "3c63a2b469ed60dc": [
@@ -24629,6 +24596,7 @@
   "c6463f8a590d28c9": ["Onicode ", ["version"], " ist bereit"],
   "14eb31f3eb6dda11": "Aktualisieren",
   "c6e4645356d7463a": "Wenn du es so lässt, startet Onicode neu und aktualisiert sich, während du weg bist.",
+  "430e1cb20d083490": ["Aktualisiere Onicode auf diesem Computer manuell auf ", ["version"], "."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Versionshinweise zum Update",
   "9dd53d8800e2c835": "Intel-Build auf Apple Silicon",
@@ -25068,12 +25036,9 @@
   "59e6cdf357f52c19": "Die Linie zeigt, wo gleichmäßiger Verbrauch läge.",
   "82f94ffdb2c10992": "Ein Reset-Guthaben verwenden?",
   "2ddc8e12899a5f25": "Guthaben verwenden",
-  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Tarif",
   "424d7c2e4a55f637": "Pool",
   "542b6cc324265cb6": "Über",
-  "1d28859f957f9a4b": "Verbraucht",
-  "b542cf2e60ab1a0a": "Übrig",
   "d842db45f35ec58e": "Zurücksetzung",
   "e686e0ac1986b577": "Gleichmäßiges Tempo",
   "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
@@ -25302,6 +25267,7 @@
   "8a51da6d48b38844": "Cache-Schreiben",
   "0d0ebe731397aaf5": "Ausgabe",
   "1ba73c78066f8f9d": "Sonstiges",
+  "df402692553d8fd4": "Sonstige Ausgabe",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Schnell",
   "b451c62a2d45932a": "Ultraschnell",
@@ -25939,122 +25905,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
-  "2538540e3b2f58ed": "Schlichte Seitenleiste einschalten",
-  "f123603fdca4349c": "Checks fehlgeschlagen",
-  "f73f0112ae73e143": "Dein Review",
-  "a96d64f451f486ff": "Checks laufen",
-  "c4da46c1c7f9360f": "Review erforderlich",
-  "8bab2d861adc005b": "Bereit zum Mergen",
-  "6b283ade3bc91978": "Checks erfolgreich",
-  "a3d03da7c8b9912e": [
-    "verknüpft",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " verknüpft"],
-        "other": [["count"], " verknüpft"]
-      }
-    ]
-  ],
-  "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " offen"],
-        "other": [["count"], " offen"]
-      }
-    ]
-  ],
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " möchte mergen in ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4d6f7abb7c73b034": "Stack",
-  "0c48e9d021669ff5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "term",
-            "select",
-            {
-              "cr": [["count"], " Änderungsanfrage"],
-              "mr": [["count"], " Merge Request"],
-              "other": [["count"], " Pull Request"]
-            }
-          ]
-        ],
-        "other": [
-          [
-            "term",
-            "select",
-            {
-              "cr": [["count"], " Änderungsanfragen"],
-              "mr": [["count"], " Merge Requests"],
-              "other": [["count"], " Pull Requests"]
-            }
-          ]
-        ]
-      }
-    ]
-  ],
-  "df402692553d8fd4": "Sonstige Ausgabe",
-  "163de303cac06994": "Wähle in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
-  "5e44213d3518a6cd": "beta gruppe zusammengehörige threads seitenleiste rechner zur Gruppe hinzufügen in Gruppe verschieben organisieren nach Thema Projekte Forks Subagenten",
-  "ae5217891f33d8de": "24 Std. Agentenzugriff",
-  "e2e8254c030c566c": "Vor Agent verborgen",
-  "a1cf50ddc345b7f3": "Archivierte Threads durchsuchen",
-  "17465962a6b31078": "Keine passenden archivierten Threads",
-  "bf48d23c0e9359d6": "Versuch einen anderen Titel, ein anderes Projekt oder eine andere Umgebung.",
-  "dff03ea9a1e7f90c": "Rechtes Panel schließen",
-  "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
-  "c38ec1ad5100c82e": "Manuelles Update erforderlich",
-  "bfd4ecb7c3b3287e": "Downloads öffnen",
-  "430e1cb20d083490": ["Aktualisiere Onicode auf diesem Computer manuell auf ", ["version"], "."],
-  "902921ef8be25448": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von Onicode zählen.",
-  "548991cdbcfca669": [
-    "Lokale Agenten und ihre Tools nutzen etwa ",
-    ["usage"],
-    ". macOS kann diesen Speicher zu Onicode zählen."
-  ],
-  "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
-  "86e2b95d33827ca8": "Spracheinstellungen",
-  "fb3692e31c480e22": "Audio aufnehmen",
-  "2d65ecab1d4b2e9e": "Audiovorschau",
-  "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
-  "50b334d6f70f8d11": "Originalaudio",
-  "3ea437f214bc0c1d": "Zurück",
-  "dc82fe53ac351523": "Diese Einstellung gibt es in der Onicode-Version dieser Umgebung nicht mehr.",
-  "cb0cedce492117a7": "Aus dem Cache",
-  "280f5129804c69ed": [["label"], " (optional)"],
-  "cb6e80b32c4159b4": "Einreihen",
-  "a49146194dd37d55": "Wartet, bis die aktuelle Runde endet, und startet dann eine neue Runde.",
-  "db00c929f2ff47c0": "Umlenken oder starten",
-  "8f978068b714399f": "Lenkt die aktuelle Runde um, wenn sie neue Eingaben annehmen kann. Andernfalls verhält es sich wie „Einreihen“, das eine neue Runde startet, wenn der Thread inaktiv ist.",
-  "7434809c62781474": "In Warteschlange",
-  "bbf04c5214fca9bb": "Zustellung",
-  "4b4347a583a51a97": "Braucht dich",
-  "2b33fbdee40824e8": "Braucht dich",
-  "94d9357656f20c22": ["Wartet auf dich · ", ["tasks"]],
-  "b1ce6149856a7fd3": "Wartet auf dich"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

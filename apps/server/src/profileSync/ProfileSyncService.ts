@@ -1691,9 +1691,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                   ...(input.payload.shareableConfig !== undefined
                     ? { shareableConfig: input.payload.shareableConfig }
                     : {}),
-                  ...(input.payload.secretReferences !== undefined
-                    ? { secretReferences: input.payload.secretReferences }
-                    : {}),
                   ...(input.resolveShadowedNative !== undefined
                     ? { resolveShadowedNative: input.resolveShadowedNative }
                     : {}),
@@ -3232,9 +3229,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             if (shouldDiffSetting("usageLimitSources")) {
               yield* appendMissingTombstones("usage-source");
             }
-            if (shouldDiffSetting("secretProviders")) {
-              yield* appendMissingTombstones("secret-provider");
-            }
             if (shouldDiffSetting("deviceHosts")) {
               yield* appendMissingTombstones("device-host", (k) => k.startsWith("ssh/"));
             }
@@ -3792,7 +3786,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     "keybinding",
     "text-generator",
     "usage-source",
-    "secret-provider",
     "source-control-exec",
     "device-host",
     "issue-tracker-account",
@@ -8824,8 +8817,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             key === "textGenerators" ||
             key === "usageLimitSources" ||
             key === "easDeviceHosts" ||
-            key === "farmDeviceHosts" ||
-            key === "secretProviders",
+            key === "farmDeviceHosts",
         );
       if (shouldPublishCredentials) {
         yield* publishLocalCredentials(ctx, {

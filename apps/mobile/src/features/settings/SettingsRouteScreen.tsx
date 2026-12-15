@@ -26,7 +26,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusPill } from "../../components/StatusPill";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useProfileSyncFleetSummary } from "../../state/profileSync";
-import { offersSecretProviderLifecycle } from "../../state/secretProviders";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -269,9 +268,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
-        page("SettingsSecretProviders", { ios: "lock", android: "lock" }, gt`Secret providers`, {
-          disabled: !selectedTargets.some((target) =>
-            offersSecretProviderLifecycle(target.serverConfig),
+        page("SettingsSecretProviders", { ios: "lock", android: "lock" }, gt`Secrets`, {
+          disabled: !selectedTargets.some(
+            (target) => target.serverConfig?.environment.capabilities.secretBroker === true,
           ),
         }),
         page("SettingsInstructions", "doc.text", gt`Instructions`, {

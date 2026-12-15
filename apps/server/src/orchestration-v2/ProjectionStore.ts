@@ -4436,7 +4436,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         )
                       )
                       -- Read the intent through a second cursor. Naming item.payload_json in this
-                      -- filter stops the window index of migration 170 from covering a scan.
+                      -- filter stops the window index of migration 171 from covering a scan.
                       AND (
                         SELECT ${payloadField("input.payload_json", "$.inputIntent")}
                         FROM orchestration_v2_projection_turn_items AS input
@@ -4483,7 +4483,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND request.type = 'run_interrupt_request' AND request.status <> 'cancelled'
                       )
                     )`;
-      // eligible_scan is eligible read from migration 170's window index, which holds every column
+      // eligible_scan is eligible read from migration 171's window index, which holds every column
       // a scan by ordinal reads. Through the 055 index each row scanned costs a table read.
       const eligible = sql`WITH eligible AS NOT MATERIALIZED (${eligibleItems()}),
         eligible_scan AS NOT MATERIALIZED (${eligibleItems(
@@ -4843,7 +4843,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
                   ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
-                  -- Migration 170's fold index holds these two expressions as spelled here. Work
+                  -- Migration 171's fold index holds these two expressions as spelled here. Work
                   -- rows are then read from the index alone, and their tool output stays on disk.
                   CASE WHEN item.type = 'dynamic_tool' AND json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
