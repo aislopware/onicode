@@ -9872,3 +9872,4 @@ f1e39a7081	take	Ported ODP text-box list numbering using TestArchive (zero JSZip
 a902a2e3c9	take	fix(shared): respect Indic sentence endings in Read Aloud (#56355)
 345d1994c0	take	fix(server): preview typing no longer reports success when a keydown removes the field (#56360)
 237fc1f7ad	take	Pinned ProjectionStore status/active-item indexes preserving Cold Payloads payloadField
+8070f34bca	take	fix(server): agent recordings report an encoder crash instead of a raw Playwright error (#56370)
