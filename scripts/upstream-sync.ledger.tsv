@@ -9169,3 +9169,4 @@ da89351987	take	kept Onicode escaped-quote remote test case alongside new UTF-8 
 04497843fb	take	fix(web): copying a compact raw HTML div after text keeps it on its own line (#54831)
 3fef0d0625	take	fix(web): Tab and Shift+Tab indent every selected list line in the composer (#54832)
 2a5a659c7c	take	fix(web): themes whose names differ only in a non-Latin script no longer share an id (#54839)
+0736ce0d68	take	fix(web): right-to-left browser profile names read right to left (#54828)
