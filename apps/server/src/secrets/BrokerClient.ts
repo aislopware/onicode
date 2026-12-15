@@ -332,6 +332,9 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
         ? overrideSocketPath
         : undefined;
     }
+    if (env.ONICODE_SECRET_BROKER_ENABLED?.trim() === "0") {
+      return undefined;
+    }
     const explicitSocket = env.ONICODE_BROKER_SOCKET?.trim();
     if (explicitSocket) {
       if (yield* fs.exists(explicitSocket).pipe(Effect.orElseSucceed(() => false))) {
@@ -381,7 +384,7 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
       return yield* new SecretBrokerRpcError({
         code: "broker_unavailable",
         detail:
-          "Onicode Zero-Exposure Secret Broker is not running. Check Settings -> Secrets or install the isolated daemon with `sudo onicode-broker install`.",
+          "Onicode Zero-Exposure Secret Broker is not running. Check Settings -> Secrets or install the isolated daemon with `sudo onicode-broker install --client-uid $(id -u)`.",
       });
     }
     return yield* Effect.tryPromise({

@@ -351,6 +351,14 @@ function ZeroExposureLeaseCard(props: {
       </div>
 
       <div className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-muted/30 p-3 text-xs">
+        {verifiedPreview && verifiedPreview.verifiedItems.length > 0 ? (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted-foreground">{gt`Secret item`}</span>
+            <span className="font-medium text-foreground">
+              {verifiedPreview.verifiedItems.join(", ")}
+            </span>
+          </div>
+        ) : null}
         <div className="flex items-center justify-between gap-2">
           <span className="text-muted-foreground">{gt`Exposure`}</span>
           <span className="font-medium text-foreground">{wysiwys.exposureLabel}</span>

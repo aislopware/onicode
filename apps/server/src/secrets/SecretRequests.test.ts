@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -951,6 +952,65 @@ it.effect(
             // Revocation cleans up durable SQLite lease row.
             yield* service.forgetGrant("g_durable_456");
             assert.isTrue(Option.isNone(yield* service.savedLease({ threadId, turnItemId })));
+          }),
+        { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
+      );
+    }),
+);
+
+it.effect(
+  "rolls back the broker grant and fails with store_failed when durable lease metadata persistence fails",
+  () =>
+    Effect.gen(function* () {
+      const revokedGrants: Array<string> = [];
+      const brokerLayer = Layer.succeed(BrokerClient.BrokerClient, {
+        pushDecision: () =>
+          Effect.succeed({
+            status: "granted" as const,
+            grantId: "g_rollback_789",
+            callerToken: "tok_rollback",
+            expiresAt: 2_000_000_000,
+            env: { CF_TOKEN: "oni_sec_v1_placeholder" },
+          }),
+        revokeGrant: (grantId: string) => {
+          revokedGrants.push(grantId);
+          return Effect.succeed({ revoked: true });
+        },
+      } as unknown as BrokerClient.BrokerClient["Service"]);
+
+      // Provide a SQLite database without the secret_request_leases table to trigger an INSERT error.
+      const brokenSqlLayer = SqlitePersistence.layerMemory;
+      const sqlServices = yield* Layer.build(brokenSqlLayer);
+      const sharedSqlLayer = Layer.succeedContext(sqlServices);
+      // Drop the table so INSERT INTO secret_request_leases fails deterministically.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DROP TABLE secret_request_leases`;
+      }).pipe(Effect.provide(sharedSqlLayer));
+
+      yield* withService(
+        ({ service, dispatched }) =>
+          Effect.gen(function* () {
+            const err = yield* service
+              .answer({
+                threadId,
+                turnItemId,
+                answer: {
+                  type: "sealed_lease",
+                  brokerRequestId: "broker-req-1",
+                  signedDecisionB64: "c2lnbmVk",
+                  itemLabel: "Cloudflare",
+                },
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(err.reason, "store_failed");
+            assert.deepStrictEqual(revokedGrants, ["g_rollback_789"]);
+            assert.strictEqual(dispatched.length, 0);
+            assert.isTrue(
+              Option.isNone(
+                yield* service.callerTokenForGrant({ grantId: "g_rollback_789", threadId }),
+              ),
+            );
           }),
         { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
       );

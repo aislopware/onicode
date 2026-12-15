@@ -176,44 +176,44 @@ const make = Effect.gen(function* () {
     { readonly threadId: string; readonly callerToken: string }
   >();
 
-  const persistLeaseMetadata = Effect.fn("SecretRequests.persistLeaseMetadata")(function* (
-    threadId: ThreadId,
-    turnItemId: string,
-    summary: SavedLeaseSummary,
-  ) {
-    leasesByCard.set(`${threadId}\u0000${turnItemId}`, summary);
-    // Keep callerToken strictly in server RAM — never persist credentials to SQLite.
-    if (summary.callerToken !== undefined) {
-      callerTokensByGrant.set(summary.grantId, {
-        threadId,
-        callerToken: summary.callerToken,
-      });
-    }
-    if (Option.isNone(sqlOpt)) return;
-    const envJson = yield* encodeEnvJson(summary.env).pipe(Effect.orElseSucceed(() => "{}"));
-    yield* sqlOpt.value`
-      INSERT INTO secret_request_leases (
-        thread_id,
-        turn_item_id,
-        grant_id,
-        env_json,
-        expires_at,
-        saved_at_ms
-      ) VALUES (
-        ${threadId},
-        ${turnItemId},
-        ${summary.grantId},
-        ${envJson},
-        ${summary.expiresAt ?? null},
-        ${summary.savedAtMs}
-      )
-      ON CONFLICT(thread_id, turn_item_id) DO UPDATE SET
-        grant_id = excluded.grant_id,
-        env_json = excluded.env_json,
-        expires_at = excluded.expires_at,
-        saved_at_ms = excluded.saved_at_ms
-    `.pipe(Effect.ignore);
-  });
+  const persistLeaseMetadata = Effect.fn("SecretRequests.persistLeaseMetadata")(
+    function* (threadId: ThreadId, turnItemId: string, summary: SavedLeaseSummary) {
+      if (Option.isSome(sqlOpt)) {
+        const envJson = yield* encodeEnvJson(summary.env);
+        yield* sqlOpt.value`
+        INSERT INTO secret_request_leases (
+          thread_id,
+          turn_item_id,
+          grant_id,
+          env_json,
+          expires_at,
+          saved_at_ms
+        ) VALUES (
+          ${threadId},
+          ${turnItemId},
+          ${summary.grantId},
+          ${envJson},
+          ${summary.expiresAt ?? null},
+          ${summary.savedAtMs}
+        )
+        ON CONFLICT(thread_id, turn_item_id) DO UPDATE SET
+          grant_id = excluded.grant_id,
+          env_json = excluded.env_json,
+          expires_at = excluded.expires_at,
+          saved_at_ms = excluded.saved_at_ms
+      `;
+      }
+      leasesByCard.set(`${threadId}\u0000${turnItemId}`, summary);
+      // Keep callerToken strictly in server RAM — never persist credentials to SQLite.
+      if (summary.callerToken !== undefined) {
+        callerTokensByGrant.set(summary.grantId, {
+          threadId,
+          callerToken: summary.callerToken,
+        });
+      }
+    },
+    Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+  );
 
   const deleteLeaseMetadata = Effect.fn("SecretRequests.deleteLeaseMetadata")(function* (
     threadId: ThreadId,
@@ -353,7 +353,7 @@ const make = Effect.gen(function* () {
             env: decision.env ?? {},
             ...(decision.expiresAt === undefined ? {} : { expiresAt: decision.expiresAt }),
             savedAtMs: yield* Clock.currentTimeMillis,
-          });
+          }).pipe(Effect.tapError(() => rollbackLease));
         }
         yield* Metrics.increment(Metrics.secretLeasesTotal, {
           outcome: secretStatus === "saved" ? "granted" : "declined",

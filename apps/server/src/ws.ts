@@ -4102,7 +4102,11 @@ export const layerWsRpc = (
           requireSecretBroker.pipe(
             Effect.flatMap((broker) => broker.adminActionSigned(input.signedActionB64)),
             Effect.tap((res) =>
-              res.action === "revoke_all" ? secretRequests.forgetAllGrants : Effect.void,
+              res.action === "revoke_all"
+                ? secretRequests.forgetAllGrants
+                : res.action === "revoke_grant" && res.grantId !== undefined
+                  ? secretRequests.forgetGrant(res.grantId)
+                  : Effect.void,
             ),
           ),
         [WS_METHODS.secretBrokerShredOvernightPass]: (input) =>
@@ -4132,8 +4136,18 @@ export const layerWsRpc = (
               }),
         [WS_METHODS.secretBrokerApproverPair]: (input) =>
           requireSecretApprover.pipe(Effect.flatMap((approver) => approver.pair(input))),
-        [WS_METHODS.secretBrokerApproverSync]: (input) =>
-          requireSecretApprover.pipe(Effect.flatMap((approver) => approver.syncVault(input))),
+        [WS_METHODS.secretBrokerApproverSync]: Effect.fnUntraced(function* (input) {
+          const resolvedUnlockTransport = yield* resolveUnlockTransport;
+          if (!BitwardenDriver.isSecureBitwardenUnlockTransport(resolvedUnlockTransport)) {
+            return yield* new SecretBrokerRpcError({
+              code: "insecure_transport",
+              detail:
+                "Bitwarden vault sync is refused over plaintext non-loopback connections. Connect over localhost, HTTPS/WSS, Tailscale, or an SSH tunnel.",
+            });
+          }
+          const approver = yield* requireSecretApprover;
+          return yield* approver.syncVault(input);
+        }),
         [WS_METHODS.secretBrokerApproverListScope]: (_input) =>
           requireSecretApprover.pipe(Effect.flatMap((approver) => approver.listScope)),
         [WS_METHODS.secretBrokerApproverPreview]: (input) =>

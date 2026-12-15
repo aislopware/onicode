@@ -148,6 +148,7 @@ describe("ApproverClient", () => {
         let brokerMode: "managed" | "isolated" = "managed";
         let approverEnrolled = false;
         let cardPending = true;
+        let publishCatalogSaved = true;
         let pairConfirmCalls = 0;
         const publishedCatalogs: Array<string> = [];
         const answeredCards: Array<{
@@ -204,7 +205,11 @@ describe("ApproverClient", () => {
           },
           publishCatalogSigned: (b64: string) => {
             publishedCatalogs.push(b64);
-            return Effect.succeed({ saved: true, itemCount: 2, updatedAt: 1700000200 });
+            return Effect.succeed({
+              saved: publishCatalogSaved,
+              itemCount: 2,
+              updatedAt: 1700000200,
+            });
           },
           createOvernightPassSigned: () =>
             Effect.succeed({ passId: "pass_1", expiresAt: 1999999999 }),
@@ -301,7 +306,20 @@ describe("ApproverClient", () => {
           });
           assert.strictEqual(syncRes.catalogItemCount, 2);
           assert.isTrue(syncRes.published);
+          assert.strictEqual(syncRes.publishStatus, "published");
           assert.deepStrictEqual(publishedCatalogs, ["c2lnbmVkX2NhdA"]);
+
+          // 6b. When broker declines to save the catalog, publishStatus reports "failed" with a warning.
+          publishCatalogSaved = false;
+          const failedPubRes = yield* approver.syncVault({
+            serverUrl: "https://vault.bitwarden.com",
+            auth: { kind: "password", email: "alice@example.com", masterPassword: "good-password" },
+            publishToBroker: true,
+          });
+          assert.isFalse(failedPubRes.published);
+          assert.strictEqual(failedPubRes.publishStatus, "failed");
+          assert.isTrue(failedPubRes.warnings.length > 0);
+          publishCatalogSaved = true;
 
           // 7. Preview cryptographically decodes bound cipher_id so Desktop omits selectedCipherId.
           const previewRes = yield* approver.preview({ signedDescriptorB64: "ZGVzYw" });

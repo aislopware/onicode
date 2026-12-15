@@ -510,11 +510,19 @@ const make = Effect.fn("ApproverClient.make")(function* () {
 
           let published = false;
           warnings.push(...(syncData.warnings ?? []));
+          const attemptedPublish = Boolean(syncData.signed_catalog_publish_b64);
           if (syncData.signed_catalog_publish_b64) {
             const pubResult = yield* broker
               .publishCatalogSigned(syncData.signed_catalog_publish_b64)
               .pipe(
-                Effect.map((r) => r.saved),
+                Effect.map((r) => {
+                  if (!r.saved) {
+                    warnings.push(
+                      "Synced locally, but the broker declined to save the signed catalog.",
+                    );
+                  }
+                  return r.saved;
+                }),
                 Effect.catch((err) => {
                   warnings.push(`Synced locally, but broker catalog publish failed: ${err.detail}`);
                   return Effect.succeed(false);
@@ -529,13 +537,21 @@ const make = Effect.fn("ApproverClient.make")(function* () {
             mode,
           });
 
+          const publishStatus = published
+            ? "published"
+            : attemptedPublish
+              ? "failed"
+              : syncData.publish_status === "published"
+                ? "skipped"
+                : (syncData.publish_status ?? "skipped");
+
           return {
             serverUrl: syncData.server_url,
             syncedAt: syncData.synced_at,
             catalogItemCount: syncData.catalog_items?.length ?? 0,
             warnings,
             published,
-            publishStatus: published ? "published" : (syncData.publish_status ?? "skipped"),
+            publishStatus,
           };
         }),
       );

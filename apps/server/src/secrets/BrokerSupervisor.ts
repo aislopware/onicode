@@ -242,6 +242,7 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
   const supervisorFiberRef = yield* Ref.make<Option.Option<Fiber.Fiber<void, never>>>(
     Option.none(),
   );
+  const ownsManagedChildRef = yield* Ref.make<boolean>(false);
   const exhaustedUntilMsRef = yield* Ref.make<number>(0);
   const managedSocketInfoRef = yield* Ref.make<
     Option.Option<{
@@ -346,13 +347,17 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
   const stopManagedSupervisor = Effect.gen(function* () {
     const fiber = yield* Ref.getAndSet(supervisorFiberRef, Option.none());
     const socketInfo = yield* Ref.get(managedSocketInfoRef);
+    const wasOwned = yield* Ref.get(ownsManagedChildRef);
     if (Option.isSome(fiber)) {
       yield* Fiber.interrupt(fiber.value);
-      if (Option.isSome(socketInfo)) {
-        yield* fs.remove(socketInfo.value.socketPath, { force: true }).pipe(Effect.ignore);
+      const stillOwned = yield* Ref.getAndSet(ownsManagedChildRef, false);
+      if (wasOwned || stillOwned) {
+        if (Option.isSome(socketInfo)) {
+          yield* fs.remove(socketInfo.value.socketPath, { force: true }).pipe(Effect.ignore);
+        }
+        yield* fs.remove(activeSocketPointerPath, { force: true }).pipe(Effect.ignore);
+        yield* recordLifecycleMetric("managed", "stopped");
       }
-      yield* fs.remove(activeSocketPointerPath, { force: true }).pipe(Effect.ignore);
-      yield* recordLifecycleMetric("managed", "stopped");
     }
   });
 
@@ -419,18 +424,36 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
 
     while (true) {
       // Probe before unlinking so a second server sharing stateDir never deletes a live broker's socket.
-      const existingStatus = (yield* fs
-        .exists(managedSocketPath)
-        .pipe(Effect.orElseSucceed(() => false)))
-        ? yield* probeBrokerSocket(managedSocketPath)
-        : null;
-      if (existingStatus !== null) {
+      const pointerSocketPath = yield* fs.readFileString(activeSocketPointerPath).pipe(
+        Effect.map((raw) => raw.trim()),
+        Effect.map((trimmed) => (trimmed.length > 0 ? trimmed : null)),
+        Effect.orElseSucceed(() => null),
+      );
+      const probeCandidates = [
+        managedSocketPath,
+        ...(pointerSocketPath !== null && pointerSocketPath !== managedSocketPath
+          ? [pointerSocketPath]
+          : []),
+      ];
+      let adoptedSocket: { readonly socketPath: string; readonly status: RawBrokerStatus } | null =
+        null;
+      for (const candidate of probeCandidates) {
+        if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+          const status = yield* probeBrokerSocket(candidate);
+          if (status !== null) {
+            adoptedSocket = { socketPath: candidate, status };
+            break;
+          }
+        }
+      }
+      if (adoptedSocket !== null) {
+        yield* Ref.set(ownsManagedChildRef, false);
         const adoptedSnapshot: BrokerSupervisorSnapshot = {
           mode: "managed",
-          socketPath: managedSocketPath,
-          runningVersion: existingStatus.version ?? null,
-          runningProtocolVersion: existingStatus.protocolVersion ?? null,
-          runningBinarySha256: existingStatus.binarySha256 ?? null,
+          socketPath: adoptedSocket.socketPath,
+          runningVersion: adoptedSocket.status.version ?? null,
+          runningProtocolVersion: adoptedSocket.status.protocolVersion ?? null,
+          runningBinarySha256: adoptedSocket.status.binarySha256 ?? null,
           bundledBinaryPath: meta.bundledBinaryPath,
           bundledBinarySha256: meta.bundledBinarySha256,
           shimBinaryPath: meta.shimBinaryPath,
@@ -443,6 +466,7 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
         yield* Deferred.succeed(firstReady, adoptedSnapshot).pipe(Effect.ignore);
         return;
       }
+      yield* Ref.set(ownsManagedChildRef, true);
       yield* fs.remove(managedSocketPath, { force: true }).pipe(Effect.ignore);
       const exitCodeResult = yield* Effect.scoped(
         Effect.gen(function* () {
@@ -583,6 +607,7 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
       }
 
       yield* recordLifecycleMetric("managed", "crashed");
+      yield* Ref.set(ownsManagedChildRef, false);
       yield* fs.remove(activeSocketPointerPath, { force: true }).pipe(Effect.ignore);
       yield* Ref.update(stateRef, (prev): BrokerSupervisorSnapshot => ({
         ...prev,
@@ -684,7 +709,28 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
       }
 
       // 2. Reuse an already-running managed broker loop for this stateDir (including during
-      // crash backoff so repeated ensureReady calls do not bypass the crash restart budget).
+      // crash backoff so repeated ensureReady calls do not bypass the crash restart budget),
+      // or re-probe an adopted live managed socket owned by another server without tearing it down.
+      const currentSnapshot = yield* Ref.get(stateRef);
+      if (
+        currentSnapshot.mode === "managed" &&
+        currentSnapshot.managedPid === null &&
+        currentSnapshot.socketPath !== null
+      ) {
+        const adoptedStatus = yield* probeBrokerSocket(currentSnapshot.socketPath);
+        if (adoptedStatus !== null) {
+          const refreshed: BrokerSupervisorSnapshot = {
+            ...currentSnapshot,
+            runningVersion: adoptedStatus.version ?? currentSnapshot.runningVersion,
+            runningProtocolVersion:
+              adoptedStatus.protocolVersion ?? currentSnapshot.runningProtocolVersion,
+            runningBinarySha256: adoptedStatus.binarySha256 ?? currentSnapshot.runningBinarySha256,
+            lastError: null,
+          };
+          yield* Ref.set(stateRef, refreshed);
+          return refreshed;
+        }
+      }
       const existingManagedFiber = yield* Ref.get(supervisorFiberRef);
       if (Option.isSome(existingManagedFiber)) {
         const running = existingManagedFiber.value.pollUnsafe() === undefined;
@@ -743,9 +789,9 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
         ).pipe(
           Effect.ensuring(
             Effect.gen(function* () {
-              const current = yield* Ref.get(stateRef);
-              // Only remove socket when this supervisor actually spawned the process (managedPid !== null).
-              if (current.managedPid !== null) {
+              const owned = yield* Ref.getAndSet(ownsManagedChildRef, false);
+              // Only remove socket when this supervisor actually spawned the child process.
+              if (owned) {
                 yield* fs.remove(socketInfo.socketPath, { force: true }).pipe(Effect.ignore);
                 yield* fs.remove(activeSocketPointerPath, { force: true }).pipe(Effect.ignore);
               }
@@ -779,6 +825,9 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
 
   const preferredSocketPath: BrokerSupervisor["Service"]["preferredSocketPath"] = Effect.gen(
     function* () {
+      if (brokerDisabled) {
+        return undefined;
+      }
       const current = yield* Ref.get(stateRef);
       if (current.socketPath !== null) {
         return current.socketPath;

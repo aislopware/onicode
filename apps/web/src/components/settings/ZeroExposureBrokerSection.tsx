@@ -13,6 +13,7 @@ import type {
   SecretBrokerPairStartResult,
   SecretBrokerStatusResult,
 } from "@onicode/contracts";
+import * as Option from "effect/Option";
 import {
   CopyIcon,
   KeyRoundIcon,
@@ -23,10 +24,11 @@ import {
   ShieldCheckIcon,
   SmartphoneIcon,
 } from "~/icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { T, useGT, Var } from "gt-react";
 
 import { serverEnvironment } from "../../state/server";
+import { usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -45,6 +47,7 @@ import { QRCodeSvg } from "../ui/qr-code";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { isLocalEnvironment } from "./providerSignInRouting";
+import { isInsecureBitwardenTransportUrl } from "./SecretProviderDialog.logic";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 function extractTwoFactorProviders(failure: unknown, detail: string): ReadonlyArray<number> {
@@ -109,6 +112,12 @@ function ZeroExposureBrokerSectionInner({
 }) {
   const gt = useGT();
   const isLocalHost = isLocalEnvironment(environmentId);
+  const prepared = usePreparedConnection(environmentId);
+  const insecureTransport = Option.isSome(prepared)
+    ? isInsecureBitwardenTransportUrl(prepared.value.httpBaseUrl, {
+        isSshTunnel: prepared.value.target._tag === "SshConnectionTarget",
+      })
+    : !isLocalHost;
   const [status, setStatus] = useState<SecretBrokerStatusResult | null>(null);
   const [approverProbe, setApproverProbe] = useState<SecretBrokerApproverProbeResult | null>(null);
   const [approvers, setApprovers] = useState<ReadonlyArray<SecretBrokerApproverSummary>>([]);
@@ -260,48 +269,15 @@ function ZeroExposureBrokerSectionInner({
     void fetchSnapshot(environmentId).finally(() => setLoading(false));
   };
 
+  const loadInitialSnapshot = useEffectEvent((targetEnvId: EnvironmentId) => {
+    void fetchSnapshot(targetEnvId);
+  });
+
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- loads live zero-exposure broker status, approvers, and grants on mount (keyed by environmentId)
   useEffect(() => {
     activeEnvRef.current = environmentId;
-    const seq = ++snapshotSeqRef.current;
-    const targetIsLocal = isLocalEnvironment(environmentId);
-    void Promise.all([
-      loadStatus({ environmentId, input: {} }),
-      loadDeferred({ environmentId, input: {} }),
-      targetIsLocal ? loadApproverProbe({ environmentId, input: {} }) : Promise.resolve(null),
-    ]).then(async ([statusRes, deferredRes, probeRes]) => {
-      if (snapshotSeqRef.current !== seq || activeEnvRef.current !== environmentId) return;
-      if (probeRes !== null && probeRes._tag === "Success") {
-        setApproverProbe(probeRes.value);
-        if (probeRes.value.serverUrl && !syncServerUrlTouchedRef.current) {
-          setSyncServerUrl(probeRes.value.serverUrl);
-        }
-      }
-      if (statusRes._tag === "Success") {
-        setStatus(statusRes.value);
-        if (statusRes.value.available) {
-          const [grantsRes, approversRes] = await Promise.all([
-            loadGrants({ environmentId, input: {} }),
-            loadApprovers({ environmentId, input: {} }),
-          ]);
-          if (snapshotSeqRef.current !== seq || activeEnvRef.current !== environmentId) return;
-          if (grantsRes._tag === "Success") {
-            setGrants(grantsRes.value.grants);
-          }
-          if (approversRes._tag === "Success") {
-            setApprovers(approversRes.value.approvers);
-          }
-        } else {
-          setGrants([]);
-          setApprovers([]);
-        }
-      }
-      if (deferredRes._tag === "Success") {
-        setDeferred(deferredRes.value.items);
-      }
-      setLoadedAtMs(Date.now());
-    });
-  }, [environmentId, loadApproverProbe, loadApprovers, loadDeferred, loadGrants, loadStatus]);
+    loadInitialSnapshot(environmentId);
+  }, [environmentId]);
 
   const handleRevokeGrant = async (grantId: string) => {
     const res = await revokeGrant({ environmentId, input: { grantId } });
@@ -444,6 +420,12 @@ function ZeroExposureBrokerSectionInner({
   };
 
   const handleSyncBitwarden = async () => {
+    if (insecureTransport) {
+      setSyncError(
+        gt`Bitwarden vault sync requires localhost, HTTPS, Tailscale, or an SSH tunnel.`,
+      );
+      return;
+    }
     if (!syncServerUrl.trim() || !syncEmail.trim() || !syncMasterPassword) return;
     setSyncBusy(true);
     setSyncError(null);
@@ -480,6 +462,7 @@ function ZeroExposureBrokerSectionInner({
     }).finally(() => setSyncBusy(false));
 
     if (res._tag === "Success") {
+      syncServerUrlTouchedRef.current = false;
       setSyncMasterPassword("");
       setSyncClientSecret("");
       setSyncTwoFactorToken("");
@@ -507,12 +490,24 @@ function ZeroExposureBrokerSectionInner({
     }
   };
 
+  const handleSyncDialogOpenChange = (open: boolean) => {
+    setSyncDialogOpen(open);
+    if (!open) {
+      syncServerUrlTouchedRef.current = false;
+      setSyncMasterPassword("");
+      setSyncClientSecret("");
+      setSyncTwoFactorToken("");
+      setSyncTwoFactorProviders([]);
+      setSyncError(null);
+    }
+  };
+
   const sudoConfirmCommand =
     pendingSudoPair === null
       ? ""
       : `sudo onicode-broker pair${
           pendingSudoPair.socketPath && status?.mode === "managed"
-            ? ` --socket ${pendingSudoPair.socketPath}`
+            ? ` --socket '${pendingSudoPair.socketPath.replaceAll("'", "'\\''")}'`
             : ""
         } --confirm-pairing-id ${pendingSudoPair.pairingId} --sas <SAS_FROM_TOUCH_ID>`;
 
@@ -567,7 +562,9 @@ function ZeroExposureBrokerSectionInner({
                   <T>
                     Running out-of-the-box in Managed mode. For separate-UID OS isolation, run{" "}
                     <Var>
-                      <code className="font-mono text-2xs">sudo onicode-broker install</code>
+                      <code className="font-mono text-2xs">
+                        sudo onicode-broker install --client-uid $(id -u)
+                      </code>
                     </Var>
                     .
                   </T>
@@ -580,7 +577,9 @@ function ZeroExposureBrokerSectionInner({
             <T>
               Broker daemon is offline. Check logs or install isolated mode with{" "}
               <Var>
-                <code className="font-mono text-2xs">sudo onicode-broker install</code>
+                <code className="font-mono text-2xs">
+                  sudo onicode-broker install --client-uid $(id -u)
+                </code>
               </Var>
               .
             </T>
@@ -823,7 +822,7 @@ function ZeroExposureBrokerSectionInner({
                     </Label>
                     <Input
                       id="broker-pair-sas"
-                      placeholder="123456"
+                      placeholder="123-456"
                       value={sasInput}
                       onChange={(event) => setSasInput(event.currentTarget.value)}
                       disabled={pairBusy}
@@ -862,19 +861,7 @@ function ZeroExposureBrokerSectionInner({
         </DialogPopup>
       </Dialog>
 
-      <Dialog
-        open={syncDialogOpen}
-        onOpenChange={(open) => {
-          setSyncDialogOpen(open);
-          if (!open) {
-            setSyncMasterPassword("");
-            setSyncClientSecret("");
-            setSyncTwoFactorToken("");
-            setSyncTwoFactorProviders([]);
-            setSyncError(null);
-          }
-        }}
-      >
+      <Dialog open={syncDialogOpen} onOpenChange={handleSyncDialogOpenChange}>
         <DialogPopup className="max-w-md">
           <DialogHeader>
             <DialogTitle>
@@ -1018,7 +1005,7 @@ function ZeroExposureBrokerSectionInner({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setSyncDialogOpen(false)}
+              onClick={() => handleSyncDialogOpenChange(false)}
               disabled={syncBusy}
             >
               <T>Cancel</T>
@@ -1026,6 +1013,7 @@ function ZeroExposureBrokerSectionInner({
             <Button
               type="button"
               disabled={
+                insecureTransport ||
                 syncBusy ||
                 !syncServerUrl.trim() ||
                 !syncEmail.trim() ||

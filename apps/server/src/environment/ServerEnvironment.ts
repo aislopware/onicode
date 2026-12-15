@@ -197,7 +197,7 @@ export const make = Effect.gen(function* () {
     hostEnv.ONICODE_BROKER_SOCKET?.trim() || hostEnv.ONICODE_BROKER_PATH?.trim(),
   );
   const platformSupportsBundledBroker =
-    (hostPlatform === "darwin" || (hostPlatform === "linux" && hostLibc !== "musl")) &&
+    (hostPlatform === "darwin" || (hostPlatform === "linux" && hostLibc === "gnu")) &&
     (hostArchitecture === "arm64" || hostArchitecture === "x64");
   const secretBrokerSupported =
     hostEnv.ONICODE_SECRET_BROKER_ENABLED?.trim() !== "0" &&

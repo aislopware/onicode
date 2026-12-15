@@ -1054,7 +1054,7 @@ async fn dispatch(
                     BrokerMode::Dev => false,
                 };
                 if still_needs_elevated && peer_uid != 0 && !authorized_by_existing_approver {
-                    return Err(BrokerError::Unauthorized(
+                    return Err(BrokerError::AuthorizationRequired(
                         "an approver is already enrolled; additional enrollment requires root or biometric authorization from an existing paired approver".into(),
                     ));
                 }
@@ -2446,7 +2446,11 @@ async fn dispatch(
                         let store = rt.store.lock().await;
                         store.revoke_standing_grant(target)?
                     };
-                    json!({ "action": "revoke_grant", "revoked": active || standing })
+                    json!({
+                        "action": "revoke_grant",
+                        "grantId": target,
+                        "revoked": active || standing,
+                    })
                 }
                 "revoke_approver" => {
                     let target = verified.target.trim();

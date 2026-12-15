@@ -121,6 +121,7 @@ export type SecretBrokerAdminActionSignedInput = typeof SecretBrokerAdminActionS
 
 export const SecretBrokerAdminActionResult = Schema.Struct({
   action: Schema.String,
+  grantId: Schema.optionalKey(Schema.String),
   revoked: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Number])),
   standingRevoked: Schema.optionalKey(Schema.Number),
   activeRevoked: Schema.optionalKey(Schema.Number),

@@ -11,7 +11,7 @@ import type {
   SecretBrokerStatusResult,
 } from "@onicode/contracts";
 import { useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { View } from "react-native";
 
 import {
@@ -204,45 +204,15 @@ function ZeroExposureBrokerMobileSectionInner({
     });
   };
 
+  const loadInitialSnapshot = useEffectEvent((targetEnvId: EnvironmentId) => {
+    void fetchSnapshot(targetEnvId);
+  });
+
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- loads live broker status, native biometric vault state, approvers, and grants on mount (keyed by environmentId)
   useEffect(() => {
     activeEnvRef.current = environmentId;
-    const seq = ++snapshotSeqRef.current;
-    void Promise.all([
-      loadStatus({ environmentId, input: {} }),
-      loadDeferred({ environmentId, input: {} }),
-      probeVaultState().catch(() => null),
-    ]).then(async ([statusRes, deferredRes, probe]) => {
-      if (snapshotSeqRef.current !== seq || activeEnvRef.current !== environmentId) return;
-      setDeviceProbe(probe);
-      if (probe?.serverUrl && !serverUrlTouchedRef.current) {
-        setServerUrl(probe.serverUrl);
-      }
-      if (statusRes._tag === "Success") {
-        setStatus(statusRes.value);
-        if (statusRes.value.available) {
-          const [grantsRes, approversRes] = await Promise.all([
-            loadGrants({ environmentId, input: {} }),
-            loadApprovers({ environmentId, input: {} }),
-          ]);
-          if (snapshotSeqRef.current !== seq || activeEnvRef.current !== environmentId) return;
-          if (grantsRes._tag === "Success") {
-            setGrants(grantsRes.value.grants);
-          }
-          if (approversRes._tag === "Success") {
-            setApprovers(approversRes.value.approvers);
-          }
-        } else {
-          setGrants([]);
-          setApprovers([]);
-        }
-      }
-      if (deferredRes._tag === "Success") {
-        setDeferred(deferredRes.value.items);
-      }
-      setLoadedAtMs(Date.now());
-    });
-  }, [environmentId, loadApprovers, loadDeferred, loadGrants, loadStatus]);
+    loadInitialSnapshot(environmentId);
+  }, [environmentId]);
 
   const isBrokerPinnedLocally =
     status?.brokerId !== undefined &&
@@ -528,8 +498,10 @@ function ZeroExposureBrokerMobileSectionInner({
             <Text className="font-oni-medium text-sm text-foreground">{gt`Broker daemon`}</Text>
             <StatusPill
               label={modeBadgeText}
-              pillClassName={status?.available ? "bg-success-soft" : "bg-warning-soft"}
-              textClassName={status?.available ? "text-success" : "text-warning"}
+              pillClassName={status?.available ? "bg-adaptive-emerald-500-a12-a16" : "bg-warning"}
+              textClassName={
+                status?.available ? "text-adaptive-emerald-700-300" : "text-warning-foreground"
+              }
               size="compact"
             />
           </View>
@@ -552,8 +524,14 @@ function ZeroExposureBrokerMobileSectionInner({
             </Text>
             <StatusPill
               label={isBrokerPairedAndEnrolled ? gt`Paired` : gt`Not paired`}
-              pillClassName={isBrokerPairedAndEnrolled ? "bg-success-soft" : "bg-warning-soft"}
-              textClassName={isBrokerPairedAndEnrolled ? "text-success" : "text-warning"}
+              pillClassName={
+                isBrokerPairedAndEnrolled ? "bg-adaptive-emerald-500-a12-a16" : "bg-warning"
+              }
+              textClassName={
+                isBrokerPairedAndEnrolled
+                  ? "text-adaptive-emerald-700-300"
+                  : "text-warning-foreground"
+              }
               size="compact"
             />
           </View>
@@ -612,7 +590,14 @@ function ZeroExposureBrokerMobileSectionInner({
             label={syncExpanded ? gt`Hide Bitwarden sync` : gt`Sync Bitwarden`}
             tone="secondary"
             disabled={busy}
-            onPress={() => setSyncExpanded((prev) => !prev)}
+            onPress={() => {
+              if (syncExpanded) {
+                setMasterPassword("");
+                setTwoFactorToken("");
+                setTwoFactorProviders([]);
+              }
+              setSyncExpanded((prev) => !prev);
+            }}
           />
           {status?.available ? (
             activePassId !== null || status.overnightPassCount > 0 ? (
