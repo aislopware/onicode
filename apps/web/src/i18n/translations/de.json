@@ -24476,16 +24476,6 @@
     },
     " ausstehend"
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " Thread mit Pull Request"],
-        "other": [["shown"], " Threads mit Pull Request"]
-      }
-    ]
-  ],
   "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
   "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
   "e63f39d2dec63ede": "Gruppe loslösen",
@@ -26070,5 +26060,6 @@
   "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
   "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
   "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
-  "6b499328e2821246": "Übersprungene Einträge laden"
+  "6b499328e2821246": "Übersprungene Einträge laden",
+  "5ca008b1629ffacb": ["Pull Requests: ", ["count"]]
 }

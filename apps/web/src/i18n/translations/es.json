@@ -24447,16 +24447,6 @@
     },
     " pendientes"
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " hilo con pull request"],
-        "other": [["shown"], " hilos con pull request"]
-      }
-    ]
-  ],
   "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
   "fff4e0dabbb7668d": "Nuevo hilo en el grupo",
   "e63f39d2dec63ede": "Desfijar grupo",
@@ -26063,5 +26053,6 @@
   "1b8cfc667adcf52e": "Restablecer abrir los hilos en tu último mensaje",
   "e49e4b1059a2797c": "desplazamiento posición anclar saltar abajo final último mensaje respuesta inicio leer",
   "f2e105ed82b1ed6f": "Cargando elementos omitidos…",
-  "6b499328e2821246": "Cargar elementos omitidos"
+  "6b499328e2821246": "Cargar elementos omitidos",
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
 }

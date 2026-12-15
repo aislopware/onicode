@@ -15451,16 +15451,6 @@
       }
     ]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " fil avec une pull request"],
-        "other": [["shown"], " fils avec une pull request"]
-      }
-    ]
-  ],
   "3e9a8eef15d24479": "Affiche les fils du groupe.",
   "5de57696f3ecc2e5": "Masque les fils du groupe.",
   "0d3c18666db35887": ["Actions du groupe ", ["name"]],
@@ -16782,5 +16772,6 @@
   "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",
   "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
   "a97a2bca7216d622": "Ouvrir l’approbation",
-  "820ab9da43259b4a": "Ouvrir la question"
+  "820ab9da43259b4a": "Ouvrir la question",
+  "5ca008b1629ffacb": ["Pull requests : ", ["count"]]
 }

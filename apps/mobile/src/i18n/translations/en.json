@@ -15181,16 +15181,6 @@
       }
     ]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread with a pull request"],
-        "other": [["shown"], " threads with a pull request"]
-      }
-    ]
-  ],
   "3e9a8eef15d24479": "Shows the group's threads.",
   "5de57696f3ecc2e5": "Hides the group's threads.",
   "0d3c18666db35887": ["Group actions for ", ["name"]],
@@ -16500,5 +16490,6 @@
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
   "9aea90dd2673afd1": "Resize command output",
   "a97a2bca7216d622": "Open approval",
-  "820ab9da43259b4a": "Open question"
+  "820ab9da43259b4a": "Open question",
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
 }

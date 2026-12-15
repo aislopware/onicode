@@ -16736,18 +16736,6 @@
       }
     ]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["shown"], " wątki z pull requestem"],
-        "many": [["shown"], " wątków z pull requestem"],
-        "one": [["shown"], " wątek z pull requestem"],
-        "other": [["shown"], " wątku z pull requestem"]
-      }
-    ]
-  ],
   "3e9a8eef15d24479": "Pokazuje wątki grupy.",
   "5de57696f3ecc2e5": "Ukrywa wątki grupy.",
   "0d3c18666db35887": ["Działania dla grupy ", ["name"]],
@@ -18093,5 +18081,6 @@
   "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec.",
   "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
   "a97a2bca7216d622": "Otwórz zatwierdzenie",
-  "820ab9da43259b4a": "Otwórz pytanie"
+  "820ab9da43259b4a": "Otwórz pytanie",
+  "5ca008b1629ffacb": ["Pull requesty: ", ["count"]]
 }

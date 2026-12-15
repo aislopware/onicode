@@ -15396,16 +15396,6 @@
       }
     ]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread com pull request"],
-        "other": [["shown"], " threads com pull request"]
-      }
-    ]
-  ],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",
   "5de57696f3ecc2e5": "Oculta as threads do grupo.",
   "0d3c18666db35887": ["Ações do grupo ", ["name"]],
@@ -16722,5 +16712,6 @@
   "a4b4399b75cd2179": "Mostra sua última mensagem no topo com a resposta abaixo, em vez de pular para o fim.",
   "9aea90dd2673afd1": "Ajustar a altura da saída do comando",
   "a97a2bca7216d622": "Abrir aprovação",
-  "820ab9da43259b4a": "Abrir pergunta"
+  "820ab9da43259b4a": "Abrir pergunta",
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
 }
