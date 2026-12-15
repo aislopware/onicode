@@ -10027,3 +10027,4 @@ a2c72d28c8	skip	Upstream .github/TRIAGE_EXEMPTIONS.td triage list not used on On
 b9368d147a	take	Ported onicode mcp url CLI command adapted to Onicode PublicAccess Tailscale Funnel and local HTTPS/loopback URLs
 838d546c45	take	Ported workflow delegated-work wait docs with oni.workflows.submitOutput
 73accd3c59	take	Ported useSideChatParentId avoiding non-lineage citation re-renders (assistantCitationNavigation.test.ts arrives with 126-130)
+01e93d1221	take	Ported Go test and log terminal links
