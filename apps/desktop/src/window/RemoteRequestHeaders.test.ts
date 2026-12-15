@@ -116,4 +116,42 @@ describe("RemoteRequestHeaders", () => {
       }),
     );
   });
+
+  it("preserves Origin for HTTPS Open-Meteo CORS endpoints while still stripping plain HTTP", () => {
+    for (const url of [
+      "https://api.open-meteo.com/v1/forecast?latitude=21&longitude=105",
+      "https://archive-api.open-meteo.com/v1/archive?latitude=21&longitude=105",
+      "https://geocoding-api.open-meteo.com/v1/search?name=Hanoi",
+    ]) {
+      assert.isUndefined(
+        stripDesktopOriginHeaders(packagedPolicy, {
+          url,
+          webContentsId: 42,
+          frame: { parent: null },
+          requestHeaders: {
+            Origin: "onicode://app",
+            "Sec-Fetch-Site": "cross-site",
+          },
+        }),
+      );
+    }
+
+    for (const disallowedUrl of [
+      "http://api.open-meteo.com/v1/forecast",
+      "https://api.open-meteo.com:8443/v1/forecast",
+    ]) {
+      assert.deepEqual(
+        stripDesktopOriginHeaders(packagedPolicy, {
+          url: disallowedUrl,
+          webContentsId: 42,
+          frame: { parent: null },
+          requestHeaders: {
+            Origin: "onicode://app",
+            "Sec-Fetch-Site": "cross-site",
+          },
+        }),
+        {},
+      );
+    }
+  });
 });

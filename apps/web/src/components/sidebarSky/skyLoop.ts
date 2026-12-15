@@ -1,24 +1,33 @@
 import { observeResize } from "~/lib/observeResize";
 
-import { skyEventsAt, skyWeatherAt } from "./sky";
+import { localClockAt, skyEventsAt } from "./sky";
 import {
+  bodyVisibilityOf,
   paintSkyBackdrop,
   paintSkyBehindBody,
   paintSkyLife,
   SKY_HEIGHT,
+  skyAtmosphereBackdropKey,
   skyControlColors,
   type SkyScene,
 } from "./skyPaint";
+import type { SkyAtmosphere } from "./skyWeatherModel";
+import { sidebarSkyWeatherController } from "./skyWeatherService";
 
-const hourOf = (date: Date) => date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+export interface SkyAtmosphereSource {
+  readonly getAtmosphere: (now: Date) => SkyAtmosphere;
+  readonly subscribe: (listener: () => void) => () => void;
+}
 
 /**
- * Keeps a canvas painted with the sky for the current time. The backdrop is repainted once a
- * minute; the moving layer runs at two frames a second and faster only while an event needs it.
- * Nothing is painted while the canvas is hidden, and reduced motion leaves one frame a minute.
- * `controlsHost` receives the colours for the controls drawn over the scene.
+ * Paints the sky canvas for the current time and weather, stopping while hidden and keeping
+ * unfocused windows or reduced motion at one static frame a minute.
  */
-export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): () => void {
+export function runSky(
+  canvas: HTMLCanvasElement,
+  controlsHost: HTMLElement,
+  atmosphereSource: SkyAtmosphereSource = sidebarSkyWeatherController,
+): () => void {
   const painter = canvas.getContext("2d");
   const backdrop = document.createElement("canvas");
   const backdropPainter = backdrop.getContext("2d", { willReadFrequently: true });
@@ -46,16 +55,20 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
     const still = reducedMotion.matches || !focused;
     const minute = Math.floor(now.getTime() / 60_000);
     const scale = view.devicePixelRatio || 1;
+    const atmosphere = atmosphereSource.getAtmosphere(now);
+    const epochMs = still ? minute * 60_000 : now.getTime();
+    const clock = localClockAt(epochMs, atmosphere.live ? atmosphere.utcOffsetSeconds : null);
     const scene: SkyScene = {
       width,
       dark: root.classList.contains("dark"),
-      hour: hourOf(now),
-      epochMs: still ? minute * 60_000 : now.getTime(),
-      weather: skyWeatherAt(now),
+      hour: clock.hour,
+      epochMs,
+      atmosphere,
+      still,
     };
 
-    const key = `${width}|${scale}|${scene.dark}|${minute}`;
-    const events = still ? [] : skyEventsAt(scene.epochMs / 1000);
+    const key = `${width}|${scale}|${scene.dark}|${minute}|${clock.offsetSeconds}|${skyAtmosphereBackdropKey(atmosphere)}`;
+    const events = still ? [] : skyEventsAt(scene.epochMs / 1000, atmosphere);
     // A picture with nothing moving is looked at once a second and painted when something starts.
     if (!still && holdingStill && key === backdropKey && events.length === 0) {
       timer = view.setTimeout(paint, 1000);
@@ -63,18 +76,23 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
     }
     if (key !== backdropKey) {
       backdropKey = key;
-      for (const surface of [canvas, backdrop, behindBody]) {
+      const needsBehindBody = bodyVisibilityOf(atmosphere) > 0.04;
+      for (const surface of needsBehindBody ? [canvas, backdrop, behindBody] : [canvas, backdrop]) {
         surface.width = Math.round(width * scale);
         surface.height = Math.round(SKY_HEIGHT * scale);
       }
       backdropPainter.setTransform(scale, 0, 0, scale, 0, 0);
       paintSkyBackdrop(backdropPainter, scene);
-      behindBodyPainter.setTransform(scale, 0, 0, scale, 0, 0);
-      paintSkyBehindBody(behindBodyPainter, scene);
-      const pattern = painter.createPattern(behindBody, "no-repeat");
-      // The painter draws in points; the pattern's pixels are device pixels.
-      pattern?.setTransform(new DOMMatrix().scale(1 / scale));
-      behindBodyFill = pattern ?? "transparent";
+      if (needsBehindBody) {
+        behindBodyPainter.setTransform(scale, 0, 0, scale, 0, 0);
+        paintSkyBehindBody(behindBodyPainter, scene);
+        const pattern = painter.createPattern(behindBody, "no-repeat");
+        // The painter draws in points; the pattern's pixels are device pixels.
+        pattern?.setTransform(new DOMMatrix().scale(1 / scale));
+        behindBodyFill = pattern ?? "transparent";
+      } else {
+        behindBodyFill = "transparent";
+      }
       // The host wraps the whole app, so a colour is written only when it changed.
       const colors = skyControlColors(scene);
       for (const [name, color] of Object.entries(colors)) {
@@ -102,7 +120,14 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
     paint();
   };
 
+  const onWeatherChange = () => {
+    view.clearTimeout(timer);
+    holdingStill = false;
+    paint();
+  };
+
   const stopObservingSize = observeResize(canvas, repaint);
+  const stopObservingWeather = atmosphereSource.subscribe(onWeatherChange);
   const themeObserver = new MutationObserver(repaint);
   themeObserver.observe(root, { attributes: true, attributeFilter: ["class"] });
   const screenObserver = new IntersectionObserver((entries) => {
@@ -140,6 +165,7 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
   return () => {
     view.clearTimeout(timer);
     stopObservingSize();
+    stopObservingWeather();
     themeObserver.disconnect();
     screenObserver.disconnect();
     canvas.ownerDocument.removeEventListener("visibilitychange", resume);
