@@ -9608,3 +9608,4 @@ b5c451ad4f	skip	Upstream mobile version 2.6.0 bump; Onicode derives version from
 e4db44d014	take	fix(server): keep attachment placeholders out of prompt suggestions (#55704)
 ae2ecf44dc	take	Preserve filenames in chat review diff excerpts (classic RN kept, mobile-nitro omitted)
 0502a07aa8	take	Desktop startup DB migration progress with remapped Onicode LONG_MIGRATION_IDS (up 139->169), JSON-only 503, and #boot-splash layout
+1eb16642cb	take	Reveal in File Explorer finds Windows drive paths on a WSL server preserving windowsPowerShellPath
