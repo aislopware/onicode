@@ -9712,3 +9712,4 @@ e305ce735b	take	Load onicode session MCP server eagerly on Antigravity 1.5.26+ p
 e21a0b2d48	take	fix(web): show code block filenames when the quoted title is blank (#56009)
 2ae14db25c	take	Prepare macOS updates and stop device helpers on shutdown adapted for single-channel updater
 68e94006ff	take	Drop obsolete V2 suffix from provider adapters across upstream + Onicode-only files via codemod-4034.mjs
+9abb728717	take	fix(web): open files follow a branch switch (#56024)
