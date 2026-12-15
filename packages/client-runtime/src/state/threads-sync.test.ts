@@ -677,6 +677,43 @@ describe("EnvironmentThreads", () => {
       // Advancing far past the 30s retry ceiling must not trigger any additional HTTP 404 polls.
       yield* TestClock.adjust("5 minutes");
       expect(yield* Ref.get(harness.loaderCalls)).toBe(5);
+
+      // Reconnecting gets a fresh bounded retry burst rather than collapsing into a confirmed deletion.
+      yield* harness.replaceSession;
+      yield* TestClock.adjust("250 millis");
+      yield* TestClock.adjust("500 millis");
+      yield* TestClock.adjust("1 seconds");
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(10);
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(10);
+    }),
+  );
+
+  it.effect("keeps cold-open retry budget across a reconnect mid-creation-race", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        httpSnapshots: [
+          { _tag: "missing" },
+          { _tag: "missing" },
+          { _tag: "missing" },
+          {
+            _tag: "present",
+            snapshot: {
+              snapshotSequence: 1,
+              projection: BASE_PROJECTION,
+            },
+          },
+        ],
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
+      // Reconnect after the first 404 must NOT treat the cold miss as an event-confirmed deletion.
+      yield* harness.replaceSession;
+      yield* TestClock.adjust("250 millis");
+      yield* TestClock.adjust("500 millis");
+      const live = yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.data));
+      expect(Option.getOrThrow(live.data).thread.id).toBe(THREAD_ID);
     }),
   );
 

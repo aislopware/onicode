@@ -439,7 +439,14 @@ export function pullRequestLabelColors(
   for (const label of labels) {
     const key = label.name.toLowerCase();
     const color = pullRequestLabelColor(label.color);
-    if (color && !Object.hasOwn(colors, key)) colors[key] = color;
+    if (color && !Object.hasOwn(colors, key)) {
+      Object.defineProperty(colors, key, {
+        value: color,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
   return colors;
 }

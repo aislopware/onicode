@@ -52,13 +52,15 @@ const LINK_FOLLOW_MARKER_TAIL_CHARS = 2_048;
 const DISPLAY_URI_MAX_CHARS = 200;
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const HTTP_URI = /^https?:\/\//i;
-const TRUNCATION_NOTICE_KEYWORD =
-  /\b(?:truncat\w*|omitted|more\b|cut\b|full\b|whole\b|chars?\b|characters?\b|bytes?\b|resource\b)\b/iu;
+const TRUNCATION_BRACKET_NOTICE =
+  /\b(?:truncat(?:ed|ion)|omitted|elided|snipped|cropped|abbreviated|shortened|cut\s+at\s+\d|capped\s+at\s+\d|trimmed\s+to\s+\d|showing\s+(?:first\s+)?\d[\d,]*|first\s+\d[\d,]*\s+(?:chars?|characters?|bytes?|lines?|items?|rows?|entries)|(?:\d[\d,]*|\+)\s*more\s+(?:chars?|characters?|bytes?|lines?|items?|rows?|entries)|(?:full|whole|complete)\s+(?:output|result|response|payload|content|text)|read\s+(?:the\s+)?resource)\b/iu;
 const TRUNCATION_LINE_START =
-  /^(?:output\s+)?(?:truncat(?:ed|ion)|cut\s+at|omitted|showing\s+\d|full\s+(?:output|result)|the\s+(?:whole|full)\s+result)\b/iu;
+  /^(?:output\s+)?(?:truncat(?:ed|ion)|cut\s+at\s+\d|omitted|showing\s+(?:first\s+)?\d[\d,]*|full\s+(?:output|result)|the\s+(?:whole|full)\s+result)\b/iu;
+const TRUNCATION_CONTINUATION_LINE =
+  /^(?:read\s+(?:the\s+)?resource|see\s+(?:the\s+)?resource|fetch\s+(?:the\s+)?resource|use\s+|(?:the\s+)?(?:full|whole|complete)\s+(?:output|result|response|payload|content|text)|narrower\s+arguments|truncat(?:ed|ion)|omitted|showing\s+(?:first\s+)?\d[\d,]*)\b/iu;
 const LEADING_ELLIPSIS = /^(?:\.\.\.|…)+/u;
 const TRAILING_ELLIPSIS = /(?:\.\.\.|…)+$/u;
-const ASCII_WHITESPACE_CHAR = /\s/u;
+const UNICODE_WHITESPACE_CHAR = /\s/u;
 const utf8Encoder = new TextEncoder();
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
@@ -141,19 +143,63 @@ export const parseTextValue = (
   return { value: texts.join("\n"), shape: "text" };
 };
 
-const matchingCloseBracket = (open: string): string | undefined =>
-  open === "[" ? "]" : open === "(" ? ")" : open === "<" ? ">" : undefined;
-
 const matchingOpenBracket = (close: string): string | undefined =>
   close === "]" ? "[" : close === ")" ? "(" : close === ">" ? "<" : undefined;
 
-const isBracketTruncationNotice = (text: string): boolean => {
-  if (text.length < 3 || text.length > LINK_FOLLOW_MARKER_TAIL_CHARS) return false;
-  const close = matchingCloseBracket(text[0]!);
-  if (close === undefined || text[text.length - 1] !== close) return false;
-  const inner = text.slice(1, -1);
-  if (inner.includes(close)) return false;
-  return TRUNCATION_NOTICE_KEYWORD.test(inner);
+const isBracketTruncationInner = (inner: string): boolean => {
+  const trimmed = inner.trim();
+  if (trimmed.length === 0) return false;
+  // Never mistake JSON arrays/objects/quoted/primitive lists (e.g. `[{"type":"resource"}]` or
+  // `[null, "output truncated"]`) for truncation notices.
+  const first = trimmed[0];
+  if (
+    first === '"' ||
+    first === "{" ||
+    first === "[" ||
+    /^(?:true|false|null|-?\d+(?:\.\d+)?)\s*,/u.test(trimmed)
+  ) {
+    return false;
+  }
+  return TRUNCATION_BRACKET_NOTICE.test(trimmed);
+};
+
+/**
+ * Finds a balanced trailing `[...]`/`(...)`/`<...>` truncation notice at the end of `text` in
+ * linear time, allowing nested brackets inside the notice (e.g. `{ items: string[] }`).
+ */
+const extractTrailingBracketNotice = (text: string): number | undefined => {
+  if (text.length < 3) return undefined;
+  const close = text[text.length - 1]!;
+  const open = matchingOpenBracket(close);
+  if (open === undefined) return undefined;
+  const minStart = Math.max(0, text.length - LINK_FOLLOW_MARKER_TAIL_CHARS);
+  let depth = 0;
+  for (let index = text.length - 1; index >= minStart; index -= 1) {
+    const ch = text[index];
+    if (ch === close) {
+      depth += 1;
+    } else if (ch === open) {
+      depth -= 1;
+      if (depth === 0) {
+        return isBracketTruncationInner(text.slice(index + 1, text.length - 1)) ? index : undefined;
+      }
+    }
+  }
+  return undefined;
+};
+
+const isBracketTruncationNotice = (text: string): boolean =>
+  text.length <= LINK_FOLLOW_MARKER_TAIL_CHARS && extractTrailingBracketNotice(text) === 0;
+
+const hasNewlineBefore = (text: string, index: number): boolean => {
+  let cursor = index - 1;
+  while (cursor >= 0) {
+    const code = text.charCodeAt(cursor);
+    if (code === 10 || code === 13) return true;
+    if (!isWhitespaceAt(text, cursor)) return false;
+    cursor -= 1;
+  }
+  return true;
 };
 
 /**
@@ -161,49 +207,93 @@ const isBracketTruncationNotice = (text: string): boolean => {
  * and/or a bounded truncation notice (e.g. `[Cut at 20,000 of 41,669 characters. ...]`,
  * `[truncated]`, `(100 more lines omitted)`, or `Output truncated...`). Linear time, zero ReDoS.
  */
-const isTruncationTailNotice = (rawTail: string): boolean => {
-  let tail = rawTail.trim();
+const isTruncationTailNotice = (
+  rawTail: string,
+  boundary: { readonly precededByWhitespace: boolean; readonly precededByNewline: boolean },
+): boolean => {
+  const leadTrimmed = rawTail.trimStart();
+  let tail = leadTrimmed.trimEnd();
   if (tail.length === 0) return true;
   if (tail.length > LINK_FOLLOW_MARKER_TAIL_CHARS) return false;
+  const startsWithEllipsis = LEADING_ELLIPSIS.test(tail);
+  const startsWithBracket = tail[0] === "[" || tail[0] === "(" || tail[0] === "<";
+  const leadHasNewline =
+    boundary.precededByNewline ||
+    rawTail.slice(0, rawTail.length - leadTrimmed.length).includes("\n");
+  if (
+    !startsWithEllipsis &&
+    !startsWithBracket &&
+    !boundary.precededByWhitespace &&
+    !leadHasNewline
+  ) {
+    return false;
+  }
+  let strippedEllipsis = false;
   for (let pass = 0; pass < 3; pass += 1) {
     const before = tail;
-    tail = tail.replace(LEADING_ELLIPSIS, "").trim();
+    const withoutLead = tail.replace(LEADING_ELLIPSIS, "").trim();
+    if (withoutLead.length !== tail.length) strippedEllipsis = true;
+    tail = withoutLead;
     tail = tail.replace(TRAILING_ELLIPSIS, "").trim();
     if (tail.length === 0) return true;
     if (isBracketTruncationNotice(tail)) return true;
-    // Handle a trailing bracketed notice preceded by a short ellipsis/separator line.
-    const open = matchingOpenBracket(tail[tail.length - 1]!);
-    if (open !== undefined) {
-      const openIdx = tail.lastIndexOf(open);
-      if (openIdx > 0 && isBracketTruncationNotice(tail.slice(openIdx))) {
-        tail = tail.slice(0, openIdx).trim();
-        continue;
-      }
+    // Handle a trailing balanced bracketed notice preceded by a short ellipsis/separator line.
+    const openIdx = extractTrailingBracketNotice(tail);
+    if (openIdx !== undefined && openIdx > 0) {
+      tail = tail.slice(0, openIdx).trim();
+      continue;
     }
     if (tail === before) break;
   }
   if (tail.length === 0) return true;
+  if (!leadHasNewline && !strippedEllipsis) return false;
   const lines = tail
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   if (lines.length === 0 || lines.length > 3) return false;
-  return TRUNCATION_LINE_START.test(lines[0]!);
+  if (!TRUNCATION_LINE_START.test(lines[0]!)) return false;
+  return lines
+    .slice(1)
+    .every(
+      (line) =>
+        TRUNCATION_CONTINUATION_LINE.test(line) ||
+        isBracketTruncationNotice(line) ||
+        line.replace(LEADING_ELLIPSIS, "").trim().length === 0,
+    );
 };
 
 const hasExplicitTrailingTruncationMarker = (text: string): boolean => {
   const trimmed = text.trimEnd();
   if (trimmed.length === 0) return false;
   const tail = trimmed.slice(Math.max(0, trimmed.length - LINK_FOLLOW_MARKER_TAIL_CHARS));
-  const open = matchingOpenBracket(tail[tail.length - 1]!);
-  if (open !== undefined) {
-    const openIdx = tail.lastIndexOf(open);
-    if (openIdx >= 0 && isBracketTruncationNotice(tail.slice(openIdx))) return true;
+  if (extractTrailingBracketNotice(tail) !== undefined) return true;
+  const lines = tail.split(/\r?\n/u);
+  const nonEmpty: Array<string> = [];
+  for (let index = lines.length - 1; index >= 0 && nonEmpty.length < 4; index -= 1) {
+    const line = lines[index]!.trim();
+    if (line.length > 0) nonEmpty.push(line);
   }
-  const lastNewline = tail.lastIndexOf("\n");
-  if (lastNewline >= 0) {
-    const lastLine = tail.slice(lastNewline + 1).trim();
-    if (TRUNCATION_LINE_START.test(lastLine)) return true;
+  // Require at least one preceding body line so single-line prose cannot falsely trigger.
+  if (nonEmpty.length < 2) return false;
+  // `nonEmpty` is reversed (index 0 is the final line). Accept a 1..3-line notice whose first line
+  // starts a truncation notice and every following line is a valid truncation/resource continuation.
+  const maxNoticeLines = Math.min(3, nonEmpty.length - 1);
+  for (let startOffset = 0; startOffset < maxNoticeLines; startOffset += 1) {
+    if (!TRUNCATION_LINE_START.test(nonEmpty[startOffset]!)) continue;
+    let continuationsValid = true;
+    for (let follow = startOffset - 1; follow >= 0; follow -= 1) {
+      const line = nonEmpty[follow]!;
+      if (
+        !TRUNCATION_CONTINUATION_LINE.test(line) &&
+        !isBracketTruncationNotice(line) &&
+        line.replace(LEADING_ELLIPSIS, "").trim().length > 0
+      ) {
+        continuationsValid = false;
+        break;
+      }
+    }
+    if (continuationsValid) return true;
   }
   return false;
 };
@@ -237,7 +327,7 @@ const isWhitespaceAt = (text: string, index: number): boolean => {
   if (code === 32 || code === 10 || code === 13 || code === 9 || code === 12 || code === 11) {
     return true;
   }
-  return code > 127 && ASCII_WHITESPACE_CHAR.test(text[index]!);
+  return code > 127 && UNICODE_WHITESPACE_CHAR.test(text[index]!);
 };
 
 /**
@@ -267,14 +357,40 @@ export const matchesResourcePrefix = (previewText: string, resourceText: string)
   if (pi >= plen) return true;
   // Resource ran out before preview body finished; never adopt a shorter resource unless the
   // remaining preview tail is purely a truncation marker and the resource matched the full body.
-  // Also handle a truncation delimiter (`.` of `...` or opening `[`/`(`/`<`) that happened to
-  // match the next character of the full resource at the exact truncation boundary.
-  if (isTruncationTailNotice(previewText.slice(pi))) return true;
-  for (let back = 1; back <= 2 && back < matched && pi - back >= 0; back += 1) {
-    const ch = previewText[pi - back];
-    if (ch === "." || ch === "[" || ch === "(" || ch === "<") {
-      if (isTruncationTailNotice(previewText.slice(pi - back))) return true;
+  // Also handle a truncation delimiter (`.` of `...`, `…`, or opening `[`/`(`/`<`) that happened
+  // to match the next character of the full resource at the exact truncation boundary.
+  const tailMatchesAt = (index: number) =>
+    isTruncationTailNotice(previewText.slice(index), {
+      precededByWhitespace: index === 0 || isWhitespaceAt(previewText, index - 1),
+      precededByNewline: index === 0 || hasNewlineBefore(previewText, index),
+    });
+  if (tailMatchesAt(pi)) return true;
+  // Recover when a trailing balanced bracket truncation notice shares a multi-character prefix
+  // with the resource at the truncation boundary (e.g. `{"items": [truncated]` vs `{"items": [true,false]}`).
+  // Because `pi` only advances across matched non-whitespace characters, `noticeStart <= pi`
+  // guarantees 100% of the preview before `noticeStart` matched the resource.
+  const trimmedPreview = previewText.trimEnd();
+  const trailingNoticeStart = extractTrailingBracketNotice(trimmedPreview);
+  if (
+    trailingNoticeStart !== undefined &&
+    trailingNoticeStart <= pi &&
+    trimmedPreview.slice(0, trailingNoticeStart).trim().length > 0
+  ) {
+    return true;
+  }
+  let cursor = pi - 1;
+  let backtrackedChars = 0;
+  while (cursor >= 0 && backtrackedChars < 3 && backtrackedChars + 1 < matched) {
+    while (cursor >= 0 && isWhitespaceAt(previewText, cursor)) cursor -= 1;
+    if (cursor < 0) break;
+    const ch = previewText[cursor];
+    backtrackedChars += 1;
+    if (ch === "." || ch === "…" || ch === "[" || ch === "(" || ch === "<") {
+      if (tailMatchesAt(cursor)) return true;
+    } else {
+      break;
     }
+    cursor -= 1;
   }
   return false;
 };

@@ -1619,19 +1619,63 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
       };
       const fullJson = JSON.stringify(fullPayload, null, 2);
       const cutAt = 400;
-      // Matches real jm360-mcp 546-char `[Cut at ...]` notice that previously failed 100% of link follows.
+      // Matches real jm360-mcp 546-char `[Cut at ...]` notice (including nested `string[]` brackets).
       const jm360Notice =
-        "\n…\n\n[Cut at 20,000 of 41,669 characters. It is { status: number; body: an object with keys derivedStartDate, derivedDueDate, hasProjectAttributes, spentTime, laborCosts, _embedded, _type, id, displayId, lockVersion, subject, description, … }. The whole result is kept for 24 hours as res_HIURJp91Spwx7ayhBtU0DQ: in the sandbox, `jm360-mcp result res_HIURJp91Spwx7ayhBtU0DQ` prints it as JSON, for jq; or read the resource jm360://results/res_HIURJp91Spwx7ayhBtU0DQ. Narrower arguments (a filter, a page size) give a shorter answer.]";
+        "\n…\n\n[Cut at 20,000 of 41,669 characters. It is { status: number; body: an object with keys items: string[], derivedStartDate, derivedDueDate, hasProjectAttributes, spentTime, laborCosts, _embedded, _type, id, displayId, lockVersion, subject, description, … }. The whole result is kept for 24 hours as res_HIURJp91Spwx7ayhBtU0DQ: in the sandbox, `jm360-mcp result res_HIURJp91Spwx7ayhBtU0DQ` prints it as JSON, for jq; or read the resource jm360://results/res_HIURJp91Spwx7ayhBtU0DQ. Narrower arguments (a filter, a page size) give a shorter answer.]";
       assert.isAbove(jm360Notice.length, 512);
       const jm360Preview = `${fullJson.slice(0, cutAt)}${jm360Notice}`;
 
-      // Boundary overlap: `.` of `...` matches `.5`, and `[` of `[Cut at ...]` matches `[1,2,3]`.
+      // True boundary overlap including >3-char overlap (`[tru` in `[truncated]` vs `[true,false]`).
       assert.isTrue(matchesResourcePrefix('{"price": 1... [truncated]', '{"price": 1.5}'));
+      assert.isTrue(matchesResourcePrefix('{"items": [truncated]', '{"items": [true,false]}'));
       assert.isTrue(
         matchesResourcePrefix(
-          '{"items":\n[Cut at 20,000 of 40,000 characters. Read resource jm360://r/1.]',
+          '{"items":[Cut at 20,000 of 40,000 characters. Read the resource jm360://r/1.]',
           '{"items":[1,2,3]}',
         ),
+      );
+      assert.isTrue(
+        matchesResourcePrefix(
+          '{"items":\n[  Cut at 20,000 of 40,000 characters. Read the resource jm360://r/1.]',
+          '{"items":[1,2,3]}',
+        ),
+      );
+      // Multi-digit `Showing 10 of 100` notice.
+      assert.isTrue(
+        shouldTriggerResourceLinkFollow(["line 1\nShowing 10 of 100 lines\nRead resource foo://1"]),
+      );
+      assert.isTrue(
+        matchesResourcePrefix(
+          "line 1\nShowing 10 of 100 lines\nRead resource foo://1",
+          "line 1\nline 2\nline 3",
+        ),
+      );
+      // Nested parentheses inside a truncation notice.
+      assert.isTrue(
+        matchesResourcePrefix(
+          '{"items":[1,2 (output truncated; call get(id) for full output)',
+          '{"items":[1,2,3]}',
+        ),
+      );
+      // Negative security/correctness guards: JSON data, unrelated trailing lines, and mid-line divergences must NEVER match.
+      assert.isFalse(
+        matchesResourcePrefix('{"items":\nOutput truncated\nUNRELATED BODY', '{"items":[1,2]}'),
+      );
+      assert.isFalse(shouldTriggerResourceLinkFollow(["line 1\nOutput truncated\nUNRELATED BODY"]));
+      assert.isFalse(matchesResourcePrefix('{"items":[{"type":"resource"}]', '{"items":[]}'));
+      assert.isFalse(
+        matchesResourcePrefix(
+          '{"ok":true,"items":[\n  {"name":"full"}\n]',
+          '{"ok":true,"items":{"different":1}}',
+        ),
+      );
+      assert.isFalse(matchesResourcePrefix('{"items":[null, "output truncated"]', '{"items":[]}'));
+      assert.isFalse(matchesResourcePrefix('{"msg":"showing 5 items"}', '{"msg":"none"}'));
+      assert.isFalse(matchesResourcePrefix("size (5 bytes)", "size 5"));
+      assert.isFalse(shouldTriggerResourceLinkFollow(["Uploaded avatar.png (4096 bytes)"]));
+      assert.isFalse(shouldTriggerResourceLinkFollow(["Saved (resource)"]));
+      assert.isTrue(
+        shouldTriggerResourceLinkFollow(["row1\nOutput truncated\nRead resource foo://1"]),
       );
 
       let scenario = 0;

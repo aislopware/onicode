@@ -167,11 +167,16 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
   }
 
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const roots = codeModeRoots(input.stateDir);
-  const readRootEntries = (root: string) =>
+  const readRootEntries = (root: string): Effect.Effect<ReadonlySet<string> | undefined> =>
     fs.readDirectory(root).pipe(
-      Effect.map((entries) => new Set(entries)),
-      Effect.orElseSucceed(() => new Set<string>()),
+      Effect.map((entries): ReadonlySet<string> | undefined => new Set(entries)),
+      Effect.catchReason("PlatformError", "NotFound", () =>
+        Effect.succeed<ReadonlySet<string> | undefined>(new Set()),
+      ),
+      // If a root permits traversal (e.g. mode 0300) but not listing, fall back to direct probing.
+      Effect.orElseSucceed(() => undefined),
     );
   const [presentSpills, presentMedia, presentMcpDocs] = yield* Effect.all([
     readRootEntries(roots.spills),
@@ -184,43 +189,26 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
   let totalMediaBytes = 0;
   let measuredDirCount = 0;
   const existingTargets = (
-    present: ReadonlySet<string>,
+    rootDir: string,
+    present: ReadonlySet<string> | undefined,
     currentSegment: string,
     legacySegment: string,
-    currentDir: string,
-    legacyDir: string,
   ): ReadonlyArray<string> => {
     const targets: Array<string> = [];
-    if (present.has(currentSegment)) targets.push(currentDir);
-    if (legacySegment !== currentSegment && present.has(legacySegment)) targets.push(legacyDir);
+    if (present === undefined || present.has(currentSegment)) {
+      targets.push(path.join(rootDir, currentSegment));
+    }
+    if (legacySegment !== currentSegment && (present === undefined || present.has(legacySegment))) {
+      targets.push(path.join(rootDir, legacySegment));
+    }
     return targets;
   };
   for (const candidate of input.candidates) {
     const segment = codeModeThreadSegment(candidate.threadId);
     const legacySegment = legacyCodeModeThreadSegment(candidate.threadId);
-    const dirs = codeModeThreadDirs(input.stateDir, candidate.threadId);
-    const legacy = legacyCodeModeThreadDirs(input.stateDir, candidate.threadId);
-    const spillsTargets = existingTargets(
-      presentSpills,
-      segment,
-      legacySegment,
-      dirs.spills,
-      legacy.spills,
-    );
-    const mediaTargets = existingTargets(
-      presentMedia,
-      segment,
-      legacySegment,
-      dirs.media,
-      legacy.media,
-    );
-    const mcpDocsTargets = existingTargets(
-      presentMcpDocs,
-      segment,
-      legacySegment,
-      dirs.mcpDocs,
-      legacy.mcpDocs,
-    );
+    const spillsTargets = existingTargets(roots.spills, presentSpills, segment, legacySegment);
+    const mediaTargets = existingTargets(roots.media, presentMedia, segment, legacySegment);
+    const mcpDocsTargets = existingTargets(roots.mcpDocs, presentMcpDocs, segment, legacySegment);
     measuredDirCount += spillsTargets.length + mediaTargets.length + mcpDocsTargets.length;
     const spills =
       spillsTargets.length === 0 ? { files: 0, bytes: 0 } : yield* measurePaths(spillsTargets);

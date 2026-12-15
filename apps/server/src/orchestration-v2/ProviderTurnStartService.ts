@@ -3879,13 +3879,6 @@ export const layer: Layer.Layer<
         projection.thread.id,
         run.restartContinuationOfRunId,
       );
-      if (runningProviderThread.id !== providerThread.id) {
-        yield* holdSessionForTurnStart({
-          providerSessionId,
-          providerThreadId: runningProviderThread.id,
-          runOrdinal: runningRun.ordinal,
-        });
-      }
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

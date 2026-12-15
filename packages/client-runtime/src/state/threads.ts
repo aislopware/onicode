@@ -538,6 +538,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       readonly history?: ThreadHistoryMeta;
     },
   ) {
+    confirmedDeleted = false;
+    httpMisses = 0;
     const replacesHistory = options?.history !== undefined || options?.resetHistory === true;
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
@@ -589,8 +591,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       history: patch(current.history),
     }));
 
-  // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
+  // A 404 can arrive before the thread exists, so cold misses retry a bounded burst while
+  // mounted; confirmed deletions (from delete events, history misses, or resume cache) recheck
+  // once per connection so imports can restore the id without polling forever.
   let httpMisses = 0;
+  let confirmedDeleted = initialState.status === "deleted";
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
     yield* Ref.set(awaitingCompletion, false);
     const sequence = yield* SubscriptionRef.get(lastSequence);
@@ -899,6 +904,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return true;
     }
     if (result._tag === "delete") {
+      confirmedDeleted = true;
       httpMisses = 0;
       yield* setDeleted();
       return false;
@@ -1321,6 +1327,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               Effect.gen(function* () {
                 const latest = yield* SubscriptionRef.get(state);
                 if (!isCurrent(latest)) return staleResult(latest);
+                confirmedDeleted = true;
+                httpMisses = 0;
                 yield* setDeleted();
                 return { _tag: "noop" } as const;
               }),
@@ -1627,7 +1635,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const current = yield* SubscriptionRef.get(state);
         // Imports can restore a deleted thread under its id. Check once per attempt
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
-        const recheckDeletion = current.status === "deleted" && httpMisses === 0;
+        const recheckDeletion = confirmedDeleted;
 
         const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);

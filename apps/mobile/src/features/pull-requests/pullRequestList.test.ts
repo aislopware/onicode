@@ -410,11 +410,14 @@ describe("pullRequestLabelColors", () => {
       { name: "bug", color: "000000" },
       { name: "toString", color: "0075ca" },
       { name: "constructor", color: "a2eeef" },
+      { name: "__proto__", color: "abcdef" },
     ]);
     expect(Object.getPrototypeOf(colors)).toBe(Object.prototype);
     expect(() => String(colors)).not.toThrow();
     expect(colors.bug).toBe("#d73a4a");
     expect(colors.tostring).toBe("#0075ca");
     expect(colors.constructor).toBe("#a2eeef");
+    expect(Object.hasOwn(colors, "__proto__")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(colors, "__proto__")?.value).toBe("#abcdef");
   });
 });

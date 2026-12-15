@@ -882,10 +882,13 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
           .writeFileString(preloadPath, makeCodeModePreload({ opNames: [], surfaces: [] }))
           .pipe(Effect.orDie);
         yield* fs
-          .writeFileString(scriptPath, "setInterval(() => {}, 60_000);\n")
+          .writeFileString(
+            scriptPath,
+            'setInterval(() => {}, 60_000);\nprocess.stdout.write("armed\\n");\n',
+          )
           .pipe(Effect.orDie);
 
-        const ready = yield* Deferred.make<void>();
+        const armed = yield* Deferred.make<void>();
         const exited = yield* Deferred.make<{
           readonly code: number | null;
           readonly signal: NodeJS.Signals | null;
@@ -898,16 +901,15 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
               {
                 cwd: dir,
                 detached: true,
-                stdio: ["ignore", "ignore", "ignore", "ipc"],
+                windowsHide: true,
+                stdio: ["ignore", "pipe", "ignore", "ipc"],
               },
             );
-            spawned.on("message", (msg: unknown) => {
-              if (
-                typeof msg === "object" &&
-                msg !== null &&
-                (msg as { readonly t?: unknown }).t === "ready"
-              ) {
-                Deferred.doneUnsafe(ready, Exit.void);
+            let stdout = "";
+            spawned.stdout?.on("data", (chunk: Buffer) => {
+              stdout += chunk.toString("utf8");
+              if (stdout.includes("armed\n")) {
+                Deferred.doneUnsafe(armed, Exit.void);
               }
             });
             spawned.on("exit", (code, signal) => {
@@ -923,10 +925,10 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
             }),
         );
 
-        yield* Deferred.await(ready).pipe(
+        yield* Deferred.await(armed).pipe(
           Effect.timeoutOrElse({
             duration: "10 seconds",
-            orElse: () => Effect.die("child never became ready"),
+            orElse: () => Effect.die("child never armed its keepalive interval"),
           }),
         );
         child.disconnect();

@@ -7,4 +7,4 @@ import { Atom } from "effect/reactivity";
  */
 export const pullRequestFilterLabelColorsAtom = Atom.make<
   Readonly<Record<string, Readonly<Record<string, string>>>>
->({});
+>({}).pipe(Atom.keepAlive, Atom.withLabel("pullRequestFilterLabelColors"));
