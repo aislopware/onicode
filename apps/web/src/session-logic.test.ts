@@ -1775,3 +1775,68 @@ it("keeps a multi-op run_code work row alongside companion html-render entries a
   });
   expect(singleEntries.map((entry) => entry.kind)).toEqual(["html-render"]);
 });
+
+it("overlays plan artifact durations and outcomes onto inline todo_list items when status matches", () => {
+  const now = DateTime.makeUnsafe("2026-12-15T00:00:00Z");
+  const threadId = ThreadId.make("thread-todo-overlay");
+  const runId = RunId.make("run-todo-overlay");
+  const planId = PlanId.make("plan-todo-overlay");
+  const todoRow: OrchestrationV2ProjectedTurnItem = {
+    position: 0,
+    visibility: "local",
+    sourceThreadId: threadId,
+    sourceItemId: TurnItemId.make("item-todo-1"),
+    item: {
+      id: TurnItemId.make("item-todo-1"),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "todo_list",
+      planId,
+      steps: [
+        { id: "s1", text: "Audit", status: "completed" },
+        { id: "s2", text: "Skip legacy", status: "completed" },
+        { id: "s3", text: "Still running in historical snapshot", status: "running" },
+      ],
+    },
+  };
+  const plan: OrchestrationV2PlanArtifact = {
+    id: planId,
+    threadId,
+    runId,
+    nodeId: NodeId.make("node-todo-1"),
+    kind: "todo_list",
+    status: "active",
+    steps: [
+      { id: "s1", text: "Audit", status: "completed", durationMs: 4_200 },
+      { id: "s2", text: "Skip legacy", status: "completed", outcome: "skipped" },
+      { id: "s3", text: "Finished later", status: "completed", durationMs: 9_000 },
+    ],
+  };
+
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [todoRow],
+    optimisticMessages: [],
+    plans: [plan],
+  });
+  expect(entries).toHaveLength(1);
+  const work = entries[0];
+  expect(work?.kind).toBe("work");
+  if (work?.kind === "work" && work.entry.projectedItem?.item.type === "todo_list") {
+    expect(work.entry.projectedItem.item.steps).toEqual([
+      { id: "s1", text: "Audit", status: "completed", durationMs: 4_200 },
+      { id: "s2", text: "Skip legacy", status: "completed", outcome: "skipped" },
+      { id: "s3", text: "Still running in historical snapshot", status: "running" },
+    ]);
+  }
+});

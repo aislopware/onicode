@@ -1,42 +1,67 @@
-import type { OrchestrationV2PlanStep, ScopedThreadRef } from "@onicode/contracts";
-import { findLatestTaskList } from "@onicode/client-runtime/state/task-list";
-import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import type { PlanId, ScopedThreadRef } from "@onicode/contracts";
+import {
+  findLatestTaskList,
+  isTaskListLive,
+  resolveTaskStepDisplayState,
+  type TaskListPlan,
+} from "@onicode/client-runtime/state/task-list";
+import type { TaskListSource } from "@onicode/shared/orchestrationV2TaskList";
+import * as Haptics from "expo-haptics";
+import { useGT } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
+import { TaskChecklistRows } from "./TaskChecklist";
+import { ThreadDisclosureChevron } from "./thread-work-log";
 
-const STATUS_LABEL = {
-  pending: msg("Pending"),
-  running: msg("Running"),
-  completed: msg("Completed"),
-} satisfies Record<OrchestrationV2PlanStep["status"], string | Msg>;
+/**
+ * Returns the task list plan shown in the pinned composer bar, or null when no list exists
+ * or all steps are completed and the reporting run has settled (letting the inline transcript
+ * checklist take over without duplication).
+ */
+export function resolvePinnedTaskList(projection: TaskListSource | null): TaskListPlan | null {
+  const plan = findLatestTaskList(projection);
+  if (plan === null) return null;
+  const done = plan.steps.filter((step) => step.status === "completed").length;
+  if (done === plan.steps.length && !isTaskListLive(projection, plan)) {
+    return null;
+  }
+  return plan;
+}
 
-const STATUS_SYMBOL = {
-  pending: { name: "circle", tint: "accent-icon-subtle" },
-  running: { name: "circle.inset.filled", tint: "accent-primary-text" },
-  completed: { name: "checkmark", tint: "accent-adaptive-emerald-600-400" },
-} as const satisfies Record<OrchestrationV2PlanStep["status"], { name: string; tint: string }>;
+export function usePinnedTaskPlanId(threadRef: ScopedThreadRef | null): PlanId | null {
+  const structure = useQuietThreadStructure(threadRef);
+  return useMemo(
+    () => resolvePinnedTaskList(structure?.projection ?? null)?.id ?? null,
+    [structure],
+  );
+}
 
-/** The agent's latest task list, as in desktop's Thread details; collapsed to the current step. */
+/** The agent's latest active task list, pinned above the composer; auto-hides once settled. */
 export function ThreadTasksRow(props: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const m = useMessages();
   const structure = useQuietThreadStructure(props.threadRef);
-  const plan = useMemo(() => findLatestTaskList(structure?.projection ?? null), [structure]);
+  const plan = useMemo(() => resolvePinnedTaskList(structure?.projection ?? null), [structure]);
   const [expanded, setExpanded] = useState(false);
   if (plan === null) return null;
   const total = plan.steps.length;
   const done = plan.steps.filter((step) => step.status === "completed").length;
+  const hasFailure = plan.steps.some((step) => resolveTaskStepDisplayState(step) === "failed");
   const current =
     plan.steps.find((step) => step.status === "running") ??
     plan.steps.find((step) => step.status === "pending");
   return (
-    <View className={Platform.OS === "android" ? "bg-thread-canvas" : "bg-screen"}>
+    <View
+      className={cn(
+        "border-border-subtle",
+        Platform.OS === "android" ? "bg-thread-canvas" : "bg-surface",
+      )}
+      style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
@@ -45,69 +70,49 @@ export function ThreadTasksRow(props: { readonly threadRef: ScopedThreadRef }) {
             ? gt`Collapse tasks, ${{ done }} of ${{ total }} completed`
             : gt`Expand tasks, ${{ done }} of ${{ total }} completed`
         }
-        className="flex-row items-center gap-2 py-2 pr-4 pl-4 active:opacity-70"
-        onPress={() => setExpanded((value) => !value)}
+        className="min-h-[44px] flex-row items-center gap-2 px-4 py-2 active:opacity-70"
+        onPress={() => {
+          void Haptics.selectionAsync();
+          setExpanded((value) => !value);
+        }}
       >
         <SymbolView
           name="checkmark.circle"
-          size={12}
+          size={14}
           tintColorClassName="accent-foreground-muted"
         />
-        <Text className="text-xs text-foreground-muted">{gt`Tasks`}</Text>
-        <Text className="min-w-0 flex-1 text-xs text-foreground" numberOfLines={1}>
+        <Text className="text-[13px] font-oni-medium text-foreground-muted">{gt`Tasks`}</Text>
+        <Text
+          className={cn(
+            "min-w-0 flex-1 text-[13px]",
+            current?.status === "running" ? "text-foreground" : "text-foreground-muted",
+          )}
+          numberOfLines={1}
+        >
           {expanded ? "" : (current?.text ?? gt`All done`)}
         </Text>
         <Text
           className={cn(
-            "text-xs font-medium tabular-nums",
-            done === total ? "text-adaptive-emerald-600-400" : "text-foreground-muted",
+            "text-xs font-oni-medium tabular-nums",
+            hasFailure
+              ? "text-danger-foreground"
+              : done === total
+                ? "text-adaptive-emerald-600-400"
+                : "text-foreground-muted",
           )}
         >
           {done}/{total}
         </Text>
-        <SymbolView
-          name={expanded ? "chevron.up" : "chevron.down"}
-          size={12}
+        <ThreadDisclosureChevron
+          expanded={expanded}
+          collapsedDirection="down"
+          size={11}
           tintColorClassName="accent-icon-subtle"
         />
       </Pressable>
       {expanded ? (
-        <ScrollView className="max-h-48" nestedScrollEnabled>
-          <View className="gap-1 pr-4 pb-2 pl-4">
-            {plan.steps.map((step) => (
-              <View
-                key={step.id}
-                accessible
-                accessibilityLabel={`${m(STATUS_LABEL[step.status])}: ${step.text}`}
-                className="flex-row items-start gap-2"
-              >
-                <View className="h-4 justify-center">
-                  <SymbolView
-                    name={STATUS_SYMBOL[step.status].name}
-                    size={12}
-                    tintColorClassName={STATUS_SYMBOL[step.status].tint}
-                  />
-                </View>
-                <Text
-                  className={cn(
-                    "min-w-0 flex-1 text-xs",
-                    step.status === "completed"
-                      ? "text-foreground-tertiary"
-                      : step.status === "running"
-                        ? "text-foreground"
-                        : "text-foreground-muted",
-                  )}
-                >
-                  {step.text}
-                </Text>
-                {step.durationMs !== undefined ? (
-                  <Text className="text-xs text-foreground-tertiary tabular-nums">
-                    {formatDuration(step.durationMs, m)}
-                  </Text>
-                ) : null}
-              </View>
-            ))}
-          </View>
+        <ScrollView className="max-h-52" nestedScrollEnabled directionalLockEnabled>
+          <TaskChecklistRows steps={plan.steps} explanation={plan.explanation} variant="pinned" />
         </ScrollView>
       ) : null}
     </View>

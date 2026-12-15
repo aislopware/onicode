@@ -731,6 +731,26 @@ describe("liveThoughtSteps", () => {
       startIndex: 4_998,
     });
   });
+
+  it("splits numbered lists cleanly and keeps abbreviations like e.g. intact", () => {
+    const numbered = [
+      "1. Inspect the projection store (e.g. threadHistoryPaging.ts).",
+      "2. Compare i.e. upstream vs. downstream behavior.",
+      "3) Update the client gap controls.",
+    ].join("\n");
+    expect(liveThoughtSteps(numbered, 3)).toEqual({
+      steps: [
+        "Inspect the projection store (e.g. threadHistoryPaging.ts).",
+        "Compare i.e. upstream vs. downstream behavior.",
+        "Update the client gap controls.",
+      ],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+    expect(
+      liveThoughtLine("```ts\nconst ignored = 1;\n```\nCheck e.g. **presentation.ts** next. Done."),
+    ).toBe("Check e.g. presentation.ts next.");
+  });
 });
 
 describe("resolveWorkEntryToolPresentation for run_code PR outcomes", () => {

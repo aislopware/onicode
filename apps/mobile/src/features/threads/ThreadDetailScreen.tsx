@@ -250,7 +250,7 @@ import { useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
-import { ThreadTasksRow } from "./ThreadTasksRow";
+import { ThreadTasksRow, usePinnedTaskPlanId } from "./ThreadTasksRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -623,6 +623,9 @@ function ThreadDetailBody(
     : "showAll";
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
+  const pinnedTaskPlanId = usePinnedTaskPlanId(
+    props.draftMode ? null : props.selectedThreadDetailRef,
+  );
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
@@ -1720,6 +1723,7 @@ function ThreadDetailBody(
                     workspaceRoot={props.threadCwd}
                     feed={props.selectedThreadFeed}
                     childThreadInputs={childThreadInputs}
+                    pinnedTaskPlanId={pinnedTaskPlanId}
                     onOpenAgents={
                       hasSubagents
                         ? () => {

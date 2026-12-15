@@ -742,11 +742,45 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
+    const enrichedRow =
+      item.type === "todo_list"
+        ? (() => {
+            const plan = planById.get(item.planId);
+            if (plan?.kind !== "todo_list") return row;
+            const planStepsById = new Map(plan.steps.map((step) => [step.id, step] as const));
+            let changed = false;
+            const steps = item.steps.map((step) => {
+              const planStep = planStepsById.get(step.id);
+              if (planStep === undefined) return step;
+              const nextDuration =
+                step.durationMs === undefined &&
+                planStep.status === step.status &&
+                planStep.durationMs !== undefined
+                  ? planStep.durationMs
+                  : step.durationMs;
+              const nextOutcome =
+                step.outcome === undefined &&
+                planStep.status === step.status &&
+                planStep.outcome !== undefined
+                  ? planStep.outcome
+                  : step.outcome;
+              if (nextDuration === step.durationMs && nextOutcome === step.outcome) return step;
+              changed = true;
+              return {
+                ...step,
+                ...(nextDuration === undefined ? {} : { durationMs: nextDuration }),
+                ...(nextOutcome === undefined ? {} : { outcome: nextOutcome }),
+              };
+            });
+            return changed ? { ...row, item: { ...item, steps } } : row;
+          })()
+        : row;
+
     entries.push({
       id: item.id,
       kind: "work",
       createdAt,
-      entry: projectedWorkEntry(row, input.resolve ?? m),
+      entry: projectedWorkEntry(enrichedRow, input.resolve ?? m),
       ...attemptMetadata,
     });
 
@@ -971,7 +1005,7 @@ function canRederiveInPlace(
   );
 }
 
-/** Entries read only each plan's status; streaming plans rebuild artifacts with every delta. */
+/** Entries read each plan's status, and todo-list step metadata; streaming proposed plans rebuild artifacts with every delta. */
 function samePlanStatuses(
   next: TimelineEntriesInput["plans"],
   previous: TimelineEntriesInput["plans"],
@@ -980,7 +1014,12 @@ function samePlanStatuses(
   if (next === undefined || previous === undefined || next.length !== previous.length) return false;
   return next.every((plan, index) => {
     const before = previous[index]!;
-    return plan.id === before.id && plan.kind === before.kind && plan.status === before.status;
+    if (plan.id !== before.id || plan.kind !== before.kind || plan.status !== before.status) {
+      return false;
+    }
+    return plan.kind === "todo_list" && before.kind === "todo_list"
+      ? plan.steps === before.steps
+      : true;
   });
 }
 

@@ -973,7 +973,7 @@ function LiveRecentStepsRail({
           ghost.setAttribute("aria-hidden", "true");
           ghost.className = cn(
             "pointer-events-none absolute inset-x-0 truncate text-xs leading-5",
-            evicted.failed ? "text-destructive" : "text-muted-foreground/55",
+            evicted.failed ? "text-destructive" : "text-muted-foreground/80",
           );
           ghost.style.top = `${(prev.tops.get(evicted.key) ?? 0) + listShiftY}px`;
           ghost.textContent = evicted.text;
@@ -1054,10 +1054,10 @@ function LiveRecentStepsRail({
       id={id}
       ref={shellRef}
       data-live-thinking-rail=""
-      className="ms-3.5 mt-1 mb-1.5 flex min-w-0 flex-col border-s border-border/75 ps-4 select-none"
+      className="ms-3 mt-1 mb-1.5 flex min-w-0 flex-col border-s border-border/75 ps-3.5 select-none"
     >
       {hiddenCount > 0 ? (
-        <span className="mb-1 min-w-0 truncate text-2xs leading-4 text-muted-foreground/45 tabular-nums">
+        <span className="mb-1 min-w-0 truncate text-2xs leading-4 text-muted-foreground tabular-nums">
           {gt`${plural(
             { count: hiddenCount },
             {
@@ -1067,11 +1067,11 @@ function LiveRecentStepsRail({
           )}`}
         </span>
       ) : null}
-      <div ref={listRef} className="relative flex min-w-0 flex-col gap-1">
+      <div ref={listRef} className="relative flex min-w-0 flex-col gap-1 overflow-hidden">
         <div
           ref={ghostLayerRef}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 overflow-visible"
+          className="pointer-events-none absolute inset-x-0 top-0 overflow-hidden"
         />
         {steps.map((step, index) => {
           const isLast = index === steps.length - 1;
@@ -1089,10 +1089,10 @@ function LiveRecentStepsRail({
                 step.failed
                   ? "truncate text-destructive"
                   : isLast
-                    ? "min-h-10 line-clamp-2 text-foreground/85"
+                    ? "line-clamp-2 text-foreground"
                     : isOldestOfThree
-                      ? "truncate text-muted-foreground/55"
-                      : "truncate text-muted-foreground/75",
+                      ? "truncate text-muted-foreground/80"
+                      : "truncate text-secondary-label",
               )}
             >
               {step.kind === "thought" ? (

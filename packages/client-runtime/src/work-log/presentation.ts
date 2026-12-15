@@ -1299,7 +1299,7 @@ function normalizeThoughtFragment(
 ): string {
   return stripBoldMarkers(
     stripInlineMarkdownLinks(withoutReferencesWithLabels(referenceLabels, fragment)).replace(
-      /^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm,
+      /^[ \t]*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+/gm,
       "",
     ),
   )
@@ -1315,16 +1315,37 @@ function normalizeThoughtText(fullMarkdown: string, fragment: string): string {
 }
 
 // CJK sentences end in full-width marks with no space after them.
-const THOUGHT_SENTENCE_END = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/;
+const THOUGHT_SENTENCE_END = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/g;
+const THOUGHT_NON_SENTENCE_ABBREV =
+  /(?:^|[\s([{"'“‘])(?:e\.g|i\.e|vs|etc|cf|fig|no|approx|st|dr|mr|ms|mrs|inc|ltd|dept|est|min|max|\d{1,3})$/i;
+const THOUGHT_ORDINAL_ONLY = /^[\d.)(\s-]+$/;
+
+function nextThoughtSentenceEnd(text: string): number {
+  THOUGHT_SENTENCE_END.lastIndex = 0;
+  for (
+    let match = THOUGHT_SENTENCE_END.exec(text);
+    match !== null;
+    match = THOUGHT_SENTENCE_END.exec(text)
+  ) {
+    const end = match.index + match[0].length;
+    if (match[0][0] === ".") {
+      const beforeDot = text.slice(0, match.index);
+      if (THOUGHT_NON_SENTENCE_ABBREV.test(beforeDot)) continue;
+    }
+    return end;
+  }
+  return -1;
+}
 
 function firstThoughtSentence(text: string): string {
-  const end = THOUGHT_SENTENCE_END.exec(text);
-  return end ? text.slice(0, end.index + end[0].length) : text;
+  const end = nextThoughtSentenceEnd(text);
+  return end === -1 ? text : text.slice(0, end);
 }
 
 export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  const text = normalizeThoughtText(markdown, heading ?? markdown);
+  const withoutFences = stripFencedCodeBlocks(markdown);
+  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(withoutFences)?.[1];
+  const text = normalizeThoughtText(markdown, heading ?? withoutFences);
   if (heading !== undefined) return text;
   return firstThoughtSentence(text);
 }
@@ -1423,21 +1444,25 @@ function isReferenceDefLine(trimmed: string): boolean {
   return trimmed.slice(closeIdx + 2).trim().length > 0;
 }
 
-function isBulletLine(trimmed: string): boolean {
-  return trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ");
+function isListItemLine(trimmed: string): boolean {
+  return (
+    trimmed.startsWith("- ") ||
+    trimmed.startsWith("* ") ||
+    trimmed.startsWith("+ ") ||
+    /^\d{1,3}[.)][ \t]+/.test(trimmed)
+  );
 }
 
 function splitThoughtSentences(text: string): string[] {
   const parts: string[] = [];
   let rest = text;
   while (rest.length > 0) {
-    const match = THOUGHT_SENTENCE_END.exec(rest);
-    if (!match) {
+    const end = nextThoughtSentenceEnd(rest);
+    if (end === -1) {
       const trimmed = rest.trim();
       if (trimmed) parts.push(trimmed);
       break;
     }
-    const end = match.index + match[0].length;
     const sentence = rest.slice(0, end).trim();
     if (sentence) parts.push(sentence);
     rest = rest.slice(end).trimStart();
@@ -1485,7 +1510,7 @@ function extractRawThoughtBeats(withoutFences: string): string[] {
       pushBeat(atx);
       continue;
     }
-    if (isBulletLine(trimmed)) {
+    if (isListItemLine(trimmed)) {
       flushProse();
     }
     proseBuffer.push(trimmed);
@@ -1518,7 +1543,7 @@ export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSte
   const collected: Array<{ readonly index: number; readonly text: string }> = [];
   for (let i = rawBeats.length - 1; i >= 0 && collected.length < limit; i -= 1) {
     const cleaned = normalizeThoughtFragment(referenceLabels, rawBeats[i]!);
-    if (!cleaned) continue;
+    if (!cleaned || THOUGHT_ORDINAL_ONLY.test(cleaned)) continue;
     if (collected.length > 0 && collected[collected.length - 1]!.text === cleaned) continue;
     collected.push({ index: i, text: cleaned });
   }

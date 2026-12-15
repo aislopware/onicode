@@ -3,6 +3,7 @@ import {
   CheckpointScopeId,
   EnvironmentId,
   MessageId,
+  PlanId,
   RuntimeRequestId,
   NodeId,
   ProviderInstanceId,
@@ -4025,5 +4026,94 @@ it("deduplicates onlyDelegation run_code rows and keeps companion rows for multi
   expect(activityItemIds).toContain("rc-render-multi");
   expect(
     feed.some((entry) => entry.type === "html-render" && entry.render.attachmentId === "att-m1"),
+  ).toBe(true);
+});
+
+it("keeps inline todo_list rows in the mobile feed, suppresses only the duplicate pinned plan, and strips markdown in collapsed reasoning labels", () => {
+  const runId = RunId.make("run-mobile-todo");
+  const planId = PlanId.make("plan-mobile-1");
+  const t0 = "2026-12-15T00:00:00.000Z";
+  const feed = buildThreadFeed([
+    projected(
+      {
+        ...base("todo-1", t0, 1),
+        runId,
+        type: "todo_list",
+        planId,
+        steps: [
+          { id: "s1", text: "Audit", status: "completed" },
+          { id: "s2", text: "Fix UI", status: "running" },
+        ],
+      },
+      0,
+    ),
+    projected(
+      {
+        ...base("reason-md", t0, 2),
+        runId,
+        type: "reasoning",
+        text: "**Checking [App](https://example.com)** in `threadActivity.ts`.",
+        streaming: false,
+      },
+      1,
+    ),
+  ]);
+
+  const todoEntry = feed.find(
+    (entry) =>
+      entry.type === "activity-group" &&
+      entry.activities[0]?.projectedItem.item.type === "todo_list",
+  );
+  expect(todoEntry?.type).toBe("activity-group");
+  if (todoEntry?.type === "activity-group") {
+    expect(todoEntry.activities[0]?.summary).toBe("Tasks 1/2 · Fix UI");
+  }
+
+  const reasonEntry = feed.find(
+    (entry) =>
+      entry.type === "activity-group" &&
+      entry.activities[0]?.projectedItem.item.type === "reasoning",
+  );
+  if (reasonEntry?.type === "activity-group") {
+    expect(workEntryRowLabel(reasonEntry.activities[0]!.workEntry, false)).toBe(
+      "Checking App in threadActivity.ts.",
+    );
+  }
+
+  const latestRun = { runId, status: "running" as const, startedAt: t0, completedAt: null };
+  const pinnedRows = deriveThreadFeedPresentation(
+    feed,
+    latestRun,
+    new Set([runId]),
+    new Set(),
+    t0,
+    false,
+    undefined,
+    { toolCallVisibility: "showAll", revealedMessageId: null, pinnedTaskPlanId: planId },
+  );
+  expect(
+    pinnedRows.some(
+      (entry) =>
+        entry.type === "activity-group" &&
+        entry.activities[0]?.projectedItem.item.type === "todo_list",
+    ),
+  ).toBe(false);
+
+  const settledRows = deriveThreadFeedPresentation(
+    feed,
+    { ...latestRun, status: "completed", completedAt: t0 },
+    new Set([runId]),
+    new Set(),
+    null,
+    false,
+    undefined,
+    { toolCallVisibility: "showAll", revealedMessageId: null, pinnedTaskPlanId: null },
+  );
+  expect(
+    settledRows.some(
+      (entry) =>
+        entry.type === "activity-group" &&
+        entry.activities[0]?.projectedItem.item.type === "todo_list",
+    ),
   ).toBe(true);
 });

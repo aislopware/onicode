@@ -4,10 +4,13 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "../../lib/utils";
+import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 
 const GroupedRows = createContext(false);
 
@@ -163,26 +166,46 @@ export function WorkLogDetails({
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const atLiveEdgeRef = useRef(true);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output
+  const trackFades = kind === "reasoning";
+  const [fades, setFades] = useState({ top: false, bottom: false });
+
+  const syncFades = (el: HTMLDivElement | null) => {
+    if (!trackFades || !el) return;
+    const top = el.scrollTop > 1;
+    const bottom = el.scrollHeight - el.clientHeight - el.scrollTop > 1;
+    setFades((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
+  };
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output and updates scroll fades
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
-    if (followLive && atLiveEdgeRef.current && scroller) {
+    if (!scroller) return;
+    if (followLive && atLiveEdgeRef.current) {
       scroller.scrollTop = scroller.scrollHeight;
     }
+    if (!trackFades) return;
+    syncFades(scroller);
+    return observeResize(scroller, () => syncFades(scroller));
   });
+
   return (
     <div
       ref={scrollerRef}
       onScroll={(event) => {
-        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+        const el = event.currentTarget;
+        const { scrollHeight, scrollTop, clientHeight } = el;
         atLiveEdgeRef.current = scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX;
+        syncFades(el);
       }}
       className={cn(
         "cursor-auto",
         kind === "text"
           ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
           : kind === "reasoning"
-            ? "flex max-h-96 flex-col gap-3 overflow-auto pe-7 py-0.5 select-text"
+            ? cn(
+                "flex max-h-96 flex-col gap-3 overflow-auto pe-7 py-0.5 select-text",
+                getVirtualizedScrollFadeClassName(fades),
+              )
             : kind === "panel"
               ? "ms-7.5 mt-0.5 mb-1.5 pb-2"
               : kind === "compact-panel"

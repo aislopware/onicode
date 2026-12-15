@@ -4356,4 +4356,58 @@ describe("Code Mode delegation deduplication and expanded-fold wake visibility",
     // Completed delegated-task wake is revealed when the launching fold is expanded (matching mobile).
     expect(allWorkIds).toContain("wake-a");
   });
+
+  it("routes a lone settled reasoning item through work-toggle with its duration label", () => {
+    const runId = RunId.make("run-lone-reason");
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...base("u-reason", runId, 1, 0),
+        type: "user_message",
+        messageId: MessageId.make("u-reason"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "Explain the bug",
+        attachments: [],
+      },
+      {
+        ...base("r-lone", runId, 2, 1),
+        startedAt: at(1),
+        completedAt: at(15),
+        updatedAt: at(15),
+        type: "reasoning",
+        text: "Inspecting the state transitions carefully.",
+        streaming: false,
+      },
+      {
+        ...base("a-reason", runId, 3, 16),
+        type: "assistant_message",
+        messageId: MessageId.make("a-reason"),
+        text: "Here is the root cause.",
+        streaming: false,
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: toProjected(items),
+      optimisticMessages: [],
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: DateTime.formatIso(at(16)),
+      },
+      expandedRunIds: new Set([runId]),
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.find((row) => row.kind === "work-toggle")).toMatchObject({
+      kind: "work-toggle",
+      summaryKind: "reasoning",
+      summary: "Thought for 14s",
+    });
+  });
 });

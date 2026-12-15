@@ -140,6 +140,7 @@ export interface ThreadFeedActivity {
     | "computer"
     | "code"
     | "check"
+    | "checklist"
     | "command"
     | "edit"
     | "eye"
@@ -405,12 +406,16 @@ export function workEntryRowLabel(
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
   }
-  if (expanded && entry.itemType === "reasoning") {
-    if (entry.toolLifecycleStatus === "inProgress") return resolve(msg("Thinking"));
-    const durationMs = reasoningItemDurationMs(entry.structuredPayload);
-    return durationMs !== null && durationMs >= 1_000
-      ? formatThoughtDurationLabel(durationMs, resolve)
-      : resolve(msg("Thought"));
+  if (entry.itemType === "reasoning") {
+    if (expanded) {
+      if (entry.toolLifecycleStatus === "inProgress") return resolve(msg("Thinking"));
+      const durationMs = reasoningItemDurationMs(entry.structuredPayload);
+      return durationMs !== null && durationMs >= 1_000
+        ? formatThoughtDurationLabel(durationMs, resolve)
+        : resolve(msg("Thought"));
+    }
+    const preview = entry.detail?.trim() ? liveThoughtLine(entry.detail) : "";
+    return preview ? compactWorkEntryText(preview) : entry.label;
   }
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
@@ -728,8 +733,9 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
         : "alert";
     case "checkpoint":
     case "proposed_plan":
-    case "todo_list":
       return "check";
+    case "todo_list":
+      return "checklist";
     case "compaction":
     case "handoff":
     case "fork":
@@ -835,8 +841,17 @@ function itemSummary(
     }
     case "proposed_plan":
       return resolve(msg("Proposed plan"));
-    case "todo_list":
-      return resolve(msg("Plan updated"));
+    case "todo_list": {
+      const done = item.steps.filter((step) => step.status === "completed").length;
+      const current =
+        item.steps.find((step) => step.status === "running") ??
+        item.steps.find((step) => step.status === "pending");
+      return current
+        ? resolve(
+            msg`Tasks ${{ done }}/${{ total: item.steps.length }} · ${{ current: current.text }}`,
+          )
+        : resolve(msg`Tasks ${{ done }}/${{ total: item.steps.length }}`);
+    }
     case "user_message":
       return resolve(msg("User message"));
     case "assistant_message":
@@ -895,9 +910,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
     case "proposed_plan":
       return item.markdown || null;
     case "todo_list":
-      return resolve(
-        msg`${{ completed: item.steps.filter((step) => step.status === "completed").length }}/${{ total: item.steps.length }} completed`,
-      );
+      return null;
     case "user_message":
     case "assistant_message":
       return item.text || null;
@@ -1253,7 +1266,10 @@ function singleToolCallLabel(
         ? formatThoughtDurationLabel(durationMs, resolve)
         : resolve(msg("Thought"));
     }
-    return compactWorkEntryText(activity.workEntry.detail ?? "") || resolve(msg("Thought"));
+    return (
+      compactWorkEntryText(liveThoughtLine(activity.workEntry.detail ?? "")) ||
+      resolve(msg("Thought"))
+    );
   }
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
@@ -1350,7 +1366,8 @@ function groupAdjacentActivities(
       entry.activity.workEntry.questionAnswer !== undefined ||
       entry.activity.projectedItem.item.type === "compaction" ||
       entry.activity.projectedItem.item.type === "handoff" ||
-      entry.activity.projectedItem.item.type === "notification";
+      entry.activity.projectedItem.item.type === "notification" ||
+      entry.activity.projectedItem.item.type === "todo_list";
     if (
       isStandaloneActivity ||
       entry.activity.prominent ||
@@ -2032,6 +2049,7 @@ function presentationRestart(
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.hasSubagents !== display.hasSubagents ||
+    previous.display.pinnedTaskPlanId !== display.pinnedTaskPlanId ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
@@ -2223,6 +2241,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
 
 export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
+  /** When the pinned ThreadTasksRow is visible, suppress the latest matching inline todo_list row. */
+  readonly pinnedTaskPlanId?: import("@onicode/contracts").PlanId | null | undefined;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
@@ -2414,6 +2434,22 @@ export function deriveThreadFeedPresentation(
     retainedFeed.push(entry);
     retainedFeedIndices.push(index);
   }
+  const pinnedTaskPlanId = display.pinnedTaskPlanId ?? null;
+  let suppressedPinnedTodoFeedIndex = -1;
+  if (pinnedTaskPlanId !== null) {
+    for (let index = feed.length - 1; index >= 0; index -= 1) {
+      const candidate = feed[index];
+      if (
+        candidate?.type === "activity-group" &&
+        candidate.activities.length === 1 &&
+        candidate.activities[0]?.projectedItem.item.type === "todo_list" &&
+        candidate.activities[0].projectedItem.item.planId === pinnedTaskPlanId
+      ) {
+        suppressedPinnedTodoFeedIndex = index;
+        break;
+      }
+    }
+  }
   const sourceFeed: typeof retainedFeed = [];
   const sourceFeedIndices: number[] = [];
   for (let index = 0; index < retainedFeed.length; index += 1) {
@@ -2422,6 +2458,7 @@ export function deriveThreadFeedPresentation(
       index === retainedFeed.length - 1,
     );
     const feedIndex = retainedFeedIndices[index]!;
+    if (feedIndex === suppressedPinnedTodoFeedIndex) continue;
     if (entry.type === "activity-group" && trailingActivityGroupIds.has(entry.id)) {
       for (const group of splitTrailingActivityGroup(entry)) {
         sourceFeed.push(group);
@@ -2935,7 +2972,8 @@ function appendPresentedFeedEntry(
       (singleActivity.prominent ||
         (singleActivity.projectedItem.item.type === "error" &&
           singleActivity.projectedItem.item.status === "failed") ||
-        singleActivity.projectedItem.item.type === "notification"))
+        singleActivity.projectedItem.item.type === "notification" ||
+        singleActivity.projectedItem.item.type === "todo_list"))
   ) {
     result.push(entry);
     return;
@@ -3418,7 +3456,7 @@ export function buildThreadFeed(
     const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
-    if (item.type === "todo_list" || item.type === "checkpoint") continue;
+    if (item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&

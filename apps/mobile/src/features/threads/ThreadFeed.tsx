@@ -450,6 +450,7 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
+  readonly pinnedTaskPlanId?: ThreadFeedDisplay["pinnedTaskPlanId"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
@@ -1406,6 +1407,7 @@ interface MarkdownLinkHandlers {
 interface MarkdownStyleSets {
   readonly user: MarkdownStyleSet;
   readonly assistant: MarkdownStyleSet;
+  readonly reasoning: MarkdownStyleSet;
 }
 
 interface MarkdownStyleSet {
@@ -1810,6 +1812,36 @@ function useMarkdownStyles(): MarkdownStyleSets {
         monoFontFamily,
       },
     },
+    reasoning: (() => {
+      const reasoningFontSize = Math.max(13, nativeMarkdownTypography.fontSize - 1);
+      const reasoningLineHeight = Math.round(reasoningFontSize * 1.55);
+      const reasoningHeadings = nativeMarkdownTypography.headingFontSizes.map((size) =>
+        Math.max(reasoningFontSize, Math.min(size - 2, reasoningFontSize + 2)),
+      );
+      return {
+        nativeTextStyle: {
+          color: theme["--color-foreground-secondary"],
+          strongColor: theme["--color-foreground"],
+          mutedColor: theme["--color-foreground-muted"],
+          linkColor: markdownLinkColor,
+          inlineCodeColor: markdownInlineCodeText,
+          codeColor: markdownCodeText,
+          codeBackgroundColor: markdownCodeBg,
+          codeBlockBackgroundColor: markdownCodeBg,
+          fileTextColor: markdownCodeText,
+          quoteMarkerColor: markdownBlockquoteBorder,
+          dividerColor: markdownHrColor,
+          contextChipBorderColor,
+          fontSize: reasoningFontSize,
+          lineHeight: reasoningLineHeight,
+          headingFontSizes: reasoningHeadings,
+          fontFamily: regularFontFamily,
+          headingFontFamily: boldFontFamily,
+          boldFontFamily,
+          monoFontFamily,
+        },
+      };
+    })(),
   };
 }
 
@@ -3426,6 +3458,7 @@ function useThreadFeedPresentation(
       feedCache,
       {
         hasSubagents: props.onOpenAgents !== undefined,
+        pinnedTaskPlanId: props.pinnedTaskPlanId ?? null,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
@@ -4263,7 +4296,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onCiteAssistantText: props.onCiteAssistantText,
           }
         : {})}
-      markdownStyles={markdownStyles.assistant}
+      markdownStyles={markdownStyles.reasoning}
       linkHandlers={markdownLinkHandlers}
       renderImage={renderMarkdownImage}
       skills={props.skills}

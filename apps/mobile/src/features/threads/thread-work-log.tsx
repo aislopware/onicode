@@ -115,6 +115,7 @@ import {
   type ToolGroupSummaryKind,
   workEntryViewedImagePath,
 } from "@onicode/client-runtime/work-log/presentation";
+import { resolveTaskStepDisplayState } from "@onicode/client-runtime/state/task-list";
 import { notificationChildThreadId } from "@onicode/client-runtime/state/thread-execution";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -144,6 +145,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { SHIMMER_PAUSE_MS, SHIMMER_SWEEP_MS } from "./work-shimmer-steps";
 import { useMcpServerIcon } from "./McpServerIconsContext";
+import { TaskChecklistCard } from "./TaskChecklist";
 
 const SHIMMER_WIDTH = 88;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
@@ -154,9 +156,8 @@ const WORK_LOG_DETAIL_ENTER_TRANSITION = FadeIn.duration(140);
 const WORK_LOG_DETAIL_EXIT_TRANSITION = FadeOut.duration(120);
 const LIVE_STEP_GLIDE_EASING = ReanimatedEasing.bezier(0.19, 1, 0.22, 1);
 const LIVE_STEP_EXIT_EASING = ReanimatedEasing.bezier(0.22, 1, 0.36, 1);
-const LIVE_STEP_OLDER_SLOT_HEIGHT = 24;
-const LIVE_STEP_ACTIVE_SLOT_HEIGHT = 40;
-const LIVE_STEP_EARLIER_HEIGHT = 20;
+const LIVE_STEP_OLDER_SLOT_HEIGHT = 26;
+const LIVE_STEP_EARLIER_HEIGHT = 22;
 const REASONING_GROUP_MAX_HEIGHT = 384;
 const REASONING_GROUP_SHELL_MAX_HEIGHT = REASONING_GROUP_MAX_HEIGHT + 8;
 const MAX_REVEALED_MOBILE_CACHE = 64;
@@ -234,7 +235,8 @@ export function ThreadDisclosureChevron(props: {
   readonly expanded: boolean;
   readonly collapsedDirection: "right" | "down";
   readonly size: number;
-  readonly tintColor: ColorValue;
+  readonly tintColor?: ColorValue;
+  readonly tintColorClassName?: string;
 }) {
   const expandedAngle = props.collapsedDirection === "right" ? 90 : 180;
   const rotation = useSharedValue(props.expanded ? expandedAngle : 0);
@@ -264,7 +266,10 @@ export function ThreadDisclosureChevron(props: {
       <SymbolView
         name={props.collapsedDirection === "right" ? "chevron.right" : "chevron.down"}
         size={props.size}
-        tintColor={props.tintColor}
+        {...(props.tintColor !== undefined ? { tintColor: props.tintColor } : {})}
+        {...(props.tintColorClassName !== undefined
+          ? { tintColorClassName: props.tintColorClassName }
+          : {})}
         type="monochrome"
       />
     </Animated.View>
@@ -481,6 +486,8 @@ function workRowSymbolName(icon: ThreadFeedActivity["icon"]): WorkContentIcon {
       return { ios: "safari", android: "public" };
     case "check":
       return { ios: "checkmark", android: "check" };
+    case "checklist":
+      return "checkmark.circle";
     case "command":
       return { ios: "terminal", android: "terminal" };
     case "computer":
@@ -691,7 +698,7 @@ function ThreadReasoningGroupEntry(props: {
           ? gt`Output is no longer available.`
           : gt`Loading output…`;
   return (
-    <View style={{ opacity: 0.85 }}>
+    <View>
       {text ? props.renderReasoning(text, { copyThought: status === null }) : null}
       {status ? (
         <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
@@ -1347,6 +1354,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : gt`Loading output…`;
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shownItem = fetchedItem ?? row.projectedItem.item;
+  const todoList = shownItem.type === "todo_list" ? shownItem : null;
   const call =
     expanded && !isRead && shownItem.type === "command_execution"
       ? toolCallLines({ command: shownItem.input })
@@ -1364,6 +1372,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const fullDetail =
     expanded &&
     !reasoning &&
+    !todoList &&
     !call &&
     !row.workEntry.questionAnswer &&
     !(shownItem.type === "notification" && row.fetchesDetail)
@@ -1548,7 +1557,53 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 />
               )}
             </WorkLogIconSlot>
-            {answerPreview ? (
+            {todoList !== null ? (
+              (() => {
+                const todoTotal = todoList.steps.length;
+                const todoDone = todoList.steps.filter(
+                  (step) => step.status === "completed",
+                ).length;
+                const todoHasFailure = todoList.steps.some(
+                  (step) => resolveTaskStepDisplayState(step) === "failed",
+                );
+                const todoCurrent =
+                  todoList.steps.find((step) => step.status === "running") ??
+                  todoList.steps.find((step) => step.status === "pending");
+                return (
+                  <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+                    <Text className="shrink-0 text-sm text-foreground-muted">{gt`Tasks`}</Text>
+                    <Text
+                      className={cn(
+                        "shrink-0 text-xs font-oni-medium tabular-nums",
+                        todoHasFailure
+                          ? "text-danger-foreground"
+                          : todoDone === todoTotal && todoTotal > 0
+                            ? "text-adaptive-emerald-600-400"
+                            : "text-foreground-muted",
+                      )}
+                    >
+                      {todoDone}/{todoTotal}
+                    </Text>
+                    {!expanded && todoTotal > 0 ? (
+                      <>
+                        <Text className="shrink-0 text-sm text-foreground-tertiary">·</Text>
+                        <Text
+                          numberOfLines={1}
+                          className={cn(
+                            "min-w-0 flex-1 text-sm",
+                            todoCurrent?.status === "running"
+                              ? "text-foreground"
+                              : "text-foreground-muted",
+                          )}
+                        >
+                          {todoCurrent?.text ?? gt`All done`}
+                        </Text>
+                      </>
+                    ) : null}
+                  </View>
+                );
+              })()
+            ) : answerPreview ? (
               <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
                 <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
                   {displayText}
@@ -1651,6 +1706,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 
       {expanded &&
       (reasoning ||
+        todoList ||
         fullDetail ||
         call ||
         fetchedOutput ||
@@ -1662,164 +1718,178 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
           layout={WORK_LOG_LAYOUT_TRANSITION}
         >
-          <View
-            className={
-              reasoning ? "ml-3.5 mt-1 mb-1.5 border-l border-border pl-4 py-0.5" : "pb-1 pt-0.5"
-            }
-          >
-            {history ? (
-              <QuestionAnswerHistory
-                environmentId={props.environmentId}
-                entries={history.entries}
-              />
-            ) : null}
-            {viewedImagePath ? (
-              <View className="pb-1.5">
-                {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
-              </View>
-            ) : null}
-            <FilePreviewGallery
-              value={outputImages.map((resource) => ({
-                kind: "image",
-                environmentId: props.environmentId,
-                resource,
-              }))}
+          {todoList !== null ? (
+            <View className="mt-1 mb-1.5 pl-6">
+              <TaskChecklistCard steps={todoList.steps} explanation={todoList.explanation} />
+            </View>
+          ) : (
+            <View
+              className={
+                reasoning ? "ml-3.5 mt-1 mb-1.5 border-l border-border pl-4 py-0.5" : "pb-1 pt-0.5"
+              }
             >
-              {outputImages.map((resource) => (
-                <View key={resource.index} className="pb-1.5">
-                  <ThreadMarkdownImage
-                    environmentId={props.environmentId}
-                    resource={resource}
-                    alt={null}
-                    onPressPreview={props.onPressPreview}
-                  />
+              {history ? (
+                <QuestionAnswerHistory
+                  environmentId={props.environmentId}
+                  entries={history.entries}
+                />
+              ) : null}
+              {viewedImagePath ? (
+                <View className="pb-1.5">
+                  {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
                 </View>
-              ))}
-            </FilePreviewGallery>
-            <ScrollView
-              nestedScrollEnabled
-              directionalLockEnabled
-              showsVerticalScrollIndicator
-              className="max-h-60"
-              contentContainerStyle={{ paddingRight: 8 }}
-            >
-              {reasoningText !== null ? (
-                <View style={{ opacity: 0.72 }}>
-                  {reasoningText ? props.renderReasoning(reasoningText) : null}
-                  {reasoningStatus ? (
-                    <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
-                      {reasoningStatus}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : call ? (
-                [
-                  call.command ? (
-                    <CommandCodeText
-                      key="command"
-                      command={call.command}
-                      theme={props.themeAppearance}
+              ) : null}
+              <FilePreviewGallery
+                value={outputImages.map((resource) => ({
+                  kind: "image",
+                  environmentId: props.environmentId,
+                  resource,
+                }))}
+              >
+                {outputImages.map((resource) => (
+                  <View key={resource.index} className="pb-1.5">
+                    <ThreadMarkdownImage
+                      environmentId={props.environmentId}
+                      resource={resource}
+                      alt={null}
+                      onPressPreview={props.onPressPreview}
                     />
-                  ) : null,
-                  ...(call.args ?? []).map((argument) => {
-                    const { key, text, inlineJson } = argument;
-                    const language = toolArgumentLanguage(
-                      argument,
-                      shownItem.type === "dynamic_tool" ? shownItem : undefined,
-                    );
-                    const value = language ? (
-                      <ToolCodeText code={text} language={language} theme={props.themeAppearance} />
-                    ) : (
-                      text
-                    );
-                    return language && !inlineJson ? (
-                      <View key={key}>
-                        <Text className="font-mono text-2xs leading-normal text-foreground-muted">
-                          {key}
-                        </Text>
-                        {value}
-                      </View>
-                    ) : (
-                      <Text
-                        key={key}
-                        selectable
-                        className="font-mono text-2xs leading-normal text-foreground"
-                      >
-                        {key} {value}
+                  </View>
+                ))}
+              </FilePreviewGallery>
+              <ScrollView
+                nestedScrollEnabled
+                directionalLockEnabled
+                showsVerticalScrollIndicator
+                className="max-h-60"
+                contentContainerStyle={{ paddingRight: 8 }}
+              >
+                {reasoningText !== null ? (
+                  <View>
+                    {reasoningText ? props.renderReasoning(reasoningText) : null}
+                    {reasoningStatus ? (
+                      <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+                        {reasoningStatus}
                       </Text>
-                    );
-                  }),
-                  call.argsText,
-                ]
-                  .filter((line) => Boolean(line))
-                  .map(
-                    (line, index) =>
-                      /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
-                      "string" ? (
+                    ) : null}
+                  </View>
+                ) : call ? (
+                  [
+                    call.command ? (
+                      <CommandCodeText
+                        key="command"
+                        command={call.command}
+                        theme={props.themeAppearance}
+                      />
+                    ) : null,
+                    ...(call.args ?? []).map((argument) => {
+                      const { key, text, inlineJson } = argument;
+                      const language = toolArgumentLanguage(
+                        argument,
+                        shownItem.type === "dynamic_tool" ? shownItem : undefined,
+                      );
+                      const value = language ? (
+                        <ToolCodeText
+                          code={text}
+                          language={language}
+                          theme={props.themeAppearance}
+                        />
+                      ) : (
+                        text
+                      );
+                      return language && !inlineJson ? (
+                        <View key={key}>
+                          <Text className="font-mono text-2xs leading-normal text-foreground-muted">
+                            {key}
+                          </Text>
+                          {value}
+                        </View>
+                      ) : (
                         <Text
-                          key={`${index}:${line}`}
+                          key={key}
                           selectable
                           className="font-mono text-2xs leading-normal text-foreground"
                         >
-                          {isJsonToolText(line) ? (
-                            <ToolCodeText
-                              code={line}
-                              language="json"
-                              theme={props.themeAppearance}
-                            />
-                          ) : (
-                            line
-                          )}
+                          {key} {value}
                         </Text>
-                      ) : (
-                        line
-                      ) /* oxlint-enable react/no-array-index-key */,
-                  )
-              ) : fullDetail ? (
-                <Text
-                  selectable
-                  className="font-mono text-2xs leading-normal text-foreground-muted"
-                >
-                  {isJsonToolText(fullDetail) ? (
-                    <ToolCodeText code={fullDetail} language="json" theme={props.themeAppearance} />
-                  ) : (
-                    fullDetail
-                  )}
-                </Text>
+                      );
+                    }),
+                    call.argsText,
+                  ]
+                    .filter((line) => Boolean(line))
+                    .map(
+                      (line, index) =>
+                        /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
+                        "string" ? (
+                          <Text
+                            key={`${index}:${line}`}
+                            selectable
+                            className="font-mono text-2xs leading-normal text-foreground"
+                          >
+                            {isJsonToolText(line) ? (
+                              <ToolCodeText
+                                code={line}
+                                language="json"
+                                theme={props.themeAppearance}
+                              />
+                            ) : (
+                              line
+                            )}
+                          </Text>
+                        ) : (
+                          line
+                        ) /* oxlint-enable react/no-array-index-key */,
+                    )
+                ) : fullDetail ? (
+                  <Text
+                    selectable
+                    className="font-mono text-2xs leading-normal text-foreground-muted"
+                  >
+                    {isJsonToolText(fullDetail) ? (
+                      <ToolCodeText
+                        code={fullDetail}
+                        language="json"
+                        theme={props.themeAppearance}
+                      />
+                    ) : (
+                      fullDetail
+                    )}
+                  </Text>
+                ) : null}
+                {fetchedOutput ? (
+                  <Text
+                    selectable
+                    className={cn(
+                      "font-mono text-2xs leading-normal text-foreground-muted",
+                      (!call || call.command || call.args || call.argsText) && "mt-1.5",
+                    )}
+                  >
+                    {isJsonToolText(fetchedOutput) ? (
+                      <ToolCodeText
+                        code={fetchedOutput}
+                        language="json"
+                        theme={props.themeAppearance}
+                      />
+                    ) : (
+                      fetchedOutput
+                    )}
+                  </Text>
+                ) : null}
+                {streamsOutput ? null : exitLine}
+              </ScrollView>
+              {streamsOutput ? (
+                <>
+                  <ThreadCommandOutput
+                    environmentId={props.environmentId}
+                    threadId={row.projectedItem.sourceThreadId}
+                    itemId={row.projectedItem.sourceItemId}
+                    themeAppearance={props.themeAppearance}
+                  />
+                  {exitLine}
+                </>
               ) : null}
-              {fetchedOutput ? (
-                <Text
-                  selectable
-                  className={cn(
-                    "font-mono text-2xs leading-normal text-foreground-muted",
-                    (!call || call.command || call.args || call.argsText) && "mt-1.5",
-                  )}
-                >
-                  {isJsonToolText(fetchedOutput) ? (
-                    <ToolCodeText
-                      code={fetchedOutput}
-                      language="json"
-                      theme={props.themeAppearance}
-                    />
-                  ) : (
-                    fetchedOutput
-                  )}
-                </Text>
-              ) : null}
-              {streamsOutput ? null : exitLine}
-            </ScrollView>
-            {streamsOutput ? (
-              <>
-                <ThreadCommandOutput
-                  environmentId={props.environmentId}
-                  threadId={row.projectedItem.sourceThreadId}
-                  itemId={row.projectedItem.sourceItemId}
-                  themeAppearance={props.themeAppearance}
-                />
-                {exitLine}
-              </>
-            ) : null}
-          </View>
+            </View>
+          )}
         </Animated.View>
       ) : null}
     </Animated.View>
@@ -1978,7 +2048,7 @@ function ExitingThoughtGhost(props: { readonly text: string; readonly topOffset:
         selectable={false}
         numberOfLines={1}
         ellipsizeMode="tail"
-        className="min-h-5 text-xs leading-5 text-foreground-muted"
+        className="text-[13px] leading-[22px] text-foreground-muted"
       >
         {props.text}
       </Text>
@@ -1999,14 +2069,9 @@ function LiveThoughtStepsRail(props: {
   const railKey = steps[0]?.key.split(":thought:")[0] ?? "";
   const alreadyRevealed = revealedMobileLiveRails.has(railKey);
   const stepsSignature = steps.map((step) => step.key).join("\0");
-  const targetHeight =
-    (hiddenThoughtSteps > 0 ? LIVE_STEP_EARLIER_HEIGHT : 0) +
-    Math.max(0, steps.length - 1) * LIVE_STEP_OLDER_SLOT_HEIGHT +
-    LIVE_STEP_ACTIVE_SLOT_HEIGHT +
-    10;
   const startOpen = reducedMotion || alreadyRevealed;
-  const railHeight = useSharedValue(startOpen ? targetHeight : 0);
   const railOpacity = useSharedValue(startOpen ? 1 : 0);
+  const railTranslateY = useSharedValue(startOpen ? 0 : -4);
   const glideY = useSharedValue(0);
   const prevSnapshotRef = useRef<{
     readonly signature: string;
@@ -2020,27 +2085,27 @@ function LiveThoughtStepsRail(props: {
     readonly topOffset: number;
   } | null>(null);
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smoothly unfolds deterministic rail height so content above never snaps in 1 frame
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- compositor-only fade and slide reveal without fixed-pixel height clipping
   useEffect(() => {
     markMobileRevealed(revealedMobileLiveRails, railKey);
     if (reducedMotion || isScaledFont) {
-      railHeight.set(targetHeight);
       railOpacity.set(1);
+      railTranslateY.set(0);
       return;
     }
-    railHeight.set(
-      withTiming(targetHeight, {
-        duration: 280,
-        easing: LIVE_STEP_GLIDE_EASING,
-      }),
-    );
     railOpacity.set(
       withTiming(1, {
         duration: 200,
         easing: LIVE_STEP_EXIT_EASING,
       }),
     );
-  }, [isScaledFont, railHeight, railKey, railOpacity, reducedMotion, targetHeight]);
+    railTranslateY.set(
+      withTiming(0, {
+        duration: 220,
+        easing: LIVE_STEP_GLIDE_EASING,
+      }),
+    );
+  }, [isScaledFont, railKey, railOpacity, railTranslateY, reducedMotion]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- triggers out-of-flow eviction ghost + GPU translateY glide gated on step-key changes
   useLayoutEffect(() => {
@@ -2111,19 +2176,10 @@ function LiveThoughtStepsRail(props: {
     [],
   );
 
-  const shellStyle = useAnimatedStyle(() =>
-    isScaledFont
-      ? {
-          height: undefined,
-          opacity: railOpacity.value,
-          overflow: "visible" as const,
-        }
-      : {
-          height: railHeight.value,
-          opacity: railOpacity.value,
-          overflow: "hidden" as const,
-        },
-  );
+  const shellStyle = useAnimatedStyle(() => ({
+    opacity: railOpacity.value,
+    transform: [{ translateY: railTranslateY.value }],
+  }));
 
   const stackStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: glideY.value }],
@@ -2143,8 +2199,8 @@ function LiveThoughtStepsRail(props: {
           <Text
             selectable={false}
             numberOfLines={1}
-            className="mb-1 min-h-4 text-2xs leading-4 text-foreground-muted tabular-nums"
-            style={{ opacity: 0.45 }}
+            className="mb-1 text-xs leading-[18px] text-foreground-muted tabular-nums"
+            style={{ opacity: 0.8 }}
           >
             {gt`${plural(
               { count: hiddenThoughtSteps },
@@ -2155,7 +2211,7 @@ function LiveThoughtStepsRail(props: {
             )}`}
           </Text>
         ) : null}
-        <View className="relative">
+        <View className="relative overflow-hidden">
           {!reducedMotion && ghost ? (
             <ExitingThoughtGhost key={ghost.id} text={ghost.text} topOffset={ghost.topOffset} />
           ) : null}
@@ -2173,10 +2229,10 @@ function LiveThoughtStepsRail(props: {
                     numberOfLines={isLast ? 2 : 1}
                     ellipsizeMode="tail"
                     className={cn(
-                      "text-xs leading-5",
-                      isLast ? "min-h-10 text-foreground" : "min-h-5 text-foreground-muted",
+                      "text-[13px] leading-[22px]",
+                      isLast ? "text-foreground" : "text-foreground-muted",
                     )}
-                    style={{ opacity: isLast ? 0.86 : isOldestOfThree ? 0.55 : 0.78 }}
+                    style={{ opacity: isLast ? 1 : isOldestOfThree ? 0.78 : 0.9 }}
                   >
                     {step.text}
                   </Text>
