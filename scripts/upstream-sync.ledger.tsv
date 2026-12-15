@@ -9558,3 +9558,4 @@ dc229fab2d	take	Ported ThreadWorktreeLookupIndex as Migration 171 and updated Pr
 740d3f84fc	take	perf(web): index large plain-text files 4× faster (#55616)
 ae27e22be8	take	Ported AgentSessionScanner resolveHomes filtering preserving isExcludedProjectPath and Onicode tests
 f6b4b45b71	take	Cleared 24 orchestration-v2 suites from mock-soup allowlist, migrated PR #1016 steer-overtake test to EffectOutbox.test.ts, preserved Code Mode/Cold Payloads/Antigravity/failover tests
+b65b23e33d	skip	Removed mobile-nitro collapsible thread groups; classic RN threadListV2.ts + threadGroupActions.ts already ship identical feature
