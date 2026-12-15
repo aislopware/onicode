@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  defaultWorkspaceFileViewMode,
   fileRoutePathSegments,
   needsWorkspaceFileContents,
   resolveFileLinkPath,
@@ -49,6 +50,40 @@ describe("resolveWorkspaceRelativeFilePath", () => {
     expect(resolveWorkspaceRelativeFilePath("/repo", "../other/main.ts")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath("/repo", "/repo/../outside.txt")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath(null, "/repo/main.ts")).toBeNull();
+  });
+});
+
+describe("defaultWorkspaceFileViewMode", () => {
+  it.each(["README.md", "docs/guide.mdx", "NOTES.MARKDOWN", "plan.mdown", "spec.mkd"])(
+    "defaults Markdown file %s to preview",
+    (relativePath) => {
+      expect(defaultWorkspaceFileViewMode({ relativePath })).toBe("preview");
+    },
+  );
+
+  it.each([
+    ["README.md", 42],
+    ["data.csv", 10],
+    ["page.html", 5],
+  ])("defaults %s to source when opening a specific line (%i)", (relativePath, targetLine) => {
+    expect(defaultWorkspaceFileViewMode({ relativePath, targetLine })).toBe("source");
+  });
+
+  it.each(["index.html", "report.pdf", "photo.png", "clip.mp4", "voice.m4a", "book.epub", "a.csv"])(
+    "keeps previewable file %s in preview by default",
+    (relativePath) => {
+      expect(defaultWorkspaceFileViewMode({ relativePath })).toBe("preview");
+    },
+  );
+
+  it("keeps PDF files in preview even when a target line is supplied", () => {
+    expect(defaultWorkspaceFileViewMode({ relativePath: "report.pdf", targetLine: 3 })).toBe(
+      "preview",
+    );
+  });
+
+  it.each([null, "src/index.ts", "notes.txt"])("defaults %s to source", (relativePath) => {
+    expect(defaultWorkspaceFileViewMode({ relativePath })).toBe("source");
   });
 });
 

@@ -231,7 +231,7 @@ function setup() {
   const keys = ["onicode.fileExplorerOpen", "onicode.renderMarkdown"];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
-  localStorage.setItem(keys[1]!, "true");
+  localStorage.removeItem(keys[1]!);
   state.file = null;
   state.fileError = null;
   state.readError = null;
@@ -929,6 +929,73 @@ describe("source file scroll", () => {
     expect(clipboardData.getData("text/plain")).toBe(
       contents.replace("line 3 markdown content\n", "line 3 markdown contentX\n"),
     );
+  });
+});
+
+describe("markdown default preview", () => {
+  it("opens Markdown files in rendered preview by default and toggles back to editor", async () => {
+    await using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+    const contents = "# Release Notes\n\nBody paragraph.\n";
+    state.file = {
+      relativePath: "guide.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+
+    await using screen = await render(filePreview("guide.md"));
+    await expect.element(screen.getByRole("heading", { name: "Release Notes" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Show markdown source" }))
+      .toBeVisible();
+    expect(screen.container.querySelector("diffs-container")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Show rendered markdown" }))
+      .toBeVisible();
+    expect(localStorage.getItem("onicode.renderMarkdown")).toBe("false");
+    await vi.waitFor(() =>
+      expect(
+        screen.container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector('[data-content][contenteditable="true"]'),
+      ).not.toBeNull(),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Show rendered markdown" }));
+    await expect.element(screen.getByRole("heading", { name: "Release Notes" })).toBeVisible();
+    expect(localStorage.getItem("onicode.renderMarkdown")).toBe("true");
+  });
+
+  it("still opens source view when revealing a specific line in a Markdown file", async () => {
+    await using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+    const contents = "# Release Notes\n\nTarget line.\n";
+    state.file = {
+      relativePath: "guide.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+
+    await using screen = await render(
+      filePreview("guide.md", null, threadRef, { line: 3, requestId: 1 }),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Show rendered markdown" }))
+      .toBeVisible();
+    await vi.waitFor(() =>
+      expect(
+        screen.container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector('[data-content][contenteditable="true"]'),
+      ).not.toBeNull(),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Show rendered markdown" }));
+    await expect.element(screen.getByRole("heading", { name: "Release Notes" })).toBeVisible();
   });
 });
 
