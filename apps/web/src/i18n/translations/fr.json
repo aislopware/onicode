@@ -9535,8 +9535,8 @@
   "bbcecf4812943489": "Mettre à jour",
   "0f653542ff9c0cae": [["action"], " pour ", ["serverLabel"]],
   "048a22fa4de22f96": "Mettez à jour l’app desktop sur cette machine pour mettre à jour ce serveur.",
-  "8b78e8fb13d395e4": "Section sans titre",
   "c99dada618af798a": "Introduction",
+  "8b78e8fb13d395e4": "Section sans titre",
   "e30ea3a67b2af286": ["Spécifique à la machine : ", ["markers"]],
   "d016468aeddc1f00": "(vide)",
   "00e6389e6909c28c": "Partager des sections sur toutes les machines",
@@ -21525,7 +21525,9 @@
   "d889b11010134a16": "Remplacé localement",
   "c43a49756f9f1333": "Profil partagé",
   "3c99f6570374198e": "Par défaut",
+  "f62879f2969f5c26": "Impossible de remplacer sur ce checkout",
   "678eb1d78f94aa45": "Impossible de remplacer sur cette machine",
+  "b3f86ce10b027384": "Impossible de réinitialiser sur le dépôt partagé",
   "108f48fc55587241": "Impossible de réinitialiser au profil partagé",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -24088,6 +24090,11 @@
   "2cd5344147152fed": "Connectez les checkouts sélectionnés, ou mettez à jour leurs environnements, pour enregistrer un remplacement pour le projet.",
   "7adfab5b775b2fbe": ["Connectez ", ["environment"], " pour enregistrer ce paramètre."],
   "12036a935185b94f": "Connectez un environnement pour enregistrer ce paramètre.",
+  "6a695326dd1f2232": [
+    "Mis à jour localement sur ",
+    ["environments"],
+    ", mais le profil partagé n'a pas été mis à jour car chaque machine connectée remplace ce paramètre localement. Réinitialisez les remplacements locaux pour synchroniser."
+  ],
   "a13bf104e9658b64": "Connectez les checkouts sélectionnés, ou mettez à jour leurs environnements, pour réinitialiser ce remplacement.",
   "ccbf9b85953438d9": "Connectez les environnements pour réinitialiser ces remplacements.",
   "bb07d11abf370eed": "Détails de la règle d’arrière-plan",
@@ -24366,6 +24373,7 @@
     ". Sélectionnez cet environnement pour choisir son modèle séparément."
   ],
   "b5550427288c7e1b": "Cette connexion n’est pas autorisée à modifier ces paramètres.",
+  "8b0e3c386f79d141": "Enregistré localement ; profil partagé non mis à jour",
   "1c87438d92076772": ["Impossible d’enregistrer sur ", ["label"], " : ", ["message"]],
   "ec5403735cffbcd4": "Impossible de démarrer l’enregistrement du raccourci.",
   "d5b3aa8dfac0544b": "Ajoutez une lettre, un chiffre ou une touche de fonction à votre raccourci.",

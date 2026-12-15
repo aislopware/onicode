@@ -9527,8 +9527,8 @@
   "bbcecf4812943489": "Aktualisieren",
   "0f653542ff9c0cae": [["action"], " für ", ["serverLabel"]],
   "048a22fa4de22f96": "Aktualisiere die Desktop-App auf diesem Rechner, um diesen Server zu aktualisieren.",
-  "8b78e8fb13d395e4": "Unbenannter Abschnitt",
   "c99dada618af798a": "Einleitung",
+  "8b78e8fb13d395e4": "Unbenannter Abschnitt",
   "e30ea3a67b2af286": ["Rechnerspezifisch: ", ["markers"]],
   "d016468aeddc1f00": "(leer)",
   "00e6389e6909c28c": "Abschnitte auf allen Rechnern teilen",
@@ -21450,7 +21450,9 @@
   "d889b11010134a16": "Lokal überschrieben",
   "c43a49756f9f1333": "Geteiltes Profil",
   "3c99f6570374198e": "Standard",
+  "f62879f2969f5c26": "Konnte in diesem Checkout nicht überschrieben werden",
   "678eb1d78f94aa45": "Konnte auf diesem Rechner nicht überschrieben werden",
+  "b3f86ce10b027384": "Konnte nicht auf das geteilte Repository zurückgesetzt werden",
   "108f48fc55587241": "Konnte nicht auf das geteilte Profil zurückgesetzt werden",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -24001,6 +24003,11 @@
   "2cd5344147152fed": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um eine Projektüberschreibung zu speichern.",
   "7adfab5b775b2fbe": ["Verbinde ", ["environment"], ", um diese Einstellung zu speichern."],
   "12036a935185b94f": "Verbinde eine Umgebung, um diese Einstellung zu speichern.",
+  "6a695326dd1f2232": [
+    "Lokal auf ",
+    ["environments"],
+    " aktualisiert, aber das geteilte Profil wurde nicht aktualisiert, da jeder verbundene Rechner diese Einstellung lokal überschreibt. Setze lokale Überschreibungen zurück, um zu synchronisieren."
+  ],
   "a13bf104e9658b64": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um diese Überschreibung zurückzusetzen.",
   "ccbf9b85953438d9": "Verbinde die Umgebungen, um diese Überschreibungen zurückzusetzen.",
   "bb07d11abf370eed": "Details zur Hintergrundrichtlinie",
@@ -24279,6 +24286,7 @@
     " nicht verfügbar. Wähle diese Umgebung, um ihr Modell separat festzulegen."
   ],
   "b5550427288c7e1b": "Dieser Verbindung fehlt die Berechtigung, diese Einstellungen zu ändern.",
+  "8b0e3c386f79d141": "Lokal gespeichert; geteiltes Profil nicht aktualisiert",
   "1c87438d92076772": ["Speichern auf ", ["label"], " fehlgeschlagen: ", ["message"]],
   "ec5403735cffbcd4": "Aufnahme des Tastenkürzels konnte nicht gestartet werden.",
   "d5b3aa8dfac0544b": "Füge deinem Tastenkürzel einen Buchstaben, eine Ziffer oder eine Funktionstaste hinzu.",

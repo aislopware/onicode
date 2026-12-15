@@ -8,7 +8,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -16,7 +16,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { TieredInstructionsEditors } from "../InstructionsEditor";
 import { ShareSectionsDialog } from "../ShareSectionsDialog";
-import { SettingInheritance } from "./SettingInheritance";
+import { resolveMachineOverrideTarget, SettingInheritance } from "./SettingInheritance";
 import { SettingsRow } from "./settingsLayout";
 import type { ScopedSettingsTarget } from "./scopedSettings";
 
@@ -44,6 +44,15 @@ const mockInstructions = vi.hoisted(() => ({
   offersSync: true,
   writeShared: vi.fn(),
   writeLocal: vi.fn(),
+  repoBindings: [] as ReadonlyArray<{
+    readonly projectId: ProjectId;
+    readonly repoScopeKey: string | null;
+    readonly boundVia: string;
+  }>,
+  machineOverrides: [] as ReadonlyArray<{
+    readonly ns: string;
+    readonly key: string;
+  }>,
 }));
 
 vi.mock("../../state/environments", () => ({
@@ -118,8 +127,10 @@ vi.mock("../../state/use-atom-command", () => ({
 
 vi.mock("../../state/profileSync", () => ({
   offersProfileSync: () => mockInstructions.offersSync,
-  profileSyncMachineOverridesListAtom: () => Atom.make([]),
-  repoBindingsListAtom: () => Atom.make([]),
+  profileSyncMachineOverridesListAtom: () =>
+    Atom.make([AsyncResult.success({ overrides: mockInstructions.machineOverrides })]),
+  repoBindingsListAtom: () =>
+    Atom.make([AsyncResult.success({ bindings: mockInstructions.repoBindings })]),
   profileSyncEnvironment: {
     status: () => ({ kind: "profileSyncStatus" }),
     environmentProfileIdMapAtom: () =>
@@ -228,6 +239,7 @@ describe("SettingInheritance with Profile Sync", () => {
     expect(onSetMachineOverride).toHaveBeenCalledExactlyOnceWith(
       laptopEnvId,
       "defaultModelSelection",
+      { ns: "settings", key: "defaultModelSelection", scope: "machine" },
     );
 
     await screen.rerender(
@@ -246,7 +258,11 @@ describe("SettingInheritance with Profile Sync", () => {
     );
 
     await userEvent.click(page.getByRole("button", { name: "Reset to shared" }));
-    expect(onResetToShared).toHaveBeenCalledExactlyOnceWith(laptopEnvId, "defaultModelSelection");
+    expect(onResetToShared).toHaveBeenCalledExactlyOnceWith(laptopEnvId, "defaultModelSelection", {
+      ns: "settings",
+      key: "defaultModelSelection",
+      scope: "machine",
+    });
   });
 
   it("scopes managed-policy provenance to the row field while keeping whole-key override locks", async () => {
@@ -409,6 +425,7 @@ describe("SettingInheritance with Profile Sync", () => {
     expect(onSetMachineOverride).toHaveBeenCalledExactlyOnceWith(
       desktopEnvId,
       "sourceControlWritingStyle",
+      { ns: "settings", key: "sourceControlWritingStyle", scope: "machine" },
     );
 
     const desktopDiffEnv = makeEnvironment(desktopDifferentField, undefined, {
@@ -610,6 +627,120 @@ describe("TieredInstructionsEditors", () => {
         expectedUpdatedAt: null,
       },
     });
+  });
+
+  it("resolves override targets for Class A shared, Class B settings-exec, and bound-repo shared/exec settings", () => {
+    const repoProjectId = ProjectId.make("proj-bound");
+    const repoKey = "github.com/aislopware/onicode";
+
+    expect(resolveMachineOverrideTarget("defaultModelSelection", null, null)).toEqual({
+      ns: "settings",
+      key: "defaultModelSelection",
+      scope: "machine",
+    });
+    expect(resolveMachineOverrideTarget("defaultProjectScripts", null, null)).toEqual({
+      ns: "settings-exec",
+      key: "defaultProjectScripts",
+      scope: "machine",
+    });
+    expect(resolveMachineOverrideTarget("worktreeCleanup", null, null)).toBeNull();
+    expect(resolveMachineOverrideTarget("defaultModelSelection", repoProjectId, repoKey)).toEqual({
+      ns: "repo-settings",
+      key: repoKey,
+      scope: "checkout",
+    });
+    expect(resolveMachineOverrideTarget("defaultProjectScripts", repoProjectId, repoKey)).toEqual({
+      ns: "repo-exec",
+      key: `${repoKey}/defaultProjectScripts`,
+      scope: "checkout",
+    });
+    expect(resolveMachineOverrideTarget("defaultModelSelection", repoProjectId, null)).toBeNull();
+  });
+
+  it("exposes local override controls for Class B settings-exec rows", async () => {
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultProjectScripts: [
+        { id: "dev", name: "Dev", command: "vp run dev", icon: "play", runOnWorktreeCreate: false },
+      ],
+    };
+    const onSetMachineOverride = vi.fn();
+
+    await using screen = await render(
+      <SettingInheritance
+        state="inherited"
+        summary="Inherited from shared profile"
+        targets={[makeTarget(settings)]}
+        environments={[makeEnvironment(settings)]}
+        keys={["defaultProjectScripts"]}
+        onSetMachineOverride={onSetMachineOverride}
+      />,
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: /Inherited from shared profile\. Show where this value comes from/,
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "This machine" }));
+
+    expect(onSetMachineOverride).toHaveBeenCalledExactlyOnceWith(
+      laptopEnvId,
+      "defaultProjectScripts",
+      { ns: "settings-exec", key: "defaultProjectScripts", scope: "machine" },
+    );
+  });
+
+  it("does not cross-contaminate repo-exec checkout overrides with repo-settings overrides", async () => {
+    const repoProjectId = ProjectId.make("proj-repo");
+    const repoKey = "github.com/aislopware/onicode";
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultProjectScripts: [
+        { id: "dev", name: "Dev", command: "vp run dev", icon: "play", runOnWorktreeCreate: false },
+      ],
+    };
+    const onSetMachineOverride = vi.fn();
+    mockInstructions.repoBindings = [
+      { projectId: repoProjectId, repoScopeKey: repoKey, boundVia: "auto" },
+    ];
+    mockInstructions.machineOverrides = [{ ns: "repo-settings", key: repoKey }];
+
+    try {
+      await using screen = await render(
+        <SettingInheritance
+          state="inherited"
+          summary="Inherited from shared repo"
+          targets={[
+            {
+              ...makeTarget(settings),
+              projectId: repoProjectId,
+              label: "onicode",
+            },
+          ]}
+          environments={[makeEnvironment(settings)]}
+          keys={["defaultProjectScripts"]}
+          onSetMachineOverride={onSetMachineOverride}
+        />,
+      );
+
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: /Inherited from shared repo\. Show where this value comes from/,
+        }),
+      );
+      // Because repo-settings/<repo> does not override repo-exec/<repo>/defaultProjectScripts,
+      // the checkout button must stay "This checkout" rather than falsely showing "Reset to shared".
+      await userEvent.click(screen.getByRole("button", { name: "This checkout" }));
+      expect(onSetMachineOverride).toHaveBeenCalledExactlyOnceWith(
+        laptopEnvId,
+        "defaultProjectScripts",
+        { ns: "repo-exec", key: `${repoKey}/defaultProjectScripts`, scope: "checkout" },
+      );
+    } finally {
+      mockInstructions.repoBindings = [];
+      mockInstructions.machineOverrides = [];
+    }
   });
 
   it("renders empty This repo, all machines editor for bound checkouts on a joined profile and hides synced editors when unjoined", async () => {

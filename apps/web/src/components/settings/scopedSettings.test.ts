@@ -1068,5 +1068,74 @@ describe("sync profile leader selection", () => {
     expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
       cleanPeer.environmentId,
     ]);
+    expect(plan.sharedSyncWarning).toBeNull();
+  });
+
+  it("writes to all connected machines and warns when every connected machine in a profile overrides a shared key in All machines scope", () => {
+    const profileA = ProfileId.make("profile-a");
+    const macMini = environment("Mac Mini");
+    const macBook = environment("MacBook Pro");
+    const envs = [macMini, macBook];
+    const scopeAll = resolveSettingsScope({}, [], envs);
+
+    const plan = planScopedSettingsPatch(
+      scopeAll,
+      envs,
+      { defaultAutoPull: true },
+      {
+        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>([
+          [macMini.environmentId, profileA],
+          [macBook.environmentId, profileA],
+        ]),
+        writableEnvironmentIds: new Set([macMini.environmentId, macBook.environmentId]),
+        machineOverridesByEnvironment: new Map([
+          [macMini.environmentId, new Set(["settings/defaultAutoPull"])],
+          [macBook.environmentId, new Set(["settings/defaultAutoPull"])],
+        ]),
+      },
+    );
+
+    // Neither machine can publish to the shared profile, so both must receive the local write
+    // AND the user must be warned instead of silently dropping the shared profile update.
+    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
+      macMini.environmentId,
+      macBook.environmentId,
+    ]);
+    expect(plan.sharedSyncWarning).toContain("Mac Mini, MacBook Pro");
+    expect(plan.sharedSyncWarning).toContain("shared profile was not updated");
+  });
+
+  it("skips read-only peers in an overridden profile and falls back to serverConfig.profileId when status map omits a peer", () => {
+    const profileA = ProfileId.make("profile-a");
+    const baseWritable = environment("Overridden Writable");
+    const baseReadOnly = environment("Read-only Peer");
+    const overriddenWritable = {
+      ...baseWritable,
+      serverConfig: { ...baseWritable.serverConfig!, profileId: profileA },
+    };
+    const readOnlyPeer = {
+      ...baseReadOnly,
+      serverConfig: { ...baseReadOnly.serverConfig!, profileId: profileA },
+    };
+    const envs = [overriddenWritable, readOnlyPeer];
+    const scopeAll = resolveSettingsScope({}, [], envs);
+
+    const plan = planScopedSettingsPatch(
+      scopeAll,
+      envs,
+      { defaultAutoPull: true },
+      {
+        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>(),
+        writableEnvironmentIds: new Set([overriddenWritable.environmentId]),
+        machineOverridesByEnvironment: new Map([
+          [overriddenWritable.environmentId, new Set(["settings/defaultAutoPull"])],
+        ]),
+      },
+    );
+
+    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
+      overriddenWritable.environmentId,
+    ]);
+    expect(plan.sharedSyncWarning).toContain("Overridden Writable");
   });
 });

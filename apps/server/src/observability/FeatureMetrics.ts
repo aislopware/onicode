@@ -750,7 +750,19 @@ export const profileSyncBackfill = counter(
   "profile_sync.backfill",
   "Profile sync backfill outcomes by namespace.",
   {
-    ns: ["memory", "instructions", "settings", "repo_settings", "repo_exec", "other"],
+    // Use "shortcuts" (not "keybinding") so Sentry's `key` substring scrubber never replaces it.
+    ns: [
+      "memory",
+      "instructions",
+      "settings",
+      "repo_settings",
+      "repo_exec",
+      "skill",
+      "theme",
+      "shortcuts",
+      "schedule",
+      "other",
+    ],
     // Use "written" (not "authored") so Sentry's `auth` substring scrubber never replaces it with "[Filtered]".
     outcome: ["written", "present", "tombstoned", "held", "failed"],
   },
