@@ -74,7 +74,7 @@ export function parseChecksums(text: string): ReadonlyMap<string, string> {
   return checksums;
 }
 
-export const DESKTOP_DOWNLOAD_PAGE_URL =
+const DESKTOP_DOWNLOAD_PAGE_URL =
   "https://github.com/aislopware/onicode/blob/main/docs/user/install.md#desktop-app";
 
 export function desktopDownloadPage(): string {

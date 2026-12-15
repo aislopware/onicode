@@ -102,7 +102,7 @@ interface ComposerPromptHistoryStep {
 
 function stripTrailingReviewComments(prompt: string): string {
   let cut = prompt.length;
-  for (const { start, end } of legacyReviewCommentSpans(prompt).toReversed()) {
+  for (const { start, end } of [...legacyReviewCommentSpans(prompt)].reverse()) {
     if (prompt.slice(end, cut).trim().length > 0) break;
     cut = start;
   }

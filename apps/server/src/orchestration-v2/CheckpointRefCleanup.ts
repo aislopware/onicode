@@ -147,10 +147,7 @@ export const make = Effect.gen(function* () {
     // repository when a nested one is gone, so that repository must be the checkout rooted at
     // the scope's cwd or, for a thread worktree that no longer exists, at the project's.
     const scopeIdByPrefix = new Map<string, string>();
-    const checkouts = new Map<
-      string,
-      Array<{ scopeId: string; removedWorktree: string | null }>
-    >();
+    const checkouts = new Map<string, Array<{ scopeId: string; removedWorktree: string | null }>>();
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
       // another Onicode home can own refs in the same Git repository.
