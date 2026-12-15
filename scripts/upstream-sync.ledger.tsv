@@ -9232,3 +9232,4 @@ f18e158e52	take	Ported PowerShell setup script exit-code tracking with * variabl
 38e18bde99	skip	--reason Adopt-vs-Keep: Onicode ExpandedImageDialog already uses redesigned ZoomableImage + top media-control bar + bottom role=toolbar pill with ~/icons.
 c8925d4552	take	Dropped mobile-nitro; applied 1-line replace:true removal to classic RN ThreadPullRequestsSheet.tsx.
 4f1fe68843	take	fix(server): an old gate script no longer skips an edited task (#54981)
+f4f8eb90b8	take	fix(server): respect workspace search filters while indexing (#54999)
