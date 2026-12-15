@@ -9529,3 +9529,4 @@ aae9c53856	take	perf(mobile): skip the PR autolink parser when no references or 
 2f622116cc	skip	Removed Clerk dep/patch bumps and Clerk-only iPhone Duo FormSheet; Onicode PR #1156 already ships iPhone Duo layout
 9aeace2c75	take	fix(clients): find linked pull requests by their target branch (#46711)
 da4da208e1	take	fix(shared): preserve drive-relative Windows project paths (#29375)
+a568185547	take	fix(speech): filler removal preserves names written with decomposed accents (#44076)
