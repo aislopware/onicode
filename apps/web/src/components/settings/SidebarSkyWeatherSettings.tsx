@@ -186,16 +186,18 @@ export function SidebarSkyWeatherSettings({
     });
   };
 
-  const optionCount = 1 + results.length;
+  const trimmedQuery = query.trim();
+  const visibleResults =
+    !searching && trimmedQuery.length >= 2 && settledQuery === trimmedQuery ? results : [];
+  const optionCount = 1 + visibleResults.length;
   const clampedHighlight = Math.min(highlightedIndex, optionCount - 1);
   const activeOptionId = `${listboxId}-option-${clampedHighlight}`;
-  const trimmedQuery = query.trim();
   const showEmpty =
     !searching &&
     !searchError &&
     trimmedQuery.length >= 2 &&
     settledQuery === trimmedQuery &&
-    results.length === 0;
+    visibleResults.length === 0;
 
   return (
     <>
@@ -310,12 +312,12 @@ export function SidebarSkyWeatherSettings({
                       onChange={(event) => {
                         const next = event.currentTarget.value;
                         const nextTrimmed = next.trim();
+                        searchAbortRef.current?.abort();
                         setQuery(next);
                         setHighlightedIndex(0);
                         setResults([]);
                         setSettledQuery("");
                         if (nextTrimmed.length < 2) {
-                          searchAbortRef.current?.abort();
                           setSearching(false);
                           setSearchError(false);
                         } else {
@@ -343,7 +345,7 @@ export function SidebarSkyWeatherSettings({
                             onUpdate({ sidebarSkyWeatherLocation: null });
                             closePopover();
                           } else {
-                            const selectedItem = results[clampedHighlight - 1];
+                            const selectedItem = visibleResults[clampedHighlight - 1];
                             if (selectedItem) {
                               onUpdate({
                                 sidebarSkyWeatherLocation: toSettingLocation(selectedItem),
@@ -385,7 +387,7 @@ export function SidebarSkyWeatherSettings({
                         <CheckIcon className="size-3.5 shrink-0 text-foreground" />
                       ) : null}
                     </button>
-                    {results.map((item, index) => {
+                    {visibleResults.map((item, index) => {
                       const optionIndex = index + 1;
                       const subtitle = formatLocationSubtitle(item);
                       const selected =

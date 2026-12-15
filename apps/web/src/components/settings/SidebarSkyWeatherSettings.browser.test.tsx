@@ -141,4 +141,58 @@ describe("SidebarSkyWeatherSettings", () => {
     await expect.element(page.getByLabelText("Search city")).toBeVisible();
     await expect.element(page.getByText("Searching…")).not.toBeInTheDocument();
   });
+
+  it("ignores delayed responses from superseded queries when the user keeps typing", async () => {
+    const pending: Array<{
+      readonly url: string;
+      readonly resolve: (response: Response) => void;
+    }> = [];
+    const fetchMock = vi.fn(
+      (input: RequestInfo | URL) =>
+        new Promise<Response>((resolve) => {
+          pending.push({ url: String(input), resolve });
+        }),
+    );
+    using _fetch = stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    await using screen = await render(<Harness />);
+    const locationTrigger = screen.getByRole("button", { name: /^Weather location:/ });
+    await userEvent.click(locationTrigger);
+
+    const searchInput = page.getByLabelText("Search city");
+    await userEvent.type(searchInput, "Tokyo");
+    await vi.waitFor(() => {
+      expect(pending).toHaveLength(1);
+    });
+
+    // Replace query with Paris before Tokyo's delayed response arrives.
+    await userEvent.clear(searchInput);
+    await userEvent.type(searchInput, "Paris");
+    await vi.waitFor(() => {
+      expect(pending).toHaveLength(2);
+    });
+
+    // Stale Tokyo response resolves late: must never appear while query is Paris.
+    pending[0]!.resolve(
+      new Response(
+        JSON.stringify({
+          results: [{ name: "Tokyo", country: "Japan", latitude: 35.68, longitude: 139.65 }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await expect.element(page.getByRole("option", { name: /Tokyo/ })).not.toBeInTheDocument();
+
+    // Paris response resolves: only Paris is displayed and selectable.
+    pending[1]!.resolve(
+      new Response(
+        JSON.stringify({
+          results: [{ name: "Paris", country: "France", latitude: 48.86, longitude: 2.35 }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await expect.element(page.getByRole("option", { name: /Paris.*France/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Tokyo/ })).not.toBeInTheDocument();
+  });
 });
