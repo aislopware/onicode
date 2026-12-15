@@ -114,11 +114,11 @@ overrides:
   expo-video: 58.0.14
   expo-widgets: 58.0.33
   "@expo/ui": 58.1.2
-  "@zip.js/zip.js": 2.25.1
-  "@ff-labs/fff-node": 0.11.0
+  "@zip.js/zip.js": 2.27.0
+  "@ff-labs/fff-node": 0.12.1
   "@legendapp/list": 3.9.4
   "@pierre/diffs": 1.7.3
-  knip: 6.55.0
+  knip: 6.56.0
   "@react-native-menu/menu": 2.4.0
   "@react-navigation/native-stack": 7.21.2
   node-pty: 1.2.0-beta.19
@@ -249,7 +249,7 @@ patchedDependencies:
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
   "@expo/ui@58.1.2": patches/@expo__ui@58.1.2.patch
-  "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
+  "@ff-labs/fff-node@0.12.1": patches/@ff-labs__fff-node@0.12.1.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, adopts per-document
   # shadow-root stylesheets for thread pop-outs, re-measures editor carets when the code font changes,
   # stops the find bar reclaiming focus from the file, and keeps drag selections intact across
@@ -298,7 +298,7 @@ patchedDependencies:
   # https://github.com/vitest-dev/vitest/issues/10166
   "@vitest/browser@5.1.2": patches/@vitest__browser@5.1.2.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
-  "@zip.js/zip.js@2.25.1": patches/@zip.js__zip.js@2.25.1.patch
+  "@zip.js/zip.js@2.27.0": patches/@zip.js__zip.js@2.27.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
   "@react-native/normalize-colors@0.88.2": patches/@react-native__normalize-colors@0.88.2.patch
@@ -310,7 +310,7 @@ patchedDependencies:
   "@tanstack/oracles@0.0.7": patches/@tanstack__oracles@0.0.7.patch
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
-  knip@6.55.0: patches/knip@6.55.0.patch
+  knip@6.56.0: patches/knip@6.56.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -422,3 +422,15 @@ minimumReleaseAgeExclude:
   - "@formatjs/intl-getcanonicallocales@4.0.1"
   - "@formatjs/intl-locale@5.6.0"
   - "@formatjs/intl-supportedvaluesof@3.2.0"
+  - knip@6.56.0
+  - "@zip.js/zip.js@2.27.0"
+  - "@ff-labs/fff-node@0.12.1"
+  - "@ff-labs/fff-bin-android-arm64@0.12.1"
+  - "@ff-labs/fff-bin-darwin-arm64@0.12.1"
+  - "@ff-labs/fff-bin-darwin-x64@0.12.1"
+  - "@ff-labs/fff-bin-linux-arm64-gnu@0.12.1"
+  - "@ff-labs/fff-bin-linux-arm64-musl@0.12.1"
+  - "@ff-labs/fff-bin-linux-x64-gnu@0.12.1"
+  - "@ff-labs/fff-bin-linux-x64-musl@0.12.1"
+  - "@ff-labs/fff-bin-win32-arm64@0.12.1"
+  - "@ff-labs/fff-bin-win32-x64@0.12.1"
