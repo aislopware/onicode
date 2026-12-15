@@ -7645,7 +7645,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
-              options: described.options,
+              // Codex saves "always" only into config.toml, and Onicode's server exists only as
+              // a per-thread override, so that choice could never stick for it.
+              options:
+                payload.serverName === CODEX_ONI_MCP_SERVER
+                  ? described.options.filter((option) => option.decision !== "acceptAlways")
+                  : described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
