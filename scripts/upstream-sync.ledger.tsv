@@ -9427,3 +9427,4 @@ f0ecceace4	take	Adopt-vs-Keep: kept Onicode adaptive idle pool & prewarm while a
 9684408ca8	take	Adapted subagent MCP startup-warning suppression for Code Mode McpProviderSessions.config and both mcpSessions.set paths
 ba49058b3c	take	fix(cursor-origin): keep detected and pasted links to the same pull request together (#45657)
 3e500003c2	take	fix(ssh): reuse the local tunnel port across idle rebuilds (#53944)
+1cb14f6dc7	take	fix(server): dictation cleanup works on x64 CPUs without VNNI (#54650)
