@@ -673,4 +673,35 @@ describe("prepareTurnAttachments", () => {
         }
       }),
   );
+
+  it.effect(
+    "retries when the environment disconnects after minting an upload URL, but not when operate scope is lost",
+    () =>
+      Effect.gen(function* () {
+        mocks.readAtom
+          .mockReturnValueOnce(Option.some({ httpBaseUrl: "https://environment.example/" }))
+          .mockReturnValueOnce(Option.none());
+        const disconnected = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+        expect(shouldRetryThreadOutboxDelivery(disconnected)).toBe(true);
+        expect(disconnected.message).toContain("not connected");
+        expect(removeCallsFor(MINTED_ID)).toBe(1);
+        expect(mocks.upload).not.toHaveBeenCalled();
+
+        mocks.runAtomCommand.mockImplementationOnce(async () => {
+          mocks.canOperate = false;
+          return {
+            _tag: "Success",
+            value: {
+              attachmentId: MINTED_ID,
+              relativeUrl: "/api/attachments/upload/signed",
+              expiresAt: 1,
+            },
+          };
+        });
+        const forbidden = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+        expect(shouldRetryThreadOutboxDelivery(forbidden)).toBe(false);
+        expect(forbidden.message).toContain("cannot upload attachments");
+        expect(mocks.upload).not.toHaveBeenCalled();
+      }),
+  );
 });

@@ -374,6 +374,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       reportDefect: false,
     });
   };
+  let disconnectedBeforeTransfer = false;
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentEnvironment.createUploadUrl,
@@ -386,9 +387,11 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       const connection = appAtomRegistry.get(
         environmentSession.preparedConnectionValueAtom(environmentId),
       );
-      return Option.isNone(connection)
-        ? null
-        : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+      if (Option.isNone(connection)) {
+        disconnectedBeforeTransfer = true;
+        return null;
+      }
+      return resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
     },
     transport: (url) =>
       Effect.tryPromise({
@@ -407,9 +410,14 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     result.step === "resolve-url" &&
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
       ? new Error(m(msg("This connection cannot upload attachments.")))
-      : result.error instanceof Error
-        ? result.error
-        : new Error(m(msg`Upload failed for '${{ name: attachment.name }}'.`)),
+      : result.step === "resolve-url" && disconnectedBeforeTransfer
+        ? new ConnectionTransientError({
+            reason: "transport",
+            detail: m(msg("The environment is not connected.")),
+          })
+        : result.error instanceof Error
+          ? result.error
+          : new Error(m(msg`Upload failed for '${{ name: attachment.name }}'.`)),
   );
 });
 

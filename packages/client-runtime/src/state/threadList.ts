@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
-import { threadRuntimeCanArchive, type EnvironmentThreadShell } from "./models.ts";
+import { threadCanMarkUnread, type EnvironmentThreadShell } from "./models.ts";
 import type { OlderSettledScope } from "./olderSettledThreads.ts";
 import {
   isThreadWorking,
@@ -930,11 +930,7 @@ export function resolveThreadSwipeButtons(
     if (id === "snooze") return defaults.secondary;
     if (!canOperate) return null;
     if (id === "pin") return pinningSupported ? (thread.pinnedAt == null ? "pin" : "unpin") : null;
-    if (
-      id === "mark-unread" &&
-      !(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime))
-    )
-      return null;
+    if (id === "mark-unread" && !threadCanMarkUnread(thread)) return null;
     return id;
   }
   // A missing primary leaves the second button tap-only.

@@ -5677,6 +5677,116 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "marks legacy Task subagents as backgrounded regardless of whether tool_use or task_started precedes the steer",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const moved = yield* Queue.unbounded<string>();
+        const harness = yield* makeWakeHarnessWithOptions({
+          backgroundTasks: (toolUseId) => Queue.offer(moved, toolUseId).pipe(Effect.as(true)),
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("steer-legacy-task-subagents"),
+          text: "Run legacy Task subagents.",
+          attachments: [],
+        });
+        yield* harness.runtime.startTurn(input);
+        const emitTaskToolUse = (name: string, uuid: string) =>
+          harness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              uuid,
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              message: {
+                id: `msg_${name}`,
+                type: "message",
+                role: "assistant",
+                model: "claude-sonnet-4-6",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: `${name}-tool`,
+                    name: "Task",
+                    input: { description: `Run ${name}`, prompt: "Audit." },
+                  },
+                ],
+              },
+            }),
+          );
+        const emitTaskStarted = (name: string, uuid: string, isBackgrounded = false) =>
+          harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "task_started",
+              task_id: `${name}-task`,
+              tool_use_id: `${name}-tool`,
+              description: `Run ${name}`,
+              subagent_type: "general-purpose",
+              is_backgrounded: isBackgrounded,
+              task_type: "local_agent",
+              prompt: "Audit.",
+              uuid,
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        const subagentBackground = (taskId: string) => {
+          const event = harness.events.findLast(
+            (candidate) =>
+              candidate.type === "turn_item.updated" &&
+              candidate.turnItem.type === "subagent" &&
+              candidate.turnItem.nativeItemRef?.nativeId === taskId,
+          );
+          return event?.type === "turn_item.updated" && event.turnItem.type === "subagent"
+            ? event.turnItem.background
+            : "missing";
+        };
+
+        // 1. Legacy Task whose task_started arrived before the steer, plus one already backgrounded.
+        yield* emitTaskToolUse("legacy-before", "00000000-0000-4000-8000-000000039551");
+        yield* emitTaskStarted("legacy-before", "00000000-0000-4000-8000-000000039552", false);
+        yield* emitTaskToolUse("legacy-already-bg", "00000000-0000-4000-8000-000000039553");
+        yield* emitTaskStarted("legacy-already-bg", "00000000-0000-4000-8000-000000039554", true);
+        yield* harness.until(() => subagentBackground("legacy-already-bg-task") === true);
+        assert.strictEqual(subagentBackground("legacy-before-task"), undefined);
+
+        yield* TestClock.adjust("3 seconds");
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${input.attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-legacy-task"),
+            text: "Focus on the hotfix.",
+            attachments: [],
+          },
+        });
+        yield* TestClock.adjust("0 seconds");
+        assert.deepEqual(yield* Queue.takeAll(moved), ["legacy-before-tool"]);
+        yield* harness.until(() => subagentBackground("legacy-before-task") === true);
+
+        // 2. Legacy Task whose tool_use arrives while the steer is already pending, before task_started.
+        yield* emitTaskToolUse("legacy-race", "00000000-0000-4000-8000-000000039555");
+        yield* TestClock.adjust("1 second");
+        yield* emitTaskStarted("legacy-race", "00000000-0000-4000-8000-000000039556", false);
+        yield* harness.until(() => subagentBackground("legacy-race-task") === undefined);
+        yield* TestClock.adjust("2 seconds");
+        assert.deepEqual(yield* Queue.takeAll(moved), ["legacy-race-tool"]);
+        yield* harness.until(() => subagentBackground("legacy-race-task") === true);
+        assert.strictEqual(yield* Queue.size(moved), 0);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["queued", "reading"] as const)(
     "sends a waiting steer again at once when Claude still has it %s",
     (state) =>

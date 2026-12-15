@@ -96,6 +96,39 @@ it("swaps Snooze into full swipe without promoting the second button when snooze
   expect(resolveThreadSwipeButtons(wake, swipes, active, true, true)).toEqual(wake);
 });
 
+it("hides the mark-unread swipe action on interrupted and cancelled runs", () => {
+  const swipes = changeThreadSwipe(DEFAULT_THREAD_SWIPES, "secondary", "mark-unread");
+  const defaults = { primary: "settle", secondary: "snooze" } as const;
+  const threadWithStatus = (status: "completed" | "interrupted" | "cancelled") =>
+    presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        latestRunId: RunId.make(`run-${status}`),
+        status,
+        latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+      }),
+    );
+
+  expect(
+    resolveThreadSwipeButtons(defaults, swipes, threadWithStatus("completed"), true, true),
+  ).toEqual({
+    primary: "settle",
+    secondary: "mark-unread",
+  });
+  expect(
+    resolveThreadSwipeButtons(defaults, swipes, threadWithStatus("interrupted"), true, true),
+  ).toEqual({
+    primary: "settle",
+    secondary: null,
+  });
+  expect(
+    resolveThreadSwipeButtons(defaults, swipes, threadWithStatus("cancelled"), true, true),
+  ).toEqual({
+    primary: "settle",
+    secondary: null,
+  });
+});
+
 describe("resolveThreadListV2SnoozePresets", () => {
   it.each([
     { locale: "de-DE", is24Hour: undefined, hourCycle: undefined },
