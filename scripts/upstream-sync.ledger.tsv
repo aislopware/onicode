@@ -9381,3 +9381,4 @@ b47ebe97a9	take	dropped mobile-nitro files; applied classic RN muted title styli
 3a9bb22497	skip	removed mobile-nitro surface; classic RN markdownMedia.ts already classifies WorkspaceFile as kind=file rendered as clickable link
 3d4851999c	take	ported archived threads search using ~/icons SearchIcon/XIcon, preserved ProjectFavicon fallbackProjects, added 4 web i18n keys across 11 locales
 b41e5d67f2	skip	removed apps/marketing surface
+fadb0da036	take	fix(shared): sandbox citations with Windows backslashes open the cited drive path (#55252)
