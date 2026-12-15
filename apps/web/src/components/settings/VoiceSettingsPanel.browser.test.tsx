@@ -390,7 +390,12 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
     httpBaseUrl: window.location.origin,
     wsBaseUrl: "ws://localhost",
   });
-  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
+  const prepared = {
+    ...target,
+    target,
+    socketUrl: target.wsBaseUrl,
+    httpAuthorization: { _tag: "Bearer" as const, token: "test-token" },
+  };
   const model: EnvironmentSpeechModel = {
     id: "tiny",
     name: "Tiny",

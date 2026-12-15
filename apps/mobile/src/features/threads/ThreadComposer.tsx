@@ -71,7 +71,6 @@ import {
   waitForComposerContextImport,
   watchComposerDraftEdits,
 } from "../../state/use-composer-drafts";
-import { appAtomRegistry } from "../../state/atom-registry";
 import {
   getQueuedRunEdit,
   keptQueuedEditAttachments,
@@ -722,8 +721,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
   );
-  const hasEditingAttachments =
-    queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
     {
       environmentId: props.environmentId,
@@ -997,8 +994,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     (attachment) => uploadStates[composerAttachmentUploadKey(props.environmentId, attachment.id)],
   );
   const attachmentTileCount = stripAttachments.length + pendingNativeImageCount;
-  const queuedEditAttachments =
-    queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
   const hasEditingAttachments = queuedEditAttachments.length > 0 || attachmentTileCount > 0;
   const showAttachmentStrip =
     isExpanded ||

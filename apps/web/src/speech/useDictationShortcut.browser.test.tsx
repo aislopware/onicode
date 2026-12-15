@@ -1,10 +1,9 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@onicode/shared/keybindings";
-import { createRef, type RefObject, useRef } from "react";
+import { createRef, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { OwnerWindowContext } from "../lib/ownerWindow";
-import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { useDictationShortcut } from "./useDictationShortcut";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 
