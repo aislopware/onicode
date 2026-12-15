@@ -9959,3 +9959,4 @@ a6e614f751	skip	Removed T3 Relay service (infra/relay/stories/LiveStage.e2e.test
 d27c365c6a	take	Ported CSV repeated spaces inside inline code
 f4367aca31	take	Ported Antigravity canceled swarm worker stop handling with parentInboxReader and working-only stop check preserving PR #1155 and Wave 125d #3894
 20a25f2709	take	Ported private Git LFS temp storage for status scans using tmp_objdir-onicode-status- and oni-lfs-status-
+a503aee062	take	fix(shared): find in decomposed text no longer matches part of a character (#56728)
