@@ -423,6 +423,8 @@ export interface StartCleanEpochInput {
   readonly wallNowMs: number;
   readonly signPrivDer: Uint8Array;
   readonly activeMemberEntries: ReadonlyArray<AuthorBatchItem>;
+  /** Strict allowlist (`${ns}/${key}` -> approved `entryId`) so unapproved Class B entries are never re-signed into a clean epoch. */
+  readonly approvedClassBEntryIds?: ReadonlyMap<string, string>;
 }
 
 const compareLex = (left: string, right: string): number =>
@@ -989,8 +991,8 @@ export class ProfileLedger extends Context.Service<
       readonly removerMemberId: ProfileMemberId;
       readonly keepAdmitted: ReadonlyArray<ProfileMemberId>;
       readonly keepAdmitItems: ReadonlyArray<AuthorBatchItem>;
-      /** Optional `${ns}/${key}` set (e.g. unapproved or rolled-back Class B entries) skipped from re-authoring so Step 4 purges them cleanly. */
-      readonly skipReauthorKeys?: ReadonlySet<string>;
+      /** Strict allowlist (`${ns}/${key}` -> approved `entryId`) for re-authoring live Class B entries inside the tx. */
+      readonly approvedClassBEntryIds?: ReadonlyMap<string, string>;
       readonly reason?: string;
       readonly wallNowMs: number;
       readonly removedAt: IsoDateTime;
@@ -2916,7 +2918,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     targetMemberId: ProfileMemberId,
     profile: ProfileStateRow,
     signPrivDer: Uint8Array,
-    skipReauthorKeys?: ReadonlySet<string>,
+    approvedClassBEntryIds?: ReadonlyMap<string, string>,
   ): {
     readonly reauthored: ReadonlyArray<SignedLedgerEntry>;
     readonly nextProfile: ProfileStateRow;
@@ -2942,17 +2944,25 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     for (const row of rows) {
       const original = decodeEntryRow(row, profile.profileId);
       const compositeKey = `${original.ns}/${original.key}`;
-      if (skipReauthorKeys?.has(compositeKey)) {
-        continue;
-      }
-      // Never launder a live unapproved Class B entry authored by a removed member under the
-      // remover's signing key (peers that trust the remover would auto-apply it).
+      // Strict allowlist: never launder a live unapproved (or TOCTOU-mutated) Class B entry under
+      // the remover's signing key.
       if (original.deleted === 0 && CLASS_B_REAUTHOR_GUARD_NAMESPACES.has(original.ns)) {
-        const approvedRow = db
-          .prepare("SELECT 1 AS hit FROM approvals WHERE ns = ? AND key = ? LIMIT 1")
-          .get(original.ns, original.key);
-        if (approvedRow === undefined) {
-          continue;
+        if (approvedClassBEntryIds !== undefined) {
+          if (approvedClassBEntryIds.get(compositeKey) !== original.entryId) {
+            continue;
+          }
+        } else {
+          const approvedRow = db
+            .prepare("SELECT snapshot FROM approvals WHERE ns = ? AND key = ? LIMIT 1")
+            .get(original.ns, original.key) as { readonly snapshot?: unknown } | undefined;
+          const matchesSnapshot =
+            approvedRow !== undefined &&
+            approvedRow.snapshot instanceof Uint8Array &&
+            original.value !== null &&
+            Buffer.compare(Buffer.from(approvedRow.snapshot), Buffer.from(original.value)) === 0;
+          if (!matchesSnapshot) {
+            continue;
+          }
         }
       }
       const originSeq = nextOriginSeq;
@@ -3061,7 +3071,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       readonly removerMemberId: ProfileMemberId;
       readonly keepAdmitted: ReadonlyArray<ProfileMemberId>;
       readonly keepAdmitItems: ReadonlyArray<AuthorBatchItem>;
-      readonly skipReauthorKeys?: ReadonlySet<string>;
+      readonly approvedClassBEntryIds?: ReadonlyMap<string, string>;
       readonly reason?: string;
       readonly wallNowMs: number;
       readonly removedAt: IsoDateTime;
@@ -3136,7 +3146,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
                 input.targetMemberId,
                 profile,
                 input.signPrivDer,
-                input.skipReauthorKeys,
+                input.approvedClassBEntryIds,
               );
               reauthored = reauthorResult.reauthored;
               profile = reauthorResult.nextProfile;
@@ -4270,7 +4280,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           if (oldProfile === null) {
             throw new ProfileNotInitializedError({ operation: "startCleanEpoch" });
           }
-          const liveRows = db
+          const rawLiveRows = db
             .prepare(
               `SELECT * FROM entries
                WHERE ns != ?
@@ -4283,6 +4293,24 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             )
             .all(MEMBER_NAMESPACE, input.memberId, `machine/${input.memberId}`)
             .map((row) => decodeEntryRow(row, oldProfile.profileId));
+          // Never carry unapproved Class B entries into a clean epoch under the starter's key.
+          const liveRows = rawLiveRows.filter((live) => {
+            if (!CLASS_B_REAUTHOR_GUARD_NAMESPACES.has(live.ns)) return true;
+            const compositeKey = `${live.ns}/${live.key}`;
+            if (input.approvedClassBEntryIds !== undefined) {
+              return input.approvedClassBEntryIds.get(compositeKey) === live.entryId;
+            }
+            if (live.originMemberId === oldProfile.memberId) return true;
+            const approvedRow = db
+              .prepare("SELECT snapshot FROM approvals WHERE ns = ? AND key = ? LIMIT 1")
+              .get(live.ns, live.key) as { readonly snapshot?: unknown } | undefined;
+            return (
+              approvedRow !== undefined &&
+              approvedRow.snapshot instanceof Uint8Array &&
+              live.value !== null &&
+              Buffer.compare(Buffer.from(approvedRow.snapshot), Buffer.from(live.value)) === 0
+            );
+          });
 
           db.exec(`
               DELETE FROM entries;

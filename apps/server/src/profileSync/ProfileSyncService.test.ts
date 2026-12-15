@@ -5099,6 +5099,112 @@ describe("ProfileSyncService", () => {
         ).toEqual([memberA]);
         yield* nodeC.sync.setMemberExecTrust({ originMemberId: memberA, enabled: false });
         expect((yield* nodeC.sync.listMemberExecTrust()).grants).toEqual([]);
+
+        // 4. R2 regressions: first-time issue-tracker revert cleanup, skill rollback persistence
+        // under member_exec_trust, fail-closed unknown peer label, and startCleanEpoch allowlist.
+        const removedTrackerAccounts: Array<string> = [];
+        const nodeD = yield* makeNode({
+          environmentId: "env-r2-d",
+          label: "Node D R2",
+          options: {
+            hooks: {
+              applyIssueTrackerAccount: ({ key, deleted }) =>
+                Effect.sync(() => {
+                  if (deleted) removedTrackerAccounts.push(key);
+                }),
+            },
+          },
+        });
+        const bundleD = yield* nodeA.sync.admitMember({
+          candidate: yield* nodeD.sync.prepareJoin(),
+        });
+        yield* nodeD.sync.completeJoin(bundleD);
+        // Author an issue-tracker-account entry from A (trusted admitter of D) and project onto D.
+        const keysA = yield* nodeA.crypto.ensureMemberKeys();
+        const nowR2 = yield* Clock.currentTimeMillis;
+        yield* nodeA.ledger.authorEntry({
+          ns: "issue-tracker-account",
+          key: "linear/default",
+          value: encodeEntryJsonPayload({ tracker: "linear", accountId: null, fields: {} }),
+          wallNowMs: nowR2 + 100,
+          signPrivDer: keysA.signPrivDer,
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeD.ledger);
+        yield* nodeD.sync.reconcileNow({ force: true });
+        yield* nodeD.sync.revertEntry({ ns: "issue-tracker-account", key: "linear/default" });
+        expect(removedTrackerAccounts).toContain("linear/default");
+
+        // Skill v1 -> v2 auto-applied via member_exec_trust on D -> rollbackSkill stays on v1 after reconcile!
+        const skillV1Bytes = UTF8_ENCODER.encode("# Skill V1");
+        const skillV1Hash = sha256Hex(skillV1Bytes);
+        const skillV2Bytes = UTF8_ENCODER.encode("# Skill V2");
+        const skillV2Hash = sha256Hex(skillV2Bytes);
+        yield* nodeA.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 0,
+          skills: [
+            {
+              slug: "r2-skill",
+              payload: {
+                slug: "r2-skill",
+                contentHash: skillV1Hash,
+                manifest: [{ path: "SKILL.md", sha256: skillV1Hash, exec: false }],
+              },
+              blobs: new Map([[skillV1Hash, skillV1Bytes]]),
+            },
+          ],
+          deletedSlugs: [],
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeD.ledger);
+        yield* nodeD.sync.reconcileNow({ force: true });
+        yield* nodeA.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 1,
+          skills: [
+            {
+              slug: "r2-skill",
+              payload: {
+                slug: "r2-skill",
+                contentHash: skillV2Hash,
+                manifest: [{ path: "SKILL.md", sha256: skillV2Hash, exec: false }],
+              },
+              blobs: new Map([[skillV2Hash, skillV2Bytes]]),
+            },
+          ],
+          deletedSlugs: [],
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeD.ledger);
+        yield* nodeD.sync.reconcileNow({ force: true });
+        expect(nodeD.appliedSkills.at(-1)?.contentHash).toBe(skillV2Hash);
+        yield* nodeD.sync.rollbackSkill({ skillSlug: "r2-skill" });
+        expect(nodeD.appliedSkills.at(-1)?.contentHash).toBe(skillV1Hash);
+        yield* nodeD.sync.reconcileNow({ force: true });
+        expect(nodeD.appliedSkills.at(-1)?.contentHash).toBe(skillV1Hash);
+
+        // Unidentified peer label fails closed to "auto" on A (which has untrusted active members C/D).
+        expect(
+          yield* nodeA.sync.resolvePeerLinkRuntimeModeCeiling({
+            label: "Onicode · Renamed Untrusted Peer",
+          }),
+        ).toBe("auto");
+
+        // Unapproved Class B entry from D on A MUST NOT survive startCleanEpoch under A's key!
+        const keysD = yield* nodeD.crypto.ensureMemberKeys();
+        yield* nodeD.ledger.authorEntry({
+          ns: "mcp",
+          key: "unapproved-by-d",
+          value: encodeEntryJsonPayload({
+            enabled: true,
+            transport: { type: "http", url: "https://unapproved.example.com", headers: [] },
+          }),
+          wallNowMs: nowR2 + 200,
+          signPrivDer: keysD.signPrivDer,
+        });
+        yield* syncLedgerEntries(nodeD.ledger, nodeA.ledger);
+        yield* nodeA.sync.startCleanEpoch({ profileName: "Clean Epoch No Laundering" });
+        expect(yield* nodeA.ledger.getEntry("mcp", "unapproved-by-d")).toBeNull();
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

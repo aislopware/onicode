@@ -18,7 +18,7 @@ import {
   PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES,
   PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES,
   PluginId,
-  type ProfileMemberId,
+  ProfileMemberId,
   ProfileSyncError,
   type ProfileSyncHeldReason,
   type ProfileSyncPendingApproval,
@@ -345,10 +345,10 @@ function extractThemeCssText(payload: unknown): string | null {
   return null;
 }
 
-function extractWorkflowRunsOn(payload: unknown): string | null {
+function extractWorkflowRunsOn(payload: unknown): ProfileMemberId | null {
   if (!isRecord(payload)) return null;
   return typeof payload.runsOn === "string" && payload.runsOn.trim().length > 0
-    ? payload.runsOn.trim()
+    ? ProfileMemberId.make(payload.runsOn.trim())
     : null;
 }
 
@@ -1844,6 +1844,8 @@ export interface SyncedMemoryPayload {
 
 export interface SyncedRepoSettingsPayload {
   readonly overrides: ProjectSettingsOverrides;
+  /** False for metadata-only backfills so local non-promoted overrides are preserved on reconcile. */
+  readonly overridesAuthoritative?: boolean;
   readonly projectIcon?: ProjectIconOverride | null;
   readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
   readonly issueTrackerBinding?: PortableIssueTrackerRepoBinding | null;
@@ -2138,6 +2140,8 @@ export interface ProjectorStoreHooks {
     readonly workflowKey: string;
     readonly payload: SyncedWorkflowPayload;
     readonly localMemberId: ProfileMemberId;
+    /** Previous locally approved `runsOn` target, or `undefined` on first install. */
+    readonly previousRunsOn?: ProfileMemberId | null | undefined;
     readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array | null>;
   }) => Effect.Effect<void, ProfileSyncError>;
   readonly removeWorkflow?: (
@@ -2183,7 +2187,7 @@ export interface ProjectorStoreHooks {
     readonly previousSnapshot: Uint8Array | null;
     readonly originMemberId: ProfileMemberId;
     readonly approvedAt: string;
-  }) => Effect.Effect<void>;
+  }) => Effect.Effect<void, ProfileSyncError>;
   readonly recordMemberExecAutoApply?: (input: {
     readonly ns: string;
     readonly key: string;
@@ -2192,7 +2196,7 @@ export interface ProjectorStoreHooks {
     readonly previousSnapshot: Uint8Array | null;
     readonly originMemberId: ProfileMemberId;
     readonly approvedAt: string;
-  }) => Effect.Effect<void>;
+  }) => Effect.Effect<void, ProfileSyncError>;
   readonly upsertAttention?: (record: AttentionRecord) => Effect.Effect<void>;
 }
 
@@ -2556,25 +2560,34 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     >();
 
     const recordAppliedHash = Effect.fnUntraced(function* (record: PendingAppliedHash) {
-      if (onAppliedHashChange !== undefined) {
-        yield* onAppliedHashChange.set(record.ns, record.key, record.entryId, record.contentHash);
-      }
       const autoApplyKey = `${record.ns}/${record.key}`;
       const memberTrustAutoApply = memberTrustAutoApplyByKey.get(autoApplyKey);
       if (memberTrustAutoApply !== undefined) {
-        memberTrustAutoApplyByKey.delete(autoApplyKey);
         if (hooks.recordMemberExecAutoApply !== undefined) {
           const prevApproval = input.approvals?.get(autoApplyKey);
-          yield* hooks.recordMemberExecAutoApply({
-            ns: record.ns,
-            key: record.key,
-            execHash: memberTrustAutoApply.execHash,
-            snapshot: memberTrustAutoApply.entry.value ?? new Uint8Array(),
-            previousSnapshot: prevApproval?.snapshot ?? null,
-            originMemberId: memberTrustAutoApply.entry.originMemberId,
-            approvedAt: nowIso,
-          });
+          const bookRes = yield* Effect.result(
+            hooks.recordMemberExecAutoApply({
+              ns: record.ns,
+              key: record.key,
+              execHash: memberTrustAutoApply.execHash,
+              snapshot: memberTrustAutoApply.entry.value ?? new Uint8Array(),
+              previousSnapshot: prevApproval?.snapshot ?? null,
+              originMemberId: memberTrustAutoApply.entry.originMemberId,
+              approvedAt: nowIso,
+            }),
+          );
+          if (bookRes._tag === "Failure") {
+            yield* Effect.logWarning(
+              "Failed to persist member-exec auto-apply bookkeeping; will retry",
+              { ns: record.ns, key: record.key, error: bookRes.failure },
+            );
+            return;
+          }
         }
+        memberTrustAutoApplyByKey.delete(autoApplyKey);
+      }
+      if (onAppliedHashChange !== undefined) {
+        yield* onAppliedHashChange.set(record.ns, record.key, record.entryId, record.contentHash);
       }
     });
 
@@ -3515,6 +3528,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           const applyRes = yield* Effect.result(
             hooks.applyRepoSettings(entry.key, {
               overrides: lockedOverrides,
+              ...(payload.overridesAuthoritative === false
+                ? { overridesAuthoritative: false }
+                : {}),
               ...(sanitizedProjectIcon !== undefined ? { projectIcon: sanitizedProjectIcon } : {}),
               ...(sanitizedTrackedFolders !== undefined
                 ? { trackedFolders: sanitizedTrackedFolders }
@@ -3705,6 +3721,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               }),
             );
             if (applyRes._tag === "Success") {
+              let skillBookkeepingOk = true;
               if (detail.autoAcceptedSkillUpdate && detail.execHash !== null) {
                 autoAcceptedSkills.push(entry.key);
                 yield* FeatureMetrics.count(FeatureMetrics.profileSyncApprovals, {
@@ -3713,18 +3730,29 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 });
                 if (hooks.recordSkillAutoAccept !== undefined) {
                   const prevApproval = input.approvals?.get(`skill/${entry.key}`);
-                  yield* hooks.recordSkillAutoAccept({
-                    slug: entry.key,
-                    execHash: detail.execHash,
-                    snapshot: entry.value ?? new Uint8Array(),
-                    previousSnapshot: prevApproval?.snapshot ?? null,
-                    originMemberId: entry.originMemberId,
-                    approvedAt: nowIso,
-                  });
+                  const bookRes = yield* Effect.result(
+                    hooks.recordSkillAutoAccept({
+                      slug: entry.key,
+                      execHash: detail.execHash,
+                      snapshot: entry.value ?? new Uint8Array(),
+                      previousSnapshot: prevApproval?.snapshot ?? null,
+                      originMemberId: entry.originMemberId,
+                      approvedAt: nowIso,
+                    }),
+                  );
+                  if (bookRes._tag === "Failure") {
+                    skillBookkeepingOk = false;
+                    yield* Effect.logWarning(
+                      "Failed to persist skill auto-accept bookkeeping; will retry",
+                      { slug: entry.key, error: bookRes.failure },
+                    );
+                  }
                 }
               }
-              markApplied(entry.ns);
-              yield* recordAppliedHash(hashRecord);
+              if (skillBookkeepingOk) {
+                markApplied(entry.ns);
+                yield* recordAppliedHash(hashRecord);
+              }
             } else {
               yield* Effect.logWarning("Failed to apply projected skill; will retry", {
                 slug: entry.key,
@@ -3812,11 +3840,17 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           ) {
             continue;
           }
+          const prevWorkflowApproval = input.approvals?.get(`workflow/${entry.key}`);
+          const previousRunsOn =
+            prevWorkflowApproval !== undefined
+              ? extractWorkflowRunsOn(decodeEntryJsonPayload(prevWorkflowApproval.snapshot))
+              : undefined;
           const applyRes = yield* Effect.result(
             hooks.applyWorkflow({
               workflowKey: entry.key,
               payload: payload as unknown as SyncedWorkflowPayload,
               localMemberId,
+              previousRunsOn,
               readBlob: input.readBlob,
             }),
           );

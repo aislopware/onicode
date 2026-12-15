@@ -110,9 +110,19 @@ it("acts at an administrator's ceiling for a client approved above it", () => {
     scope("full-access"),
     "approval-required",
   );
-  const afterPeerClamp = McpInvocationContext.withRuntimeModeCeiling(policyStrict, "auto");
+  const afterPeerClamp = McpInvocationContext.withClientRuntimeModeCeiling(policyStrict, "auto");
   expect(afterPeerClamp.runtimeModeCeiling).toBe("approval-required");
   expect(McpInvocationContext.clientModeCeiling(afterPeerClamp.client).runtimeMode).toBe(
     "approval-required",
+  );
+  // Narrowing a linked peer without ManagedPolicy leaves `runtimeModeCeiling` undefined (so
+  // broadest-access guards still require full-access) while clamping client writes to `"auto"`.
+  const unmanagedPeerClamped = McpInvocationContext.withClientRuntimeModeCeiling(
+    scope("full-access"),
+    "auto",
+  );
+  expect(unmanagedPeerClamped.runtimeModeCeiling).toBeUndefined();
+  expect(McpInvocationContext.clientModeCeiling(unmanagedPeerClamped.client).runtimeMode).toBe(
+    "auto",
   );
 });

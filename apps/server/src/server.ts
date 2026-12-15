@@ -952,8 +952,9 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     );
 
     // Watch local installed plugins and publish changes/removals (echoes filtered by full payload digest).
-    // Lazily seeded on first active sync event so machines without Profile Sync do zero startup bundle hashing.
-    let pluginBaselineSeeded = false;
+    // Track installed IDs cheaply even when sync is off (zero startup bundle hashing); lazily seed
+    // payload digests once sync activates without dropping the first change after enablement.
+    let pluginDigestsSeeded = false;
     const knownPluginIds = new Set<string>();
     const knownPluginDigests = new Map<string, string>();
     const exportCurrentSyncablePlugins = Effect.fn("ProfileSyncWatchers.exportCurrentPlugins")(
@@ -998,56 +999,47 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       },
     );
 
-    const seedPluginBaselineIfActive = Effect.fn("ProfileSyncWatchers.seedPluginBaseline")(
-      function* () {
-        if (pluginBaselineSeeded) return;
-        const active = yield* profileSync.isActive;
-        if (!active) return;
-        const initialList = yield* pluginService.list.pipe(
-          Effect.orElseSucceed((): PluginList => ({ plugins: [] })),
-        );
-        const exported = yield* exportCurrentSyncablePlugins(initialList);
-        knownPluginIds.clear();
-        knownPluginDigests.clear();
-        for (const item of initialList.plugins) {
-          knownPluginIds.add(item.id);
-        }
-        for (const item of exported) {
-          knownPluginIds.add(item.id);
-          knownPluginDigests.set(item.id, item.digest);
-        }
-        pluginBaselineSeeded = true;
-      },
+    const initialPluginList = yield* pluginService.list.pipe(
+      Effect.orElseSucceed((): PluginList => ({ plugins: [] })),
     );
-    yield* seedPluginBaselineIfActive();
+    for (const item of initialPluginList.plugins) {
+      knownPluginIds.add(item.id);
+    }
+    if (yield* profileSync.isActive) {
+      for (const item of yield* exportCurrentSyncablePlugins(initialPluginList)) {
+        knownPluginIds.add(item.id);
+        knownPluginDigests.set(item.id, item.digest);
+      }
+      pluginDigestsSeeded = true;
+    }
 
     yield* pluginService.changes.pipe(
       Stream.runForEach((list) =>
         Effect.gen(function* () {
           const active = yield* profileSync.isActive;
-          if (!active) {
-            pluginBaselineSeeded = false;
-            knownPluginIds.clear();
-            knownPluginDigests.clear();
-            return;
-          }
           const installedIds = new Set<string>(list.plugins.map((item) => item.id));
-          const current = yield* exportCurrentSyncablePlugins(list);
-          if (!pluginBaselineSeeded) {
+          if (!active) {
+            pluginDigestsSeeded = false;
             knownPluginIds.clear();
             knownPluginDigests.clear();
             for (const id of installedIds) knownPluginIds.add(id);
-            for (const item of current) knownPluginDigests.set(item.id, item.digest);
-            pluginBaselineSeeded = true;
             return;
           }
+          const current = yield* exportCurrentSyncablePlugins(list);
           // Compute deletions against ALL installed plugin IDs so transient export errors or
           // oversized bundles NEVER tombstone a still-installed plugin across the fleet.
           const deletedIds = Array.from(knownPluginIds).filter((id) => !installedIds.has(id));
-          const changed = current
-            .filter((item) => knownPluginDigests.get(item.id) !== item.digest)
-            .map(({ id, payload, blobs }) => ({ id, payload, blobs }));
-          if (changed.length === 0 && deletedIds.length === 0) return;
+          // When digests weren't seeded yet (sync activated after boot), publish all exported
+          // plugins to `publishLocalPluginChange`, which diffs against the ledger and skips unchanged items.
+          const changed = (
+            pluginDigestsSeeded
+              ? current.filter((item) => knownPluginDigests.get(item.id) !== item.digest)
+              : current
+          ).map(({ id, payload, blobs }) => ({ id, payload, blobs }));
+          if (changed.length === 0 && deletedIds.length === 0) {
+            pluginDigestsSeeded = true;
+            return;
+          }
           const ok = yield* profileSync
             .publishLocalPluginChange({ plugins: changed, deletedIds })
             .pipe(
@@ -1059,6 +1051,7 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
               ),
             );
           if (ok) {
+            pluginDigestsSeeded = true;
             for (const deletedId of deletedIds) {
               knownPluginIds.delete(deletedId);
               knownPluginDigests.delete(deletedId);
@@ -1090,9 +1083,9 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     yield* keybindings.streamChanges.pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
-          // Never tombstone fleet keybindings when keybindings.json has syntax/validation issues
-          // (e.g., partial write or mid-edit typo).
-          if (event.issues.length > 0) return;
+          // Never tombstone fleet keybindings when keybindings.json is malformed/partially written,
+          // while still syncing valid edits when only a single unrelated entry has an invalid-entry warning.
+          if (event.issues.some((issue) => issue.kind === "keybindings.malformed-config")) return;
           const active = yield* profileSync.isActive;
           const current = yield* keybindings
             .exportUserKeybindingDeltas(hostPlatform)

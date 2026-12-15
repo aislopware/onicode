@@ -528,7 +528,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             label: authenticatedPeerLabel,
           })
         : undefined;
-    const limited = McpInvocationContext.withRuntimeModeCeiling(limitedBase, peerTrustCeiling);
+    const limited = McpInvocationContext.withClientRuntimeModeCeiling(
+      limitedBase,
+      peerTrustCeiling,
+    );
     const { workflows, threadGroups } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;

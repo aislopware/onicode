@@ -2076,17 +2076,18 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
                 continue;
               }
               // When both sides already hold the exact same refresh token, avoid overwriting a
-              // locally valid token file unless the incoming access token is genuinely newer.
+              // locally valid token file unless the incoming file proves a strictly newer expiry.
               if (
                 localRtDigest !== null &&
                 incomingRtDigest !== null &&
-                localRtDigest === incomingRtDigest &&
-                existingBytes !== null &&
-                extractOAuthExpiryMs(existingBytes) !== null &&
-                extractOAuthExpiryMs(incomingBytes) !== null &&
-                extractOAuthExpiryMs(incomingBytes)! <= extractOAuthExpiryMs(existingBytes)!
+                localRtDigest === incomingRtDigest
               ) {
-                continue;
+                const existingExp =
+                  existingBytes !== null ? extractOAuthExpiryMs(existingBytes) : null;
+                const incomingExp = extractOAuthExpiryMs(incomingBytes);
+                if (!(incomingExp !== null && existingExp !== null && incomingExp > existingExp)) {
+                  continue;
+                }
               }
             }
             filesToWrite[fileName] = contentB64;

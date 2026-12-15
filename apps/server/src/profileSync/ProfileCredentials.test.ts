@@ -1694,34 +1694,35 @@ describe("ProfileCredentials end-to-end sync", () => {
           );
           yield* nodeA.sync.publishLocalCredentialsNow();
           const entryAfterRtRotate = yield* nodeA.ledger.getEntry("credential", credKey);
+          expect(entryAfterRtRotate).not.toBeNull();
+          expect(entryAfterRtRotate?.deleted).toBe(0);
           expect(entryAfterRtRotate?.entryId).not.toBe(entryBefore?.entryId);
 
           // Materialization preserves local access token when local file has identical refreshTokenDigest.
+          const agyTokenFileB = NodePath.join(agyDirB, "acp_token.json");
           NodeFS.writeFileSync(
-            NodePath.join(agyDirB, "acp_token.json"),
+            agyTokenFileB,
             JSON.stringify({ access_token: "at-local-fresh", refresh_token: "rt-1" }),
             { mode: 0o600 },
           );
+          const newerOriginMs = NodeFS.statSync(agyTokenFileB).mtimeMs + 60_000;
           const secretStoreB = makeMemorySecretStore();
+          const sameRtFiles = {
+            "acp_token.json": encodeJsonB64({
+              access_token: "at-remote-stale",
+              refresh_token: "rt-1",
+            }),
+          };
           const sameRtRes = yield* materializeSyncedCredentials({
             credentials: [
               {
                 kind: "provider-auth-files",
                 driver: "antigravity",
                 instanceId: agyId,
-                destination: `provider-auth-files:antigravity:${agyId}`,
-                files: {
-                  "acp_token.json": encodeJsonB64({
-                    access_token: "at-remote-stale",
-                    refresh_token: "rt-1",
-                  }),
-                },
-                refreshTokenDigest: extractAntigravityRefreshTokenDigest({
-                  "acp_token.json": encodeJsonB64({
-                    access_token: "at-remote-stale",
-                    refresh_token: "rt-1",
-                  }),
-                })!,
+                destination: "driver:antigravity",
+                originUpdatedAtMs: newerOriginMs,
+                files: sameRtFiles,
+                refreshTokenDigest: extractAntigravityRefreshTokenDigest(sameRtFiles)!,
               },
             ],
             currentSettings: settingsA,
@@ -1730,10 +1731,38 @@ describe("ProfileCredentials end-to-end sync", () => {
             applyServerSettings: () => Effect.void,
           });
           expect(sameRtRes.appliedCount).toBe(0);
-          expect(
-            JSON.parse(NodeFS.readFileSync(NodePath.join(agyDirB, "acp_token.json"), "utf8"))
-              .access_token,
-          ).toBe("at-local-fresh");
+          expect(JSON.parse(NodeFS.readFileSync(agyTokenFileB, "utf8")).access_token).toBe(
+            "at-local-fresh",
+          );
+
+          // Materialization DOES overwrite when the incoming refreshTokenDigest rotated.
+          const rotatedRtFiles = {
+            "acp_token.json": encodeJsonB64({
+              access_token: "at-rotated-new",
+              refresh_token: "rt-2-rotated",
+            }),
+          };
+          const rotatedRtRes = yield* materializeSyncedCredentials({
+            credentials: [
+              {
+                kind: "provider-auth-files",
+                driver: "antigravity",
+                instanceId: agyId,
+                destination: "driver:antigravity",
+                originUpdatedAtMs: newerOriginMs + 1_000,
+                files: rotatedRtFiles,
+                refreshTokenDigest: extractAntigravityRefreshTokenDigest(rotatedRtFiles)!,
+              },
+            ],
+            currentSettings: settingsA,
+            secretStore: secretStoreB.svc,
+            stateDir: stateB,
+            applyServerSettings: () => Effect.void,
+          });
+          expect(rotatedRtRes.appliedCount).toBe(1);
+          expect(JSON.parse(NodeFS.readFileSync(agyTokenFileB, "utf8")).refresh_token).toBe(
+            "rt-2-rotated",
+          );
 
           // 3. Issue-tracker destination fingerprint & Class B gating.
           const linearDest = issueTrackerDestinationFingerprint("linear", "acct-1", {

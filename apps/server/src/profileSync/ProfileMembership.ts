@@ -78,6 +78,7 @@ export interface MemberIdentityRecord {
   readonly environmentId: EnvironmentId;
   readonly signPubKeyB64: string;
   readonly encPubKeyB64: string;
+  readonly canonicalAdmittedBy: ProfileMemberId;
   readonly admittedBy: ReadonlyArray<ProfileMemberId>;
 }
 
@@ -935,6 +936,7 @@ export function resolveRoster(
       environmentId: admit.environmentId,
       signPubKeyB64: admit.signPubKeyB64,
       encPubKeyB64: admit.encPubKeyB64,
+      canonicalAdmittedBy: admit.admittedBy,
       admittedBy: admitters,
     });
   }

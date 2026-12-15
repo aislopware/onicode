@@ -871,7 +871,8 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
         readonly encoded: Uint8Array;
       }> = [];
 
-      if (Object.keys(promoted.promotedShared).length > 0 || hasRepoMetadata) {
+      const hasPromotedSharedOverrides = Object.keys(promoted.promotedShared).length > 0;
+      if (hasPromotedSharedOverrides || hasRepoMetadata) {
         const existing = yield* input.ledger
           .getEntry("repo-settings", input.repoScopeKey)
           .pipe(Effect.mapError(toStorageError("getExistingRepoSettings")));
@@ -881,6 +882,7 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
             key: input.repoScopeKey,
             value: encodeEntryJsonPayload({
               overrides: promoted.promotedShared,
+              ...(!hasPromotedSharedOverrides ? { overridesAuthoritative: false } : {}),
               ...(repoMetadata?.projectIcon !== undefined && repoMetadata.projectIcon !== null
                 ? { projectIcon: repoMetadata.projectIcon }
                 : {}),
