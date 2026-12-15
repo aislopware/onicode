@@ -101,6 +101,10 @@ describe("legacySecretMigration", () => {
       },
       projectSettingsOverrides: {
         "proj-1": {
+          providerInstances: {
+            claudeAgent: { enabled: true },
+            codex: { enabled: true },
+          },
           mcpServers: {
             linear: { enabled: true },
             db: {
@@ -247,9 +251,16 @@ describe("legacySecretMigration", () => {
     });
     assert.strictEqual(mcpServers.clean?.enabled, true);
 
-    const projMcpMap = (
+    const projOverride = (
       sanitized.projectSettingsOverrides as Record<string, Record<string, unknown>>
-    )["proj-1"]?.mcpServers as Record<string, Record<string, unknown>>;
+    )["proj-1"];
+    const projProviders = projOverride?.providerInstances as Record<
+      string,
+      Record<string, unknown>
+    >;
+    assert.strictEqual(projProviders?.claudeAgent?.enabled, false);
+    assert.strictEqual(projProviders?.codex?.enabled, true);
+    const projMcpMap = projOverride?.mcpServers as Record<string, Record<string, unknown>>;
     assert.strictEqual(projMcpMap?.linear?.enabled, false);
     assert.strictEqual(projMcpMap?.db?.enabled, false);
 

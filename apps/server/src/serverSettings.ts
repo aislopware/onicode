@@ -1107,7 +1107,11 @@ function migrateLegacyProviderSettings(
         existing.driver === driver &&
         Object.keys(config).length > 0
       ) {
-        providerInstances[instanceId] = { ...existing, config };
+        providerInstances[instanceId] = {
+          ...existing,
+          ...(rawEnabled === false ? { enabled: false } : {}),
+          config,
+        };
       }
       continue;
     }

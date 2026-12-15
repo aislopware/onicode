@@ -790,6 +790,10 @@ describe("ProfileProjector", () => {
             enterpriseHost: "https://ghe.example.com",
             defaultVisibility: "private",
           },
+          bitbucket: {
+            accessToken: "",
+            credentialRetired: true,
+          },
         },
         observability: {
           otlpTracesUrl: "https://user:pass@otel.example.com/v1/traces?api_key=secret",
@@ -826,10 +830,11 @@ describe("ProfileProjector", () => {
       expect(mcpPayload.transport.headers.find((h) => h.name === "X-Raw-Token")?.value).toBe("");
       expect(byKey.get("mcp-switch/github")).toEqual({ enabled: true });
 
-      // Source control drops OAuth signIns.
+      // Source control drops OAuth signIns and local credentialRetired flags.
       const scExec = byKey.get("source-control-exec/github") as Record<string, unknown>;
       expect(scExec.enterpriseHost).toBe("https://ghe.example.com");
       expect(scExec.signIns).toBeUndefined();
+      expect(byKey.get("source-control-exec/bitbucket")).toBeUndefined();
 
       // OTLP URL strips user:pass@ and query credentials; errorReporting never syncs.
       expect(

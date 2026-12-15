@@ -527,11 +527,18 @@ export function sanitizeLegacySettingsJson(raw: unknown): LegacySettingsSanitiza
     }
   }
 
+  const disabledProviderIds = new Set(disabledProviders);
   if (isPlainRecord(next.projectSettingsOverrides)) {
     let projChanged = false;
     const nextProj: Record<string, unknown> = {};
     for (const [projectId, override] of Object.entries(next.projectSettingsOverrides)) {
-      if (isPlainRecord(override) && "mcpServers" in override) {
+      if (!isPlainRecord(override)) {
+        nextProj[projectId] = override;
+        continue;
+      }
+      let nextOverride = override;
+      let overrideChanged = false;
+      if ("mcpServers" in override) {
         const res = sanitizeMcpServersMap(
           override.mcpServers,
           `projectSettingsOverrides.${projectId}.mcpServers`,
@@ -540,12 +547,34 @@ export function sanitizeLegacySettingsJson(raw: unknown): LegacySettingsSanitiza
           disabledRootMcpNames,
         );
         if (res.changed) {
-          projChanged = true;
-          nextProj[projectId] = { ...override, mcpServers: res.value };
-          continue;
+          overrideChanged = true;
+          nextOverride = { ...nextOverride, mcpServers: res.value };
         }
       }
-      nextProj[projectId] = override;
+      if (disabledProviderIds.size > 0 && isPlainRecord(override.providerInstances)) {
+        let projProvidersChanged = false;
+        const nextProjProviders: Record<string, unknown> = {};
+        for (const [providerId, entry] of Object.entries(override.providerInstances)) {
+          if (
+            disabledProviderIds.has(providerId) &&
+            isPlainRecord(entry) &&
+            entry.enabled === true
+          ) {
+            projProvidersChanged = true;
+            nextProjProviders[providerId] = { ...entry, enabled: false };
+          } else {
+            nextProjProviders[providerId] = entry;
+          }
+        }
+        if (projProvidersChanged) {
+          overrideChanged = true;
+          nextOverride = { ...nextOverride, providerInstances: nextProjProviders };
+        }
+      }
+      if (overrideChanged) {
+        projChanged = true;
+      }
+      nextProj[projectId] = nextOverride;
     }
     if (projChanged) {
       modified = true;

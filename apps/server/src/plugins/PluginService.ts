@@ -576,7 +576,9 @@ const make = Effect.gen(function* () {
       if (plain !== undefined) present[field.key] = String(plain);
       else if (record.storedSecrets.includes(field.key)) {
         present[field.key] = "stored";
-      } else if (field.default !== undefined) present[field.key] = String(field.default);
+      } else if (!field.sensitive && field.default !== undefined) {
+        present[field.key] = String(field.default);
+      }
     }
     const mapping = mapPluginMcpServers(
       record.id,

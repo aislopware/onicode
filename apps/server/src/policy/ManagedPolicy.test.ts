@@ -599,6 +599,72 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           appliedProvider.providerInstances[ProviderInstanceId.make("codex")]?.environment,
           [],
         );
+
+        // Sibling locked sourceControlHosts.github.hosts + tokens with a legacy ref patches the
+        // ancestor entry in place (no round-trip startup crash) and overrides explicit enabled: true.
+        const siblingSourceControl = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "sourceControlHosts.github.hosts": {
+                value: { "github.com": { account: "acme-bot", enabled: true } },
+                locked: true,
+              },
+              "sourceControlHosts.github.tokens": {
+                value: {
+                  "github.com": { provider: "corp", reference: "op://Corp/GitHub/token" },
+                },
+                locked: true,
+              },
+            },
+          }),
+        );
+        const appliedGithub = siblingSourceControl.settings.applyLocks(DEFAULT_SERVER_SETTINGS)
+          .sourceControlHosts.github as {
+          readonly hosts?: Record<
+            string,
+            { readonly account?: string; readonly enabled?: boolean }
+          >;
+          readonly tokens?: Record<string, string>;
+        };
+        assert.strictEqual(appliedGithub.hosts?.["github.com"]?.account, "acme-bot");
+        assert.strictEqual(appliedGithub.hosts?.["github.com"]?.enabled, false);
+        assert.deepEqual(appliedGithub.tokens, {});
+
+        // Sibling parent + sub-path legacy reference + explicit enabled: true (in either order)
+        // forces enabled: false without crashing managed-policy round-trip.
+        const explicitEnabled = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "textGenerators.fast.enabled": {
+                value: true,
+                locked: true,
+              },
+              "textGenerators.fast": {
+                value: {
+                  kind: "openaiCompatible",
+                  baseUrl: "https://api.openai.com/v1",
+                  apiKey: "",
+                  enabled: true,
+                },
+                locked: true,
+              },
+              "textGenerators.fast.apiKey": {
+                value: { provider: "corp", reference: "op://Corp/OpenAI/key" },
+                locked: true,
+              },
+            },
+          }),
+        );
+        const appliedFast =
+          explicitEnabled.settings.applyLocks(DEFAULT_SERVER_SETTINGS).textGenerators[
+            ProviderInstanceId.make("fast")
+          ];
+        assert.strictEqual(appliedFast?.enabled, false);
+        assert.strictEqual(appliedFast?.apiKey, "");
       }),
   );
 });

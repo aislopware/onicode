@@ -1143,8 +1143,15 @@ function splitSourceControlHostForSync(
   };
 
   for (const [field, value] of Object.entries(rawHost)) {
-    // OAuth signIns stay strictly local (Class C).
-    if (field === "signIns" || field === "kind" || value === undefined) continue;
+    // OAuth signIns and local migration retirement flags stay strictly local (Class C).
+    if (
+      field === "signIns" ||
+      field === "credentialRetired" ||
+      field === "kind" ||
+      value === undefined
+    ) {
+      continue;
+    }
     if (SOURCE_CONTROL_SHARED_HOST_FIELDS.has(field)) continue;
     if (/(?:token|secret|password|apiKey)/i.test(field)) {
       continue;

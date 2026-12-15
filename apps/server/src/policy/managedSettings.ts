@@ -343,13 +343,19 @@ export function makeManagedSettings(
   const retiredIgnoredPaths: Array<string> = [];
   const legacyClearedPaths: Array<string> = [];
   const syntheticEntries: Array<{ readonly locked: boolean; readonly entry: Entry }> = [];
-  const pushSyntheticIfAbsent = (
+  const queueSyntheticFailClosed = (
     targetPath: string,
     targetSegments: ReadonlyArray<string>,
     value: unknown,
     locked: boolean,
   ) => {
-    if (targetPath in settings || syntheticEntries.some((item) => item.entry.path === targetPath)) {
+    const existingIdx = syntheticEntries.findIndex((item) => item.entry.path === targetPath);
+    if (existingIdx >= 0) {
+      const existing = syntheticEntries[existingIdx]!;
+      syntheticEntries[existingIdx] = {
+        locked: existing.locked || locked,
+        entry: existing.entry,
+      };
       return;
     }
     syntheticEntries.push({
@@ -391,7 +397,7 @@ export function makeManagedSettings(
     if (sanitizedProbe.modified && segments.length > 2) {
       for (const providerId of sanitizedProbe.disabledProviders) {
         if (head === "providerInstances" && segments[1] === providerId) {
-          pushSyntheticIfAbsent(
+          queueSyntheticFailClosed(
             `providerInstances.${providerId}.enabled`,
             ["providerInstances", providerId, "enabled"],
             false,
@@ -402,7 +408,7 @@ export function makeManagedSettings(
       for (const mcpPath of sanitizedProbe.disabledMcpServers) {
         if (mcpPath.startsWith("mcpServers.") && path.startsWith(`${mcpPath}.`)) {
           const serverName = mcpPath.slice("mcpServers.".length);
-          pushSyntheticIfAbsent(
+          queueSyntheticFailClosed(
             `mcpServers.${serverName}.enabled`,
             ["mcpServers", serverName, "enabled"],
             false,
@@ -412,7 +418,7 @@ export function makeManagedSettings(
       }
       for (const generatorId of sanitizedProbe.disabledTextGenerators) {
         if (head === "textGenerators" && segments[1] === generatorId) {
-          pushSyntheticIfAbsent(
+          queueSyntheticFailClosed(
             `textGenerators.${generatorId}.enabled`,
             ["textGenerators", generatorId, "enabled"],
             false,
@@ -422,7 +428,7 @@ export function makeManagedSettings(
       }
       for (const sourceId of sanitizedProbe.disabledUsageLimitSources) {
         if (head === "usageLimitSources" && segments[1] === sourceId) {
-          pushSyntheticIfAbsent(
+          queueSyntheticFailClosed(
             `usageLimitSources.${sourceId}.enabled`,
             ["usageLimitSources", sourceId, "enabled"],
             false,
@@ -436,7 +442,7 @@ export function makeManagedSettings(
           const kind = retiredHost.slice(0, colonIdx);
           const hostname = retiredHost.slice(colonIdx + 1);
           if (head === "sourceControlHosts" && segments[1] === kind) {
-            pushSyntheticIfAbsent(
+            queueSyntheticFailClosed(
               `sourceControlHosts.${kind}.hosts.${hostname}.enabled`,
               ["sourceControlHosts", kind, "hosts", hostname, "enabled"],
               false,
@@ -444,7 +450,7 @@ export function makeManagedSettings(
             );
           }
         } else if (head === "sourceControlHosts" && segments[1] === retiredHost) {
-          pushSyntheticIfAbsent(
+          queueSyntheticFailClosed(
             `sourceControlHosts.${retiredHost}.credentialRetired`,
             ["sourceControlHosts", retiredHost, "credentialRetired"],
             true,
@@ -470,7 +476,45 @@ export function makeManagedSettings(
     (setting.locked ? locks : defaults).push({ path, segments, value: sanitizedValue });
   }
   for (const { locked, entry } of syntheticEntries) {
-    (locked ? locks : defaults).push(entry);
+    let appliedInLocks = false;
+    let appliedInDefaults = false;
+    const patchList = (list: Entry[], target: "locks" | "defaults", promoteToLocks: boolean) => {
+      const next: Entry[] = [];
+      for (const existing of list) {
+        if (existing.path === entry.path) {
+          const updated: Entry = { ...existing, value: entry.value };
+          if (promoteToLocks) {
+            if (!locks.some((lock) => lock.path === entry.path)) {
+              locks.push(updated);
+            }
+            appliedInLocks = true;
+          } else {
+            next.push(updated);
+            if (target === "locks") appliedInLocks = true;
+            else appliedInDefaults = true;
+          }
+          continue;
+        }
+        if (entry.path.startsWith(`${existing.path}.`)) {
+          const relativeSegments = entry.segments.slice(existing.segments.length);
+          next.push({
+            ...existing,
+            value: setPath(existing.value, relativeSegments, entry.value),
+          });
+          if (target === "locks") appliedInLocks = true;
+          else appliedInDefaults = true;
+          continue;
+        }
+        next.push(existing);
+      }
+      list.length = 0;
+      list.push(...next);
+    };
+    patchList(locks, "locks", false);
+    patchList(defaults, "defaults", locked);
+    if (locked ? !appliedInLocks : !appliedInLocks && !appliedInDefaults) {
+      (locked ? locks : defaults).push(entry);
+    }
   }
 
   for (const lock of locks) {
