@@ -643,7 +643,12 @@ export function resolveProjectFolderDot(
   let hasWorking = false;
   for (const thread of threads) {
     const status = resolveThreadListRowStatus(thread);
-    if (status === "input" || status === "approval" || status === "limited") {
+    if (
+      status === "input" ||
+      status === "action" ||
+      status === "approval" ||
+      status === "limited"
+    ) {
       return "attention";
     }
     if (status === "failed") hasFailed = true;

@@ -18010,5 +18010,9 @@
   "cb6e80b32c4159b4": "Kolejkuj",
   "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
   "db00c929f2ff47c0": "Steruj lub rozpocznij",
-  "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny."
+  "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
+  "5caab9cd43475707": ["Czeka na ciebie · ",["kind"]],
+  "ece450a743ee54dc": ["Czeka na ciebie · ",{"i":1,"v":"v"}],
+  "3e1325a7c4923f84": "Czeka na ciebie",
+  "94d9357656f20c22": ["Czeka na ciebie · ",["tasks"]]
 }

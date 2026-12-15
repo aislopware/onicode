@@ -16508,5 +16508,9 @@
   "cb6e80b32c4159b4": "Köa",
   "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
   "db00c929f2ff47c0": "Styr om eller starta",
-  "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv."
+  "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
+  "5caab9cd43475707": ["Väntar på dig · ",["kind"]],
+  "ece450a743ee54dc": ["Väntar på dig · ",{"i":1,"v":"v"}],
+  "3e1325a7c4923f84": "Behöver dig",
+  "94d9357656f20c22": ["Väntar på dig · ",["tasks"]]
 }

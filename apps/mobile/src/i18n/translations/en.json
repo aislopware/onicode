@@ -16425,5 +16425,9 @@
   "cb6e80b32c4159b4": "Queue",
   "a49146194dd37d55": "Waits for the current turn to finish, then starts a new turn.",
   "db00c929f2ff47c0": "Steer or start",
-  "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle."
+  "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
+  "5caab9cd43475707": ["Waiting on you · ",["kind"]],
+  "ece450a743ee54dc": ["Waiting on you · ",{"i":1,"v":"v"}],
+  "3e1325a7c4923f84": "Needs you",
+  "94d9357656f20c22": ["Waiting on you · ",["tasks"]]
 }

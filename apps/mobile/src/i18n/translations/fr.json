@@ -16700,5 +16700,9 @@
   "cb6e80b32c4159b4": "File d’attente",
   "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
   "db00c929f2ff47c0": "Réorienter ou démarrer",
-  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif."
+  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
+  "5caab9cd43475707": ["En attente de toi · ",["kind"]],
+  "ece450a743ee54dc": ["En attente de toi · ",{"i":1,"v":"v"}],
+  "3e1325a7c4923f84": "Attend ton action",
+  "94d9357656f20c22": ["En attente de toi · ",["tasks"]]
 }

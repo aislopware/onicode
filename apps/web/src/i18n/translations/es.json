@@ -25961,5 +25961,9 @@
   "db00c929f2ff47c0": "Redirigir o iniciar",
   "8f978068b714399f": "Redirige el turno actual cuando puede recibir nuevas instrucciones. Si no, funciona como «En cola», que inicia un turno nuevo cuando el hilo está inactivo.",
   "7434809c62781474": "En cola",
-  "bbf04c5214fca9bb": "Entrega"
+  "bbf04c5214fca9bb": "Entrega",
+  "4b4347a583a51a97": "Te necesita",
+  "2b33fbdee40824e8": "Te necesita",
+  "94d9357656f20c22": ["Esperándote · ",["tasks"]],
+  "b1ce6149856a7fd3": "Esperándote"
 }

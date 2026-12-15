@@ -26068,5 +26068,9 @@
   "db00c929f2ff47c0": "Réorienter ou démarrer",
   "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
   "7434809c62781474": "En file d’attente",
-  "bbf04c5214fca9bb": "Envoi"
+  "bbf04c5214fca9bb": "Envoi",
+  "4b4347a583a51a97": "Attend ton action",
+  "2b33fbdee40824e8": "Attend ton action",
+  "94d9357656f20c22": ["En attente de toi · ",["tasks"]],
+  "b1ce6149856a7fd3": "En attente de toi"
 }

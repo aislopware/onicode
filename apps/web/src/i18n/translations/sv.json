@@ -25786,5 +25786,9 @@
   "db00c929f2ff47c0": "Styr om eller starta",
   "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
   "7434809c62781474": "I kö",
-  "bbf04c5214fca9bb": "Leverans"
+  "bbf04c5214fca9bb": "Leverans",
+  "4b4347a583a51a97": "Behöver dig",
+  "2b33fbdee40824e8": "Behöver dig",
+  "94d9357656f20c22": ["Väntar på dig · ",["tasks"]],
+  "b1ce6149856a7fd3": "Väntar på dig"
 }

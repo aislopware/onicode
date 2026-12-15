@@ -15,6 +15,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListStatus,
   type ThreadListStatusInput,
+  waitsOnlyOnUserAction,
 } from "@onicode/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@onicode/shared/threadPullRequests";
@@ -915,6 +916,9 @@ type ThreadStatusInput = Pick<
 > & {
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
+  source?:
+    | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
+    | undefined;
   blockedOnThreadWait?: boolean | undefined;
 };
 
@@ -1336,10 +1340,15 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
+    const isUserAction = waitsOnlyOnUserAction(thread);
     return {
-      label: msg("Awaiting Input"),
-      colorClass: "text-amber-600 dark:text-amber-300/90",
-      dotClass: "bg-amber-500 dark:bg-amber-300/90",
+      label: isUserAction ? msg("Needs you") : msg("Awaiting Input"),
+      colorClass: isUserAction
+        ? "text-indigo-600 dark:text-indigo-300/90"
+        : "text-amber-600 dark:text-amber-300/90",
+      dotClass: isUserAction
+        ? "bg-indigo-500 dark:bg-indigo-300/90"
+        : "bg-amber-500 dark:bg-amber-300/90",
       pulse: false,
     };
   }

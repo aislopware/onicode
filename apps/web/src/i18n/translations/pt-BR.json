@@ -25945,5 +25945,9 @@
   "db00c929f2ff47c0": "Direcionar ou iniciar",
   "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
   "7434809c62781474": "Na fila",
-  "bbf04c5214fca9bb": "Entrega"
+  "bbf04c5214fca9bb": "Entrega",
+  "4b4347a583a51a97": "Precisa de você",
+  "2b33fbdee40824e8": "Precisa de você",
+  "94d9357656f20c22": ["Aguardando você · ",["tasks"]],
+  "b1ce6149856a7fd3": "Aguardando você"
 }

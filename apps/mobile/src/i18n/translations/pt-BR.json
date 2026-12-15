@@ -16644,5 +16644,9 @@
   "cb6e80b32c4159b4": "Enfileirar",
   "a49146194dd37d55": "Espera o turno atual terminar e então inicia um novo turno.",
   "db00c929f2ff47c0": "Direcionar ou iniciar",
-  "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa."
+  "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
+  "5caab9cd43475707": ["Aguardando você · ",["kind"]],
+  "ece450a743ee54dc": ["Aguardando você · ",{"i":1,"v":"v"}],
+  "3e1325a7c4923f84": "Precisa de você",
+  "94d9357656f20c22": ["Aguardando você · ",["tasks"]]
 }

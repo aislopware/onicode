@@ -25968,5 +25968,9 @@
   "db00c929f2ff47c0": "Umlenken oder starten",
   "8f978068b714399f": "Lenkt die aktuelle Runde um, wenn sie neue Eingaben annehmen kann. Andernfalls verhält es sich wie „Einreihen“, das eine neue Runde startet, wenn der Thread inaktiv ist.",
   "7434809c62781474": "In Warteschlange",
-  "bbf04c5214fca9bb": "Zustellung"
+  "bbf04c5214fca9bb": "Zustellung",
+  "4b4347a583a51a97": "Braucht dich",
+  "2b33fbdee40824e8": "Braucht dich",
+  "94d9357656f20c22": ["Wartet auf dich · ",["tasks"]],
+  "b1ce6149856a7fd3": "Wartet auf dich"
 }
