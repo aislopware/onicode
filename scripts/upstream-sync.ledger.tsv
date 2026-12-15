@@ -10007,3 +10007,4 @@ c306bc1a07	take	Ported useThreadWorkspace in PersistentThreadTerminals and useTh
 e4b22efdca	take	Ported single activity run JOIN in shell snapshot preserving Cold Payloads payloadField
 c3bc2f3f62	take	Ported awarenessOnly message history skip preserving Cold Payloads payloadField
 b38801511c	take	fix(server): a task delegated over a link names the thread that sent it (#56853)
+44f6a827a3	take	Ported sendingWithKeyboard maintainScrollAtEnd guard in ThreadFeed
