@@ -9320,3 +9320,4 @@ b0884d0ced	take	perf(server): coloured terminal output skips the history sanitiz
 7f32f38ca2	take	Dropped mobile-nitro hunks; omitted removed guest pendingGuestMessageCount and ThreadGuestShareBar; preserved Stack spansRail, ThreadTasksRow, account-pool selector, and stepDownRuntimeMode; regenerated mobile i18n catalogs
 21410b3310	take	fix(web): show titles first and separate pull request and issue rows (#53225)
 3aaf85a9ae	take	test(web): gallery cancel test waits for CDP events instead of a 1s poll (#55166)
+6c5d94519e	take	perf(web): skip unnecessary passes when building chat rows (#53975)
