@@ -9635,3 +9635,4 @@ ee835782a1	take	fix(provider-pi): Pi turns record turnTokenUsage summed over the
 ed917ee4b8	take	perf(cli): skip the message page for thread show --messages 0 (#55775)
 8854a5ca28	take	fix(web): drop inline references to images the stash could not save (#55789)
 4f41819e85	take	perf(web): project settings no longer re-render on thread shell updates (#55778)
+8a6dda0df6	skip	Revert Pair B: bit-for-bit revert of skipped #3763+#3806; preserves PR #1012/#1117/#1120 pooled usage UI
