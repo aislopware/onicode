@@ -9779,3 +9779,4 @@ c8591d93eb	skip	Adopt-vs-Keep: BrowserImportWizard.tsx already uses useFormattin
 5fd5923c17	take	Consolidate HostProcess OS probes and remove BootService spies preserving service/bootService path
 c5aa9501ab	take	Render ODP slide name fields using TestArchive (no JSZip)
 2ad4e42c72	skip	Removed T3 Connect Relay infra/relay FCM optimization
+5150b8a07c	take	fix(web): restoring a stash whose image was lost before reload drops its image chip (#56131)
