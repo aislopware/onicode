@@ -9941,3 +9941,4 @@ b51b43fd19	skip	Removed T3 infra (relay/task-cache/alchemy); origin/main already
 773f2d32c3	take	Ported settings unavailable-reason fix using exported PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE and Capy tokens
 8a3b2f748c	take	Ported Sass stack frame bare stylesheet regex preserving combining-mark pattern
 726bc9621b	take	Ported Codex archivedThreads dedup preserving Onicode pinStdioMcpServers and withAppServerDeadline
+d0309a9d55	skip	Removed T3 Relay service (infra/relay/{db,worker}.ts absent)
