@@ -10015,3 +10015,4 @@ f5cb41a6e9	take	Ported selected provider for async question answers omitting mob
 773f31da5a	take	Ported pytest/mypy/Python warning terminal links
 17092803ea	take	Ported notebook Markdown extraction bumping unified DocumentText.VERSION to 48 and omitting attachmentPaths sidecar hunks
 3df76bfda6	take	fix(web): Copy as CSV keeps &nbsp; table cells empty (#56865)
+d1fdac1c23	take	fix(web): keep the first draft image when another tab edits the prompt (#56835)
