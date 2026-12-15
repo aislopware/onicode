@@ -9914,3 +9914,4 @@ e58e7cbfbc	take	perf(web): decode inline media escapes in place (#56431)
 030ccc6962	take	perf(client-runtime): scheduled task rows reuse their time zone formatter (#56445)
 09ef5266b2	skip	Adopt-vs-Keep: origin/main fileHeaderMimeType.ts:25-48 already uses basename() and handles -S/--split-string= and quoted args
 d5bda09f5f	take	perf(server): skip redundant lookups for macOS app icons (#56438)
+d7097c3000	take	fix(web): grep matches without a line number become terminal links (#56442)
