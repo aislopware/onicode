@@ -9397,3 +9397,4 @@ caa894a723	take	Dropped mobile-nitro and removed T3 Cloud files; applied classic
 81ccf951bb	take	perf(shared): reuse SQLite worker statement row checks (#55304)
 cfa7993974	take	fix(clients): keep one-time task suggestions in the future when clocks repeat (#55275)
 24f93be526	take	fix(server): codex hook warnings no longer show raw terminal escapes (#55320)
+929ed17c8e	take	Ported OpenCode2 background shell live output streaming preserving PR #1135/#1142 Cold Payloads

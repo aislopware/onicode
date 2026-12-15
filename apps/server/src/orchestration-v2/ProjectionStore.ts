@@ -9485,10 +9485,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
     const TRANSCRIPT_PREFLIGHT_HYDRATE_BATCH_SIZE = 32;
-    // Tool output reaches the export unchanged, so the bytes of its text, also inside a structured
-    // result, are a floor for the export. Other stored bytes are not: decoding drops fields. A
-    // rolled back run is the only way the export hides a tool row, and rows a fork inherits only
-    // add to it. The output sum parses payloads, so it runs only when the tool rows exceed `limit`.
+    // Settled tool output reaches the export unchanged, so its text bytes are a floor (active
+    // commands are excluded because live-tail overlay can shorten them). Other stored bytes are not
+    // a floor: decoding drops fields; rolled-back runs hide rows; inherited fork rows only add.
+    // Payload parsing runs only when tool rows exceed `limit`.
     const getTranscriptByteFloor: ProjectionStoreV2Shape["getTranscriptByteFloor"] = Effect.fn(
       "ProjectionStore.getTranscriptByteFloor",
     )(
@@ -9515,7 +9515,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ELSE octet_length(payload_json) END AS effective_bytes
             FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ${threadId}
-              AND type IN ('command_execution', 'dynamic_tool')
+              AND (
+                type = 'dynamic_tool'
+                OR (type = 'command_execution' AND status NOT IN ('pending', 'running', 'waiting'))
+              )
               AND (run_id IS NULL OR run_id NOT IN (
                 SELECT run_id FROM orchestration_v2_projection_runs
                 WHERE thread_id = ${threadId} AND status = 'rolled_back'
@@ -9546,7 +9549,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const coldToolRows = yield* sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ${threadId}
-              AND type IN ('command_execution', 'dynamic_tool')
+              AND (
+                type = 'dynamic_tool'
+                OR (type = 'command_execution' AND status NOT IN ('pending', 'running', 'waiting'))
+              )
               AND substr(payload_json, 1, 10) = ${COLD_STUB_PREFIX}
               AND (run_id IS NULL OR run_id NOT IN (
                 SELECT run_id FROM orchestration_v2_projection_runs
