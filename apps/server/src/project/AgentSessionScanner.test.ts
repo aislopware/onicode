@@ -1397,6 +1397,88 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         }),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "imports a whitespace-ending worktree apart from its trimmed sibling",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("onicode-claude-home-");
+          const codexHomePath = yield* makeTempDir("onicode-codex-home-");
+          const repo = yield* fileSystem.realPath(yield* makeTempDir("onicode-workspace-repo-"));
+          const worktree = path.join(repo, ".claude", "worktrees", "feature");
+          yield* Effect.sync(() => {
+            const git = (...args: string[]) =>
+              NodeChildProcess.execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+            git("init");
+            git(
+              "-c",
+              "user.name=Test",
+              "-c",
+              "user.email=test@example.com",
+              "-c",
+              "commit.gpgsign=false",
+              "commit",
+              "--allow-empty",
+              "-m",
+              "Initial commit",
+            );
+            git("worktree", "add", "-b", "feature", worktree);
+            git("worktree", "add", "-b", "feature-spaced", `${worktree} `);
+          });
+
+          for (const [index, [cwd, sessionId]] of [
+            [worktree, "00000000-0000-4000-8000-000000000c01"],
+            [`${worktree} `, "00000000-0000-4000-8000-000000000c02"],
+          ].entries()) {
+            yield* writeTranscript({
+              filePath: path.join(
+                claudeHomePath,
+                "projects",
+                `-slug-${index}`,
+                `${sessionId}.jsonl`,
+              ),
+              contents: `${JSON.stringify({
+                type: "user",
+                cwd,
+                sessionId,
+                message: { role: "user", content: "Fix the project" },
+              })}\n${JSON.stringify({
+                type: "assistant",
+                sessionId,
+                message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+              })}\n`,
+              mtimeMs: nowMs - (index + 1) * 60 * 60 * 1000,
+            });
+          }
+
+          const input = { claudeHomePath, codexHomePath };
+          const { candidates } = yield* runScan(input);
+          expect(candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
+            { path: repo, threadCount: 2 },
+          ]);
+          const outcomes = yield* runRecentThreadOutcomes({ ...input, workspaceRoot: repo });
+          expect(
+            outcomes.flatMap((outcome) =>
+              outcome._tag === "Importable"
+                ? [{ sessionId: outcome.thread.providerSessionId, worktree: outcome.worktree }]
+                : [],
+            ),
+          ).toEqual([
+            {
+              sessionId: "00000000-0000-4000-8000-000000000c01",
+              worktree: { path: worktree, branch: "feature" },
+            },
+            {
+              sessionId: "00000000-0000-4000-8000-000000000c02",
+              worktree: { path: `${worktree} `, branch: "feature-spaced" },
+            },
+          ]);
+        }),
+    );
+
     it.effect(
       "excludes sandboxes under the configured worktrees dir without .onicode in the path",
       () =>
