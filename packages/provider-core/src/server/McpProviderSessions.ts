@@ -425,6 +425,7 @@ const make = Effect.gen(function* () {
       function* (threadId, instanceId, name, status) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const session = (yield* Ref.get(store)).sessions.get(threadId)?.config;
+        if (session?.subagent) return;
         const { definedBy, projectId } = startupFailureScope(session, name);
         yield* SubscriptionRef.updateSome(failures, (current) => {
           const index = current.findIndex(

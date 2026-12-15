@@ -1545,6 +1545,7 @@ export const layerWithOptions = (
                   );
                   yield* mcpSessions.set({
                     ...kept,
+                    subagent,
                     mcpProject,
                     ...codeModeSession(resolved.capabilities),
                     tools: direct,
@@ -1581,6 +1582,7 @@ export const layerWithOptions = (
             );
             yield* mcpSessions.set({
               ...credential.config,
+              subagent,
               mcpProject,
               ...codeModeSession(capabilities),
               tools: direct,
