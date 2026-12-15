@@ -9802,3 +9802,4 @@ e82e651101	take	fix(shared): preview .bash_logout and .zlogout attachments as te
 4b44049b76	take	Preserved enrichedRow alongside input.locale in session-logic.ts
 8c2a8a8741	skip	Removed T3 Nightly channel; Onicode uses single-channel better-update
 167a917b29	take	fix(shared): keep read-aloud lead-in within the current Chinese or Japanese sentence (#56205)
+4124a43251	take	Ported threadList.ts flat-row send order; threadListLayout.test.ts arrives with Wave 125e merge
