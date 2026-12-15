@@ -13,6 +13,7 @@ import {
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveCommandPath } from "@onicode/shared/shell";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -36,6 +37,17 @@ export function ownedAgentSlice(stateDir: string): string {
   const hash = NodeCrypto.createHash("sha256").update(stateDir).digest("hex").slice(0, 12);
   return `app-onicode-agents-${hash}.slice`;
 }
+
+export const TotalMemoryBytes = Context.Reference<() => number>(
+  "onicode/process/agentScope/TotalMemoryBytes",
+  { defaultValue: () => NodeOS.totalmem },
+);
+
+export const WindowsKillJobProvider = Context.Reference<
+  (pid: number) => WindowsKillJob | undefined
+>("onicode/process/agentScope/WindowsKillJobProvider", {
+  defaultValue: () => windowsKillJob,
+});
 
 const GiB = 1024 ** 3;
 
@@ -109,7 +121,9 @@ const unitName = (name: string, suffix: string) =>
 const MAX_STOPPED_WINDOWS_UNITS = 500;
 
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
-function makeWindows(): AgentScopeShape {
+function makeWindows(
+  createKillJob: (pid: number) => WindowsKillJob | undefined,
+): AgentScopeShape {
   const jobs = new Map<string, WindowsKillJob>();
   // Units stopped before `hold` (for example an exit or scope close racing spawn).
   // Bounded because a failed spawn can call `stop` without ever calling `hold`.
@@ -129,11 +143,11 @@ function makeWindows(): AgentScopeShape {
     hold: (unit, pid) =>
       Effect.sync(() => {
         if (stoppedUnits.delete(unit)) {
-          windowsKillJob(pid)?.stop();
+          createKillJob(pid)?.stop();
           return;
         }
         if (jobs.has(unit)) return;
-        const job = windowsKillJob(pid);
+        const job = createKillJob(pid);
         if (job !== undefined) jobs.set(unit, job);
       }),
     windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
@@ -152,7 +166,7 @@ function makeWindows(): AgentScopeShape {
 
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  if (platform === "win32") return makeWindows();
+  if (platform === "win32") return makeWindows(yield* WindowsKillJobProvider);
   if (platform === "darwin") {
     const clock = yield* Clock.Clock;
     const roots = new Map<number, AgentProcess>();
@@ -178,6 +192,7 @@ export const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const { hasOtherLiveOwner } = yield* ProviderProcesses.ProviderProcesses;
+  const totalMemoryBytes = yield* TotalMemoryBytes;
   const ownedSlice = ownedAgentSlice(stateDir);
   const layerScope = yield* Effect.scope;
 
@@ -300,7 +315,7 @@ export const make = Effect.gen(function* () {
       const memoryLimitsLock = yield* Semaphore.make(1);
       const applyMemoryLimits = memoryLimitsLock.withPermits(1)(
         Effect.gen(function* () {
-          const total = NodeOS.totalmem();
+          const total = totalMemoryBytes();
           const hasSwap = yield* readHasSwap;
           if (total === appliedTotal && hasSwap === appliedHasSwap) return;
           const limits = agentSliceMemoryLimits(total, hasSwap);
@@ -325,7 +340,7 @@ export const make = Effect.gen(function* () {
       yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
-        ...agentSliceMemoryLimits(NodeOS.totalmem(), yield* readHasSwap),
+        ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
         oomPolicy: supportsOomPolicy,
       });
       return {

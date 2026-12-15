@@ -12,18 +12,16 @@ import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
 
 import { cli } from "../binCli.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
-vi.mock("node:fs", { spy: true });
-
 // Windows chmod cannot force these directory or file permission failures.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
-const runCli = (args: ReadonlyArray<string>) =>
+const runCli = (args: ReadonlyArray<string>, cwd?: string) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(
+    cwd === undefined ? (effect) => effect : Effect.provideService(HostProcess.WorkingDirectory, cwd),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -35,16 +33,7 @@ const runCli = (args: ReadonlyArray<string>) =>
     ),
   );
 
-const runCliIn = (cwd: string, args: ReadonlyArray<string>) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const previous = process.cwd();
-      process.chdir(cwd);
-      return previous;
-    }),
-    () => runCli(args),
-    (previous) => Effect.sync(() => process.chdir(previous)),
-  );
+const runCliIn = (cwd: string, args: ReadonlyArray<string>) => runCli(args, cwd);
 
 const makeBaseDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-theme-cli-"));
 

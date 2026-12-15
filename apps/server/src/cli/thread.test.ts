@@ -4,11 +4,10 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { AuthSessionId, ProjectId, RunId, ThreadId } from "@onicode/contracts";
+import { ProjectId, RunId, ThreadId } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NetService from "@onicode/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -22,6 +21,7 @@ import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
+import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import {
@@ -35,25 +35,13 @@ import {
   resolveProject,
   threadCommand,
   ThreadToolFailedError,
+  ThreadToolSessionConnector,
   type ThreadTools,
   waitForRun,
 } from "./thread.ts";
 
-vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
-  return {
-    ...actual,
-    layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueMcpClientSession: () =>
-        Effect.map(DateTime.now, (expiresAt) => ({
-          sessionId: AuthSessionId.make("test-session"),
-          token: "synthetic-token",
-          expiresAt,
-        })),
-      revokeSession: () => Effect.succeed(true),
-    }),
-  };
-});
+const provideToolSession = (call: McpToolSession["call"]) =>
+  Effect.provideService(ThreadToolSessionConnector, () => Effect.succeed({ call }));
 
 const threadId = ThreadId.make("thread-1");
 const runId = RunId.make("run-1");
@@ -132,55 +120,6 @@ it.effect.each([
       };
       const delegatedLater = { ...delegated, threadId: "delegated-later" };
       const listCalls: Array<Record<string, unknown>> = [];
-      using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-        Effect.succeed({
-          call: (tool, args) => {
-            if (tool === "oni_project_list")
-              return Effect.succeed({
-                structuredContent: {
-                  projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
-                  nextCursor: null,
-                },
-              });
-            if (tool === "oni_thread_list") {
-              listCalls.push(args);
-              if (server === "older (tool error)" && "includeDelegated" in args)
-                return Effect.succeed({
-                  isError: true,
-                  content: [
-                    {
-                      type: "text",
-                      text: 'Unknown argument "includeDelegated". Accepted arguments: projectId, cursor.',
-                    },
-                  ],
-                });
-              if (server === "older" && "includeDelegated" in args)
-                return Effect.fail(
-                  new McpBridge.AcpMcpBridgeError({
-                    message:
-                      'Onicode MCP tools/call failed: {"code":-32602,"message":"Unknown argument \\"includeDelegated\\"."}',
-                  }),
-                );
-              const all = args.includeSubagents
-                ? [root, subagent, delegated, delegatedLater]
-                : args.includeDelegated
-                  ? [root, delegated, delegatedLater]
-                  : [root];
-              const cursor = Number(args.cursor);
-              return Effect.succeed({
-                structuredContent: {
-                  projectId,
-                  currentThreadId: null,
-                  threads: all.slice(cursor, cursor + 2),
-                  nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
-                  total: all.length,
-                },
-              });
-            }
-            return Effect.die(`unexpected ${tool} call`);
-          },
-        }),
-      );
       yield* Command.runWith(threadCommand, { version: "0.0.0" })([
         "list",
         "--project",
@@ -188,7 +127,53 @@ it.effect.each([
         "--json",
         "--base-dir",
         baseDir,
-      ]);
+      ]).pipe(
+        provideToolSession((tool, args) => {
+          if (tool === "oni_project_list")
+            return Effect.succeed({
+              structuredContent: {
+                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+                nextCursor: null,
+              },
+            });
+          if (tool === "oni_thread_list") {
+            listCalls.push(args);
+            if (server === "older (tool error)" && "includeDelegated" in args)
+              return Effect.succeed({
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: 'Unknown argument "includeDelegated". Accepted arguments: projectId, cursor.',
+                  },
+                ],
+              });
+            if (server === "older" && "includeDelegated" in args)
+              return Effect.fail(
+                new McpBridge.AcpMcpBridgeError({
+                  message:
+                    'Onicode MCP tools/call failed: {"code":-32602,"message":"Unknown argument \\"includeDelegated\\"."}',
+                }),
+              );
+            const all = args.includeSubagents
+              ? [root, subagent, delegated, delegatedLater]
+              : args.includeDelegated
+                ? [root, delegated, delegatedLater]
+                : [root];
+            const cursor = Number(args.cursor);
+            return Effect.succeed({
+              structuredContent: {
+                projectId,
+                currentThreadId: null,
+                threads: all.slice(cursor, cursor + 2),
+                nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
+                total: all.length,
+              },
+            });
+          }
+          return Effect.die(`unexpected ${tool} call`);
+        }),
+      );
       const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
         threadId: string;
       }>;
@@ -262,41 +247,34 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     };
-    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool) => {
-          if (tool === "oni_project_list")
-            return Effect.succeed({
-              structuredContent: {
-                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
-                nextCursor: null,
-              },
-            });
-          if (tool === "oni_thread_list")
-            return Effect.succeed({
-              structuredContent: {
-                projectId,
-                currentThreadId: null,
-                threads: [asking],
-                nextCursor: null,
-                total: 1,
-              },
-            });
-          if (tool === "oni_thread_read")
-            return Effect.succeed({
-              structuredContent: { thread: { ...asking, pendingRequestCount: 1 } },
-            });
-          return Effect.die(`unexpected ${tool} call`);
-        },
-      }),
-    );
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--project",
       projectId,
       "--base-dir",
       baseDir,
-    ]);
+    ]).pipe(
+      provideToolSession((tool) => {
+        if (tool === "oni_project_list")
+          return Effect.succeed({
+            structuredContent: {
+              projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+              nextCursor: null,
+            },
+          });
+        if (tool === "oni_thread_list")
+          return Effect.succeed({
+            structuredContent: {
+              projectId,
+              currentThreadId: null,
+              threads: [asking],
+              nextCursor: null,
+              total: 1,
+            },
+          });
+        return Effect.die(`unexpected ${tool} call`);
+      }),
+    );
     const line = String(
       (yield* TestConsole.logLines).find((entry) => String(entry).startsWith("asking")),
     );
@@ -334,30 +312,27 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       },
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
-    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, args) => {
-          calls.push({ tool, args });
-          if (tool !== "oni_pending_request") return Effect.die(`unexpected ${tool} call`);
-          const action = (args as { readonly action: string }).action;
-          return Effect.succeed({
-            structuredContent:
-              action === "list"
-                ? { requestIds: ["request-1"] }
-                : action === "read"
-                  ? { requestId: "request-1", questions: [{ id: "color" }] }
-                  : { sequence: 7 },
-          });
-        },
-      }),
-    );
+    let questions = [{ id: "color" }];
+    const withSession = provideToolSession((tool, args) => {
+      calls.push({ tool, args });
+      if (tool !== "oni_pending_request") return Effect.die(`unexpected ${tool} call`);
+      const action = (args as { readonly action: string }).action;
+      return Effect.succeed({
+        structuredContent:
+          action === "list"
+            ? { requestIds: ["request-1"] }
+            : action === "read"
+              ? { requestId: "request-1", questions }
+              : { sequence: 7 },
+      });
+    });
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "send",
       threadId,
       "blue",
       "--base-dir",
       baseDir,
-    ]);
+    ]).pipe(withSession);
     assert.deepStrictEqual(calls.at(-1), {
       tool: "oni_pending_request",
       args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
@@ -421,7 +396,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         schemaPath,
         "--base-dir",
         baseDir,
-      ]),
+      ]).pipe(withSession),
     );
     assert.strictEqual(schemaError._tag, "ThreadUsageError");
     assert.include(schemaError.message, "--output-schema");
@@ -706,22 +681,18 @@ it.effect(
           ownerId: "test-owner",
         },
       });
-      using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-        Effect.succeed({
-          call: (tool, args) => {
-            switch (tool) {
-              case "oni_project_list":
-                return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
-              case "oni_thread_launch":
-                return Effect.succeed({
-                  structuredContent: { threadId, projectId: args.projectId, runId: null },
-                });
-              default:
-                return Effect.die(`unexpected ${tool} call`);
-            }
-          },
-        }),
-      );
+      const withSession = provideToolSession((tool, args) => {
+        switch (tool) {
+          case "oni_project_list":
+            return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
+          case "oni_thread_launch":
+            return Effect.succeed({
+              structuredContent: { threadId, projectId: args.projectId, runId: null },
+            });
+          default:
+            return Effect.die(`unexpected ${tool} call`);
+        }
+      });
 
       for (const [identifier, expectedProjectId] of [
         ["intended-project", "intended-project"],
@@ -753,6 +724,7 @@ it.effect(
           "--base-dir",
           baseDir,
         ]).pipe(
+          withSession,
           Effect.provideService(HostProcess.HomeDirectory, home),
           Effect.provideService(HostProcess.WorkingDirectory, cwd),
         );
@@ -776,6 +748,7 @@ it.effect(
           "--base-dir",
           baseDir,
         ]).pipe(
+          withSession,
           Effect.provideService(HostProcess.HomeDirectory, home),
           Effect.provideService(HostProcess.WorkingDirectory, cwd),
           Effect.flip,
@@ -1122,27 +1095,6 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
     });
     const calls: Array<unknown> = [];
     let modelSelection: unknown = { instanceId: "codex", model: "gpt-5.4" };
-    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, args) => {
-          if (tool !== "oni_thread_configure") return Effect.die(`unexpected ${tool} call`);
-          calls.push(args);
-          const input = args as { readonly modelSelection?: unknown };
-          if (input.modelSelection !== undefined) {
-            modelSelection = input.modelSelection;
-            return Effect.succeed({ structuredContent: { sequence: 3 } });
-          }
-          return Effect.succeed({
-            structuredContent: {
-              threadId,
-              modelSelection,
-              runtimeMode: "full-access",
-              interactionMode: "default",
-            },
-          });
-        },
-      }),
-    );
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "configure",
       threadId,
@@ -1154,7 +1106,25 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
       "reasoningEffort=high",
       "--base-dir",
       baseDir,
-    ]);
+    ]).pipe(
+      provideToolSession((tool, args) => {
+        if (tool !== "oni_thread_configure") return Effect.die(`unexpected ${tool} call`);
+        calls.push(args);
+        const input = args as { readonly modelSelection?: unknown };
+        if (input.modelSelection !== undefined) {
+          modelSelection = input.modelSelection;
+          return Effect.succeed({ structuredContent: { sequence: 3 } });
+        }
+        return Effect.succeed({
+          structuredContent: {
+            threadId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          },
+        });
+      }),
+    );
     assert.deepStrictEqual(calls, [
       {
         threadId,
