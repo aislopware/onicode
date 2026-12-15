@@ -10,6 +10,7 @@ import {
 import { compactDynamicToolOutput, runCodeItemOutput } from "@onicode/shared/toolOutput";
 
 import {
+  contextCompactionTokenCounts,
   liveThoughtLine,
   liveThoughtSteps,
   resolveWorkEntryToolPresentation,
@@ -24,6 +25,17 @@ import {
   workEntryViewedImagePath,
 } from "./presentation.js";
 import { oniToolSentence } from "./oniToolSentences.ts";
+
+describe("contextCompactionTokenCounts", () => {
+  it("formats both counts in the given locale", () => {
+    expect(
+      contextCompactionTokenCounts(
+        { status: "completed", beforeTokenCount: 45_600, afterTokenCount: 12_500 },
+        "de",
+      ),
+    ).toEqual({ before: "45,6K", after: "12,5K" });
+  });
+});
 
 describe("liveThoughtLine", () => {
   it.each([
