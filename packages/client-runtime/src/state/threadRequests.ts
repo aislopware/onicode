@@ -2,6 +2,7 @@ import type {
   CodeModeCard,
   EnvironmentId,
   InstructionsProposalCard,
+  ModelSelection,
   ScopedThreadRef,
   ThreadId,
   OrchestrationV2ThreadProjection,
@@ -445,6 +446,19 @@ export interface ThreadPendingUserInput {
   readonly responseCapability: OrchestrationV2RuntimeRequest["responseCapability"]["type"];
   readonly responseMode?: "message";
   readonly dismissible: boolean;
+}
+
+export function questionAnswerModel(
+  request: ThreadPendingUserInput,
+  saved: ModelSelection | undefined,
+  pick: ModelSelection | undefined,
+) {
+  return request.responseCapability === "message" &&
+    saved &&
+    pick &&
+    pick.instanceId !== saved.instanceId
+    ? { modelSelection: pick }
+    : {};
 }
 
 export interface PendingThreadRequests {
