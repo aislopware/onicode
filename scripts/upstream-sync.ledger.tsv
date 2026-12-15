@@ -9903,3 +9903,4 @@ f67be411f9	take	Ported RTF MACROBUTTON preview with Unicode/braces
 272d370fb7	take	fix(web): grep matches on a doc comment with no space link their file (#56586)
 c89cf6ea57	take	fix(web): right-to-left thread titles keep their opening words in Read thread rows (#56577)
 af0b270cbe	take	Ported Terraform error line link preserving Onicode combining-mark regex
+e38bc730d7	take	fix(web): a wrapped paragraph in a Word text box copies as one line (#56622)
