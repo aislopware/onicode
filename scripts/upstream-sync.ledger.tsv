@@ -9224,3 +9224,4 @@ efc6af690a	take	Ported scheduleSteerBackgroundMoves to ClaudeAdapterV2 while pre
 d0ef07d09e	take	perf(shared): avoid a second Node diagnostic report on Linux startup (#54960)
 34738df6ff	take	perf(server): skip local time zone lookups on idle scheduler ticks (#54963)
 74a760e0f1	take	Preserved React Compiler-safe updater callback in setSnoozeGateClock alongside snoozeGateKey optimization.
+57761ea1b2	take	perf(client-runtime): skip rebuilding ordered rows when replay appends an item (#54970)
