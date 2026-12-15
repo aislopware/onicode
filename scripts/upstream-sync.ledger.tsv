@@ -9779,3 +9779,4 @@ eab2c642e1	take	test(web): keybindings search test resolves messages with mSourc
 7093fa2887	skip	Zero-diff revert pair with Wave 129 #4314 (b526409b39); origin/main already post-revert (a154aa7192)
 31bb356553	take	fix(shared): read aloud handles long paragraphs without overflowing the call stack (#56150)
 96c2b8aafe	take	Ported indefinite MCP snooze preserving oni_thread_organize and 6-key agentContextBudget.json
+d4af71b257	take	perf(shared): reuse paragraph cues across read-aloud word highlights (#56172)
