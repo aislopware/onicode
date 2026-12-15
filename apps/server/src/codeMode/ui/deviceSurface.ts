@@ -6,6 +6,7 @@ import {
   DeviceTextSize,
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
+import { IosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
 import { ScriptRootRef } from "@onicode/locator-engine/expression";
 import * as Schema from "effect/Schema";
 
@@ -142,6 +143,18 @@ export const DEVICE_INPUTS = {
       ),
     ]),
   ),
+  iosDiag: rootInput(
+    Schema.Tuple([
+      IosDiagOp,
+      Opt(
+        Schema.Struct({
+          out: Opt(Schema.String),
+          deviceId: Opt(Schema.String),
+          hostId: Opt(Schema.String),
+        }),
+      ),
+    ]),
+  ),
   screenshot: Schema.Struct({ root: ScriptRootRef, args: Schema.Tuple([]) }),
   snapshot: Schema.Struct({
     root: ScriptRootRef,
@@ -253,6 +266,24 @@ const TriggerEventArgs = Schema.Struct({
 const KeyboardArgs = Schema.Struct({
   action: Opt(Schema.Literals(["status", "dismiss", "enter", "return"])),
 });
+const DebugSymbolsArgs = Schema.Struct({
+  artifact: Schema.String,
+  dsym: Opt(Schema.String),
+  searchPath: Opt(Schema.String),
+  out: Opt(Schema.String),
+}).check(
+  Schema.makeFilter((args) =>
+    args.dsym !== undefined || args.searchPath !== undefined
+      ? true
+      : "debugSymbols requires either dsym or searchPath",
+  ),
+);
+const MetroReloadArgs = Schema.Struct({
+  metroHost: Opt(Schema.String),
+  metroPort: Opt(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
+  bundleUrl: Opt(Schema.String),
+  timeoutMs: Opt(Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 120_000 }))),
+});
 
 /** The `device.command` table (spec-ui §3.4): an explicit list, never `client.command[name]`. */
 export const DEVICE_COMMANDS = {
@@ -357,6 +388,14 @@ export const DEVICE_COMMANDS = {
     access: "write",
     input: withArgs(Schema.Struct({ app: Schema.String })),
   },
+  debugSymbols: {
+    access: "write",
+    input: withArgs(DebugSymbolsArgs),
+  },
+  metroReload: {
+    access: "write",
+    input: rootInput(Schema.Tuple([Opt(Schema.NullOr(MetroReloadArgs)), Opt(On)])),
+  },
 } as const satisfies Record<
   string,
   {
@@ -416,6 +455,7 @@ const DEVICE_OPS: ReadonlyArray<OpMeta> = [
   row("device.detail", "read", "mcp__onicode__device_list", DEVICE_INPUTS.detail),
   row("device.logs", "read", "mcp__onicode__device_list", DEVICE_INPUTS.logs),
   row("device.install", "write", OPEN, DEVICE_INPUTS.install),
+  row("device.iosDiag", "write", OPEN, DEVICE_INPUTS.iosDiag),
   ...entries(DEVICE_COMMANDS).map(([name, command]) =>
     row(
       `device.command.${name}`,
@@ -431,7 +471,7 @@ const DEVICE_HANDLES: ReadonlyArray<UiHandleClass> = [
     name: "DeviceRoot",
     methods: [
       { name: "list", kind: "read", op: "device.list" },
-      ...opMethods("action", "device", ["open", "launch", "close", "set", "install"]),
+      ...opMethods("action", "device", ["open", "launch", "close", "set", "install", "iosDiag"]),
       ...opMethods("read", "device", ["detail", "logs"]),
       { name: "screen", kind: "builder", returns: "DeviceScreen" },
       { name: "command", kind: "builder", returns: "DeviceCommand", getter: true },
@@ -535,6 +575,13 @@ declare const device: {
   logs(options?: { lines?: number; filter?: string } & DeviceOn): Promise<{ text: string; truncated?: boolean }>;
   /** Installs a local app binary (.app, .ipa, .apk, or archive) onto the open device; relative paths resolve against the checkout. */
   install(path: string, options?: { appId?: string } & DeviceOn): Promise<{ installed: boolean; appId?: string }>;
+  /**
+   * Host-side iOS diagnostics on physical iPhones and vphone VMs (Device Farm):
+   * live Core Animation \`fps\` & GPU \`graphics\` (NDJSON), \`sysmon\`, \`processes\`, real-device \`.memgraph\`,
+   * \`dyld_metrics\`, \`vm_regions\`, \`memory_warning\`, Network/Thermal \`condition_list|set|clear\`,
+   * \`crash_list|pull\` (\`.ips\`), and \`container_list|pull\`. Pass \`out\` to save raw bytes (required for \`memgraph\`).
+   */
+  iosDiag(op: IosDiagOp, options?: { out?: string } & DeviceOn): Promise<IosDiagResult>;
   /** The device's screen; bound to one device at its first call for the whole script. */
   screen(on?: DeviceOn): Screen;
   /** agent-device commands locators do not cover. */
@@ -601,6 +648,10 @@ interface DeviceCommand {
   uninstall(args: { app: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
   /** Closes a running app by bundle id or package name. */
   closeApp(args: { app: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Symbolicates an Apple crash artifact (.ips/.crash) locally via atos/dwarfdump against \`dsym\` or \`searchPath\`. */
+  debugSymbols(args: { artifact: string; dsym?: string; searchPath?: string; out?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Triggers a Metro JS bundle reload on the active React Native app. */
+  metroReload(args?: { metroHost?: string; metroPort?: number; bundleUrl?: string; timeoutMs?: number } | null, on?: DeviceOn): Promise<AgentDeviceResult>;
 }
 
 interface DeviceOpenOptions {
@@ -660,6 +711,32 @@ type DeviceAction =
 
 /** agent-device's own response for the command; its fields differ per command and platform. */
 type AgentDeviceResult = Record<string, unknown>;
+
+type IosDiagOp =
+  | { op: "crash_list" }
+  | { op: "crash_pull"; path: string }
+  | { op: "container_list"; bundle_id: string; subdirectory?: string }
+  | { op: "container_pull"; bundle_id: string; path: string }
+  | { op: "processes" }
+  | { op: "sysmon" }
+  | { op: "fps"; duration_secs?: number }
+  | { op: "graphics"; duration_secs?: number }
+  | { op: "memgraph"; pid?: number; bundle_id?: string }
+  | { op: "dyld_metrics"; pid?: number; bundle_id?: string }
+  | { op: "vm_regions"; pid?: number; bundle_id?: string }
+  | { op: "memory_warning"; pid?: number; bundle_id?: string }
+  | { op: "condition_list" }
+  | { op: "condition_set"; profile_id: string }
+  | { op: "condition_clear" };
+
+interface IosDiagResult {
+  op: IosDiagOp["op"];
+  contentType: string;
+  sizeBytes: number;
+  outPath?: string;
+  data?: unknown;
+  text?: string;
+}
 interface DeviceDetail {
   hostId: string;
   deviceId: string;

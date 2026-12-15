@@ -9,6 +9,7 @@ import {
   type OniError,
   oniError,
 } from "@onicode/contracts";
+import { isMutatingIosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
 import * as LocatorEngine from "@onicode/locator-engine/engine";
 import type { ScriptLocatorExpr, ScriptRootRef } from "@onicode/locator-engine/expression";
 import type { AgentDeviceClient } from "agent-device";
@@ -23,7 +24,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import type { ExecContext } from "../CodeModeContext.ts";
 import { CodeModeLanes } from "../CodeModeLanes.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
-import { codeModeScriptPath } from "../codeModeScriptPath.ts";
+import { codeModeScriptPath, writeCodeModeScriptFile } from "../codeModeScriptPath.ts";
 import { HubExecControl } from "../HubExecControl.ts";
 import { AgentDeviceClients, type AgentDeviceTarget } from "./AgentDeviceClients.ts";
 import { callError, DeviceDriver, deviceFailure, type ScreenRoot } from "./DeviceDriver.ts";
@@ -42,6 +43,7 @@ type Input<T extends { readonly Type: unknown }> = T["Type"];
 type CommandName = keyof typeof DEVICE_COMMANDS;
 
 const decodeAction = Schema.decodeUnknownEffect(DeviceActionInput);
+const decodeJsonText = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const deviceSupportOff = () =>
   oniError("unavailable", "Device support is off.", {
@@ -296,6 +298,20 @@ const COMMAND_CALLS: {
     client.command.orientation({ orientation: args.orientation, signal }),
   uninstall: (client, [args], signal) => client.apps.uninstall({ app: args.app, signal }),
   closeApp: (client, [args], signal) => client.apps.close({ app: args.app, signal }),
+  debugSymbols: (client, [args]) =>
+    client.debug.symbols({
+      artifact: args.artifact,
+      ...defined({ dsym: args.dsym, searchPath: args.searchPath, out: args.out }),
+    }),
+  metroReload: (client, [args]) =>
+    client.metro.reload(
+      defined({
+        metroHost: args?.metroHost,
+        metroPort: args?.metroPort,
+        bundleUrl: args?.bundleUrl,
+        timeoutMs: args?.timeoutMs,
+      }),
+    ),
 };
 
 /**
@@ -820,6 +836,94 @@ export const makeRuns = Effect.gen(function* () {
         ...(installed.appId === undefined ? {} : { appId: installed.appId }),
       };
     }),
+    "device.iosDiag": Effect.fn("deviceRuns.iosDiag")(function* (ctx: ExecContext, args: unknown) {
+      const [op, options] = (args as Input<typeof DEVICE_INPUTS.iosDiag>).args;
+      const on =
+        options === undefined
+          ? undefined
+          : defined({ deviceId: options.deviceId, hostId: options.hostId });
+      const session = yield* pick(ctx, on);
+      const outPath =
+        options?.out === undefined ? undefined : yield* codeModeScriptPath(ctx, options.out);
+      if (op.op === "memgraph" && outPath === undefined) {
+        return yield* oniError(
+          "invalid_arguments",
+          "iOS memgraph capture returns binary data; pass { out: './app.memgraph' }.",
+          { reason: "missing_out_path" },
+        );
+      }
+
+      const call = devices
+        .iosDiag({
+          hostId: session.hostId,
+          deviceId: session.deviceId,
+          op,
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            deviceFailure(error, { hostId: session.hostId, deviceId: session.deviceId }),
+          ),
+        );
+
+      const mutating = isMutatingIosDiagOp(op);
+      const result = mutating
+        ? yield* onDevice(ctx, session, call).pipe(
+            Effect.ensuring(
+              Effect.sync(() => drivers.invalidateScreen(ctx, session.hostId, session.deviceId)),
+            ),
+          )
+        : yield* call;
+
+      const sizeBytes = result.bytes.byteLength;
+      if (outPath !== undefined) {
+        yield* writeCodeModeScriptFile(outPath, result.bytes);
+        return {
+          op: op.op,
+          contentType: result.contentType,
+          sizeBytes,
+          outPath,
+        };
+      }
+
+      const lowerType = result.contentType.toLowerCase();
+      if (lowerType.includes("ndjson")) {
+        const text = new TextDecoder("utf-8").decode(result.bytes);
+        const records: Array<unknown> = [];
+        for (const rawLine of text.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (line === "") continue;
+          const parsed = yield* decodeJsonText(line).pipe(Effect.orElseSucceed(() => line));
+          records.push(parsed);
+        }
+        return { op: op.op, contentType: result.contentType, sizeBytes, data: records };
+      }
+      if (lowerType.includes("json")) {
+        const text = new TextDecoder("utf-8").decode(result.bytes);
+        const parsed = yield* Effect.option(decodeJsonText(text));
+        if (Option.isSome(parsed)) {
+          return {
+            op: op.op,
+            contentType: result.contentType,
+            sizeBytes,
+            data: parsed.value,
+          };
+        }
+        return { op: op.op, contentType: result.contentType, sizeBytes, text };
+      }
+      if (sizeBytes > 512 * 1024 || result.bytes.includes(0)) {
+        return yield* oniError(
+          "result_too_large",
+          `iOS diagnostic '${op.op}' returned ${sizeBytes} bytes of binary/large data; pass { out: './path' } to save it to disk.`,
+          { reason: "missing_out_path" },
+        );
+      }
+      return {
+        op: op.op,
+        contentType: result.contentType,
+        sizeBytes,
+        text: new TextDecoder("utf-8").decode(result.bytes),
+      };
+    }),
     "device.screen.screenshot": Effect.fn("deviceRuns.screenshot")(function* (
       ctx: ExecContext,
       args: unknown,
@@ -880,6 +984,15 @@ export const makeRuns = Effect.gen(function* () {
       if (args.path === undefined) return list;
       const resolved = yield* codeModeScriptPath(ctx, args.path);
       return [{ ...args, path: resolved }, on] as unknown as CommandArgs<K>;
+    }
+    if (name === "debugSymbols") {
+      const [args, on] = list as CommandArgs<"debugSymbols">;
+      const artifact = yield* codeModeScriptPath(ctx, args.artifact);
+      const dsym = args.dsym === undefined ? undefined : yield* codeModeScriptPath(ctx, args.dsym);
+      const searchPath =
+        args.searchPath === undefined ? undefined : yield* codeModeScriptPath(ctx, args.searchPath);
+      const out = args.out === undefined ? undefined : yield* codeModeScriptPath(ctx, args.out);
+      return [{ artifact, ...defined({ dsym, searchPath, out }) }, on] as unknown as CommandArgs<K>;
     }
     return list;
   });

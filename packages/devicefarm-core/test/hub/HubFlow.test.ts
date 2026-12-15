@@ -1043,4 +1043,226 @@ describe("Hub end-to-end flow", () => {
         }).pipe(Effect.provide(makeHubLayer()));
       }),
   );
+
+  it.live("streams POST /v1/leases/:id/ios/diag and advertises v0.22 /health capabilities", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "farm-ios-diag-test-"));
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+        );
+
+        const dbPath = NodePath.join(tmpDir, "hub.db");
+        const adminTok = "admin-diag-tok";
+        const agentTok = "agent-diag-tok";
+        const cfg: HubConfig.HubConfig["Service"] = {
+          ...HubConfig.defaults("0.99.0-diag"),
+          listen: "127.0.0.1:0",
+          db: dbPath,
+          agents: [{ id: "agent-ios", tokenSha256: sha256Hex(agentTok) }],
+          tokens: [
+            {
+              name: "admin",
+              sha256: sha256Hex(adminTok),
+              admin: true,
+              role: undefined,
+              maxLeases: undefined,
+              maxMinutes: undefined,
+            },
+          ],
+        };
+
+        const hubLayer = HubServer.layer.pipe(
+          Layer.provideMerge(Hub.coreLayer),
+          Layer.provideMerge(
+            Layer.mergeAll(HubConfig.layerValue(cfg), FarmDb.layer(dbPath), emptyWhoisLayer),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const server = yield* HubServer;
+          const base = `http://127.0.0.1:${server.listenAddress.port}`;
+          const iosDev: DeviceInfo = {
+            ...makeDevice("ios-401E", "ios"),
+            kind: "real",
+            driver: "ios-physical",
+          };
+          const androidDev = makeDevice("pixel-9", "android");
+
+          const agent = yield* Effect.promise(() =>
+            FakeAgent.connect({
+              port: server.listenAddress.port,
+              agentId: "agent-ios",
+              token: agentTok,
+              agentDeviceVersion: "0.22.4",
+              devices: [iosDev, androidDev],
+              onOpenStream: (msg, ws) => {
+                if (msg.kind.kind === "ios_diag") {
+                  if (msg.kind.op.op === "fps") {
+                    ws.send(
+                      Buffer.from('{"fps":60,"timestamp":"2026-12-15T00:00:00Z"}\n', "utf8"),
+                      { binary: true },
+                      () => ws.close(1000, ""),
+                    );
+                    return;
+                  }
+                  if (msg.kind.op.op === "memgraph") {
+                    ws.send(Buffer.from([0x4d, 0x47, 0x01, 0x02]), { binary: true }, () =>
+                      ws.close(1000, ""),
+                    );
+                    return;
+                  }
+                  ws.close(1011, "device locked");
+                }
+              },
+            }),
+          );
+          yield* Effect.addFinalizer(() => Effect.promise(() => agent.close()));
+
+          yield* Effect.promise(() =>
+            expect
+              .poll(
+                async () => {
+                  const r = await fetch(`${base}/v1/devices`, {
+                    headers: { authorization: `Bearer ${adminTok}` },
+                  });
+                  return ((await r.json()) as Array<{ online: boolean }>).filter((d) => d.online)
+                    .length;
+                },
+                { timeout: 5_000, interval: 20 },
+              )
+              .toBe(2),
+          );
+
+          // Unified /v1/agent-device/health advertises v0.22 capabilities.
+          const unifiedHealth = (yield* Effect.promise(async () =>
+            (
+              await fetch(`${base}/v1/agent-device/health`, {
+                headers: { authorization: `Bearer ${adminTok}` },
+              })
+            ).json(),
+          )) as { capabilities: Array<string> };
+          expect(unifiedHealth.capabilities).toEqual([
+            "checked-rpc",
+            "script-artifacts",
+            "android-dp-coordinates",
+            "session-lease-id",
+          ]);
+
+          const iosLease = (yield* Effect.promise(async () =>
+            (
+              await fetch(`${base}/v1/leases`, {
+                method: "POST",
+                headers: {
+                  authorization: `Bearer ${adminTok}`,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ device: "ios-401E", agent_device: true }),
+              })
+            ).json(),
+          )) as { id: string };
+
+          // Per-lease /health also advertises v0.22 capabilities.
+          const perLeaseHealth = (yield* Effect.promise(async () =>
+            (await fetch(`${base}/v1/leases/${iosLease.id}/agent-device/health`)).json(),
+          )) as { capabilities: Array<string> };
+          expect(perLeaseHealth.capabilities).toEqual([
+            "checked-rpc",
+            "script-artifacts",
+            "android-dp-coordinates",
+            "session-lease-id",
+          ]);
+
+          // NDJSON FPS stream succeeds with application/x-ndjson content-type.
+          const fpsResp = yield* Effect.promise(() =>
+            fetch(`${base}/v1/leases/${iosLease.id}/ios/diag`, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${adminTok}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ op: "fps", duration_secs: 5 }),
+            }),
+          );
+          expect(fpsResp.status).toBe(200);
+          expect(fpsResp.headers.get("content-type")).toContain("application/x-ndjson");
+          expect(yield* Effect.promise(() => fpsResp.text())).toContain('"fps":60');
+
+          // Binary memgraph succeeds with application/octet-stream.
+          const mgResp = yield* Effect.promise(() =>
+            fetch(`${base}/v1/leases/${iosLease.id}/ios/diag`, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${adminTok}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ op: "memgraph", bundle_id: "com.onicode.dev" }),
+            }),
+          );
+          expect(mgResp.status).toBe(200);
+          expect(mgResp.headers.get("content-type")).toBe("application/octet-stream");
+          expect(
+            Array.from(new Uint8Array(yield* Effect.promise(() => mgResp.arrayBuffer()))),
+          ).toEqual([0x4d, 0x47, 0x01, 0x02]);
+
+          // Agent stream failure maps to 502 IOS_DIAG_FAILED with reason.
+          const failResp = yield* Effect.promise(() =>
+            fetch(`${base}/v1/leases/${iosLease.id}/ios/diag`, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${adminTok}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ op: "sysmon" }),
+            }),
+          );
+          expect(failResp.status).toBe(502);
+          const failBody = (yield* Effect.promise(() => failResp.json())) as {
+            code: string;
+            error: string;
+          };
+          expect(failBody.code).toBe("IOS_DIAG_FAILED");
+          expect(failBody.error).toContain("device locked");
+
+          // Invalid path traversal op rejected with 400 INVALID_IOS_DIAG_OP.
+          const badResp = yield* Effect.promise(() =>
+            fetch(`${base}/v1/leases/${iosLease.id}/ios/diag`, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${adminTok}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ op: "crash_pull", path: "../secret" }),
+            }),
+          );
+          expect(badResp.status).toBe(400);
+
+          // Android lease rejected with 400 IOS_ONLY.
+          const androidLease = (yield* Effect.promise(async () =>
+            (
+              await fetch(`${base}/v1/leases`, {
+                method: "POST",
+                headers: {
+                  authorization: `Bearer ${adminTok}`,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ device: "pixel-9" }),
+              })
+            ).json(),
+          )) as { id: string };
+          const androidResp = yield* Effect.promise(() =>
+            fetch(`${base}/v1/leases/${androidLease.id}/ios/diag`, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${adminTok}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ op: "fps" }),
+            }),
+          );
+          expect(androidResp.status).toBe(400);
+        }).pipe(Effect.provide(hubLayer));
+      }),
+    ),
+  );
 });

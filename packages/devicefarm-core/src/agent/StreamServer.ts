@@ -444,6 +444,23 @@ export const serveLogs = Effect.fn("StreamServer.serveLogs")(function* (
   yield* socket.close();
 });
 
+/** Sends iOS diagnostic output in 64 KiB binary chunks; on error closes with 1011 and <=120 UTF-8 byte reason. */
+export const serveIosDiag = Effect.fn("StreamServer.serveIosDiag")(function* (
+  socket: StreamSocket,
+  runDiag: Effect.Effect<Uint8Array, DriverError>,
+) {
+  const outcome = yield* Effect.result(runDiag);
+  if (outcome._tag === "Failure") {
+    yield* socket.close(CLOSE_STREAM_OPEN_FAILED, truncateUtf8Bytes(outcome.failure.message));
+    return yield* outcome.failure;
+  }
+  const bytes = outcome.success;
+  for (let offset = 0; offset < bytes.length; offset += LOGS_CHUNK_BYTES) {
+    yield* socket.sendBinary(bytes.subarray(offset, offset + LOGS_CHUNK_BYTES));
+  }
+  yield* socket.close();
+});
+
 const encodeScreenConfig = (config: {
   readonly width: number;
   readonly height: number;

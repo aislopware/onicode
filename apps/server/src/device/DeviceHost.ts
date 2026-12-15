@@ -14,6 +14,7 @@ import type {
   DeviceSummary,
   ThreadId,
 } from "@onicode/contracts";
+import type { IosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -147,6 +148,13 @@ export interface DeviceInstallAppResult {
   readonly appId?: string | undefined;
 }
 
+export interface DeviceIosDiagResult {
+  readonly hostId: DeviceHostId;
+  readonly deviceId: DeviceId;
+  readonly bytes: Uint8Array;
+  readonly contentType: string;
+}
+
 export type AgentDaemonEndpoint = Pick<AgentDeviceEndpoint, "baseUrl" | "token">;
 
 export interface AgentDeviceBinding extends AgentDaemonEndpoint {
@@ -218,6 +226,14 @@ export interface DeviceOperations {
     options: DeviceInstallAppOptions,
   ) => Effect.Effect<
     { readonly appId?: string | undefined },
+    DeviceOperationError | DeviceActionUnavailableError | DeviceHostUnavailableError
+  >;
+  /** Runs a host-side iOS diagnostic op (FPS, GPU, sysmon, memgraph, crashes, app container, conditions). */
+  readonly iosDiag?: (
+    device: HostDevice,
+    op: IosDiagOp,
+  ) => Effect.Effect<
+    { readonly bytes: Uint8Array; readonly contentType: string },
     DeviceOperationError | DeviceActionUnavailableError | DeviceHostUnavailableError
   >;
   /** Records active use on a lease so background renewals keep it alive while driven. */

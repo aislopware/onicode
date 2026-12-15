@@ -46,8 +46,10 @@ const GROUPS = [
   "apps",
   "capture",
   "command",
+  "debug",
   "devices",
   "interactions",
+  "metro",
   "observability",
   "recording",
   "sessions",
@@ -65,6 +67,7 @@ interface Harness {
   readonly touchCalls: Array<unknown>;
   readonly logsCalls: Array<unknown>;
   readonly installCalls: Array<unknown>;
+  readonly iosDiagCalls: Array<unknown>;
   readonly detailCalls: Array<unknown>;
   listCalls: number;
   /** Other threads' claims on the device `device.open` opens, and the ones it released. */
@@ -98,6 +101,9 @@ const recordingSdk = (harness: Harness): AgentDeviceModule => ({
           (options?: { readonly signal?: AbortSignal }) => {
             const { signal: _signal, ...rest } = options ?? {};
             harness.calls.push([`${group}.${method}`, rest]);
+            if (group === "debug" || group === "metro") {
+              return Promise.resolve({ ok: true });
+            }
             return methods[method]!(options);
           },
         ]),
@@ -114,6 +120,7 @@ const withRuns = <A, E>(
     readonly openResult?: DeviceOpenResult;
     readonly logsResult?: { readonly logs: string; readonly truncated?: boolean };
     readonly installAppId?: string;
+    readonly iosDiagResult?: { readonly bytes: Uint8Array; readonly contentType: string };
     readonly detailResult?: DeviceDetail;
     readonly agentBindingError?: DeviceHostUnavailableError;
   } = {},
@@ -128,6 +135,7 @@ const withRuns = <A, E>(
     touchCalls: [],
     logsCalls: [],
     installCalls: [],
+    iosDiagCalls: [],
     detailCalls: [],
     listCalls: 0,
     claims: [],
@@ -234,6 +242,18 @@ const withRuns = <A, E>(
               : {}),
         };
       }),
+    iosDiag: (input) =>
+      Effect.sync(() => {
+        harness.iosDiagCalls.push(input);
+        return {
+          hostId: input.hostId ?? hostId,
+          deviceId: input.deviceId,
+          bytes:
+            options.iosDiagResult?.bytes ??
+            new TextEncoder().encode('{"fps":60,"timestamp":"2026-12-15T00:00:00Z"}\n'),
+          contentType: options.iosDiagResult?.contentType ?? "application/x-ndjson; charset=utf-8",
+        };
+      }),
     touchLease: (input) =>
       Effect.sync(() => {
         harness.touchCalls.push(input);
@@ -333,6 +353,8 @@ const COMMAND_ARGS: { readonly [K in keyof typeof DEVICE_COMMANDS]: ReadonlyArra
   rotate: [{ orientation: "landscape-left" }],
   uninstall: [{ app: "com.onicode.dev" }],
   closeApp: [{ app: "com.onicode.dev" }],
+  debugSymbols: [{ artifact: "./crash.ips", dsym: "./App.dSYM" }],
+  metroReload: [{ metroPort: 8081 }],
 };
 
 const COMMAND_METHODS: { readonly [K in keyof typeof DEVICE_COMMANDS]: string } = {
@@ -368,6 +390,8 @@ const COMMAND_METHODS: { readonly [K in keyof typeof DEVICE_COMMANDS]: string } 
   rotate: "command.orientation",
   uninstall: "apps.uninstall",
   closeApp: "apps.close",
+  debugSymbols: "debug.symbols",
+  metroReload: "metro.reload",
 };
 
 const SCROLL_DECODE = Schema.decodeUnknownExit(
@@ -493,6 +517,7 @@ describe("deviceRuns", () => {
       "device.command.audio",
       "device.command.diff",
       "device.command.keyboard",
+      "device.command.metroReload",
     ]) {
       const op = DEVICE_SURFACE.ops.find((entry) => entry.op === opName)!;
       const decode = Schema.decodeUnknownExit(op.inputSchema as Schema.Codec<unknown>);
@@ -536,7 +561,56 @@ describe("deviceRuns", () => {
         decodeOf("device.command.scroll")({ args: [{ direction: "down", maxPasses: 201 }] }),
       ),
     ).toBe(true);
+    expect(
+      Exit.isFailure(
+        decodeOf("device.command.debugSymbols")({ args: [{ artifact: "./crash.ips" }] }),
+      ),
+    ).toBe(true);
   });
+
+  it.effect(
+    "debugSymbols resolves paths against ctx.cwd and device.iosDiag parses NDJSON/JSON and writes binary out files",
+    () =>
+      withRuns(({ runs, harness }) =>
+        Effect.gen(function* () {
+          yield* run(runs, "device.command.debugSymbols", [
+            {
+              artifact: "./crashes/app.ips",
+              searchPath: "./build/dSYMs",
+              out: "./crashes/app-sym.ips",
+            },
+          ]).pipe(Effect.exit);
+          const symCall = harness.calls.find(([method]) => method === "debug.symbols");
+          const symArgs = symCall?.[1] as Record<string, string>;
+          expect(symArgs.artifact).toMatch(/\/crashes\/app\.ips$/);
+          expect(symArgs.searchPath).toMatch(/\/build\/dSYMs$/);
+          expect(symArgs.out).toMatch(/\/crashes\/app-sym\.ips$/);
+
+          // NDJSON fps runs unlaned and parses lines into `data`.
+          const fpsRes = (yield* run(runs, "device.iosDiag", [
+            { op: "fps", duration_secs: 5 },
+          ])) as {
+            op: string;
+            data: Array<{ fps: number }>;
+          };
+          expect(fpsRes.op).toBe("fps");
+          expect(fpsRes.data).toEqual([{ fps: 60, timestamp: "2026-12-15T00:00:00Z" }]);
+          expect(harness.lanes).toEqual([`device:${hostId}:${deviceId}`]); // only debugSymbols held the lane
+
+          // Mutating iosDiag holds the device lane.
+          yield* run(runs, "device.iosDiag", [{ op: "condition_clear" }]);
+          expect(harness.lanes).toHaveLength(2);
+
+          // Binary memgraph without `out` fails fast before calling DeviceService.
+          const beforeCalls = harness.iosDiagCalls.length;
+          const memExit = yield* run(runs, "device.iosDiag", [
+            { op: "memgraph", bundle_id: "com.onicode.dev" },
+          ]).pipe(Effect.exit);
+          expect(failure(memExit).code).toBe("invalid_arguments");
+          expect(harness.iosDiagCalls).toHaveLength(beforeCalls);
+        }),
+      ),
+  );
 
   it.effect(
     "perf, network, audio, logsControl, trace, and record forward wire arguments and resolve relative output paths against ctx.cwd",

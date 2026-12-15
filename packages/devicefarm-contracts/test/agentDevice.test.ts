@@ -3,6 +3,8 @@ import * as Schema from "effect/Schema";
 
 import {
   AD_BLOCKED_SUBCOMMANDS,
+  AGENT_DEVICE_V022_CAPABILITIES,
+  agentDeviceHealthCapabilities,
   AgentDeviceProxyHealth,
   CHECKED_RPC_CAPABILITY,
   CHECKED_RPC_MIN,
@@ -37,6 +39,17 @@ describe("agent-device versions", () => {
     expect(supportsCheckedRpc("v1.0.0")).toBe(true);
     expect(supportsCheckedRpc("dev")).toBe(false);
     expect(supportsCheckedRpc(undefined)).toBe(false);
+  });
+
+  it("advertises v0.22 proxy health capabilities starting at 0.22.0", () => {
+    expect(agentDeviceHealthCapabilities(undefined)).toStrictEqual([CHECKED_RPC_CAPABILITY]);
+    expect(agentDeviceHealthCapabilities("0.21.47")).toStrictEqual([CHECKED_RPC_CAPABILITY]);
+    expect(agentDeviceHealthCapabilities("0.22.0")).toStrictEqual([
+      ...AGENT_DEVICE_V022_CAPABILITIES,
+    ]);
+    expect(agentDeviceHealthCapabilities("agent-device 0.22.4")).toStrictEqual([
+      ...AGENT_DEVICE_V022_CAPABILITIES,
+    ]);
   });
 
   it("accepts only RPC protocol 3 when the header is sent", () => {

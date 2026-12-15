@@ -65,6 +65,7 @@ export interface LeaseManagerDeps {
   readonly resolveDevice: (deviceId: string) => Effect.Effect<DeviceInfo | undefined>;
   readonly driverFor: (kind: DriverKind) => Driver | undefined;
   readonly agentDevice: AgentDeviceManager | undefined;
+  readonly onRelease?: ((device: DeviceInfo) => Effect.Effect<void>) | undefined;
 }
 
 export interface LeaseHealthHooks {
@@ -191,6 +192,9 @@ export const make = (deps: LeaseManagerDeps): LeaseManagerHandle => {
         }
         const device = yield* deps.resolveDevice(request.deviceId);
         if (device === undefined) return;
+        if (deps.onRelease !== undefined) {
+          yield* deps.onRelease(device);
+        }
         const driver = deps.driverFor(effectiveDriver(device));
         if (driver !== undefined) {
           yield* driver.release(device, { leaseId: request.leaseId, stop: request.stop });

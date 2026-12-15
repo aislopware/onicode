@@ -32,6 +32,7 @@ import {
   watchCommand,
   whoamiCommand,
 } from "./commands/fleet.ts";
+import { iosCommand } from "./commands/ios.ts";
 import {
   envCommand,
   getCommand,
@@ -78,6 +79,7 @@ const farmCommand = Command.make("farm").pipe(
     handoverCommand,
     screenshotCommand,
     logsCommand,
+    iosCommand,
     envCommand,
     installCommand,
     openCommand,

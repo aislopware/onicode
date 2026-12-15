@@ -7,6 +7,7 @@ import {
   HostHealth,
   LeaseOptions,
 } from "./domain.ts";
+import { IosDiagOp } from "./iosDiag.ts";
 import { nullable, skipNone, U32, vecSkipEmpty } from "./serde.ts";
 
 /** Agent -> hub, JSON text frames on the `/agent/connect` WebSocket. */
@@ -58,6 +59,11 @@ export const StreamKind = Schema.Union([
     lease_id: Schema.String,
     lines: U32,
     filter: skipNone(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.tag("ios_diag"),
+    lease_id: Schema.String,
+    op: IosDiagOp,
   }),
 ]);
 export type StreamKind = typeof StreamKind.Type;

@@ -37,6 +37,7 @@ import * as StreamServer from "./StreamServer.ts";
 import * as AndroidEmu from "./drivers/AndroidEmu.ts";
 import * as AndroidUsb from "./drivers/AndroidUsb.ts";
 import { type Driver, driverError, effectiveDriver } from "./drivers/Driver.ts";
+import * as IosDiag from "./drivers/IosDiag.ts";
 import * as IosPhysical from "./drivers/IosPhysical.ts";
 import * as IosSim from "./drivers/IosSim.ts";
 import * as Vphone from "./drivers/Vphone.ts";
@@ -89,6 +90,7 @@ export interface AgentRunOptions {
   readonly version?: string | undefined;
   readonly drivers?: ReadonlyArray<Driver> | undefined;
   readonly agentDevice?: AgentDeviceProcess.AgentDeviceManager | undefined;
+  readonly iosDiag?: IosDiag.IosDiagService | undefined;
   readonly wsDialer?: WsDialer | undefined;
   readonly maxSessions?: number | undefined;
 }
@@ -224,6 +226,7 @@ export const runConfig = Effect.fn("Agent.runConfig")(function* (
   const dialer = options.wsDialer ?? defaultWsDialer;
   const version = options.version ?? "0.0.0";
 
+  let coreDeviceSource: IosPhysical.CoreDeviceSource | undefined;
   const driverList: Array<Driver> = [];
   if (options.drivers !== undefined) {
     driverList.push(...options.drivers);
@@ -235,14 +238,17 @@ export const runConfig = Effect.fn("Agent.runConfig")(function* (
       driverList.push(yield* AndroidEmu.make(config.android_emu, config.id));
     }
     if (config.ios?.enabled && (config.ios.real || config.ios.vphone)) {
-      const source = yield* IosPhysical.makeCoreDeviceSource();
-      if (config.ios.real) driverList.push(yield* IosPhysical.make(config.ios, source));
-      if (config.ios.vphone) driverList.push(yield* Vphone.make(config.ios, source));
+      coreDeviceSource = yield* IosPhysical.makeCoreDeviceSource();
+      if (config.ios.real) driverList.push(yield* IosPhysical.make(config.ios, coreDeviceSource));
+      if (config.ios.vphone) driverList.push(yield* Vphone.make(config.ios, coreDeviceSource));
     }
     if (config.ios_sim?.enabled) {
       driverList.push(yield* IosSim.make(config.ios_sim, config.id));
     }
   }
+
+  const iosDiag = options.iosDiag ?? (yield* IosDiag.make(coreDeviceSource));
+  yield* Effect.addFinalizer(() => iosDiag.clearAllConditions);
 
   const drivers = new Map<DriverKind, Driver>();
   for (const driver of driverList) {
@@ -445,6 +451,7 @@ export const runConfig = Effect.fn("Agent.runConfig")(function* (
     resolveDevice,
     driverFor: (kind) => drivers.get(kind),
     agentDevice,
+    onRelease: (device) => iosDiag.clearConditionForDevice(device),
   });
 
   const workFibers = yield* FiberSet.make();
@@ -585,6 +592,10 @@ export const runConfig = Effect.fn("Agent.runConfig")(function* (
       }
       case "logs": {
         yield* StreamServer.serveLogs(ws, captureLogs(device, kind.lines, kind.filter));
+        return;
+      }
+      case "ios_diag": {
+        yield* StreamServer.serveIosDiag(ws, iosDiag.run(device, kind.op));
         return;
       }
     }
