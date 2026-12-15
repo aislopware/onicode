@@ -9667,3 +9667,4 @@ bd13277b0b	take	Shared-worktree settle scripts hybrid: keep blocker-indexed wait
 4ed2407170	take	fix(shared): Find in thread no longer counts the hidden delimiter row of a one-column table (#55836)
 7c907c5fc0	take	Keep image previews fitted when pinching out (adopt factor===1/MIN_ZOOM and keep both tall+strip browser tests)
 d74b36b35b	take	Drop finished awaited background commands on ACP wake turns preserving cache-first precedence
+314ce215a1	skip	Removed apps/mobile-nitro only; classic RN outbox persists uploaded IDs and restores safely
