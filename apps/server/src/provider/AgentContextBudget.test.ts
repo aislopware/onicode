@@ -303,6 +303,9 @@ it.effect(
         codeMode: { hooks: {}, directories: [], systemAppend: full.coreSignatures },
       });
       expect(multiFolderWithSurfaces).toBe(baseline);
+      expect(antigravityCodeModeSystemPrompt(full.coreSignatures)).toBe(
+        antigravityCodeModeSystemPrompt(minimal.coreSignatures),
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(

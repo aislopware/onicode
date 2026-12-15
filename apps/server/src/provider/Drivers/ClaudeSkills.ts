@@ -1,5 +1,6 @@
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
 import type { ClaudeSettings, ServerProviderSkill } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1071,6 +1072,39 @@ export function deliveredSkillRoots(directory: string | undefined): ReadonlyArra
   return directory === undefined ? [] : [directory];
 }
 
+const CLAUDE_SKILL_DISCOVERY_CACHE_MAX = 128;
+const CLAUDE_SKILL_DISCOVERY_CACHE_TTL_MS = 30_000;
+const CLAUDE_SKILL_DISCOVERY_MTIME_SETTLE_MS = 2_000;
+
+interface CachedSkillDiscovery {
+  readonly at: number;
+  readonly stamps: ReadonlyArray<readonly [path: string, stamp: string]>;
+  readonly skills: ReadonlyArray<ClaudeDiscoveredSkill>;
+}
+
+const discoveryCaches = new WeakMap<FileSystem.FileSystem, Map<string, CachedSkillDiscovery>>();
+
+const stampPathForCache = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  filePath: string,
+  now: number,
+): Effect.fn.Return<{ readonly stamp: string; readonly stable: boolean }> {
+  const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
+  if (Option.isNone(info)) {
+    return { stamp: "missing", stable: true };
+  }
+  const mtimeMs = Option.match(info.value.mtime, {
+    onNone: () => -1,
+    onSome: (date) => date.getTime(),
+  });
+  // Files or directories touched in the last 2s may receive another same-ms edit; bypass cache until settled.
+  const stable = mtimeMs >= 0 && now - mtimeMs >= CLAUDE_SKILL_DISCOVERY_MTIME_SETTLE_MS;
+  return {
+    stamp: `${info.value.type}:${String(info.value.size)}:${mtimeMs}`,
+    stable,
+  };
+});
+
 export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
@@ -1087,13 +1121,54 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const env = environment ?? process.env;
+  const platform = yield* HostProcess.Platform;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, env, cwd);
+  const now = yield* Clock.currentTimeMillis;
+
+  let fsCache = discoveryCaches.get(fileSystem);
+  if (fsCache === undefined) {
+    fsCache = new Map();
+    discoveryCaches.set(fileSystem, fsCache);
+  }
+  const cacheKey = [
+    configDirPath,
+    cwd ?? "",
+    config.launchArgs ?? "",
+    env.CLAUDE_CODE_PLUGIN_DIRS ?? "",
+    env.CLAUDE_CONFIG_DIR ?? "",
+    env.XDG_CONFIG_HOME ?? "",
+    env.HOME ?? "",
+    env.USERPROFILE ?? "",
+    env.APPDATA ?? "",
+    env.PROGRAMDATA ?? "",
+    platform,
+    onicodeDirectories.join("\u0001"),
+    pluginDirectories.join("\u0001"),
+  ].join("\0");
+  const cached = fsCache.get(cacheKey);
+  if (cached !== undefined && now - cached.at < CLAUDE_SKILL_DISCOVERY_CACHE_TTL_MS) {
+    let valid = true;
+    for (const [watchedPath, expectedStamp] of cached.stamps) {
+      const current = yield* stampPathForCache(fileSystem, watchedPath, now);
+      if (!current.stable || current.stamp !== expectedStamp) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) {
+      fsCache.delete(cacheKey);
+      fsCache.set(cacheKey, cached);
+      return cached.skills;
+    }
+  }
+
+  const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
   const { skillOverrides, enabledPlugins, managedPluginNames } = yield* readSkillSettings(
     configDirPath,
     cwd,
     env,
   );
-  const managedDirectory = claudeManagedDirectory(path, yield* HostProcess.Platform, env);
+  const managedDirectory = claudeManagedDirectory(path, platform, env);
   // Claude applies its settings `env` over the inherited environment.
   const inlinePluginDirectories =
     (yield* readClaudeSettingsEnv(config, cwd, env)).CLAUDE_CODE_PLUGIN_DIRS ??
@@ -1224,7 +1299,43 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
     }
   }
 
-  return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
+  const result = [...skillsByName.values()].sort((left, right) =>
+    left.name.localeCompare(right.name),
+  );
+
+  const watchedPaths = new Set<string>([
+    ...claudeSettingsPaths(path, configDirPath, cwd, platform, env, repositoryRoot),
+    path.join(configDirPath, "plugins", "installed_plugins.json"),
+    path.join(configDirPath, "plugins", "known_marketplaces.json"),
+  ]);
+  for (const root of roots) {
+    watchedPaths.add(root.archive ? root.archive.path : root.directory);
+  }
+  for (const skill of result) {
+    if (skill.archive === undefined) watchedPaths.add(skill.path);
+  }
+  const stamps: Array<readonly [string, string]> = [];
+  let allStable = true;
+  for (const watchedPath of watchedPaths) {
+    const stamped = yield* stampPathForCache(fileSystem, watchedPath, now);
+    if (!stamped.stable) {
+      allStable = false;
+      break;
+    }
+    stamps.push([watchedPath, stamped.stamp]);
+  }
+  if (allStable) {
+    fsCache.delete(cacheKey);
+    if (fsCache.size >= CLAUDE_SKILL_DISCOVERY_CACHE_MAX) {
+      const oldest = fsCache.keys().next().value;
+      if (oldest !== undefined) fsCache.delete(oldest);
+    }
+    fsCache.set(cacheKey, { at: now, stamps, skills: result });
+  } else {
+    fsCache.delete(cacheKey);
+  }
+
+  return result;
 });
 
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (

@@ -393,13 +393,24 @@ const make = Effect.gen(function* () {
   const backgroundRefreshes = yield* FiberMap.make<string>();
 
   // Name and URL: two projects can give one name different servers, each with its own grant.
-  const keyOf = (server: ResolvedMcpServer) =>
-    digest
-      .digestHex(
-        Digest.sha256,
-        new TextEncoder().encode(`${server.name}\u0000${urlOf(server) ?? ""}`),
-      )
-      .pipe(Effect.map((hex) => `mcp-client-oauth-${hex.slice(0, 32)}`));
+  const keyCache = new Map<string, string>();
+  const KEY_CACHE_MAX = 512;
+  const keyOf = (server: ResolvedMcpServer) => {
+    const raw = `${server.name}\u0000${urlOf(server) ?? ""}`;
+    const cached = keyCache.get(raw);
+    if (cached !== undefined) return Effect.succeed(cached);
+    return digest.digestHex(Digest.sha256, new TextEncoder().encode(raw)).pipe(
+      Effect.map((hex) => {
+        const key = `mcp-client-oauth-${hex.slice(0, 32)}`;
+        if (keyCache.size >= KEY_CACHE_MAX) {
+          const oldest = keyCache.keys().next().value;
+          if (oldest !== undefined) keyCache.delete(oldest);
+        }
+        keyCache.set(raw, key);
+        return key;
+      }),
+    );
+  };
   const urlOf = (server: ResolvedMcpServer) =>
     server.transport.type === "http" ? server.transport.url : undefined;
   // Avoid `auth` in errorTag so Sentry's scrubber never replaces it with `[Filtered]`.

@@ -344,3 +344,39 @@ it("degrades large servers through tiers 1 -> 2 -> 3 deterministically without s
   assert.include(first.text, "mcp.zeta:");
   assert.include(first.text, "Other servers: pending (loading)");
 });
+
+it.effect("seeds initialListings inside setServers in a single index pass", () =>
+  Effect.gen(function* () {
+    const typings = yield* UpstreamMcpTypings.UpstreamMcpTypings;
+    const path = yield* Path.Path;
+    const dir = typings.dir(thread);
+    const listIssues = tool({
+      name: "list_issues",
+      description: "Lists issues.",
+      inputSchema: { type: "object" },
+    });
+    const listDocs = tool({
+      name: "list_docs",
+      description: "Lists docs.",
+      inputSchema: { type: "object" },
+    });
+    yield* typings.setServers(
+      thread,
+      ["linear", "google-drive"],
+      [],
+      new Map([
+        ["linear", { tools: [listIssues], resources: false }],
+        ["google-drive", { tools: [listDocs], resources: true }],
+      ]),
+    );
+    const indexText = yield* read(path.join(dir, "index.d.ts"));
+    assert.include(indexText, "mcp-linear.d.ts");
+    assert.include(indexText, "mcp-google-drive.d.ts");
+    assert.notInclude(indexText, "(loading)");
+    assert.strictEqual(
+      yield* read(path.join(dir, "tools.json")),
+      JSON.stringify({ linear: ["list_issues"], "google-drive": ["list_docs"] }),
+    );
+    yield* typings.forgetThread(thread);
+  }).pipe(Effect.provide(layerTest)),
+);

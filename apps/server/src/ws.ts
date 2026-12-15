@@ -3958,16 +3958,30 @@ export const layerWsRpc = (
             ),
           );
         },
-        [WS_METHODS.secretBrokerListGrants]: (_input) =>
-          requireSecretBroker.pipe(
-            Effect.flatMap((broker) => broker.listGrants),
+        [WS_METHODS.secretBrokerListGrants]: (_input) => {
+          if (Option.isNone(secretBroker)) {
+            return Metrics.increment(Metrics.secretBrokerOpsTotal, {
+              op: "list_grants",
+              outcome: "unavailable",
+            }).pipe(Effect.as({ grants: [] }));
+          }
+          return secretBroker.value.listGrants.pipe(
             Effect.tap(() =>
               Metrics.increment(Metrics.secretBrokerOpsTotal, {
                 op: "list_grants",
                 outcome: "ok",
               }),
             ),
-          ),
+            Effect.catchIf(
+              (error) => error.code === "broker_unavailable",
+              () =>
+                Metrics.increment(Metrics.secretBrokerOpsTotal, {
+                  op: "list_grants",
+                  outcome: "unavailable",
+                }).pipe(Effect.as({ grants: [] })),
+            ),
+          );
+        },
         [WS_METHODS.secretBrokerListCatalog]: (input) =>
           requireSecretBroker.pipe(Effect.flatMap((broker) => broker.listCatalog(input.query))),
         [WS_METHODS.secretBrokerRevokeGrant]: (input) =>

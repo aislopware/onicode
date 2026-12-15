@@ -144,7 +144,7 @@ describe("buildRunCodeResult", () => {
         [
           "[error · 0.04 s · exec-result]",
           "fetching",
-          "OniError rate_limited (upstream_rate_limited): Too many requests.",
+          "OniError rate_limited (upstream_rate_limited) [oni.ci.logs]: Too many requests.",
           "hint: Wait, then call again.",
           'data: {"retryAfterMs":2000}',
           "    at <anonymous> (script.ts:2:7)",

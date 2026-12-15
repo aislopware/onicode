@@ -6,6 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { SkillsError } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -169,12 +170,48 @@ const isInsideRoot = (realRoot: string, target: string): boolean => {
   );
 };
 
+const MAX_SKILL_FINGERPRINT_CACHE = 512;
+const SKILL_FINGERPRINT_CACHE_TTL_MS = 30_000;
+const skillFingerprintCache = new Map<
+  string,
+  {
+    readonly at: number;
+    readonly rootMtimeMs: number;
+    readonly skillMdStamp: string;
+    readonly hash: string;
+  }
+>();
+
+async function statStamp(filePath: string): Promise<string> {
+  try {
+    const stat = await NodeFSP.stat(filePath);
+    return `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+  } catch {
+    return "missing";
+  }
+}
+
 /**
  * Cheap tree fingerprint (`relPath`, `size`, `mtimeMs`) so in-place edits to native or store
- * skills produce a fresh Antigravity view without restarting the server.
+ * skills produce a fresh Antigravity view without restarting the server. Memoized briefly against
+ * the skill root and `SKILL.md` stamps so repeated session startups skip full directory walks.
  */
-async function fingerprintSkillTree(rootDir: string): Promise<string> {
+async function fingerprintSkillTree(rootDir: string, now: number): Promise<string> {
   const realRoot = await NodeFSP.realpath(rootDir);
+  const rootStat = await NodeFSP.stat(realRoot);
+  const rootMtimeMs = Math.trunc(rootStat.mtimeMs);
+  const skillMdStamp = await statStamp(NodePath.join(realRoot, "SKILL.md"));
+  const cached = skillFingerprintCache.get(realRoot);
+  if (
+    cached !== undefined &&
+    now - cached.at < SKILL_FINGERPRINT_CACHE_TTL_MS &&
+    cached.rootMtimeMs === rootMtimeMs &&
+    cached.skillMdStamp === skillMdStamp
+  ) {
+    skillFingerprintCache.delete(realRoot);
+    skillFingerprintCache.set(realRoot, cached);
+    return cached.hash;
+  }
   const ancestors = new Set<string>([realRoot]);
   const entries: Array<string> = [];
   let fileCount = 0;
@@ -215,7 +252,17 @@ async function fingerprintSkillTree(rootDir: string): Promise<string> {
   }
 
   await walk(realRoot, "", 0);
-  return NodeCrypto.createHash("sha256").update(entries.join("\0")).digest("hex").slice(0, 16);
+  const hash = NodeCrypto.createHash("sha256")
+    .update(entries.join("\0"))
+    .digest("hex")
+    .slice(0, 16);
+  skillFingerprintCache.delete(realRoot);
+  if (skillFingerprintCache.size >= MAX_SKILL_FINGERPRINT_CACHE) {
+    const oldest = skillFingerprintCache.keys().next().value;
+    if (oldest !== undefined) skillFingerprintCache.delete(oldest);
+  }
+  skillFingerprintCache.set(realRoot, { at: now, rootMtimeMs, skillMdStamp, hash });
+  return hash;
 }
 
 /**
@@ -459,9 +506,10 @@ const make = Effect.gen(function* () {
     const exclude = [...new Set(input.disabled)].toSorted();
     yield* recordCatalog("antigravity", skills);
     if (skills.length === 0 && exclude.length === 0) return undefined;
+    const now = yield* Clock.currentTimeMillis;
     const fingerprinted = yield* Effect.forEach(skills, (skill) =>
       Effect.tryPromise({
-        try: () => fingerprintSkillTree(skill.directory),
+        try: () => fingerprintSkillTree(skill.directory, now),
         catch: () => skill.contentHash,
       }).pipe(
         Effect.orElseSucceed(() => skill.contentHash),

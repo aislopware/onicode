@@ -4,6 +4,7 @@ import * as NodeHttp from "node:http";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { FetchHttpClient } from "effect/http";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
@@ -107,13 +108,29 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
   Effect.gen(function* () {
     const { url } = yield* iconServer;
     const icons = yield* McpServerIcons.McpServerIcons;
+    assert.isTrue(Option.isNone(yield* icons.peekCached(url, true)));
     assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer oni-token" }), PIXEL);
+    assert.deepStrictEqual(yield* icons.peekCached(url, true), Option.some(PIXEL));
     assert.strictEqual(
       yield* icons.iconFor(url),
       `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,
+    );
+    assert.deepStrictEqual(
+      yield* icons.peekCached(url, false),
+      Option.some(`data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`),
     );
   }).pipe(
     Effect.scoped,
     Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
   ),
+);
+
+it.effect("uses seeded advertised icon without opening a second MCP handshake", () =>
+  Effect.gen(function* () {
+    const icons = yield* McpServerIcons.McpServerIcons;
+    // Unreachable port: if iconFor tried an MCP initialize handshake it would fail and return undefined.
+    const url = "http://127.0.0.1:1/mcp";
+    yield* icons.seedAdvertised(url, PIXEL);
+    assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer any" }), PIXEL);
+  }).pipe(Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer)))),
 );

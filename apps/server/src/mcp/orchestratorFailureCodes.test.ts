@@ -123,7 +123,6 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ['? new OrchestratorMcpFailure({ code: "conflict", message: error.message })', "conflict"],
     ['code: "orchestration_error",', "orchestration_error"],
     ["timeoutMs (${timeoutMs}) must be between 1 and ${M", "invalid_request"],
-    ["timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TI", "invalid_request"],
   ],
   "toolkits/attachment/handlers.ts": [
     ["Attachments must be pending uploads or already bel", "invalid_request"],

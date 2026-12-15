@@ -442,11 +442,17 @@ const make = Effect.gen(function* () {
       OrchestratorMcpFailure
     > = tool.name === "oni_thread_wait"
       ? (validateThreadWaitTimeoutMs((params as OrchestratorMcpThreadWaitInput).timeoutMs).pipe(
-          Effect.flatMap((timeoutMs) =>
+          Effect.flatMap(({ timeoutMs, clamped }) =>
             waitForThread(scope, environmentId, {
               ...(params as OrchestratorMcpThreadWaitInput),
               timeoutMs,
-            }),
+            }).pipe(
+              Effect.map((result) =>
+                clamped && result.clampedTimeoutMs === undefined
+                  ? { ...result, clampedTimeoutMs: timeoutMs }
+                  : result,
+              ),
+            ),
           ),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
       : newest !== undefined

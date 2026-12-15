@@ -120,4 +120,53 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       assert.deepEqual(Array.from(second), Array.from(persistedBytes));
     }).pipe(Effect.provide(layerConcurrentCreateSecretStore())),
   );
+
+  it.effect(
+    "caches positive and negative reads in memory, returns defensive copies, and invalidates on write/remove",
+    () =>
+      Effect.gen(function* () {
+        const readCountRef = yield* Ref.make(0);
+        const countingFs = Layer.effect(
+          FileSystem.FileSystem,
+          Effect.gen(function* () {
+            const base = yield* FileSystem.FileSystem;
+            return {
+              ...base,
+              readFile: (filePath) =>
+                Ref.update(readCountRef, (n) => n + 1).pipe(
+                  Effect.andThen(base.readFile(filePath)),
+                ),
+            } satisfies FileSystem.FileSystem;
+          }),
+        );
+        const layer = ServerSecretStore.layer.pipe(
+          Layer.provide(layerServerConfig()),
+          Layer.provideMerge(countingFs),
+        );
+
+        yield* Effect.gen(function* () {
+          const store = yield* ServerSecretStore.ServerSecretStore;
+          // Negative read-through cache: only first miss touches disk.
+          assert.isTrue(Option.isNone(yield* store.get("missing-key")));
+          assert.isTrue(Option.isNone(yield* store.get("missing-key")));
+          assert.equal(yield* Ref.get(readCountRef), 1);
+
+          // Set warms cache and returns defensive copies.
+          const original = new Uint8Array([1, 2, 3, 4]);
+          yield* store.set("cached-key", original);
+          original[0] = 99;
+          const first = Option.getOrThrow(yield* store.get("cached-key"));
+          assert.deepEqual(Array.from(first), [1, 2, 3, 4]);
+          first[1] = 88;
+          const second = Option.getOrThrow(yield* store.get("cached-key"));
+          assert.deepEqual(Array.from(second), [1, 2, 3, 4]);
+          assert.equal(yield* Ref.get(readCountRef), 1);
+
+          // Remove invalidates cache into cached None without extra disk read.
+          yield* store.remove("cached-key");
+          assert.isTrue(Option.isNone(yield* store.get("cached-key")));
+          assert.equal(yield* Ref.get(readCountRef), 1);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
 });

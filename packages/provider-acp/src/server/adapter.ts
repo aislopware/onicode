@@ -739,6 +739,14 @@ export interface AcpAdapterV2Flavor {
       | { readonly cwd: string; readonly advertisedCommands: ReadonlySet<string> | undefined }
       | undefined,
   ) => boolean;
+  /**
+   * Optional per-turn dynamic app-context enrichment (e.g. capability-dependent UI surface
+   * signatures delivered via turn context so session system prompts stay byte-stable).
+   */
+  readonly dynamicAppContext?: (input: {
+    readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly capabilities: ReadonlySet<string> | undefined;
+  }) => ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
@@ -1509,6 +1517,14 @@ const STEER_DELIVERY_BOUND = "2 seconds";
  * the flavor's meta for a turn the agent named, or `null` when the agent can't fork there.
  */
 function forkFromTurnMetaFor(input: {
+  /**
+   * Optional per-turn dynamic app-context enrichment (e.g. capability-dependent UI surface
+   * signatures delivered via turn context so session system prompts stay byte-stable).
+   */
+  readonly dynamicAppContext?: (input: {
+    readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly capabilities: ReadonlySet<string> | undefined;
+  }) => ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   readonly driver: ProviderDriverKind;
   readonly flavor: Pick<AcpAdapterV2Flavor, "forkFromTurn">;
   readonly canForkFromTurn: boolean;
@@ -1756,6 +1772,14 @@ function nativeThreadId(
 }
 
 function makeProviderThread(input: {
+  /**
+   * Optional per-turn dynamic app-context enrichment (e.g. capability-dependent UI surface
+   * signatures delivered via turn context so session system prompts stay byte-stable).
+   */
+  readonly dynamicAppContext?: (input: {
+    readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly capabilities: ReadonlySet<string> | undefined;
+  }) => ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   readonly driver: ProviderDriverKind;
   readonly providerInstanceId: ProviderInstanceId;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
@@ -14864,6 +14888,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const effectiveAppContext =
+            flavor.dynamicAppContext === undefined
+              ? turnInput.appContext
+              : flavor.dynamicAppContext({
+                  appContext: turnInput.appContext,
+                  capabilities: mcpSession?.capabilities,
+                });
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasOniMcp: mcpSession !== undefined,
@@ -14903,7 +14934,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* seedDeliveryRecord({
             sessionId,
             record: turnInput.providerThread.nativeMetadata?.acpDelivered,
-            appContext: turnInput.appContext,
+            appContext: effectiveAppContext,
             instructionState,
             runtimeInstructions,
           });
@@ -14913,7 +14944,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
           const deliveredContext = (yield* Ref.get(deliveredAppContext)).get(sessionId);
           const appContextEntries = unsentAcpAppContext(
-            turnInput.appContext,
+            effectiveAppContext,
             deliveredContext,
             isNativeSlashCommand,
           );
@@ -17018,8 +17049,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context.nativeThreadId,
                     );
                     const seenAppContext = context.appContextOffered ?? committedAppContext;
+                    const steerMcpSession =
+                      flavor.dynamicAppContext === undefined
+                        ? undefined
+                        : yield* mcpSessions.read(turnInput.threadId);
+                    const effectiveSteerAppContext =
+                      flavor.dynamicAppContext === undefined
+                        ? turnInput.appContext
+                        : flavor.dynamicAppContext({
+                            appContext: turnInput.appContext,
+                            capabilities: steerMcpSession?.capabilities,
+                          });
                     const appContextEntries = unsentAcpAppContext(
-                      turnInput.appContext,
+                      effectiveSteerAppContext,
                       seenAppContext,
                       isNativeSlashCommand,
                     );
@@ -18605,8 +18647,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 context.nativeThreadId,
               );
               const seenAppContext = context.appContextOffered ?? committedAppContext;
+              const activeSteerMcpSession =
+                flavor.dynamicAppContext === undefined
+                  ? undefined
+                  : yield* mcpSessions.read(turnInput.threadId);
+              const effectiveActiveSteerAppContext =
+                flavor.dynamicAppContext === undefined
+                  ? turnInput.appContext
+                  : flavor.dynamicAppContext({
+                      appContext: turnInput.appContext,
+                      capabilities: activeSteerMcpSession?.capabilities,
+                    });
               const appContextEntries = unsentAcpAppContext(
-                turnInput.appContext,
+                effectiveActiveSteerAppContext,
                 seenAppContext,
                 isNativeSlashCommand,
               );

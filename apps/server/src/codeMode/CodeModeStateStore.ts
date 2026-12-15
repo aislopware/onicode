@@ -19,6 +19,7 @@ import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -175,18 +176,30 @@ const blobFiles = Effect.gen(function* () {
   const root = path.join(config.stateDir, "code-mode-state", "blobs");
   const fileOf = (sha256: string) => path.join(root, sha256.slice(0, 2), sha256);
 
-  const write = Effect.fn("CodeModeStateStore.writeBlob")(function* (
-    sha256: string,
-    raw: Uint8Array,
-  ) {
-    const file = fileOf(sha256);
-    const compressed = new Uint8Array(
+  const compress = Effect.fn("CodeModeStateStore.compressBlob")(function* (raw: Uint8Array) {
+    return new Uint8Array(
       yield* Effect.tryPromise({
         try: () => zstdCompress(raw),
         catch: (cause) => new BlobCodecError({ cause }),
       }).pipe(Effect.catch(storageFailure("recorded"))),
     );
-    if (yield* fs.exists(file)) return compressed.length;
+  });
+
+  const existingSize = (sha256: string) =>
+    fs.stat(fileOf(sha256)).pipe(
+      Effect.map((info) => Number(info.size)),
+      Effect.option,
+    );
+
+  const write = Effect.fn("CodeModeStateStore.writeBlob")(function* (
+    sha256: string,
+    raw: Uint8Array,
+    precompressed?: Uint8Array,
+  ) {
+    const file = fileOf(sha256);
+    const existing = yield* existingSize(sha256);
+    if (Option.isSome(existing)) return existing.value;
+    const compressed = precompressed ?? (yield* compress(raw));
     yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
     const temporary = `${file}.tmp-${sha256Hex(`${file}${compressed.length}`).slice(0, 8)}`;
     yield* fs.writeFile(temporary, compressed, { mode: 0o600 });
@@ -204,7 +217,7 @@ const blobFiles = Effect.gen(function* () {
     );
   });
 
-  return { root, fileOf, write, read };
+  return { root, fileOf, compress, existingSize, write, read };
 });
 
 /** Unlinks each blob no row of any thread references any more. Hold `blobGate`. */
@@ -488,6 +501,12 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
 
   /** Drops the thread's oldest result blobs until it is back under its limit. Hold `blobGate`. */
   const evict = Effect.fn("CodeModeStateStore.evict")(function* (threadId: ThreadId) {
+    // Upper bound on unique-blob bytes; skips row loading/sorting whenever the thread is under cap.
+    const [summary] = yield* sql<{ readonly total: number }>`
+      SELECT COALESCE(SUM(blob_bytes), 0) AS total FROM code_mode_calls
+      WHERE thread_id = ${threadId} AND result_blob_sha256 IS NOT NULL
+    `;
+    if ((summary?.total ?? 0) <= limits.threadBlobBytes) return;
     const rows = yield* sql<{
       readonly exec_id: ExecId;
       readonly seq: number;
@@ -543,43 +562,57 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         const recorded = call.result !== undefined && call.result.length <= STATE_CALL_RESULT_BYTES;
         return { call, sha: recorded ? sha256Hex(call.result!) : null };
       });
-      const blobBytes = new Map<string, number>();
+      // Compress unique missing blobs outside `blobGate` so CPU-bound zstd never stalls other threads.
+      const precompressed = new Map<string, Uint8Array>();
+      const seenShas = new Set<string>();
       for (const { call, sha } of calls) {
-        if (sha !== null && !blobBytes.has(sha)) {
-          blobBytes.set(sha, yield* blobs.write(sha, call.result!));
+        if (sha === null || seenShas.has(sha)) continue;
+        seenShas.add(sha);
+        if (Option.isNone(yield* blobs.existingSize(sha))) {
+          precompressed.set(sha, yield* blobs.compress(call.result!));
         }
       }
-      const rows = calls.map(({ call, sha }) => ({
-        thread_id: input.threadId,
-        exec_id: input.execId,
-        run_id: input.runId,
-        commit_seq: 0,
-        seq: call.seq,
-        op: call.op,
-        status: call.status,
-        result_blob_sha256: sha,
-        blob_bytes: sha === null ? 0 : (blobBytes.get(sha) ?? 0),
-        size_bytes: call.result?.length ?? 0,
-        started_at: DateTime.formatIso(DateTime.makeUnsafe(call.startedAt)),
-        completed_at: DateTime.formatIso(DateTime.makeUnsafe(call.completedAt)),
-      }));
-      const written = yield* sql.withTransaction(
+      yield* blobGate.withPermits(1)(
         Effect.gen(function* () {
-          // Deletion's cleanup waits on the blob gate this record holds, so this check is final.
-          if (yield* threadDeleted(input.threadId)) return false;
-          yield* Effect.forEach(
-            Arr.chunksOf(rows, INSERT_CHUNK_ROWS),
-            (chunk) => sql`INSERT OR REPLACE INTO code_mode_calls ${sql.insert(chunk)}`,
-            { discard: true },
+          if (yield* threadDeleted(input.threadId)) return;
+          const blobBytes = new Map<string, number>();
+          for (const { call, sha } of calls) {
+            if (sha !== null && !blobBytes.has(sha)) {
+              blobBytes.set(sha, yield* blobs.write(sha, call.result!, precompressed.get(sha)));
+            }
+          }
+          const rows = calls.map(({ call, sha }) => ({
+            thread_id: input.threadId,
+            exec_id: input.execId,
+            run_id: input.runId,
+            commit_seq: 0,
+            seq: call.seq,
+            op: call.op,
+            status: call.status,
+            result_blob_sha256: sha,
+            blob_bytes: sha === null ? 0 : (blobBytes.get(sha) ?? 0),
+            size_bytes: call.result?.length ?? 0,
+            started_at: DateTime.formatIso(DateTime.makeUnsafe(call.startedAt)),
+            completed_at: DateTime.formatIso(DateTime.makeUnsafe(call.completedAt)),
+          }));
+          const written = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              // Deletion's cleanup waits on the blob gate this record holds, so this check is final.
+              if (yield* threadDeleted(input.threadId)) return false;
+              yield* Effect.forEach(
+                Arr.chunksOf(rows, INSERT_CHUNK_ROWS),
+                (chunk) => sql`INSERT OR REPLACE INTO code_mode_calls ${sql.insert(chunk)}`,
+                { discard: true },
+              );
+              return true;
+            }),
           );
-          return true;
+          if (!written) return yield* unlinkUnreferenced([...blobBytes.keys()]);
+          yield* evict(input.threadId);
         }),
       );
-      if (!written) return yield* unlinkUnreferenced([...blobBytes.keys()]);
-      yield* evict(input.threadId);
     },
     (effect) => provideServices(effect),
-    blobGate.withPermits(1),
     Effect.catchTags({
       SqlError: storageFailure("recorded"),
       PlatformError: storageFailure("recorded"),

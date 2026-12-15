@@ -5,9 +5,11 @@
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { McpClient, McpProtocol } from "effect/ai";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -21,6 +23,7 @@ const MAX_REDIRECTS = 2;
 const LOOKUP_TIMEOUT = "4 seconds";
 const FOUND_TTL_MS = 6 * 60 * 60_000;
 const MISSING_TTL_MS = 10 * 60_000;
+const MAX_ADVERTISED_SOURCES = 256;
 
 /** Reads at most `limit` bytes; undefined past it. */
 const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
@@ -82,12 +85,45 @@ export class McpServerIcons extends Context.Service<
       url: string,
       headers?: Readonly<Record<string, string>>,
     ) => Effect.Effect<string | undefined>;
+    /**
+     * Returns `Option.some(icon)` on a fresh cache hit (including negative hits), or `Option.none()`
+     * when uncached or expired so callers can skip OAuth token reads on warm hits.
+     */
+    readonly peekCached: (
+      url: string,
+      signedIn: boolean,
+    ) => Effect.Effect<Option.Option<string | undefined>>;
+    /**
+     * Seeds the advertised icon URL captured from an active MCP `initialize` handshake so a later
+     * icon lookup can skip opening a second MCP session.
+     */
+    readonly seedAdvertised: (url: string, iconSrc: string | undefined) => Effect.Effect<void>;
   }
 >()("onicode/mcp/McpServerIcons") {}
 
 const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const cache = new Map<string, { readonly at: number; readonly icon: string | undefined }>();
+  // Singleflight map keyed by cache key; Option.none() signals the owner was interrupted so waiters retry.
+  const inFlight = new Map<string, Deferred.Deferred<Option.Option<string | undefined>>>();
+  const advertisedSources = new Map<
+    string,
+    { readonly at: number; readonly src: string | undefined }
+  >();
+
+  const cacheKeyOf = (url: string, signedIn: boolean) =>
+    `${signedIn ? "signed-in" : "public"}\n${url}`;
+
+  const freshCacheEntry = (key: string, now: number): Option.Option<string | undefined> => {
+    const cached = cache.get(key);
+    if (
+      cached !== undefined &&
+      now - cached.at < (cached.icon === undefined ? MISSING_TTL_MS : FOUND_TTL_MS)
+    ) {
+      return Option.some(cached.icon);
+    }
+    return Option.none();
+  };
 
   const get = (url: string, headers?: Readonly<Record<string, string>>) =>
     http.execute(HttpClientRequest.get(url, headers === undefined ? {} : { headers })).pipe(
@@ -171,9 +207,16 @@ const make = Effect.gen(function* () {
   };
 
   const lookUp = Effect.fn("McpServerIcons.lookUp")(
-    function* (destination: URL, headers: Readonly<Record<string, string>> | undefined) {
+    function* (
+      destination: URL,
+      rawUrl: string,
+      headers: Readonly<Record<string, string>> | undefined,
+      now: number,
+    ) {
       if (headers !== undefined) {
-        const source = yield* advertised(destination, headers);
+        const seeded = advertisedSources.get(destination.href) ?? advertisedSources.get(rawUrl);
+        const hasFreshSeed = seeded !== undefined && now - seeded.at < FOUND_TTL_MS;
+        const source = hasFreshSeed ? seeded.src : yield* advertised(destination, headers);
         const icon =
           source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
         if (icon !== undefined) return icon;
@@ -189,29 +232,75 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => undefined),
   );
 
+  const peekCached: McpServerIcons["Service"]["peekCached"] = (url, signedIn) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.map((now) => freshCacheEntry(cacheKeyOf(url, signedIn), now)),
+    );
+
+  const seedAdvertised: McpServerIcons["Service"]["seedAdvertised"] = (url, iconSrc) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.map((now) => {
+        const destination = parseCredentialDestination(url);
+        const key = destination?.href ?? url;
+        advertisedSources.delete(key);
+        if (advertisedSources.size >= MAX_ADVERTISED_SOURCES) {
+          const oldest = advertisedSources.keys().next().value;
+          if (oldest !== undefined) advertisedSources.delete(oldest);
+        }
+        advertisedSources.set(key, { at: now, src: iconSrc });
+        if (iconSrc !== undefined) {
+          for (const candidate of new Set([url, key])) {
+            const signedKey = cacheKeyOf(candidate, true);
+            const cached = cache.get(signedKey);
+            if (cached !== undefined && cached.icon === undefined) {
+              cache.delete(signedKey);
+            }
+          }
+        }
+      }),
+    );
+
   const iconFor = Effect.fn("McpServerIcons.iconFor")(function* (
     url: string,
     headers?: Readonly<Record<string, string>>,
   ) {
-    const now = yield* Clock.currentTimeMillis;
     // Signed in or not finds a different icon, so each has its own entry.
-    const key = `${headers === undefined ? "public" : "signed-in"}\n${url}`;
-    const cached = cache.get(key);
-    if (
-      cached !== undefined &&
-      now - cached.at < (cached.icon === undefined ? MISSING_TTL_MS : FOUND_TTL_MS)
-    ) {
-      return cached.icon;
+    const key = cacheKeyOf(url, headers !== undefined);
+    for (;;) {
+      const now = yield* Clock.currentTimeMillis;
+      const hit = freshCacheEntry(key, now);
+      if (Option.isSome(hit)) return hit.value;
+      const pending = inFlight.get(key);
+      if (pending !== undefined) {
+        const joined = yield* Deferred.await(pending);
+        if (Option.isSome(joined)) return joined.value;
+        continue;
+      }
+      // Only addresses Onicode would contact for the server itself.
+      const destination = parseCredentialDestination(url);
+      if (destination === undefined) return undefined;
+      const deferred = yield* Deferred.make<Option.Option<string | undefined>>();
+      inFlight.set(key, deferred);
+      return yield* lookUp(destination, url, headers, now).pipe(
+        Effect.tap((icon) =>
+          Effect.gen(function* () {
+            const finishedAt = yield* Clock.currentTimeMillis;
+            cache.set(key, { at: finishedAt, icon });
+            if (inFlight.get(key) === deferred) inFlight.delete(key);
+            yield* Deferred.succeed(deferred, Option.some(icon));
+          }),
+        ),
+        Effect.onInterrupt(() =>
+          Effect.suspend(() => {
+            if (inFlight.get(key) === deferred) inFlight.delete(key);
+            return Deferred.succeed(deferred, Option.none());
+          }),
+        ),
+      );
     }
-    // Only addresses Onicode would contact for the server itself.
-    const destination = parseCredentialDestination(url);
-    if (destination === undefined) return undefined;
-    const icon = yield* lookUp(destination, headers);
-    cache.set(key, { at: now, icon });
-    return icon;
   });
 
-  return McpServerIcons.of({ iconFor });
+  return McpServerIcons.of({ iconFor, peekCached, seedAdvertised });
 });
 
 export const layer = Layer.effect(McpServerIcons, make);

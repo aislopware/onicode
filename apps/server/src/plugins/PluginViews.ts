@@ -216,6 +216,29 @@ function commandAsSkill(name: string, markdown: string): string {
   return `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n---\n${body}`;
 }
 
+const MAX_BIN_COMPAT_CACHE = 512;
+const binCompatCache = new Map<string, PluginBinCompatibilityReport>();
+
+const cachedBinCompatibility = Effect.fnUntraced(function* (
+  plugin: Pick<SessionPlugin, "contentHash" | "root" | "files">,
+  host: PluginViewHostPlatform,
+) {
+  const key = `${plugin.contentHash}\0${plugin.root}\0${host.platform}\0${host.arch}`;
+  const cached = binCompatCache.get(key);
+  if (cached !== undefined) {
+    binCompatCache.delete(key);
+    binCompatCache.set(key, cached);
+    return cached;
+  }
+  const report = yield* inspectPluginBinCompatibility(plugin.root, plugin.files, host);
+  if (binCompatCache.size >= MAX_BIN_COMPAT_CACHE) {
+    const oldest = binCompatCache.keys().next().value;
+    if (oldest !== undefined) binCompatCache.delete(oldest);
+  }
+  binCompatCache.set(key, report);
+  return report;
+});
+
 /**
  * A provider's copy of a plugin, without the MCP declarations and rules Onicode serves or switched-off
  * skills. Antigravity's copy sits in a profile every session shares, so it has a root manifest and no
@@ -233,7 +256,7 @@ export const buildPluginViewWithDiagnostics = Effect.fn("PluginViews.buildWithDi
     const path = yield* Path.Path;
     const { plugin, driver } = input;
     const host = yield* resolveHostPlatform(input.host);
-    const binReport = yield* inspectPluginBinCompatibility(plugin.root, plugin.files, host);
+    const binReport = yield* cachedBinCompatibility(plugin, host);
     const filteredBins = new Set(binReport.filteredBins);
     const disabled = disabledPluginSkills(plugin, input.disabledSkills);
     const leftOut = plugin.skills.filter(
@@ -308,7 +331,11 @@ export const buildPluginView = Effect.fn("PluginViews.build")(function* (input: 
   readonly disabledSkills: ReadonlyArray<string>;
   readonly host?: PluginViewHostPlatform;
 }) {
-  return (yield* buildPluginViewWithDiagnostics(input)).dir;
+  const fs = yield* FileSystem.FileSystem;
+  const host = yield* resolveHostPlatform(input.host);
+  const target = pluginViewPath(input.plugin, input.driver, input.disabledSkills, host);
+  if (yield* fs.exists(target)) return target;
+  return (yield* buildPluginViewWithDiagnostics({ ...input, host })).dir;
 });
 
 /**

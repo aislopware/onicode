@@ -86,6 +86,22 @@ describe("codeModeJsonDiagnostics", () => {
 
       const empty = harness.locateJsonError("   ");
       expect(empty?.diagnosis).toBe("empty");
+
+      const plain = harness.locateJsonError("Error: upstream gateway timed out");
+      expect(plain?.diagnosis).toBe("plain_text");
+
+      const truncMarker = harness.locateJsonError(
+        "[Cut at 20,000 of 50,000 chars. Read resource for full payload.]",
+      );
+      expect(truncMarker?.diagnosis).toBe("truncated_marker");
+
+      const trailingTrunc = harness.locateJsonError(
+        '{"ok":true}\n… 420 characters (12 lines) cut; full output: /tmp/out.log',
+      );
+      expect(trailingTrunc?.diagnosis).toBe("truncated_marker");
+
+      const undef = harness.diagnoseJsonParseFailure(undefined);
+      expect(undef?.diagnosis).toBe("undefined_input");
     });
 
     it("reports raw newline inside string accurately instead of JSC's misleading unterminated string", () => {

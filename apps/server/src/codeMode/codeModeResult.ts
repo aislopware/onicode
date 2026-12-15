@@ -145,8 +145,9 @@ const errorText = (error: OniError, logText = "") => {
     }
     return shellLines.length === 0 ? base : `${base}\n${shellLines.join("\n")}`;
   }
+  const toolSuffix = error.tool === undefined ? "" : ` [${error.tool}]`;
   const lines = [
-    `OniError ${error.code}${error.reason === undefined ? "" : ` (${error.reason})`}: ${error.message}`,
+    `OniError ${error.code}${error.reason === undefined ? "" : ` (${error.reason})`}${toolSuffix}: ${error.message}`,
   ];
   if (error.hint !== undefined) lines.push(`hint: ${error.hint}`);
   const rest = Object.fromEntries(
@@ -343,10 +344,15 @@ export const cutText = (
       lines += inner.lines - newlines(replaced);
     }
     const cut = `${head}\n… ${chars} characters (${lines} lines) cut; full output: ${fullPath}${valueSuffix}\n${tail}`;
-    if (byteLength(cut) <= maxBytes || budget < 64) {
+    const actualBytes = byteLength(cut);
+    if (actualBytes <= maxBytes || budget < 64) {
       return { text: cut, tailStart: text.length - tail.length };
     }
-    budget = Math.floor(budget * 0.75);
+    const contentBytes = Math.max(1, byteLength(head) + byteLength(tail));
+    const overheadBytes = actualBytes - contentBytes;
+    const availableBytes = Math.max(64, maxBytes - overheadBytes);
+    const scaled = Math.floor((budget * availableBytes) / contentBytes);
+    budget = Math.max(64, Math.min(budget - 1, scaled));
   }
 };
 

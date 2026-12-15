@@ -39,6 +39,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
+import * as McpServerIcons from "../../mcp/McpServerIcons.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import { HubExecControl } from "../HubExecControl.ts";
 import { parseCredentialDestination } from "../../mcp/mcpUpstreamDestination.ts";
@@ -47,6 +48,9 @@ import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
 export const IDLE_CLOSE = Duration.minutes(10);
 const LIST_TTL_MS = 10 * 60_000;
 const AUTH_BLOCKED_TTL_MS = 5 * 60_000;
+const FAILED_BACKOFF_BASE_MS = 2_000;
+const FAILED_BACKOFF_MAX_MS = 5 * 60_000;
+const MAX_VERSION_CACHE_ENTRIES = 512;
 export const MAX_STDIO_PROCESSES = 16;
 const LANE_PERMITS = 12;
 
@@ -267,6 +271,7 @@ const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner;
   const poolScope = yield* Effect.scope;
   const execs = yield* Effect.serviceOption(HubExecControl);
+  const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
 
   const threads = new Map<ThreadId, ThreadEntry>();
   /** Threads a live provider session primed, to that session's credential when it named one. */
@@ -291,6 +296,15 @@ const make = Effect.gen(function* () {
       readonly server: string;
       readonly error: McpClientError.McpClientError;
       readonly at: number;
+    }
+  >();
+  const failedBackoff = new Map<
+    string,
+    {
+      readonly server: string;
+      readonly error: McpClientError.McpClientError;
+      readonly failures: number;
+      readonly retryAt: number;
     }
   >();
   const resourceListings = new Map<string, ResourceListing>();
@@ -319,7 +333,23 @@ const make = Effect.gen(function* () {
   };
   const statuses = new Map<string, { readonly status: UpstreamStatus; readonly error?: string }>();
   const lanes = new Map<string, Semaphore.Semaphore>();
-  const versions = new Map<string, Protocol>();
+  // Bounded LRU surviving thread churn (`pruneFingerprints`); cleared only on `serverChanged`.
+  const versions = new Map<string, { readonly server: string; readonly protocol: Protocol }>();
+  const getRememberedVersion = (fingerprint: string): Protocol | undefined => {
+    const cached = versions.get(fingerprint);
+    if (cached === undefined) return undefined;
+    versions.delete(fingerprint);
+    versions.set(fingerprint, cached);
+    return cached.protocol;
+  };
+  const rememberVersion = (fingerprint: string, server: string, protocol: Protocol) => {
+    versions.delete(fingerprint);
+    if (versions.size >= MAX_VERSION_CACHE_ENTRIES) {
+      const oldest = versions.keys().next().value;
+      if (oldest !== undefined) versions.delete(oldest);
+    }
+    versions.set(fingerprint, { server, protocol });
+  };
 
   const threadServerKey = (threadId: ThreadId, server: string) => `${threadId}\u0000${server}`;
   const connectionKey = (threadId: ThreadId, entry: ServerEntry) =>
@@ -462,7 +492,7 @@ const make = Effect.gen(function* () {
     cwd: string,
   ) {
     const defaults = entry.server.transport.type === "http" ? HTTP_PROTOCOLS : STDIO_PROTOCOLS;
-    const remembered = versions.get(entry.fingerprint);
+    const remembered = getRememberedVersion(entry.fingerprint);
     const order =
       remembered === undefined
         ? defaults
@@ -475,7 +505,13 @@ const make = Effect.gen(function* () {
       const scope = yield* Scope.make();
       const exit = yield* attempt(entry, cwd, protocol).pipe(Scope.provide(scope), Effect.exit);
       if (Exit.isSuccess(exit)) {
-        versions.set(entry.fingerprint, protocol);
+        rememberVersion(entry.fingerprint, entry.server.name, protocol);
+        if (entry.server.transport.type === "http" && Option.isSome(icons)) {
+          yield* icons.value.seedAdvertised(
+            entry.server.transport.url,
+            exit.value.serverInfo?.icons?.[0]?.src,
+          );
+        }
         yield* Effect.annotateCurrentSpan({ "mcp.upstream.protocol_attempts": attempts });
         yield* FeatureMetrics.count(FeatureMetrics.mcpUpstreamConnections, {
           transport,
@@ -726,6 +762,7 @@ const make = Effect.gen(function* () {
           const listing: Listing = { ...listed, fetchedAt: yield* Clock.currentTimeMillis };
           if (!current() || !fingerprintHeld(entry.fingerprint)) return listing.tools;
           authBlocked.delete(entry.fingerprint);
+          failedBackoff.delete(entry.fingerprint);
           listings.set(entry.fingerprint, listing);
           yield* publishListing(entry.fingerprint, listing);
           return listing.tools;
@@ -734,12 +771,32 @@ const make = Effect.gen(function* () {
       Effect.tapError((error) =>
         Effect.gen(function* () {
           if (!current()) return;
-          if (statusOfError(error) === "needs-auth" && fingerprintHeld(entry.fingerprint)) {
-            authBlocked.set(entry.fingerprint, {
-              server,
-              error,
-              at: yield* Clock.currentTimeMillis,
-            });
+          if (stillHeld() && fingerprintHeld(entry.fingerprint)) {
+            const now = yield* Clock.currentTimeMillis;
+            if (statusOfError(error) === "needs-auth") {
+              failedBackoff.delete(entry.fingerprint);
+              authBlocked.set(entry.fingerprint, {
+                server,
+                error,
+                at: now,
+              });
+            } else {
+              const failures = (failedBackoff.get(entry.fingerprint)?.failures ?? 0) + 1;
+              // Allow one immediate retry after a single transient blip; back off exponentially from the 2nd consecutive failure.
+              const delayMs =
+                failures < 2
+                  ? 0
+                  : Math.min(
+                      FAILED_BACKOFF_MAX_MS,
+                      FAILED_BACKOFF_BASE_MS * 2 ** Math.min(failures - 2, 8),
+                    );
+              failedBackoff.set(entry.fingerprint, {
+                server,
+                error,
+                failures,
+                retryAt: now + delayMs,
+              });
+            }
           }
           if (stillHeld()) yield* listingFailed(threadId, server, error);
         }),
@@ -776,6 +833,13 @@ const make = Effect.gen(function* () {
         yield* listingFailed(threadId, server, blocked.error);
       }
       return yield* blocked.error;
+    }
+    const backoff = failedBackoff.get(entry.fingerprint);
+    if (backoff !== undefined && options?.refresh !== true && now < backoff.retryAt) {
+      if ((statuses.get(threadServerKey(threadId, server))?.status ?? "pending") === "pending") {
+        yield* listingFailed(threadId, server, backoff.error);
+      }
+      return yield* backoff.error;
     }
     const key = entry.fingerprint;
     const inFlight = listingInFlight.get(key);
@@ -835,7 +899,8 @@ const make = Effect.gen(function* () {
     for (const thread of threads.values()) {
       for (const entry of thread.servers.values()) used.add(entry.fingerprint);
     }
-    for (const known of [listings, authBlocked, resourceListings, versions]) {
+    // Keep `versions` (bounded LRU) across thread churn so protocol negotiation is not repeated.
+    for (const known of [listings, authBlocked, failedBackoff, resourceListings]) {
       for (const fingerprint of known.keys()) if (!used.has(fingerprint)) known.delete(fingerprint);
     }
   };
@@ -873,20 +938,22 @@ const make = Effect.gen(function* () {
       statuses.delete(threadServerKey(threadId, name));
       lanes.delete(threadServerKey(threadId, name));
     }
-    yield* typings.setServers(
-      threadId,
-      [...entries.keys()],
-      moved.filter((name) => previous?.servers.has(name) === true),
-    );
+    const initialListings = new Map<string, UpstreamMcpTypings.UpstreamListing>();
     for (const name of moved) {
       const listing = listings.get(entries.get(name)!.fingerprint);
       if (listing !== undefined) {
-        yield* typings.listed(threadId, name, {
+        initialListings.set(name, {
           tools: listing.tools,
           resources: listing.resources,
         });
       }
     }
+    yield* typings.setServers(
+      threadId,
+      [...entries.keys()],
+      moved.filter((name) => previous?.servers.has(name) === true),
+      initialListings,
+    );
     return moved;
   });
 
@@ -1053,6 +1120,12 @@ const make = Effect.gen(function* () {
     for (const [key, entry] of authBlocked) {
       if (entry.server === name) authBlocked.delete(key);
     }
+    for (const [key, entry] of failedBackoff) {
+      if (entry.server === name) failedBackoff.delete(key);
+    }
+    for (const [key, entry] of versions) {
+      if (entry.server === name) versions.delete(key);
+    }
     for (const [key, pending] of connecting) {
       if (pending.server === name) connecting.delete(key);
     }
@@ -1065,6 +1138,8 @@ const make = Effect.gen(function* () {
       if (entry === undefined) continue;
       users.push(threadId);
       authBlocked.delete(entry.fingerprint);
+      failedBackoff.delete(entry.fingerprint);
+      versions.delete(entry.fingerprint);
       resourceListings.delete(entry.fingerprint);
       // Its listing ran on the connection just retired.
       listingInFlight.delete(entry.fingerprint);

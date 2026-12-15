@@ -410,11 +410,14 @@ const make = Effect.gen(function* () {
     holds: boolean,
   ) {
     if (Option.isNone(icons) || server.transport.type !== "http") return undefined;
+    const signedIn = holds && Option.isSome(oauth);
+    // Warm cache hits skip OAuth token reads/refreshes altogether.
+    const cached = yield* icons.value.peekCached(server.transport.url, signedIn);
+    if (Option.isSome(cached)) return cached.value;
     // A refresh it starts must finish and save, or a rotated token could be lost.
-    const token =
-      holds && Option.isSome(oauth)
-        ? yield* oauth.value.accessToken(server).pipe(Effect.uninterruptible)
-        : undefined;
+    const token = signedIn
+      ? yield* oauth.value.accessToken(server).pipe(Effect.uninterruptible)
+      : undefined;
     return yield* icons.value.iconFor(
       server.transport.url,
       token === undefined

@@ -942,10 +942,25 @@ export const layer = Layer.effect(
         (instance) => !probed.has(instance),
       );
       for (const instance of unprobed) probed.add(instance);
-      yield* Effect.forEach(unprobed, (instance) => refreshOneSource(instance), {
-        concurrency: "unbounded",
-        discard: true,
-      });
+      yield* Effect.forEach(
+        unprobed,
+        (instance) =>
+          refreshOneSource(instance).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("provider instance probe failed; continuing other instances", {
+                    instanceId: instance.instanceId,
+                    driverKind: instance.driverKind,
+                    cause: Cause.pretty(cause),
+                  }),
+            ),
+          ),
+        {
+          concurrency: "unbounded",
+          discard: true,
+        },
+      );
     });
     const cacheGenerationRef = yield* Ref.make(0);
     const refreshAllInFlightRef = yield* Ref.make<
@@ -1363,9 +1378,23 @@ export const layer = Layer.effect(
       if (Cause.hasInterruptsOnly(cause)) {
         return yield* Effect.interrupt;
       }
-      yield* Effect.logError("provider registry refresh failed; preserving cached providers", {
-        cause: Cause.pretty(cause),
-      });
+      const typedError = Cause.findErrorOption(cause);
+      const isExpectedProviderFailure =
+        Option.isSome(typedError) &&
+        !Cause.hasDies(cause) &&
+        typeof typedError.value === "object" &&
+        typedError.value !== null &&
+        "_tag" in typedError.value &&
+        (typedError.value._tag === "ProviderDriverError" ||
+          typedError.value._tag === "ProviderProbeError");
+      yield* isExpectedProviderFailure
+        ? Effect.logWarning(
+            "provider registry refresh failed with expected provider error; preserving cached providers",
+            { cause: Cause.pretty(cause) },
+          )
+        : Effect.logError("provider registry refresh failed; preserving cached providers", {
+            cause: Cause.pretty(cause),
+          });
       return yield* Ref.get(providersRef);
     });
 

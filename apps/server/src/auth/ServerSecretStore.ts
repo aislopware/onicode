@@ -190,30 +190,92 @@ export const make = Effect.gen(function* () {
   const emptySecretRepair = yield* Semaphore.make(1);
   const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
     Option.isNone(secret) || secret.value.byteLength > 0;
+  // Read-through cache (including negative None hits) invalidated on every write/remove so
+  // hot paths like McpClientOAuth.readStored avoid repeated disk reads while staying coherent
+  // with direct ServerSecretStore writers (e.g. ProfileCredentials).
+  const cache = new Map<string, Option.Option<Uint8Array>>();
+  const versions = new Map<string, number>();
+  const inFlightMutations = new Map<string, number>();
+
+  const bumpVersion = (name: string): number => {
+    const next = (versions.get(name) ?? 0) + 1;
+    versions.set(name, next);
+    cache.delete(name);
+    return next;
+  };
+
+  const withTrackedMutation = <A, E>(
+    name: string,
+    run: () => Effect.Effect<A, E>,
+    onSuccessCache: (value: A) => Option.Option<Uint8Array>,
+  ): Effect.Effect<A, E> =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        inFlightMutations.set(name, (inFlightMutations.get(name) ?? 0) + 1);
+        const writeVersion = bumpVersion(name);
+        const exit = yield* restore(run()).pipe(Effect.exit);
+        const remaining = (inFlightMutations.get(name) ?? 1) - 1;
+        if (remaining <= 0) inFlightMutations.delete(name);
+        else inFlightMutations.set(name, remaining);
+        if (exit._tag === "Success") {
+          if (remaining <= 0 && (versions.get(name) ?? 0) === writeVersion) {
+            cache.set(name, onSuccessCache(exit.value));
+          }
+          return exit.value;
+        }
+        bumpVersion(name);
+        return yield* exit;
+      }),
+    );
 
   const get: ServerSecretStore["Service"]["get"] = (name) =>
     resolveSecretPath(name).pipe(
       Effect.flatMap((secretPath) =>
-        fileSystem.readFile(secretPath).pipe(
-          Effect.map((bytes) => Option.some(Uint8Array.from(bytes))),
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.succeedNone
-              : Effect.fail(
-                  new SecretStoreReadError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
-          ),
-        ),
+        Effect.suspend(() => {
+          const cached = cache.get(name);
+          if (cached !== undefined) {
+            return Effect.succeed(Option.map(cached, (bytes) => Uint8Array.from(bytes)));
+          }
+          const version = versions.get(name) ?? 0;
+          const cacheIfClean = (value: Option.Option<Uint8Array>) => {
+            if ((inFlightMutations.get(name) ?? 0) === 0 && (versions.get(name) ?? 0) === version) {
+              cache.set(name, value);
+            }
+          };
+          return fileSystem.readFile(secretPath).pipe(
+            Effect.map((bytes) => {
+              const copy = Uint8Array.from(bytes);
+              cacheIfClean(Option.some(copy));
+              return Option.some(Uint8Array.from(copy));
+            }),
+            Effect.catch((cause) => {
+              if (cause.reason._tag === "NotFound") {
+                cacheIfClean(Option.none());
+                return Effect.succeedNone;
+              }
+              return Effect.fail(
+                new SecretStoreReadError({
+                  resource: `secret ${name}`,
+                  cause,
+                }),
+              );
+            }),
+          );
+        }),
       ),
       Effect.withSpan("ServerSecretStore.get", { attributes: routineSpan }),
     );
 
   const set: ServerSecretStore["Service"]["set"] = (name, value) =>
     resolveSecretPath(name).pipe(
-      Effect.flatMap((secretPath) => setAt(name, secretPath, value)),
+      Effect.flatMap((secretPath) => {
+        const copy = Uint8Array.from(value);
+        return withTrackedMutation(
+          name,
+          () => setAt(name, secretPath, copy),
+          () => Option.some(copy),
+        );
+      }),
       Effect.withSpan("ServerSecretStore.set"),
     );
 
@@ -254,7 +316,16 @@ export const make = Effect.gen(function* () {
   // `link` publishes the fully written temp file under the final name, or fails with
   // AlreadyExists, so a concurrent reader never observes a partially written secret.
   const create: ServerSecretStore["Service"]["create"] = (name, value) =>
-    resolveSecretPath(name).pipe(Effect.flatMap((secretPath) => createAt(name, secretPath, value)));
+    resolveSecretPath(name).pipe(
+      Effect.flatMap((secretPath) => {
+        const copy = Uint8Array.from(value);
+        return withTrackedMutation(
+          name,
+          () => createAt(name, secretPath, copy),
+          () => Option.some(copy),
+        );
+      }),
+    );
 
   const createAt = (name: string, secretPath: string, value: Uint8Array) =>
     crypto.uuidV4().pipe(
@@ -348,17 +419,22 @@ export const make = Effect.gen(function* () {
   const remove: ServerSecretStore["Service"]["remove"] = (name) =>
     resolveSecretPath(name).pipe(
       Effect.flatMap((secretPath) =>
-        fileSystem.remove(secretPath).pipe(
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.void
-              : Effect.fail(
-                  new SecretStoreRemoveError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
-          ),
+        withTrackedMutation(
+          name,
+          () =>
+            fileSystem.remove(secretPath).pipe(
+              Effect.catch((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.void
+                  : Effect.fail(
+                      new SecretStoreRemoveError({
+                        resource: `secret ${name}`,
+                        cause,
+                      }),
+                    ),
+              ),
+            ),
+          () => Option.none(),
         ),
       ),
       Effect.withSpan("ServerSecretStore.remove"),

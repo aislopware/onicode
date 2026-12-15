@@ -577,9 +577,17 @@ const walker = (schema: JsonObject) => {
   };
 };
 
-/** An input schema's top-level keys and their types on one line, nested objects as `{…}`. */
-export const inputShapeLine = (schema: JsonObject): string => {
-  const brief = walker(schema)<[nested: boolean]>((node, next, nested) => {
+/**
+ * An input schema's top-level keys and their types on one line. Nested objects collapse to `{…}`
+ * once past `expandDepth` (default `0`, so signatures stay single-level while decode hints can
+ * expand one nested level).
+ */
+export const inputShapeLine = (
+  schema: JsonObject,
+  options?: { readonly expandDepth?: number },
+): string => {
+  const expandDepth = options?.expandDepth ?? 0;
+  const brief = walker(schema)<[depth: number]>((node, next, depth) => {
     const constant = constOf(node);
     if (constant !== undefined) return literal(constant);
     if (Array.isArray(node.enum)) return node.enum.map(literal).join(" | ");
@@ -587,25 +595,25 @@ export const inputShapeLine = (schema: JsonObject): string => {
     if (Array.isArray(variants))
       return [
         ...new Set(
-          variants.filter((variant) => !nonFinite(variant)).map((variant) => next(variant, nested)),
+          variants.filter((variant) => !nonFinite(variant)).map((variant) => next(variant, depth)),
         ),
       ].join(" | ");
     if (node.type === "array") {
-      const item = next(node.items, true);
+      const item = next(node.items, depth + 1);
       return item.includes(" ") && !item.startsWith("{") ? `(${item})[]` : `${item}[]`;
     }
     if (listsKeys(node)) {
-      if (nested) return "{…}";
+      if (depth > expandDepth) return "{…}";
       const required = new Set(Array.isArray(node.required) ? node.required : []);
       const fields = Object.entries(node.properties).map(
         ([key, value]) =>
-          `${propertyKey(key)}${required.has(key) ? "" : "?"}: ${next(value, true)}`,
+          `${propertyKey(key)}${required.has(key) ? "" : "?"}: ${next(value, depth + 1)}`,
       );
       return `{ ${fields.join("; ")} }`;
     }
     return typeName(node) ?? "unknown";
   });
-  return brief(schema, false);
+  return brief(schema, 0);
 };
 
 /** A key's type is left out when it is a string, or anything at all; the section's header says so. */
