@@ -151,7 +151,6 @@ import {
   ComposerDictationButton,
   ComposerDictationCancelAction,
   ComposerDictationError,
-  ComposerDictationLevelPill,
   VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
@@ -590,15 +589,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       : undefined;
   const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, messages);
   const isRecordingDictation = voiceInput.state.phase === "recording";
-  // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
-  // placeholder. A draft that already had text stays readable, and its level floats above instead.
-  const dictationCoversDraft =
-    !voiceInput.draftHadText &&
-    (isRecordingDictation ||
-      voiceInput.state.phase === "transcribing" ||
-      voiceInput.state.phase === "post-processing");
-  const dictationLevelFloats =
-    voiceInput.draftHadText && (isRecordingDictation || voiceInput.state.phase === "transcribing");
+  const showDictationLevel =
+    isRecordingDictation ||
+    voiceInput.state.phase === "transcribing" ||
+    voiceInput.state.phase === "post-processing";
+  const dictationCoversDraft = showDictationLevel && !voiceInput.draftHadText;
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
@@ -1057,10 +1052,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               error={composerMenu.error}
               onSelect={composerMenu.onSelect}
             />
-          </ComposerPopoverAnchor>
-        ) : dictationLevelFloats ? (
-          <ComposerPopoverAnchor passthrough>
-            <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
           </ComposerPopoverAnchor>
         ) : null}
 

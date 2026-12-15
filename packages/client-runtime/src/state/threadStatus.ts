@@ -47,13 +47,19 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
   return completedAtMs > lastVisitedAtMs;
 }
 
-export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
+export function resolveThreadRequest(thread: ThreadListStatusInput) {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
   }
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return "input";
   }
+  return null;
+}
+
+export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
+  const request = resolveThreadRequest(thread);
+  if (request) return request;
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {

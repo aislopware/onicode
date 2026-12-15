@@ -1,19 +1,15 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ThreadId,
-} from "@onicode/contracts";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts";
+import { resolveThreadRequest } from "@onicode/client-runtime/state/thread-status";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
 import { Fragment } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
-import { useSideChats } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { useConfirmDeleteSideChat } from "../home/useThreadListActions";
 import type { ThreadInspectorTarget } from "./thread-inspector-navigation";
@@ -24,20 +20,15 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
  * answered from the phone; a long press deletes one.
  */
 export function ThreadSideChatsRow(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
-  const sideChats = useSideChats({ environmentId: props.environmentId, threadId: props.threadId });
-  if (sideChats.length === 0) return null;
-  return <SideChats environmentId={props.environmentId} sideChats={sideChats} />;
-}
-
-function SideChats(props: {
-  readonly environmentId: EnvironmentId;
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
+  readonly onClose?: () => void;
 }) {
+  const { sideChats } = props;
   const openLinkedThread = useOpenLinkedThread();
-  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const canOperate = useEnvironmentScope(
+    sideChats[0]?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
   const navigation = useNavigation();
   const routeKey = useRoute().key;
   const confirmDeleteSideChat = useConfirmDeleteSideChat((sideChat) => {
@@ -59,10 +50,20 @@ function SideChats(props: {
   return (
     <View
       className={cn(
-        "flex-row items-center gap-2 py-2 pl-4",
-        Platform.OS === "android" ? "bg-thread-canvas" : "bg-screen",
+        "flex-row items-center gap-2 bg-thread-canvas",
+        props.onClose ? "pl-1" : "py-2 pl-4",
       )}
     >
+      {props.onClose ? (
+        <Pressable
+          accessibilityLabel={gt`Close`}
+          accessibilityRole="button"
+          className="size-10 items-center justify-center active:opacity-70"
+          onPress={props.onClose}
+        >
+          <SymbolView name="xmark" size={12} tintColorClassName="accent-foreground-muted" />
+        </Pressable>
+      ) : null}
       <SymbolView
         name="bubble.left.and.bubble.right"
         size={12}
@@ -73,13 +74,8 @@ function SideChats(props: {
       </Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1">
         <View className="flex-row gap-1 pr-4">
-          {props.sideChats.map((sideChat) => {
-            const needs =
-              sideChat.hasPendingApprovals || sideChat.pendingSubagentRequest === "approval"
-                ? "approval"
-                : sideChat.hasPendingUserInput || sideChat.pendingSubagentRequest
-                  ? "input"
-                  : null;
+          {sideChats.map((sideChat) => {
+            const needs = resolveThreadRequest(sideChat);
             const chip = (
               <Pressable
                 accessibilityRole="button"
@@ -99,12 +95,21 @@ function SideChats(props: {
                     confirmDeleteSideChat(sideChat);
                   }
                 }}
-                onPress={() =>
-                  openLinkedThread({ environmentId: props.environmentId, threadId: sideChat.id })
-                }
+                onPress={() => {
+                  props.onClose?.();
+                  openLinkedThread({
+                    environmentId: sideChat.environmentId,
+                    threadId: sideChat.id,
+                  });
+                }}
               >
                 {needs === null ? null : (
-                  <View className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-foreground" />
+                  <View
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      needs === "approval" ? "bg-warning-foreground" : "bg-adaptive-indigo-600-300",
+                    )}
+                  />
                 )}
                 <Text className="shrink text-xs text-foreground" numberOfLines={1}>
                   {sideChat.title}

@@ -9317,3 +9317,4 @@ b0382829b7	take	Kept Onicode test harness fields pickedEnvironmentId and orchest
 b0884d0ced	take	perf(server): coloured terminal output skips the history sanitizer's parser (#55133)
 0a88188124	take	Dropped mobile-nitro/patch; ported dynamic gutterWidth for 5+ digit line numbers to classic RN review diff and source views
 4d937cb41a	skip	mobile-nitro only; classic RN twin ported in #3640 (7f32f38ca2)
+7f32f38ca2	take	Dropped mobile-nitro hunks; omitted removed guest pendingGuestMessageCount and ThreadGuestShareBar; preserved Stack spansRail, ThreadTasksRow, account-pool selector, and stepDownRuntimeMode; regenerated mobile i18n catalogs
