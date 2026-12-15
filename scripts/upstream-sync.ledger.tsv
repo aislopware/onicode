@@ -10021,3 +10021,4 @@ e79ff1d7d2	take	fix(shared): preview GLSL, WGSL, HLSL and Metal shaders as text 
 02a304a369	take	Ported desktop --base-dir home-unavailable dialog with re-hashed Onicode i18n keys across all 11 locales
 aa04196e0c	take	Ported Pipfile/Tiltfile markdownLinks keeping folder link tests
 79f6d694ee	take	Ported bounded parent history reads on side-chat start with Cold Payloads hydrateAndDecodeTurnItemRows and sideConversationRunIds preservation
+42b7c759a7	take	Ported readable provider account initials omitting mobile-nitro and ModelPickerSidebar while adapting ProviderModelPicker
