@@ -9770,3 +9770,4 @@ f5ddf59a31	take	fix(web): Files panel retries a save that failed while disconnec
 0bfb0baf93	take	Upgraded GT to 12.0.0-samsara.21 across all 3 surfaces and Onicode-only files
 cafe3870bd	take	Remapped cloud/bootService to service/bootService and rebranded SERVICE_UNIT_LAUNCHER_COPY to onicode
 aa63ac3d70	take	Consolidated server integration tests preserving PR #966 taskStatus({ taskId }) and PR #1163 Claude/delegated/launch regression coverage
+187c9b3cf4	take	perf(web): preview annotation speech no longer re-renders on streaming shell ticks (#56117)
