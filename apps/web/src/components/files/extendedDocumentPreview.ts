@@ -949,6 +949,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \fontfile encodes the font's file name instead.
   const fontCodePages = new Map<number, TextDecoder>();
   const fonts = new Map<number, TextDecoder>();
+  // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
+  const symbolFonts = new Set<number>();
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -1055,7 +1057,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     checkSize();
   };
   const emitByte = (value: number) => {
-    if (fallback > 0) fallback--;
+    const bullet =
+      state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
+    if (bullet) emit(bullet);
+    else if (fallback > 0) fallback--;
     else if (!hidden()) {
       startParagraph();
       encoded[encodedLength++] = value;
@@ -1166,6 +1171,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         if (state.fontTable) {
           fontCodePages.delete(arg);
           fonts.delete(arg);
+          symbolFonts.delete(arg);
         }
       } else if (word === "fcharset" && state.fontTable) {
         const label = (
@@ -1191,6 +1197,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         )[arg];
         if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
         else if (arg === 1) fonts.delete(state.font);
+        else if (arg === 2) symbolFonts.add(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
