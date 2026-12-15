@@ -439,3 +439,91 @@ it.effect("emits the backfill trigger when reclaiming pages freed by cold-payloa
     ),
   ),
 );
+
+it.effect(
+  "emits storage.reclaim_blocked with span annotations and throttles scheduled repeats when auto_vacuum is disabled",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.unsafe("PRAGMA auto_vacuum = NONE");
+      yield* sql`VACUUM`;
+      assert.deepEqual(yield* sql`PRAGMA auto_vacuum`, [{ auto_vacuum: 0 }]);
+
+      yield* sql`CREATE TABLE blocked_discarded (value BLOB)`;
+      yield* sql`INSERT INTO blocked_discarded VALUES (zeroblob(1048576))`;
+      yield* sql`DROP TABLE blocked_discarded`;
+
+      const beforeFree = yield* freePages;
+      const pageSize =
+        (yield* sql<{ readonly page_size: number }>`PRAGMA page_size`)[0]?.page_size ?? 4096;
+      assert.isAbove(beforeFree, 0);
+
+      const sentCounts: Array<{
+        readonly name: string;
+        readonly value: number;
+        readonly attributes: Record<string, string | boolean>;
+      }> = [];
+      const metricSink: FeatureMetrics.SentryMetricsApi = {
+        count: (name, value, { attributes }) => sentCounts.push({ name, value, attributes }),
+        distribution: () => {},
+      };
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const storage = yield* DatabaseStorage.DatabaseStorage;
+        const reclaim = storage.reclaim.pipe(
+          Effect.withTracer(tracer),
+          Effect.withTracerEnabled(true),
+        );
+        yield* reclaim;
+        // Immediate repeat inside the 6-hour throttle window still annotates the span without re-emitting.
+        yield* reclaim;
+        assert.lengthOf(sentCounts, 1);
+        // Advancing 5 hours keeps the 6-hour throttle active even across background 1-minute ticks.
+        yield* TestClock.adjust("5 hours");
+        assert.lengthOf(sentCounts, 1);
+        // Advancing past 6 hours allows the scheduled metric to report again.
+        yield* TestClock.adjust("2 hours");
+        yield* reclaim;
+      }).pipe(
+        Effect.provide(DatabaseStorage.layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metricSink),
+      );
+
+      // Freelist remains intact because online VACUUM must never run automatically.
+      assert.strictEqual(yield* freePages, beforeFree);
+      assert.lengthOf(spans, 3);
+      for (const span of [spans[0], spans[1], spans[2]]) {
+        assert.strictEqual(span?.attributes.get("db.reclaim_blocked_reason"), "auto_vacuum_none");
+        assert.strictEqual(span?.attributes.get("db.reclaimable_bytes"), beforeFree * pageSize);
+        assert.strictEqual(span?.attributes.get("db.reclaimed_bytes"), 0);
+      }
+      assert.deepStrictEqual(sentCounts, [
+        {
+          name: "storage.reclaim_blocked",
+          value: 1,
+          attributes: { reason: "auto_vacuum_none", trigger: "scheduled" },
+        },
+        {
+          name: "storage.reclaim_blocked",
+          value: 1,
+          attributes: { reason: "auto_vacuum_none", trigger: "scheduled" },
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        ProjectionMaintenance.layer.pipe(
+          Layer.provideMerge(Sqlite.layerMemory),
+          Layer.provideMerge(testConfig),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+);

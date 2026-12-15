@@ -987,6 +987,15 @@ export const storageReclaimedBytes = distribution(
   },
 );
 
+export const storageReclaimBlocked = counter(
+  "storage.reclaim_blocked",
+  "Database reclaim passes blocked because auto_vacuum is disabled and requires offline compaction.",
+  {
+    reason: ["auto_vacuum_none"],
+    trigger: ["scheduled", "backfill"],
+  },
+);
+
 export const storageAgyGcFamilies = counter(
   "storage.agy_gc_families",
   "Antigravity session families evaluated by retention garbage collection.",
@@ -1107,6 +1116,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   storageColdBatches,
   storageColdHydrateMs,
   storageReclaimedBytes,
+  storageReclaimBlocked,
   storageAgyGcFamilies,
   storageAgyGcBytes,
   storageCleanupBytes,

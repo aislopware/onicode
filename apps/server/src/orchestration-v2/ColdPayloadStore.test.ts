@@ -156,12 +156,42 @@ describe("ColdPayloadStore", () => {
 
     // Attachment reference detector mirrors runAttachmentIds + message attachments.
     assert.isTrue(
-      turnItemPayloadHasAttachmentReference('{"output":{"htmlRender":{"attachmentId":"a"}}}'),
+      turnItemPayloadHasAttachmentReference(
+        '{"type":"dynamic_tool","output":{"htmlRender":{"attachmentId":"a"}}}',
+      ),
     );
-    assert.isTrue(turnItemPayloadHasAttachmentReference(`{"output":{"${MCP_APP_OUTPUT_KEY}":{}}}`));
-    assert.isTrue(turnItemPayloadHasAttachmentReference('{"toolName":"preview_recording_stop"}'));
-    assert.isTrue(turnItemPayloadHasAttachmentReference('{"toolName":"run_code","output":"hi"}'));
-    assert.isTrue(turnItemPayloadHasAttachmentReference('{"output":{"attachmentId":"att-1"}}'));
+    assert.isTrue(
+      turnItemPayloadHasAttachmentReference(
+        `{"type":"dynamic_tool","output":{"${MCP_APP_OUTPUT_KEY}":{}}}`,
+      ),
+    );
+    assert.isTrue(
+      turnItemPayloadHasAttachmentReference(
+        '{"type":"dynamic_tool","toolName":"preview_recording_stop"}',
+      ),
+    );
+    // Plain run_code items compact because cold stubs preserve toolName for runAttachmentIds hydration.
+    assert.isFalse(
+      turnItemPayloadHasAttachmentReference(
+        '{"type":"dynamic_tool","toolName":"run_code","output":"hi"}',
+      ),
+    );
+    // Non-attachment item types compact even when their text mentions htmlRender, run_code, or attachmentId.
+    assert.isFalse(
+      turnItemPayloadHasAttachmentReference(
+        '{"type":"command_execution","output":"rg htmlRender run_code \\"attachmentId\\" attachmentsByQuestionId"}',
+      ),
+    );
+    assert.isFalse(
+      turnItemPayloadHasAttachmentReference(
+        '{"type":"reasoning","text":"checking htmlRender and oniMcpApp handling"}',
+      ),
+    );
+    assert.isTrue(
+      turnItemPayloadHasAttachmentReference(
+        '{"type":"dynamic_tool","output":{"attachmentId":"att-1"}}',
+      ),
+    );
     assert.isTrue(
       turnItemPayloadHasAttachmentReference(
         '{"type":"user_input_request","questionAnswer":{"attachmentsByQuestionId":{"q1":[{"id":"a1"}]}}}',
@@ -409,11 +439,11 @@ describe("ColdPayloadStore", () => {
             ('item:broken:cmd', ${threadSame}, 2, 'command_execution', 'completed', ${oldIso}, ${brokenCmdPayload}, 0),
             ('item:valid:same', ${threadSame}, 3, 'command_execution', 'completed', ${oldIso}, ${validSamePayload}, 0),
             ('item:valid:other', ${threadOther}, 1, 'command_execution', 'completed', ${oldIso}, ${validOtherPayload}, 0),
-            ('item:excl:runcode', ${threadExcludedOnly}, 1, 'dynamic_tool', 'completed', ${oldIso}, ${JSON.stringify(
+            ('item:excl:recording', ${threadExcludedOnly}, 1, 'dynamic_tool', 'completed', ${oldIso}, ${JSON.stringify(
               {
-                id: "item:excl:runcode",
+                id: "item:excl:recording",
                 type: "dynamic_tool",
-                toolName: "run_code",
+                toolName: "preview_recording_stop",
                 output: "r".repeat(700),
               },
             )}, 0),
@@ -457,7 +487,7 @@ describe("ColdPayloadStore", () => {
         assert.strictEqual(byId.get("item:broken:cmd"), brokenCmdPayload);
         assert.isTrue(isColdStubJson(byId.get("item:valid:same")!));
         assert.isTrue(isColdStubJson(byId.get("item:valid:other")!));
-        assert.isFalse(isColdStubJson(byId.get("item:excl:runcode")!));
+        assert.isFalse(isColdStubJson(byId.get("item:excl:recording")!));
         assert.isFalse(isColdStubJson(byId.get("item:excl:attid")!));
         assert.isFalse(isColdStubJson(byId.get("item:excl:qatt")!));
         assert.isFalse(isColdStubJson(byId.get("item:excl:useratt")!));
@@ -845,6 +875,88 @@ describe("ColdPayloadStore", () => {
           cjkEligibleNode,
         );
         assert.strictEqual(nodeById.get("node:cjk:short"), cjkShortNode);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect(
+    "compacts plain run_code items (preserving toolName on the stub) and non-dynamic_tool items mentioning attachment keywords",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const now = DateTime.makeUnsafe("2026-10-20T00:00:00.000Z");
+        const oldIso = "2026-10-01T00:00:00.000Z";
+        const threadId = "thread:cold-runcode-and-cmd";
+
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          )
+          VALUES (
+            ${threadId}, 'proj:runcode', 'Run code thread', 'antigravity', 'full-access', 'default',
+            ${oldIso}, ${oldIso}, '{}'
+          )
+        `;
+
+        const runCodePayload = JSON.stringify({
+          id: "item:runcode:plain",
+          threadId,
+          type: "dynamic_tool",
+          toolName: "mcp__onicode__run_code",
+          startedAt: oldIso,
+          output: { stdout: "script output ".repeat(80) },
+        });
+        const runCodeWithAttachmentPayload = JSON.stringify({
+          id: "item:runcode:attach",
+          threadId,
+          type: "dynamic_tool",
+          toolName: "mcp__onicode__run_code",
+          startedAt: oldIso,
+          output: { images: [{ attachmentId: "att-keep-hot" }], pad: "x".repeat(800) },
+        });
+        const cmdMentioningKeywords = JSON.stringify({
+          id: "item:cmd:keywords",
+          threadId,
+          type: "command_execution",
+          startedAt: oldIso,
+          input: "rg htmlRender",
+          output: `matched htmlRender, ${MCP_APP_OUTPUT_KEY}, "attachmentId", run_code: ${"z".repeat(800)}`,
+        });
+
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json, inline_work_output
+          )
+          VALUES
+            ('item:runcode:plain', ${threadId}, 1, 'dynamic_tool', 'completed', ${oldIso}, ${runCodePayload}, 0),
+            ('item:runcode:attach', ${threadId}, 2, 'dynamic_tool', 'completed', ${oldIso}, ${runCodeWithAttachmentPayload}, 0),
+            ('item:cmd:keywords', ${threadId}, 3, 'command_execution', 'completed', ${oldIso}, ${cmdMentioningKeywords}, 0)
+        `;
+
+        const compacted = yield* compactColdPayloads(sql, { coldPayloadsAfterDays: 7, now });
+        assert.strictEqual(compacted.compactedTurnItems, 2);
+        assert.strictEqual(compacted.verifyFailedCount, 0);
+
+        const rows = yield* sql<{ readonly turn_item_id: string; readonly payload_json: string }>`
+          SELECT turn_item_id, payload_json FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId}
+        `;
+        const byId = new Map(rows.map((row) => [row.turn_item_id, row.payload_json]));
+        const runCodeStub = byId.get("item:runcode:plain")!;
+        assert.isTrue(isColdStubJson(runCodeStub));
+        // Stub retains toolName so ProjectionStore.runAttachmentIds still matches '%run_code%' and hydrates on demand.
+        assert.include(runCodeStub, '"toolName":"mcp__onicode__run_code"');
+        assert.isFalse(isColdStubJson(byId.get("item:runcode:attach")!));
+        assert.isTrue(isColdStubJson(byId.get("item:cmd:keywords")!));
+
+        assert.strictEqual(
+          yield* hydrateColdPayload(sql, runCodeStub, { threadId }),
+          runCodePayload,
+        );
+        assert.strictEqual(
+          yield* hydrateColdPayload(sql, byId.get("item:cmd:keywords")!, { threadId }),
+          cmdMentioningKeywords,
+        );
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });
