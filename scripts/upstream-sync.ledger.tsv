@@ -9385,3 +9385,4 @@ fadb0da036	take	fix(shared): sandbox citations with Windows backslashes open the
 ba1c1de32f	take	ported Subagents panel toggle from Lineage + 1 web i18n key across 11 locales
 103704d80d	take	merged agy login --status cliEmail dedup into PR #1012 antigravityUsageLimits.ts preserving accessGate/allowKeyringFallback/MacOsKeychain/staleProfileToken/fellBackToKeyring/usesSharedKeyring; 171/171 PASS
 81734545b2	take	renumbered upstream 137_EffectClaimIndex to 166_EffectClaimIndex (after PR #1163 165_RestoreScheduledSessionRuns); updated Migrations.ts + reconcileV2PreviewMigration.test.ts; tests PASS
+c88b175b7c	take	fix(web): warn when a draft image edit cannot be saved (#55259)
