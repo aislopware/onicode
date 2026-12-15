@@ -134,12 +134,13 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
       url: canonicalizeGitCafePullRequestUrl(input.url),
     } satisfies ResolvedTarget;
   }
-  const fallbackRepository =
-    input.repository === undefined && input.host === undefined && project?.repositoryIdentity
+  // A bare number names a PR in the project's own repository.
+  const inputRepository =
+    input.repository ??
+    (project?.repositoryIdentity != null
       ? (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined)
-      : undefined;
-  const requestedRepository = input.repository ?? fallbackRepository;
-  if (requestedRepository === undefined || input.number === undefined) {
+      : undefined);
+  if (inputRepository === undefined || input.number === undefined) {
     return yield* new PullRequestTargetIncompleteError({});
   }
   if (
@@ -151,13 +152,13 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
   // Azure DevOps tools name the project's repository by its bare name, which no URL can be built
   // from, so it is read as the project's full repository path.
   const own =
-    project?.repositoryIdentity == null || requestedRepository.includes("/")
+    project?.repositoryIdentity == null || inputRepository.includes("/")
       ? null
       : pullRequestSyncKey(
           {
             projectId: project.id,
             host: input.host,
-            repository: requestedRepository,
+            repository: inputRepository,
             number: input.number,
           },
           project.repositoryIdentity,
@@ -167,7 +168,7 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
   if (host === undefined) {
     return yield* new PullRequestHostRequiredError({});
   }
-  const repository = (own?.repository ?? requestedRepository).toLowerCase();
+  const repository = (own?.repository ?? inputRepository).toLowerCase();
   // Without a URL, a public forge host says what shape its change request URLs take;
   // any other host is taken to run the project's own forge.
   const recognizedKind = sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind;
