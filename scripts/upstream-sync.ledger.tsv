@@ -9191,3 +9191,4 @@ e79fcd4f40	take	applied $.needsGlob inside Onicode holdsEveryToken helper while 
 c786eb8a55	take	fix(metrics): fake GitHub answers merge queue fields so the pull request panel renders (#54515)
 55534a3e84	take	kept Onicode { cwd: input.cwd } in isExecutableOnPath in discovery.ts
 915c74bbb2	take	moved Onicode suppressedSaves and protectedKey/unmountedCount eviction into composerDraftHistoryCache.ts, preserved PR #1145 replaceChangedRange/HistoryTransition in composerDraftHistory.ts, and updated retained composerContextUndo/composerDraftHistory tests
+d4a4ac1e65	take	fix(server): keep fork history pages stable across cache hits (#54872)
