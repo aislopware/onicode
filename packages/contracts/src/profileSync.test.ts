@@ -322,6 +322,7 @@ describe("profileSync contracts", () => {
       "loadBalancingEnabled",
       "loadBalancingWeights",
       "mathRenderingEnabled",
+      "openThreadsAtLastUserMessage",
       "persistComposerContextStrip",
       "proactivePanelsEnabled",
       "pullRequestLinksOpenInApp",

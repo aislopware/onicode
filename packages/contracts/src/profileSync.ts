@@ -470,6 +470,7 @@ export const CLIENT_SETTINGS_SYNC = {
   wordWrap: "shared",
   mathRenderingEnabled: "shared",
   sendShortcut: "shared",
+  openThreadsAtLastUserMessage: "shared",
 
   // Device-local (never synced — 34 fields)
   // Kept device-local so profile sync cannot remotely toggle outbound IP/weather requests or break older servers.
