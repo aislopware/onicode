@@ -22,6 +22,7 @@ import {
   preferredRemoteUrl,
   sourceControlDefinitions,
 } from "../sourceControl/sourceControlDefinitions.ts";
+import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
@@ -752,9 +753,13 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
 
   // Exits 1 when no key matches.
   const resolved = configResult.value.code === 0 ? configResult.value.stdout : "";
+  const version = resolved.split("\n").some((line) => /^remote\.[^ ]+\.url ?$/u.test(line))
+    ? yield* runGit(["version"])
+    : Option.none();
+  const emptyClears = version._tag === "Some" && gitVersionAtLeast(version.value.stdout, 46);
   const remotes = parseRemoteFetchUrls(
     remoteResult.value.stdout,
-    parseConfiguredRemoteUrls(resolved),
+    parseConfiguredRemoteUrls(resolved, emptyClears),
   );
   const remote = pickPrimaryRemote(remotes, resolved);
   if (!remote) {

@@ -19,12 +19,18 @@ function isPublicForgeRemote(remoteUrl: string): boolean {
 export const configuredRemoteUrlMayWin = (fetchUrl: string) => !isPublicForgeRemote(fetchUrl);
 
 /** Each remote's configured URL from `git config --get-regexp` output, before url.*.insteadOf. */
-export function parseConfiguredRemoteUrls(config: string): Map<string, string> {
+export function parseConfiguredRemoteUrls(config: string, emptyClears = false): Map<string, string> {
   const urls = new Map<string, string>();
   for (const line of config.split("\n")) {
-    const match = /^remote\.([^ ]+)\.url (.+)$/u.exec(line);
-    // Git fetches from the first of several configured URLs.
-    if (match?.[1] && match[2] && !urls.has(match[1])) urls.set(match[1], match[2]);
+    const match = /^remote\.([^ ]+)\.url(?: (.*))?$/u.exec(line);
+    if (!match?.[1]) continue;
+    // Git fetches from the first of several configured URLs; from Git 2.46 an empty value clears
+    // the ones before it.
+    if (!match[2]) {
+      if (emptyClears) urls.delete(match[1]);
+    } else if (!urls.has(match[1])) {
+      urls.set(match[1], match[2]);
+    }
   }
   return urls;
 }
