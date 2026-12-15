@@ -9387,3 +9387,4 @@ ba1c1de32f	take	ported Subagents panel toggle from Lineage + 1 web i18n key acro
 81734545b2	take	renumbered upstream 137_EffectClaimIndex to 166_EffectClaimIndex (after PR #1163 165_RestoreScheduledSessionRuns); updated Migrations.ts + reconcileV2PreviewMigration.test.ts; tests PASS
 c88b175b7c	take	fix(web): warn when a draft image edit cannot be saved (#55259)
 add994eab1	take	ported background compaction for delegate follow-ups; preserved PR #1136 heldNativeThreadIds/hold/activeState, createUnusedClaudeCompactionScanner (synced with synthetic assistant stop), detachClaudeCompactionTasks, and Orchestrator boolean return; 448/448 PASS
+494b53aa32	take	dropped 13 removed apps/marketing files; localized Linux extracted AppImage update message in DesktopUpdates.ts + 11 desktop locales; added extracted AppImage note in docs/user/install.md preserving Onicode better-update table and APT repo
