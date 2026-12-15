@@ -9311,3 +9311,5 @@ effb07eab1	take	take-adapted: migrated ClaudeAdapterV2.test.ts to AdapterHarness
 820ac892a5	take	perf(server): skip loading the previous run when paging workflow lists (#55128)
 6caf0e1865	take	take-adapted: remapped composerPromptHistory.{ts,test.ts} changes into packages/client-runtime/src/composerPromptHistory.{ts,test.ts} and updated synthetic review_comment fixture with required sectionId/startIndex/endIndex attributes
 fa77c500bf	take	Migrated ACP/Registry/Antigravity test suites to AdapterHarness+FakeAcpRuntime; preserved Onicode-only tests in *.onicode.test.ts; fixed FakeAcpRuntime.start resumeSessionId and cleared acpDelivered on rollbackThread
+6160dfcb4b	skip	Removed T3 feedback surface (FeedbackRequestCard.tsx absent)
+da95c8bb2e	skip	Kept Onicode remoteHeadTargets parser in GitVcsDriverCore.ts
