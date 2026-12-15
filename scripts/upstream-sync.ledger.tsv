@@ -10017,3 +10017,4 @@ f5cb41a6e9	take	Ported selected provider for async question answers omitting mob
 3df76bfda6	take	fix(web): Copy as CSV keeps &nbsp; table cells empty (#56865)
 d1fdac1c23	take	fix(web): keep the first draft image when another tab edits the prompt (#56835)
 3079a279ce	take	test(web): keybindings settings tests no longer time out on loaded CI runners (#56882)
+e79ff1d7d2	take	fix(shared): preview GLSL, WGSL, HLSL and Metal shaders as text (#56867)
