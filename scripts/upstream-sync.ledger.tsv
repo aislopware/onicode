@@ -9899,3 +9899,4 @@ aaf30df482	take	fix(web): the active right panel tab shows in Windows contrast t
 b5b53b97d9	take	perf(web): avoid splitting file paths on every tree sort comparison (#56419)
 d99ee43f0f	take	fix(web): keep the quote markers when copying inside a quote (#56413)
 59557c9706	take	perf(web): skip retry folding on chat updates without superseded attempts (#56423)
+68e71cd458	take	perf(web): collect diff folders without rebuilding each path (#56422)
