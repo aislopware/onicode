@@ -200,5 +200,9 @@
   "7b82ecc522028dbb": "Copiar imagem",
   "a99041bf11de0677": "Configuração do desktop",
   "4188ef53a7b02ef1": "Imagens",
-  "1cf3eda3c00343a1": "Se você extraiu um AppImage, altere o atalho para abrir o AppImage original ou instale o pacote .deb no Ubuntu ou Debian. Se usou um gerenciador de pacotes, atualize por ele."
+  "1cf3eda3c00343a1": "Se você extraiu um AppImage, altere o atalho para abrir o AppImage original ou instale o pacote .deb no Ubuntu ou Debian. Se usou um gerenciador de pacotes, atualize por ele.",
+  "c38ec1ad5100c82e": "Atualização manual necessária",
+  "48a865d025f0e2fe": ["O Onicode ", ["version"], " está disponível."],
+  "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
+  "9836bb67559ddebc": "Abrir página de downloads"
 }

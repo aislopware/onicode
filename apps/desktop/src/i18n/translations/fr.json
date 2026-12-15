@@ -204,5 +204,9 @@
   "7b82ecc522028dbb": "Copier l’image",
   "a99041bf11de0677": "Configuration du bureau",
   "4188ef53a7b02ef1": "Images",
-  "1cf3eda3c00343a1": "Si vous avez extrait une AppImage, faites pointer votre raccourci vers le fichier AppImage d’origine ou installez le paquet .deb sous Ubuntu ou Debian. Si vous avez utilisé un gestionnaire de paquets, passez par celui-ci pour les mises à jour."
+  "1cf3eda3c00343a1": "Si vous avez extrait une AppImage, faites pointer votre raccourci vers le fichier AppImage d’origine ou installez le paquet .deb sous Ubuntu ou Debian. Si vous avez utilisé un gestionnaire de paquets, passez par celui-ci pour les mises à jour.",
+  "c38ec1ad5100c82e": "Mise à jour manuelle requise",
+  "48a865d025f0e2fe": ["Onicode ", ["version"], " est disponible."],
+  "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
+  "9836bb67559ddebc": "Voir les téléchargements"
 }

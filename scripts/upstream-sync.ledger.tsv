@@ -9390,3 +9390,4 @@ add994eab1	take	ported background compaction for delegate follow-ups; preserved 
 494b53aa32	take	dropped 13 removed apps/marketing files; localized Linux extracted AppImage update message in DesktopUpdates.ts + 11 desktop locales; added extracted AppImage note in docs/user/install.md preserving Onicode better-update table and APT repo
 5c4f10b6c1	take	ported single Intl.Collator reuse in WorkspaceEntries.ts; kept Onicode's existing natural-order test in WorkspaceEntries.test.ts
 f4947e0561	take	perf(shared): streamed text finds its run without scanning every run (#55291)
+03e252428e	take	Adapted extracted AppImage manual-update flow for single-channel better-update feed, Onicode branding/icons, and 11-locale GT catalogs

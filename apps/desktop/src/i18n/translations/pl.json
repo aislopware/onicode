@@ -197,5 +197,9 @@
   "7b82ecc522028dbb": "Kopiuj obraz",
   "a99041bf11de0677": "Konfiguracja pulpitu",
   "4188ef53a7b02ef1": "Obrazy",
-  "1cf3eda3c00343a1": "Jeśli plik AppImage został rozpakowany, zmień cel skrótu na oryginalny plik AppImage lub zainstaluj pakiet .deb w Ubuntu lub Debianie. Jeśli do instalacji użyto menedżera pakietów, użyj go też do aktualizacji."
+  "1cf3eda3c00343a1": "Jeśli plik AppImage został rozpakowany, zmień cel skrótu na oryginalny plik AppImage lub zainstaluj pakiet .deb w Ubuntu lub Debianie. Jeśli do instalacji użyto menedżera pakietów, użyj go też do aktualizacji.",
+  "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
+  "48a865d025f0e2fe": ["Dostępny jest Onicode ", ["version"], "."],
+  "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
+  "9836bb67559ddebc": "Otwórz stronę pobierania"
 }

@@ -201,5 +201,9 @@
   "7b82ecc522028dbb": "Kopiera bild",
   "a99041bf11de0677": "Skrivbordskonfiguration",
   "4188ef53a7b02ef1": "Bilder",
-  "1cf3eda3c00343a1": "Om du har packat upp en AppImage kan du ändra genvägen så att den öppnar den ursprungliga AppImage-filen eller installera .deb-paketet på Ubuntu eller Debian. Om du använde en pakethanterare ska du uppdatera via den."
+  "1cf3eda3c00343a1": "Om du har packat upp en AppImage kan du ändra genvägen så att den öppnar den ursprungliga AppImage-filen eller installera .deb-paketet på Ubuntu eller Debian. Om du använde en pakethanterare ska du uppdatera via den.",
+  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
+  "48a865d025f0e2fe": ["Onicode ", ["version"], " är tillgänglig."],
+  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
+  "9836bb67559ddebc": "Öppna nedladdningssidan"
 }

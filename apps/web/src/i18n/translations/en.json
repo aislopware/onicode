@@ -25575,5 +25575,9 @@
   "a1cf50ddc345b7f3": "Search archived threads",
   "17465962a6b31078": "No matching archived threads",
   "bf48d23c0e9359d6": "Try another title, project, or environment.",
-  "dff03ea9a1e7f90c": "Close right panel"
+  "dff03ea9a1e7f90c": "Close right panel",
+  "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+  "c38ec1ad5100c82e": "Manual update required",
+  "bfd4ecb7c3b3287e": "Open downloads",
+  "430e1cb20d083490": ["Update Onicode to ", ["version"], " manually on this machine."]
 }
