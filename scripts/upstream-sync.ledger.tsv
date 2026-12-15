@@ -9323,3 +9323,4 @@ b0884d0ced	take	perf(server): coloured terminal output skips the history sanitiz
 6c5d94519e	take	perf(web): skip unnecessary passes when building chat rows (#53975)
 b3ecdeb7f1	take	fix(web): keep sibling numbering when indenting selected nested list items (#55149)
 ef79c29c7a	take	Adapted TABLE_PARTS guard onto Onicode IMPLIED_END parser; kept Onicode test cases
+ced6b8caa8	take	fix(tailscale): `onicode serve --tailscale-serve` keeps the tailnet pairing QR when its Serve route already exists (#55150)
