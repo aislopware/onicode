@@ -9478,3 +9478,4 @@ e6d44cecc2	take	Added searchedFile root guard preserving Onicode parseInlineGrep
 059bbc1497	take	Ported concurrent FETCH_HEAD race fix with refs/onicode/fetch-ref/
 8d445f5420	take	perf(server): resolve Windows server process names via FFI instead of tasklist (#55430)
 a8d73480d3	take	Ported Ctrl+Shift+comma/period effort keybindings preserving shortcutKeyMatchRank and prose docs/user/keybindings.md
+61078d8080	take	Ported TurnItemFoldPlanningIndexes as Migration 168 preserving Cold Payloads cold_stub_json/hydrateAssistantFoldRows/payloadField and inline_work_output <> 1
