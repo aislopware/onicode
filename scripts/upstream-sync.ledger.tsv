@@ -10012,3 +10012,4 @@ f5cb41a6e9	take	Ported selected provider for async question answers omitting mob
 535237db2b	take	Ported macOS ONNX Runtime dylib dedupe keeping secret-broker and Approver test
 49ead5c093	take	Ported voice dictionary and cloud speech accessible labels across all 11 locales
 863b413d83	take	Ported GitLab configured publish host RPC preserving bg-muted and ws.ts layout
+773f31da5a	take	Ported pytest/mypy/Python warning terminal links
