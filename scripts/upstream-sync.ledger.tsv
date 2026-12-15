@@ -9271,3 +9271,4 @@ d941bc89d7	skip	Removed apps/mobile-nitro surface; classic RN already routes rem
 f0378d9fbf	take	Moved Onicode inline ThreadDetailsControl toggle above expanded list
 f16f82a2cf	take	perf(client-runtime): skip interleaving history pages that share no rows (#55082)
 8f36f38c16	skip	Removed apps/mobile-nitro surface; classic RN ThreadFeed uses recycleItems=false with stable keys
+f1fd93f684	take	Applied cleanly; preserved SidebarChromeHeader without isElectron and verified React Compiler sidebar render isolation test
