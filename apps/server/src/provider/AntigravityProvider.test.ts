@@ -141,6 +141,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -159,6 +160,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -1084,6 +1086,74 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       });
       yield* Fiber.join(refresh);
       expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+    }),
+  );
+
+  it.effect("never publishes the previous account's limits under a new session email", () =>
+    Effect.gen(function* () {
+      let email: string | undefined;
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => email),
+        probeUsage: Effect.sync(() => ({
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          cliEmail: email,
+          windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: email ? 20 : 75 }],
+        })),
+      });
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+      yield* harness.initialize;
+      expect((yield* initial)?.usageLimits?.windows[0]?.usedPercent).toBe(75);
+
+      email = "new@example.com";
+      const check = yield* Deferred.make<EffectAcpSchema.InitializeResponse>();
+      yield* Ref.set(harness.probe, Deferred.await(check));
+      const changed = yield* (yield* harness.nextPublish((s) => s.auth.email === email)).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const fresh = yield* harness.nextPublish(
+        (s) => s.usageLimits?.windows[0]?.usedPercent === 20,
+      );
+      yield* harness.provider.onSessionStarted(started);
+      yield* TestClock.adjust(0);
+      yield* Deferred.succeed(check, initializeResult);
+      expect((yield* Fiber.join(changed))?.usageLimits).toBeUndefined();
+      expect((yield* fresh)?.auth.email).toBe(email);
+    }),
+  );
+
+  it.effect("keeps the CLI sign-in message and allows a manual refresh after signing back in", () =>
+    Effect.gen(function* () {
+      let email: string | undefined = "first@example.com";
+      let cached: string | undefined;
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => cached),
+        probeUsage: Effect.sync(() => {
+          cached = email;
+          return {
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            ...(email
+              ? {
+                  cliEmail: email,
+                  windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: 10 }],
+                }
+              : { windows: [], unavailable: { reason: "unsupported", message: "Sign in" } }),
+          };
+        }),
+      });
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+      yield* harness.initialize;
+      yield* initial;
+      const refresh = harness.provider.snapshot.refreshUsage!;
+      const signedOut = yield* harness.nextPublish((s) => !s.auth.email);
+      email = undefined;
+      yield* refresh({ fresh: true });
+      expect((yield* signedOut)?.usageLimits?.unavailable?.message).toBe("Sign in");
+      email = "second@example.com";
+      const back = yield* harness.nextPublish(
+        (s) => s.auth.email === email && !!s.usageLimits?.windows.length,
+      );
+      yield* refresh({ fresh: true });
+      expect((yield* back)?.auth.email).toBe(email);
     }),
   );
 

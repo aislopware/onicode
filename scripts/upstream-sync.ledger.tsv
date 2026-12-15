@@ -9549,3 +9549,4 @@ c02b8e489f	take	feat(github): trace the points each GraphQL query costs (#55618)
 55371183d9	take	fix(voice): preserve Bangla word spacing in automatic dictation (#55599)
 013fecb269	take	perf(server): use active shell index in searchableThreadCondition (#55606)
 9e6570e3cd	take	perf(shared): Unicode and CRLF command output take the fast path (#55610)
+9ef6409c5b	take	Merged agy 1.5.30 unified login, --log-file email, and SHA-256 retry preserving all PR #1012 Keychain/multi-account invariants and Onicode antigravityUsageEnvironment
