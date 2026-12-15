@@ -9388,3 +9388,4 @@ ba1c1de32f	take	ported Subagents panel toggle from Lineage + 1 web i18n key acro
 c88b175b7c	take	fix(web): warn when a draft image edit cannot be saved (#55259)
 add994eab1	take	ported background compaction for delegate follow-ups; preserved PR #1136 heldNativeThreadIds/hold/activeState, createUnusedClaudeCompactionScanner (synced with synthetic assistant stop), detachClaudeCompactionTasks, and Orchestrator boolean return; 448/448 PASS
 494b53aa32	take	dropped 13 removed apps/marketing files; localized Linux extracted AppImage update message in DesktopUpdates.ts + 11 desktop locales; added extracted AppImage note in docs/user/install.md preserving Onicode better-update table and APT repo
+5c4f10b6c1	take	ported single Intl.Collator reuse in WorkspaceEntries.ts; kept Onicode's existing natural-order test in WorkspaceEntries.test.ts
