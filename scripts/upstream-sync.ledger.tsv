@@ -9364,3 +9364,4 @@ dd972e6322	take	omitted removed guest request status; preserved Onicode text-war
 1dde99c27c	take	perf(acp-registry): back off provisional provider probes (#55160)
 4708551461	take	omitted removed runAcpMcpStdioBridge tests; verified AcpMcpStdioBridge fast-path error test
 8f1068c044	take	migrated Cursor & Muse suites to AdapterHarness + fake hosts; preserved Onicode-only Cursor MCP/SDK-patch tests, unified Onicode instructions/appContext checks, and Muse MCP/linking/compaction/outliving-subagent tests; 82/82 PASS
+b74d298a26	take	migrated Pi suites to AdapterHarness + FakePi testkit; adapted Onicode MCP server/extension names and valid PNG bytes; preserved 4 Onicode-only Pi tests (truncated PNG, missing/empty imported session, post-compaction/held-prompt memory notes); 131/131 PASS
