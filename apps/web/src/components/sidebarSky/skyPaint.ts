@@ -53,6 +53,7 @@ function mixHue(hue: number, target: number, amount: number): number {
 const solarOf = (atmosphere: SkyAtmosphere): SolarHours => ({
   sunriseHour: atmosphere.sunriseHour,
   sunsetHour: atmosphere.sunsetHour,
+  polarMode: atmosphere.polarMode,
 });
 
 /**
@@ -256,7 +257,7 @@ function bodyOf(scene: SkyScene) {
   };
 }
 
-function bodyVisibilityOf(atmosphere: SkyAtmosphere): number {
+export function bodyVisibilityOf(atmosphere: SkyAtmosphere): number {
   if (!atmosphere.live) return 1;
   return clamp(
     1 -
@@ -457,6 +458,8 @@ export function skyAtmosphereBackdropKey(atmosphere: SkyAtmosphere): string {
     atmosphere.thunder ? 1 : 0,
     rise,
     set,
+    atmosphere.polarMode ?? "",
+    atmosphere.utcOffsetSeconds ?? "",
   ].join(":");
 }
 
@@ -655,14 +658,14 @@ function paintStars(painter: Painter, scene: SkyScene, night: number, seconds: n
   }
 }
 
-function paintThunderLightning(painter: Painter, scene: SkyScene, seconds: number) {
-  if (!scene.atmosphere.thunder || scene.still) return;
+function paintThunderLightning(painter: Painter, scene: SkyScene, seconds: number): number {
+  if (!scene.atmosphere.thunder || scene.still) return 0;
   const slot = Math.floor(seconds / LIGHTNING_SLOT_SECONDS);
   const random = seededRandom(Math.imul(slot, 1_597_334_677) + 91);
-  if (random() > 0.65) return;
+  if (random() > 0.65) return 0;
   const offset = 2 + random() * (LIGHTNING_SLOT_SECONDS - 4);
   const age = seconds - (slot * LIGHTNING_SLOT_SECONDS + offset);
-  if (age < 0 || age > LIGHTNING_DURATION_SECONDS) return;
+  if (age < 0 || age > LIGHTNING_DURATION_SECONDS) return 0;
 
   // Natural double-pulse sheet lightning: bright first flash followed by a softer re-strike.
   const firstPulse = age < 0.16 ? Math.sin((Math.PI * age) / 0.16) : 0;
@@ -671,7 +674,7 @@ function paintThunderLightning(painter: Painter, scene: SkyScene, seconds: numbe
       ? 0.58 * Math.sin((Math.PI * (age - 0.19)) / (LIGHTNING_DURATION_SECONDS - 0.19))
       : 0;
   const strength = Math.max(firstPulse, secondPulse);
-  if (strength <= 0.02) return;
+  if (strength <= 0.02) return 0;
 
   const lx = scene.width * (0.24 + random() * 0.52);
   const drawBolt = random() < 0.62;
@@ -690,36 +693,40 @@ function paintThunderLightning(painter: Painter, scene: SkyScene, seconds: numbe
     oklch(0.82, 0.12, 275, (scene.dark ? 0.16 : 0.11) * strength),
   );
 
-  if (!drawBolt) return;
+  if (!drawBolt) return 18;
   const ridgeY = farRidgeAt(lx) + 3;
-  const bolt = new Path2D();
-  bolt.moveTo(lx, 13);
-  bolt.lineTo(lx + kinkA * 0.6, 22);
-  bolt.lineTo(lx + kinkB * 0.5, 29);
-  bolt.lineTo(lx + kinkA, 38);
-  bolt.lineTo(lx + kinkC * 0.7, 45);
-  bolt.lineTo(lx + kinkC, ridgeY);
-
-  const branch = new Path2D();
-  branch.moveTo(lx + kinkA, 38);
-  branch.lineTo(lx + kinkA + branchDir * 5.5, 45);
-  branch.lineTo(lx + kinkA + branchDir * 8, 51);
 
   painter.save();
   painter.lineCap = "round";
   painter.lineJoin = "round";
+
+  painter.beginPath();
+  painter.moveTo(lx, 13);
+  painter.lineTo(lx + kinkA * 0.6, 22);
+  painter.lineTo(lx + kinkB * 0.5, 29);
+  painter.lineTo(lx + kinkA, 38);
+  painter.lineTo(lx + kinkC * 0.7, 45);
+  painter.lineTo(lx + kinkC, ridgeY);
   painter.strokeStyle = oklch(0.86, 0.13, 272, 0.42 * strength);
   painter.lineWidth = 2.8;
-  painter.stroke(bolt);
-  painter.lineWidth = 1.6;
-  painter.stroke(branch);
+  painter.stroke();
   painter.strokeStyle = `rgb(255 255 255 / ${0.95 * strength})`;
   painter.lineWidth = 0.85;
-  painter.stroke(bolt);
+  painter.stroke();
+
+  painter.beginPath();
+  painter.moveTo(lx + kinkA, 38);
+  painter.lineTo(lx + kinkA + branchDir * 5.5, 45);
+  painter.lineTo(lx + kinkA + branchDir * 8, 51);
+  painter.strokeStyle = oklch(0.86, 0.13, 272, 0.42 * strength);
+  painter.lineWidth = 1.6;
+  painter.stroke();
   painter.strokeStyle = `rgb(255 255 255 / ${0.6 * strength})`;
   painter.lineWidth = 0.55;
-  painter.stroke(branch);
+  painter.stroke();
+
   painter.restore();
+  return 18;
 }
 
 function paintFarWeatherPrecipitation(painter: Painter, scene: SkyScene, seconds: number) {
@@ -783,6 +790,13 @@ function paintFarWeatherPrecipitation(painter: Painter, scene: SkyScene, seconds
   }
 }
 
+function traceRoundedRects(painter: Painter, rects: readonly number[]) {
+  painter.beginPath();
+  for (let i = 0; i < rects.length; i += 5) {
+    painter.roundRect(rects[i]!, rects[i + 1]!, rects[i + 2]!, rects[i + 3]!, rects[i + 4]!);
+  }
+}
+
 function paintClouds(
   painter: Painter,
   scene: SkyScene,
@@ -797,10 +811,12 @@ function paintClouds(
 
   const random = seededRandom(atmosphere.seed);
   const [lightness, chroma, hue] = palette.sky[4] ?? palette.farRidge;
-  const upperClouds = new Path2D();
-  const lowerClouds = new Path2D();
-  const topRims = new Path2D();
-  const undersides = new Path2D();
+  const shaded = atmosphere.cloudDarkness > 0.2;
+  const useBehindBody = behindBody !== "transparent";
+  const upperRects: number[] = [];
+  const lowerRects: number[] = [];
+  const rimRects: number[] = [];
+  const underRects: number[] = [];
 
   for (let cloud = 0; cloud < cloudCount; cloud++) {
     const isDeck = atmosphere.live && atmosphere.cloudCover > 0.6 && cloud % 2 === 0;
@@ -818,19 +834,33 @@ function paintClouds(
     const lap = scene.width + length + 56;
     const x = ((((random() * lap + speed * seconds) % lap) + lap) % lap) - length - 28;
     const rounding = thickness / 2;
-    const target = isDeck ? upperClouds : lowerClouds;
+    const target = isDeck ? upperRects : lowerRects;
     const bump1X = x + length * (0.12 + random() * 0.2);
     const bump1Len = length * (0.3 + random() * 0.25);
     const bump2X = x + length * (0.45 + random() * 0.2);
     const bump2Len = length * (0.2 + random() * 0.25);
 
-    target.roundRect(x, y, length, thickness, rounding);
-    target.roundRect(bump1X, y - thickness * 0.62, bump1Len, thickness, rounding);
-    target.roundRect(bump2X, y + thickness * 0.58, bump2Len, thickness, rounding);
+    target.push(
+      x,
+      y,
+      length,
+      thickness,
+      rounding,
+      bump1X,
+      y - thickness * 0.62,
+      bump1Len,
+      thickness,
+      rounding,
+      bump2X,
+      y + thickness * 0.58,
+      bump2Len,
+      thickness,
+      rounding,
+    );
 
-    if (atmosphere.cloudDarkness > 0.2) {
-      topRims.roundRect(bump1X, y - thickness * 0.68, bump1Len, thickness * 0.48, rounding * 0.5);
-      undersides.roundRect(
+    if (shaded) {
+      rimRects.push(bump1X, y - thickness * 0.68, bump1Len, thickness * 0.48, rounding * 0.5);
+      underRects.push(
         x + length * 0.08,
         y + thickness * 0.42,
         length * 0.84,
@@ -839,12 +869,6 @@ function paintClouds(
       );
     }
   }
-
-  painter.fillStyle = behindBody;
-  // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-  painter.fill(upperClouds);
-  // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-  painter.fill(lowerClouds);
 
   const cloudL = scene.dark
     ? clamp(lifted(scene, lightness) + 0.14 - 0.22 * atmosphere.cloudDarkness, 0.32, 0.95)
@@ -856,43 +880,56 @@ function paintClouds(
   const cloudH = mixHue(hue, atmosphere.thunder ? 268 : 246, atmosphere.cloudDarkness * 0.55);
   const baseAlpha = 0.22 + 0.38 * (1 - palette.night * 0.5) + 0.16 * atmosphere.cloudDarkness;
 
-  painter.fillStyle = oklch(cloudL, cloudC, cloudH, Math.min(0.7, baseAlpha * 0.78));
-  // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-  painter.fill(upperClouds);
-  painter.fillStyle = oklch(
-    Math.min(0.97, cloudL + 0.06),
-    cloudC,
-    cloudH,
-    Math.min(0.8, baseAlpha),
-  );
-  // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-  painter.fill(lowerClouds);
+  if (upperRects.length > 0) {
+    traceRoundedRects(painter, upperRects);
+    if (useBehindBody) {
+      painter.fillStyle = behindBody;
+      painter.fill();
+    }
+    painter.fillStyle = oklch(cloudL, cloudC, cloudH, Math.min(0.7, baseAlpha * 0.78));
+    painter.fill();
+  }
 
-  if (atmosphere.cloudDarkness > 0.2) {
+  if (lowerRects.length > 0) {
+    traceRoundedRects(painter, lowerRects);
+    if (useBehindBody) {
+      painter.fillStyle = behindBody;
+      painter.fill();
+    }
+    painter.fillStyle = oklch(
+      Math.min(0.97, cloudL + 0.06),
+      cloudC,
+      cloudH,
+      Math.min(0.8, baseAlpha),
+    );
+    painter.fill();
+  }
+
+  if (shaded) {
+    traceRoundedRects(painter, rimRects);
     painter.fillStyle = oklch(
       Math.min(0.96, cloudL + 0.18),
       cloudC * 0.5,
       cloudH,
       (scene.dark ? 0.26 : 0.36) * atmosphere.cloudDarkness,
     );
-    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-    painter.fill(topRims);
+    painter.fill();
 
     const underL = scene.dark ? Math.max(0.18, cloudL - 0.14) : Math.max(0.42, cloudL - 0.15);
+    traceRoundedRects(painter, underRects);
     painter.fillStyle = oklch(
       underL,
       Math.max(0.06, cloudC * 0.95),
       atmosphere.thunder ? 270 : 252,
       0.28 * atmosphere.cloudDarkness,
     );
-    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-    painter.fill(undersides);
+    painter.fill();
   }
 }
 
 function paintFogRibbons(painter: Painter, scene: SkyScene, palette: SkyPalette, seconds: number) {
   const { atmosphere } = scene;
-  if (atmosphere.fog <= 0.05) return;
+  if (atmosphere.fog <= 0.25) return;
   const random = seededRandom(atmosphere.seed + 303);
   const [fogL, fogC, fogH] = palette.sky[4] ?? palette.farRidge;
   const mistL = scene.dark
@@ -983,7 +1020,7 @@ function paintNearWeatherPrecipitation(
       painter.stroke();
     }
 
-    wantedFps = Math.max(wantedFps, atmosphere.rain >= 0.55 || atmosphere.thunder ? 20 : 16);
+    wantedFps = Math.max(wantedFps, atmosphere.rain >= 0.55 ? 12 : 10);
   }
 
   if (atmosphere.snow > 0.04) {
@@ -993,9 +1030,10 @@ function paintNearWeatherPrecipitation(
     const fallSpeed = 11 + 8 * atmosphere.snow;
     const spanY = SKY_HEIGHT + 12;
     const spanX = scene.width + 50;
+    const useBehindBody = behindBody !== "transparent";
 
-    const softPath = new Path2D();
-    const brightPath = new Path2D();
+    const softFlakes: number[] = [];
+    const brightFlakes: number[] = [];
     for (let flake = 0; flake < flakes; flake++) {
       const x0 = random() * spanX - 25;
       const y0 = random() * spanY;
@@ -1005,30 +1043,50 @@ function paintNearWeatherPrecipitation(
       const y = ((((y0 + seconds * fallSpeed * speedMul) % spanY) + spanY) % spanY) - 6;
       const sway = (2.2 + random() * 2.4) * Math.sin(seconds * (1.3 + random() * 0.9) + phase);
       const x = ((((x0 + seconds * windDx * speedMul + sway) % spanX) + spanX) % spanX) - 25;
-      const bucket = flake % 2 === 0 ? brightPath : softPath;
-      bucket.moveTo(x + radius, y);
-      bucket.arc(x, y, radius, 0, Math.PI * 2);
+      const bucket = flake % 2 === 0 ? brightFlakes : softFlakes;
+      bucket.push(x, y, radius);
     }
 
-    painter.fillStyle = behindBody;
-    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-    painter.fill(brightPath);
-    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-    painter.fill(softPath);
-
-    if (!scene.dark) {
-      painter.strokeStyle = oklch(0.46, 0.07, 246, 0.28);
-      painter.lineWidth = 0.75;
-      painter.stroke(brightPath);
+    if (softFlakes.length > 0) {
+      painter.beginPath();
+      for (let i = 0; i < softFlakes.length; i += 3) {
+        const x = softFlakes[i]!;
+        const y = softFlakes[i + 1]!;
+        const r = softFlakes[i + 2]!;
+        painter.moveTo(x + r, y);
+        painter.arc(x, y, r, 0, Math.PI * 2);
+      }
+      if (useBehindBody) {
+        painter.fillStyle = behindBody;
+        painter.fill();
+      }
+      painter.fillStyle = `rgb(255 255 255 / ${scene.dark ? 0.62 : 0.74})`;
+      painter.fill();
     }
-    painter.fillStyle = `rgb(255 255 255 / ${scene.dark ? 0.62 : 0.74})`;
-    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-    painter.fill(softPath);
-    painter.fillStyle = `rgb(255 255 255 / ${scene.dark ? 0.94 : 0.98})`;
-    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas2DContext.fill(Path2D), not Array.prototype.fill
-    painter.fill(brightPath);
 
-    wantedFps = Math.max(wantedFps, 12);
+    if (brightFlakes.length > 0) {
+      painter.beginPath();
+      for (let i = 0; i < brightFlakes.length; i += 3) {
+        const x = brightFlakes[i]!;
+        const y = brightFlakes[i + 1]!;
+        const r = brightFlakes[i + 2]!;
+        painter.moveTo(x + r, y);
+        painter.arc(x, y, r, 0, Math.PI * 2);
+      }
+      if (useBehindBody) {
+        painter.fillStyle = behindBody;
+        painter.fill();
+      }
+      if (!scene.dark) {
+        painter.strokeStyle = oklch(0.46, 0.07, 246, 0.28);
+        painter.lineWidth = 0.75;
+        painter.stroke();
+      }
+      painter.fillStyle = `rgb(255 255 255 / ${scene.dark ? 0.94 : 0.98})`;
+      painter.fill();
+    }
+
+    wantedFps = Math.max(wantedFps, 8);
   }
 
   return wantedFps;
@@ -1482,7 +1540,7 @@ export function paintSkyLife(
     painter.clip();
   }
   paintStars(painter, scene, palette.night, epochSeconds);
-  paintThunderLightning(painter, scene, epochSeconds);
+  const lightningFrames = paintThunderLightning(painter, scene, epochSeconds);
   const skyFrames = paintEvents(painter, scene, SKY_PAINTERS, events, epochSeconds, behindBody);
   paintFarWeatherPrecipitation(painter, scene, epochSeconds);
   paintClouds(painter, scene, palette, epochSeconds, behindBody);
@@ -1502,7 +1560,13 @@ export function paintSkyLife(
   }
   painter.globalCompositeOperation = "source-over";
 
-  // Stars twinkle, clouds and fog drift, precipitation falls; a cloudless dry day holds still.
-  const drifting = palette.night > 0.02 || atmosphere.cloudCover > 0.05 || atmosphere.fog > 0.05;
-  return Math.max(drifting ? IDLE_FRAMES_PER_SECOND : 0, weatherFrames, skyFrames, airFrames);
+  // Stars twinkle, clouds and dense fog drift, precipitation falls; a cloudless dry day holds still.
+  const drifting = palette.night > 0.02 || atmosphere.cloudCover > 0.05 || atmosphere.fog > 0.25;
+  return Math.max(
+    drifting ? IDLE_FRAMES_PER_SECOND : 0,
+    lightningFrames,
+    weatherFrames,
+    skyFrames,
+    airFrames,
+  );
 }

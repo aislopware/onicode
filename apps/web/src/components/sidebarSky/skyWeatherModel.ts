@@ -1,4 +1,4 @@
-import { skyWeatherAt } from "./sky";
+import { localClockAt, skyWeatherAt, type PolarMode } from "./sky";
 
 export type SkyWeatherCondition =
   | "clear"
@@ -11,6 +11,7 @@ export type SkyWeatherCondition =
   | "rain-heavy"
   | "thunderstorm"
   | "snow-light"
+  | "snow-moderate"
   | "snow-heavy"
   | "sleet";
 
@@ -41,9 +42,9 @@ export interface LiveWeatherSnapshot {
   readonly location: SkyLocation;
   readonly temperatureC: number;
   readonly apparentTemperatureC: number;
-  readonly dailyMeanC: number;
-  readonly dailyMinC: number;
-  readonly dailyMaxC: number;
+  readonly dailyMeanC: number | null;
+  readonly dailyMinC: number | null;
+  readonly dailyMaxC: number | null;
   readonly weatherCode: number;
   /** Cloud cover percentage (0..100). */
   readonly cloudCover: number;
@@ -57,25 +58,30 @@ export interface LiveWeatherSnapshot {
   /** Meteorological bearing in degrees (direction wind blows FROM, 0 = N, 90 = E). */
   readonly windDirectionDeg: number;
   readonly visibilityM: number | null;
-  /** Local sunrise/sunset hours in 0..24 when available. */
+  /** Weather location's UTC offset in seconds (from Open-Meteo `utc_offset_seconds`). */
+  readonly utcOffsetSeconds: number | null;
+  /** Sunrise/sunset relative to `daily.time[0]` in local hours (sunset may exceed 24 past midnight). */
   readonly sunriseHour: number | null;
   readonly sunsetHour: number | null;
+  readonly polarMode: PolarMode;
 }
 
 export interface ColdSnowEvaluation {
-  /** Whether today/now qualifies as cold enough for snow (real or regional-climate cold). */
+  /** Whether today/now qualifies as cold enough for synthetic snow. */
   readonly coldSnowActive: boolean;
   /** Cold-day daily-mean threshold (°C) used for this location. */
   readonly coldDayThresholdC: number;
   /** 0 when mild/warm, scaling smoothly to 1 in deep regional cold or hard freeze. */
   readonly coldness: number;
-  /** True when freezing (<= 1.5°C) regardless of regional mean. */
+  /** True when actual air temperature is near/below freezing (<= 1.5°C). */
   readonly freezing: boolean;
 }
 
 export interface SkyWeatherSummary {
   readonly locationLabel: string;
   readonly condition: SkyWeatherCondition;
+  /** Actual observed meteorological condition before any synthetic cold-snow overlay. */
+  readonly observedCondition: SkyWeatherCondition;
   readonly temperatureC: number;
   readonly coldThresholdC: number;
   readonly regionalAnnualMeanC: number;
@@ -113,8 +119,10 @@ export interface SkyAtmosphere {
   /** Signed horizontal sky drift speed in points/second. */
   readonly wind: number;
   readonly windSpeedKmh: number;
+  readonly utcOffsetSeconds: number | null;
   readonly sunriseHour: number | null;
   readonly sunsetHour: number | null;
+  readonly polarMode: PolarMode;
   readonly summary?: SkyWeatherSummary | undefined;
 }
 
@@ -123,8 +131,19 @@ const COLD_SNOW_CEILING_C = 19.5;
 const COLD_INSTANT_SLACK_C = 1.0;
 const COLD_INSTANT_MAX_C = 20.0;
 const FREEZING_OVERRIDE_C = 1.5;
+const FREEZING_DRY_DAILY_MEAN_MAX_C = 4.0;
+const MIN_REGIONAL_COLD_GAP_C = 2.0;
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+export function formatSkyLocationLabel(name: string, country?: string): string {
+  const trimmedName = name.trim();
+  const trimmedCountry = country?.trim();
+  if (!trimmedCountry || trimmedName.toLowerCase() === trimmedCountry.toLowerCase()) {
+    return trimmedName;
+  }
+  return `${trimmedName}, ${trimmedCountry}`;
+}
 
 export function climateGridKey(latitude: number, longitude: number): string {
   const lat = (Math.round(latitude * 4) / 4).toFixed(2);
@@ -174,9 +193,7 @@ export function estimateClimateBaselineForLatitude(
   fetchedAt: number,
 ): RegionalClimateBaseline {
   const absLat = clamp(Math.abs(latitude), 0, 75);
-  // Equatorial ~27°C -> subtropical 21° ~23°C -> temperate 40° ~13°C -> subpolar 64° ~3°C.
   const annualMeanC = clamp(27.5 - 0.0062 * absLat * absLat - 0.08 * absLat, -5, 28);
-  // Seasonal amplitude grows away from the equator.
   const annualStdDevC = clamp(1.2 + Math.max(0, absLat - 10) * 0.22, 1.2, 10);
   return {
     gridKey: climateGridKey(latitude, longitude),
@@ -190,32 +207,49 @@ export function estimateClimateBaselineForLatitude(
 }
 
 /**
- * Evaluates regional cold snow from the 18th-percentile daily mean clamped to [2°C, 19.5°C].
- * Requires both daily mean and current effective temperature below threshold (or <= 1.5°C freeze)
- * so warm tropical cities and mild-season cool nights never trigger false snowfall.
+ * Evaluates regional cold snow from the 18th-percentile daily mean (at least 2°C below the
+ * annual mean, clamped to [2°C, 19.5°C]). Unmeasured latitude fallbacks allow only real freezing
+ * so tropical highlands (Bogotá, Quito) never snow continuously when ERA5 is unavailable.
  */
 export function evaluateRegionalColdSnow(
   snapshot: Pick<LiveWeatherSnapshot, "temperatureC" | "apparentTemperatureC" | "dailyMeanC">,
   baseline: RegionalClimateBaseline,
 ): ColdSnowEvaluation {
-  const coldDayThresholdC = clamp(baseline.coldP18C, COLD_SNOW_FLOOR_C, COLD_SNOW_CEILING_C);
+  const seasonalTargetC = Math.min(
+    baseline.coldP18C,
+    baseline.annualMeanC - MIN_REGIONAL_COLD_GAP_C,
+  );
+  const coldDayThresholdC = clamp(seasonalTargetC, COLD_SNOW_FLOOR_C, COLD_SNOW_CEILING_C);
   const coldInstantThresholdC = Math.min(
     COLD_INSTANT_MAX_C,
     coldDayThresholdC + COLD_INSTANT_SLACK_C,
   );
-  // Wind chill makes cold feel colder, while high humidity shouldn't disqualify a chilly winter day.
-  const effectiveTempC = Math.min(snapshot.temperatureC, snapshot.apparentTemperatureC);
+  // Real air temperature determines freezing; wind chill only assists regional cold checks.
+  const freezing = snapshot.temperatureC <= FREEZING_OVERRIDE_C;
 
-  if (effectiveTempC <= FREEZING_OVERRIDE_C) {
-    const freezeDepth = clamp((FREEZING_OVERRIDE_C - effectiveTempC) / 6.0, 0, 1);
+  if (freezing) {
+    const freezeDepth = clamp((FREEZING_OVERRIDE_C - snapshot.temperatureC) / 6.0, 0, 1);
+    const coldDayForDryFreeze =
+      snapshot.dailyMeanC !== null &&
+      snapshot.dailyMeanC <= Math.max(coldDayThresholdC, FREEZING_DRY_DAILY_MEAN_MAX_C);
     return {
-      coldSnowActive: true,
+      coldSnowActive: coldDayForDryFreeze,
       coldDayThresholdC,
-      coldness: 0.38 + 0.62 * freezeDepth,
+      coldness: coldDayForDryFreeze ? 0.38 + 0.62 * freezeDepth : 0,
       freezing: true,
     };
   }
 
+  if (!baseline.measured || snapshot.dailyMeanC === null) {
+    return {
+      coldSnowActive: false,
+      coldDayThresholdC,
+      coldness: 0,
+      freezing: false,
+    };
+  }
+
+  const effectiveTempC = Math.min(snapshot.temperatureC, snapshot.apparentTemperatureC);
   if (snapshot.dailyMeanC <= coldDayThresholdC && effectiveTempC <= coldInstantThresholdC) {
     const deepColdC = Math.min(baseline.coldP05C, coldDayThresholdC - 3.5);
     const span = Math.max(3.0, coldDayThresholdC - deepColdC);
@@ -251,8 +285,18 @@ export function windVectorToSkySpeed(speedKmh: number, directionDeg: number): nu
   return sign * magnitude;
 }
 
+function parseIsoCalendarDayNumber(iso: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+}
+
 /** Parses an Open-Meteo local ISO timestamp like "2026-12-15T06:25" to local fractional hours. */
-export function parseIsoLocalHour(iso: unknown): number | null {
+export function parseIsoLocalHour(iso: unknown, referenceDateIso?: string | null): number | null {
   if (typeof iso !== "string") return null;
   const match = /T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(iso);
   if (!match) return null;
@@ -265,21 +309,27 @@ export function parseIsoLocalHour(iso: unknown): number | null {
   if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59) {
     return null;
   }
-  return hours + minutes / 60 + seconds / 3600;
+  let dayDelta = 0;
+  if (referenceDateIso) {
+    const refDay = parseIsoCalendarDayNumber(referenceDateIso);
+    const isoDay = parseIsoCalendarDayNumber(iso);
+    if (refDay !== null && isoDay !== null) {
+      dayDelta = isoDay - refDay;
+    }
+  }
+  return dayDelta * 24 + hours + minutes / 60 + seconds / 3600;
 }
 
 const WMO_THUNDERSTORM = new Set([95, 96, 99]);
 const WMO_SNOW_HEAVY = new Set([75, 86]);
-const WMO_SNOW_LIGHT = new Set([71, 73, 77, 85]);
+const WMO_SNOW_MODERATE = new Set([73]);
+const WMO_SNOW_LIGHT = new Set([71, 77, 85]);
 const WMO_FREEZING_PRECIP = new Set([56, 57, 66, 67]);
 const WMO_RAIN_HEAVY = new Set([65, 82]);
 const WMO_RAIN_MODERATE = new Set([63, 81]);
 const WMO_RAIN_LIGHT = new Set([55, 61, 80]);
 const WMO_DRIZZLE = new Set([51, 53]);
 const WMO_FOG = new Set([45, 48]);
-
-const localDaySeed = (date: Date) =>
-  Math.floor((date.getTime() - date.getTimezoneOffset() * 60_000) / 86_400_000);
 
 export function fallbackSkyAtmosphere(date: Date): SkyAtmosphere {
   const weather = skyWeatherAt(date);
@@ -299,8 +349,10 @@ export function fallbackSkyAtmosphere(date: Date): SkyAtmosphere {
     gloom: 0,
     wind: weather.wind,
     windSpeedKmh: Math.abs(weather.wind) * 10,
+    utcOffsetSeconds: null,
     sunriseHour: null,
     sunsetHour: null,
+    polarMode: null,
   };
 }
 
@@ -314,15 +366,15 @@ export function deriveSkyAtmosphere(
   const precipRate = Math.max(snapshot.precipitationMmPerHour, snapshot.rainMmPerHour);
   const cold = evaluateRegionalColdSnow(snapshot, baseline);
   const wind = windVectorToSkySpeed(snapshot.windSpeedKmh, snapshot.windDirectionDeg);
-  const seed = localDaySeed(now);
+  const seed = localClockAt(now.getTime(), snapshot.utcOffsetSeconds).dayNumber;
 
-  // Subtle visibility-based haze/fog contribution even outside explicit WMO 45/48 codes.
   const visibilityFog =
     snapshot.visibilityM !== null && snapshot.visibilityM < 2_500
       ? clamp((2_500 - snapshot.visibilityM) / 2_000, 0, 0.85)
       : 0;
 
   let condition: SkyWeatherCondition = "clear";
+  let observedCondition: SkyWeatherCondition = "clear";
   let cloudCover = rawCloud;
   let cloudDarkness = 0;
   let fog = visibilityFog * 0.45;
@@ -335,6 +387,7 @@ export function deriveSkyAtmosphere(
 
   if (WMO_THUNDERSTORM.has(code)) {
     condition = "thunderstorm";
+    observedCondition = "thunderstorm";
     thunder = true;
     const severe = code === 96 || code === 99;
     rain = clamp(severe ? 1.0 : 0.78 + Math.min(0.22, precipRate / 18), 0.78, 1.0);
@@ -344,6 +397,7 @@ export function deriveSkyAtmosphere(
     gloom = 1.0;
   } else if (WMO_SNOW_HEAVY.has(code) || snapshot.snowfallCmPerHour >= 0.8) {
     condition = "snow-heavy";
+    observedCondition = "snow-heavy";
     snow = clamp(0.82 + Math.min(0.18, snapshot.snowfallCmPerHour / 2.5), 0.82, 1.0);
     snowSource = "meteorological";
     cloudCover = Math.max(rawCloud, 0.85);
@@ -351,10 +405,20 @@ export function deriveSkyAtmosphere(
     fog = Math.max(fog, 0.26);
     gloom = 0.56;
     chill = 1.0;
+  } else if (WMO_SNOW_MODERATE.has(code) || snapshot.snowfallCmPerHour >= 0.35) {
+    condition = "snow-moderate";
+    observedCondition = "snow-moderate";
+    snow = 0.72;
+    snowSource = "meteorological";
+    cloudCover = Math.max(rawCloud, 0.78);
+    cloudDarkness = 0.36;
+    fog = Math.max(fog, 0.2);
+    gloom = 0.48;
+    chill = Math.max(chill, 0.9);
   } else if (WMO_SNOW_LIGHT.has(code) || snapshot.snowfallCmPerHour > 0) {
-    const moderate = code === 73 || snapshot.snowfallCmPerHour >= 0.35;
-    condition = moderate ? "snow-heavy" : "snow-light";
-    snow = moderate ? 0.72 : clamp(0.42 + snapshot.snowfallCmPerHour * 0.6, 0.42, 0.64);
+    condition = "snow-light";
+    observedCondition = "snow-light";
+    snow = clamp(0.42 + snapshot.snowfallCmPerHour * 0.6, 0.42, 0.64);
     snowSource = "meteorological";
     cloudCover = Math.max(rawCloud, 0.72);
     cloudDarkness = 0.32;
@@ -363,6 +427,7 @@ export function deriveSkyAtmosphere(
     chill = Math.max(chill, 0.85);
   } else if (WMO_FREEZING_PRECIP.has(code)) {
     condition = "sleet";
+    observedCondition = "sleet";
     rain = code === 67 || code === 57 ? 0.52 : 0.32;
     snow = 0.42;
     snowSource = "meteorological";
@@ -373,6 +438,7 @@ export function deriveSkyAtmosphere(
     chill = Math.max(chill, 0.85);
   } else if (WMO_RAIN_HEAVY.has(code) || precipRate >= 6.0) {
     condition = "rain-heavy";
+    observedCondition = "rain-heavy";
     rain = clamp(0.84 + Math.min(0.16, (precipRate - 6.0) / 14), 0.84, 1.0);
     cloudCover = Math.max(rawCloud, 0.94);
     cloudDarkness = 0.88;
@@ -380,12 +446,14 @@ export function deriveSkyAtmosphere(
     gloom = 0.88;
   } else if (WMO_RAIN_MODERATE.has(code) || precipRate >= 2.0) {
     condition = "rain-moderate";
+    observedCondition = "rain-moderate";
     rain = clamp(0.56 + ((precipRate - 2.0) / 4.0) * 0.24, 0.56, 0.8);
     cloudCover = Math.max(rawCloud, 0.86);
     cloudDarkness = 0.72;
     fog = Math.max(fog, 0.18);
     gloom = 0.74;
   } else if (WMO_RAIN_LIGHT.has(code) || precipRate >= 0.45) {
+    observedCondition = "rain-light";
     if (cold.freezing) {
       condition = "sleet";
       rain = 0.34;
@@ -405,8 +473,9 @@ export function deriveSkyAtmosphere(
       gloom = rawCloud < 0.7 ? 0.3 : 0.6;
     }
   } else if (WMO_DRIZZLE.has(code) || precipRate >= 0.08) {
+    observedCondition = "drizzle";
     if (cold.coldSnowActive && precipRate < 0.25) {
-      // Damp winter mist / trace cold drizzle on a regionally cold day reads best as gentle snow.
+      // Damp winter mist / trace cold drizzle on a regionally cold day renders as gentle snow.
       condition = cold.coldness >= 0.72 ? "snow-heavy" : "snow-light";
       snow = clamp(0.26 + 0.64 * cold.coldness, 0.26, 0.9);
       snowSource = "cold-climate";
@@ -433,6 +502,7 @@ export function deriveSkyAtmosphere(
     }
   } else if (WMO_FOG.has(code) || visibilityFog >= 0.55) {
     condition = "fog";
+    observedCondition = "fog";
     fog = Math.max(0.75, visibilityFog);
     cloudCover = Math.max(rawCloud, 0.65);
     cloudDarkness = 0.22;
@@ -445,17 +515,20 @@ export function deriveSkyAtmosphere(
     // Dry skies: clear (0), mainly clear (1), partly cloudy (2), overcast (3).
     if (code === 3 || rawCloud >= 0.8) {
       condition = "overcast";
+      observedCondition = "overcast";
       cloudCover = Math.max(rawCloud, 0.85);
       cloudDarkness = 0.44;
       fog = Math.max(fog, 0.1);
       gloom = 0.52;
     } else if (code === 2 || rawCloud >= 0.28) {
       condition = "partly-cloudy";
+      observedCondition = "partly-cloudy";
       cloudCover = clamp(rawCloud, 0.32, 0.75);
       cloudDarkness = 0.14;
       gloom = 0.14 * cloudCover;
     } else {
       condition = "clear";
+      observedCondition = "clear";
       cloudCover = clamp(rawCloud, 0, 0.2);
       cloudDarkness = 0;
       gloom = 0;
@@ -483,11 +556,14 @@ export function deriveSkyAtmosphere(
     gloom,
     wind,
     windSpeedKmh: snapshot.windSpeedKmh,
+    utcOffsetSeconds: snapshot.utcOffsetSeconds,
     sunriseHour: snapshot.sunriseHour,
     sunsetHour: snapshot.sunsetHour,
+    polarMode: snapshot.polarMode,
     summary: {
       locationLabel: snapshot.location.label,
       condition,
+      observedCondition,
       temperatureC: snapshot.temperatureC,
       coldThresholdC: cold.coldDayThresholdC,
       regionalAnnualMeanC: baseline.annualMeanC,
@@ -527,15 +603,32 @@ export function parseOpenMeteoForecast(
   const snowfallCm = Math.max(0, finiteNumber(current.snowfall) ?? 0);
   const windSpeedKmh = Math.max(0, finiteNumber(current.wind_speed_10m) ?? 6);
   const windDirectionDeg = finiteNumber(current.wind_direction_10m) ?? 270;
+  const rawUtcOffset = finiteNumber(payload.utc_offset_seconds);
+  const utcOffsetSeconds =
+    rawUtcOffset !== null && rawUtcOffset >= -50_400 && rawUtcOffset <= 50_400
+      ? Math.round(rawUtcOffset)
+      : null;
 
   const daily = isRecord(payload.daily) ? payload.daily : null;
   const firstNumber = (field: unknown) => (Array.isArray(field) ? finiteNumber(field[0]) : null);
   const firstString = (field: unknown) =>
     Array.isArray(field) && typeof field[0] === "string" ? field[0] : null;
 
-  const dailyMinC = firstNumber(daily?.temperature_2m_min) ?? temperatureC;
-  const dailyMaxC = firstNumber(daily?.temperature_2m_max) ?? temperatureC;
-  const dailyMeanC = firstNumber(daily?.temperature_2m_mean) ?? (dailyMinC + dailyMaxC) / 2;
+  const dailyMinC = firstNumber(daily?.temperature_2m_min);
+  const dailyMaxC = firstNumber(daily?.temperature_2m_max);
+  const dailyMeanC =
+    firstNumber(daily?.temperature_2m_mean) ??
+    (dailyMinC !== null && dailyMaxC !== null ? (dailyMinC + dailyMaxC) / 2 : null);
+  const dayDateIso = firstString(daily?.time);
+  const daylightDuration = firstNumber(daily?.daylight_duration);
+  const polarMode: PolarMode =
+    daylightDuration === null
+      ? null
+      : daylightDuration <= 60
+        ? "night"
+        : daylightDuration >= 86_340
+          ? "day"
+          : null;
 
   // Match hourly visibility to the current local hour if provided.
   let visibilityM: number | null = null;
@@ -562,8 +655,10 @@ export function parseOpenMeteoForecast(
     windSpeedKmh,
     windDirectionDeg,
     visibilityM,
-    sunriseHour: parseIsoLocalHour(firstString(daily?.sunrise)),
-    sunsetHour: parseIsoLocalHour(firstString(daily?.sunset)),
+    utcOffsetSeconds,
+    sunriseHour: parseIsoLocalHour(firstString(daily?.sunrise), dayDateIso),
+    sunsetHour: parseIsoLocalHour(firstString(daily?.sunset), dayDateIso),
+    polarMode,
   };
 }
 

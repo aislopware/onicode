@@ -18,6 +18,7 @@ import {
 } from "@onicode/contracts/settings";
 import { APP_STAGE_LABEL } from "../../branding";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
+import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -92,6 +93,7 @@ export function AppearanceSettingsPanel() {
   const m = useMessages();
   const customThemes = useCustomThemes();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
+  const settingsHydrated = useClientSettingsHydrated();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const glassOpacityRatio =
@@ -466,6 +468,7 @@ export function AppearanceSettingsPanel() {
           {showsSidebarStageBackdrop(settings.environmentIdentificationMode) ? (
             <SidebarSkyWeatherSettings
               enabled={settings.sidebarSkyWeatherEnabled}
+              hydrated={settingsHydrated}
               location={settings.sidebarSkyWeatherLocation}
               onUpdate={(patch) => updateSettings(patch)}
             />

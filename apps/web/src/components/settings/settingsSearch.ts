@@ -92,6 +92,8 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
+  readonly showsSidebarScenery?: boolean;
+  readonly sidebarSkyWeatherEnabled?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -1983,22 +1985,39 @@ export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
-  return items.filter(
-    (item) =>
-      (!item.environmentOnly || availability.hasEnvironment) &&
-      (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
-      (!item.localBackendManagementOnly || availability.canManageLocalBackend) &&
-      (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&
-      (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
-      (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
-      (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
-      (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
-      (!item.fastWorktreeCheckoutOnly ||
-        availability.hasFastWorktreeCheckoutEnvironment === true) &&
-      (!item.publicAccessOnly || availability.hasPublicAccessEnvironment === true) &&
-      (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
-      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
-  );
+  const showsSidebarScenery = availability.showsSidebarScenery !== false;
+  const sidebarSkyWeatherEnabled = availability.sidebarSkyWeatherEnabled !== false;
+  return items
+    .filter(
+      (item) =>
+        (!item.environmentOnly || availability.hasEnvironment) &&
+        (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
+        (!item.localBackendManagementOnly || availability.canManageLocalBackend) &&
+        (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&
+        (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
+        (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
+        (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
+        (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
+        (!item.fastWorktreeCheckoutOnly ||
+          availability.hasFastWorktreeCheckoutEnvironment === true) &&
+        (!item.publicAccessOnly || availability.hasPublicAccessEnvironment === true) &&
+        (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
+        (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
+    )
+    .map((item) => {
+      if (item.id === "sidebar-sky-weather" && !showsSidebarScenery) {
+        return { ...item, targetId: "environment-identification" };
+      }
+      if (item.id === "sidebar-sky-weather-location") {
+        if (!showsSidebarScenery) {
+          return { ...item, targetId: "environment-identification" };
+        }
+        if (!sidebarSkyWeatherEnabled) {
+          return { ...item, targetId: "sidebar-sky-weather" };
+        }
+      }
+      return item;
+    });
 }
 
 /** The settings that exist on this platform and app channel. */

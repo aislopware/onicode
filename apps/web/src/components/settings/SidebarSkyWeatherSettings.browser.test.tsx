@@ -37,7 +37,7 @@ function Harness({
 }
 
 describe("SidebarSkyWeatherSettings", () => {
-  it("toggles weather sync and lets the user pick or reset a city", async () => {
+  it("toggles weather sync, exposes selected city in accessible label, and supports keyboard selection", async () => {
     const fetchMock = vi.fn(
       async () =>
         new Response(
@@ -60,19 +60,25 @@ describe("SidebarSkyWeatherSettings", () => {
 
     await using screen = await render(<Harness />);
 
-    const locationTrigger = screen.getByRole("button", { name: "Weather location" });
+    const locationTrigger = screen.getByRole("button", { name: /^Weather location:/ });
     await expect.element(locationTrigger).toBeVisible();
+    await expect.element(locationTrigger).toHaveAccessibleName(/Weather location: Automatic/);
     await userEvent.click(locationTrigger);
 
     const searchInput = page.getByLabelText("Search city");
     await expect.element(searchInput).toBeVisible();
     await userEvent.type(searchInput, "Tokyo");
 
-    const tokyoOption = page.getByRole("button", { name: /Tokyo.*Japan/ });
+    // During debounce, must show Searching and never flash "No matching cities.".
+    await expect.element(page.getByText("No matching cities.")).not.toBeInTheDocument();
+
+    const tokyoOption = page.getByRole("option", { name: /Tokyo.*Japan/ });
     await expect.element(tokyoOption).toBeVisible();
-    await userEvent.click(tokyoOption);
+    // Selecting with Enter picks the highlighted city and closes the popover.
+    await userEvent.keyboard("{Enter}");
 
     await expect.element(locationTrigger).toHaveTextContent("Tokyo, Japan");
+    await expect.element(locationTrigger).toHaveAccessibleName("Weather location: Tokyo, Japan");
 
     // Resetting returns to automatic location.
     const resetLocation = screen.getByRole("button", {
@@ -85,5 +91,48 @@ describe("SidebarSkyWeatherSettings", () => {
     const weatherSwitch = screen.getByRole("switch", { name: "Sync scenery with weather" });
     await userEvent.click(weatherSwitch);
     await expect.element(locationTrigger).not.toBeInTheDocument();
+  });
+
+  it("clears searching state when closed mid-request and deduplicates city-state labels", async () => {
+    let resolveSearch!: (response: Response) => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveSearch = resolve;
+        }),
+    );
+    using _fetch = stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    await using screen = await render(
+      <Harness
+        initialLocation={{
+          name: "Singapore",
+          country: "Singapore",
+          latitude: 1.3521,
+          longitude: 103.8198,
+        }}
+      />,
+    );
+
+    const locationTrigger = screen.getByRole("button", { name: "Weather location: Singapore" });
+    await expect.element(locationTrigger).toHaveTextContent("Singapore");
+    await expect.element(locationTrigger).not.toHaveTextContent("Singapore, Singapore");
+
+    await userEvent.click(locationTrigger);
+    const searchInput = page.getByLabelText("Search city");
+    await userEvent.type(searchInput, "Hanoi");
+    await expect.element(page.getByText("Searching…")).toBeVisible();
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Close mid-request via Escape, then reopen: must not stay stuck on "Searching…".
+    await userEvent.keyboard("{Escape}");
+    await expect.element(searchInput).not.toBeInTheDocument();
+    resolveSearch(new Response(JSON.stringify({ results: [] }), { status: 200 }));
+
+    await userEvent.click(locationTrigger);
+    await expect.element(page.getByLabelText("Search city")).toBeVisible();
+    await expect.element(page.getByText("Searching…")).not.toBeInTheDocument();
   });
 });

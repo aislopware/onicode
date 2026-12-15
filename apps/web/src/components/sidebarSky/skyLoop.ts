@@ -1,7 +1,8 @@
 import { observeResize } from "~/lib/observeResize";
 
-import { skyEventsAt } from "./sky";
+import { localClockAt, skyEventsAt } from "./sky";
 import {
+  bodyVisibilityOf,
   paintSkyBackdrop,
   paintSkyBehindBody,
   paintSkyLife,
@@ -12,8 +13,6 @@ import {
 } from "./skyPaint";
 import type { SkyAtmosphere } from "./skyWeatherModel";
 import { sidebarSkyWeatherController } from "./skyWeatherService";
-
-const hourOf = (date: Date) => date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
 
 export interface SkyAtmosphereSource {
   readonly getAtmosphere: (now: Date) => SkyAtmosphere;
@@ -57,16 +56,18 @@ export function runSky(
     const minute = Math.floor(now.getTime() / 60_000);
     const scale = view.devicePixelRatio || 1;
     const atmosphere = atmosphereSource.getAtmosphere(now);
+    const epochMs = still ? minute * 60_000 : now.getTime();
+    const clock = localClockAt(epochMs, atmosphere.live ? atmosphere.utcOffsetSeconds : null);
     const scene: SkyScene = {
       width,
       dark: root.classList.contains("dark"),
-      hour: hourOf(now),
-      epochMs: still ? minute * 60_000 : now.getTime(),
+      hour: clock.hour,
+      epochMs,
       atmosphere,
       still,
     };
 
-    const key = `${width}|${scale}|${scene.dark}|${minute}|${skyAtmosphereBackdropKey(atmosphere)}`;
+    const key = `${width}|${scale}|${scene.dark}|${minute}|${clock.offsetSeconds}|${skyAtmosphereBackdropKey(atmosphere)}`;
     const events = still ? [] : skyEventsAt(scene.epochMs / 1000, atmosphere);
     // A picture with nothing moving is looked at once a second and painted when something starts.
     if (!still && holdingStill && key === backdropKey && events.length === 0) {
@@ -75,18 +76,23 @@ export function runSky(
     }
     if (key !== backdropKey) {
       backdropKey = key;
-      for (const surface of [canvas, backdrop, behindBody]) {
+      const needsBehindBody = bodyVisibilityOf(atmosphere) > 0.04;
+      for (const surface of needsBehindBody ? [canvas, backdrop, behindBody] : [canvas, backdrop]) {
         surface.width = Math.round(width * scale);
         surface.height = Math.round(SKY_HEIGHT * scale);
       }
       backdropPainter.setTransform(scale, 0, 0, scale, 0, 0);
       paintSkyBackdrop(backdropPainter, scene);
-      behindBodyPainter.setTransform(scale, 0, 0, scale, 0, 0);
-      paintSkyBehindBody(behindBodyPainter, scene);
-      const pattern = painter.createPattern(behindBody, "no-repeat");
-      // The painter draws in points; the pattern's pixels are device pixels.
-      pattern?.setTransform(new DOMMatrix().scale(1 / scale));
-      behindBodyFill = pattern ?? "transparent";
+      if (needsBehindBody) {
+        behindBodyPainter.setTransform(scale, 0, 0, scale, 0, 0);
+        paintSkyBehindBody(behindBodyPainter, scene);
+        const pattern = painter.createPattern(behindBody, "no-repeat");
+        // The painter draws in points; the pattern's pixels are device pixels.
+        pattern?.setTransform(new DOMMatrix().scale(1 / scale));
+        behindBodyFill = pattern ?? "transparent";
+      } else {
+        behindBodyFill = "transparent";
+      }
       // The host wraps the whole app, so a colour is written only when it changed.
       const colors = skyControlColors(scene);
       for (const [name, color] of Object.entries(colors)) {
@@ -114,8 +120,14 @@ export function runSky(
     paint();
   };
 
+  const onWeatherChange = () => {
+    view.clearTimeout(timer);
+    holdingStill = false;
+    paint();
+  };
+
   const stopObservingSize = observeResize(canvas, repaint);
-  const stopObservingWeather = atmosphereSource.subscribe(repaint);
+  const stopObservingWeather = atmosphereSource.subscribe(onWeatherChange);
   const themeObserver = new MutationObserver(repaint);
   themeObserver.observe(root, { attributes: true, attributeFilter: ["class"] });
   const screenObserver = new IntersectionObserver((entries) => {

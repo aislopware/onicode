@@ -1,12 +1,14 @@
 import { hasFeatureFlag } from "@onicode/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@onicode/contracts";
 
+import { useClientSettings } from "~/hooks/useSettings";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
+import { showsSidebarStageBackdrop } from "../SidebarStageBackdrop";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
 import {
@@ -63,6 +65,13 @@ export function useAvailableSettingsSearchItems() {
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
+  const showsSidebarScenery = showsSidebarStageBackdrop(
+    useClientSettings((settings) => settings.environmentIdentificationMode),
+  );
+  const sidebarSkyWeatherEnabled = useClientSettings(
+    (settings) => settings.sidebarSkyWeatherEnabled,
+  );
+
   return filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasEnvironment,
@@ -76,5 +85,7 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    showsSidebarScenery,
+    sidebarSkyWeatherEnabled,
   });
 }

@@ -141,9 +141,54 @@ const wrapHour = (hour: number) => (hour >= 0 && hour < 24 ? hour : ((hour % 24)
 const SUNRISE_HOUR = 6;
 const SUNSET_HOUR = 18.5;
 
+export type PolarMode = "day" | "night" | null;
+
 export interface SolarHours {
   readonly sunriseHour: number | null;
   readonly sunsetHour: number | null;
+  readonly polarMode?: PolarMode | undefined;
+}
+
+export interface LocalClock {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: number;
+  readonly dayNumber: number;
+  readonly offsetSeconds: number;
+}
+
+/** Resolves calendar and clock components in the target UTC offset (or OS local zone when null). */
+export function localClockAt(epochMs: number, utcOffsetSeconds: number | null): LocalClock {
+  if (utcOffsetSeconds !== null && Number.isFinite(utcOffsetSeconds)) {
+    const shifted = new Date(epochMs + utcOffsetSeconds * 1000);
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth(),
+      day: shifted.getUTCDate(),
+      hour:
+        shifted.getUTCHours() +
+        shifted.getUTCMinutes() / 60 +
+        shifted.getUTCSeconds() / 3600 +
+        shifted.getUTCMilliseconds() / 3_600_000,
+      dayNumber: Math.floor((epochMs + utcOffsetSeconds * 1000) / 86_400_000),
+      offsetSeconds: Math.round(utcOffsetSeconds),
+    };
+  }
+  const date = new Date(epochMs);
+  const offsetSeconds = -date.getTimezoneOffset() * 60;
+  return {
+    year: date.getFullYear(),
+    month: date.getMonth(),
+    day: date.getDate(),
+    hour:
+      date.getHours() +
+      date.getMinutes() / 60 +
+      date.getSeconds() / 3600 +
+      date.getMilliseconds() / 3_600_000,
+    dayNumber: Math.floor((epochMs + offsetSeconds * 1000) / 86_400_000),
+    offsetSeconds,
+  };
 }
 
 function normalizedSolarBounds(solar?: SolarHours): readonly [sunrise: number, sunset: number] {
@@ -159,23 +204,53 @@ function normalizedSolarBounds(solar?: SolarHours): readonly [sunrise: number, s
   ) {
     return [SUNRISE_HOUR, SUNSET_HOUR];
   }
-  const clampedRise = Math.max(3.5, Math.min(9.5, sunrise));
-  const clampedSet = Math.max(clampedRise + 5, Math.min(22.5, sunset));
-  return [clampedRise, clampedSet];
+  const dayLength = sunset - sunrise;
+  if (dayLength <= 0.25 || dayLength >= 23.75) {
+    return [SUNRISE_HOUR, SUNSET_HOUR];
+  }
+  return [sunrise, sunset];
+}
+
+function solarProgressAt(
+  hour: number,
+  solar?: SolarHours,
+): { readonly sun: boolean; readonly progress: number } {
+  const wrapped = wrapHour(hour);
+  if (solar?.polarMode === "night") {
+    return { sun: false, progress: wrapHour(wrapped - 18) / 24 };
+  }
+  if (solar?.polarMode === "day") {
+    // Midnight sun dips lowest at 00:00 and peaks at 12:00 without setting.
+    const progress = wrapped / 24;
+    return { sun: true, progress: 0.1 + 0.8 * progress };
+  }
+  const [sunrise, sunset] = normalizedSolarBounds(solar);
+  const dayLength = sunset - sunrise;
+  const nightLength = 24 - dayLength;
+  // Support high-latitude summer sunsets past local midnight (sunset > 24).
+  const candidate = wrapped < sunrise && wrapped + 24 <= sunset ? wrapped + 24 : wrapped;
+  if (candidate >= sunrise && candidate <= sunset) {
+    return { sun: true, progress: (candidate - sunrise) / dayLength };
+  }
+  const sinceSunset = (((wrapped - sunset) % 24) + 24) % 24;
+  return { sun: false, progress: sinceSunset / nightLength };
 }
 
 /** Maps a local hour onto the canonical 6:00–18:30 solar cycle for real sunrise/sunset times. */
 function solarPhaseHour(hour: number, solar?: SolarHours): number {
-  const wrapped = wrapHour(hour);
-  const [sunrise, sunset] = normalizedSolarBounds(solar);
-  if (sunrise === SUNRISE_HOUR && sunset === SUNSET_HOUR) return wrapped;
-  const dayLength = sunset - sunrise;
-  const nightLength = 24 - dayLength;
-  if (wrapped >= sunrise && wrapped <= sunset) {
-    return SUNRISE_HOUR + ((wrapped - sunrise) / dayLength) * (SUNSET_HOUR - SUNRISE_HOUR);
+  if (solar?.polarMode === "night") return 1;
+  if (solar?.polarMode === "day") {
+    // Stay in daylight/golden-hour range across 24 hours: 7:00 at midnight up to 13:00 at noon.
+    const noonWeight = 0.5 - 0.5 * Math.cos((wrapHour(hour) / 24) * 2 * Math.PI);
+    return 7 + 6 * noonWeight;
   }
-  const sinceSunset = (wrapped - sunset + 24) % 24;
-  return wrapHour(SUNSET_HOUR + (sinceSunset / nightLength) * (24 - (SUNSET_HOUR - SUNRISE_HOUR)));
+  const [sunrise, sunset] = normalizedSolarBounds(solar);
+  if (sunrise === SUNRISE_HOUR && sunset === SUNSET_HOUR) return wrapHour(hour);
+  const { sun, progress } = solarProgressAt(hour, solar);
+  if (sun) {
+    return SUNRISE_HOUR + progress * (SUNSET_HOUR - SUNRISE_HOUR);
+  }
+  return wrapHour(SUNSET_HOUR + progress * (24 - (SUNSET_HOUR - SUNRISE_HOUR)));
 }
 
 /** The sky's colours at a local hour, eased between the keys around it. */
@@ -198,13 +273,7 @@ export function skyBodyAt(
   hour: number,
   solar?: SolarHours,
 ): { readonly sun: boolean; readonly progress: number } {
-  const wrapped = wrapHour(hour);
-  const [sunrise, sunset] = normalizedSolarBounds(solar);
-  if (wrapped >= sunrise && wrapped <= sunset) {
-    return { sun: true, progress: (wrapped - sunrise) / (sunset - sunrise) };
-  }
-  const sinceSunset = (wrapped - sunset + 24) % 24;
-  return { sun: false, progress: sinceSunset / (24 - sunset + sunrise) };
+  return solarProgressAt(hour, solar);
 }
 
 const SYNODIC_MONTH_DAYS = 29.530588;
@@ -293,10 +362,11 @@ const LUNAR_CALENDAR = (() => {
 let cachedLunarKey = "";
 let cachedLunarValue: { readonly month: number; readonly day: number } | null = null;
 
-function lunarDateOf(date: Date): { readonly month: number; readonly day: number } | null {
-  const year = date.getFullYear();
-  const monthIndex = date.getMonth();
-  const dayOfMonth = date.getDate();
+function lunarDateOf(
+  year: number,
+  monthIndex: number,
+  dayOfMonth: number,
+): { readonly month: number; readonly day: number } | null {
   const key = `${year}-${monthIndex}-${dayOfMonth}`;
   if (key === cachedLunarKey) return cachedLunarValue;
   const localDate = new Date(Date.UTC(year, monthIndex, dayOfMonth, 12));
@@ -321,8 +391,10 @@ export interface SkyEventWeatherContext {
   readonly chill: number;
   readonly wind: number;
   readonly windSpeedKmh: number;
+  readonly utcOffsetSeconds: number | null;
   readonly sunriseHour: number | null;
   readonly sunsetHour: number | null;
+  readonly polarMode: PolarMode;
 }
 
 interface BaseSkyMoment {
@@ -343,29 +415,40 @@ const skyMomentCache = new Map<string, BaseSkyMoment>();
 const MAX_SKY_MOMENT_CACHE = 32;
 
 function skyMomentAt(epochSeconds: number, weather?: SkyEventWeatherContext): SkyMoment {
-  const date = new Date(epochSeconds * 1000);
-  const solar = weather
-    ? { sunriseHour: weather.sunriseHour, sunsetHour: weather.sunsetHour }
+  const epochMs = epochSeconds * 1000;
+  const clock = localClockAt(epochMs, weather?.live ? weather.utcOffsetSeconds : null);
+  const solar: SolarHours | undefined = weather
+    ? {
+        sunriseHour: weather.sunriseHour,
+        sunsetHour: weather.sunsetHour,
+        polarMode: weather.polarMode,
+      }
     : undefined;
   const [sunrise, sunset] = normalizedSolarBounds(solar);
-  const cacheKey = `${epochSeconds}|${date.getTimezoneOffset()}|${Math.round(sunrise * 10)}|${Math.round(sunset * 10)}`;
+  const cacheKey = `${epochSeconds}|${clock.offsetSeconds}|${Math.round(sunrise * 10)}|${Math.round(sunset * 10)}|${solar?.polarMode ?? ""}`;
   let base = skyMomentCache.get(cacheKey);
   if (base === undefined) {
-    const hour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
-    const lunar = lunarDateOf(date);
+    const lunar = lunarDateOf(clock.year, clock.month, clock.day);
     const firstOfYear =
-      (date.getMonth() === 0 && date.getDate() === 1) || (lunar?.month === 1 && lunar.day === 1);
+      (clock.month === 0 && clock.day === 1) || (lunar?.month === 1 && lunar.day === 1);
     // One night runs past midnight, so it is named after the day it began on.
-    const nightNumber = localDayNumber(new Date(date.getTime() - 12 * 3_600_000));
+    const nightNumber = localClockAt(
+      epochMs - 12 * 3_600_000,
+      weather?.live ? weather.utcOffsetSeconds : null,
+    ).dayNumber;
     base = {
-      hour,
-      month: date.getMonth(),
-      night: skyPaletteAt(hour, solar).night,
-      wind: skyWeatherAt(date).wind,
-      newYear: firstOfYear && hour < 0.25,
+      hour: clock.hour,
+      month: clock.month,
+      night: skyPaletteAt(clock.hour, solar).night,
+      wind: skyWeatherAt(new Date(epochMs)).wind,
+      newYear: firstOfYear && clock.hour < 0.25,
       lanternNight:
-        lunar?.day === 15 && (lunar.month === 1 || lunar.month === 8) && hour >= 19 && hour < 23,
-      auroraNight: (hour >= 22 || hour < 3) && seededRandom(nightNumber * 31 + 7)() < 0.25,
+        lunar?.day === 15 &&
+        (lunar.month === 1 || lunar.month === 8) &&
+        clock.hour >= 19 &&
+        clock.hour < 23,
+      auroraNight:
+        (clock.hour >= 22 || clock.hour < 3) && seededRandom(nightNumber * 31 + 7)() < 0.25,
     };
     if (skyMomentCache.size >= MAX_SKY_MOMENT_CACHE) skyMomentCache.clear();
     skyMomentCache.set(cacheKey, base);

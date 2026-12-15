@@ -4,7 +4,7 @@ import {
 } from "@onicode/contracts/settings";
 import { useEffect, useRef } from "react";
 
-import { useClientSettings } from "../hooks/useSettings";
+import { useClientSettings, useClientSettingsHydrated } from "../hooks/useSettings";
 import { runSky } from "./sidebarSky/skyLoop";
 import { sidebarSkyWeatherController } from "./sidebarSky/skyWeatherService";
 
@@ -19,16 +19,18 @@ export function showsSidebarStageBackdrop(mode: EnvironmentIdentificationMode): 
  */
 export function SidebarStageBackdrop() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const settingsHydrated = useClientSettingsHydrated();
   const weatherEnabled = useClientSettings((settings) => settings.sidebarSkyWeatherEnabled);
   const weatherLocation = useClientSettings((settings) => settings.sidebarSkyWeatherLocation);
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- forwards weather preferences to the shared weather controller
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- forwards weather preferences to the shared weather controller once settings hydrate
   useEffect(() => {
+    if (!settingsHydrated) return;
     sidebarSkyWeatherController.configure({
       enabled: weatherEnabled,
       manualLocation: weatherLocation,
     });
-  }, [weatherEnabled, weatherLocation]);
+  }, [settingsHydrated, weatherEnabled, weatherLocation]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- paints a canvas on a timer and stops while it is hidden
   useEffect(() => {

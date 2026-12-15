@@ -7,6 +7,7 @@ import {
   estimateClimateBaselineForLatitude,
   fallbackLocationForTimezone,
   fallbackSkyAtmosphere,
+  formatSkyLocationLabel,
   parseOpenMeteoArchive,
   parseOpenMeteoForecast,
   type LiveWeatherSnapshot,
@@ -17,7 +18,7 @@ import {
 
 const WEATHER_CACHE_KEY = "onicode:sidebar-sky-weather:v1";
 const LOCATION_CACHE_KEY = "onicode:sidebar-sky-location:v1";
-const CLIMATE_CACHE_KEY = "onicode:sidebar-sky-climate:v1";
+const CLIMATE_CACHE_KEY = "onicode:sidebar-sky-climate:v2";
 
 const WEATHER_REFRESH_MS = 20 * 60_000; // 20 min (Open-Meteo updates current every 15 min)
 const WEATHER_STALE_MAX_MS = 2 * 60 * 60_000; // Keep showing cached weather up to 2h offline
@@ -59,6 +60,11 @@ interface CachedAutoLocation {
   readonly systemTimezone: string;
 }
 
+interface CachedWeatherSnapshot {
+  readonly snapshot: LiveWeatherSnapshot;
+  readonly systemTimezone: string;
+}
+
 interface WeatherStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -71,6 +77,8 @@ interface WeatherControllerDeps {
   readonly now?: () => number;
   readonly systemTimezone?: () => string;
   readonly allowNetwork?: boolean;
+  /** When true, delays storage hydration and network activity until the first `configure()` call. */
+  readonly requireConfigure?: boolean;
 }
 
 function defaultStorage(): WeatherStorage | null {
@@ -93,20 +101,70 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function formatLocationLabel(name: string, country?: string): string {
-  const trimmedName = name.trim();
-  const trimmedCountry = country?.trim();
-  if (!trimmedCountry || trimmedName.toLowerCase() === trimmedCountry.toLowerCase()) {
-    return trimmedName;
+function parseCoordinate(value: unknown, min: number, max: number): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value >= min && value <= max ? value : null;
   }
-  return `${trimmedName}, ${trimmedCountry}`;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= min && parsed <= max ? parsed : null;
+  }
+  return null;
+}
+
+function isFiniteOrNull(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && Number.isFinite(value));
+}
+
+function ianaUtcOffsetSeconds(timeZone: string | undefined, epochMs: number): number | null {
+  if (!timeZone) return null;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(epochMs));
+    const part = (type: string) => Number(parts.find((entry) => entry.type === type)?.value);
+    const year = part("year");
+    const month = part("month");
+    const day = part("day");
+    const hour = part("hour");
+    const minute = part("minute");
+    const second = part("second");
+    if (
+      !Number.isInteger(year) ||
+      !Number.isInteger(month) ||
+      !Number.isInteger(day) ||
+      !Number.isInteger(hour) ||
+      !Number.isInteger(minute) ||
+      !Number.isInteger(second)
+    ) {
+      return null;
+    }
+    const asUtcMs = Date.UTC(year, month - 1, day, hour, minute, second);
+    const roundedEpochMs = Math.floor(epochMs / 1000) * 1000;
+    return Math.round((asUtcMs - roundedEpochMs) / 1000);
+  } catch {
+    return null;
+  }
+}
+
+function osUtcOffsetSeconds(epochMs: number): number {
+  return -new Date(epochMs).getTimezoneOffset() * 60;
 }
 
 function toManualSkyLocation(location: SidebarSkyWeatherLocation): SkyLocation {
   return {
     latitude: location.latitude,
     longitude: location.longitude,
-    label: formatLocationLabel(location.name, location.country),
+    label: formatSkyLocationLabel(location.name, location.country),
     timezone: location.timezone,
     source: "manual",
   };
@@ -155,13 +213,22 @@ function writeJson(storage: WeatherStorage | null, key: string, value: unknown):
   }
 }
 
+function removeKey(storage: WeatherStorage | null, key: string): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(key);
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
 function isValidLocation(value: unknown): value is SkyLocation {
   return (
     isRecord(value) &&
+    parseCoordinate(value.latitude, -90, 90) !== null &&
     typeof value.latitude === "number" &&
-    Number.isFinite(value.latitude) &&
+    parseCoordinate(value.longitude, -180, 180) !== null &&
     typeof value.longitude === "number" &&
-    Number.isFinite(value.longitude) &&
     typeof value.label === "string" &&
     value.label.length > 0 &&
     (value.source === "auto" || value.source === "manual")
@@ -189,13 +256,15 @@ function isValidSnapshot(value: unknown): value is LiveWeatherSnapshot {
   return (
     isRecord(value) &&
     typeof value.fetchedAt === "number" &&
+    Number.isFinite(value.fetchedAt) &&
     isValidLocation(value.location) &&
     typeof value.temperatureC === "number" &&
     Number.isFinite(value.temperatureC) &&
     typeof value.apparentTemperatureC === "number" &&
     Number.isFinite(value.apparentTemperatureC) &&
-    typeof value.dailyMeanC === "number" &&
-    Number.isFinite(value.dailyMeanC) &&
+    isFiniteOrNull(value.dailyMeanC) &&
+    isFiniteOrNull(value.dailyMinC) &&
+    isFiniteOrNull(value.dailyMaxC) &&
     typeof value.weatherCode === "number" &&
     Number.isFinite(value.weatherCode) &&
     typeof value.cloudCover === "number" &&
@@ -209,7 +278,12 @@ function isValidSnapshot(value: unknown): value is LiveWeatherSnapshot {
     typeof value.windSpeedKmh === "number" &&
     Number.isFinite(value.windSpeedKmh) &&
     typeof value.windDirectionDeg === "number" &&
-    Number.isFinite(value.windDirectionDeg)
+    Number.isFinite(value.windDirectionDeg) &&
+    isFiniteOrNull(value.visibilityM) &&
+    isFiniteOrNull(value.utcOffsetSeconds) &&
+    isFiniteOrNull(value.sunriseHour) &&
+    isFiniteOrNull(value.sunsetHour) &&
+    (value.polarMode === null || value.polarMode === "day" || value.polarMode === "night")
   );
 }
 
@@ -230,27 +304,38 @@ async function fetchJsonWithTimeout(
 async function detectAutoLocation(
   fetchFn: typeof fetch,
   systemTimezone: string,
+  epochMs: number,
   signal?: AbortSignal,
 ): Promise<SkyLocation | null> {
+  const resolveVpnAware = (candidate: SkyLocation): SkyLocation => {
+    const detectedOffset = ianaUtcOffsetSeconds(candidate.timezone, epochMs);
+    const localOffset =
+      ianaUtcOffsetSeconds(systemTimezone, epochMs) ?? osUtcOffsetSeconds(epochMs);
+    if (detectedOffset !== null && Math.abs(detectedOffset - localOffset) >= 3600) {
+      return fallbackLocationForTimezone(systemTimezone) ?? candidate;
+    }
+    return candidate;
+  };
+
   // Primary: GeoJS (free, open, CORS *, no key).
   try {
     const raw = await fetchJsonWithTimeout(fetchFn, "https://get.geojs.io/v1/ip/geo.json", signal);
     if (isRecord(raw)) {
-      const lat = Number(raw.latitude);
-      const lon = Number(raw.longitude);
-      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      const lat = parseCoordinate(raw.latitude, -90, 90);
+      const lon = parseCoordinate(raw.longitude, -180, 180);
+      if (lat !== null && lon !== null) {
         const city = typeof raw.city === "string" && raw.city.trim() ? raw.city.trim() : "";
         const region = typeof raw.region === "string" && raw.region.trim() ? raw.region.trim() : "";
         const country =
           typeof raw.country === "string" && raw.country.trim() ? raw.country.trim() : undefined;
         const name = city || region || country || "Local area";
-        return {
+        return resolveVpnAware({
           latitude: lat,
           longitude: lon,
-          label: formatLocationLabel(name, country),
+          label: formatSkyLocationLabel(name, country),
           timezone: typeof raw.timezone === "string" ? raw.timezone : undefined,
           source: "auto",
-        };
+        });
       }
     }
   } catch {
@@ -261,9 +346,9 @@ async function detectAutoLocation(
   try {
     const raw = await fetchJsonWithTimeout(fetchFn, "https://ipwho.is/", signal);
     if (isRecord(raw) && raw.success !== false) {
-      const lat = Number(raw.latitude);
-      const lon = Number(raw.longitude);
-      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      const lat = parseCoordinate(raw.latitude, -90, 90);
+      const lon = parseCoordinate(raw.longitude, -180, 180);
+      if (lat !== null && lon !== null) {
         const city = typeof raw.city === "string" && raw.city.trim() ? raw.city.trim() : "";
         const region = typeof raw.region === "string" && raw.region.trim() ? raw.region.trim() : "";
         const country =
@@ -273,13 +358,13 @@ async function detectAutoLocation(
             ? raw.timezone.id
             : undefined;
         const name = city || region || country || "Local area";
-        return {
+        return resolveVpnAware({
           latitude: lat,
           longitude: lon,
-          label: formatLocationLabel(name, country),
+          label: formatSkyLocationLabel(name, country),
           timezone: tz,
           source: "auto",
-        };
+        });
       }
     }
   } catch {
@@ -313,9 +398,9 @@ export async function searchSidebarSkyLocations(
   for (const item of payload.results) {
     if (!isRecord(item)) continue;
     const name = typeof item.name === "string" ? item.name.trim() : "";
-    const latitude = typeof item.latitude === "number" ? item.latitude : Number.NaN;
-    const longitude = typeof item.longitude === "number" ? item.longitude : Number.NaN;
-    if (!name || !Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    const latitude = parseCoordinate(item.latitude, -90, 90);
+    const longitude = parseCoordinate(item.longitude, -180, 180);
+    if (!name || latitude === null || longitude === null) continue;
     results.push({
       name,
       admin1:
@@ -350,8 +435,10 @@ export function createSidebarSkyWeatherController(
   const now = deps.now ?? (() => Date.now());
   const systemTimezone = deps.systemTimezone ?? defaultSystemTimezone;
   const allowNetwork = deps.allowNetwork ?? import.meta.env.MODE !== "test";
+  const requireConfigure = deps.requireConfigure ?? false;
 
   const listeners = new Set<() => void>();
+  let configured = !requireConfigure;
   let config: SidebarSkyWeatherConfig = { enabled: true, manualLocation: null };
   let state: SidebarSkyWeatherState = {
     enabled: true,
@@ -363,12 +450,19 @@ export function createSidebarSkyWeatherController(
     updatedAt: null,
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let activeAbort: AbortController | null = null;
   let inFlight = false;
   let consecutiveErrors = 0;
-  let lastClimateAttemptMs = 0;
+  let nextAttemptAt = 0;
+  const lastClimateAttemptByGrid = new Map<string, number>();
   let windowListenersAttached = false;
   let hydrated = false;
+
+  const isWithinTtl = (timestampMs: number, ttlMs: number): boolean => {
+    const age = now() - timestampMs;
+    return age >= 0 && age <= ttlMs;
+  };
 
   const notify = () => {
     for (const listener of listeners) listener();
@@ -392,7 +486,7 @@ export function createSidebarSkyWeatherController(
   const getCachedClimate = (gridKey: string): RegionalClimateBaseline | null => {
     const entry = readClimateCache()[gridKey];
     if (!entry) return null;
-    if (now() - entry.fetchedAt > CLIMATE_BASELINE_TTL_MS) return null;
+    if (!isWithinTtl(entry.fetchedAt, CLIMATE_BASELINE_TTL_MS)) return null;
     return entry;
   };
 
@@ -408,8 +502,8 @@ export function createSidebarSkyWeatherController(
   const readCachedAutoLocation = (): SkyLocation | null => {
     const cached = readJson<unknown>(storage, LOCATION_CACHE_KEY);
     if (!isRecord(cached) || !isValidLocation(cached.location)) return null;
-    if (typeof cached.fetchedAt !== "number") return null;
-    if (now() - cached.fetchedAt > AUTO_LOCATION_TTL_MS) return null;
+    if (typeof cached.fetchedAt !== "number" || !Number.isFinite(cached.fetchedAt)) return null;
+    if (!isWithinTtl(cached.fetchedAt, AUTO_LOCATION_TTL_MS)) return null;
     const currentTz = systemTimezone();
     if (
       typeof cached.systemTimezone === "string" &&
@@ -431,16 +525,36 @@ export function createSidebarSkyWeatherController(
     writeJson(storage, LOCATION_CACHE_KEY, entry);
   };
 
-  const hydrateFromStorage = () => {
-    if (hydrated) return;
+  const saveCachedWeather = (snapshot: LiveWeatherSnapshot) => {
+    const entry: CachedWeatherSnapshot = {
+      snapshot,
+      systemTimezone: systemTimezone(),
+    };
+    writeJson(storage, WEATHER_CACHE_KEY, entry);
+  };
+
+  const hydrateFromStorage = (): boolean => {
+    if (!configured || hydrated) return false;
     hydrated = true;
+    if (!config.enabled) return false;
     const targetManual = config.manualLocation ? toManualSkyLocation(config.manualLocation) : null;
-    const cachedSnapshot = readJson<unknown>(storage, WEATHER_CACHE_KEY);
-    if (!isValidSnapshot(cachedSnapshot)) return;
-    const age = now() - cachedSnapshot.fetchedAt;
-    if (age < 0 || age > WEATHER_STALE_MAX_MS) return;
-    if (targetManual && !sameLocationArea(cachedSnapshot.location, targetManual)) return;
-    if (!targetManual && cachedSnapshot.location.source !== "auto") return;
+    const rawCached = readJson<unknown>(storage, WEATHER_CACHE_KEY);
+    if (!isRecord(rawCached) || !isValidSnapshot(rawCached.snapshot)) return false;
+    const cachedSnapshot = rawCached.snapshot;
+    if (!isWithinTtl(cachedSnapshot.fetchedAt, WEATHER_STALE_MAX_MS)) return false;
+    if (targetManual && !sameLocationArea(cachedSnapshot.location, targetManual)) return false;
+    if (!targetManual) {
+      if (cachedSnapshot.location.source !== "auto") return false;
+      const currentTz = systemTimezone();
+      if (
+        typeof rawCached.systemTimezone === "string" &&
+        rawCached.systemTimezone &&
+        currentTz &&
+        rawCached.systemTimezone !== currentTz
+      ) {
+        return false;
+      }
+    }
     const gridKey = climateGridKey(
       cachedSnapshot.location.latitude,
       cachedSnapshot.location.longitude,
@@ -454,14 +568,15 @@ export function createSidebarSkyWeatherController(
       );
     const atmosphere = deriveSkyAtmosphere(cachedSnapshot, baseline, new Date(now()));
     state = {
-      enabled: config.enabled,
-      status: config.enabled ? "ready" : "disabled",
+      enabled: true,
+      status: "ready",
       location: cachedSnapshot.location,
       snapshot: cachedSnapshot,
       baseline,
-      atmosphere: config.enabled ? atmosphere : null,
+      atmosphere,
       updatedAt: cachedSnapshot.fetchedAt,
     };
+    return true;
   };
 
   const clearTimer = () => {
@@ -471,9 +586,50 @@ export function createSidebarSkyWeatherController(
     }
   };
 
+  const clearExpiryTimer = () => {
+    if (expiryTimer !== undefined) {
+      clearTimeout(expiryTimer);
+      expiryTimer = undefined;
+    }
+  };
+
+  const expireStaleSnapshot = (shouldNotify: boolean): boolean => {
+    if (!state.snapshot || isWithinTtl(state.snapshot.fetchedAt, WEATHER_STALE_MAX_MS)) {
+      return false;
+    }
+    clearExpiryTimer();
+    const next: SidebarSkyWeatherState = {
+      ...state,
+      status: config.enabled ? (consecutiveErrors > 0 ? "error" : "idle") : "disabled",
+      snapshot: null,
+      atmosphere: null,
+      updatedAt: null,
+    };
+    if (shouldNotify) {
+      setState(next);
+    } else {
+      state = next;
+    }
+    return true;
+  };
+
+  const scheduleExpiry = () => {
+    clearExpiryTimer();
+    if (!configured || !config.enabled || listeners.size === 0 || !state.snapshot) return;
+    const remaining = state.snapshot.fetchedAt + WEATHER_STALE_MAX_MS - now();
+    if (remaining <= 0) {
+      expireStaleSnapshot(true);
+      return;
+    }
+    expiryTimer = setTimeout(() => {
+      expiryTimer = undefined;
+      expireStaleSnapshot(true);
+    }, remaining);
+  };
+
   const scheduleNext = (delayMs: number) => {
     clearTimer();
-    if (!config.enabled || listeners.size === 0 || !allowNetwork) return;
+    if (!configured || !config.enabled || listeners.size === 0 || !allowNetwork) return;
     timer = setTimeout(() => {
       void refresh();
     }, delayMs);
@@ -492,19 +648,20 @@ export function createSidebarSkyWeatherController(
       location.longitude,
       now(),
     );
-    // Avoid retrying ERA5 archive too aggressively if it recently failed.
-    if (now() - lastClimateAttemptMs < 10 * 60_000 && cached === null && lastClimateAttemptMs > 0) {
+    const lastAttempt = lastClimateAttemptByGrid.get(gridKey);
+    if (lastAttempt !== undefined && isWithinTtl(lastAttempt, 10 * 60_000) && cached === null) {
       return fallback;
     }
 
     try {
       const range = archiveDateRange(now());
       const params = new URLSearchParams({
-        latitude: location.latitude.toFixed(4),
-        longitude: location.longitude.toFixed(4),
+        latitude: location.latitude.toFixed(2),
+        longitude: location.longitude.toFixed(2),
         start_date: range.start,
         end_date: range.end,
         daily: "temperature_2m_mean",
+        models: "era5",
         timezone: "auto",
       });
       const payload = await fetchJsonWithTimeout(
@@ -514,13 +671,19 @@ export function createSidebarSkyWeatherController(
       );
       const measured = parseOpenMeteoArchive(payload, gridKey, now());
       if (measured) {
+        lastClimateAttemptByGrid.delete(gridKey);
         saveCachedClimate(measured);
         return measured;
       }
-      if (!signal.aborted) lastClimateAttemptMs = now();
+      if (!signal.aborted) {
+        if (lastClimateAttemptByGrid.size >= 16) lastClimateAttemptByGrid.clear();
+        lastClimateAttemptByGrid.set(gridKey, now());
+      }
     } catch {
-      if (!signal.aborted) lastClimateAttemptMs = now();
-      // Fall back to latitude estimate gracefully; archive will retry later.
+      if (!signal.aborted) {
+        if (lastClimateAttemptByGrid.size >= 16) lastClimateAttemptByGrid.clear();
+        lastClimateAttemptByGrid.set(gridKey, now());
+      }
     }
     return fallback;
   };
@@ -530,12 +693,13 @@ export function createSidebarSkyWeatherController(
     signal: AbortSignal,
   ): Promise<LiveWeatherSnapshot | null> => {
     const params = new URLSearchParams({
-      latitude: location.latitude.toFixed(4),
-      longitude: location.longitude.toFixed(4),
+      latitude: location.latitude.toFixed(2),
+      longitude: location.longitude.toFixed(2),
       current:
         "temperature_2m,apparent_temperature,precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m",
       hourly: "visibility",
-      daily: "sunrise,sunset,temperature_2m_mean,temperature_2m_min,temperature_2m_max",
+      daily:
+        "sunrise,sunset,daylight_duration,temperature_2m_mean,temperature_2m_min,temperature_2m_max",
       timezone: "auto",
       forecast_days: "1",
     });
@@ -547,7 +711,26 @@ export function createSidebarSkyWeatherController(
     return parseOpenMeteoForecast(payload, location, now());
   };
 
+  const normalizeAutoSnapshotClock = (snapshot: LiveWeatherSnapshot): LiveWeatherSnapshot => {
+    if (snapshot.location.source !== "auto" || snapshot.utcOffsetSeconds === null) {
+      return snapshot;
+    }
+    const localOffset = ianaUtcOffsetSeconds(systemTimezone(), now()) ?? osUtcOffsetSeconds(now());
+    if (Math.abs(snapshot.utcOffsetSeconds - localOffset) < 3600) {
+      return snapshot;
+    }
+    // VPN exit outside our timezone table: keep the OS clock coherent rather than mixing zones.
+    return {
+      ...snapshot,
+      utcOffsetSeconds: null,
+      sunriseHour: null,
+      sunsetHour: null,
+      polarMode: null,
+    };
+  };
+
   const refresh = async (options?: { readonly forceLocation?: boolean }): Promise<void> => {
+    if (!configured) return;
     hydrateFromStorage();
     if (!config.enabled) {
       clearTimer();
@@ -561,10 +744,12 @@ export function createSidebarSkyWeatherController(
     }
     if (!allowNetwork) return;
 
+    clearTimer();
     activeAbort?.abort();
     const controller = new AbortController();
     activeAbort = controller;
     inFlight = true;
+    nextAttemptAt = 0;
 
     if (state.status !== "ready") {
       setState({ ...state, enabled: true, status: "loading" });
@@ -577,7 +762,7 @@ export function createSidebarSkyWeatherController(
       if (!location) {
         location = options?.forceLocation ? null : readCachedAutoLocation();
         if (!location) {
-          location = await detectAutoLocation(fetchFn, systemTimezone(), controller.signal);
+          location = await detectAutoLocation(fetchFn, systemTimezone(), now(), controller.signal);
           if (location) saveCachedAutoLocation(location);
         }
       }
@@ -586,36 +771,62 @@ export function createSidebarSkyWeatherController(
         throw new Error("Unable to resolve location for weather sync.");
       }
 
-      const [snapshot, baseline] = await Promise.all([
-        fetchForecast(location, controller.signal),
-        fetchClimateBaseline(location, controller.signal),
-      ]);
+      const gridKey = climateGridKey(location.latitude, location.longitude);
+      const forecastPromise = fetchForecast(location, controller.signal);
+      const climatePromise = fetchClimateBaseline(location, controller.signal);
+
+      const rawSnapshot = await forecastPromise;
       if (controller.signal.aborted) return;
-      if (!snapshot) {
+      if (!rawSnapshot) {
         throw new Error("Invalid weather payload from Open-Meteo.");
       }
+      const snapshot = normalizeAutoSnapshotClock(rawSnapshot);
+
+      const initialBaseline =
+        getCachedClimate(gridKey) ??
+        estimateClimateBaselineForLatitude(location.latitude, location.longitude, now());
 
       consecutiveErrors = 0;
-      writeJson(storage, WEATHER_CACHE_KEY, snapshot);
-      const atmosphere = deriveSkyAtmosphere(snapshot, baseline, new Date(now()));
+      nextAttemptAt = 0;
+      saveCachedWeather(snapshot);
       setState({
         enabled: true,
         status: "ready",
         location,
         snapshot,
-        baseline,
-        atmosphere,
+        baseline: initialBaseline,
+        atmosphere: deriveSkyAtmosphere(snapshot, initialBaseline, new Date(now())),
         updatedAt: snapshot.fetchedAt,
       });
+      scheduleExpiry();
       scheduleNext(WEATHER_REFRESH_MS);
+
+      const resolvedBaseline = await climatePromise;
+      if (controller.signal.aborted) return;
+      if (
+        resolvedBaseline.measured &&
+        (!initialBaseline.measured || resolvedBaseline.fetchedAt !== initialBaseline.fetchedAt)
+      ) {
+        setState({
+          enabled: true,
+          status: "ready",
+          location,
+          snapshot,
+          baseline: resolvedBaseline,
+          atmosphere: deriveSkyAtmosphere(snapshot, resolvedBaseline, new Date(now())),
+          updatedAt: snapshot.fetchedAt,
+        });
+      }
     } catch {
       if (controller.signal.aborted) return;
+      controller.abort();
       const backoff =
         ERROR_BACKOFF_STEPS_MS[Math.min(consecutiveErrors, ERROR_BACKOFF_STEPS_MS.length - 1)] ??
         30 * 60_000;
       consecutiveErrors += 1;
+      nextAttemptAt = now() + backoff;
       const keepSnapshot =
-        state.snapshot && now() - state.snapshot.fetchedAt <= WEATHER_STALE_MAX_MS
+        state.snapshot && isWithinTtl(state.snapshot.fetchedAt, WEATHER_STALE_MAX_MS)
           ? state.snapshot
           : null;
       setState({
@@ -624,36 +835,47 @@ export function createSidebarSkyWeatherController(
         status: keepSnapshot ? "ready" : "error",
         snapshot: keepSnapshot,
         atmosphere: keepSnapshot ? state.atmosphere : null,
+        updatedAt: keepSnapshot ? state.updatedAt : null,
       });
+      if (keepSnapshot) scheduleExpiry();
+      else clearExpiryTimer();
       scheduleNext(backoff);
     } finally {
       if (activeAbort === controller) {
+        activeAbort = null;
         inFlight = false;
       }
     }
   };
 
   const onOnline = () => {
-    if (config.enabled && listeners.size > 0) {
+    if (configured && config.enabled && listeners.size > 0 && !inFlight) {
+      nextAttemptAt = 0;
       void refresh();
     }
   };
 
   const onVisibilityChange = () => {
     if (
-      typeof document !== "undefined" &&
-      !document.hidden &&
-      config.enabled &&
-      listeners.size > 0 &&
-      (state.updatedAt === null || now() - state.updatedAt >= WEATHER_REFRESH_MS)
+      typeof document === "undefined" ||
+      document.hidden ||
+      !configured ||
+      !config.enabled ||
+      listeners.size === 0 ||
+      inFlight ||
+      now() < nextAttemptAt
     ) {
+      return;
+    }
+    const age = state.updatedAt === null ? Number.POSITIVE_INFINITY : now() - state.updatedAt;
+    if (age < 0 || age >= WEATHER_REFRESH_MS) {
       void refresh();
     }
   };
 
   const syncWindowListeners = () => {
     if (typeof window === "undefined") return;
-    const shouldAttach = listeners.size > 0 && config.enabled && allowNetwork;
+    const shouldAttach = configured && listeners.size > 0 && config.enabled && allowNetwork;
     if (shouldAttach && !windowListenersAttached) {
       windowListenersAttached = true;
       window.addEventListener("online", onOnline);
@@ -666,23 +888,36 @@ export function createSidebarSkyWeatherController(
   };
 
   const ensureRunning = (forceImmediate = false) => {
+    if (!configured) return;
     hydrateFromStorage();
     syncWindowListeners();
     if (!config.enabled || listeners.size === 0 || !allowNetwork) {
       clearTimer();
+      clearExpiryTimer();
+      return;
+    }
+    expireStaleSnapshot(false);
+    if (state.snapshot) scheduleExpiry();
+    if (forceImmediate) {
+      void refresh();
+      return;
+    }
+    if (inFlight) return;
+    const backoffRemaining = nextAttemptAt - now();
+    if (backoffRemaining > 0) {
+      scheduleNext(Math.max(1_000, backoffRemaining));
       return;
     }
     const age = state.updatedAt === null ? Number.POSITIVE_INFINITY : now() - state.updatedAt;
-    if (forceImmediate) {
+    if (age < 0 || age >= WEATHER_REFRESH_MS) {
       void refresh();
-    } else if (age >= WEATHER_REFRESH_MS && !inFlight) {
-      void refresh();
-    } else if (!inFlight) {
+    } else {
       scheduleNext(Math.max(5_000, WEATHER_REFRESH_MS - age));
     }
   };
 
   const configure = (nextConfig: SidebarSkyWeatherConfig) => {
+    const firstConfigure = !configured;
     const enabledChanged = nextConfig.enabled !== config.enabled;
     const prevLoc = config.manualLocation;
     const nextLoc = nextConfig.manualLocation;
@@ -692,27 +927,62 @@ export function createSidebarSkyWeatherController(
         nextLoc !== null &&
         (Math.abs(prevLoc.latitude - nextLoc.latitude) > 0.001 ||
           Math.abs(prevLoc.longitude - nextLoc.longitude) > 0.001 ||
-          prevLoc.name !== nextLoc.name));
+          prevLoc.name !== nextLoc.name ||
+          prevLoc.country !== nextLoc.country ||
+          prevLoc.timezone !== nextLoc.timezone));
 
+    configured = true;
     config = nextConfig;
-    if (!enabledChanged && !locationChanged) return;
+    if (!firstConfigure && !enabledChanged && !locationChanged) return;
 
     if (!config.enabled) {
       activeAbort?.abort();
+      activeAbort = null;
+      inFlight = false;
+      consecutiveErrors = 0;
+      nextAttemptAt = 0;
       clearTimer();
+      clearExpiryTimer();
       syncWindowListeners();
+      removeKey(storage, WEATHER_CACHE_KEY);
+      removeKey(storage, LOCATION_CACHE_KEY);
       setState({
-        ...state,
         enabled: false,
         status: "disabled",
+        location: null,
+        snapshot: null,
+        baseline: null,
         atmosphere: null,
+        updatedAt: null,
       });
       return;
     }
 
-    if (locationChanged) {
-      // Clear stale weather from the previous city immediately so we don't show wrong weather.
-      lastClimateAttemptMs = 0;
+    if (firstConfigure) {
+      const restored = hydrateFromStorage();
+      if (restored) {
+        notify();
+      } else if (config.manualLocation) {
+        setState({
+          enabled: true,
+          status: allowNetwork ? "loading" : "idle",
+          location: toManualSkyLocation(config.manualLocation),
+          snapshot: null,
+          baseline: null,
+          atmosphere: null,
+          updatedAt: null,
+        });
+      }
+      ensureRunning(false);
+      return;
+    }
+
+    if (locationChanged || enabledChanged) {
+      activeAbort?.abort();
+      activeAbort = null;
+      inFlight = false;
+      consecutiveErrors = 0;
+      nextAttemptAt = 0;
       const nextLocation = config.manualLocation
         ? toManualSkyLocation(config.manualLocation)
         : null;
@@ -726,23 +996,7 @@ export function createSidebarSkyWeatherController(
         updatedAt: null,
       });
       ensureRunning(true);
-      return;
     }
-
-    // Re-enabled with same location: restore cached snapshot if still fresh.
-    if (
-      state.snapshot &&
-      now() - state.snapshot.fetchedAt <= WEATHER_STALE_MAX_MS &&
-      state.baseline
-    ) {
-      setState({
-        ...state,
-        enabled: true,
-        status: "ready",
-        atmosphere: deriveSkyAtmosphere(state.snapshot, state.baseline, new Date(now())),
-      });
-    }
-    ensureRunning(false);
   };
 
   const subscribe = (listener: () => void) => {
@@ -752,6 +1006,7 @@ export function createSidebarSkyWeatherController(
       listeners.delete(listener);
       if (listeners.size === 0) {
         clearTimer();
+        clearExpiryTimer();
         syncWindowListeners();
       }
     };
@@ -760,10 +1015,11 @@ export function createSidebarSkyWeatherController(
   const getAtmosphere = (date: Date = new Date(now())): SkyAtmosphere => {
     hydrateFromStorage();
     if (
+      configured &&
       config.enabled &&
       state.atmosphere &&
       state.snapshot &&
-      now() - state.snapshot.fetchedAt <= WEATHER_STALE_MAX_MS
+      isWithinTtl(state.snapshot.fetchedAt, WEATHER_STALE_MAX_MS)
     ) {
       return state.atmosphere;
     }
@@ -772,7 +1028,10 @@ export function createSidebarSkyWeatherController(
 
   const dispose = () => {
     activeAbort?.abort();
+    activeAbort = null;
+    inFlight = false;
     clearTimer();
+    clearExpiryTimer();
     listeners.clear();
     syncWindowListeners();
   };
@@ -780,6 +1039,7 @@ export function createSidebarSkyWeatherController(
   return {
     getState: () => {
       hydrateFromStorage();
+      expireStaleSnapshot(false);
       return state;
     },
     getAtmosphere,
@@ -790,7 +1050,9 @@ export function createSidebarSkyWeatherController(
   };
 }
 
-export const sidebarSkyWeatherController = createSidebarSkyWeatherController();
+export const sidebarSkyWeatherController = createSidebarSkyWeatherController({
+  requireConfigure: true,
+});
 
 export function useSidebarSkyWeather(): SidebarSkyWeatherState {
   return useSyncExternalStore(

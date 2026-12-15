@@ -136,17 +136,22 @@ describe("RemoteRequestHeaders", () => {
       );
     }
 
-    assert.deepEqual(
-      stripDesktopOriginHeaders(packagedPolicy, {
-        url: "http://api.open-meteo.com/v1/forecast",
-        webContentsId: 42,
-        frame: { parent: null },
-        requestHeaders: {
-          Origin: "onicode://app",
-          "Sec-Fetch-Site": "cross-site",
-        },
-      }),
-      {},
-    );
+    for (const disallowedUrl of [
+      "http://api.open-meteo.com/v1/forecast",
+      "https://api.open-meteo.com:8443/v1/forecast",
+    ]) {
+      assert.deepEqual(
+        stripDesktopOriginHeaders(packagedPolicy, {
+          url: disallowedUrl,
+          webContentsId: 42,
+          frame: { parent: null },
+          requestHeaders: {
+            Origin: "onicode://app",
+            "Sec-Fetch-Site": "cross-site",
+          },
+        }),
+        {},
+      );
+    }
   });
 });

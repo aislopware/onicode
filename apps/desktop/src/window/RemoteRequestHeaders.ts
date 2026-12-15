@@ -77,6 +77,7 @@ function hasExactDesktopOriginHeader(
 function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
   if (
     url.protocol === "https:" &&
+    url.port === "" &&
     ORIGIN_REQUIRED_CORS_HOSTS.has(normalizeHostname(url.hostname))
   ) {
     return true;

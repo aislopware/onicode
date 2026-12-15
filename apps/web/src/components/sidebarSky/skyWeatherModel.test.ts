@@ -8,6 +8,7 @@ import {
   estimateClimateBaselineForLatitude,
   evaluateRegionalColdSnow,
   fallbackLocationForTimezone,
+  formatSkyLocationLabel,
   parseIsoLocalHour,
   parseOpenMeteoArchive,
   parseOpenMeteoForecast,
@@ -56,6 +57,26 @@ const REYKJAVIK_BASELINE: RegionalClimateBaseline = {
   measured: true,
 };
 
+const BOGOTA_BASELINE: RegionalClimateBaseline = {
+  gridKey: "4.75,-74.00",
+  annualMeanC: 14.3,
+  annualStdDevC: 0.9,
+  coldP05C: 12.7,
+  coldP18C: 13.5,
+  fetchedAt: 1_700_000_000_000,
+  measured: true,
+};
+
+const DENVER_BASELINE: RegionalClimateBaseline = {
+  gridKey: "39.75,-105.00",
+  annualMeanC: 10.6,
+  annualStdDevC: 9.8,
+  coldP05C: -5.5,
+  coldP18C: 1.5,
+  fetchedAt: 1_700_000_000_000,
+  measured: true,
+};
+
 function makeSnapshot(overrides: Partial<LiveWeatherSnapshot> = {}): LiveWeatherSnapshot {
   return {
     fetchedAt: Date.UTC(2026, 11, 15, 9, 0),
@@ -79,8 +100,10 @@ function makeSnapshot(overrides: Partial<LiveWeatherSnapshot> = {}): LiveWeather
     windSpeedKmh: 10,
     windDirectionDeg: 270,
     visibilityM: 10_000,
+    utcOffsetSeconds: 25_200,
     sunriseHour: 6.4,
     sunsetHour: 17.3,
+    polarMode: null,
     ...overrides,
   };
 }
@@ -156,6 +179,45 @@ describe("skyWeatherModel", () => {
     expect(reykjavikFreeze.coldDayThresholdC).toBe(2.0);
     expect(reykjavikFreeze.coldSnowActive).toBe(true);
     expect(reykjavikFreeze.freezing).toBe(true);
+
+    // Wind chill alone must not trigger freezing snow when actual air temperature is mild.
+    const windChillOnly = evaluateRegionalColdSnow(
+      { temperatureC: 3.5, apparentTemperatureC: 0.4, dailyMeanC: 6.5 },
+      DENVER_BASELINE,
+    );
+    expect(windChillOnly.freezing).toBe(false);
+    expect(windChillOnly.coldSnowActive).toBe(false);
+
+    // Cold night dipping to <= 1.5°C before a mild daytime mean does not snow under dry skies.
+    const denverDiurnal = evaluateRegionalColdSnow(
+      { temperatureC: 0.8, apparentTemperatureC: -1.5, dailyMeanC: 8.0 },
+      DENVER_BASELINE,
+    );
+    expect(denverDiurnal.freezing).toBe(true);
+    expect(denverDiurnal.coldSnowActive).toBe(false);
+
+    // Low-variance tropical highlands (Bogotá) require at least a 2°C drop below annual mean.
+    const bogotaOrdinary = evaluateRegionalColdSnow(
+      { temperatureC: 13.0, apparentTemperatureC: 12.8, dailyMeanC: 13.5 },
+      BOGOTA_BASELINE,
+    );
+    expect(bogotaOrdinary.coldDayThresholdC).toBeCloseTo(12.3, 1);
+    expect(bogotaOrdinary.coldSnowActive).toBe(false);
+
+    const bogotaRareCold = evaluateRegionalColdSnow(
+      { temperatureC: 11.5, apparentTemperatureC: 11.0, dailyMeanC: 12.0 },
+      BOGOTA_BASELINE,
+    );
+    expect(bogotaRareCold.coldSnowActive).toBe(true);
+
+    // Unmeasured latitude fallback ignores elevation, so only real freezing triggers synthetic snow.
+    const unmeasuredBogota = estimateClimateBaselineForLatitude(4.71, -74.07, 0);
+    expect(unmeasuredBogota.measured).toBe(false);
+    const bogotaFallbackNormal = evaluateRegionalColdSnow(
+      { temperatureC: 13.0, apparentTemperatureC: 13.0, dailyMeanC: 13.5 },
+      unmeasuredBogota,
+    );
+    expect(bogotaFallbackNormal.coldSnowActive).toBe(false);
   });
 
   it("maps WMO codes, precipitation rates, and regional cold to orthogonal SkyAtmosphere", () => {
@@ -229,7 +291,21 @@ describe("skyWeatherModel", () => {
     expect(coldDownpour.rain).toBeGreaterThan(0.8);
     expect(coldDownpour.snow).toBe(0);
 
-    // Real meteorological snow always triggers snow.
+    // Real meteorological snow differentiates light, moderate (WMO 73), and heavy snow.
+    const moderateSnow = deriveSkyAtmosphere(
+      makeSnapshot({
+        temperatureC: -1,
+        apparentTemperatureC: -3,
+        dailyMeanC: -1,
+        weatherCode: 73,
+        snowfallCmPerHour: 0.4,
+      }),
+      REYKJAVIK_BASELINE,
+    );
+    expect(moderateSnow.condition).toBe("snow-moderate");
+    expect(moderateSnow.summary?.observedCondition).toBe("snow-moderate");
+    expect(moderateSnow.snowSource).toBe("meteorological");
+
     const realSnow = deriveSkyAtmosphere(
       makeSnapshot({
         temperatureC: -1,
@@ -241,8 +317,26 @@ describe("skyWeatherModel", () => {
       REYKJAVIK_BASELINE,
     );
     expect(realSnow.condition).toBe("snow-heavy");
+    expect(realSnow.summary?.observedCondition).toBe("snow-heavy");
     expect(realSnow.snowSource).toBe("meteorological");
     expect(realSnow.snow).toBeGreaterThan(0.85);
+
+    // Clear cold day preserves truthful observedCondition while animating regional cold snow.
+    const clearColdHanoi = deriveSkyAtmosphere(
+      makeSnapshot({
+        temperatureC: 13.5,
+        apparentTemperatureC: 12.0,
+        dailyMeanC: 14.0,
+        weatherCode: 0,
+        cloudCover: 10,
+      }),
+      HANOI_BASELINE,
+    );
+    expect(clearColdHanoi.snowSource).toBe("cold-climate");
+    expect(clearColdHanoi.summary?.observedCondition).toBe("clear");
+
+    expect(formatSkyLocationLabel("Singapore", "Singapore")).toBe("Singapore");
+    expect(formatSkyLocationLabel("Tokyo", "Japan")).toBe("Tokyo, Japan");
 
     const fog = deriveSkyAtmosphere(
       makeSnapshot({ weatherCode: 45, cloudCover: 70, visibilityM: 500 }),
@@ -256,6 +350,7 @@ describe("skyWeatherModel", () => {
     const location = makeSnapshot().location;
     const forecast = parseOpenMeteoForecast(
       {
+        utc_offset_seconds: 25_200,
         current: {
           time: "2026-12-15T16:00",
           interval: 900,
@@ -274,8 +369,10 @@ describe("skyWeatherModel", () => {
           visibility: Array.from({ length: 24 }, (_, hour) => (hour === 16 ? 4200 : 10000)),
         },
         daily: {
+          time: ["2026-12-15"],
           sunrise: ["2026-12-15T06:25"],
           sunset: ["2026-12-15T17:17"],
+          daylight_duration: [39_120],
           temperature_2m_mean: [17.8],
           temperature_2m_min: [16.9],
           temperature_2m_max: [18.5],
@@ -288,9 +385,75 @@ describe("skyWeatherModel", () => {
     // 0.5 mm over 900 s (15 min) = 2.0 mm/hour.
     expect(forecast?.precipitationMmPerHour).toBeCloseTo(2.0, 5);
     expect(forecast?.visibilityM).toBe(4200);
+    expect(forecast?.utcOffsetSeconds).toBe(25_200);
     expect(forecast?.sunriseHour).toBeCloseTo(6 + 25 / 60, 4);
     expect(forecast?.sunsetHour).toBeCloseTo(17 + 17 / 60, 4);
+    expect(forecast?.polarMode).toBeNull();
     expect(parseOpenMeteoForecast({ invalid: true }, location, 0)).toBeNull();
+
+    // High-latitude post-midnight sunset and polar day/night detection.
+    const reykjavikSummer = parseOpenMeteoForecast(
+      {
+        utc_offset_seconds: 0,
+        current: { time: "2026-06-20T12:00", temperature_2m: 11, weather_code: 1 },
+        daily: {
+          time: ["2026-06-20"],
+          sunrise: ["2026-06-20T02:57"],
+          sunset: ["2026-06-21T00:01"],
+          daylight_duration: [75_840],
+        },
+      },
+      location,
+      1_700_000_000_000,
+    );
+    expect(reykjavikSummer?.sunsetHour).toBeCloseTo(24 + 1 / 60, 4);
+    expect(reykjavikSummer?.polarMode).toBeNull();
+
+    const tromsoPolarDay = parseOpenMeteoForecast(
+      {
+        current: { time: "2026-06-20T12:00", temperature_2m: 10, weather_code: 0 },
+        daily: {
+          time: ["2026-06-20"],
+          sunrise: ["2026-06-20T00:00"],
+          sunset: ["2026-06-21T00:00"],
+          daylight_duration: [86_400],
+        },
+      },
+      location,
+      1_700_000_000_000,
+    );
+    expect(tromsoPolarDay?.polarMode).toBe("day");
+
+    const tromsoPolarNight = parseOpenMeteoForecast(
+      {
+        current: { time: "2026-12-20T12:00", temperature_2m: -4, weather_code: 0 },
+        daily: {
+          time: ["2026-12-20"],
+          sunrise: ["2026-12-20T00:00"],
+          sunset: ["2026-12-20T00:00"],
+          daylight_duration: [0],
+        },
+      },
+      location,
+      1_700_000_000_000,
+    );
+    expect(tromsoPolarNight?.polarMode).toBe("night");
+
+    // Missing daily temperatures leave dailyMeanC null and skip regional synthetic snow.
+    const noDailyForecast = parseOpenMeteoForecast(
+      {
+        current: { time: "2026-06-15T04:00", temperature_2m: 15, weather_code: 0 },
+      },
+      location,
+      1_700_000_000_000,
+    );
+    expect(noDailyForecast?.dailyMeanC).toBeNull();
+    expect(
+      evaluateRegionalColdSnow(
+        { temperatureC: 15, apparentTemperatureC: 15, dailyMeanC: null },
+        DALAT_BASELINE,
+      ).coldSnowActive,
+    ).toBe(false);
 
     const archive = parseOpenMeteoArchive(
       { daily: { temperature_2m_mean: Array.from({ length: 400 }, () => 22) } },
@@ -299,6 +462,7 @@ describe("skyWeatherModel", () => {
     );
     expect(archive?.annualMeanC).toBeCloseTo(22, 5);
     expect(parseIsoLocalHour("2026-12-15T06:30")).toBeCloseTo(6.5, 5);
+    expect(parseIsoLocalHour("2026-06-21T00:01", "2026-06-20")).toBeCloseTo(24 + 1 / 60, 5);
     expect(parseIsoLocalHour("not-a-date")).toBeNull();
   });
 

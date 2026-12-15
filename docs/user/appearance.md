@@ -50,6 +50,27 @@ The main sidebar, right panel, and terminal drawer open and close immediately by
 in your operating system. Moving between threads always snaps to the selected thread's panel state
 without replaying its transitions.
 
+## Sidebar scenery and weather
+
+On desktop, the landscape behind the sidebar header follows the local sun, moon, and live weather
+(clouds, fog, drizzle, light to heavy rain, thunderstorms, wind, and snow).
+
+In warmer regions where snow rarely falls, Onicode compares today's temperature with the location's
+3-year historical daily mean distribution (18th percentile, capped at 19.5 °C and at least 2 °C
+below the annual average) so genuinely cold winter days still show gentle snowfall without
+triggering on mild or warm days.
+
+Configure this under **Settings → Appearance → Advanced**:
+
+- **Sync scenery with weather**: turns live weather sync on or off. Turning it off clears cached
+  location and weather data and reverts the landscape to the time-of-day sky.
+- **Weather location**: defaults to **Automatic**, which looks up your approximate city from your IP
+  address via GeoJS (with ipwho.is as fallback) and snaps back to your OS timezone if a VPN exit is
+  in another timezone. Pick a city manually to override location detection.
+
+Live weather, geocoding, and historical climate baselines are provided by
+[Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Custom themes
 
 On desktop, choose **Create theme** to adjust a palette, or import an Onicode or VS Code
