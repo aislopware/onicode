@@ -240,6 +240,11 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
       },
       onSuccess: ({ environmentId }, registry) => refreshApprovals(registry, environmentId),
     }),
+    approveBatch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:approve-batch",
+      tag: WS_METHODS.profileSyncApproveBatch,
+      onSuccess: ({ environmentId }, registry) => refreshApprovals(registry, environmentId),
+    }),
     rejectApproval: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:reject-approval",
       tag: WS_METHODS.profileSyncRejectApproval,
@@ -247,6 +252,11 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
         mode: "singleFlight",
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.ns, input.key]),
       },
+      onSuccess: ({ environmentId }, registry) => refreshApprovals(registry, environmentId),
+    }),
+    rejectBatch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:reject-batch",
+      tag: WS_METHODS.profileSyncRejectBatch,
       onSuccess: ({ environmentId }, registry) => refreshApprovals(registry, environmentId),
     }),
     trustSkillOrigin: createEnvironmentRpcCommand(runtime, {
@@ -257,6 +267,11 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     rollbackSkill: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:rollback-skill",
       tag: WS_METHODS.profileSyncRollbackSkill,
+      onSuccess: ({ environmentId }, registry) => refreshApprovals(registry, environmentId),
+    }),
+    revertEntry: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:revert-entry",
+      tag: WS_METHODS.profileSyncRevertEntry,
       onSuccess: ({ environmentId }, registry) => refreshApprovals(registry, environmentId),
     }),
     discardFutureEntry: createEnvironmentRpcCommand(runtime, {

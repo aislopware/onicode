@@ -2016,5 +2016,274 @@ describe("ProfileProjector", () => {
           ]);
         }),
     );
+
+    it.effect(
+      "Wave 1: suppresses rejected approvals until execHash changes, emits null tombstones for Class B maps, uses schema default for idleCompaction, preserves local storageCleanup flags, and syncs explicit provider desiredEnabled/usageAccess",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+
+          // Bug #1: rejectedApprovals suppresses entry from pendingApprovals while keeping it held,
+          // and re-surfaces once execHash changes.
+          const mcpPayloadV1 = {
+            enabled: true,
+            transport: { type: "http", url: "https://mcp.example.com/v1", headers: [] },
+          };
+          const mcpHashV1 = computeExecHash("mcp", "example", mcpPayloadV1, []);
+          const mcpEntryV1 = makeEntry({
+            ns: "mcp",
+            key: "example",
+            value: encodeEntryJsonPayload(mcpPayloadV1),
+          });
+          const rejectedMap = new Map<string, string>([["mcp/example", mcpHashV1]]);
+          const evalRejected = evaluateProjectionDetailed({
+            entry: mcpEntryV1,
+            wallNowMs: T0,
+            roster,
+            availableBlobs: new Set(),
+            rejectedApprovals: rejectedMap,
+          });
+          expect(evalRejected.held).toBe("approval");
+          expect(evalRejected.rejectedByUser).toBe(true);
+
+          const projRejected = yield* projectEntriesToLocalStores({
+            entries: [mcpEntryV1],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            rejectedApprovals: rejectedMap,
+            hooks: {},
+          });
+          expect(projRejected.pendingApprovals).toHaveLength(0);
+
+          // New payload -> new execHash -> re-surfaces in pendingApprovals!
+          const mcpPayloadV2 = {
+            enabled: true,
+            transport: { type: "http", url: "https://mcp.example.com/v2", headers: [] },
+          };
+          const mcpEntryV2 = makeEntry({
+            ns: "mcp",
+            key: "example",
+            value: encodeEntryJsonPayload(mcpPayloadV2),
+          });
+          const projV2 = yield* projectEntriesToLocalStores({
+            entries: [mcpEntryV2],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            rejectedApprovals: rejectedMap,
+            hooks: {},
+          });
+          expect(projV2.pendingApprovals).toHaveLength(1);
+          expect(projV2.pendingApprovals[0]?.ns).toBe("mcp");
+
+          // Bug #2: deleted Class B entries emit explicit null tombstones into settingsPatch.
+          const existingWithMaps: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              ["old-mcp" as McpServerName]: {
+                enabled: true,
+                transport: { type: "http", url: "https://old.example.com", headers: [] },
+              },
+            },
+            textGenerators: {
+              ["tg-old" as keyof ServerSettings["textGenerators"]]: {
+                kind: "openaiCompatible",
+                label: "Old TG",
+                baseUrl: "https://api.openai.com/v1",
+                apiKey: "",
+                enabled: true,
+              } as ServerSettings["textGenerators"][keyof ServerSettings["textGenerators"]],
+            },
+            usageLimitSources: {
+              ["ul-old" as keyof ServerSettings["usageLimitSources"]]: {
+                kind: "cliproxy",
+                label: "Old UL",
+                url: "https://ul.example.com",
+                enabled: true,
+              } as ServerSettings["usageLimitSources"][keyof ServerSettings["usageLimitSources"]],
+            },
+            secretProviders: {
+              [SecretProviderId.make("sp-old")]: {
+                kind: "bitwarden",
+                label: "Old BW",
+                enabled: true,
+                serverUrl: "https://bw.example.com",
+              } as unknown as ServerSettings["secretProviders"][SecretProviderId],
+            },
+          };
+          const deleteEntries: SignedLedgerEntry[] = [
+            makeEntry({ ns: "mcp", key: "old-mcp", value: null, deleted: 1 }),
+            makeEntry({ ns: "text-generator", key: "tg-old", value: null, deleted: 1 }),
+            makeEntry({ ns: "usage-source", key: "ul-old", value: null, deleted: 1 }),
+            makeEntry({ ns: "secret-provider", key: "sp-old", value: null, deleted: 1 }),
+          ];
+          const capturedDeletePatches: Array<Record<string, unknown>> = [];
+          yield* projectEntriesToLocalStores({
+            entries: deleteEntries,
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            hooks: {
+              getServerSettings: () => Effect.succeed(existingWithMaps),
+              applyServerSettings: (_next, patch) =>
+                Effect.sync(() => {
+                  capturedDeletePatches.push(patch as Record<string, unknown>);
+                }),
+            },
+          });
+          expect(capturedDeletePatches).toHaveLength(1);
+          const delPatch = capturedDeletePatches[0]!;
+          expect((delPatch.mcpServers as Record<string, unknown>)["old-mcp"]).toBeNull();
+          expect((delPatch.textGenerators as Record<string, unknown>)["tg-old"]).toBeNull();
+          expect((delPatch.usageLimitSources as Record<string, unknown>)["ul-old"]).toBeNull();
+          expect((delPatch.secretProviders as Record<string, unknown>)["sp-old"]).toBeNull();
+
+          // Bug #5 + split storageCleanup: resetUnlistedSharedToDefaults resets idleCompaction to "onReturn"
+          // and resets portable storageCleanup rules while preserving local grace/notice flags.
+          const dirtySettings: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "off",
+            storageCleanup: {
+              ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+              logsAfterDays: 99,
+              defaultsGraceUntil: "2026-12-31T00:00:00.000Z",
+              defaultsNoticeDismissed: true,
+            },
+          };
+          let projectedReset: ServerSettings | null = null;
+          yield* projectEntriesToLocalStores({
+            entries: [],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            resetUnlistedSharedToDefaults: true,
+            hooks: {
+              getServerSettings: () => Effect.succeed(dirtySettings),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  projectedReset = next;
+                }),
+            },
+          });
+          expect(projectedReset).not.toBeNull();
+          expect(projectedReset!.idleCompaction).toBe("onReturn");
+          expect(projectedReset!.storageCleanup.logsAfterDays).toBe(
+            DEFAULT_SERVER_SETTINGS.storageCleanup.logsAfterDays,
+          );
+          expect(projectedReset!.storageCleanup.defaultsGraceUntil).toBe(
+            "2026-12-31T00:00:00.000Z",
+          );
+          expect(projectedReset!.storageCleanup.defaultsNoticeDismissed).toBe(true);
+
+          // Split & project provider desiredEnabled + usageAccess, and skip legacy keys.
+          const agy2 = ProviderInstanceId.make("antigravity-2");
+          const settingsWithAgy2: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              ...DEFAULT_SERVER_SETTINGS.providerInstances,
+              [agy2]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                displayName: "Agy 2",
+                enabled: true,
+                usageAccess: "allowed",
+                config: { enabled: true },
+              } as ServerSettings["providerInstances"][ProviderInstanceId],
+            },
+            storageCleanup: {
+              ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+              logsAfterDays: 14,
+              defaultsGraceUntil: "2026-12-31T00:00:00.000Z",
+              defaultsNoticeDismissed: true,
+            },
+          };
+          const splitItems = splitServerSettingsForSync(settingsWithAgy2);
+          // Legacy keys must never appear in split items.
+          expect(splitItems.some((item) => item.key === "worktreeCleanup")).toBe(false);
+          expect(splitItems.some((item) => item.key === "codeMode")).toBe(false);
+          // storageCleanup item strips local grace/notice flags.
+          const storageItem = splitItems.find(
+            (item) => item.ns === "settings" && item.key === "storageCleanup",
+          );
+          expect(storageItem).toBeDefined();
+          const decodedStorage = storageItem!.payload as Record<string, unknown>;
+          expect(decodedStorage.logsAfterDays).toBe(14);
+          expect(decodedStorage.defaultsGraceUntil).toBeUndefined();
+          expect(decodedStorage.defaultsNoticeDismissed).toBeUndefined();
+
+          // Provider item explicitly carries desiredEnabled + usageAccess!
+          const providerItem = splitItems.find(
+            (item) => item.ns === "provider" && item.key === agy2,
+          );
+          expect(providerItem).toBeDefined();
+          const decodedProvider = providerItem!.payload as Record<string, unknown>;
+          expect(decodedProvider.desiredEnabled).toBe(true);
+          expect(decodedProvider.usageAccess).toBe("allowed");
+
+          // Projecting that provider onto a fresh receiver sets enabled: true and usageAccess: "allowed".
+          let projectedProviderSettings = null as ServerSettings | null;
+          yield* projectEntriesToLocalStores({
+            entries: [
+              makeEntry({
+                ns: "provider",
+                key: agy2,
+                value: encodeEntryJsonPayload(providerItem!.payload),
+              }),
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            hooks: {
+              getServerSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  projectedProviderSettings = next;
+                }),
+            },
+          });
+          expect(projectedProviderSettings?.providerInstances[agy2]?.enabled).toBe(true);
+          expect(projectedProviderSettings?.providerInstances[agy2]?.usageAccess).toBe("allowed");
+
+          // Clearing usageAccess on a 0.41+ peer (explicit desiredEnabled) propagates removal cleanly.
+          let projectedClearedUsage = null as ServerSettings | null;
+          yield* projectEntriesToLocalStores({
+            entries: [
+              makeEntry({
+                ns: "provider",
+                key: agy2,
+                value: encodeEntryJsonPayload({
+                  driver: "antigravity",
+                  displayName: "Agy 2",
+                  desiredEnabled: true,
+                }),
+              }),
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            hooks: {
+              getServerSettings: () => Effect.succeed(projectedProviderSettings!),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  projectedClearedUsage = next;
+                }),
+            },
+          });
+          expect(projectedClearedUsage?.providerInstances[agy2]?.enabled).toBe(true);
+          expect(projectedClearedUsage?.providerInstances[agy2]?.usageAccess).toBeUndefined();
+        }),
+    );
   });
 });

@@ -119,6 +119,8 @@ import {
   ProfileJoinAdmitInput,
   ProfileJoinBundle,
   ProfileJoinPrepareResult,
+  ProfileSyncApproveBatchInput,
+  ProfileSyncApproveBatchResult,
   ProfileSyncApproveInput,
   ProfileSyncApproveResult,
   ProfileSyncAttentionResult,
@@ -148,11 +150,15 @@ import {
   ProfileSyncReconcileResult,
   ProfileSyncRejectApprovalInput,
   ProfileSyncRejectApprovalResult,
+  ProfileSyncRejectBatchInput,
+  ProfileSyncRejectBatchResult,
   ProfileSyncRemoveMemberInput,
   ProfileSyncRemoveMemberResult,
   ProfileSyncResetToSharedInput,
   ProfileSyncResetAllToSharedInput,
   ProfileSyncResetAllToSharedResult,
+  ProfileSyncRevertEntryInput,
+  ProfileSyncRevertEntryResult,
   ProfileSyncSetCredentialSyncInput,
   ProfileSyncSetCredentialSyncResult,
   ProfileSyncResolveDisputeInput,
@@ -970,9 +976,12 @@ export const WS_METHODS = {
   profileSyncResolveDispute: "profileSync.resolveDispute",
   profileSyncStartCleanEpoch: "profileSync.startCleanEpoch",
   profileSyncApprove: "profileSync.approve",
+  profileSyncApproveBatch: "profileSync.approveBatch",
   profileSyncRejectApproval: "profileSync.rejectApproval",
+  profileSyncRejectBatch: "profileSync.rejectBatch",
   profileSyncTrustSkillOrigin: "profileSync.trustSkillOrigin",
   profileSyncRollbackSkill: "profileSync.rollbackSkill",
+  profileSyncRevertEntry: "profileSync.revertEntry",
   profileSyncDiscardFutureEntry: "profileSync.discardFutureEntry",
   profileSyncSetMachineOverride: "profileSync.setMachineOverride",
   profileSyncResetToShared: "profileSync.resetToShared",
@@ -3362,9 +3371,21 @@ const WsProfileSyncApproveRpc = Rpc.make(WS_METHODS.profileSyncApprove, {
   error: ProfileSyncRpcError,
 });
 
+const WsProfileSyncApproveBatchRpc = Rpc.make(WS_METHODS.profileSyncApproveBatch, {
+  payload: ProfileSyncApproveBatchInput,
+  success: ProfileSyncApproveBatchResult,
+  error: ProfileSyncRpcError,
+});
+
 const WsProfileSyncRejectApprovalRpc = Rpc.make(WS_METHODS.profileSyncRejectApproval, {
   payload: ProfileSyncRejectApprovalInput,
   success: ProfileSyncRejectApprovalResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncRejectBatchRpc = Rpc.make(WS_METHODS.profileSyncRejectBatch, {
+  payload: ProfileSyncRejectBatchInput,
+  success: ProfileSyncRejectBatchResult,
   error: ProfileSyncRpcError,
 });
 
@@ -3377,6 +3398,12 @@ const WsProfileSyncTrustSkillOriginRpc = Rpc.make(WS_METHODS.profileSyncTrustSki
 const WsProfileSyncRollbackSkillRpc = Rpc.make(WS_METHODS.profileSyncRollbackSkill, {
   payload: ProfileSyncRollbackSkillInput,
   success: ProfileSyncRollbackSkillResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncRevertEntryRpc = Rpc.make(WS_METHODS.profileSyncRevertEntry, {
+  payload: ProfileSyncRevertEntryInput,
+  success: ProfileSyncRevertEntryResult,
   error: ProfileSyncRpcError,
 });
 
@@ -3937,9 +3964,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsProfileSyncResolveDisputeRpc,
   WsProfileSyncStartCleanEpochRpc,
   WsProfileSyncApproveRpc,
+  WsProfileSyncApproveBatchRpc,
   WsProfileSyncRejectApprovalRpc,
+  WsProfileSyncRejectBatchRpc,
   WsProfileSyncTrustSkillOriginRpc,
   WsProfileSyncRollbackSkillRpc,
+  WsProfileSyncRevertEntryRpc,
   WsProfileSyncDiscardFutureEntryRpc,
   WsProfileSyncSetMachineOverrideRpc,
   WsProfileSyncResetToSharedRpc,
