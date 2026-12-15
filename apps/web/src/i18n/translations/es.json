@@ -25839,5 +25839,13 @@
   "a96d64f451f486ff": "Comprobaciones en curso",
   "c4da46c1c7f9360f": "Revisión requerida",
   "8bab2d861adc005b": "Lista para fusionar",
-  "6b283ade3bc91978": "Comprobaciones superadas"
+  "6b283ade3bc91978": "Comprobaciones superadas",
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

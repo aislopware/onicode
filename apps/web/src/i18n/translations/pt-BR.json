@@ -25823,5 +25823,13 @@
   "a96d64f451f486ff": "Verificações em execução",
   "c4da46c1c7f9360f": "Revisão necessária",
   "8bab2d861adc005b": "Pronto para mesclar",
-  "6b283ade3bc91978": "Verificações passando"
+  "6b283ade3bc91978": "Verificações passando",
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

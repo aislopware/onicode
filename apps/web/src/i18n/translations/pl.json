@@ -27705,5 +27705,13 @@
   "a96d64f451f486ff": "Kontrole w toku",
   "c4da46c1c7f9360f": "Wymagany przegląd",
   "8bab2d861adc005b": "Gotowe do scalenia",
-  "6b283ade3bc91978": "Kontrole przechodzą"
+  "6b283ade3bc91978": "Kontrole przechodzą",
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

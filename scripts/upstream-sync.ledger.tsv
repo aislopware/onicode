@@ -9330,3 +9330,4 @@ d9feff2b48	take	perf(client-runtime): streamed text no longer rebuilds checkpoin
 405da9a8ee	skip	Kept Onicode RenderedMarkdownFind.tsx (already has fileHighlightsByWindow, ownerDocument.defaultView, scrollRangeIntoView, cross-window guards)
 1c4d1f4164	take	Took ChatMarkdown pop-out selection fix and browser test; kept Onicode already-fixed ChunkedMarkdown.tsx
 6d3c53d6ad	take	Kept ~/icons, onicode:thread-details:collapsed-limits key, and Onicode ContextUsageDetails/breakdown in ThreadDetailsContext
+ade55e2c2f	take	Kept Onicode virtualized LegendList<LinkedItem> and watchStarting alongside sharedRepositoryLabel/showRepository; merged web i18n delta across 11 locales
