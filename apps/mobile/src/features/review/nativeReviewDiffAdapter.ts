@@ -112,6 +112,40 @@ function opaqueNativeHexColor(color: string, background: string): string {
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
+export function computeNativeReviewGutterWidth(
+  style: {
+    readonly gutterWidth: number;
+    readonly lineNumberFontSize: number;
+    readonly codePadding: number;
+  },
+  lineNumberDigits: number,
+): number {
+  // Monospace digits run about 0.62em; widen the gutter so 5+ digit line numbers aren't clipped.
+  const digitsWidth = Math.ceil(lineNumberDigits * style.lineNumberFontSize * 0.62);
+  return Math.max(style.gutterWidth, digitsWidth + style.codePadding + 2);
+}
+
+export function withDynamicReviewDiffGutterWidth<
+  T extends {
+    readonly gutterWidth: number;
+    readonly lineNumberFontSize: number;
+    readonly codePadding: number;
+  },
+>(style: T, rows: ReadonlyArray<Pick<NativeReviewDiffRow, "oldLineNumber" | "newLineNumber">>): T {
+  let maxLineNumber = 0;
+  for (const row of rows) {
+    if (row.newLineNumber != null && row.newLineNumber > maxLineNumber) {
+      maxLineNumber = row.newLineNumber;
+    }
+    if (row.oldLineNumber != null && row.oldLineNumber > maxLineNumber) {
+      maxLineNumber = row.oldLineNumber;
+    }
+  }
+  const lineNumberDigits = maxLineNumber > 0 ? String(maxLineNumber).length : 0;
+  const gutterWidth = computeNativeReviewGutterWidth(style, lineNumberDigits);
+  return gutterWidth === style.gutterWidth ? style : { ...style, gutterWidth };
+}
+
 export function createNativeReviewDiffStyle(
   codeSurface: ResolvedMobileCodeSurface,
   wordWrap: boolean,
