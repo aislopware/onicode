@@ -9472,3 +9472,4 @@ d678d9f2c0	take	fix(web): archived thread search ignores the hidden single-envir
 4e01183095	take	perf(web): arrow keys in the command palette re-render two rows, not all of them (#55465)
 7353c37b3e	take	fix(web): review guide model picker offers only agents that can read the checkout (#55470)
 e6d44cecc2	take	Added searchedFile root guard preserving Onicode parseInlineGrepMatch check in grepOutput.ts
+9057fc3ae8	take	Ported WelcomePage Back/Escape omitting removed DesktopSignInStep, keeping Find my projects guard, and adding +1 web i18n key 3ea437f214bc0c1d
