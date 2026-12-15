@@ -9514,3 +9514,4 @@ dc0603efba	take	perf(vcs): keep the untracked totals backoff while roots change 
 9689dc60b0	take	perf(shared): speed up large plain-text command output (#55519)
 aed12d0bd4	skip	Upstream contributor vouch list .github/VOUCHED.td absent on Onicode
 18890592b7	take	Ported Pi & ACP prompt suggestions with Onicode Pi extension identifiers, desktop-only SettingsPanels/composer.md copy, and 11-locale web i18n
+5cf10cc33a	skip	Removed mobile-nitro only; all 9 items verified already present or nitro-only vs classic RN
