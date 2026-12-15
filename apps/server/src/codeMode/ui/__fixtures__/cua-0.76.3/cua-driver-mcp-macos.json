@@ -1,7 +1,7 @@
 {
   "tools": [
     {
-      "description": "List Windows apps — both currently running and installed-but-not-running — with per-app state flags:\n\n- running: is a process for this app live? (pid is 0 when false)\n- active: is it the system-frontmost app? (implies running)\n- kind: `\"desktop\"` for `.exe`-backed apps (resolved from Start-Menu shortcuts) or `\"uwp\"` for packaged store apps.\n- launch_path: what `launch_app` would consume.\n* desktop: full `.exe` commandline (path + any arguments preserved from the source `.lnk`; the exe is quoted when it contains whitespace).\n* uwp: `shell:appsFolder\\{PackageFamilyName}!{AppId}` where `{AppId}` falls back to `App` when the package manifest does not expose a specific Application.Id.\n- last_used: RFC3339 mtime of the launcher (`.lnk` for desktop, package install location for UWP), when readable.\n\nRunning apps are derived from visible top-level windows + the foreground pid (mirrors NSApplicationActivationPolicyRegular's intent: background services and console processes are excluded). Installed apps are merged from Start-Menu `.lnk` enumeration and the WinRT PackageManager — running processes whose executable matches a Start-Menu target, and running packaged apps whose package identity matches a `uwp` entry, are folded into a single entry with `running: true`.\n\nUse this for \"is X installed?\" as well as \"is X running?\". For per-window state — on-screen, minimized, window titles — call list_windows instead. For just opening an app — running or not — call launch_app({path: ...}) directly; list_apps is not a prerequisite.",
+      "description": "List macOS apps — both currently running and installed-but-not-running — with per-app state flags:\n\n- running: is a process for this app live? (pid is 0 when false)\n- active: is it the system-frontmost app? (implies running)\n- launch_path: filesystem path to the `.app` bundle, when known. Pass this as `name` to `launch_app` to start the app cold.\n- kind: `\"desktop\"` for `.app` bundles on macOS.\n- last_used: RFC3339 timestamp from the bundle's filesystem mtime, when readable.\n\nOptional fields (bundle_id, launch_path, kind, last_used) are omitted when unknown, never null.\n\nStandalone running entries include only apps with NSApplicationActivationPolicyRegular — background helpers and system UI agents are filtered out. Installed apps resolve their running/pid state against all live processes by bundle identifier, so an installed app whose process runs as an accessory (LSUIElement / menu-bar apps, e.g. Cua Driver itself) still reports its live pid. Installed apps come from scanning /Applications, /Applications/Utilities, ~/Applications, /System/Applications, and /System/Applications/Utilities.\n\nUse this for \"is X installed?\" as well as \"is X running?\"; the list includes every installed app. To get an open app's pid and window_id, call list_windows({app: \"Name\"}) instead, which also gives per-window state (on-screen, on-current-Space, minimized, window titles). For just opening an app — running or not — call launch_app({bundle_id: ...}) directly; list_apps is not a prerequisite.",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
@@ -18,7 +18,7 @@
       "read_only": true
     },
     {
-      "description": "List every top-level window currently known to the window manager. Each record self-contains its owning app identity so the caller never has to join back against list_apps.\n\nUse this — not list_apps — for any window-level reasoning: \"does this app have a visible window right now?\", \"which of this pid's windows is the main one?\".\n\nPer-record fields: window_id (HWND), pid + app_name, title, bounds {x, y, width, height}, layer (always 0), z_index (integer or null; higher values are closer to the front; null means stacking order is unavailable and callers must not infer one), is_on_screen, minimized. To select a frontmost candidate, take the maximum integer z_index; if every value is null, use an explicit fallback instead of relying on array order. The macOS-specific on_current_space / space_ids fields are omitted on Windows; current_space_id is null.\n\nInputs: pid (optional pid filter), app (app-name filter), on_screen_only (bool, default false). Filter with app or pid: an unfiltered call lists every window. The driver's own overlay is omitted.",
+      "description": "List top-level windows known to WindowServer, including off-screen ones (minimized, other Space, hidden): without `pid`, normal windows (layer 0) and modal panels (visible, panel-sized layer-8 windows: alerts, open and save panels, app-modal dialogs); with `pid`, every layer. Use it to find a `pid` and `window_id` for get_window_state; filter with `app` or `pid`, because an unfiltered call lists every window on the host. AppKit-internal helper windows and the driver's own overlay are omitted. The window-sharing indicator macOS attaches to an app while something captures it is listed with kind \"window_sharing_indicator\"; it is not one of the app's windows, so skip it when picking one.\n\nPer record: window_id, pid, app_name, title, bounds, layer, z_index, is_on_screen, space_ids, current_space_id, on_current_space, and kind on a window-sharing indicator. For the frontmost window take the maximum integer z_index; null means stacking is unavailable, so do not infer it from array order.",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
@@ -29,11 +29,11 @@
             "type": "string"
           },
           "on_screen_only": {
-            "description": "When true, drop windows that aren't currently on-screen. Default false.",
+            "description": "Drop windows not on the current Space.",
             "type": "boolean"
           },
           "pid": {
-            "description": "Optional pid filter. When set, only this pid's windows are returned.",
+            "description": "Only this pid's windows, on every layer.",
             "type": "integer"
           },
           "session": {
@@ -47,7 +47,7 @@
       "read_only": true
     },
     {
-      "description": "Walk a running app's UIA tree and return it ONCE, as compact Markdown by default (`tree_format:\"markdown\"`). Every actionable element is tagged `[N]` (an element_index); its element_token is `<snapshot_id>:N`, where `snapshot_id` is printed in the response header and returned in structuredContent. Pass `tree_format:\"elements\"` for the structured `elements` array instead (explicit `element_token`, `frame`, `parent_index`, `value`, `actions` per row), or `\"both\"` for both (about twice the size). `Edit` elements carry `is_password` (`true` for a password field), and the Markdown row marks a password field with `password`.\n\nSize: a read is bounded by default (`max_elements` 250, or the saved `get_window_state.max_elements` from `set_config`; `get_config` shows it). When the walk stops at that budget the response says `Tree truncated at max_elements=…` and `truncated: true`; pass a larger `max_elements`, or `query` / `max_depth`, to reach the rest. `_note` is omitted unless `verbose:true`. `full_output:true` restores the previous full response: both representations, all metadata, and the platform's walk limits (≤5 000 elements, depth ≤25).\n\nDIFF READS: pass `since: <snapshot_id>` from an earlier read of the same window to get only what changed: `+` added rows, `~` changed rows, `-` removed rows (their ids are the old snapshot's), or `no change since …`. Rows not listed keep their previous `[N]` unless a `reindexed:` line says otherwise. The response carries a NEW snapshot_id: use it in element_tokens. An unknown, expired, other-window or differently-scoped (query/max_elements/max_depth) `since` falls back to a full read and `since_status` says why. The focused element is not reported on Windows yet.\n\nINVARIANT: call `get_window_state` once per turn per (pid, window_id) before any element action against that window. This session's next snapshot of the same (pid, window_id) replaces this one, stales its element tokens, and lists the replaced ids in `invalidated_snapshot_ids`. A screenshot-only read (`include_accessibility_tree:false`) keeps the current snapshot's rows and tokens valid, and `display_only:true` also leaves its pixel frame alone.\n\nThe UIA tree walked is the window's tree (HWND-scoped); the screenshot and window bounds reported come from the same `window_id`. This is the source of truth for which window the caller intends to reason about — the driver never picks a window implicitly.\n\n`window_id` MUST belong to `pid`; the call returns `isError: true` otherwise. The driver does not auto-fall-back to a different window.\n\nSet `query` to a case-insensitive substring (`a|b` for either) to project the tree to matching rows plus their ancestor chain, or to a `0 of N elements match` line when none matches. Original element indices are preserved. `total_element_count` reports the unprojected walked snapshot; `returned_element_count` reports the projection. `elements_complete` describes the underlying walk and is unaffected by query projection.\n\nAlways returns BOTH the element tree AND a screenshot — ground on both and cross-check (the tree lies on some surfaces). Choose the modality at ACTION time: an element ax action (element_token → accessibility rung) or an element px action (x,y → pixel rung off this screenshot). capture_mode is deprecated and ignored.\n\nThe mirror image: pass `include_accessibility_tree:false` to SKIP the UIA walk entirely and return just the screenshot plus window metadata (window_bounds, app_name, window_title) — the capture-only path for a live window preview / picture-in-picture. Setting BOTH `include_accessibility_tree:false` and `include_screenshot:false` is an error. Optional `max_image_dimension` overrides the configured screenshot long-edge limit for this call; pass 0 for native resolution. Legacy `max_dimension` remains a cap on the configured limit.\n\nCOORDINATES: x/y for the pointer tools are pixels of the delivered screenshot, top-left origin. In the `elements` array, `frame` is the element's rectangle in screen coordinates (the `scope:\"desktop\"` space) and `screenshot_frame` is the same rectangle in screenshot pixels: click the centre of `screenshot_frame`, never of `frame`, or the click lands offset by the window's screen position and any downsizing. `frame_scale` < 1 reports that the screenshot was downsized from the captured window.\n\nUses `IUIAutomationCacheRequest` to batch-fetch all element properties in a single COM call (Chrome's ~5000-element tree returns in ~2-3s instead of timing out at 4s with per-property RPCs).\n\nOptional `max_elements` / `max_depth` bound the UIA walk (Electron / large web apps produce 10k+ element trees). Markdown and structured elements are truncated identically. `elements_complete` is false when a bound skips a node or subtree; ending exactly at a bound remains complete. Default: `max_elements` 250, depth ≤25, or the saved `get_window_state.max_elements` / `get_window_state.max_depth`.\n\nCHROMIUM COVERAGE: a browser-owned permission bubble can be composited outside the requested native window. Chromium-family snapshots therefore describe this limit in structuredContent.capture_coverage. After a verified ineffective window action, take a fresh get_desktop_state snapshot, act explicitly in desktop scope if needed, then verify with another fresh desktop snapshot. This is separate from page JavaScript dialogs, which remain on browser_dialog.\n\nWindows requires no special permissions.",
+      "description": "Snapshot a window: the accessibility tree plus a screenshot. By default the tree is ONE compact Markdown rendering (`tree_format:\"markdown\"`): a row `[N]` is addressed with `element_token` `<snapshot_id>:N`, where `snapshot_id` is in the response header and in structuredContent. `tree_format:\"elements\"` returns the structured `elements` array instead (`element_index`, `element_token`, `role`, `label`, `value`, `actions`, `url` on links, `automation_id` from `AXIdentifier`, `frame`, `parent_index`, `depth`); `\"both\"` returns both (about twice the size). Pass the token to click, type_text, press_key, etc.\n\nSTART NARROW: a read walks at most 250 nodes by default (or the saved `get_window_state.max_elements` from `set_config`; `get_config` shows it) and says `Tree truncated at max_elements=…` (`truncated:true`) when it stops; raise `max_elements`, or use `query` (case-insensitive substring, `a|b` for either; matching rows plus ancestors, or a `0 of N elements match` line) and `max_depth`. Indices and tokens stay valid for the whole snapshot. `verbose:true` adds `_note` and the full `background_input` report; `full_output:true` restores the previous full response (both representations, all metadata, ≤2 000 nodes).\n\nDIFF READS (use them for every re-read after acting): `since:\"latest\"`, or `since:<snapshot_id>` from an earlier read of the same window, returns only what changed: `+` added, `~` changed, `-` removed rows (removed ids are the old snapshot's), a `reindexed:` line if indices shifted, or `no change since …; focused element is …`. The response carries a NEW snapshot_id: use it in tokens. An unknown, expired, other-window or differently-scoped (query/max_elements/max_depth) `since` falls back to a full read; `since_status` says why.\n\nA new snapshot of the same (pid, window_id) replaces this session's previous one and stales its tokens (`invalidated_snapshot_ids`); another session's read leaves them valid. `include_screenshot:false` returns the tree only and keeps the last screenshot's pixel frame while the window keeps its size; `include_accessibility_tree:false` returns only the screenshot and keeps the current snapshot's rows and tokens valid (use it, not `max_elements:1`, when you just need to look); adding `display_only:true` (live previews) also leaves the pixel frame alone. The tree can lie on some surfaces (Electron, Catalyst, virtualized rows with `h:1` frames): cross-check the screenshot, and use pixel x,y at action time only for elements missing from the tree.\n\nRefusals: `window_id_not_found` reports whether the requested pid still exists (`stale_pid_alive`); if false, call `list_windows` without that pid to refresh both IDs. `window_owner_pid_mismatch` names the real `owner_pid` (sandboxed Open/Save panels belong to a panel service). `degraded_reason` `ax_window_unresolved` or `ax_app_launching` (the latter with `truncation_reason: app_lookup_timeout`) means an empty tree: re-snapshot, or act with `delivery_mode:\"foreground\"`; on an app's own popup (a menu in its own window), `ax_host_window_id` names the window whose tree holds the popup's elements: snapshot that window. `degraded_reason` `app_unresponsive` (with `truncation_reason: app_unresponsive`) means the app's main thread stopped answering accessibility: no input can reach it, so wait and re-snapshot. Closed menus are never read (opening one runs app code); the menu bar lists its titles, an open menu lists its items, and `invoke_menu` runs a menu path. `degraded_reason` `screen_locked` means the screen saver, display sleep or a lock hid every window from accessibility: wake and unlock the Mac, then re-snapshot; foreground input would reach the lock screen. `px_frame_mismatch` / `px_capture_unavailable` omit the unprovable screenshot; the AX payload stays valid.",
       "destructive": false,
       "idempotent": false,
       "input_schema": {
@@ -67,44 +67,55 @@
             "type": "boolean"
           },
           "include_accessibility_tree": {
-            "description": "Default true — walk the UIA tree and return it (per `tree_format`) alongside the screenshot. Set false to SKIP the UIA walk entirely and return just the screenshot plus window metadata (window_bounds, app_name, window_title) — the capture-only path for a live window preview / picture-in-picture. Mirrors include_screenshot. Setting BOTH include_accessibility_tree:false AND include_screenshot:false is an error (nothing to return).",
+            "description": "Default true. False skips the AX walk and returns the screenshot plus window metadata. Both this and include_screenshot false is an error.",
             "type": "boolean"
           },
           "include_screenshot": {
-            "description": "Default true — returns a grounding screenshot alongside the tree. Set false to skip the grab and return tree only (the cheap path for re-indexing before an element ax action).",
+            "description": "Default true. False returns the tree only (saves image tokens and latency); screenshot_out_file still forces a capture.",
             "type": "boolean"
           },
           "max_depth": {
-            "description": "Cap on the UIA-tree walk depth. Anonymous Group/Pane/Custom wrappers (no name, value, automation id, help or action, such as Electron's nested divs) do not count toward it; the raw depth stays capped at 25. Omit for the default (25, or the saved get_window_state.max_depth on a read without query or full_output). Lower for deep menu / Electron trees.",
+            "description": "Cap on walk depth. Default 25, or the saved get_window_state.max_depth (25 with query or full_output:true).",
             "minimum": 1,
             "type": "integer"
           },
           "max_dimension": {
-            "description": "Legacy optional cap on the returned screenshot's long edge, in pixels (aspect ratio preserved). Applied on top of the configured max_image_dimension ceiling when max_image_dimension is omitted; the tighter wins.",
+            "description": "Optional cap on the returned screenshot's long edge, in pixels (aspect ratio preserved) — the cheap path for a small preview / thumbnail. Applied on top of the session/global max_image_dimension ceiling; the tighter of the two wins. Omit for the configured default.",
             "minimum": 1,
             "type": "integer"
           },
           "max_elements": {
-            "description": "Cap on the total number of UIA nodes walked. Truncates depth-first; markdown and structured elements truncate together. Default 250, or the saved get_window_state.max_elements (5 000 with full_output:true); the response states when the tree was cut. Raise it to read further into a large window. With query it caps the rows that match instead (default 5 000): rows that do not match cost nothing, and timeout_ms bounds the search.",
+            "description": "Cap on AX nodes walked (depth-first; markdown and elements truncate together). Default 250, or the saved get_window_state.max_elements (2 000 with full_output:true); the response states when the tree was cut. With query it caps the rows that match instead (default 2 000): rows that do not match cost nothing, and timeout_ms bounds the search.",
             "minimum": 1,
             "type": "integer"
           },
           "max_image_dimension": {
-            "description": "Per-call long-edge limit for the returned screenshot, in pixels (aspect ratio preserved). Explicit values override configured behavior; 0 returns native resolution. Omit to preserve the configured default.",
+            "description": "Per-call override for the returned screenshot's long edge in pixels. An explicit value wins over the session/global setting; 0 returns native resolution. Omit to preserve configured behavior.",
             "minimum": 0,
             "type": "integer"
           },
           "pid": {
-            "description": "Process ID from `list_apps`.",
+            "description": "Target process ID.",
             "type": "integer"
           },
           "query": {
-            "description": "Optional case-insensitive substring; `a|b` matches either. Projects both tree_markdown and structured elements to matches plus ancestors while preserving original indices. Compare total_element_count with returned_element_count; elements_complete continues to describe the underlying unprojected walk. A query that matches nothing says `0 of N elements match`.",
+            "description": "Case-insensitive substring filter; `a|b` matches rows containing either. Returns matching rows plus ancestors, or says `0 of N elements match` when none does; element_index values are not renumbered. Try this before a full read.",
+            "type": "string"
+          },
+          "screenshot_format": {
+            "description": "Encoding of the returned screenshot. Default \"png\". \"jpeg\" is smaller, drops alpha, and mints no capture_id (capture_id-bound tools need a PNG read); pixel coordinates are unchanged.",
+            "enum": ["png", "jpeg"],
             "type": "string"
           },
           "screenshot_out_file": {
-            "description": "When set, write the PNG to this file path instead of embedding base64 in the response. The structured output will contain `screenshot_file_path` instead.",
+            "description": "When set, write the screenshot (PNG, or JPEG with screenshot_format:\"jpeg\") to this file path (~ expanded) instead of embedding base64 in the response. The structured output will contain screenshot_file_path instead.",
             "type": "string"
+          },
+          "screenshot_quality": {
+            "description": "JPEG quality, 1-95, with screenshot_format:\"jpeg\" only. Default 85.",
+            "maximum": 95,
+            "minimum": 1,
+            "type": "integer"
           },
           "session": {
             "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
@@ -116,7 +127,7 @@
           },
           "timeout_ms": {
             "default": 1000,
-            "description": "Wall-clock budget in milliseconds for the accessibility-tree walk (default 1000, min 100, max 120000). Bounds the WHOLE walk. When the budget runs out the tool returns the PARTIAL tree it has, flagged with `truncated: true`, `truncation_reason`, `nodes_visited`, `nodes_pending` and `elements_complete: false`; retry with a larger value (e.g. 5000) or narrow with `query` / `max_depth`.",
+            "description": "Wall-clock budget in milliseconds for the accessibility-tree walk (default 1000, min 100, max 120000). Set get_window_state.timeout_ms to change the default for all reads. Only when unset does Linux give the first read 2000 ms. Bounds the WHOLE walk. When the budget runs out the tool returns the PARTIAL tree it has, flagged with `truncated: true`, `truncation_reason`, `nodes_visited`, `nodes_pending` and `elements_complete: false`; retry with a larger value (e.g. 5000) or narrow with `query` / `max_depth`.",
             "maximum": 120000,
             "minimum": 100,
             "type": "integer"
@@ -131,7 +142,7 @@
             "type": "boolean"
           },
           "window_id": {
-            "description": "HWND of the target window. Must belong to `pid`. Enumerate via `list_windows` or read from `launch_app`'s `windows` array.",
+            "description": "Target window ID from list_windows.",
             "type": "integer"
           }
         },
@@ -269,60 +280,44 @@
       "read_only": true
     },
     {
-      "description": "Launch a Windows app hidden — the driver never brings the target to the foreground, the target's window is launched with SW_SHOWNOACTIVATE so it does not steal focus from whatever is currently frontmost.\n\nProvide either `bundle_id` / `name` / `aumid` (resolved as below) or `path` (full path to an executable). If both `name` and `path` are given, `path` wins. `urls` opens each URL in the default browser without activating it.\n\nRouting order: explicit `aumid` (or a `bundle_id` containing `!`) activates the packaged app via `IApplicationActivationManager::ActivateApplication`, returning the real packaged-process pid — required on Win11 for built-in apps like Notepad, Calculator, and Paint, which now ship as Microsoft Store packages where the legacy .exe in System32 is a ~7 KB stub that exits immediately. A plain `name` first attempts a `shell:AppsFolder` lookup; packaged matches use the activation manager while desktop registrations are launched through their shell parsing path. A miss falls back to ShellExecuteEx's PATH search.\n\nReturns the launched app's pid, name, active flag, AND a `windows` array — same per-window shape `list_windows` returns. When the launch settles but no window has materialized yet (transient; rare), `windows` comes back empty — call `list_windows(pid)` explicitly a moment later. `bundle_id` in the response is set to the AUMID actually used for packaged-app launches and `null` for ShellExecuteEx launches.\n\nWindows-only field: `path` (Swift uses `bundle_id` since macOS apps resolve via LaunchServices; Windows has no LaunchServices, so `path` is the canonical form). The macOS-specific `webkit_inspector_port`, `creates_new_application_instance`, and `additional_arguments` fields are accepted; `additional_arguments` is honored (forwarded as ShellExecuteEx parameters or as the AUMID activation arguments string). The remaining macOS-only fields currently no-op on Windows.",
+      "description": "Launch a macOS app in the background — the target does NOT come to the foreground.\n\nProvide either `bundle_id` (preferred — unambiguous, e.g. `com.apple.calculator`) or `name` (e.g. \"Calculator\", or the absolute `.app` path from `list_apps` `launch_path`). If both are given, bundle_id wins.\n\nOptional `urls` are handed to the app as open targets — for Finder, pass a folder path to open a backgrounded Finder window there.\n\nBrowser DevTools setup belongs to `browser_prepare`, which can prove that a separate isolated profile is driver-owned before enabling CDP.\n\nOptional `webkit_inspector_port`: opens a WebKit inspector server on the specified port (sets WEBKIT_INSPECTOR_SERVER=127.0.0.1:N + TAURI_WEBVIEW_AUTOMATION=1). Use this for Tauri/WebKit-based apps.\n\nOptional `creates_new_application_instance`: when true, forces a new app instance even if one is already running (passes -n to open). Reach for this when another agent or session may drive the SAME app concurrently — it returns a fresh pid + window so each session acts on its own isolated window instead of clobbering one shared instance. Without it, single-instance apps (Calculator, many utilities) hand every caller the same window, so two sessions fight over it.\n\nOptional `additional_arguments`: extra argv strings appended after --args.\n\nReturns the launched app's pid, bundle_id, name, and a `windows` array (same shape as `list_windows`) so callers can skip an extra round-trip before `get_window_state(pid, window_id)`. `launch_state` distinguishes whether the request was sent, the process is running, and a window is ready. When the focus-steal belt-and-braces demotion check ran (target pid ≠ prior frontmost), the response also includes `self_activation_suppressed: bool` — true if focus stayed with the prior frontmost, false if the launched app held focus despite the re-demote attempt.",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "additional_arguments": {
-            "description": "Extra command-line arguments passed to the launched process (or activation arguments for packaged apps).",
+            "description": "Extra arguments appended after --args when launching.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
-          "aumid": {
-            "description": "Explicit AUMID for a packaged app. Cleaner alternative to overloading `bundle_id`. Takes precedence over `bundle_id` / `name` when present.",
-            "type": "string"
-          },
           "bundle_id": {
-            "description": "App User Model ID (AUMID) for a packaged app — pattern `{PackageFamilyName}!{ApplicationId}`, e.g. `Microsoft.WindowsNotepad_8wekyb3d8bbwe!App`. Falls back to a `name` alias if no `!` is present. Either bundle_id, name, aumid, path, or launch_path must be provided.",
+            "description": "App bundle identifier, e.g. com.apple.calculator. Preferred over name.",
             "type": "string"
           },
           "creates_new_application_instance": {
-            "description": "Accepted for parity; no-op on Windows (ShellExecuteEx always creates a new process).",
+            "description": "When true, force a new app instance even if already running (open -n). Use for concurrent multi-agent/multi-session work so each session gets an isolated instance + window instead of sharing one — on single-instance apps (e.g. Calculator) every caller otherwise gets the same window and the sessions clobber each other.",
             "type": "boolean"
           },
-          "launch_path": {
-            "description": "Round-trip the `launch_path` returned by `list_apps`. Highest precedence — when set, this exact string is handed to ShellExecuteEx unchanged. For Windows desktop apps it's the full `.exe` commandline (path + arguments preserved from the source shortcut); for UWP apps it's `shell:appsFolder\\{PackageFamilyName}!{AppId}`. For precise UWP pid capture, prefer `aumid` over `launch_path`.",
-            "type": "string"
-          },
           "name": {
-            "description": "App display name. Tried against the `shell:AppsFolder` index first for packaged-app lookup; on a miss, passed to ShellExecuteEx's PATH search.",
-            "type": "string"
-          },
-          "path": {
-            "description": "Full path to executable. Windows-only; takes precedence over name/bundle_id/aumid (but not over `launch_path`).",
+            "description": "App display name, or absolute path to a .app bundle (e.g. launch_path from list_apps). Used only when bundle_id is absent.",
             "type": "string"
           },
           "session": {
             "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
             "type": "string"
           },
-          "start_minimized": {
-            "description": "When true, launch the app's window minimized to the taskbar instead of restored-but-not-activated. Use this when the agent wants to drive the app entirely in the background — the user's previously-frontmost window (e.g. terminal) stays visually on top. Desktop launches hold the foreground lock through startup and use SW_SHOWMINNOACTIVE; packaged-app activation remains broker-controlled and receives a best-effort SW_SHOWMINNOACTIVE post-pass. UIA / background dispatch still work on a minimized window; only window screenshots and `delivery_mode:\"foreground\"` need it restored.",
-            "type": "boolean"
-          },
           "urls": {
-            "description": "URLs to open in the default browser via ShellExecuteEx (no activation).",
+            "description": "Optional file paths or URLs to open with the app (e.g. a folder path for Finder).",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "webkit_inspector_port": {
-            "description": "Accepted for cross-platform parity; no-op on Windows.",
+            "description": "Open a WebKit inspector server on this port (sets WEBKIT_INSPECTOR_SERVER env var).",
             "type": "integer"
           }
         },
@@ -332,7 +327,7 @@
       "read_only": false
     },
     {
-      "description": "Force-terminate a process by pid. Use when the standard close path (Alt+F4 / WM_CLOSE via `click` on the X button) fails to make the process exit — typical for UWP / WinUI3 apps (Calculator, Photos, modern Notepad) that route WM_CLOSE into a suspended-but-resident state. Equivalent to `taskkill /F /PID <pid>`. Unsaved state is lost. Prefer the click-the-X path first; only escalate to `kill_app` when polite close didn't terminate.",
+      "description": "Force-terminate a process by pid (kill -9 equivalent on macOS / Linux; taskkill /F equivalent on Windows). Use as escalation when the cooperative close path (hotkey cmd+q on macOS, click-the-X on Windows) failed to make the process exit. Unsaved state is lost — prefer the cooperative path first.",
       "destructive": true,
       "idempotent": true,
       "input_schema": {
@@ -354,14 +349,53 @@
       "read_only": false
     },
     {
-      "description": "Activate `pid`'s window (or `window_id` if specified) -- bring it to the OS foreground. \n\n**This deliberately breaks the no-foreground contract.** It is not part of the normal input ladder. For an ordinary `background_unavailable` response, retry only the refused action with `delivery_mode:\"foreground\"`; the input tool performs its own activate, act, and restore sequence. Use `bring_to_front` only for a focus-proxy surface that must remain foreground across multiple calls, such as an RDP or Windows App session, or when repeated action-scoped activation prevents the remote surface from accepting input. \n\nImplementation uses the `AttachThreadInput` trick to bypass Windows' foreground-lock when the daemon is not at UIAccess integrity. Returns structured `{previous_fg_hwnd, now_fg_hwnd}` so callers can later restore. Windows only; macOS / Linux return an error pointing at platform-native alternatives.",
+      "description": "Create, list or remove a virtual display the agent works on, so app windows can be moved off the user's screen with set_window_frame (use the returned x, y, width, height as the target area; screenshots of a virtual display are 1:1, not Retina). `create` adds an extra display of width x height pixels owned by the calling session, removed by `remove`, when that session ends or idles out, or when the daemon exits; `list` returns the displays this daemon created; `remove` needs a display_id. Requires no TCC permissions.",
+      "destructive": false,
+      "idempotent": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "create a display, list this daemon's displays, or remove one.",
+            "enum": ["create", "list", "remove"],
+            "type": "string"
+          },
+          "display_id": {
+            "description": "remove: id returned by create or list.",
+            "type": "integer"
+          },
+          "height": {
+            "description": "create: pixels, default 1080.",
+            "type": "integer"
+          },
+          "name": {
+            "description": "create: display name, default \"Agent Desktop\".",
+            "type": "string"
+          },
+          "session": {
+            "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
+            "type": "string"
+          },
+          "width": {
+            "description": "create: pixels, default 1920.",
+            "type": "integer"
+          }
+        },
+        "required": ["action"],
+        "type": "object"
+      },
+      "name": "agent_display",
+      "read_only": false
+    },
+    {
+      "description": "Persistently activate an app and leave it in the foreground. Most input does not need this; use it only for a focus-proxy surface that must remain foreground across interactions. With window_id, success means the exact ordinary macOS window was independently verified as the frontmost process's focused window and the front window of that process on the display it sits on. `exact_window_effect.frontmost_ordinary` additionally reports whether it is first in the global WindowServer layer-0 order; another application (an always-raised utility window, another display's front window) can hold that spot without the requested window losing keyboard focus, so it is reported and not required. `exact_window_effect.unobstructed` is false when another ordinary (layer-0) window lies over part of the target, and `observed.occluding_window` names the frontmost one. It may intercept desktop pointer input at a covered point, even after a verified activation. Request acceptance alone is reported as a partial result, never as activation. This DOES steal foreground and does NOT restore the previously frontmost application.",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "pid": {
-            "description": "Target process ID.",
+            "description": "Process ID of the app to activate.",
             "type": "integer"
           },
           "session": {
@@ -369,7 +403,7 @@
             "type": "string"
           },
           "window_id": {
-            "description": "Optional HWND. Defaults to pid's first visible top-level window.",
+            "description": "CGWindowID to verify as the focused, frontmost window. Omit to activate the app only.",
             "type": "integer"
           }
         },
@@ -471,56 +505,35 @@
       "read_only": false
     },
     {
-      "description": "Diagnostic: dump everything cua-driver sees about a pid's top-level windows from the daemon's session perspective. Returns window class names, owning .exe basename + path, and — when CUIAutomation succeeds — the focused UIA element with the list of patterns it supports (ValuePattern, InvokePattern, TextPattern, TogglePattern, etc.). Used to design / debug input routing for XAML / UWP / WinUI3 targets; see CUA-543.",
-      "destructive": false,
-      "idempotent": true,
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "pid": {
-            "description": "PID of the process to inspect.",
-            "type": "integer"
-          },
-          "session": {
-            "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
-            "type": "string"
-          }
-        },
-        "required": ["pid"],
-        "type": "object"
-      },
-      "name": "debug_window_info",
-      "read_only": true
-    },
-    {
-      "description": "Left-click against a target pid. **Prefer `element_token` over pixel coordinates** — element_token works on backgrounded / minimized / hidden / off-desktop windows, surfaces a stable handle that survives rebuilds, and tells you what you're clicking via the cached element's role + label. Reach for `x, y` only when the target is a canvas / video / WebGL / custom-drawn surface that doesn't appear in the UIA tree.\n\nTwo addressing modes:\n\n- `element_token` (from the last `get_window_state` snapshot of that window) — performs the UIA Invoke pattern on the cached element via PostMessage. No cursor move, no focus steal. Requires a prior `get_window_state(pid, window_id)` in this turn; the token is stale once the next snapshot of the same window replaces it.\n\n- `x`, `y` (window-local screenshot pixels, top-left origin of the PNG returned by `get_window_state`). On `delivery_mode:\"background\"` (the default), cua-driver FIRST does a UIA hit-test at the resolved screen position: if the deepest invokable element under that point exposes `InvokePattern`, it's invoked through the accessibility channel — same background-safe path as the `element_token` mode, no foreground swap, no visible flash. **This makes pixel clicks on UWP / WinUI3 / Win11 packaged apps work flash-free out of the box** — agents should default to `delivery_mode:\"background\"` even on XAML hosts whose CoreInput dispatcher drops raw PostMessage. The PostMessage(WM_LBUTTONDOWN/UP) fallback only runs when the UIA hit-test misses (canvas / video / WebGL / custom-drawn surfaces with no UIA peer), and on those targets `delivery_mode:\"background\"` returns a structured `background_unavailable` error if PostMessage is known to drop too — at which point you switch to `delivery_mode:\"foreground\"`. **Always try the default `background` click first and let that error be your signal — do NOT pass `foreground` preemptively because the target 'looks like' GTK/Chromium/etc. The driver decides when background is impossible; a guessed foreground click needlessly steals the user's focus.** `count: 2` posts two down/up pairs for a double-click. Pixel clicks need a visible on-screen window to anchor the coordinate conversion (errors with `pid X has no on-screen window` otherwise).\n\nExactly one of `element_token` or (`x` AND `y`) must be provided. `pid` is required for window scope and omitted for desktop scope. After a `zoom` call, pass `from_zoom=true` to auto-translate zoom-image coords back to full-window space.\n\nWindows-only convenience: `button: \"left\"|\"right\"|\"middle\"` switches the mouse button (Swift exposes right-click as a separate `right_click` tool). `action: \"expand\"` on an `element_token` opens the element through UIA ExpandCollapsePattern (the dropdown half of an MSAA split button); other actions use the default invoke. `debug_image_out` isn't supported yet. Several known actions: one `run_steps` (`get_guide({topic:\"batching\"})`).",
+      "description": "Click a target pid. Prefer `element_token` (from get_window_state): it identifies one snapshot element, works on backgrounded, minimized or off-Space windows, and moves no cursor or focus. Use `x, y` only for canvas / video / WebGL / custom-drawn surfaces missing from the AX tree.\n\n- element_token: AX action path. Tokens are scoped to (pid, window_id) and stale once the window is snapshotted again.\n- x, y: window-local pixels of the get_window_state screenshot, sent as CGEvent mouse events. Needs a visible window. `modifier` takes cmd/shift/option/ctrl.\n\n`button` defaults to left; on the AX path \"right\" maps to AXShowMenu and \"middle\" falls back to a pixel click at the element center. `action`: press (default), show_menu, pick, confirm, cancel, open, show_alternate_ui, show_default_ui; an element listing showalternateui reveals its hover-only controls with show_alternate_ui, in the background and without the pointer. `from_zoom:true` translates zoom-image pixels after a `zoom` call. Pressing a popup button opens its menu and leaves it open until an item is chosen or it is dismissed; in the background the user's front window keeps key focus meanwhile. A press on a menu button or popup button returns once its menu is in the accessibility tree (waiting up to 1 s), so the next get_window_state lists the items. To choose an option in one call use `set_value`. In the background a web `<select>` (Chrome, Electron) is not opened, because its menu would raise the browser window: the click is refused with `select_menu_would_raise_window`; use `set_value`. Any other popup whose window sits behind another app's window is not opened in the background either (`background_unavailable`, reason `popup_menu_would_raise_window`): its menu would bring the window above the user's. A menu button (a SwiftUI `Menu`) has no `set_value` route, so it is pressed, but only once the user has stopped using the keyboard and mouse buttons for 3 s and the pointer for 0.5 s, so the frame its window rises over theirs cannot interrupt them; if they are still busy after 8 s nothing is sent and the call returns the retryable `user_busy`. Several known actions: one `run_steps` (`get_guide({topic:\"batching\"})`).",
       "destructive": true,
       "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "action": {
-            "description": "Accessibility action for an element_token target. \"expand\" opens the element through UIA ExpandCollapsePattern, or clicks the dropdown half of an MSAA split button. Omit for the default invoke.",
+            "description": "AX action: press (default), show_menu, pick, confirm, cancel, open, show_alternate_ui, show_default_ui; or an element's published custom_actions name or raw envelope. show_alternate_ui reveals hover-only controls on an element that lists it, without the pointer.",
             "type": "string"
           },
           "button": {
-            "description": "Mouse button. Default \"left\".",
+            "description": "Mouse button. Default left.",
             "enum": ["left", "right", "middle"],
             "type": "string"
           },
           "capture_id": {
-            "description": "Optional ID from get_window_state or get_desktop_state. When present, x and y are admitted against that exact capture and the ID is consumed before native dispatch.",
-            "minLength": 1,
+            "description": "Optional capture ID from get_window_state or get_desktop_state. With x,y it is consumed atomically; stale or mismatched captures are refused.",
             "type": "string"
           },
           "count": {
-            "description": "Click count — 1 (single), 2 (double), 3 (triple). Default 1.",
-            "maximum": 3,
-            "minimum": 1,
+            "description": "Click count (pixel path only). Default 1.",
             "type": "integer"
           },
+          "debug_image_out": {
+            "description": "Write a screenshot with a crosshair at (x, y) to this path. Needs window_id; not with from_zoom.",
+            "type": "string"
+          },
           "delivery_mode": {
-            "description": "Input delivery mode. 'background' (default) never swaps foreground: it routes through UIA Invoke / PostMessage and the window is never raised. For targets whose input stack silently drops posted events (Chromium/Electron content, GTK buttons, VCL/LibreOffice accelerators) the tool returns a structured background_unavailable error rather than fronting. 'foreground' is the explicit escalation: a brief SetForegroundWindow swap + SendInput, restoring the prior foreground afterward. IMPORTANT: 'background' is not a hint to weigh — it is the mandatory first attempt. Do NOT pass 'foreground' preemptively because a target 'looks like' GTK/Chromium/Electron; the DRIVER decides when background is impossible and tells you so via a background_unavailable error (or a verified no-op). Only THEN re-issue the same action with 'foreground'. The lists above are the driver's detectors, not a checklist for you to front on a guess — fronting up-front needlessly steals the user's focus and is a bug, not a shortcut. Matches the macOS delivery_mode surface.",
+            "description": "Default \"background\" (no fronting). \"foreground\" briefly fronts the window, acts, then restores the prior app; needs window_id and is required for modified clicks. Escalate in order: AX element_token, background pixel, foreground, checking state between rungs; a click has no read-back except list-row selection.",
             "enum": ["background", "foreground"],
             "type": "string"
           },
@@ -530,23 +543,27 @@
             "type": "string"
           },
           "from_zoom": {
-            "description": "When true, x and y are pixel coordinates in the last `zoom` image for this pid. The driver maps them back to window coords.",
+            "description": "x and y are in the last zoom image for this pid.",
             "type": "boolean"
           },
           "modifier": {
-            "description": "Modifier keys held during the action: cmd, shift, option/alt, ctrl.",
+            "description": "Modifier keys: cmd, shift, option/alt, ctrl.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "pid": {
-            "description": "Target process ID for window scope. Optional with element_token (the token carries the pid). Omit with scope=desktop for screen-absolute coordinates from get_desktop_state.",
+            "description": "Target process ID. Optional with element_token (it carries the pid).",
             "type": "integer"
           },
+          "post_action_wait": {
+            "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, dialog or foreground change; a change seen later is reported on the next action's result.",
+            "enum": ["default", "none"],
+            "type": "string"
+          },
           "scope": {
-            "default": "window",
-            "description": "Coordinate frame (default \"window\"). Pass \"desktop\" with x,y and no pid/window_id for a screen-absolute click in get_desktop_state coordinates.",
+            "description": "Default \"window\". \"desktop\": x,y with no pid/window_id are true screen pixels from get_desktop_state.",
             "enum": ["window", "desktop"],
             "type": "string"
           },
@@ -583,32 +600,33 @@
             "type": "integer"
           },
           "window_id": {
-            "description": "HWND of the target window. Omit when element_token is supplied (the token carries it).",
+            "description": "Target window ID. Omit with element_token.",
             "type": "integer"
           },
           "x": {
-            "description": "X in window-local screenshot pixels — same space as the PNG get_window_state returns. Must be provided together with y.",
+            "description": "X in screenshot pixels (get_window_state PNG, or get_desktop_state PNG for a desktop target).",
             "type": "number"
           },
           "y": {
-            "description": "Y in window-local screenshot pixels. Must be provided together with x.",
+            "description": "Y in screenshot pixels from the image selected by target.",
             "type": "number"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "click",
       "read_only": false
     },
     {
-      "description": "Double-click against a target pid. Two addressing modes:\n\n- `element_token` (from the last `get_window_state` snapshot of that window) — synthesizes a stamped pixel double-click at the element's cached on-screen center via PostMessage. (Windows has no AXOpen analogue; Swift's AXOpen-first path falls through to the same pixel recipe when the element doesn't advertise AXOpen, so the user-visible behavior matches.)\n\n- `x`, `y` (window-local screenshot pixels, top-left origin of the PNG returned by `get_window_state`) — posts two WM_LBUTTONDOWN/UP pairs in quick succession to the deepest child window at that point.\n\nExactly one of `element_token` or (`x` AND `y`) must be provided. `pid` is required with `x`, `y`; an `element_token` carries its own pid. The macOS-only `modifier` field is accepted for parity (no-op on Windows — PostMessage doesn't propagate modifier-key state).",
+      "description": "Double-click at (x, y) or on an AX element identified by element_token.\n\nAX path (element_token provided): performs `AXOpen` when the element advertises it (Finder items, openable list rows/cells); otherwise resolves the element's on-screen center and falls back to a pixel double-click there.\n\nPixel path (x, y provided): two down/up pairs ~80 ms apart at the given coordinates.",
       "destructive": true,
       "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "delivery_mode": {
-            "description": "Input delivery mode. 'background' (default) never swaps foreground: it routes through UIA Invoke / PostMessage and the window is never raised. For targets whose input stack silently drops posted events (Chromium/Electron content, GTK buttons, VCL/LibreOffice accelerators) the tool returns a structured background_unavailable error rather than fronting. 'foreground' is the explicit escalation: a brief SetForegroundWindow swap + SendInput, restoring the prior foreground afterward. IMPORTANT: 'background' is not a hint to weigh — it is the mandatory first attempt. Do NOT pass 'foreground' preemptively because a target 'looks like' GTK/Chromium/Electron; the DRIVER decides when background is impossible and tells you so via a background_unavailable error (or a verified no-op). Only THEN re-issue the same action with 'foreground'. The lists above are the driver's detectors, not a checklist for you to front on a guess — fronting up-front needlessly steals the user's focus and is a bug, not a shortcut. Matches the macOS delivery_mode surface.",
+            "description": "Default \"background\": no fronting or focus steal. \"foreground\": briefly front the target, act, then restore the prior app; the last resort when background did not land.",
             "enum": ["background", "foreground"],
             "type": "string"
           },
@@ -617,20 +635,14 @@
             "pattern": "^s[0-9a-f]{8}:[0-9]+$",
             "type": "string"
           },
-          "from_zoom": {
-            "description": "After a zoom call, pass true to translate zoom-image coords back to window space.",
-            "type": "boolean"
-          },
-          "modifier": {
-            "description": "Modifier keys held during the action: cmd, shift, option/alt, ctrl.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "pid": {
             "description": "Target process ID. Optional with element_token (the token carries the pid).",
             "type": "integer"
+          },
+          "post_action_wait": {
+            "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, dialog or foreground change; a change seen later is reported on the next action's result.",
+            "enum": ["default", "none"],
+            "type": "string"
           },
           "session": {
             "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
@@ -642,15 +654,15 @@
             "type": "integer"
           },
           "window_id": {
-            "description": "HWND for the target window. Omit when element_token is supplied (the token carries it).",
+            "description": "CGWindowID. Omit when element_token is supplied (the token carries it).",
             "type": "integer"
           },
           "x": {
-            "description": "X in window-local screenshot pixels. Must be provided together with y.",
+            "description": "Screen X coordinate (pixel path).",
             "type": "number"
           },
           "y": {
-            "description": "Y in window-local screenshot pixels. Must be provided together with x.",
+            "description": "Screen Y coordinate (pixel path).",
             "type": "number"
           }
         },
@@ -661,14 +673,14 @@
       "read_only": false
     },
     {
-      "description": "Right-click against a target pid. Two addressing modes:\n\n- `element_token` (from the last `get_window_state` snapshot of that window) — posts WM_RBUTTONDOWN/UP at the element's cached on-screen center via PostMessage. (Windows has no AXShowMenu analogue wired up yet; Swift's AX-action path falls through to the same pixel recipe on non-advertising elements, so user-visible behavior matches.)\n\n- `x`, `y` (window-local screenshot pixels, top-left origin of the PNG returned by `get_window_state`) — posts WM_RBUTTONDOWN/UP to the deepest child window at that point.\n\nExactly one of `element_token` or (`x` AND `y`) must be provided. `pid` is required with `x`, `y`; an `element_token` carries its own pid. `modifier` holds keys during delivery_mode:\"foreground\" via SendInput. Background right-clicks with modifiers return background_unavailable because PostMessage cannot carry live modifier-key state.",
+      "description": "Right-click against a target pid. Two addressing modes:\n\n- `element_token` (from the last `get_window_state` snapshot) — performs `AXShowMenu` on the cached element. Pure AX RPC, works on backgrounded / hidden windows, no cursor move or focus steal. Requires a prior `get_window_state(pid, window_id)` in this turn.\n\n- `x`, `y` — synthesizes `rightMouseDown` / `rightMouseUp` CGEvent pair posted to the pid. Driver converts image-pixel → screen-point internally. `modifier` forces the CGEvent path (AX actions don't propagate modifier keys).\n\nExactly one of `element_token` or (`x` AND `y`) must be provided. `pid` is required with `x`, `y`; an `element_token` carries its own pid.\n\nIn the background, a target that opens a context menu (it lists `show_menu`) or a popup's menu is not right-clicked while another app's window covers its window: the menu would bring the window above the user's. The call is refused with `background_unavailable` (reason `context_menu_would_raise_window`); use the app's menu bar (`invoke_menu`) or a keyboard shortcut.",
       "destructive": true,
       "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "delivery_mode": {
-            "description": "Input delivery mode. 'background' (default) never swaps foreground: it routes through UIA Invoke / PostMessage and the window is never raised. For targets whose input stack silently drops posted events (Chromium/Electron content, GTK buttons, VCL/LibreOffice accelerators) the tool returns a structured background_unavailable error rather than fronting. 'foreground' is the explicit escalation: a brief SetForegroundWindow swap + SendInput, restoring the prior foreground afterward. IMPORTANT: 'background' is not a hint to weigh — it is the mandatory first attempt. Do NOT pass 'foreground' preemptively because a target 'looks like' GTK/Chromium/Electron; the DRIVER decides when background is impossible and tells you so via a background_unavailable error (or a verified no-op). Only THEN re-issue the same action with 'foreground'. The lists above are the driver's detectors, not a checklist for you to front on a guess — fronting up-front needlessly steals the user's focus and is a bug, not a shortcut. Matches the macOS delivery_mode surface.",
+            "description": "Default \"background\": no fronting or focus steal. \"foreground\": briefly front the target, act, then restore the prior app; the last resort when background did not land.",
             "enum": ["background", "foreground"],
             "type": "string"
           },
@@ -677,12 +689,8 @@
             "pattern": "^s[0-9a-f]{8}:[0-9]+$",
             "type": "string"
           },
-          "from_zoom": {
-            "description": "After a zoom call, pass true to translate zoom-image coords back to window space.",
-            "type": "boolean"
-          },
           "modifier": {
-            "description": "Modifier keys held during the action: cmd, shift, option/alt, ctrl.",
+            "description": "Modifier keys held during the right-click: cmd/shift/option/ctrl. Pixel path only.",
             "items": {
               "type": "string"
             },
@@ -691,6 +699,11 @@
           "pid": {
             "description": "Target process ID. Optional with element_token (the token carries the pid).",
             "type": "integer"
+          },
+          "post_action_wait": {
+            "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, dialog or foreground change; a change seen later is reported on the next action's result.",
+            "enum": ["default", "none"],
+            "type": "string"
           },
           "session": {
             "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
@@ -702,7 +715,7 @@
             "type": "integer"
           },
           "window_id": {
-            "description": "HWND for the target window. Omit when element_token is supplied (the token carries it).",
+            "description": "CGWindowID. Omit when element_token is supplied (the token carries it).",
             "type": "integer"
           },
           "x": {
@@ -721,42 +734,42 @@
       "read_only": false
     },
     {
-      "description": "Press-drag-release gesture from (from_x, from_y) to (to_x, to_y) in window-local screenshot pixels. duration_ms (default 500) is the wall-clock budget; steps (default 20) interpolates intermediate WM_MOUSEMOVE events along the path. Background delivery does not steal focus; delivery_mode:\"foreground\" activates the target and refuses with foreground_unavailable, sending nothing, when another window still covers the start point. After a zoom call, pass from_zoom=true. Drags that start on a window caption / title bar or resize border (i.e. moving or resizing the window itself) cannot be delivered in the background — the OS move/resize loop needs real pointer input — so they return background_unavailable; re-issue those with delivery_mode:\"foreground\". `modifier` holds keys from press to release in delivery_mode:\"foreground\" and scope:\"desktop\" via SendInput. Background drags with modifiers return background_unavailable because posted messages and pen injection cannot carry live modifier-key state. Limits and fallbacks: `get_guide({topic:\"drag\"})`.",
+      "description": "Press-drag-release gesture from (from_x, from_y) to (to_x, to_y) in window-local screenshot pixels — the same space get_window_state returns. Top-left origin of the target's window.\n\nUse for: marquee/lasso selection, drag-and-drop, resizing via a handle, scrubbing a slider, repositioning a panel.\n\n`duration_ms` (default 500) is the wall-clock budget for the path between mouse-down and mouse-up; `steps` (default 20) is the number of intermediate mouseDragged events linearly interpolated along the path. Increase both for slower, more human drags; decrease for snap gestures.\n\n`modifier` keys (cmd/shift/option/ctrl) are held across the entire gesture.\n\nWhen `from_zoom` is true, coordinates are in the last zoom image for this pid; the driver maps them back to window coordinates before dispatching.\n\nA window-scoped drag (pid + window_id) runs in the background by default: the gesture is posted to that window, the real pointer does not move, and the user's frontmost window keeps focus. It works for controls that follow the drag events: sliders, canvases, and pointer-event widgets on web pages in Chrome. In an Electron window the driver sends the gesture from the app's main process, so pointer-capture widgets and HTML5 drag and drop also drop there. Elsewhere, a drag that starts a macOS drag-and-drop session (reordering a list by drag and drop, moving a file) holds the drop point until the session ends there. If the session is still open after that, the drop did not land and the result is background_unavailable with reason drag_and_drop_session. For a page in a browser tab already bound with get_browser_state, browser_pointer action:\"drag\" drives the same gesture through CDP with page refs. The result is not driver-verified: confirm with a screenshot or the accessibility tree, and only if nothing changed retry with delivery_mode:\"foreground\", which briefly fronts the window and moves the physical pointer. Limits and fallbacks: `get_guide({topic:\"drag\"})`.",
       "destructive": true,
       "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "button": {
-            "description": "Mouse button. Default \"left\".",
+            "description": "Mouse button used for the drag. Default: left.",
             "enum": ["left", "right", "middle"],
             "type": "string"
           },
           "delivery_mode": {
-            "description": "Input delivery mode. 'background' (default) never swaps foreground: it routes through UIA Invoke / PostMessage and the window is never raised. For targets whose input stack silently drops posted events (Chromium/Electron content, GTK buttons, VCL/LibreOffice accelerators) the tool returns a structured background_unavailable error rather than fronting. 'foreground' is the explicit escalation: a brief SetForegroundWindow swap + SendInput, restoring the prior foreground afterward. IMPORTANT: 'background' is not a hint to weigh — it is the mandatory first attempt. Do NOT pass 'foreground' preemptively because a target 'looks like' GTK/Chromium/Electron; the DRIVER decides when background is impossible and tells you so via a background_unavailable error (or a verified no-op). Only THEN re-issue the same action with 'foreground'. The lists above are the driver's detectors, not a checklist for you to front on a guess — fronting up-front needlessly steals the user's focus and is a bug, not a shortcut. Matches the macOS delivery_mode surface.",
+            "description": "Window-scoped drag on macOS: \"background\" (default) posts the press, drag and release to the exact window (window_id required) without moving the pointer, raising the window or taking the user's focus. \"foreground\" briefly fronts the window, drives the physical pointer through the gesture, then restores the prior frontmost app; use it only when a background drag had no effect. Desktop scope ignores this field.",
             "enum": ["background", "foreground"],
             "type": "string"
           },
           "duration_ms": {
-            "description": "Wall-clock duration of drag path. Default: 500.",
+            "description": "Wall-clock duration of the drag path between mouseDown and mouseUp. Default: 500.",
             "maximum": 10000,
             "minimum": 0,
             "type": "integer"
           },
           "from_x": {
-            "description": "Drag-start X in window-local screenshot pixels.",
+            "description": "Drag-start X in window-local screenshot pixels. Top-left origin.",
             "type": "number"
           },
           "from_y": {
-            "description": "Drag-start Y in window-local screenshot pixels.",
+            "description": "Drag-start Y in window-local screenshot pixels. Top-left origin.",
             "type": "number"
           },
           "from_zoom": {
-            "description": "When true, coordinates are in the last zoom image for this pid.",
+            "description": "When true, coordinates are in the last zoom image for this pid; driver maps back to window coordinates.",
             "type": "boolean"
           },
           "modifier": {
-            "description": "Modifier keys held during the action: cmd, shift, option/alt, ctrl.",
+            "description": "Modifier keys held across the entire gesture: cmd/shift/option/ctrl.",
             "items": {
               "type": "string"
             },
@@ -766,8 +779,14 @@
             "description": "Target process ID.",
             "type": "integer"
           },
+          "post_action_wait": {
+            "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, dialog or foreground change; a change seen later is reported on the next action's result.",
+            "enum": ["default", "none"],
+            "type": "string"
+          },
           "scope": {
-            "description": "Use desktop with no pid/window_id for screen-absolute coordinates.",
+            "default": "window",
+            "description": "Use desktop with no pid/window_id for native get_desktop_state screenshot coordinates.",
             "enum": ["window", "desktop"],
             "type": "string"
           },
@@ -776,7 +795,7 @@
             "type": "string"
           },
           "steps": {
-            "description": "Number of intermediate WM_MOUSEMOVE events. Default: 20.",
+            "description": "Number of intermediate mouseDragged events linearly interpolated along the path. Default: 20.",
             "maximum": 200,
             "minimum": 1,
             "type": "integer"
@@ -818,7 +837,7 @@
             "type": "integer"
           },
           "window_id": {
-            "description": "Target window handle (HWND). Optional — driver picks frontmost window of pid when omitted.",
+            "description": "CGWindowID for the window the pixel coordinates were measured against. Optional only when pid owns exactly one eligible top-level window; otherwise the action refuses with ambiguous_window_target.",
             "type": "integer"
           }
         },
@@ -829,25 +848,25 @@
       "read_only": false
     },
     {
-      "description": "Insert text into the target pid via character-by-character PostMessage(WM_CHAR) to the focused window. No focus steal.\n\nSpecial keys (Return, Escape, arrows, Tab) go through `press_key` / `hotkey` — they are not text.\n\n**Routing on Windows.** `element_token` selects a specific UIA element and writes its ValuePattern value. For no-element foreground typing, a separate capability-gated path can use the exact focused UIA Document only when it is writable and empty. Eligibility depends on control capabilities and live focus, not app names. Chromium/Electron windows keep their existing boundary because a UIA value echo does not prove that the renderer accepted the text. The path reads the value and caret back; after SetValue starts, an unverifiable result requires a fresh observation before any retry and is never replayed through native input. This replaces the full ValuePattern value, so rich-text formatting and native undo behavior are not guaranteed; single-line Edit controls keep the existing input route. For other XAML / WinUI3 / UWP cases, use `element_token` from `get_window_state`; background WM_CHAR does not reach their CoreInput dispatcher. Native ConsoleHost on Windows ARM64 is hard-refused because it can accept synthesized Unicode events without delivering them; use a process or PTY setup channel instead. Legacy Win32 apps still use the PostMessage path, preserving the no-focus-steal property.\n\n`delay_ms` (0–200, default 0) sets the pace on the PostMessage and SendInput paths. 0 sends text in batches of up to 16 UTF-16 units; Return and Tab stay real key presses. A positive value sends one key per character with that pause, for debounced search boxes and autocomplete. If a target takes only part of a batch, the rest is retyped one paced key at a time. Ignored on the UIA path (SetValue is atomic). Several known actions: one `run_steps` (`get_guide({topic:\"batching\"})`).",
+      "description": "Insert text via `AXSetAttribute(kAXSelectedText)` into the element given by `element_token`, or the pid's focused element. Does not press keys: use `press_key` / `hotkey` for Return, Escape, arrows. If AX insertion is unsupported (Chromium/Electron) or unsafe (LibreOffice), it falls back to CGEvent typing when the route fits the transport budget; longer routes are refused with a safe chunk size.\n\nWeb content (browser tabs, Slack, VS Code): AXValue is not proof the DOM saw the text, so the result is `effect:\"unverifiable\"` and Electron web content refuses background delivery. For a browser tab the text is sent but never confirmed: check the screenshot, or use `browser_type` (after `get_browser_state`), `set_value` on the field, or `press_key`. For an embedded web view pass `x, y` (no element_token) to pixel-click the field then type in one call; a pixel click will not reliably open a closed control, so AX-press it open first. Confirm from the screenshot, and use `delivery_mode:\"foreground\"` only if background still drops the text.\nWhen key events are needed, an `element_token` target whose keyboard focus cannot be confirmed is refused with `target_focus_unconfirmed`, effect \"refused\", and no key sent. Several known actions: one `run_steps` (`get_guide({topic:\"batching\"})`).",
       "destructive": true,
       "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "delay_ms": {
-            "description": "Milliseconds between characters. Default 0 sends batched key events; a positive value sends one key per character with this pause.",
+            "description": "Ms between characters in the CGEvent fallback. Default 0: characters go in batched key events, fast. Set a positive value for one paced key per character (debounced search boxes).",
             "maximum": 200,
             "minimum": 0,
             "type": "integer"
           },
           "delivery_mode": {
-            "description": "Input delivery mode. 'background' (default) never swaps foreground: it routes through UIA Invoke / PostMessage and the window is never raised. For targets whose input stack silently drops posted events (Chromium/Electron content, GTK buttons, VCL/LibreOffice accelerators) the tool returns a structured background_unavailable error rather than fronting. 'foreground' is the explicit escalation: a brief SetForegroundWindow swap + SendInput, restoring the prior foreground afterward. IMPORTANT: 'background' is not a hint to weigh — it is the mandatory first attempt. Do NOT pass 'foreground' preemptively because a target 'looks like' GTK/Chromium/Electron; the DRIVER decides when background is impossible and tells you so via a background_unavailable error (or a verified no-op). Only THEN re-issue the same action with 'foreground'. The lists above are the driver's detectors, not a checklist for you to front on a guess — fronting up-front needlessly steals the user's focus and is a bug, not a shortcut. Matches the macOS delivery_mode surface.",
+            "description": "Default \"background\": AX insert, then CGEvent keys, no focus steal. \"foreground\": front the window, type, restore; last resort for surfaces (WhatsApp/Catalyst) where background keys do not land.",
             "enum": ["background", "foreground"],
             "type": "string"
           },
           "element_token": {
-            "description": "Opaque element handle from get_window_state. When supplied, type_text writes through UIA ValuePattern and reads that exact element back by handle. The shared ActionResult is confirmed only when the complete expected value is synchronously visible. If SetValue succeeds but read-back is stale or unavailable, the result is unverifiable with no escalation; take a fresh snapshot before retrying because deferred providers may publish only after this call returns.",
+            "description": "Element handle `<snapshot_id>:<row>` from get_window_state: row `[11]` of snapshot s0000002a is \"s0000002a:11\".",
             "pattern": "^s[0-9a-f]{8}:[0-9]+$",
             "type": "string"
           },
@@ -855,12 +874,22 @@
             "description": "Type text exactly as given; by default a trailing run of unbalanced agent-protocol closing tags is dropped.",
             "type": "boolean"
           },
+          "locked_input": {
+            "description": "Send the keys even while the screen is locked, when window_id is its app's only on-screen window and neither an element nor x,y is addressed. The lock hides the window from accessibility, so the keys go unverified. Default false: a locked screen refuses.",
+            "type": "boolean"
+          },
           "pid": {
             "description": "Target process ID.",
             "type": "integer"
           },
+          "post_action_wait": {
+            "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, dialog or foreground change; a change seen later is reported on the next action's result.",
+            "enum": ["default", "none"],
+            "type": "string"
+          },
           "scope": {
-            "description": "Use desktop with no pid/window_id to type into the current foreground application.",
+            "default": "window",
+            "description": "\"desktop\" with no pid/window_id types into the frontmost app.",
             "enum": ["window", "desktop"],
             "type": "string"
           },
@@ -892,7 +921,7 @@
             "type": "object"
           },
           "text": {
-            "description": "Text to insert at the focused element's cursor.",
+            "description": "Text to insert.",
             "type": "string"
           },
           "ui_tree_revision": {
@@ -901,15 +930,15 @@
             "type": "integer"
           },
           "window_id": {
-            "description": "HWND of the target window. Omit when element_token is supplied (the token carries it).",
+            "description": "Window ID. Omit with element_token.",
             "type": "integer"
           },
           "x": {
-            "description": "Window-local screenshot-pixel X of the field to type into — the element px action form. Pass x,y (no element_token) and the tool pixel-clicks there to establish real renderer focus, then types. Use for Chromium/Electron inputs the UIA/WM_CHAR path can't reach. Read straight off the get_window_state PNG, same convention as click.",
+            "description": "Screenshot-pixel X of the field (get_window_state PNG, as in click). With y and no element_token, pixel-clicks to focus, then types.",
             "type": "number"
           },
           "y": {
-            "description": "Window-local screenshot-pixel Y of the field (see x).",
+            "description": "Screenshot-pixel Y (see x).",
             "type": "number"
           }
         },
@@ -920,14 +949,14 @@
       "read_only": false
     },
     {
-      "description": "Press and release a single key. Background delivery uses PostMessage(WM_KEYDOWN/WM_KEYUP) without fronting the target; explicit foreground delivery uses SendInput.\n\nOptional `window_id` selects a specific HWND when the pid owns more than one; without it the first visible top-level window for the pid is used.\n\nKey vocabulary: return, tab, escape, up/down/left/right, space, delete, home, end, pageup, pagedown, f1-f12, plus any letter or digit. Optional `modifiers` array takes ctrl/shift/alt/win. For true combinations (ctrl+c), `hotkey` is a cleaner surface.\n\n`element_token` addresses the cached UIA control. Foreground delivery focuses it before sending the key. Background native-control delivery posts to its exact HWND without focus preparation, or returns background_unavailable when no safe exact target exists. Embedded WebView elements retain their background focus-click route; do not rely on a native background key establishing focus for later keys without an element_token. Several known actions: one `run_steps` (`get_guide({topic:\"batching\"})`).",
+      "description": "Press and release one key. `delivery_mode` as in click/type_text.\n- `background` (default): posts to the pid without raising the window; with `element_token` it focuses that element first. A menu key equivalent (cmd+a, cmd+s) in a native background app runs that menu item or is refused, as in `hotkey`.\n- `foreground`: fronts the exact window (needs `window_id`), sends a real HID key transition (Chromium content, inline editors, menu equivalents), then restores the prior app.\n\nAn element target whose focus cannot be confirmed is refused with `target_focus_unconfirmed`, effect \"refused\", and no key dispatched.\nIn the background, up, down, space or return on a closed popup button (the element_token, or the window's focused element) whose window another app's window covers is refused with `background_unavailable`, reason `popup_menu_would_raise_window`: it would open the menu and raise the window. Choose the item with `set_value`.\nConfirmed only when a native AX value/selection read-back changes; otherwise `effect:\"unverifiable\"` (not a delivery failure). Keys: return, tab, escape, up/down/left/right, space, delete, home, end, pageup, pagedown, f1-f12, any letter or digit. Several known actions: one `run_steps` (`get_guide({topic:\"batching\"})`).",
       "destructive": true,
       "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "delivery_mode": {
-            "description": "Input delivery mode. 'background' (default) never swaps foreground: it routes through UIA Invoke / PostMessage and the window is never raised. For targets whose input stack silently drops posted events (Chromium/Electron content, GTK buttons, VCL/LibreOffice accelerators) the tool returns a structured background_unavailable error rather than fronting. 'foreground' is the explicit escalation: a brief SetForegroundWindow swap + SendInput, restoring the prior foreground afterward. IMPORTANT: 'background' is not a hint to weigh — it is the mandatory first attempt. Do NOT pass 'foreground' preemptively because a target 'looks like' GTK/Chromium/Electron; the DRIVER decides when background is impossible and tells you so via a background_unavailable error (or a verified no-op). Only THEN re-issue the same action with 'foreground'. The lists above are the driver's detectors, not a checklist for you to front on a guess — fronting up-front needlessly steals the user's focus and is a bug, not a shortcut. Matches the macOS delivery_mode surface.",
+            "description": "Default \"background\": no fronting or focus steal. \"foreground\": briefly front the window, act, restore the prior app; last resort when background did not land.",
             "enum": ["background", "foreground"],
             "type": "string"
           },
@@ -937,11 +966,15 @@
             "type": "string"
           },
           "key": {
-            "description": "Key name (return, tab, escape, up, down, left, right, space, delete, home, end, pageup, pagedown, f1-f12, letter, digit).",
+            "description": "Key name.",
             "type": "string"
           },
+          "locked_input": {
+            "description": "Send the keys even while the screen is locked, when window_id is its app's only on-screen window and neither an element nor x,y is addressed. The lock hides the window from accessibility, so the keys go unverified. Default false: a locked screen refuses.",
+            "type": "boolean"
+          },
           "modifiers": {
-            "description": "Optional modifier names held while the key is pressed (ctrl/shift/alt/win).",
+            "description": "cmd, shift, option/alt, ctrl, fn.",
             "items": {
               "type": "string"
             },
@@ -951,8 +984,14 @@
             "description": "Target process ID.",
             "type": "integer"
           },
+          "post_action_wait": {
+            "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, dialog or foreground change; a change seen later is reported on the next action's result.",
+            "enum": ["default", "none"],
+            "type": "string"
+          },
           "scope": {
-            "description": "Use desktop with no pid/window_id to send the key to the current foreground application.",
+            "default": "window",
+            "description": "\"desktop\" with no pid/window_id sends to the frontmost app.",
             "enum": ["window", "desktop"],
             "type": "string"
           },
@@ -989,15 +1028,15 @@
             "type": "integer"
           },
           "window_id": {
-            "description": "HWND for the target window. Omit when element_token is supplied; otherwise auto-resolves the pid's first visible window.",
+            "description": "Target window; required for foreground. Does not raise by itself.",
             "type": "integer"
           },
           "x": {
-            "description": "Window-local screenshot-pixel X — the element px action form: pixel-click there to focus, then send the key. Use when the key must go to a Chromium/Electron surface the UIA path can't focus. Pass with y, no element_token.",
+            "description": "Screenshot-pixel X: pixel-click to focus, then send the key. With y, no element_token.",
             "type": "number"
           },
           "y": {
-            "description": "Window-local screenshot-pixel Y (see x).",
+            "description": "Screenshot-pixel Y (see x).",
             "type": "number"
           }
         },
@@ -1008,14 +1047,14 @@
       "read_only": false
     },
     {
-      "description": "Press a combination of keys simultaneously — e.g. `[\"ctrl\", \"c\"]` for Copy, `[\"ctrl\", \"shift\", \"t\"]` for reopen-closed-tab. Dispatch is target-aware:\n\n- **Modern XAML / WinUI / UWP targets** in background delivery route through UI Automation: the driver walks the target's accessibility subtree, finds a descendant whose AcceleratorKey (or `(Ctrl+X)`-style name hint) matches the combo, and invokes it. No focus steal, no system-queue input. When no element advertises the combo (e.g. Save behind a closed File menu), the call returns a structured `background_unavailable` refusal; retry with `delivery_mode:\"foreground\"` to send the chord through `SendInput`.\n\n- **Legacy Win32 targets with modifiers** (Ctrl+S, Alt+Tab, etc.) route through `SendInput` against the system input queue, with a brief `SetForegroundWindow` swap so the events land on the target. This path is necessary because PostMessage(WM_KEYDOWN, VK_CONTROL) does NOT update the OS-wide modifier state visible to `GetKeyState` / `TranslateAccelerator`, so Win32 apps that bind accelerators via `TranslateAccelerator` (LibreOffice, FAR, classic Notepad, etc.) never see the combo as a real accelerator on the PostMessage-only path. Trade-off: brief foreground swap (mitigated by restoring the previous foreground after the keystrokes flush). Requires the daemon to have UIAccess integrity so `SetForegroundWindow` is permitted — the MCP proxy auto-prefers the `cua-driver-uia.exe` worker pipe when both daemons are running.\n\n- **Legacy Win32 targets without modifiers** (plain `enter`, `tab`, `f5`, etc.) route through `PostMessage(WM_KEYDOWN/UP)` — no focus steal, no need to update modifier state.\n\nThe target does NOT need to be frontmost in any branch.\n\n**`window_id`** (optional): explicit HWND when the pid owns more than one window; otherwise the pid's first visible window is used.\n\nRecognized modifiers: ctrl/control, shift, alt, win/windows. Non-modifier keys use the same vocabulary as `press_key` (return, tab, escape, up/down/left/right, space, delete, home, end, pageup, pagedown, f1-f12, letters, digits). Order: modifiers first, one non-modifier last.",
+      "description": "Press a key combination — e.g. `[\"cmd\", \"c\"]` for Copy, `[\"cmd\", \"shift\", \"4\"]` for screenshot selection. Follows the same `delivery_mode` ladder as click/type_text — it does NOT raise the window by default:\n• `background` (default): post the combo to the target pid WITHOUT fronting or raising it — uses the macOS 14+ auth-message envelope. Chromium/Electron renderers often drop it anyway; an unverifiable result for one carries `escalation.recommended: \"foreground\"`. With an AX target, focus that exact element first. No top-level focus steal. `window_id` here only targets the combo; it does not raise. Background key events never reach a native app's menus, so when the combo is a menu item's key equivalent (cmd+s, cmd+w, ...) and the app is not in front, that menu item runs through accessibility instead (a disabled Save is saved through the app's scripting interface using Apple Events and verified on disk; this requires per-app Automation consent and may show macOS’s first-use consent prompt; denied permission refuses the save); a menu item macOS keeps disabled in the background is refused with `background_unavailable`. With serve --no-automation-prompts, scripting without granted consent refuses with `automation_consent_required`, without keyboard fallback.\n• `foreground`: briefly front the window (NSMenu path, < 1 ms via SLPSSetFrontProcessWithOptions) so native menu key-equivalents (Cmd+Z, Cmd+W) dispatch, then restore the prior frontmost — the explicit escalation for menu-bar shortcuts on non-Chromium apps that ignore a background combo. With an AX target or x,y, the focused field receives the chord through the foreground HID queue (needed by native Chromium fields such as the omnibox). Requires window_id.\n\nA combo is never driver-verifiable (no read-back) → effect:\"unverifiable\"; confirm via screenshot. NOTE: a keyboard combo does NOT focus a text field — to type into a backgrounded Electron input, establish real renderer focus with a PIXEL click first, then `type_text`. If an app only accepts paste, call `clipboard_write`, then `clipboard_read` and verify its types (and text when applicable) before selecting or replacing editor content; only then send Cmd+V.\n\nRecognized modifiers: cmd/command, shift, option/alt, ctrl/control, fn. Non-modifier keys use the same vocabulary as `press_key`. Order: modifiers first, one non-modifier last.",
       "destructive": true,
       "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "delivery_mode": {
-            "description": "Input delivery mode. 'background' (default) never swaps foreground: it routes through UIA Invoke / PostMessage and the window is never raised. For targets whose input stack silently drops posted events (Chromium/Electron content, GTK buttons, VCL/LibreOffice accelerators) the tool returns a structured background_unavailable error rather than fronting. 'foreground' is the explicit escalation: a brief SetForegroundWindow swap + SendInput, restoring the prior foreground afterward. IMPORTANT: 'background' is not a hint to weigh — it is the mandatory first attempt. Do NOT pass 'foreground' preemptively because a target 'looks like' GTK/Chromium/Electron; the DRIVER decides when background is impossible and tells you so via a background_unavailable error (or a verified no-op). Only THEN re-issue the same action with 'foreground'. The lists above are the driver's detectors, not a checklist for you to front on a guess — fronting up-front needlessly steals the user's focus and is a bug, not a shortcut. Matches the macOS delivery_mode surface.",
+            "description": "Default \"background\": no fronting or focus steal. \"foreground\": briefly front the target, act, then restore the prior app; the last resort when background did not land.",
             "enum": ["background", "foreground"],
             "type": "string"
           },
@@ -1025,7 +1064,7 @@
             "type": "string"
           },
           "keys": {
-            "description": "Modifier(s) and one non-modifier key, e.g. [\"ctrl\", \"c\"].",
+            "description": "Modifier(s) and one non-modifier key, e.g. [\"cmd\", \"c\"].",
             "items": {
               "type": "string"
             },
@@ -1033,11 +1072,17 @@
             "type": "array"
           },
           "pid": {
-            "description": "Target process ID.",
+            "description": "Target process ID. Required with x, y; optional with element_token (the token carries the pid).",
             "type": "integer"
           },
+          "post_action_wait": {
+            "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, dialog or foreground change; a change seen later is reported on the next action's result.",
+            "enum": ["default", "none"],
+            "type": "string"
+          },
           "scope": {
-            "description": "Use desktop with no pid/window_id to send the hotkey to the current foreground application.",
+            "default": "window",
+            "description": "Use desktop with no pid/window_id to send the chord to the frontmost application.",
             "enum": ["window", "desktop"],
             "type": "string"
           },
@@ -1074,15 +1119,15 @@
             "type": "integer"
           },
           "window_id": {
-            "description": "Explicit HWND when the pid owns multiple windows.",
+            "description": "Target window. Required for delivery_mode:\"foreground\" (the NSMenu activation needs a window). Does NOT itself raise the window — raising is gated on delivery_mode.",
             "type": "integer"
           },
           "x": {
-            "description": "Window-local screenshot-pixel X — the element px action form: pixel-click there to focus, then send the combo (so e.g. Ctrl+V pastes into that field). Pass with y. Use for Chromium/Electron surfaces the background combo can't reach.",
+            "description": "Screenshot-pixel X — the element px action form: pixel-click there to focus, then send the combo (so e.g. Cmd+V pastes into that field). Pass with y. Use for Chromium/Electron surfaces the background combo can't reach.",
             "type": "number"
           },
           "y": {
-            "description": "Window-local screenshot-pixel Y (see x).",
+            "description": "Screenshot-pixel Y (see x).",
             "type": "number"
           }
         },
@@ -1093,17 +1138,12 @@
       "read_only": false
     },
     {
-      "description": "Set a value on a UIA element via the ValuePattern interface.\n\nTwo semantic modes (matching Swift's split):\n- **Standard input** (text fields, sliders, combo box edit): writes the value directly through UIA `IUIAutomationValuePattern::SetValue`. This is the canonical Windows write path, equivalent to Swift's `AXValue` write.\n- **ComboBox**: on a native Win32 combo box (WinForms, MFC, dialogs) selects the option whose text matches `value` and sends the app the notifications a user's choice sends (CBN_SELENDOK, CBN_SELCHANGE), without focusing the window; an editable combo gets the text typed into its edit field. A drop-down list without that option is refused with the list of options. Other combo boxes get a UIA value write, which the app may not treat as a selection.\n\nFor free-form text entry that the target accepts via keystrokes only, prefer `type_text` — UIA ValuePattern writes are ignored by some web inputs (same caveat as Swift's `AXValue`-vs-WebKit).",
+      "description": "Set an element's value by `element_token`. A popup button / select dropdown: selects the menu item whose title or value matches `value` (case-insensitive). Safari `<select>` is set through the DOM; a background Chromium `<select>` is chosen by typing the option's label into the closed control. AppKit popups list items only while open, so the menu is opened, the item pressed and the menu closed again. In the background a menu is never opened while another app's window covers the popup's window, because opening it brings the window above the user's. There the item is chosen by typing its title into the closed popup (AppKit type-select, `popup_route:\"type_select\"`, read back). AppKit applies type-select only in an app it counts as active, so an app that does not is made to count itself active for the length of the typing by an in-app activation (the user's app stays frontmost and keeps the keyboard; nothing is raised). Otherwise the call is refused with `background_unavailable` (reason `popup_menu_would_raise_window`, `type_select` says why) and nothing changes. If the app raises its window or activates itself anyway, the driver puts the user's window back and reports it in `user_disturbance`. An unknown value lists the options. A native app's own non-secure single-line text fields: select the whole value, type its replacement and end editing. Other elements: write AXValue (sliders, steppers, date pickers, search and secure fields, and any browser or web field, sent no keys). `committed` distinguishes an ended typed edit with the value in place from `not_committed` or an AX-only `unproven` readback. Committed does not mean saved to disk.\n\nA LibreOffice Calc cell ignores AXValue writes, so set_value on a cell goes to it through the Name Box with keys posted to its window (Cmd+Shift+F5, the address, Return), types the value and Return (an empty value clears the cell), and reads the cell back into cell_value; the app stays in the background. On the Name Box itself the value is a cell address to go to. A value with Tab or Return is refused: one cell takes one entry.\n\nA Finder file name cell (list or icon view, not being edited) is renamed through Finder's scripting interface with Finder left in the background, and the new name is read back from disk; the value is the full new name with its extension. macOS may prompt for Automation consent; with serve --no-automation-prompts, ungranted consent refuses with automation_consent_required. Finder's Get Info `Name` field is refused with `file_name_needs_rename`. For free-form text in web inputs use `type_text_chars`: WebKit ignores AXValue writes.",
       "destructive": true,
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "delivery_mode": {
-            "description": "Input delivery mode. 'background' (default) never swaps foreground: it routes through UIA Invoke / PostMessage and the window is never raised. For targets whose input stack silently drops posted events (Chromium/Electron content, GTK buttons, VCL/LibreOffice accelerators) the tool returns a structured background_unavailable error rather than fronting. 'foreground' is the explicit escalation: a brief SetForegroundWindow swap + SendInput, restoring the prior foreground afterward. IMPORTANT: 'background' is not a hint to weigh — it is the mandatory first attempt. Do NOT pass 'foreground' preemptively because a target 'looks like' GTK/Chromium/Electron; the DRIVER decides when background is impossible and tells you so via a background_unavailable error (or a verified no-op). Only THEN re-issue the same action with 'foreground'. The lists above are the driver's detectors, not a checklist for you to front on a guess — fronting up-front needlessly steals the user's focus and is a bug, not a shortcut. Matches the macOS delivery_mode surface.",
-            "enum": ["background", "foreground"],
-            "type": "string"
-          },
           "element_token": {
             "description": "Element handle `<snapshot_id>:<row>` from get_window_state: row `[11]` of snapshot s0000002a is \"s0000002a:11\".",
             "pattern": "^s[0-9a-f]{8}:[0-9]+$",
@@ -1112,6 +1152,11 @@
           "pid": {
             "description": "Target process ID. Optional with element_token (the token carries the pid).",
             "type": "integer"
+          },
+          "post_action_wait": {
+            "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, dialog or foreground change; a change seen later is reported on the next action's result.",
+            "enum": ["default", "none"],
+            "type": "string"
           },
           "session": {
             "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it.",
@@ -1123,11 +1168,11 @@
             "type": "integer"
           },
           "value": {
-            "description": "New value. UIA will coerce to the element's native type.",
+            "description": "New value, coerced to the element's type.",
             "type": "string"
           },
           "window_id": {
-            "description": "HWND of the window. Omit when element_token is supplied (the token carries it).",
+            "description": "Window ID. Omit with element_token.",
             "type": "integer"
           }
         },
@@ -1138,14 +1183,14 @@
       "read_only": false
     },
     {
-      "description": "Scroll the target pid's focused region.\n\nWindows transport: WM_VSCROLL / WM_HSCROLL posted to the window — the same events the OS sends when scrollbars or trackpads scroll, so any window that handles scrollbars correctly responds to this. Swift uses synthesized keystrokes (PageDown / arrow keys) via auth-signed SLEventPostToPid; both approaches reach backgrounded windows.\n\nMapping: `by: \"page\"` → SB_PAGEDOWN/UP/LEFT/RIGHT × amount; `by: \"line\"` → SB_LINEDOWN/UP/LEFT/RIGHT × amount.\n\nNote: `element_token` is accepted for cross-platform parity but currently no-op on Windows (UIA SetFocus not wired up yet — same caveat as `press_key`).",
+      "description": "Scroll the target pid.\n- Targeted wheel: pass `element_token` (preferred) or window-local `x, y`. Sends a real wheel event at that point, so it scrolls whatever is under it. The only way to scroll nested `overflow:auto` regions in web views.\n- Keystroke: no target, just pid + direction. PageDown/PageUp (by='page') or arrows (by='line') on the focused scroller.\n\nElectron/Chromium windows drop background wheel events: there a background scroll reveals the content just past the edge of the scroll container under the target through accessibility (about `amount` notches); `delivery_mode:\"foreground\"` is the fallback.\n`amount` is wheel notches (targeted) or key repetitions (keystroke).",
       "destructive": false,
       "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "amount": {
-            "description": "Number of scroll ticks. Default 3.",
+            "description": "Wheel notches or key repetitions, clamped to the maximum. Default 3.",
             "maximum": 50,
             "minimum": 1,
             "type": "integer"
@@ -1156,7 +1201,7 @@
             "type": "string"
           },
           "delivery_mode": {
-            "description": "Input delivery mode. 'background' (default) never swaps foreground: it routes through UIA Invoke / PostMessage and the window is never raised. For targets whose input stack silently drops posted events (Chromium/Electron content, GTK buttons, VCL/LibreOffice accelerators) the tool returns a structured background_unavailable error rather than fronting. 'foreground' is the explicit escalation: a brief SetForegroundWindow swap + SendInput, restoring the prior foreground afterward. IMPORTANT: 'background' is not a hint to weigh — it is the mandatory first attempt. Do NOT pass 'foreground' preemptively because a target 'looks like' GTK/Chromium/Electron; the DRIVER decides when background is impossible and tells you so via a background_unavailable error (or a verified no-op). Only THEN re-issue the same action with 'foreground'. The lists above are the driver's detectors, not a checklist for you to front on a guess — fronting up-front needlessly steals the user's focus and is a bug, not a shortcut. Matches the macOS delivery_mode surface.",
+            "description": "Default \"background\": no fronting or focus steal. \"foreground\": briefly front the window, act, restore the prior app; last resort when background did not land.",
             "enum": ["background", "foreground"],
             "type": "string"
           },
@@ -1171,12 +1216,17 @@
             "type": "string"
           },
           "pid": {
-            "description": "Target process ID for window scope. Optional with element_token (the token carries the pid). Omit with scope=desktop for screen-absolute coordinates from get_desktop_state.",
+            "description": "Target process ID. Required unless scope is \"desktop\" or element_token is supplied.",
             "type": "integer"
+          },
+          "post_action_wait": {
+            "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, dialog or foreground change; a change seen later is reported on the next action's result.",
+            "enum": ["default", "none"],
+            "type": "string"
           },
           "scope": {
             "default": "window",
-            "description": "Use \"desktop\" with x,y and no pid/window_id for screen-absolute coordinates from get_desktop_state; it always uses the real pointer, so it refuses an explicit delivery_mode \"background\" (omit delivery_mode or pass \"foreground\"). Default \"window\".",
+            "description": "\"desktop\" with x,y and no pid/window_id uses get_desktop_state coordinates; it always uses the real pointer, so it refuses an explicit delivery_mode \"background\" (omit delivery_mode or pass \"foreground\").",
             "enum": ["window", "desktop"],
             "type": "string"
           },
@@ -1213,15 +1263,15 @@
             "type": "integer"
           },
           "window_id": {
-            "description": "HWND of the target window. Omit when element_token is supplied; otherwise auto-resolves the pid's first visible window.",
+            "description": "Window ID. Required with x/y; optional with element_token.",
             "type": "integer"
           },
           "x": {
-            "description": "With pid/window_id: window-local screenshot X used to target a nested scroll surface in foreground mode. Without pid/window_id: screen-absolute X for desktop scope. Must be paired with y.",
+            "description": "Window-local screenshot X (get_window_state PNG). With y, wheel-scrolls at that point; needs window_id.",
             "type": "number"
           },
           "y": {
-            "description": "With pid/window_id: window-local screenshot Y used to target a nested scroll surface in foreground mode. Without pid/window_id: screen-absolute Y for desktop scope. Must be paired with x.",
+            "description": "Window-local screenshot Y.",
             "type": "number"
           }
         },
@@ -1285,7 +1335,7 @@
       "read_only": false
     },
     {
-      "description": "Return the size of the main display in physical pixels plus its display scale factor. On Windows, screenshots and pixel clicks use this same physical-pixel coordinate space. Requires no special permissions.",
+      "description": "Return the logical size of the main display in points plus its backing scale factor. Agents click in points; Retina displays have scale_factor 2.0. Requires no TCC permissions.",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
@@ -1302,7 +1352,7 @@
       "read_only": true
     },
     {
-      "description": "Capture the full display in true screen pixels, full size unless `max_image_dimension` caps it. Use its PNG as the coordinate source for actions whose target is {kind:\"desktop\",display_id:\"primary\"}. Returns the true screen size. Vision-only: no UIA tree walk.",
+      "description": "Capture the full display. The long edge is capped at `max_image_dimension` (the configured default unless given); pixels of the returned image map back to the screen through its capture. Use its PNG as the coordinate source for actions whose target is {kind:\"desktop\",display_id:\"primary\"}. Returns the true screen size and backing scale factor. Vision-only: no AX tree walk.",
       "destructive": false,
       "idempotent": false,
       "input_schema": {
@@ -1345,7 +1395,7 @@
       "read_only": true
     },
     {
-      "description": "Move the agent cursor overlay to (x, y). Does NOT move the real mouse cursor.",
+      "description": "Move a cursor to (x, y). With target {kind: \"window\", pid, window_id}, x/y are window screenshot pixels (as for click) and only the agent cursor moves there; in a background app it also hovers through a route that leaves the real pointer alone where one exists (AXShowAlternateUI on the element under the point, or an Electron page) and says so. Without a target, moves only the agent cursor overlay, in screen points. Other macOS hover and tooltips follow the real pointer, so most background apps see no hover; for a web page in Chrome, Edge or Brave use browser_pointer hover instead. With scope=desktop, moves the user's real OS pointer in native get_desktop_state screenshot coordinates; over a window of an app that is not in front it refuses unless delivery_mode is \"foreground\".",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
@@ -1355,8 +1405,14 @@
             "description": "Cursor instance to move. Default: 'default'.",
             "type": "string"
           },
+          "delivery_mode": {
+            "description": "Desktop scope only. Default \"background\": refuses, before moving anything, when the point is over a window of an app that is not in front, since that would move the user's pointer. \"foreground\": move the real pointer anyway; only when nobody is using this screen or the user agreed.",
+            "enum": ["background", "foreground"],
+            "type": "string"
+          },
           "scope": {
-            "description": "desktop moves the real OS pointer; window moves only the agent overlay.",
+            "default": "window",
+            "description": "\"window\" (default) moves only the agent cursor overlay; \"desktop\" moves the real OS pointer.",
             "enum": ["window", "desktop"],
             "type": "string"
           },
@@ -1388,7 +1444,7 @@
             "type": "object"
           },
           "x": {
-            "description": "Destination X. Window scope: screen coordinates of the agent cursor overlay. Desktop scope: get_desktop_state screenshot pixels.",
+            "description": "Destination X. Window target: window screenshot pixels. No target: screen points for the agent cursor overlay. Desktop scope: native get_desktop_state screenshot pixels.",
             "type": "number"
           },
           "y": {
@@ -1529,24 +1585,6 @@
       "read_only": false
     },
     {
-      "description": "Return the session cursor's theme, semantic playback, position, visibility, motion, and badge settings.",
-      "destructive": false,
-      "idempotent": true,
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "session": {
-            "description": "Public label of the session whose cursor to inspect.",
-            "type": "string"
-          }
-        },
-        "required": ["session"],
-        "type": "object"
-      },
-      "name": "get_agent_cursor_state",
-      "read_only": true
-    },
-    {
       "description": "Select an already-installed cursor theme for a session.",
       "destructive": false,
       "idempotent": true,
@@ -1599,14 +1637,37 @@
       "read_only": false
     },
     {
-      "description": "Check required permissions for cua-driver-rs on Windows. How to get them granted: `get_guide({topic:\"permissions\"})`.",
+      "description": "Return the session cursor's theme, semantic playback, position, visibility, motion, and badge settings.",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "session": {
+            "description": "Public label of the session whose cursor to inspect.",
+            "type": "string"
+          }
+        },
+        "required": ["session"],
+        "type": "object"
+      },
+      "name": "get_agent_cursor_state",
+      "read_only": true
+    },
+    {
+      "description": "Report TCC permission status for Accessibility and Screen Recording. By default also raises the system permission dialogs for any missing grants — Apple's request APIs are no-ops when the grant is already active, so this is safe to call repeatedly. Pass {\"prompt\": false} for a purely read-only status check.\n\nReturns: `accessibility` + `screen_recording` (booleans from the TCC preflight APIs), `screen_recording_capturable` (a live ScreenCaptureKit probe when `prompt` is true; null on read-only calls), `direct_capture_status` (`ready`, `unavailable`, `timed_out`, `probe_failed`, `blocked_by_screen_recording`, or `not_checked`), `direct_capture_error` (a structured timeout/probe failure when applicable), `direct_capture_verification` (validated source, UTC time, and bundle identity from an explicit grant probe), and `source` (which TCC identity the booleans reflect: the CuaDriver daemon vs the launching terminal/IDE). macOS attributes grants to the responsible process, so a standalone call from a terminal reports the terminal's grants, not the driver's. The prompt-capable ScreenCaptureKit probe never runs when `prompt` is false. Pass `probe_direct_capture:false` with `prompt:true` to register/request only the two required TCC grants before separately explaining Tahoe's direct-capture consent. How to get them granted: `get_guide({topic:\"permissions\"})`.",
+      "destructive": false,
+      "idempotent": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "probe_direct_capture": {
+            "description": "When prompting and Screen Recording is granted, also run the live ScreenCaptureKit probe that may raise Tahoe's direct-capture consent. Default true. Set false for a staged Accessibility/Screen Recording request.",
+            "type": "boolean"
+          },
           "prompt": {
-            "description": "Accepted and ignored: Windows has no permission prompts, so the call only reports state.",
+            "default": false,
+            "description": "Raise the system permission prompts for missing grants. Default false; only a trusted host setup route may set true.",
             "type": "boolean"
           },
           "session": {
@@ -1617,7 +1678,7 @@
         "type": "object"
       },
       "name": "check_permissions",
-      "read_only": true
+      "read_only": false
     },
     {
       "description": "Single-call end-to-end driver diagnostics. Designed to let downstream consumers ship one stable call instead of stitching together check_permissions, doctor, version, bundle attribution, and platform capability status. On macOS, prompt-capable direct capture is deliberately skipped. For standalone CuaDriver, use `cua-driver permissions grant` to verify it explicitly. For an embedded or linked driver, use the host's permission flow for the app or executable macOS attributes this process's permission request to; the standalone command does not verify the host's capture readiness. cua-driver owns the health model; consumers stay thin.\n\nInput — all optional:\n  {\n    \"include\": [\"<check_name>\", ...],   // run only these\n    \"skip\":    [\"<check_name>\", ...]    // skip these\n  }\nIf both are given, `include` wins.\n\nCanonical check names:\n  macOS  : binary_version, platform_supported, session_active,\n           bundle_identity, tcc_accessibility, tcc_screen_recording,\n           ax_capability, screen_capture_capability, windowserver_connection\n  Windows: binary_version, platform_supported, session_active,\n           ax_capability (via UIA), screen_capture_capability (via DXGI)\n  Linux  : binary_version, platform_supported, session_active,\n           ax_capability (via AT-SPI), screen_capture_capability (via X11)\n\nOutput — stable contract, schema_version=\"1\":\n  {\n    \"schema_version\": \"1\",\n    \"platform\": \"darwin\" | \"win32\" | \"linux\",\n    \"driver_version\": \"<semver>\",\n    \"overall\": \"ok\" | \"degraded\" | \"failed\",\n    \"checks\": [\n      {\n        \"name\": \"<one of the canonical names above>\",\n        \"status\": \"pass\" | \"fail\" | \"skip\",\n        \"message\": \"<one-line summary, always present>\",\n        \"hint\": \"<remediation step, present when status=fail>\",\n        \"data\": { /* check-specific structured fields */ }\n      },\n      ...\n    ]\n  }\n\n`overall` rules:\n  - `ok`       — every non-skipped check passes\n  - `degraded` — at least one non-core check fails (binary is still usable)\n  - `failed`   — any core check fails (binary_version, platform_supported, session_active)\n\nStability: schema_version=\"1\" is the contract. Future breaking changes will be `\"2\"`. Adding new check names under the same schema_version is non-breaking; consumers must tolerate unknown check names.",
@@ -1651,7 +1712,7 @@
       "read_only": true
     },
     {
-      "description": "Report the current persistent driver config.\n\nPure read-only. Returns defaults when the underlying state is unset — same fallback the daemon uses at startup. Sibling to `set_config`.\n\nCurrent schema (Windows):\n\n  {\n    \"schema_version\": 1,\n    \"version\": \"<crate version>\",\n    \"source_sha\": \"<maintainer build commit or null>\",\n    \"platform\": \"windows\",\n    \"capture_mode\": \"ax\" | \"vision\" (DEPRECATED, ignored),\n    \"max_image_dimension\": 0,\n    \"get_window_state\": {\"max_elements\": 250, \"max_depth\": 25, \"saved\": {\"max_elements\": null, \"max_depth\": null}}\n  }\n\n`capture_mode` is deprecated and no longer affects behavior — `get_window_state` always returns both the UIA tree and a screenshot.",
+      "description": "Return the current cua-driver-rs configuration.",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
@@ -1668,17 +1729,12 @@
       "read_only": true
     },
     {
-      "description": "Write a setting into the persistent driver config. Values take effect immediately. Pass each setting as its own field.\n\nKnown keys:\n- `capture_mode` (string: `vision` | `ax` | `som`) — DEPRECATED and ignored; `get_window_state` always returns both the UIA tree and a screenshot. Still accepted/persisted for back-compat but has no effect.\n- `max_image_dimension` (integer)\n- `cursor.motion.style`, `cursor.motion.timing`, `cursor.motion.effects.<name>` (`on`, `off`, or `default`) — saved default cursor motion for sessions started afterwards. `cursor.motion: \"default\"` clears every saved cursor motion default.\n- `cursor.badges` (`minimal` default, `verbose`, or `off`) — agent cursor badge; applies to every cursor at once.\n- `cursor.float` (float at rest and while moving), `cursor.halo` (soft glow): `on` (default), `off`, or `default`. `cursor.rotate`: `heading` (default), `lean`, `off`, or `default`. All apply to every cursor at once. The cursor never draws action marks (`cursor.marks` is retired and ignored).\n- `get_window_state.max_elements` (1 to 5000) and `get_window_state.max_depth` (1 to 25), or `0` to clear — saved defaults for `get_window_state` reads that omit the argument and pass no `query` or `full_output`. A per-call argument always wins. Applies to every session at once.\n\nReturns the full updated config in the same shape as `get_config`.",
+      "description": "Update cua-driver-rs configuration. Changes to max_image_dimension take effect immediately.\n\nNote: capture_mode is a per-call param (on get_window_state / click), not a stored setting. Capture modality is selected by each action's target; the old capture_scope config key is retired.\n\nCursor motion defaults: cursor.motion.style, cursor.motion.timing and cursor.motion.effects.<trail|glow|magnet|ripple|squish> are saved to ~/.cua-driver/config.json and seed sessions started afterwards. start_session cursor_motion and set_agent_cursor_motion override them; reduced motion always wins.\n\nAgent cursor badge: cursor.badges is minimal (default), verbose or off, saved to ~/.cua-driver/config.json and applied to every cursor at once.\n\nAgent cursor extras: cursor.float (float at rest and while moving) and cursor.halo (soft glow) are on (default), off or default; cursor.rotate is heading (default), lean, off or default. The cursor never draws action marks (cursor.marks is retired and ignored). All are saved to ~/.cua-driver/config.json and applied to every cursor at once.\n\nget_window_state walk defaults: get_window_state.max_elements (1 to 2000) and get_window_state.max_depth (1 to 25) replace the built-in 250 nodes and 25 levels on reads that omit the argument and pass no query or full_output; 0 clears them. A per-call argument always wins. Saved to ~/.cua-driver/config.json and applied to every session at once.",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "capture_mode": {
-            "description": "DEPRECATED and ignored — get_window_state always returns both the UIA tree and a screenshot. Still accepted/persisted for back-compat but has no effect. (\"som\"/\"screenshot\" still decode as deprecated aliases.)",
-            "enum": ["ax", "vision"],
-            "type": "string"
-          },
           "cursor.badges": {
             "description": "Agent cursor badge. minimal (default): no badge at rest; a brief chip for a foreground moment or a key combo, and the session name on hover or when two or more agent cursors are on screen. verbose: the earlier badge with the session name and delivery/target chips on every action. off: no badge. Applies immediately to every cursor.",
             "enum": ["minimal", "verbose", "off", "default"],
@@ -1763,8 +1819,14 @@
             "type": "integer"
           },
           "get_window_state.max_elements": {
-            "description": "Saved get_window_state node budget for reads that omit max_elements and pass no query or full_output: 1 to 5000 (the full_output budget), or 0 to clear it and use 250. A max_elements passed on the call always wins. Saved to ~/.cua-driver/config.json and applied at once.",
-            "maximum": 5000,
+            "description": "Saved get_window_state node budget for reads that omit max_elements and pass no query or full_output: 1 to 2000 (the full_output budget), or 0 to clear it and use 250. A max_elements passed on the call always wins. Saved to ~/.cua-driver/config.json and applied at once.",
+            "maximum": 2000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "get_window_state.timeout_ms": {
+            "description": "Save the tree walk budget in milliseconds (100 to 120000, or 0 to clear). Applies immediately to every get_window_state read that omits timeout_ms, including the first read, run_steps observe and run_script getState. An explicit timeout_ms wins.",
+            "maximum": 120000,
             "minimum": 0,
             "type": "integer"
           },
@@ -1783,7 +1845,7 @@
       "read_only": false
     },
     {
-      "description": "DEPRECATED, removed in the first release after 26 Nov 2026. Instead: list_windows and list_apps for what is open, and get_window_state for one window's accessibility tree. Return a lightweight snapshot of the desktop: running processes and on-screen visible windows with their bounds and owner pid.\n\nFor the full UIA subtree of a single window (with interactive element indices you can click by), use get_window_state instead — this is a fast discovery read.",
+      "description": "DEPRECATED, removed in the first release after 26 Nov 2026. Instead: list_windows and list_apps for what is open, and get_window_state for one window's accessibility tree. Return a lightweight snapshot of the desktop: running regular apps and on-screen visible windows with their bounds, z-order, and owner pid.\n\nFor the full AX subtree of a single window (with interactive element indices you can click by), use `get_window_state` instead — that's the heavy per-window tool. This one is a fast discovery read that needs no TCC grants.",
       "destructive": false,
       "idempotent": true,
       "input_schema": {
@@ -1800,14 +1862,14 @@
       "read_only": true
     },
     {
-      "description": "Zoom into a rectangular region of a window screenshot at full (native) resolution. Use this when `get_window_state` returned a resized image and you need to read small text, identify icons, or verify UI details.\n\nCorners, not a size: x1,y1 is the top-left and x2,y2 the bottom-right (x,y,width,height is also accepted and converted). Coordinates `x1, y1, x2, y2` are in the same pixel space as the screenshot returned by `get_window_state` (i.e. the resized image if `max_image_dimension` is active). The maximum zoom region width is 500 px in scaled-image coordinates.\n\nA 20% padding is automatically added on every side of the requested region so the target remains visible even if the caller's coordinates are slightly off.\n\nAfter a zoom, pass `from_zoom=true` to click/type_text to auto-translate coordinates back to full-window space. Coordinate actions return `screenshot_context_missing` when no current snapshot contains a screenshot owned by this session. `from_zoom` actions return `zoom_context_missing` when the zoom was never created or was replaced; call `get_window_state`, then `zoom`, again on the same connection.\n\nWindows-specific: `window_id` is the canonical addressing field (HWND). `pid` is preferred when available; otherwise the driver resolves the unique current snapshot owned by this session and window.",
+      "description": "Capture a cropped JPEG of a window region (x1,y1)–(x2,y2) in screenshot pixel coordinates, with 20% padding added on each side. The output image is at most 500 px wide. Corners, not a size: x1,y1 is the top-left and x2,y2 the bottom-right (x,y,width,height is also accepted and converted).\n\nAfter a zoom, pass `from_zoom=true` to click/type_text to auto-translate coordinates back to full-window space. Coordinate actions return `screenshot_context_missing` when no current snapshot contains a screenshot owned by this session. `from_zoom` actions return `zoom_context_missing` when the zoom was never created or was replaced; call `get_window_state`, then `zoom`, again on the same connection.",
       "destructive": false,
-      "idempotent": false,
+      "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
           "pid": {
-            "description": "Optional target process ID. When omitted, the unique current snapshot for this session and HWND is used.",
+            "description": "Optional target pid. When omitted, the driver resolves the unique current snapshot for this session and window.",
             "type": "integer"
           },
           "session": {
@@ -1815,23 +1877,23 @@
             "type": "string"
           },
           "window_id": {
-            "description": "HWND of the target window.",
+            "description": "CGWindowID from list_windows.",
             "type": "integer"
           },
           "x1": {
-            "description": "Left edge of the region (resized-image pixels).",
+            "description": "Left edge of region in screenshot pixels.",
             "type": "number"
           },
           "x2": {
-            "description": "Right edge of the region (resized-image pixels).",
+            "description": "Right edge of region in screenshot pixels.",
             "type": "number"
           },
           "y1": {
-            "description": "Top edge of the region (resized-image pixels).",
+            "description": "Top edge of region in screenshot pixels.",
             "type": "number"
           },
           "y2": {
-            "description": "Bottom edge of the region (resized-image pixels).",
+            "description": "Bottom edge of region in screenshot pixels.",
             "type": "number"
           }
         },

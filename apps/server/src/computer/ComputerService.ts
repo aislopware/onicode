@@ -120,8 +120,8 @@ export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
   // A short path: macOS caps a unix socket path near 104 bytes.
   const runtimeDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "oni-cua-" });
-  // One endpoint per daemon: an MCP proxy never reconnects, so a session must see its
-  // proxy's daemon is gone and launch a new proxy.
+  // One endpoint per daemon: an embedded MCP proxy only reconnects to its original socket and
+  // refuses auto-launch (JSON-RPC -32603), so a session must launch a new proxy for a new daemon.
   let generation = 0;
   const nextEndpoint = () => {
     generation += 1;
