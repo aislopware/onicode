@@ -9345,3 +9345,4 @@ cb31afc216	skip	mobile-nitro removed; classic RN ComposerModelControl already di
 a5268f66b0	take	Kept existing fullDetail declaration; translated oxlint directive to onicode/no-unreasoned-state-sync
 1a33460ae8	take	fix(shared): keep parenthesized and styled math after amounts or skills intact (#55196)
 938877db15	take	dropped removed AgentAwarenessRelay; preserved Onicode SQLite scope/savepoint recovery, updated_at-only threadTouch + writeThreadTouches, ProviderCommitBatch Reservation/deferred-restore/failure semantics, EventSink command regression guard & writeProgress opt-out, Orchestrator PR #1163 hardenings & recovery ordering, and ws streaming shell read skip
+4683bcdf1f	take	perf(client-runtime): a streaming reply finds its row without scanning the thread (#55188)
