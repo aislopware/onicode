@@ -312,12 +312,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   );
 
   it.effect.each([
-    { platform: "darwin", enabled: undefined, advertised: undefined },
+    { platform: "darwin", enabled: undefined, advertised: true },
     { platform: "darwin", enabled: "1", advertised: true },
-    { platform: "linux", enabled: "1", advertised: true },
+    { platform: "darwin", enabled: "0", advertised: undefined },
+    { platform: "linux", enabled: undefined, advertised: true },
+    { platform: "linux", enabled: "0", advertised: undefined },
+    { platform: "win32", enabled: undefined, advertised: undefined },
     { platform: "win32", enabled: "1", advertised: undefined },
   ] as const)(
-    "gates secretBroker and secretLeases by platform and rollout flag ($platform enabled=$enabled)",
+    "enables secretBroker and secretLeases by default on macOS/Linux and disables on Windows ($platform enabled=$enabled)",
     ({ platform, enabled, advertised }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;

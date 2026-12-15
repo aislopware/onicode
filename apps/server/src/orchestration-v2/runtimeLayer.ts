@@ -75,6 +75,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ApproverClient from "../secrets/ApproverClient.ts";
 import * as BrokerClient from "../secrets/BrokerClient.ts";
 import * as BrokerSupervisor from "../secrets/BrokerSupervisor.ts";
 import * as DeferredSecretRequests from "../secrets/DeferredSecretRequests.ts";
@@ -374,6 +375,15 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
     ),
   ),
 );
+const layerApproverClientProvided = ApproverClient.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      SecretBrokerBinary.layer,
+      layerBrokerClientProvided,
+      layerSecretRequestsProvided,
+    ),
+  ),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -502,6 +512,7 @@ export const layerProduction = Layer.mergeAll(
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerBrokerClientProvided,
+  layerApproverClientProvided,
   layerDeferredSecretRequestsProvided,
   layerSecretRequestsProvided,
   UsageLimitRecoveryWorker.layer.pipe(

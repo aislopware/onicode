@@ -207,6 +207,7 @@ import * as WorkflowTriggerControl from "./workflows/workflowTriggerControl.ts";
 import * as RepoBindings from "./persistence/RepoBindings.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import { resolveBindRepoScopeKey } from "./profileSync/RepoBindingPolicy.ts";
+import * as ApproverClient from "./secrets/ApproverClient.ts";
 import * as BrokerClient from "./secrets/BrokerClient.ts";
 import * as DeferredSecretRequests from "./secrets/DeferredSecretRequests.ts";
 import * as Metrics from "./observability/Metrics.ts";
@@ -2340,6 +2341,7 @@ export const layerWsRpc = (
         new WorkflowRequestError({ message: error.message });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const secretBroker = yield* Effect.serviceOption(BrokerClient.BrokerClient);
+      const secretApprover = yield* Effect.serviceOption(ApproverClient.ApproverClient);
       const deferredSecretRequests = yield* Effect.serviceOption(
         DeferredSecretRequests.DeferredSecretRequests,
       );
@@ -2352,6 +2354,18 @@ export const layerWsRpc = (
             new SecretBrokerRpcError({
               code: "broker_unavailable",
               detail: "Secret broker client is not configured on this server.",
+            }),
+        ),
+      );
+      const requireSecretApprover = Effect.fromOption(secretApprover).pipe(
+        Effect.tapError((cause) =>
+          Effect.logDebug("Local secret approver client not configured", { cause }),
+        ),
+        Effect.mapError(
+          () =>
+            new SecretBrokerRpcError({
+              code: "approver_unavailable",
+              detail: "Local Onicode Approver is unavailable on this host.",
             }),
         ),
       );
@@ -3965,7 +3979,7 @@ export const layerWsRpc = (
               outcome: "unavailable",
             }).pipe(Effect.as({ grants: [], available: false }));
           }
-          return secretBroker.value.listGrants.pipe(
+          return secretBroker.value.listGrants().pipe(
             Effect.map((result) => ({ ...result, available: true })),
             Effect.tap(() =>
               Metrics.increment(Metrics.secretBrokerOpsTotal, {
@@ -3983,6 +3997,45 @@ export const layerWsRpc = (
             ),
           );
         },
+        [WS_METHODS.secretBrokerListApprovers]: (_input) =>
+          requireSecretBroker.pipe(Effect.flatMap((broker) => broker.listApprovers)),
+        [WS_METHODS.secretBrokerPairStart]: (_input) =>
+          requireSecretBroker.pipe(Effect.flatMap((broker) => broker.pairStart)),
+        [WS_METHODS.secretBrokerPairSubmit]: (input) =>
+          requireSecretBroker.pipe(Effect.flatMap((broker) => broker.pairSubmit(input))),
+        [WS_METHODS.secretBrokerPairConfirm]: (input) =>
+          requireSecretBroker.pipe(
+            Effect.flatMap((broker) =>
+              broker.pairConfirm(input).pipe(
+                Effect.catchIf(
+                  (error) =>
+                    error.code === "unauthorized" &&
+                    input.signedAuthB64 === undefined &&
+                    Option.isSome(secretApprover),
+                  (originalError) =>
+                    Effect.gen(function* () {
+                      const approver = Option.getOrThrow(secretApprover);
+                      const [status, probe] = yield* Effect.all([broker.status, approver.probe]);
+                      const brokerPinned =
+                        probe.available &&
+                        status.brokerId !== undefined &&
+                        probe.pinnedBrokerIds.some(
+                          (id) => id.toLowerCase() === status.brokerId?.toLowerCase(),
+                        );
+                      if (!brokerPinned) {
+                        return yield* originalError;
+                      }
+                      const signedAuthB64 = yield* approver.authorizePairing(input.pairingId);
+                      return yield* broker.pairConfirm({ ...input, signedAuthB64 });
+                    }),
+                ),
+              ),
+            ),
+          ),
+        [WS_METHODS.secretBrokerPublishCatalog]: (input) =>
+          requireSecretBroker.pipe(
+            Effect.flatMap((broker) => broker.publishCatalogSigned(input.signedCatalogB64)),
+          ),
         [WS_METHODS.secretBrokerListCatalog]: (input) =>
           requireSecretBroker.pipe(Effect.flatMap((broker) => broker.listCatalog(input.query))),
         [WS_METHODS.secretBrokerRevokeGrant]: (input) =>
@@ -4015,6 +4068,14 @@ export const layerWsRpc = (
               }),
             ),
           ),
+        [WS_METHODS.secretBrokerCreateOvernightPassSigned]: (input) =>
+          requireSecretBroker.pipe(
+            Effect.flatMap((broker) => broker.createOvernightPassSigned(input.signedRequestB64)),
+          ),
+        [WS_METHODS.secretBrokerAdminActionSigned]: (input) =>
+          requireSecretBroker.pipe(
+            Effect.flatMap((broker) => broker.adminActionSigned(input.signedActionB64)),
+          ),
         [WS_METHODS.secretBrokerShredOvernightPass]: (input) =>
           requireSecretBroker.pipe(
             Effect.flatMap((broker) => broker.shredOvernightPass(input.passId)),
@@ -4027,6 +4088,33 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.secretBrokerListDeferred]: (_input) =>
           requireDeferredSecrets.pipe(Effect.flatMap((store) => store.listPending)),
+        [WS_METHODS.secretBrokerApproverProbe]: (_input) =>
+          Option.isSome(secretApprover)
+            ? secretApprover.value.probe
+            : Effect.succeed({
+                available: false,
+                biometryAvailable: false,
+                biometryType: "unavailable",
+                secureEnclave: false,
+                pinnedBrokerIds: [],
+                hasSyncedScope: false,
+                scopeItemCount: 0,
+                detail: "Local Onicode Approver is unavailable on this host.",
+              }),
+        [WS_METHODS.secretBrokerApproverPair]: (input) =>
+          requireSecretApprover.pipe(Effect.flatMap((approver) => approver.pair(input))),
+        [WS_METHODS.secretBrokerApproverSync]: (input) =>
+          requireSecretApprover.pipe(Effect.flatMap((approver) => approver.syncVault(input))),
+        [WS_METHODS.secretBrokerApproverListScope]: (_input) =>
+          requireSecretApprover.pipe(Effect.flatMap((approver) => approver.listScope)),
+        [WS_METHODS.secretBrokerApproverApprove]: (input) =>
+          requireSecretApprover.pipe(Effect.flatMap((approver) => approver.approve(input))),
+        [WS_METHODS.secretBrokerApproverOvernightPass]: (input) =>
+          requireSecretApprover.pipe(
+            Effect.flatMap((approver) => approver.createOvernightPass(input)),
+          ),
+        [WS_METHODS.secretBrokerApproverAdminAction]: (input) =>
+          requireSecretApprover.pipe(Effect.flatMap((approver) => approver.adminAction(input))),
         [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.listWebhookDeliveries(input)),

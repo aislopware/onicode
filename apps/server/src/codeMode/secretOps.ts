@@ -1,8 +1,10 @@
-import { oniError } from "@onicode/contracts";
+import { oniError, ThreadId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as BrokerClient from "../secrets/BrokerClient.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import type { OpMeta, OpRuns } from "./CodeModeRegistry.ts";
 
 export const OniSecretsListInput = Schema.Struct({
@@ -52,8 +54,26 @@ export const SECRET_OPS: ReadonlyArray<OpMeta> = [
   },
 ];
 
+function isTextContentType(headers: Readonly<Record<string, string>>): boolean {
+  const entry = Object.entries(headers).find(([key]) => key.toLowerCase() === "content-type");
+  if (entry === undefined) return true;
+  const mediaType = (entry[1].split(";")[0] ?? "").trim().toLowerCase();
+  if (mediaType.length === 0) return true;
+  return (
+    mediaType.startsWith("text/") ||
+    mediaType === "application/json" ||
+    mediaType.endsWith("+json") ||
+    mediaType === "application/xml" ||
+    mediaType.endsWith("+xml") ||
+    mediaType === "application/javascript" ||
+    mediaType === "application/x-www-form-urlencoded" ||
+    mediaType === "application/graphql"
+  );
+}
+
 export const makeRuns = Effect.gen(function* () {
   const brokerOption = yield* Effect.serviceOption(BrokerClient.BrokerClient);
+  const secretRequestsOption = yield* Effect.serviceOption(SecretRequests.SecretRequests);
 
   const requireBroker = () =>
     Effect.fromOption(brokerOption).pipe(
@@ -63,7 +83,7 @@ export const makeRuns = Effect.gen(function* () {
       Effect.mapError(() =>
         oniError(
           "unavailable",
-          "Onicode Zero-Exposure Secret Broker (_onicode-broker) is not configured on this server.",
+          "Onicode Zero-Exposure Secret Broker is not configured on this server.",
           { reason: "broker_unavailable", tool: "oni.secrets" },
         ),
       ),
@@ -74,7 +94,9 @@ export const makeRuns = Effect.gen(function* () {
       oniError(
         error.code === "broker_unavailable"
           ? "unavailable"
-          : error.code === "policy_denied" || error.code === "host_not_granted"
+          : error.code === "policy_denied" ||
+              error.code === "host_not_granted" ||
+              error.code === "unauthorized"
             ? "permission_denied"
             : "internal",
         error.detail,
@@ -91,9 +113,9 @@ export const makeRuns = Effect.gen(function* () {
     }),
     "oni.secrets.grants": Effect.fn("oni.secrets.grants")(function* (ctx, _args) {
       const broker = yield* requireBroker();
-      const all = yield* broker.listGrants.pipe(
-        Effect.mapError(mapBrokerError("oni.secrets.grants")),
-      );
+      const all = yield* broker
+        .listGrants(ctx.threadId)
+        .pipe(Effect.mapError(mapBrokerError("oni.secrets.grants")));
       return {
         grants: all.grants.filter((g) => g.threadId === ctx.threadId || g.unattended),
       };
@@ -102,19 +124,27 @@ export const makeRuns = Effect.gen(function* () {
       const broker = yield* requireBroker();
       const input = args as OniSecretsFetchInput;
       // Enforce thread isolation: only allow grants owned by this thread or unattended standing grants.
-      const all = yield* broker.listGrants.pipe(
-        Effect.mapError(mapBrokerError("oni.secrets.fetch")),
-      );
-      const allowed = all.grants.some(
+      const all = yield* broker
+        .listGrants(ctx.threadId)
+        .pipe(Effect.mapError(mapBrokerError("oni.secrets.fetch")));
+      const grant = all.grants.find(
         (g) => g.grantId === input.grantId && (g.threadId === ctx.threadId || g.unattended),
       );
-      if (!allowed) {
+      if (grant === undefined) {
         return yield* oniError(
           "permission_denied",
           `Grant ${input.grantId} is not authorized for this thread.`,
           { reason: "grant_thread_mismatch", tool: "oni.secrets.fetch" },
         );
       }
+      const callerToken = Option.isSome(secretRequestsOption)
+        ? Option.getOrUndefined(
+            yield* secretRequestsOption.value.callerTokenForGrant({
+              grantId: input.grantId,
+              threadId: ThreadId.make(ctx.threadId),
+            }),
+          )
+        : undefined;
       const bodyB64 =
         input.body === undefined ? undefined : Buffer.from(input.body, "utf8").toString("base64");
       const res = yield* broker
@@ -124,13 +154,27 @@ export const makeRuns = Effect.gen(function* () {
           url: input.url,
           headers: input.headers,
           body_b64: bodyB64,
+          thread_id: ctx.threadId,
+          ...(callerToken === undefined ? {} : { caller_token: callerToken }),
         })
         .pipe(Effect.mapError(mapBrokerError("oni.secrets.fetch")));
+
+      if (!isTextContentType(res.headers)) {
+        return {
+          status: res.status,
+          headers: res.headers,
+          body: "",
+          bodyBase64: res.body_b64,
+          encoding: "base64" as const,
+          scrubbed: res.scrubbed,
+        };
+      }
       const text = Buffer.from(res.body_b64, "base64").toString("utf8");
       return {
         status: res.status,
         headers: res.headers,
         body: text,
+        encoding: "utf8" as const,
         scrubbed: res.scrubbed,
       };
     }),

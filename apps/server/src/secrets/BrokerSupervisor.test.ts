@@ -318,4 +318,82 @@ describe("BrokerSupervisor", () => {
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.live(
+    "auto-starts by default on macOS/Linux when env is unset and respects ONICODE_SECRET_BROKER_ENABLED=0 opt-out",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        if (platform === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-broker-default-on-" });
+        const markerFile = path.join(dir, "spawned.marker");
+        const fakeBin = path.join(dir, "onicode-broker");
+        yield* fs.writeFileString(fakeBin, `#!/bin/sh\necho started >> "${markerFile}"\nexit 1\n`);
+        yield* fs.chmod(fakeBin, 0o755);
+
+        // With ONICODE_SECRET_BROKER_ENABLED=0, layer initialization must not auto-start.
+        const optOutScope = yield* Scope.make();
+        try {
+          const optOutLayer = BrokerSupervisor.layerWithOptions({
+            isolatedSocketCandidates: [path.join(dir, "missing.sock")],
+          }).pipe(
+            Layer.provideMerge(SecretBrokerBinary.layer),
+            Layer.provideMerge(ServerConfig.layerTest(dir, dir)),
+            Layer.provideMerge(
+              Layer.succeed(HostProcess.Environment, {
+                ONICODE_BROKER_PATH: fakeBin,
+                ONICODE_SECRET_BROKER_ENABLED: "0",
+              }),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          );
+          const optOutServices = yield* Layer.buildWithScope(optOutLayer, optOutScope);
+          const optOutSnap = yield* Effect.gen(function* () {
+            const sup = yield* BrokerSupervisor.BrokerSupervisor;
+            return yield* sup.snapshot;
+          }).pipe(Effect.provide(optOutServices));
+          assert.strictEqual(optOutSnap.mode, "unavailable");
+          assert.isFalse(yield* fs.exists(markerFile).pipe(Effect.orElseSucceed(() => false)));
+        } finally {
+          yield* Scope.close(optOutScope, Exit.void);
+        }
+
+        // With default env (unset), layer initialization auto-starts in the background.
+        const defaultScope = yield* Scope.make();
+        try {
+          const defaultLayer = BrokerSupervisor.layerWithOptions({
+            isolatedSocketCandidates: [path.join(dir, "missing.sock")],
+          }).pipe(
+            Layer.provideMerge(SecretBrokerBinary.layer),
+            Layer.provideMerge(ServerConfig.layerTest(dir, dir)),
+            Layer.provideMerge(
+              Layer.succeed(HostProcess.Environment, {
+                ONICODE_BROKER_PATH: fakeBin,
+              }),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          );
+          yield* Layer.buildWithScope(defaultLayer, defaultScope);
+          yield* Effect.promise(() =>
+            expect
+              .poll(
+                async () => {
+                  try {
+                    const { existsSync } = await import("node:fs");
+                    return existsSync(markerFile);
+                  } catch {
+                    return false;
+                  }
+                },
+                { timeout: 2_000 },
+              )
+              .toBe(true),
+          );
+        } finally {
+          yield* Scope.close(defaultScope, Exit.void);
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

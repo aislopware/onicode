@@ -118,37 +118,102 @@ function ZeroExposureLeaseCard(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const loadApproverProbe = useAtomCommand(serverEnvironment.secretBrokerApproverProbe, {
+    label: "probe local secret approver",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const loadApproverScope = useAtomCommand(serverEnvironment.secretBrokerApproverListScope, {
+    label: "list local approver scope",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const approveLocal = useAtomCommand(serverEnvironment.secretBrokerApproverApprove, {
+    label: "approve zero-exposure lease with touch id",
+    reportFailure: false,
+    reportDefect: false,
+  });
 
   const [catalog, setCatalog] = useState<ReadonlyArray<SecretBrokerCatalogItem>>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [localApproverReady, setLocalApproverReady] = useState(false);
+  const [acknowledgeChanged, setAcknowledgeChanged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- fetches broker Bitwarden catalog candidates for the lease picker when card mounts
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- fetches broker Bitwarden catalog candidates and local Touch ID approver availability when card mounts
   useEffect(() => {
     let active = true;
-    void listCatalog({ environmentId: props.environmentId, input: { query: item.label } }).then(
-      (res) => {
-        if (!active || res._tag !== "Success") return;
-        setCatalog(res.value.items);
-        if (res.value.items.length > 0) {
-          setSelectedItemId(res.value.items[0]!.itemId);
+    void Promise.all([
+      listCatalog({ environmentId: props.environmentId, input: { query: item.label } }),
+      loadApproverProbe({ environmentId: props.environmentId, input: {} }),
+    ]).then(async ([catalogRes, probeRes]) => {
+      if (!active) return;
+      const probeReady =
+        probeRes._tag === "Success" &&
+        probeRes.value.available &&
+        probeRes.value.pinnedBrokerIds.length > 0 &&
+        probeRes.value.hasSyncedScope;
+      setLocalApproverReady(probeReady);
+
+      let items: ReadonlyArray<SecretBrokerCatalogItem> =
+        catalogRes._tag === "Success" ? catalogRes.value.items : [];
+      if (items.length === 0 && probeReady) {
+        const scopeRes = await loadApproverScope({ environmentId: props.environmentId, input: {} });
+        if (active && scopeRes._tag === "Success") {
+          items = scopeRes.value.items;
         }
-      },
-    );
+      }
+      if (!active) return;
+      setCatalog(items);
+      if (items.length > 0) {
+        setSelectedItemId(items[0]!.itemId);
+      }
+    });
     return () => {
       active = false;
     };
-  }, [item.label, listCatalog, props.environmentId]);
+  }, [item.label, listCatalog, loadApproverProbe, loadApproverScope, props.environmentId]);
 
   const selectedCatalogItem = catalog.find((c) => c.itemId === selectedItemId) ?? null;
+  const requiresChangedAck = selectedCatalogItem?.changedSincePin === true;
+  const canTouchIdApprove =
+    localApproverReady &&
+    item.brokerRequestId !== undefined &&
+    item.signedDescriptorB64 !== undefined &&
+    (!requiresChangedAck || acknowledgeChanged);
   const wysiwys = formatWysiwysGrantView({
     exposure: "sealed",
     lifetime: "thread",
     targetHosts: item.targetHosts ?? selectedCatalogItem?.hosts ?? [],
     agentReason: item.reason,
   });
+
+  const handleTouchIdApprove = async () => {
+    if (inFlight.current || !item.brokerRequestId || !item.signedDescriptorB64) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    const res = await approveLocal({
+      environmentId: props.environmentId,
+      input: {
+        threadId: item.threadId,
+        turnItemId: item.id,
+        brokerRequestId: item.brokerRequestId,
+        signedDescriptorB64: item.signedDescriptorB64,
+        verdict: 1,
+        ...(selectedItemId ? { selectedCipherId: selectedItemId } : {}),
+        ...(requiresChangedAck ? { acknowledgeChanged } : {}),
+      },
+    }).finally(() => {
+      inFlight.current = false;
+      setSubmitting(false);
+    });
+    if (res._tag !== "Success" && !isAtomCommandInterrupted(res)) {
+      setError(String(squashAtomCommandFailure(res)));
+    }
+  };
 
   const handleDecline = async () => {
     if (inFlight.current) return;
@@ -210,14 +275,35 @@ function ZeroExposureLeaseCard(props: {
                 type="button"
                 size="xs"
                 variant={candidate.itemId === selectedItemId ? "secondary" : "outline"}
-                onClick={() => setSelectedItemId(candidate.itemId)}
+                onClick={() => {
+                  setSelectedItemId(candidate.itemId);
+                  setAcknowledgeChanged(false);
+                }}
               >
-                {candidate.name}
+                {candidate.changedSincePin ? `${candidate.name} (${gt`changed`})` : candidate.name}
               </Button>
             ))}
           </div>
         ) : null}
       </div>
+
+      {requiresChangedAck ? (
+        <label className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-2.5 text-xs text-foreground">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={acknowledgeChanged}
+            disabled={submitting}
+            onChange={(event) => setAcknowledgeChanged(event.currentTarget.checked)}
+          />
+          <span>
+            <T>
+              This Bitwarden item changed since pinning. Confirm you expect the rotated secret
+              before approving.
+            </T>
+          </span>
+        </label>
+      ) : null}
 
       {error !== null ? (
         <p role="alert" className="text-xs text-destructive">
@@ -262,10 +348,22 @@ function ZeroExposureLeaseCard(props: {
             {secretRequestPrivacyNote(item, messages)}
           </CardNote>
           <CardNote icon={<SmartphoneIcon className={NOTE_ICON_CLASS} aria-hidden />}>
-            {gt`Approve with Touch ID via Onicode Approver or Face ID on your paired phone.`}
+            {localApproverReady
+              ? gt`Approve with Touch ID on this Mac or Face ID on your paired phone.`
+              : gt`Approve with Face ID on your paired phone, or sync Bitwarden in Settings → Secrets to enable Mac Touch ID.`}
           </CardNote>
         </div>
         <div className="ms-auto flex shrink-0 items-center gap-2">
+          {localApproverReady ? (
+            <Button
+              type="button"
+              size="xs"
+              disabled={submitting || !canTouchIdApprove}
+              onClick={() => void handleTouchIdApprove()}
+            >
+              <T>Approve with Touch ID</T>
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="xs"

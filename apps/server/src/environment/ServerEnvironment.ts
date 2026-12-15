@@ -194,7 +194,9 @@ export const make = Effect.gen(function* () {
   const hostEnv = yield* HostProcess.Environment;
   const hostLibc = hostPlatform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const secretBrokerSupported =
-    hostPlatform !== "win32" && hostEnv.ONICODE_SECRET_BROKER_ENABLED === "1";
+    hostPlatform !== "win32" &&
+    hostEnv.ONICODE_SECRET_BROKER_ENABLED?.trim() !== "0" &&
+    hostEnv.ONICODE_BROKER_SUPERVISOR?.trim() !== "0";
   const environmentId = yield* identity.getEnvironmentId;
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
   // Host label and machine probes spawn OS commands; run them concurrently with startup and join on descriptor reads.

@@ -271,6 +271,22 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["mode", "event"],
     "categorical_bar",
   ),
+  widget(
+    "Vault broker operations",
+    FeatureMetrics.vaultBrokerOperations,
+    ["op", "outcome", "mode"],
+    "categorical_bar",
+  ),
+  widget(
+    "Vault broker approvals",
+    FeatureMetrics.vaultBrokerApprovals,
+    ["surface", "verdict", "outcome"],
+    "categorical_bar",
+  ),
+  widget("Vault broker sealed fetch latency", FeatureMetrics.vaultBrokerFetchDuration, [
+    "outcome",
+    "scrubbed",
+  ]),
   widget("OBU worker start time", FeatureMetrics.browserUseWorkerSpawnMs, ["target", "outcome"]),
   widget(
     "OBU worker exits",

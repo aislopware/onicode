@@ -27,8 +27,10 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as BrokerClient from "./BrokerClient.ts";
@@ -53,8 +55,23 @@ type FieldName = string | undefined;
 const fieldNames = (item: SecretRequestItem): ReadonlyArray<FieldName> =>
   item.fields?.map((field) => field.name) ?? [undefined];
 
+const EnvJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
+const encodeEnvJson = Schema.encodeUnknownEffect(EnvJson);
+const decodeEnvJson = Schema.decodeUnknownOption(EnvJson);
+
+interface LeaseRow {
+  readonly thread_id: string;
+  readonly turn_item_id: string;
+  readonly grant_id: string;
+  readonly caller_token: string | null;
+  readonly env_json: string;
+  readonly expires_at: number | null;
+  readonly saved_at_ms: number;
+}
+
 export interface SavedLeaseSummary {
   readonly grantId: string;
+  readonly callerToken?: string | undefined;
   readonly env: Readonly<Record<string, string>>;
   readonly expiresAt?: number | undefined;
   readonly savedAtMs: number;
@@ -85,7 +102,10 @@ function answerValues(
 export class SecretRequests extends Context.Service<
   SecretRequests,
   {
-    readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
+    readonly answer: (
+      input: SecretRequestAnswerInput,
+      options?: { readonly surface?: "desktop_touch_id" | "mobile_biometric" | "deferred" },
+    ) => Effect.Effect<void, SecretRequestError>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId: string;
@@ -94,6 +114,10 @@ export class SecretRequests extends Context.Service<
       readonly threadId: ThreadId;
       readonly turnItemId: string;
     }) => Effect.Effect<Option.Option<SavedLeaseSummary>>;
+    readonly callerTokenForGrant: (input: {
+      readonly grantId: string;
+      readonly threadId: ThreadId;
+    }) => Effect.Effect<Option.Option<string>>;
     readonly consume: (input: {
       readonly ref: SecretRef;
       readonly projectId: ProjectId;
@@ -127,8 +151,69 @@ const make = Effect.gen(function* () {
   const deferredRequests = yield* Effect.serviceOption(
     DeferredSecretRequests.DeferredSecretRequests,
   );
-  // RAM-only summaries of broker-granted leases (contains only opaque placeholders & grantId, never real values).
+  const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+  // RAM cache + SQLite durable table of non-secret broker lease metadata (opaque placeholders,
+  // grantId, and callerToken — never real secret values).
   const leasesByCard = new Map<string, SavedLeaseSummary>();
+  const callerTokensByGrant = new Map<
+    string,
+    { readonly threadId: string; readonly callerToken: string }
+  >();
+
+  const persistLeaseMetadata = Effect.fn("SecretRequests.persistLeaseMetadata")(function* (
+    threadId: ThreadId,
+    turnItemId: string,
+    summary: SavedLeaseSummary,
+  ) {
+    leasesByCard.set(`${threadId}\u0000${turnItemId}`, summary);
+    if (summary.callerToken !== undefined) {
+      callerTokensByGrant.set(summary.grantId, {
+        threadId,
+        callerToken: summary.callerToken,
+      });
+    }
+    if (Option.isNone(sqlOpt)) return;
+    const envJson = yield* encodeEnvJson(summary.env).pipe(Effect.orElseSucceed(() => "{}"));
+    yield* sqlOpt.value`
+      INSERT INTO secret_request_leases (
+        thread_id,
+        turn_item_id,
+        grant_id,
+        caller_token,
+        env_json,
+        expires_at,
+        saved_at_ms
+      ) VALUES (
+        ${threadId},
+        ${turnItemId},
+        ${summary.grantId},
+        ${summary.callerToken ?? null},
+        ${envJson},
+        ${summary.expiresAt ?? null},
+        ${summary.savedAtMs}
+      )
+      ON CONFLICT(thread_id, turn_item_id) DO UPDATE SET
+        grant_id = excluded.grant_id,
+        caller_token = excluded.caller_token,
+        env_json = excluded.env_json,
+        expires_at = excluded.expires_at,
+        saved_at_ms = excluded.saved_at_ms
+    `.pipe(Effect.ignore);
+  });
+
+  const deleteLeaseMetadata = Effect.fn("SecretRequests.deleteLeaseMetadata")(function* (
+    threadId: ThreadId,
+    turnItemId: string,
+    grantId?: string,
+  ) {
+    leasesByCard.delete(`${threadId}\u0000${turnItemId}`);
+    if (grantId !== undefined) callerTokensByGrant.delete(grantId);
+    if (Option.isNone(sqlOpt)) return;
+    yield* sqlOpt.value`
+      DELETE FROM secret_request_leases
+      WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
+    `.pipe(Effect.ignore);
+  });
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
 
@@ -178,7 +263,7 @@ const make = Effect.gen(function* () {
   // otherwise each keep some of their values on one card. Other cards never wait on it.
   const answerLocks = yield* KeyedLock.make<string>();
   const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(
-    function* (input) {
+    function* (input, options) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.thread_id": input.threadId,
         "secret_request.answer": input.answer.type,
@@ -238,27 +323,31 @@ const make = Effect.gen(function* () {
           );
         const secretStatus =
           decision.status === "granted" && decision.grantId !== undefined ? "saved" : "declined";
-        const leaseKey = `${input.threadId}\u0000${item.id}`;
         const rollbackGrantId = decision.grantId;
         const rollbackLease =
           rollbackGrantId === undefined
             ? Effect.void
-            : Effect.sync(() => {
-                leasesByCard.delete(leaseKey);
-              }).pipe(
+            : deleteLeaseMetadata(input.threadId, item.id, rollbackGrantId).pipe(
                 Effect.andThen(() =>
                   brokerClient.value.revokeGrant(rollbackGrantId).pipe(Effect.ignore),
                 ),
               );
         if (secretStatus === "saved" && decision.grantId !== undefined) {
-          leasesByCard.set(leaseKey, {
+          yield* persistLeaseMetadata(input.threadId, item.id, {
             grantId: decision.grantId,
+            ...(decision.callerToken === undefined ? {} : { callerToken: decision.callerToken }),
             env: decision.env ?? {},
             ...(decision.expiresAt === undefined ? {} : { expiresAt: decision.expiresAt }),
             savedAtMs: yield* Clock.currentTimeMillis,
           });
         }
         yield* Metrics.increment(Metrics.secretLeasesTotal, {
+          outcome: secretStatus === "saved" ? "granted" : "declined",
+        });
+        yield* FeatureMetrics.count(FeatureMetrics.vaultBrokerApprovals, {
+          surface:
+            options?.surface ?? (Option.isSome(pendingDeferred) ? "deferred" : "mobile_biometric"),
+          verdict: secretStatus === "saved" ? "approve" : "decline",
           outcome: secretStatus === "saved" ? "granted" : "declined",
         });
         yield* threadManagement
@@ -430,14 +519,74 @@ const make = Effect.gen(function* () {
     "SecretRequests.savedLease",
   )(function* (input) {
     const key = `${input.threadId}\u0000${input.turnItemId}`;
-    const entry = leasesByCard.get(key);
-    if (entry === undefined) return Option.none();
     const now = yield* Clock.currentTimeMillis;
-    if (now - entry.savedAtMs > SECRET_REF_TTL_MS) {
-      leasesByCard.delete(key);
+    const cached = leasesByCard.get(key);
+    if (cached !== undefined) {
+      if (now - cached.savedAtMs > SECRET_REF_TTL_MS) {
+        yield* deleteLeaseMetadata(input.threadId, input.turnItemId, cached.grantId);
+        return Option.none();
+      }
+      return Option.some(cached);
+    }
+    if (Option.isNone(sqlOpt)) return Option.none();
+    const rows = yield* sqlOpt.value<LeaseRow>`
+      SELECT thread_id, turn_item_id, grant_id, caller_token, env_json, expires_at, saved_at_ms
+      FROM secret_request_leases
+      WHERE thread_id = ${input.threadId} AND turn_item_id = ${input.turnItemId}
+      LIMIT 1
+    `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<LeaseRow>));
+    const row = rows[0];
+    if (row === undefined) return Option.none();
+    if (now - row.saved_at_ms > SECRET_REF_TTL_MS) {
+      yield* deleteLeaseMetadata(input.threadId, input.turnItemId, row.grant_id);
       return Option.none();
     }
-    return Option.some(entry);
+    const summary: SavedLeaseSummary = {
+      grantId: row.grant_id,
+      ...(row.caller_token === null ? {} : { callerToken: row.caller_token }),
+      env: Option.getOrElse(decodeEnvJson(row.env_json), () => ({})),
+      ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
+      savedAtMs: row.saved_at_ms,
+    };
+    leasesByCard.set(key, summary);
+    if (summary.callerToken !== undefined) {
+      callerTokensByGrant.set(summary.grantId, {
+        threadId: input.threadId,
+        callerToken: summary.callerToken,
+      });
+    }
+    return Option.some(summary);
+  });
+
+  const callerTokenForGrant: SecretRequests["Service"]["callerTokenForGrant"] = Effect.fn(
+    "SecretRequests.callerTokenForGrant",
+  )(function* (input) {
+    const cached = callerTokensByGrant.get(input.grantId);
+    if (cached !== undefined) {
+      return cached.threadId === input.threadId ? Option.some(cached.callerToken) : Option.none();
+    }
+    if (Option.isNone(sqlOpt)) return Option.none();
+    const rows = yield* sqlOpt.value<{
+      readonly thread_id: string;
+      readonly caller_token: string | null;
+    }>`
+      SELECT thread_id, caller_token
+      FROM secret_request_leases
+      WHERE grant_id = ${input.grantId}
+      LIMIT 1
+    `.pipe(
+      Effect.orElseSucceed(
+        () =>
+          [] as ReadonlyArray<{ readonly thread_id: string; readonly caller_token: string | null }>,
+      ),
+    );
+    const row = rows[0];
+    if (row === undefined || row.caller_token === null) return Option.none();
+    callerTokensByGrant.set(input.grantId, {
+      threadId: row.thread_id,
+      callerToken: row.caller_token,
+    });
+    return row.thread_id === input.threadId ? Option.some(row.caller_token) : Option.none();
   });
 
   const savedRef: SecretRequests["Service"]["savedRef"] = Effect.fn("SecretRequests.savedRef")(
@@ -626,7 +775,25 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Could not sweep expired secret files", cause)),
     Effect.withSpan("SecretRequests.sweepExpiredFiles"),
   );
-  const sweep = Effect.andThen(sweepExpired, sweepExpiredFiles);
+  const sweepExpiredLeases = Effect.gen(function* () {
+    const cutoff = (yield* Clock.currentTimeMillis) - SECRET_REF_TTL_MS;
+    for (const [key, entry] of leasesByCard.entries()) {
+      if (entry.savedAtMs <= cutoff) {
+        leasesByCard.delete(key);
+        callerTokensByGrant.delete(entry.grantId);
+      }
+    }
+    if (Option.isSome(sqlOpt)) {
+      yield* sqlOpt.value`
+        DELETE FROM secret_request_leases
+        WHERE saved_at_ms <= ${cutoff}
+      `.pipe(Effect.ignore);
+    }
+  }).pipe(Effect.withSpan("SecretRequests.sweepExpiredLeases"));
+  const sweep = sweepExpired.pipe(
+    Effect.andThen(sweepExpiredFiles),
+    Effect.andThen(sweepExpiredLeases),
+  );
   yield* sweep;
   yield* sweep.pipe(
     Effect.delay("1 hour"),
@@ -634,7 +801,15 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, savedLease, consume, saveToFile, savePasted });
+  return SecretRequests.of({
+    answer,
+    savedRef,
+    savedLease,
+    callerTokenForGrant,
+    consume,
+    saveToFile,
+    savePasted,
+  });
 });
 
 export const layer = Layer.effect(SecretRequests, make);

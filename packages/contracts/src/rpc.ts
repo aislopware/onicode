@@ -651,11 +651,31 @@ import {
 } from "./memory.ts";
 import {
   DeferredSecretRequestListResult,
+  SecretBrokerAdminActionResult,
+  SecretBrokerAdminActionSignedInput,
+  SecretBrokerApproverAdminActionInput,
+  SecretBrokerApproverApproveInput,
+  SecretBrokerApproverApproveResult,
+  SecretBrokerApproverOvernightPassInput,
+  SecretBrokerApproverPairInput,
+  SecretBrokerApproverPairResult,
+  SecretBrokerApproverProbeResult,
+  SecretBrokerApproversListResult,
+  SecretBrokerApproverSyncInput,
+  SecretBrokerApproverSyncResult,
   SecretBrokerCatalogListResult,
   SecretBrokerCatalogSearchInput,
   SecretBrokerCreateOvernightPassInput,
+  SecretBrokerCreateOvernightPassSignedInput,
   SecretBrokerGrantsListResult,
   SecretBrokerOvernightPassResult,
+  SecretBrokerPairConfirmInput,
+  SecretBrokerPairConfirmResult,
+  SecretBrokerPairStartResult,
+  SecretBrokerPairSubmitInput,
+  SecretBrokerPairSubmitResult,
+  SecretBrokerPublishCatalogInput,
+  SecretBrokerPublishCatalogResult,
   SecretBrokerRevokeAllResult,
   SecretBrokerRevokeGrantInput,
   SecretBrokerRevokeGrantResult,
@@ -974,12 +994,26 @@ export const WS_METHODS = {
   secretProvidersSearchItems: "secretProviders.searchItems",
   secretBrokerStatus: "secretBroker.status",
   secretBrokerListGrants: "secretBroker.listGrants",
+  secretBrokerListApprovers: "secretBroker.listApprovers",
+  secretBrokerPairStart: "secretBroker.pairStart",
+  secretBrokerPairSubmit: "secretBroker.pairSubmit",
+  secretBrokerPairConfirm: "secretBroker.pairConfirm",
+  secretBrokerPublishCatalog: "secretBroker.publishCatalog",
   secretBrokerRevokeGrant: "secretBroker.revokeGrant",
   secretBrokerRevokeAll: "secretBroker.revokeAll",
   secretBrokerCreateOvernightPass: "secretBroker.createOvernightPass",
+  secretBrokerCreateOvernightPassSigned: "secretBroker.createOvernightPassSigned",
+  secretBrokerAdminActionSigned: "secretBroker.adminActionSigned",
   secretBrokerShredOvernightPass: "secretBroker.shredOvernightPass",
   secretBrokerListDeferred: "secretBroker.listDeferred",
   secretBrokerListCatalog: "secretBroker.listCatalog",
+  secretBrokerApproverProbe: "secretBroker.approverProbe",
+  secretBrokerApproverPair: "secretBroker.approverPair",
+  secretBrokerApproverSync: "secretBroker.approverSync",
+  secretBrokerApproverListScope: "secretBroker.approverListScope",
+  secretBrokerApproverApprove: "secretBroker.approverApprove",
+  secretBrokerApproverOvernightPass: "secretBroker.approverOvernightPass",
+  secretBrokerApproverAdminAction: "secretBroker.approverAdminAction",
   secretsAnswerRequest: "secrets.answerRequest",
   publicAccessSubscribeStatus: "publicAccess.subscribeStatus",
   agentSignInsSubscribe: "agentSignIns.subscribe",
@@ -3505,6 +3539,96 @@ const WsSecretBrokerListCatalogRpc = Rpc.make(WS_METHODS.secretBrokerListCatalog
   error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
 });
 
+const WsSecretBrokerListApproversRpc = Rpc.make(WS_METHODS.secretBrokerListApprovers, {
+  payload: Schema.Struct({}),
+  success: SecretBrokerApproversListResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerPairStartRpc = Rpc.make(WS_METHODS.secretBrokerPairStart, {
+  payload: Schema.Struct({}),
+  success: SecretBrokerPairStartResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerPairSubmitRpc = Rpc.make(WS_METHODS.secretBrokerPairSubmit, {
+  payload: SecretBrokerPairSubmitInput,
+  success: SecretBrokerPairSubmitResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerPairConfirmRpc = Rpc.make(WS_METHODS.secretBrokerPairConfirm, {
+  payload: SecretBrokerPairConfirmInput,
+  success: SecretBrokerPairConfirmResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerPublishCatalogRpc = Rpc.make(WS_METHODS.secretBrokerPublishCatalog, {
+  payload: SecretBrokerPublishCatalogInput,
+  success: SecretBrokerPublishCatalogResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerCreateOvernightPassSignedRpc = Rpc.make(
+  WS_METHODS.secretBrokerCreateOvernightPassSigned,
+  {
+    payload: SecretBrokerCreateOvernightPassSignedInput,
+    success: SecretBrokerOvernightPassResult,
+    error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsSecretBrokerAdminActionSignedRpc = Rpc.make(WS_METHODS.secretBrokerAdminActionSigned, {
+  payload: SecretBrokerAdminActionSignedInput,
+  success: SecretBrokerAdminActionResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerApproverProbeRpc = Rpc.make(WS_METHODS.secretBrokerApproverProbe, {
+  payload: Schema.Struct({}),
+  success: SecretBrokerApproverProbeResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerApproverPairRpc = Rpc.make(WS_METHODS.secretBrokerApproverPair, {
+  payload: SecretBrokerApproverPairInput,
+  success: SecretBrokerApproverPairResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerApproverSyncRpc = Rpc.make(WS_METHODS.secretBrokerApproverSync, {
+  payload: SecretBrokerApproverSyncInput,
+  success: SecretBrokerApproverSyncResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerApproverListScopeRpc = Rpc.make(WS_METHODS.secretBrokerApproverListScope, {
+  payload: Schema.Struct({}),
+  success: SecretBrokerCatalogListResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerApproverApproveRpc = Rpc.make(WS_METHODS.secretBrokerApproverApprove, {
+  payload: SecretBrokerApproverApproveInput,
+  success: SecretBrokerApproverApproveResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretBrokerApproverOvernightPassRpc = Rpc.make(
+  WS_METHODS.secretBrokerApproverOvernightPass,
+  {
+    payload: SecretBrokerApproverOvernightPassInput,
+    success: SecretBrokerOvernightPassResult,
+    error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsSecretBrokerApproverAdminActionRpc = Rpc.make(WS_METHODS.secretBrokerApproverAdminAction, {
+  payload: SecretBrokerApproverAdminActionInput,
+  success: SecretBrokerAdminActionResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3834,6 +3958,20 @@ export const WsRpcGroup = RpcGroup.make(
   WsSecretBrokerShredOvernightPassRpc,
   WsSecretBrokerListDeferredRpc,
   WsSecretBrokerListCatalogRpc,
+  WsSecretBrokerListApproversRpc,
+  WsSecretBrokerPairStartRpc,
+  WsSecretBrokerPairSubmitRpc,
+  WsSecretBrokerPairConfirmRpc,
+  WsSecretBrokerPublishCatalogRpc,
+  WsSecretBrokerCreateOvernightPassSignedRpc,
+  WsSecretBrokerAdminActionSignedRpc,
+  WsSecretBrokerApproverProbeRpc,
+  WsSecretBrokerApproverPairRpc,
+  WsSecretBrokerApproverSyncRpc,
+  WsSecretBrokerApproverListScopeRpc,
+  WsSecretBrokerApproverApproveRpc,
+  WsSecretBrokerApproverOvernightPassRpc,
+  WsSecretBrokerApproverAdminActionRpc,
   WsSecretsAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,

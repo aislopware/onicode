@@ -1378,17 +1378,13 @@ async fn dispatch(
                                 .and_then(|s| s.as_str())
                                 .and_then(uuid_or_hex_to_16_bytes);
                             let vault = if org_id.is_some() { 1 } else { 0 };
-                            let fields: Vec<FieldRef> = if field_names.is_empty() {
-                                vec![FieldRef {
-                                    kind: 3,
-                                    name: item_label.clone(),
-                                }]
-                            } else {
-                                field_names
-                                    .into_iter()
-                                    .map(|name| FieldRef { kind: 3, name })
-                                    .collect()
-                            };
+                            // Preserve empty fields when the caller did not name explicit fields;
+                            // never fabricate a bogus field named after `item_label`, which would
+                            // reject real Bitwarden fields like `password` during approver sealing.
+                            let fields: Vec<FieldRef> = field_names
+                                .into_iter()
+                                .map(|name| FieldRef { kind: 3, name })
+                                .collect();
                             out.push(ItemReq {
                                 vault,
                                 org_id,
@@ -1411,14 +1407,25 @@ async fn dispatch(
                     .as_str()
                     .and_then(uuid_or_hex_to_16_bytes)
                     .unwrap_or_else(|| vec![0u8; 16]);
+                let top_level_fields: Vec<FieldRef> = params
+                    .get("fields")
+                    .and_then(|f| f.as_array())
+                    .map(|fs| {
+                        fs.iter()
+                            .filter_map(|s| {
+                                s.as_str().map(|name| FieldRef {
+                                    kind: 3,
+                                    name: name.to_string(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 vec![ItemReq {
                     vault: 0,
                     org_id: None,
                     cipher_id,
-                    fields: vec![FieldRef {
-                        kind: 3,
-                        name: item_label.clone(),
-                    }],
+                    fields: top_level_fields,
                 }]
             };
 

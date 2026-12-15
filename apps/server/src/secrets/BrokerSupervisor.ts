@@ -54,7 +54,7 @@ export interface BrokerSupervisorSnapshot {
 }
 
 export interface BrokerSupervisorOptions {
-  /** Override whether managed auto-start is enabled (defaults to ONICODE_SECRET_BROKER_ENABLED === "1"). */
+  /** Override whether managed auto-start is enabled (defaults to true on macOS/Linux unless disabled via env). */
   readonly autoStart?: boolean | undefined;
   /** Override Tier B isolated socket candidates (for deterministic tests). */
   readonly isolatedSocketCandidates?: ReadonlyArray<string> | undefined;
@@ -383,6 +383,8 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
     let restartCount = 0;
 
     while (true) {
+      // Remove any stale managed socket before spawning so readiness only observes this child.
+      yield* fs.remove(managedSocketPath, { force: true }).pipe(Effect.ignore);
       const exitCodeResult = yield* Effect.scoped(
         Effect.gen(function* () {
           const stderrTail = yield* Ref.make("");
@@ -427,7 +429,7 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
             handle.exitCode.pipe(Effect.map((code) => ({ _tag: "Exited" as const, code }))),
           );
           if (readinessOutcome._tag === "Ready") {
-            backoffMs = INITIAL_RESTART_BACKOFF_MS;
+            const readyAtMs = yield* Clock.currentTimeMillis;
             const readyStatus = readinessOutcome.status;
             const readySnapshot: BrokerSupervisorSnapshot = {
               mode: "managed",
@@ -454,7 +456,12 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
               pid,
               version: readyStatus.version ?? null,
             });
-            return yield* handle.exitCode;
+            const code = yield* handle.exitCode;
+            // Only reset exponential backoff if the broker ran stably past the restart window.
+            if ((yield* Clock.currentTimeMillis) - readyAtMs >= RESTART_WINDOW_MS) {
+              backoffMs = INITIAL_RESTART_BACKOFF_MS;
+            }
+            return code;
           }
 
           if (readinessOutcome._tag === "Timeout") {
@@ -591,13 +598,13 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
         return next;
       }
 
-      // 2. Reuse an already-running managed broker for this stateDir; otherwise interrupt any
-      // stale/restarting loop before spawning a new one so two managed brokers never compete.
+      // 2. Reuse an already-running managed broker loop for this stateDir (including during
+      // crash backoff so repeated ensureReady calls do not bypass the crash restart budget).
       const existingManagedFiber = yield* Ref.get(supervisorFiberRef);
       if (Option.isSome(existingManagedFiber)) {
         const running = existingManagedFiber.value.pollUnsafe() === undefined;
         const current = yield* Ref.get(stateRef);
-        if (running && current.mode === "managed" && current.socketPath !== null) {
+        if (running) {
           return current;
         }
         yield* stopManagedSupervisor;
@@ -643,8 +650,10 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
     }).pipe(Effect.withSpan("secrets.brokerSupervisor.ensureReady")),
   );
 
-  const supervisorDisabled = hostEnv.ONICODE_BROKER_SUPERVISOR?.trim() === "0";
-  const autoStart = options?.autoStart ?? hostEnv.ONICODE_SECRET_BROKER_ENABLED?.trim() === "1";
+  const supervisorDisabled =
+    hostEnv.ONICODE_BROKER_SUPERVISOR?.trim() === "0" ||
+    hostEnv.ONICODE_SECRET_BROKER_ENABLED?.trim() === "0";
+  const autoStart = options?.autoStart ?? !supervisorDisabled;
 
   if (!supervisorDisabled && autoStart) {
     yield* ensureReady.pipe(

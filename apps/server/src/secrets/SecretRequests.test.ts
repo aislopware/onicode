@@ -27,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as BrokerClient from "./BrokerClient.ts";
 import * as DeferredSecretRequests from "./DeferredSecretRequests.ts";
 import * as SecretRequests from "./SecretRequests.ts";
@@ -91,6 +92,7 @@ const withService = <A, E>(
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
     readonly brokerLayer?: Layer.Layer<BrokerClient.BrokerClient>;
     readonly deferredLayer?: Layer.Layer<DeferredSecretRequests.DeferredSecretRequests>;
+    readonly sqlLayer?: Layer.Layer<never, never, never> | Layer.Layer<any>;
     readonly afterStore?: Effect.Effect<void>;
   } = {},
 ) =>
@@ -215,6 +217,7 @@ const withService = <A, E>(
       baseLayer,
       ...(options.brokerLayer === undefined ? [] : [options.brokerLayer]),
       ...(options.deferredLayer === undefined ? [] : [options.deferredLayer]),
+      ...(options.sqlLayer === undefined ? [] : [options.sqlLayer]),
     );
     return yield* Effect.gen(function* () {
       const service = yield* SecretRequests.SecretRequests;
@@ -880,6 +883,71 @@ it.effect(
             }
           }),
         { delivery: "lease", runStatus: "completed", brokerLayer, deferredLayer },
+      );
+    }),
+);
+
+it.effect(
+  "persists non-secret lease metadata and callerToken durably in SQLite across service restarts",
+  () =>
+    Effect.gen(function* () {
+      const sqlLayer = SqlitePersistence.layerMemory;
+      const sqlServices = yield* Layer.build(sqlLayer);
+      const sharedSqlLayer = Layer.succeedContext(sqlServices);
+
+      const brokerLayer = Layer.succeed(BrokerClient.BrokerClient, {
+        pushDecision: () =>
+          Effect.succeed({
+            status: "granted" as const,
+            grantId: "g_durable_456",
+            callerToken: "tok_durable_xyz",
+            expiresAt: 2_000_000_000,
+            env: { CF_TOKEN: "oni_sec_v1_placeholder" },
+          }),
+        revokeGrant: () => Effect.succeed({ revoked: true }),
+      } as unknown as BrokerClient.BrokerClient["Service"]);
+
+      // Instance 1 saves the sealed lease metadata to SQLite.
+      yield* withService(
+        ({ service }) =>
+          service.answer({
+            threadId,
+            turnItemId,
+            answer: {
+              type: "sealed_lease",
+              brokerRequestId: "broker-req-1",
+              signedDecisionB64: "c2lnbmVk",
+              itemLabel: "Cloudflare",
+            },
+          }),
+        { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
+      );
+
+      // Fresh Instance 2 (empty RAM maps) reloads savedLease and callerTokenForGrant from SQLite.
+      yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            const leaseOpt = yield* service.savedLease({ threadId, turnItemId });
+            assert.isTrue(Option.isSome(leaseOpt));
+            const lease = Option.getOrThrow(leaseOpt);
+            assert.strictEqual(lease.grantId, "g_durable_456");
+            assert.strictEqual(lease.callerToken, "tok_durable_xyz");
+            assert.deepStrictEqual(lease.env, { CF_TOKEN: "oni_sec_v1_placeholder" });
+
+            const tokenOpt = yield* service.callerTokenForGrant({
+              grantId: "g_durable_456",
+              threadId,
+            });
+            assert.strictEqual(Option.getOrUndefined(tokenOpt), "tok_durable_xyz");
+
+            // Wrong thread must not receive another thread's caller token.
+            const wrongThreadToken = yield* service.callerTokenForGrant({
+              grantId: "g_durable_456",
+              threadId: ThreadId.make("thread-other"),
+            });
+            assert.isTrue(Option.isNone(wrongThreadToken));
+          }),
+        { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
       );
     }),
 );
