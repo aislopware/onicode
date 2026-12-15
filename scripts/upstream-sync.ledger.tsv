@@ -9297,3 +9297,4 @@ fc42d986a7	take	perf(client-runtime): unchanged threads keep their inbox sort ke
 39f58555b6	take	Dropped removed mobile-nitro file; kept Onicode contracts mock and adapted providers-codex.md to task-heading layout
 3edf5c014f	take	fix(web): refresh inline review pagination when a new reply starts another page (#45679)
 3f8d8df3c0	take	Imported CheckIcon from ~/icons and preserved Onicode focus-visible:outline-ring-inset and Capy hover tokens
+7c1dad4eaf	take	fix(web): group the machine picker and move-thread actions in one card (#53624)
