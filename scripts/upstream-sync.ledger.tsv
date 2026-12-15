@@ -9351,3 +9351,4 @@ a5268f66b0	take	Kept existing fullDetail declaration; translated oxlint directiv
 1483454ef0	take	renamed span attr to onicode.client.surface; omitted analytics telemetry; derived optional clientSurface on AuthenticatedSession in EnvironmentAuth.ts
 986da601d5	take	omitted pruned docs/internals/16_performance-regressions.md; removed stale epub-preview.html reference; verified built web loads 3 eager chunks (budget 24)
 37e208b580	take	applied exact web i18n JSON delta (+1/-1)
+775c99a898	take	applied exact web i18n JSON delta (+2/-2)
