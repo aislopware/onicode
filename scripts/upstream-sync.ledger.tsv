@@ -9737,3 +9737,4 @@ a39da6ae6d	take	Avoid splitting flags/joined emoji in long review findings using
 a302be94a7	take	fix(client-runtime): project action no longer closes its terminal on the first click (#56070)
 e0f8becf5f	take	Keep raw voice note recording across question prompt switches preserving Onicode voice tests
 c40ea9e92a	take	Discover skills from active Antigravity profile preserving extraWorkspaceRoots and highest-first precedence
+df8cda9094	take	fix(web): refocus terminal find input when the find shortcut is pressed inside it (#56055)
