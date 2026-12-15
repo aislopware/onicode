@@ -970,6 +970,7 @@ export interface EnvironmentQueryTarget<Input> {
 interface EnvironmentQueryError {
   readonly environmentId: EnvironmentId;
   readonly message: string;
+  readonly failure: unknown;
 }
 
 /** Kept unformatted in the cached view so the message follows a language switch. */
@@ -996,6 +997,7 @@ function useEnvironmentQueryError(
     : {
         environmentId: failure.environmentId,
         message: formatEnvironmentQueryError(failure.cause, messages),
+        failure: Cause.squash(failure.cause),
       };
 }
 
@@ -1102,6 +1104,7 @@ function createMergedEnvironmentQuery<Input, A>(
         : {
             environmentId: view.failure.environmentId,
             message: formatEnvironmentQueryError(view.failure.cause, m),
+            failure: Cause.squash(view.failure.cause),
           };
     return { ...view, error, refresh, retry };
   };

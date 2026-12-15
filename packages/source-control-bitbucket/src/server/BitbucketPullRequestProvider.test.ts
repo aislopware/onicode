@@ -63,7 +63,7 @@ for (const [operation, optional] of [
   ["listComments", true],
   ["listCommits", false],
 ] as const) {
-  it.effect.each(["response", "body read"])(
+  it.effect.each(["response", "anonymous"])(
     `preserves rate limits from ${operation} on %s errors while ${optional ? "recovering" : "failing on"} other read failures`,
     (variant) =>
       Effect.gen(function* () {
@@ -77,7 +77,7 @@ for (const [operation, optional] of [
             "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/1" } }
           }`),
         );
-        for (const status of [429, 403]) {
+        for (const status of variant === "response" ? ([429, 403] as const) : ([429] as const)) {
           const provider = yield* make.pipe(
             Effect.provide(
               Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
@@ -90,17 +90,16 @@ for (const [operation, optional] of [
                 listCommits: () => Effect.succeed([]),
                 [operation]: () =>
                   Effect.fail(
-                    variant === "response"
-                      ? new BitbucketApi.BitbucketResponseError({
+                    status === 403 || variant === "anonymous"
+                      ? new BitbucketApi.BitbucketAuthenticationError({
+                          operation: "request",
+                          status,
+                          credentialed: status === 403,
+                        })
+                      : new BitbucketApi.BitbucketResponseError({
                           operation: "request",
                           status,
                           responseBodyLength: 0,
-                          retryAt: 120_000,
-                        })
-                      : new BitbucketApi.BitbucketResponseBodyReadError({
-                          operation: "request",
-                          status,
-                          cause: new Error("response stream failed"),
                           retryAt: 120_000,
                         }),
                   ),
@@ -119,7 +118,14 @@ for (const [operation, optional] of [
           if (status === 429) {
             expect(result).toMatchObject({
               _tag: "Failure",
-              failure: { reason: "rate-limited", retryAt: 120_000 },
+              failure:
+                variant === "anonymous"
+                  ? {
+                      reason: "unauthenticated",
+                      detail:
+                        "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.",
+                    }
+                  : { reason: "rate-limited", retryAt: 120_000 },
             });
           } else {
             expect(result._tag).toBe(optional ? "Success" : "Failure");
