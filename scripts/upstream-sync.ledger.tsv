@@ -9966,3 +9966,4 @@ caccc68e72	skip	Removed T3 Relay service (infra/relay/* and @distilled.cloud/axi
 9a06b37f31	take	fix(mobile): PR highlighting reads spaced paths from the patch (#56747)
 f8bf4c2dd4	take	fix(web): Tcl file frames open at the line that follows the quoted path (#56734)
 a9da604b28	take	Ported MSVC/F#/VB terminal link line numbers
+d98714e78b	take	fix(web): Babel syntax errors open their file at the line from terminal links (#56707)
