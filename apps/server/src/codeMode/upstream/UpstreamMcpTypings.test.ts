@@ -312,10 +312,15 @@ it("degrades large servers through tiers 1 -> 2 -> 3 deterministically without s
     listing: { tools: makeTools(2, 1), resources: false },
     digest: "z",
   };
-  const alpha = {
+  const medium = {
     kind: "listed" as const,
-    listing: { tools: makeTools(50, 4), resources: false },
-    digest: "a",
+    listing: { tools: makeTools(16, 2), resources: false },
+    digest: "m",
+  };
+  const slackSized = {
+    kind: "listed" as const,
+    listing: { tools: makeTools(33, 3), resources: false },
+    digest: "s",
     split: true,
   };
   const huge = {
@@ -327,22 +332,31 @@ it("degrades large servers through tiers 1 -> 2 -> 3 deterministically without s
   const first = UpstreamMcpTypings.serverSignatures([
     ["zeta", zeta],
     ["huge", huge],
-    ["alpha", alpha],
+    ["medium", medium],
+    ["slack", slackSized],
     ["pending", { kind: "loading" }],
   ]);
   const second = UpstreamMcpTypings.serverSignatures([
     ["pending", { kind: "loading" }],
-    ["alpha", alpha],
+    ["slack", slackSized],
+    ["medium", medium],
     ["zeta", zeta],
     ["huge", huge],
   ]);
   assert.strictEqual(first.text, second.text);
   assert.isTrue(first.omitted);
-  assert.include(first.text, "mcp.alpha:");
-  // `huge` exceeds tier 1 + 2 after `alpha` fills most of the 12 KB budget, so it degrades to tier 2/3.
-  assert.include(first.text, "mcp.huge (");
-  assert.include(first.text, "mcp.zeta:");
+  // Small server keeps full Tier 1 signatures with descriptions.
+  assert.include(first.text, "mcp.zeta:\n");
+  assert.include(first.text, "// Performs an operation");
+  // Medium server (>12 tools) degrades to Tier 2 compact signatures without descriptions.
+  assert.include(first.text, "mcp.medium (mcp-medium.d.ts):\n  op_0(");
+  // Large Slack-sized server (>24 tools) degrades straight to Tier 3 names + typing path.
+  assert.include(first.text, "mcp.slack (mcp-slack/<tool>.d.ts): op_0, op_1");
+  assert.include(first.text, "mcp.huge (mcp-huge/<tool>.d.ts): op_0, op_1");
+  assert.include(first.text, "+20 more");
   assert.include(first.text, "Other servers: pending (loading)");
+  // Large servers stay compact instead of blowing up the per-turn note.
+  assert.isBelow(first.text.length, 4_000);
 });
 
 it.effect("seeds initialListings inside setServers in a single index pass", () =>

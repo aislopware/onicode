@@ -21,6 +21,8 @@ interface FakeSpan {
   readonly parent: FakeSpan | undefined;
   readonly newTrace: boolean;
   ended: boolean;
+  status: SentryCore.SpanStatus | undefined;
+  readonly attributes: Record<string, unknown>;
 }
 
 function makeFakeSentry(options: { readonly sampleRoots: boolean }) {
@@ -29,8 +31,12 @@ function makeFakeSentry(options: { readonly sampleRoots: boolean }) {
   const toSentry = (span: FakeSpan) =>
     ({
       isRecording: () => !span.ended && (options.sampleRoots || !span.newTrace),
-      setStatus: () => {},
-      setAttribute: () => {},
+      setStatus: (status: SentryCore.SpanStatus) => {
+        span.status = status;
+      },
+      setAttribute: (key: string, value: unknown) => {
+        span.attributes[key] = value;
+      },
       end: () => {
         span.ended = true;
       },
@@ -52,6 +58,8 @@ function makeFakeSentry(options: { readonly sampleRoots: boolean }) {
         parent: parent?.fake,
         newTrace: inNewTrace,
         ended: false,
+        status: undefined,
+        attributes: {},
       };
       started.push(span);
       return toSentry(span);
@@ -144,6 +152,45 @@ describe("makeSentrySpanBridge", () => {
       );
       expect(fake.started.map((span) => span.name)).toEqual(["root"]);
     }),
+  );
+
+  it.effect(
+    "marks expected failures as OK with onicode.expected_outcome while real errors stay ERROR",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeSentry({ sampleRoots: true });
+        const bridge = makeSentrySpanBridge(nativeTracer, {
+          api: fake.api,
+          now: () => 0,
+          isExpectedFailure: (spanName, cause) =>
+            spanName === "expected-probe" &&
+            cause.reasons.every(
+              (reason) =>
+                reason._tag === "Fail" &&
+                typeof reason.error === "object" &&
+                reason.error !== null &&
+                "_tag" in reason.error &&
+                reason.error._tag === "NotFound",
+            ),
+        });
+        yield* Effect.fail({ _tag: "NotFound" }).pipe(
+          Effect.withSpan("expected-probe"),
+          Effect.withTracer(bridge.tracer),
+          Effect.ignore,
+        );
+        yield* Effect.fail({ _tag: "Boom" }).pipe(
+          Effect.withSpan("expected-probe"),
+          Effect.withTracer(bridge.tracer),
+          Effect.ignore,
+        );
+        expect(fake.started[0]?.status).toEqual({ code: SentryCore.SPAN_STATUS_OK });
+        expect(fake.started[0]?.attributes["onicode.expected_outcome"]).toBe(true);
+        expect(fake.started[1]?.status).toEqual({
+          code: SentryCore.SPAN_STATUS_ERROR,
+          message: "Boom",
+        });
+        expect(fake.started[1]?.attributes["onicode.expected_outcome"]).toBeUndefined();
+      }),
   );
 });
 

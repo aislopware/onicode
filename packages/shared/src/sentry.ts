@@ -42,6 +42,8 @@ interface OpenSentrySpan {
 export interface SentrySpanBridgeOptions {
   /** Micro-spans too frequent to be worth sending; their children attach to the nearest sent span. */
   readonly ignoredSpanNames?: ReadonlySet<string>;
+  /** Expected failure outcomes (e.g. client probes for deleted threads) recorded as OK instead of error. */
+  readonly isExpectedFailure?: (spanName: string, cause: Cause.Cause<unknown>) => boolean;
   readonly now?: () => number;
   readonly api?: SentryApi;
 }
@@ -108,10 +110,15 @@ export function makeSentrySpanBridge(
 
       open.set(span.spanId, entry);
       const owned = entry !== parent;
-      return new BridgedSpan(span, owned ? entry.span : undefined, () => {
-        open.delete(span.spanId);
-        if (owned) entry.ended = true;
-      });
+      return new BridgedSpan(
+        span,
+        owned ? entry.span : undefined,
+        () => {
+          open.delete(span.spanId);
+          if (owned) entry.ended = true;
+        },
+        options.isExpectedFailure,
+      );
     },
     ...(inner.context ? { context: inner.context } : {}),
   });
@@ -151,10 +158,19 @@ class BridgedSpan implements Tracer.Span {
   private readonly inner: Tracer.Span;
   private readonly sentrySpan: SentryCore.Span | undefined;
   private readonly release: () => void;
-  constructor(inner: Tracer.Span, sentrySpan: SentryCore.Span | undefined, release: () => void) {
+  private readonly isExpectedFailure:
+    | ((spanName: string, cause: Cause.Cause<unknown>) => boolean)
+    | undefined;
+  constructor(
+    inner: Tracer.Span,
+    sentrySpan: SentryCore.Span | undefined,
+    release: () => void,
+    isExpectedFailure?: (spanName: string, cause: Cause.Cause<unknown>) => boolean,
+  ) {
     this.inner = inner;
     this.sentrySpan = sentrySpan;
     this.release = release;
+    this.isExpectedFailure = isExpectedFailure;
   }
   get name() {
     return this.inner.name;
@@ -191,11 +207,19 @@ class BridgedSpan implements Tracer.Span {
     this.inner.end(endTime, exit);
     const sentrySpan = this.sentrySpan;
     if (sentrySpan === undefined || !sentrySpan.isRecording()) return;
-    sentrySpan.setStatus(
-      Exit.isFailure(exit)
-        ? { code: SentryCore.SPAN_STATUS_ERROR, message: failureStatus(exit.cause) }
-        : { code: SentryCore.SPAN_STATUS_OK },
-    );
+    if (Exit.isFailure(exit)) {
+      if (this.isExpectedFailure?.(this.inner.name, exit.cause) === true) {
+        sentrySpan.setAttribute("onicode.expected_outcome", true);
+        sentrySpan.setStatus({ code: SentryCore.SPAN_STATUS_OK });
+      } else {
+        sentrySpan.setStatus({
+          code: SentryCore.SPAN_STATUS_ERROR,
+          message: failureStatus(exit.cause),
+        });
+      }
+    } else {
+      sentrySpan.setStatus({ code: SentryCore.SPAN_STATUS_OK });
+    }
     sentrySpan.end();
   }
   attribute(key: string, value: unknown): void {

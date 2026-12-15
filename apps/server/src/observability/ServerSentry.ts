@@ -1,7 +1,9 @@
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { scrubSentryPayload } from "@onicode/shared/sentryScrub";
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 
 import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "./FeatureMetrics.ts";
@@ -36,6 +38,59 @@ const ignoredSpanNames = new Set([
   "SAVEPOINT",
   "RELEASE SAVEPOINT",
 ]);
+
+const EXPECTED_THREAD_NOT_FOUND_SPAN_NAMES: ReadonlySet<string> = new Set([
+  "ws.rpc.orchestrationV2.getThreadProjection",
+  "ws.rpc.orchestrationV2.subscribeThread",
+  "ws.orchestrationV2.subscribeThread",
+  "ws.orchestrationV2.threadSnapshotThenLive",
+  "http.orchestration.loadThreadSnapshot",
+  "http.orchestration.loadThreadSnapshotWindow",
+  "environment.orchestration.threadSnapshot",
+  "environment.orchestration.threadBoundedSnapshot",
+  "environment.orchestration.threadTranscript",
+  "environment.orchestration.threadHistoryPage",
+  "orchestrationV2.threadManagement.getThreadTranscript",
+  "ThreadManagementService.getThreadHistoryPage",
+  "ThreadManagementService.getThreadRecords",
+  "OrchestratorV2.getThreadProjection",
+  "OrchestratorV2.getThreadSnapshot",
+  "OrchestratorV2.getThreadSnapshotWindow",
+  "OrchestratorV2.getThreadHistoryPage",
+  "OrchestratorV2.getThreadRecords",
+  "ProjectionStore.getThread",
+  "ProjectionStore.requireThread",
+  "ProjectionStore.readCanonicalProjection",
+]);
+
+function isExpectedThreadNotFoundError(error: unknown, depth = 0): boolean {
+  if (depth > 5 || !Predicate.isObject(error)) return false;
+  if (Predicate.isTagged(error, "ProjectionStoreThreadNotFoundError")) return true;
+  if (
+    Predicate.isTagged(error, "EnvironmentResourceNotFoundError") &&
+    Predicate.hasProperty(error, "reason") &&
+    error.reason === "thread_not_found"
+  ) {
+    return true;
+  }
+  return Predicate.hasProperty(error, "cause")
+    ? isExpectedThreadNotFoundError(error.cause, depth + 1)
+    : false;
+}
+
+/** Expected deleted/missing thread probes on read/subscribe paths do not mark Sentry spans as errors. */
+export function isExpectedServerSpanFailure(
+  spanName: string,
+  cause: Cause.Cause<unknown>,
+): boolean {
+  if (!EXPECTED_THREAD_NOT_FOUND_SPAN_NAMES.has(spanName)) return false;
+  if (Cause.hasDies(cause) || Cause.hasInterrupts(cause) || cause.reasons.length === 0) {
+    return false;
+  }
+  return cause.reasons.every(
+    (reason) => reason._tag === "Fail" && isExpectedThreadNotFoundError(reason.error),
+  );
+}
 
 /**
  * Starts Sentry for the life of the scope when this build has a DSN and the user has not turned
@@ -86,7 +141,10 @@ export const start = Effect.fn("ServerSentry.start")(function* () {
     () => Effect.promise(() => Sentry.close(2_000)),
   );
 
-  const instrumentation = SharedSentry.makeSentryEffectInstrumentation({ ignoredSpanNames });
+  const instrumentation = SharedSentry.makeSentryEffectInstrumentation({
+    ignoredSpanNames,
+    isExpectedFailure: isExpectedServerSpanFailure,
+  });
   return {
     ...instrumentation,
     metrics: {

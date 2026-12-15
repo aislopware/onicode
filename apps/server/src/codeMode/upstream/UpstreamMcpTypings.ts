@@ -259,6 +259,10 @@ export const indexTypings = (servers: ReadonlyArray<readonly [string, ServerStat
   ].join("\n");
 
 const SIGNATURES_MAX_CHARS = 12_000;
+const FULL_SERVER_MAX_TOOLS = 12;
+const FULL_SERVER_MAX_CHARS = 2_400;
+const COMPACT_SERVER_MAX_TOOLS = 24;
+const COMPACT_SERVER_MAX_CHARS = 3_200;
 const NAMES_ONLY_MAX_TOOLS = 40;
 const NO_KEYS: ReadonlySet<string> = new Set();
 
@@ -331,18 +335,28 @@ export const serverSignatures = (servers: ReadonlyArray<readonly [string, Server
       unlisted.push(`${server} (${state.kind === "loading" ? "loading" : "unavailable"})`);
       continue;
     }
-    const full = state.signatures ?? signatureBlock(server, state.listing);
-    if (size + full.length <= SIGNATURES_MAX_CHARS) {
-      size += full.length;
-      blocks.push(full);
-      continue;
+    const visibleToolCount = state.listing.tools.filter(
+      (tool) => !tool.name.startsWith("$"),
+    ).length;
+    if (visibleToolCount <= FULL_SERVER_MAX_TOOLS) {
+      const full = state.signatures ?? signatureBlock(server, state.listing);
+      if (full.length <= FULL_SERVER_MAX_CHARS && size + full.length <= SIGNATURES_MAX_CHARS) {
+        size += full.length;
+        blocks.push(full);
+        continue;
+      }
     }
-    const compact = compactSignatureBlock(server, state.listing);
-    if (size + compact.length <= SIGNATURES_MAX_CHARS) {
-      size += compact.length;
-      blocks.push(compact);
-      omitted = true;
-      continue;
+    if (visibleToolCount <= COMPACT_SERVER_MAX_TOOLS) {
+      const compact = compactSignatureBlock(server, state.listing);
+      if (
+        compact.length <= COMPACT_SERVER_MAX_CHARS &&
+        size + compact.length <= SIGNATURES_MAX_CHARS
+      ) {
+        size += compact.length;
+        blocks.push(compact);
+        omitted = true;
+        continue;
+      }
     }
     const summary = namesOnlyBlock(server, state.listing, state.split === true);
     omitted = true;
