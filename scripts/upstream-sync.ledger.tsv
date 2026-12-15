@@ -9159,3 +9159,4 @@ a38e8c9583	take	clean port
 4480110b57	take	kept Onicode isImeKeyDown in ThreadFindBar.tsx and Usage shortcuts in keybindings.test.ts; adapted new useChatShortcuts browser tests from Control to ControlOrMeta + mod+shift+g for macOS/Linux parity
 7f4d872e93	take	added dir='auto' to filter input, tooltip label, and row span while keeping Onicode's SharedTooltipTrigger description prop
 89870612ff	take	clean port
+26a2b1b44a	skip	kept Onicode's PR #1155 hasDescendantAtWork in AntigravityChildWork.ts: strictly stronger with MAX_DESCENDANT_NODES=128 cycle/fan-out cap, inheritedStoppedAt stop propagation, error/canceled short-circuit, and childAtWorkSinceReport waking-message handling
