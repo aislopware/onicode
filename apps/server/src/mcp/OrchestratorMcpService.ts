@@ -154,6 +154,7 @@ import {
 } from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
   interactionModeRank,
   providerOptionDescriptors,
@@ -1653,6 +1654,7 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -2604,6 +2606,7 @@ const make = Effect.gen(function* () {
           ),
         );
     }
+    if (resultRunIds.length > 0) observe?.("taskResultLookup", resultRecords.turnItems);
     return response;
   });
 
@@ -4832,6 +4835,7 @@ const make = Effect.gen(function* () {
       }
       const earlierPosition =
         timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
+      if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
       return {
         thread,
         recentRuns,
