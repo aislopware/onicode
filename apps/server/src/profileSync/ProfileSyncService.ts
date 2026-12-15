@@ -2593,6 +2593,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               // triggers on first install or when `runsOn` transitions onto it, and preserves any
               // subsequent manual local off-toggle.
               const runsOn = input.payload.runsOn;
+              const runsOnBlocked =
+                runsOn !== undefined && runsOn !== null && runsOn !== input.localMemberId;
               const desiredTriggersEnabled =
                 runsOn !== undefined && runsOn !== null
                   ? runsOn !== input.localMemberId
@@ -2610,6 +2612,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     ? NodePath.join(serverConfigOpt.value.stateDir, "profile-staging", "workflows")
                     : NodePath.join(NodePath.sep, "tmp", "onicode-workflow-staging"),
                   closure: input.payload.closure,
+                  runsOnBlocked,
                   ...(desiredTriggersEnabled !== undefined
                     ? { triggersEnabled: desiredTriggersEnabled }
                     : {}),
@@ -2798,7 +2801,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                   if (Option.isSome(secretStoreOpt)) {
                     yield* secretStoreOpt.value
                       .remove(issueTrackerSecretName(tracker, accountId))
-                      .pipe(Effect.ignore);
+                      .pipe(
+                        Effect.mapError(mapCauseToProfileSyncError("removeIssueTrackerSecret")),
+                      );
                   }
                   return;
                 }
@@ -5149,21 +5154,60 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           if (insertedKeys !== null && !insertedKeys.has(`${item.ns}/${item.key}`)) {
             continue;
           }
-          yield* ledger
-            .putApproval({
-              ns: item.ns,
-              key: item.key,
-              execHash: computeExecHash(item.ns, item.key, item.payload, []),
-              snapshot: item.encoded,
-              approvedAt: nowIso,
-            })
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveLocalItem")));
+          yield* recordLocalSelfApproval({
+            ns: item.ns,
+            key: item.key,
+            execHash: computeExecHash(item.ns, item.key, item.payload, []),
+            snapshot: item.encoded,
+            approvedAt: nowIso,
+            memberId: ctx.profile.memberId,
+            operation: "selfApproveLocalItem",
+          });
         }
 
         return publishedCount;
       }),
     );
   });
+
+  /** Writes a self-approval while logging any replaced prior approval so removal rollback stops at local edits. */
+  const recordLocalSelfApproval = Effect.fn("ProfileSync.recordLocalSelfApproval")(
+    function* (input: {
+      readonly ns: string;
+      readonly key: string;
+      readonly execHash: string;
+      readonly snapshot: Uint8Array;
+      readonly approvedAt: string;
+      readonly memberId: ProfileMemberId;
+      readonly operation: string;
+    }) {
+      const existingApproval = yield* ledger
+        .getApproval(input.ns, input.key)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (existingApproval !== null && existingApproval.execHash !== input.execHash) {
+        yield* ledger
+          .appendSettingsRestoreLog({
+            id: randomId(input.ns === "skill" ? "skill-rb" : "self-rb", 8),
+            ns: approvalRestoreNs(input.ns),
+            key: input.key,
+            prevValue: existingApproval.snapshot,
+            replacedAt: input.approvedAt,
+            byMemberId: input.memberId,
+            diffSummary: `Updated ${input.ns}/${input.key} locally`,
+          })
+          .pipe(Effect.ignore);
+      }
+      yield* ledger
+        .putApproval({
+          ns: input.ns,
+          key: input.key,
+          execHash: input.execHash,
+          snapshot: input.snapshot,
+          approvedAt: input.approvedAt,
+        })
+        .pipe(Effect.mapError(mapCauseToProfileSyncError(input.operation)));
+    },
+  );
 
   const computePendingApprovalsList = Effect.fn("ProfileSync.computePendingApprovalsList")(
     function* (
@@ -6855,11 +6899,16 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             readonly payload: SyncedPluginPayload;
             readonly blobs: ReadonlyMap<string, Uint8Array>;
           }> = [];
+          let pluginExportHadReadFailure = false;
           for (const item of pluginListRes.success.plugins) {
             const exportedRes = yield* Effect.result(
               pluginServiceOpt.value.exportSyncablePlugin(item.id, { maxBundleBytes }),
             );
-            if (exportedRes._tag !== "Success" || exportedRes.success.status !== "ok") continue;
+            if (exportedRes._tag === "Failure") {
+              pluginExportHadReadFailure = true;
+              continue;
+            }
+            if (exportedRes.success.status !== "ok") continue;
             const exp = exportedRes.success;
             const blobs = new Map<string, Uint8Array>();
             for (const file of exp.files) {
@@ -7040,11 +7089,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 backfillRes.success,
               );
             }
-            const doneAtMs = yield* Clock.currentTimeMillis;
-            const cursorRes = yield* Effect.result(
-              ledger.setCursor(pluginCursor, Math.max(1, doneAtMs)),
-            );
-            if (cursorRes._tag === "Success") completedBackfillCursors.add(pluginCursor);
+            if (!pluginExportHadReadFailure) {
+              const doneAtMs = yield* Clock.currentTimeMillis;
+              const cursorRes = yield* Effect.result(
+                ledger.setCursor(pluginCursor, Math.max(1, doneAtMs)),
+              );
+              if (cursorRes._tag === "Success") completedBackfillCursors.add(pluginCursor);
+            }
           } else {
             yield* Effect.logWarning("Failed to backfill local plugins", {
               error: backfillRes.failure,
@@ -7075,6 +7126,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             readonly key: string;
             readonly payload: SyncedWorkflowPayload;
           }> = [];
+          let workflowExportHadReadFailure = false;
           for (const file of defsRes.success.files) {
             if (!WorkflowRuntime.isValidSyncedWorkflowFilename(file.name)) continue;
             const closureRes = yield* WorkflowRuntime.collectWorkflowImportClosure(
@@ -7085,7 +7137,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               Effect.provideService(Path.Path, pathOpt.value),
               Effect.result,
             );
-            if (closureRes._tag !== "Success") continue;
+            if (closureRes._tag !== "Success") {
+              workflowExportHadReadFailure = true;
+              continue;
+            }
             exportedWorkflows.push({
               key: file.name,
               payload: {
@@ -7179,11 +7234,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 backfillRes.success,
               );
             }
-            const doneAtMs = yield* Clock.currentTimeMillis;
-            const cursorRes = yield* Effect.result(
-              ledger.setCursor(workflowCursor, Math.max(1, doneAtMs)),
-            );
-            if (cursorRes._tag === "Success") completedBackfillCursors.add(workflowCursor);
+            if (!workflowExportHadReadFailure) {
+              const doneAtMs = yield* Clock.currentTimeMillis;
+              const cursorRes = yield* Effect.result(
+                ledger.setCursor(workflowCursor, Math.max(1, doneAtMs)),
+              );
+              if (cursorRes._tag === "Success") completedBackfillCursors.add(workflowCursor);
+            }
           } else {
             yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
               ns: "workflow",
@@ -7207,12 +7264,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             candidates.push({ tracker, accountId: null });
           }
         }
+        let trackerBackfillHadReadFailure = false;
         if (Option.isSome(issueBindingsOpt)) {
-          const saved = yield* issueBindingsOpt.value.listAccounts.pipe(
-            Effect.orElseSucceed(() => []),
-          );
-          for (const acct of saved) {
-            candidates.push({ tracker: acct.tracker, accountId: acct.accountId });
+          const savedRes = yield* Effect.result(issueBindingsOpt.value.listAccounts);
+          if (savedRes._tag === "Success") {
+            for (const acct of savedRes.success) {
+              candidates.push({ tracker: acct.tracker, accountId: acct.accountId });
+            }
+          } else {
+            trackerBackfillHadReadFailure = true;
           }
         }
         const backfillRes = yield* Effect.result(
@@ -7226,9 +7286,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 { readonly payload: Record<string, unknown>; readonly encoded: Uint8Array }
               >();
               for (const cand of candidates) {
-                const secretBytes = yield* secretStoreOpt.value
-                  .get(issueTrackerSecretName(cand.tracker, cand.accountId))
-                  .pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
+                const secretRes = yield* Effect.result(
+                  secretStoreOpt.value.get(issueTrackerSecretName(cand.tracker, cand.accountId)),
+                );
+                if (secretRes._tag === "Failure") {
+                  trackerBackfillHadReadFailure = true;
+                  continue;
+                }
+                const secretBytes = secretRes.success;
                 if (Option.isNone(secretBytes)) continue;
                 const decoded = decodeIssueTrackerCredential(secretBytes.value);
                 if (decoded.token.trim().length === 0) continue;
@@ -7312,11 +7377,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             );
             yield* publishLocalCredentials(ctx).pipe(Effect.ignore);
           }
-          const doneAtMs = yield* Clock.currentTimeMillis;
-          const cursorRes = yield* Effect.result(
-            ledger.setCursor(trackerCursor, Math.max(1, doneAtMs)),
-          );
-          if (cursorRes._tag === "Success") completedBackfillCursors.add(trackerCursor);
+          if (!trackerBackfillHadReadFailure) {
+            const doneAtMs = yield* Clock.currentTimeMillis;
+            const cursorRes = yield* Effect.result(
+              ledger.setCursor(trackerCursor, Math.max(1, doneAtMs)),
+            );
+            if (cursorRes._tag === "Success") completedBackfillCursors.add(trackerCursor);
+          }
         } else {
           yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
             ns: "issue_tracker",
@@ -8411,8 +8478,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         wallNowMs,
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("initializeJoinedProfile")));
-    // Record bootstrap cursor immediately before yielding on origin discovery so concurrent
-    // callers cannot race `ensureMemberExecTrustBootstrap` against `trustAdmitter: false`.
+    // Persist bootstrap marker durably before yielding on origin discovery so concurrent callers
+    // cannot race `ensureMemberExecTrustBootstrap` against `trustAdmitter: false`.
     yield* ledger
       .setLocalDecision({
         kind: MEMBER_EXEC_TRUST_BOOTSTRAP_KIND,
@@ -8420,7 +8487,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         decision: "done",
         decidedAt: nowIso,
       })
-      .pipe(Effect.ignore);
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("persistJoinTrustBootstrap")));
 
     const resolvePubKey = (memberId: ProfileMemberId) =>
       bootstrapRoster.identities.get(memberId)?.signPubKeyB64 ?? null;
@@ -8512,10 +8579,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             originSignPubHex: admitterPubHex,
             grantedAt: nowIso,
           })
-          .pipe(Effect.ignore);
+          .pipe(Effect.mapError(mapCauseToProfileSyncError("grantJoinAdmitterExecTrust")));
       }
     } else if (opts?.trustAdmitter === false) {
-      yield* ledger.clearAllMemberExecTrust().pipe(Effect.ignore);
+      yield* ledger
+        .clearAllMemberExecTrust()
+        .pipe(Effect.mapError(mapCauseToProfileSyncError("clearJoinMemberExecTrust")));
     }
     invalidatePeerTrustCache();
 
@@ -12899,15 +12968,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           }
 
           for (const approved of selfApproveSkills) {
-            yield* ledger
-              .putApproval({
-                ns: "skill",
-                key: approved.slug,
-                execHash: approved.execHash,
-                snapshot: approved.encoded,
-                approvedAt: nowIso,
-              })
-              .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveSkill")));
+            yield* recordLocalSelfApproval({
+              ns: "skill",
+              key: approved.slug,
+              execHash: approved.execHash,
+              snapshot: approved.encoded,
+              approvedAt: nowIso,
+              memberId: ctx.profile.memberId,
+              operation: "selfApproveSkill",
+            });
           }
 
           return { publishedCount: batch.length, breaker };
@@ -13117,15 +13186,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             yield* countAuthoredItems(batch);
           }
           if (cssApproval !== null) {
-            yield* ledger
-              .putApproval({
-                ns: "theme-css",
-                key: input.themeId,
-                execHash: cssApproval.execHash,
-                snapshot: cssApproval.encoded,
-                approvedAt: nowIso,
-              })
-              .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveThemeCss")));
+            yield* recordLocalSelfApproval({
+              ns: "theme-css",
+              key: input.themeId,
+              execHash: cssApproval.execHash,
+              snapshot: cssApproval.encoded,
+              approvedAt: nowIso,
+              memberId: ctx.profile.memberId,
+              operation: "selfApproveThemeCss",
+            });
           }
           return { publishedCount: batch.length };
         }),
@@ -13378,15 +13447,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           const authoredByKey = new Map(authored.map((e) => [e.key, e] as const));
           for (const appr of selfApprovals) {
             const execHash = computeExecHash("plugin", appr.id, appr.payload, appr.blobHashes);
-            yield* ledger
-              .putApproval({
-                ns: "plugin",
-                key: appr.id,
-                execHash,
-                snapshot: appr.encoded,
-                approvedAt: nowIso,
-              })
-              .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApprovePlugin")));
+            yield* recordLocalSelfApproval({
+              ns: "plugin",
+              key: appr.id,
+              execHash,
+              snapshot: appr.encoded,
+              approvedAt: nowIso,
+              memberId: ctx.profile.memberId,
+              operation: "selfApprovePlugin",
+            });
             const entry = authoredByKey.get(appr.id);
             if (entry !== undefined) {
               yield* ledger
@@ -13514,15 +13583,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             })
             .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalWorkflowChange")));
           const execHash = computeExecHash("workflow", input.name, nextPayload, []);
-          yield* ledger
-            .putApproval({
-              ns: "workflow",
-              key: input.name,
-              execHash,
-              snapshot: encoded,
-              approvedAt: nowIso,
-            })
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveWorkflow")));
+          yield* recordLocalSelfApproval({
+            ns: "workflow",
+            key: input.name,
+            execHash,
+            snapshot: encoded,
+            approvedAt: nowIso,
+            memberId: ctx.profile.memberId,
+            operation: "selfApproveWorkflow",
+          });
           yield* ledger
             .setAppliedProjectionHash({
               ns: "workflow",
@@ -13603,15 +13672,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             })
             .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalIssueTrackerAccount")));
           const execHash = computeExecHash("issue-tracker-account", key, payload, []);
-          yield* ledger
-            .putApproval({
-              ns: "issue-tracker-account",
-              key,
-              execHash,
-              snapshot: encoded,
-              approvedAt: nowIso,
-            })
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveIssueTrackerAccount")));
+          yield* recordLocalSelfApproval({
+            ns: "issue-tracker-account",
+            key,
+            execHash,
+            snapshot: encoded,
+            approvedAt: nowIso,
+            memberId: ctx.profile.memberId,
+            operation: "selfApproveIssueTrackerAccount",
+          });
           yield* ledger
             .setAppliedProjectionHash({
               ns: "issue-tracker-account",

@@ -3574,9 +3574,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         }
         if (alreadyApplied) continue;
         // Tombstones skip Class B approval, so never wipe purely local project scripts/MCP
-        // overrides for a repo-exec key this machine never previously projected (e.g. late bind
-        // or never-approved remote entries).
-        if (entry.deleted > 0 && appliedHashes !== undefined && !appliedHashes.has(compositeKey)) {
+        // overrides never previously projected or approved via sync.
+        if (
+          entry.deleted > 0 &&
+          appliedHashes !== undefined &&
+          !appliedHashes.has(compositeKey) &&
+          !(input.approvals?.has(compositeKey) ?? false)
+        ) {
           yield* recordAppliedHash(hashRecord);
           continue;
         }
@@ -4102,8 +4106,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       if (entry.ns === "issue-tracker-account") {
         if (alreadyApplied) continue;
         // Guard against untrusted tombstones wiping a local-only issue tracker account/secret
-        // that was never previously materialized by sync.
-        if (entry.deleted > 0 && appliedHashes !== undefined && !appliedHashes.has(compositeKey)) {
+        // never previously materialized or approved via sync.
+        if (
+          entry.deleted > 0 &&
+          appliedHashes !== undefined &&
+          !appliedHashes.has(compositeKey) &&
+          !(input.approvals?.has(compositeKey) ?? false)
+        ) {
           yield* recordAppliedHash(hashRecord);
           continue;
         }
