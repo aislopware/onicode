@@ -48,6 +48,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   threadRuntimeIsActive,
+  type EnvironmentThreadShell,
   type ThreadRunSummary,
   type ThreadRuntimeSummary,
   type ThreadStructure,
@@ -684,6 +685,19 @@ export function limitRecoveryResumeTiming(input: {
     return "afterSnooze";
   }
   return resetPassed ? "now" : "atReset";
+}
+
+export function threadLimitRecoveryOwnsSnooze(thread: EnvironmentThreadShell): boolean {
+  return (
+    thread.runtime?.status === "failed" &&
+    thread.runtime.lastErrorClass === "usage_limit" &&
+    limitRecoveryOwnsSnooze({
+      runId: thread.latestRun?.runId,
+      resetAt: thread.runtime.usageLimitResetAt,
+      recovery: thread.limitRecovery,
+      snoozedUntil: thread.snoozedUntil,
+    })
+  );
 }
 
 export function threadRuntimeHasInterruptibleRun(
