@@ -25510,5 +25510,11 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "f123603fdca4349c": "Checks failing",
+  "f73f0112ae73e143": "Your review",
+  "a96d64f451f486ff": "Checks running",
+  "c4da46c1c7f9360f": "Review required",
+  "8bab2d861adc005b": "Ready to merge",
+  "6b283ade3bc91978": "Checks passing"
 }
