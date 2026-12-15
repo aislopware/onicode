@@ -9782,3 +9782,4 @@ eab2c642e1	take	test(web): keybindings search test resolves messages with mSourc
 d4af71b257	take	perf(shared): reuse paragraph cues across read-aloud word highlights (#56172)
 a7a0fe346b	take	fix(server): estimated Electron CPU time stays a whole number in resource telemetry (#56153)
 d49856000a	take	fix(web): keep the caret beside typed text when an inline chip wraps (#56161)
+ec85ed4938	take	perf(server): use native SetThreadExecutionState FFI for Windows KeepAwake (#56144)
