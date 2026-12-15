@@ -20,11 +20,11 @@ import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
-} from "./AcpAdapterV2.testkit.ts";
+} from "./AcpAdapter.testkit.ts";
 import {
   ACP_REGISTRY_DEFAULT_INSTANCE_ID,
   ACP_REGISTRY_PROVIDER,
-  makeAcpRegistryAdapterV2,
+  makeAcpRegistryAdapter,
 } from "@onicode/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
 
@@ -39,7 +39,7 @@ export function layerAcpRegistryProviderAdapterRegistryReplay(
     readonly replayGate?: ProviderReplayGate;
     /** The server always supplies these; the adapter follows ACP v2 work state only with them. */
     readonly continuationRequests?: Parameters<
-      typeof makeAcpRegistryAdapterV2
+      typeof makeAcpRegistryAdapter
     >[0]["continuationRequests"];
   } = {},
 ) {
@@ -62,7 +62,7 @@ export function layerAcpRegistryProviderAdapterRegistryReplay(
       const scriptPath = yield* path
         .fromFileUrl(new URL("../../../scripts/acp-replay-agent.ts", import.meta.url))
         .pipe(Effect.orDie);
-      const adapter = yield* makeAcpRegistryAdapterV2({
+      const adapter = yield* makeAcpRegistryAdapter({
         instanceId: ACP_REGISTRY_DEFAULT_INSTANCE_ID,
         settings: REPLAY_SETTINGS,
         environment: {},

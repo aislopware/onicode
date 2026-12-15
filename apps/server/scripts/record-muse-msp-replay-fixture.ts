@@ -15,7 +15,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 
-import * as MuseAdapterTestkit from "../src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts";
+import * as MuseAdapterTestkit from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
 import {
   connectMuseTransport,
   materializeMuseReplayWorkspace,
@@ -23,7 +23,7 @@ import {
   MUSE_PROVIDER_KIND,
   museRecordLabel,
   MuseOrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import {
   makeMuseEnvironment,

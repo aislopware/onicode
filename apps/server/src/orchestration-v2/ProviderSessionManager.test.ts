@@ -66,16 +66,16 @@ import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as SkillStore from "../skills/SkillStore.ts";
 import * as PluginService from "../plugins/PluginService.ts";
 import { EMPTY_PLUGIN_TOOLS, type PluginToolsSnapshot } from "../plugins/PluginMcpServers.ts";
-import { antigravityViewedIdlePolicy } from "./Adapters/AntigravityAdapterV2.ts";
+import { antigravityViewedIdlePolicy } from "./Adapters/AntigravityAdapter.ts";
 import {
-  ClaudeProviderCapabilitiesV2,
+  ClaudeProviderCapabilities,
   claudeViewedIdlePolicy,
-} from "./Adapters/ClaudeAdapterV2.ts";
+} from "./Adapters/ClaudeAdapter.ts";
 import {
   codexViewedIdlePolicy,
-  CodexProviderCapabilitiesV2,
+  CodexProviderCapabilities,
   normalizeCodexThreadLoadModelSelection,
-} from "./Adapters/CodexAdapterV2.ts";
+} from "./Adapters/CodexAdapter.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -290,7 +290,7 @@ const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
     }),
   ).pipe(Layer.provide(layerTestStores));
 
-const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilitiesV2;
+const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities;
 const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
   ...CodexCapabilities,
   sessions: {
@@ -307,7 +307,7 @@ interface TestProviderRuntimeState {
   readonly unloadedNativeThreadIds: ReadonlyArray<string>;
   readonly eventQueues: ReadonlyMap<
     string,
-    Queue.Queue<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>
+    Queue.Queue<ProviderAdapter.ProviderAdapterEvent, Cause.Done>
   >;
 }
 
@@ -330,7 +330,7 @@ const runtimePolicy = {
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: process.cwd(),
-} satisfies ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+} satisfies ProviderAdapter.ProviderAdapterRuntimePolicy;
 
 function makeProviderSession(input: {
   readonly providerSessionId: ProviderSessionId;
@@ -521,7 +521,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       ),
     ),
   );
-  return ProviderAdapter.ProviderAdapterV2.of({
+  return ProviderAdapter.ProviderAdapter.of({
     instanceId: ProviderInstanceId.make("codex"),
     driver: CODEX_DRIVER,
     viewedIdlePolicy: options.viewedIdlePolicy ?? codexViewedIdlePolicy,
@@ -556,7 +556,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           yield* Ref.update(options.mcpConfigs, (configs) => [...configs, mcpConfig]);
         }
         const now = yield* DateTime.now;
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
         let session: OrchestrationV2ProviderSession = {
           ...makeProviderSession({
             providerSessionId: input.providerSessionId,
@@ -672,7 +672,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           readThreadSnapshot: () => unimplemented("readThreadSnapshot unused in test"),
           rollbackThread: () => unimplemented("rollbackThread unused in test"),
           forkThread: () => unimplemented("forkThread unused in test"),
-        } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   });
 });
@@ -1825,7 +1825,7 @@ it.effect.each([
         Effect.provide(
           layerTest({
             state,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             viewedIdlePolicy: policy,
           }),
         ),
@@ -1971,7 +1971,7 @@ it.effect(
         Effect.provide(
           layerTest({
             state,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             viewedIdlePolicy: claudeViewedIdlePolicy,
             eventStreamsEnded,
             hostResourcesLayer,
@@ -2042,7 +2042,7 @@ it.effect(
         Effect.provide(
           layerTest({
             state,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             viewedIdlePolicy: claudeViewedIdlePolicy,
             hasPendingBackgroundWork: Ref.updateAndGet(probeCount, (n) => n + 1).pipe(
               Effect.andThen(Ref.get(backgroundWork)),
@@ -2168,7 +2168,7 @@ it.effect("ProviderSessionManagerV2 ends viewed idle retention early when policy
       Effect.provide(
         layerTest({
           state,
-          capabilities: ClaudeProviderCapabilitiesV2,
+          capabilities: ClaudeProviderCapabilities,
           viewedIdlePolicy: () => ({
             timeoutMs: 10 * 60_000,
             invalidated: Deferred.await(invalidated),
@@ -3343,7 +3343,7 @@ it.effect.each([
           name: string;
           providerThread: OrchestrationV2ProviderThread;
           selection: ModelSelection;
-          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+          policy: ProviderAdapter.ProviderAdapterRuntimePolicy;
         }>;
         for (const { name, providerThread, selection, policy } of reloadCases) {
           const before = (yield* Ref.get(state)).resumeCount;
@@ -3949,7 +3949,7 @@ it.effect(
             layerTest({
               state,
               idleTimeoutMs: 24 * 60 * 60 * 1_000,
-              capabilities: ClaudeProviderCapabilitiesV2,
+              capabilities: ClaudeProviderCapabilities,
               serverSettingsLayer: settingsLayer,
               upstreamMcpPoolLayer: makeTestUpstreamMcpPoolLayer({
                 prime: (threadId) => Ref.update(primed, (all) => [...all, threadId]),

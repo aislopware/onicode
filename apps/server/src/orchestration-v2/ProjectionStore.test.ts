@@ -59,7 +59,7 @@ import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
 import { findLatestTaskList } from "@onicode/shared/orchestrationV2TaskList";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -3222,7 +3222,7 @@ it.effect("stopping a settled thread's idle provider session keeps its updatedAt
       status: "ready" as const,
       cwd: "/workspace",
       model: modelSelection.model,
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
       createdAt,
       updatedAt: createdAt,
       lastError: null,
@@ -9351,7 +9351,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             status: "running",
             cwd: "/workspace",
             model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -12447,7 +12447,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         status: "ready" as const,
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -12752,7 +12752,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         status: "error" as const,
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: "provider process exited",
@@ -12895,7 +12895,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             status: "error",
             cwd: "/workspace",
             model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: updatedAt,
             updatedAt,
             lastError,

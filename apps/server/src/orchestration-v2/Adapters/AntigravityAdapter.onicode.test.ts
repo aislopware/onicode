@@ -1,4 +1,4 @@
-// Onicode-specific AntigravityAdapterV2 regression tests preserved across upstream AdapterHarness migration.
+// Onicode-specific AntigravityAdapter regression tests preserved across upstream AdapterHarness migration.
 // oxlint-disable effecttsgo/node-builtin-import -- Tests run the native status fixture on a loopback HTTP server.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -52,21 +52,21 @@ import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
-import { makeAcpAdapterV2 } from "@onicode/provider-acp/server/adapter";
+import { makeAcpAdapter } from "@onicode/provider-acp/server/adapter";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
-import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
+import { makeTurnInput } from "./AcpAdapter.testkit.ts";
 import type * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import {
-  type AntigravityAdapterV2Options,
-  type AntigravityAdapterV2RuntimeInput,
+  type AntigravityAdapterOptions,
+  type AntigravityAdapterRuntimeInput,
   makeAntigravityAcpAdapterFlavor,
-  makeAntigravityAdapterV2,
-} from "./AntigravityAdapterV2.ts";
+  makeAntigravityAdapter,
+} from "./AntigravityAdapter.ts";
 
 const flavor = makeAntigravityAcpAdapterFlavor({
   instanceId: ProviderInstanceId.make("antigravity-test"),
@@ -80,7 +80,7 @@ const flavor = makeAntigravityAcpAdapterFlavor({
   defaultModel: Effect.undefined,
 });
 
-describe("AntigravityAdapterV2 flavor", () => {
+describe("AntigravityAdapter flavor", () => {
   it.effect("loads Onicode as a profile plugin", () =>
     Effect.gen(function* () {
       assert.strictEqual(yield* flavor.onicodeDelivery!, "plugin");
@@ -121,7 +121,7 @@ describe("AntigravityAdapterV2 flavor", () => {
   });
 });
 
-describe("AntigravityAdapterV2 reads outside the thread's folders", () => {
+describe("AntigravityAdapter reads outside the thread's folders", () => {
   const threadId = ThreadId.make("thread-antigravity-reads");
   const readOf = (path: string): EffectAcpSchema.RequestPermissionRequest => ({
     sessionId: "session-1",
@@ -203,7 +203,7 @@ describe("AntigravityAdapterV2 reads outside the thread's folders", () => {
   );
 });
 
-describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)", () => {
+describe("AntigravityAdapter push hooks on a direct pull_request_create (#965)", () => {
   const threadId = ThreadId.make("thread-antigravity-push-hooks");
   const policy = {
     runtimeMode: "approval-required" as const,
@@ -325,10 +325,10 @@ describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)
   );
 });
 
-describe("AntigravityAdapterV2 run_code", () => {
+describe("AntigravityAdapter run_code", () => {
   const threadId = ThreadId.make("thread-antigravity-run-code");
   const READ = "return await oni.threads.read({ threadId: 't' });";
-  const fullAccess = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const fullAccess = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: "/workspace/repo",
@@ -452,7 +452,7 @@ describe("AntigravityAdapterV2 run_code", () => {
     Effect.gen(function* () {
       const decision = yield* flavor.onicodePermission!({
         threadId,
-        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({ ...fullAccess, ...policy }),
+        policy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({ ...fullAccess, ...policy }),
         request: titled(READ),
       });
       assert.strictEqual(decision?._tag, expected);
@@ -505,7 +505,7 @@ describe("AntigravityAdapterV2 run_code", () => {
       assert.isTrue(flavor.claimsPermission?.(unread));
       const decision = yield* flavor.onicodePermission!({
         threadId,
-        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({ ...fullAccess, ...policy }),
+        policy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({ ...fullAccess, ...policy }),
         request: unread,
       });
       assert.strictEqual(decision?._tag, expected);
@@ -597,7 +597,7 @@ const layerSession = Layer.mergeAll(
   TestProviderHost.layer(),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-describe("AntigravityAdapterV2 profile MCP wait", () => {
+describe("AntigravityAdapter profile MCP wait", () => {
   it.live.each(["ready", "stopped"] as const)(
     "serializes a concurrent steer behind the initial prompt's profile MCP wait when $0",
     (outcome) =>
@@ -721,7 +721,7 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
   );
 });
 
-describe("AntigravityAdapterV2 plugin route", () => {
+describe("AntigravityAdapter plugin route", () => {
   const threadId = ThreadId.make("thread-antigravity-plugin");
   const startPluginRuntime = Effect.fnUntraced(function* (
     profileDirectory: string,
@@ -918,7 +918,7 @@ describe("AntigravityAdapterV2 plugin route", () => {
   );
 });
 
-describe("AntigravityAdapterV2 html_render pages", () => {
+describe("AntigravityAdapter html_render pages", () => {
   it.effect("surfaces generated and viewed image paths", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -931,7 +931,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-send-and-images-test");
       const threadId = ThreadId.make("thread-antigravity-send-and-images");
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* makeAntigravityAdapter({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
@@ -1006,7 +1006,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: process.cwd(),
@@ -1086,7 +1086,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         const lateErrorText = "Late explicit error.";
         const unfinishedText = "Still running when turn ended.";
         const largeShot = "A".repeat(12 * 1024 * 1024);
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
@@ -1306,7 +1306,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
         });
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -1444,9 +1444,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     /** The first prompt waits here after its initial updates, before its last reply. */
     readonly afterInitialToolCalls?: Effect.Effect<void>;
-    readonly isRuntimeOutdated?: AntigravityAdapterV2Options["isRuntimeOutdated"];
+    readonly isRuntimeOutdated?: AntigravityAdapterOptions["isRuntimeOutdated"];
     readonly credentialRotation?: Parameters<
-      typeof makeAcpAdapterV2
+      typeof makeAcpAdapter
     >[0]["flavor"]["credentialRotation"];
     readonly promptCapabilities?: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
     /** The host offers no continuation runs, so post-settle wakes are off. */
@@ -1514,8 +1514,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   }> = [];
   const steered = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
-  let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
-  let outgoingResponse: AntigravityAdapterV2RuntimeInput["onOutgoingResponse"];
+  let terminate: AntigravityAdapterRuntimeInput["onTermination"];
+  let outgoingResponse: AntigravityAdapterRuntimeInput["onOutgoingResponse"];
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
@@ -1526,7 +1526,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const threadId = ThreadId.make("thread-antigravity-wake");
   const selfInvocation = yield* resolveSelfInvocation();
   const profileDirectory = options?.profileDirectory ?? detachedChildProfile;
-  const adapterOptions: AntigravityAdapterV2Options = {
+  const adapterOptions: AntigravityAdapterOptions = {
     instanceId,
     selfInvocation,
     ...(options?.withoutContinuation === true
@@ -1684,8 +1684,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         });
   const adapter =
     baseFlavor === undefined
-      ? yield* makeAntigravityAdapterV2(adapterOptions)
-      : yield* makeAcpAdapterV2({
+      ? yield* makeAntigravityAdapter(adapterOptions)
+      : yield* makeAcpAdapter({
           instanceId,
           flavor: {
             ...baseFlavor,
@@ -1760,7 +1760,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
           },
         });
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: options?.runtimeMode ?? "full-access",
     interactionMode: "default",
     cwd: process.cwd(),
@@ -1772,14 +1772,14 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     modelSelection,
     runtimePolicy,
   });
-  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* session.events.pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped,
   );
-  const until = (done: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+  const until = (done: (event: ProviderAdapter.ProviderAdapterEvent) => boolean) =>
     Effect.gen(function* () {
-      const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const seen: Array<ProviderAdapter.ProviderAdapterEvent> = [];
       while (true) {
         const event = yield* Queue.take(events);
         seen.push(event);
@@ -1881,7 +1881,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   };
 });
 
-describe("AntigravityAdapterV2 work after the prompt ends", () => {
+describe("AntigravityAdapter work after the prompt ends", () => {
   // A background command can finish while the initial prompt's final reply is still in flight,
   // so the tool is already `completed` when session/prompt returns end_turn while its wake sits
   // unread in the inbox.
@@ -2164,7 +2164,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       });
       const opened = yield* openSessionWithRunningCommand({}, profile);
       const { usage, send, startTurn, until } = opened;
-      const subagents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+      const subagents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
         events.flatMap((event) => (event.type === "subagent.updated" ? [event.subagent] : []));
       yield* startTurn(1, false);
       const firstTurn = yield* until((event) => event.type === "turn.terminal");
@@ -2322,7 +2322,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           until,
           throughPromptSettled,
         } = opened;
-        const subagents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        const subagents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
           events.flatMap((event) => (event.type === "subagent.updated" ? [event.subagent] : []));
 
         yield* startTurn(1, false);
@@ -2690,14 +2690,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   describe("deferred mid-turn prompt steers", () => {
-    const steerEvents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+    const steerEvents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
       events.flatMap((event) =>
         event.type === "steer.updated"
           ? [[event.messageId, event.status, event.atPromptStart ?? false] as const]
           : [],
       );
 
-    const finalAssistantTexts = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+    const finalAssistantTexts = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
       events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.type === "assistant_message" &&
@@ -2707,7 +2707,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       );
 
     const completedAssistantTexts = (
-      events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+      events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
     ) =>
       events.flatMap((event) =>
         event.type === "turn_item.updated" &&
@@ -6075,7 +6075,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 });
 
-describe("AntigravityAdapterV2 subagent reads", () => {
+describe("AntigravityAdapter subagent reads", () => {
   it.effect("completes a read Onicode served when the agent later fails it with a step error", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -6103,7 +6103,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-subagent-reads-test");
       const threadId = ThreadId.make("thread-antigravity-subagent-reads");
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* makeAntigravityAdapter({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
@@ -6186,7 +6186,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: workspace,
@@ -6283,7 +6283,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
   );
 });
 
-describe("AntigravityAdapterV2 extra roots and context window", () => {
+describe("AntigravityAdapter extra roots and context window", () => {
   it.effect(
     "allows fs/read_text_file inside runtimePolicy.workspace.extraRoots and blocks escapes",
     () =>
@@ -6298,7 +6298,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
         let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
         const instanceId = ProviderInstanceId.make("antigravity-extra-roots-test");
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
@@ -6338,7 +6338,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
         yield* fileSystem.writeFileString(outsideFile, "secret");
 
         const threadId = ThreadId.make("thread-antigravity-extra-roots");
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: workspace,
@@ -6356,7 +6356,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
           modelSelection,
           runtimePolicy,
         });
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* session.events.pipe(
           Stream.runForEach((event) => Queue.offer(events, event)),
           Effect.forkScoped,
@@ -6386,7 +6386,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
         assert.isTrue(Exit.isFailure(linkedRead));
 
         // Updating workspace extraRoots on a later turn takes effect without restarting the runtime.
-        const updatedPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const updatedPolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: workspace,
@@ -6432,7 +6432,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
       let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-context-window-test");
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* makeAntigravityAdapter({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
@@ -6460,7 +6460,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
       });
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-ag-ctx-" });
       const threadId = ThreadId.make("thread-antigravity-context-window");
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
@@ -6580,7 +6580,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
         const releasePrompt2 = yield* Deferred.make<void>();
         let promptCallCount = 0;
         const instanceId = ProviderInstanceId.make("antigravity-live-model-switch-test");
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
@@ -6642,7 +6642,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
         });
         const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-ag-live-" });
         const threadId = ThreadId.make("thread-antigravity-live-model");
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: workspace,
@@ -6658,7 +6658,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
           modelSelection: initialSelection,
           runtimePolicy,
         });
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* session.events.pipe(
           Stream.runForEach((event) => Queue.offer(events, event)),
           Effect.forkScoped,
@@ -6752,7 +6752,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
   );
 });
 
-describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
+describe("AntigravityAdapter permission denial turn abort recovery", () => {
   it.effect(
     "resumes immediately when a policy-denied read_file makes agy abort with end_turn, even if a pre-denial parallel tool completes",
     () =>
@@ -6778,7 +6778,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
         let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
         const promptTexts: Array<string> = [];
         const permissionOutcomes: Array<EffectAcpSchema.RequestPermissionResponse> = [];
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
@@ -6880,7 +6880,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
           defaultModel: Effect.undefined,
         });
 
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -6959,7 +6959,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
         let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
         let promptCount = 0;
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
@@ -7011,7 +7011,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
           defaultModel: Effect.undefined,
         });
 
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -7103,7 +7103,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
           | "cancel-status-6"
           | "cancel-with-buffered-thought" = "abort-on-deny";
         const promptTexts: Array<string> = [];
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId,
           profileDirectory,
           selfInvocation: yield* resolveSelfInvocation(),
@@ -7220,7 +7220,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
           defaultModel: Effect.undefined,
         });
 
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -7232,14 +7232,14 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
           modelSelection,
           runtimePolicy,
         });
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* session.events.pipe(
           Stream.runForEach((event) => Queue.offer(events, event)),
           Effect.forkScoped,
         );
         const takeUntilTerminal = (decision: "decline" | "cancel") =>
           Effect.gen(function* () {
-            const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            const seen: Array<ProviderAdapter.ProviderAdapterEvent> = [];
             while (true) {
               const event = yield* Queue.take(events);
               seen.push(event);
@@ -7374,7 +7374,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
         let writeNativeLog = true;
         const promptTexts: Array<string> = [];
 
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId,
           profileDirectory,
           selfInvocation: yield* resolveSelfInvocation(),
@@ -7475,7 +7475,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
           defaultModel: Effect.undefined,
         });
 
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -7487,7 +7487,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
           modelSelection,
           runtimePolicy,
         });
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* session.events.pipe(
           Stream.runForEach((event) => Queue.offer(events, event)),
           Effect.forkScoped,
@@ -7514,10 +7514,10 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
             });
             yield* session.startTurn(turnInput);
             yield* Deferred.await(prompt1Entered);
-            const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            const seen: Array<ProviderAdapter.ProviderAdapterEvent> = [];
             let providerTurnId:
               | Extract<
-                  ProviderAdapter.ProviderAdapterV2Event,
+                  ProviderAdapter.ProviderAdapterEvent,
                   { type: "provider_turn.updated" }
                 >["providerTurn"]["id"]
               | undefined;
@@ -7592,7 +7592,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
   );
 });
 
-describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
+describe("AntigravityAdapter mid-turn restart recovery", () => {
   const writePlannerStep = (
     databasePath: string,
     index: number,
@@ -8384,7 +8384,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           withProcess: <A, E, R>(_stop: Effect.Effect<void>, task: Effect.Effect<A, E, R>) => task,
           defaultModel: Effect.undefined,
         };
-        const withProfile = yield* makeAntigravityAdapterV2({
+        const withProfile = yield* makeAntigravityAdapter({
           ...baseOptions,
           profileDirectory: "/tmp/antigravity-profile",
         });
@@ -8392,7 +8392,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         assert.isTrue(withProfileCaps.turns.supportsActiveSteering);
         assert.isTrue(withProfileCaps.turns.activeSteeringConfirmsRead);
 
-        const withoutProfile = yield* makeAntigravityAdapterV2(baseOptions);
+        const withoutProfile = yield* makeAntigravityAdapter(baseOptions);
         const withoutProfileCaps = yield* withoutProfile.getCapabilities();
         assert.isTrue(withoutProfileCaps.turns.supportsActiveSteering);
         assert.isUndefined(withoutProfileCaps.turns.activeSteeringConfirmsRead);

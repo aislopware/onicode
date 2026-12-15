@@ -28,7 +28,7 @@ import type { ProviderTextGeneration } from "@onicode/provider-core/server/textG
 
 import { CommandCodeSettings } from "../settings.ts";
 import { COMMAND_CODE_DRIVER_KIND, EMPTY_COMMAND_CODE_CATALOG } from "./acpSupport.ts";
-import { type CommandCodeAdapterV2DriverEnv, makeCommandCodeAdapterV2Driver } from "./adapter.ts";
+import { type CommandCodeAdapterDriverEnv, makeCommandCodeAdapterDriver } from "./adapter.ts";
 import {
   buildInitialCommandCodeProviderSnapshot,
   checkCommandCodeProviderStatus,
@@ -61,7 +61,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
 })();
 
 export type CommandCodeDriverEnv =
-  | CommandCodeAdapterV2DriverEnv
+  | CommandCodeAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | ProviderHost.ProviderHost;
@@ -153,7 +153,7 @@ export const CommandCodeDriver: ProviderDriver<CommandCodeSettings, CommandCodeD
       ),
     );
 
-    const orchestrationAdapter = yield* makeCommandCodeAdapterV2Driver(catalog)
+    const orchestrationAdapter = yield* makeCommandCodeAdapterDriver(catalog)
       .create({
         instanceId,
         displayName,

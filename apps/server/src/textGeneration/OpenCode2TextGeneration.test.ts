@@ -11,7 +11,7 @@ import { TestClock } from "effect/testing";
 
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
-import * as OpenCode2AdapterV2Testkit from "../orchestration-v2/Adapters/OpenCode2AdapterV2.testkit.ts";
+import * as OpenCode2AdapterTestkit from "../orchestration-v2/Adapters/OpenCode2Adapter.testkit.ts";
 import * as OpenCode2Server from "@onicode/provider-opencode/server/v2/OpenCode2Server";
 import * as OpenCode2TextGeneration from "@onicode/provider-opencode/server/v2/textGeneration";
 import { OPENCODE2_TITLE_GENERATION } from "./OpenCode2TextGeneration.fixture.ts";
@@ -49,10 +49,10 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
         yield* fileSystem.writeFile(screenshotPath, validPng);
         yield* fileSystem.writeFileString(host.resolveAttachmentPath(unsupported)!, "<svg/>");
         const prompts: Array<unknown> = [];
-        const server = yield* OpenCode2AdapterV2Testkit.replayServer(
+        const server = yield* OpenCode2AdapterTestkit.replayServer(
           {
             provider: "opencode",
-            protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+            protocol: OpenCode2AdapterTestkit.OPENCODE2_HTTP_PROTOCOL,
             version: "2.0.18",
             scenario: "opencode2_title_generation",
             entries: [...OPENCODE2_TITLE_GENERATION, { type: "runtime_exit", status: "success" }],
@@ -87,10 +87,10 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       const [subscribe, connected, create, created] = OPENCODE2_TITLE_GENERATION;
       const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
       const prompted = yield* Deferred.make<void>();
-      const server = yield* OpenCode2AdapterV2Testkit.replayServer(
+      const server = yield* OpenCode2AdapterTestkit.replayServer(
         {
           provider: "opencode",
-          protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+          protocol: OpenCode2AdapterTestkit.OPENCODE2_HTTP_PROTOCOL,
           version: "2.0.18",
           scenario: "opencode2_title_generation_stalled",
           entries: [
@@ -154,9 +154,9 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
         (entry) => "label" in entry && entry.label === "session.execution.started",
       );
       const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
-      const server = yield* OpenCode2AdapterV2Testkit.replayServer({
+      const server = yield* OpenCode2AdapterTestkit.replayServer({
         provider: "opencode",
-        protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+        protocol: OpenCode2AdapterTestkit.OPENCODE2_HTTP_PROTOCOL,
         version: "2.0.18",
         scenario: "opencode2_title_generation_free_limit",
         entries: [

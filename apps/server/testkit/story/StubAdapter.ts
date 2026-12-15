@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilitiesV2 } from "../../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapter.ts";
 import type { Calls } from "./Calls.ts";
 
 export interface StoryProviderConfig {
@@ -41,8 +41,8 @@ export interface StoryProviderConfig {
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly continuationKey?: string;
-  readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
-  readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
+  readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
+  readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -54,15 +54,15 @@ export interface StubTurn {
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly runId: RunId;
-  readonly attemptId: ProviderAdapter.ProviderAdapterV2TurnInput["attemptId"];
+  readonly attemptId: ProviderAdapter.ProviderAdapterTurnInput["attemptId"];
   readonly rootNodeId: NodeId;
   readonly ordinal: number;
   readonly runOrdinal: number;
   readonly startedAt: DateTime.Utc;
   /** Ending or failing it ends the session's event stream, as a provider process exit does. */
   readonly session: Queue.Queue<
-    ProviderAdapter.ProviderAdapterV2Event,
-    ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+    ProviderAdapter.ProviderAdapterEvent,
+    ProviderAdapter.ProviderAdapterError | Cause.Done
   >;
   /** The turn this one replaced on the thread, so a story can replay its late events. */
   readonly previous: StubTurn | undefined;
@@ -70,11 +70,11 @@ export interface StubTurn {
 }
 
 const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCapabilities => ({
-  ...CodexProviderCapabilitiesV2,
+  ...CodexProviderCapabilities,
   ...config.capabilities,
-  sessions: { ...CodexProviderCapabilitiesV2.sessions, ...config.capabilities?.sessions },
-  threads: { ...CodexProviderCapabilitiesV2.threads, ...config.capabilities?.threads },
-  turns: { ...CodexProviderCapabilitiesV2.turns, ...config.capabilities?.turns },
+  sessions: { ...CodexProviderCapabilities.sessions, ...config.capabilities?.sessions },
+  threads: { ...CodexProviderCapabilities.threads, ...config.capabilities?.threads },
+  turns: { ...CodexProviderCapabilities.turns, ...config.capabilities?.turns },
 });
 
 /** A provider whose every operation parks as a pending call until the story answers it. */
@@ -83,7 +83,7 @@ export const make = (input: {
   readonly config: StoryProviderConfig;
   readonly calls: Calls;
   readonly turns: Map<ThreadId, StubTurn>;
-}): ProviderAdapter.ProviderAdapterV2["Service"] => {
+}): ProviderAdapter.ProviderAdapter["Service"] => {
   const { calls, turns } = input;
   const instanceId = ProviderInstanceId.make(input.key);
   const driver = ProviderDriverKind.make(input.config.driver ?? input.key);
@@ -117,8 +117,8 @@ export const make = (input: {
       }
       const now = yield* DateTime.now;
       const events = yield* Queue.unbounded<
-        ProviderAdapter.ProviderAdapterV2Event,
-        ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+        ProviderAdapter.ProviderAdapterEvent,
+        ProviderAdapter.ProviderAdapterError | Cause.Done
       >();
       const threadOf = (providerThread: OrchestrationV2ProviderThread) => ({
         ...base,
@@ -154,8 +154,8 @@ export const make = (input: {
 
       const rememberTurn = (
         turn:
-          | ProviderAdapter.ProviderAdapterV2TurnInput
-          | ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+          | ProviderAdapter.ProviderAdapterTurnInput
+          | ProviderAdapter.ProviderAdapterResumeTurnInput,
         startedAt: DateTime.Utc,
       ) => {
         const replaced = turns.get(turn.threadId);
@@ -211,7 +211,7 @@ export const make = (input: {
         ...(input.config.supportsResumeTurn
           ? {
               resumeTurn: Effect.fn("Story.StubAdapter.resumeTurn")(function* (
-                turn: ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+                turn: ProviderAdapter.ProviderAdapterResumeTurnInput,
               ) {
                 const startedAt = yield* DateTime.now;
                 yield* calls.suspend("resumeTurn", threadOf(turn.providerThread));

@@ -294,15 +294,12 @@ export interface ProviderSessionManagerV2Shape {
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
     readonly modelSelection: ModelSelection;
-    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly expectedDriver?: ProviderDriverKind;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
-  }) => Effect.Effect<
-    ProviderAdapter.ProviderAdapterV2SessionRuntime,
-    ProviderSessionManagerV2Error
-  >;
+  }) => Effect.Effect<ProviderAdapter.ProviderAdapterSessionRuntime, ProviderSessionManagerV2Error>;
   /** Refuses, before any workspace change, a session `open` would refuse for its driver. */
   readonly checkCompatible: (input: {
     readonly providerSessionId: ProviderSessionId;
@@ -312,7 +309,7 @@ export interface ProviderSessionManagerV2Shape {
   readonly get: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<
-    Option.Option<ProviderAdapter.ProviderAdapterV2SessionRuntime>,
+    Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>,
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
@@ -390,7 +387,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly threadId: ThreadId;
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
-    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   }) => Effect.Effect<void>;
   /**
    * Re-reads the thread's MCP servers into code mode's pool after its tool switches changed; false
@@ -415,8 +412,8 @@ interface LiveSessionEntry {
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
   readonly viewedIdlePolicy: ProviderAdapter.ViewedIdlePolicy | undefined;
-  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
-  readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
+  readonly exposedRuntime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, SessionSubscriber>>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
@@ -445,14 +442,14 @@ interface IdleThreadUnload {
 
 interface SessionSubscriber {
   readonly queue: Queue.Queue<ProviderSessionEventSignal, Cause.Done>;
-  readonly accept: ((event: ProviderAdapter.ProviderAdapterV2Event) => boolean) | undefined;
+  readonly accept: ((event: ProviderAdapter.ProviderAdapterEvent) => boolean) | undefined;
 }
 
 type ProviderSessionEventSignal =
-  | { readonly type: "event"; readonly event: ProviderAdapter.ProviderAdapterV2Event }
+  | { readonly type: "event"; readonly event: ProviderAdapter.ProviderAdapterEvent }
   | {
       readonly type: "failure";
-      readonly cause: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
+      readonly cause: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
     };
 
 export interface ProviderSessionManagerV2LayerOptions {
@@ -477,7 +474,7 @@ function sessionKey(providerSessionId: ProviderSessionId): string {
 }
 
 function sessionScopedArtifactThreadId(
-  event: ProviderAdapter.ProviderAdapterV2Event,
+  event: ProviderAdapter.ProviderAdapterEvent,
 ): ThreadId | undefined {
   switch (event.type) {
     case "provider_thread.updated":
@@ -557,7 +554,7 @@ function makeReportedTurnItems() {
 
 function providerThreadRuntimeKey(
   providerThread: Parameters<
-    ProviderAdapter.ProviderAdapterV2SessionRuntime["resumeThread"]
+    ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]
   >[0]["providerThread"],
 ): string {
   const nativeThreadRef = providerThread.nativeThreadRef;
@@ -578,12 +575,12 @@ function isLoadKeyFor(
 }
 
 function providerThreadLoadKey(input: {
-  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly providerThread: Parameters<
-    ProviderAdapter.ProviderAdapterV2SessionRuntime["resumeThread"]
+    ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]
   >[0]["providerThread"];
   readonly modelSelection?: ModelSelection;
-  readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
 }): string {
   const modelSelection =
     input.modelSelection === undefined
@@ -685,7 +682,7 @@ export const layerWithOptions = (
       const skillInstructionsText = Effect.fn("ProviderSessionManagerV2.withSkillInstructions")(
         function* (
           driver: string,
-          input: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "message"> & {
+          input: Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "message"> & {
             readonly inlineContextLength?: number | undefined;
           },
         ) {
@@ -701,7 +698,7 @@ export const layerWithOptions = (
       );
       /** Turns and steers alike: a skill named in a steer must not arrive as a bare `$name`. */
       const withSkillInstructions = <
-        I extends Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "message"> & {
+        I extends Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "message"> & {
           readonly inlineContextLength?: number | undefined;
         },
       >(
@@ -1097,7 +1094,7 @@ export const layerWithOptions = (
       };
       type IdleReleaseTrigger = "timeout" | "update" | "elevated" | "severe";
       const awaitMemoryPressure = (
-        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         providerThreadId: ProviderThreadId | undefined,
         minLevel: "elevated" | "severe",
       ): Effect.Effect<"elevated" | "severe"> =>
@@ -1136,7 +1133,7 @@ export const layerWithOptions = (
             ),
           );
       const checkWhenIdle = Effect.fnUntraced(function* (
-        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         check: (trigger: IdleReleaseTrigger) => Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
         requestIdleRelease?: Deferred.Deferred<void>,
@@ -1384,7 +1381,7 @@ export const layerWithOptions = (
       /** Each thread's {@link skillInputsKey} when its tools were last read. */
       const preparedSkillInputs = new Map<ThreadId, string>();
       /** Exclusive runtimes still running skills or plugins their threads have since changed. */
-      const skillsRestartPending = new WeakSet<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
+      const skillsRestartPending = new WeakSet<ProviderAdapter.ProviderAdapterSessionRuntime>();
       /** The parts of a session's tools a provider only reads when its process or thread starts. */
       const sessionSkillsKey = (tools: McpProviderSessionTools | undefined) =>
         JSON.stringify([
@@ -1633,7 +1630,7 @@ export const layerWithOptions = (
       // The pump sees every text chunk. Reject unrelated snapshots before waking other runs.
       const publishToSubscribers = Effect.fnUntraced(function* (
         subscribers: LiveSessionEntry["eventSubscribers"],
-        event: ProviderAdapter.ProviderAdapterV2Event,
+        event: ProviderAdapter.ProviderAdapterEvent,
       ) {
         const signal = { type: "event", event } as const;
         for (const { queue, accept } of (yield* Ref.get(subscribers)).values()) {
@@ -1645,7 +1642,7 @@ export const layerWithOptions = (
         entry: LiveSessionEntry,
         detail: string,
         afterDrain: Effect.Effect<void>,
-        cause?: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>,
+        cause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>,
         detachedThreadId?: ThreadId,
       ) {
         const error = new ProviderAdapter.ProviderAdapterEventStreamError({
@@ -1699,7 +1696,7 @@ export const layerWithOptions = (
       const writeProviderSessionEvents = Effect.fn(
         "ProviderSessionManager.writeProviderSessionEvents",
       )(function* (input: {
-        readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
         readonly threadIds: Iterable<ThreadId>;
         readonly type: "provider-session.attached" | "provider-session.updated";
         readonly payload: OrchestrationV2ProviderSession;
@@ -1732,7 +1729,7 @@ export const layerWithOptions = (
 
       const writeIdleDetachEvent = Effect.fn("ProviderSessionManager.writeIdleDetachEvent")(
         function* (input: {
-          readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+          readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
           readonly threadId: ThreadId;
         }) {
           const now = yield* DateTime.now;
@@ -2505,7 +2502,7 @@ export const layerWithOptions = (
         readonly keepIfBusyOtherThan?: ReadonlyArray<ProviderThreadId>;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
-        readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
+        readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
         readonly onRemoved?: () => void;
       };
 
@@ -2949,7 +2946,7 @@ export const layerWithOptions = (
       const removeThreadAttachment = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
-        readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
@@ -2991,7 +2988,7 @@ export const layerWithOptions = (
       const forgetProviderThreadLoaded = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
-        readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
@@ -3031,7 +3028,7 @@ export const layerWithOptions = (
         readonly providerInstanceId: ProviderInstanceId;
       }) =>
         Effect.suspend(() => {
-          let attachedTo: ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined;
+          let attachedTo: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
           let preparedForCleanup: PreparedMcpCredential | undefined;
           let reservationDropped = false;
           const dropReservation = () => {
@@ -3126,7 +3123,7 @@ export const layerWithOptions = (
       const markBusy = (
         providerSessionId: ProviderSessionId,
         turnKey: string,
-        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
       ) =>
         withActivityError(
           providerSessionId,
@@ -3341,8 +3338,8 @@ export const layerWithOptions = (
       )(function* (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
-        readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
-        readonly unloadThread: ProviderAdapter.ProviderAdapterV2SessionRuntime["unloadThread"];
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
+        readonly unloadThread: ProviderAdapter.ProviderAdapterSessionRuntime["unloadThread"];
         readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
         /** Unloading kills background terminals, so a handoff keeps a busy child loaded. */
         readonly keepWithPendingWork: boolean;
@@ -3699,7 +3696,7 @@ export const layerWithOptions = (
         function* (
           subscribers: LiveSessionEntry["eventSubscribers"],
           accept?: SessionSubscriber["accept"],
-        ): Effect.fn.Return<ProviderAdapter.ProviderAdapterV2EventSubscription> {
+        ): Effect.fn.Return<ProviderAdapter.ProviderAdapterEventSubscription> {
           const queue = yield* Queue.unbounded<ProviderSessionEventSignal, Cause.Done>();
           const subscriberId = yield* Ref.getAndUpdate(nextSubscriberId, (value) => value + 1);
           yield* Ref.update(subscribers, (current) => {
@@ -3737,14 +3734,14 @@ export const layerWithOptions = (
             ),
             Stream.ensuring(close),
           );
-          return { events, close } satisfies ProviderAdapter.ProviderAdapterV2EventSubscription;
+          return { events, close } satisfies ProviderAdapter.ProviderAdapterEventSubscription;
         },
       );
 
       const decorateRuntime = (
-        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         eventSubscribers: LiveSessionEntry["eventSubscribers"],
-      ): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
+      ): ProviderAdapter.ProviderAdapterSessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
         const subscribeEvents = (accept?: SessionSubscriber["accept"]) =>
           makeEventSubscription(eventSubscribers, accept);
@@ -3761,7 +3758,7 @@ export const layerWithOptions = (
         // A start, continuation or compaction keeps the session busy until its turn.terminal.
         const busyTurn = <E>(
           input: Pick<
-            ProviderAdapter.ProviderAdapterV2TurnInput,
+            ProviderAdapter.ProviderAdapterTurnInput,
             "threadId" | "providerThread" | "runOrdinal" | "runId"
           >,
           run: () => Effect.Effect<void, E>,
@@ -3954,7 +3951,7 @@ export const layerWithOptions = (
           ...(runtime.resumeTurn === undefined
             ? {}
             : {
-                resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
+                resumeTurn: (input: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
                   busyTurn(input, () =>
                     runtime.resumeTurn!(input).pipe(
                       turnMetrics("resume", input.modelSelection.model),
@@ -3964,7 +3961,7 @@ export const layerWithOptions = (
           ...(runtime.compactThread === undefined
             ? {}
             : {
-                compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                compactThread: (input: ProviderAdapter.ProviderAdapterTurnInput) =>
                   busyTurn(input, () =>
                     runtime.compactThread!(input).pipe(
                       turnMetrics("compact", input.modelSelection.model),
@@ -4023,7 +4020,7 @@ export const layerWithOptions = (
         function* (
           entry: LiveSessionEntry,
           event: Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { readonly type: "provider_session.updated" }
           >,
         ) {
@@ -4058,7 +4055,7 @@ export const layerWithOptions = (
         // Claude and Pi keep the retry row running while a recovered reply streams, so any
         // event on the retry's thread counts as the provider being alive.
         const activeSinceCheck = new Set<ProviderTurnId>();
-        const noteThreadActivity = (event: ProviderAdapter.ProviderAdapterV2Event) => {
+        const noteThreadActivity = (event: ProviderAdapter.ProviderAdapterEvent) => {
           if (runningRetries.size === 0) return;
           const threadId =
             event.type === "turn_item.updated"
@@ -4126,9 +4123,9 @@ export const layerWithOptions = (
           return fiber === undefined ? Effect.void : Fiber.interrupt(fiber);
         };
         const trackProviderRetry = (
-          event: ProviderAdapter.ProviderAdapterV2Event,
+          event: ProviderAdapter.ProviderAdapterEvent,
         ): {
-          readonly event: ProviderAdapter.ProviderAdapterV2Event;
+          readonly event: ProviderAdapter.ProviderAdapterEvent;
           readonly armed?: ProviderRetryItem;
           readonly settled?: ProviderTurnId;
         } => {
@@ -4244,11 +4241,11 @@ export const layerWithOptions = (
         );
 
       const nativeSubagentParentsByRuntime = new WeakMap<
-        ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        ProviderAdapter.ProviderAdapterSessionRuntime,
         Map<ThreadId, ThreadId>
       >();
       const nativeSubagentParentsFor = (
-        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
       ) => {
         let parents = nativeSubagentParentsByRuntime.get(runtime);
         if (parents === undefined) {
@@ -4304,8 +4301,8 @@ export const layerWithOptions = (
         let lastSessionStatus = entry.runtime.providerSession.status;
         const retryStalls = makeRetryStallWatch(entry);
         const handleEvent = (
-          nativeEvent: ProviderAdapter.ProviderAdapterV2Event,
-        ): Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> => {
+          nativeEvent: ProviderAdapter.ProviderAdapterEvent,
+        ): Effect.Effect<void, ProviderAdapter.ProviderAdapterError> => {
           if (shutdownSignal.received) return Effect.void;
           // Live output bypasses persistence and subscribers so floods cannot delay domain events.
           if (nativeEvent.type === "command_output.delta") {
@@ -4838,7 +4835,7 @@ export const layerWithOptions = (
                 }),
                 (claimed) =>
                   claimed === undefined
-                    ? Effect.succeed<ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined>(
+                    ? Effect.succeed<ProviderAdapter.ProviderAdapterSessionRuntime | undefined>(
                         undefined,
                       )
                     : Effect.gen(function* () {
@@ -5145,7 +5142,7 @@ export const layerWithOptions = (
           readonly providerThreadId: ProviderThreadId;
           readonly runOrdinal: number;
         },
-        heldRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined,
+        heldRuntime: ProviderAdapter.ProviderAdapterSessionRuntime | undefined,
       ) =>
         heldRuntime === undefined
           ? Effect.void
@@ -5218,7 +5215,7 @@ export const layerWithOptions = (
           function* (providerSessionId) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
             if (entry === undefined) {
-              return Option.none<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
+              return Option.none<ProviderAdapter.ProviderAdapterSessionRuntime>();
             }
             yield* touchActivity(providerSessionId, { deferPressure: true });
             return Option.some(entry.exposedRuntime);

@@ -14,7 +14,7 @@ import {
   makeClaudeQueryOptions,
   makeClaudeUserMessage,
   type ClaudeAgentSdkQueryOptions,
-} from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import { makeCheckpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
 

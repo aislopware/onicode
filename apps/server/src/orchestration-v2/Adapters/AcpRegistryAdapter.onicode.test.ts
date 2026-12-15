@@ -1,4 +1,4 @@
-// Onicode-specific AcpRegistryAdapterV2 regression tests preserved across upstream AdapterHarness migration.
+// Onicode-specific AcpRegistryAdapter regression tests preserved across upstream AdapterHarness migration.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -39,12 +39,12 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
-import { decodeAcpReplayTranscript, makeAcpReplayRuntime } from "./AcpAdapterV2.testkit.ts";
+import { decodeAcpReplayTranscript, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { AcpRegistryDriver } from "@onicode/provider-acp-registry/server";
 import {
   ACP_REGISTRY_PROVIDER,
-  makeAcpRegistryAdapterV2,
+  makeAcpRegistryAdapter,
 } from "@onicode/provider-acp-registry/testing";
 
 const decodeAcpRegistryAdapterSettings = Schema.decodeUnknownEffect(AcpRegistryDriver.configSchema);
@@ -292,12 +292,12 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
       );
     },
   };
-  const adapter = yield* makeAcpRegistryAdapterV2(adapterOptions).pipe(
+  const adapter = yield* makeAcpRegistryAdapter(adapterOptions).pipe(
     Effect.provide(layerInjectedRuntimeCatalog),
   );
   const threadId = ThreadId.make("thread-claude-lifecycle");
   const modelSelection = { instanceId, model: "default" } as const;
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: replayDir,
@@ -315,7 +315,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
       "Claude ACP v2 must report background work after foreground idle",
     );
   }
-  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* runtime.events.pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped,
@@ -325,7 +325,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   const turnInput = (
     ordinal: number,
     options: { readonly continuation?: boolean } = {},
-  ): ProviderAdapter.ProviderAdapterV2TurnInput => ({
+  ): ProviderAdapter.ProviderAdapterTurnInput => ({
     appThread: {
       createdBy: "user",
       creationSource: "web",
@@ -367,9 +367,9 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
     modelSelection,
     runtimePolicy,
   });
-  const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+  const until = (predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean) =>
     Effect.gen(function* () {
-      const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const seen: Array<ProviderAdapter.ProviderAdapterEvent> = [];
       while (true) {
         const event = yield* Queue.take(events);
         seen.push(event);
@@ -410,7 +410,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   };
 });
 
-describe("AcpRegistryAdapterV2", () => {
+describe("AcpRegistryAdapter", () => {
   it.effect("gives HTTP-capable agents Onicode's MCP server over HTTP", () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
@@ -450,7 +450,7 @@ describe("AcpRegistryAdapterV2", () => {
           },
         };
         yield* mcpSessions.set({ ...mcpSession, authorizationHeader: "Bearer opened-token" });
-        const adapter = yield* makeAcpRegistryAdapterV2({
+        const adapter = yield* makeAcpRegistryAdapter({
           selfInvocation,
           instanceId,
           settings: yield* decodeAcpRegistryAdapterSettings(config),
@@ -476,7 +476,7 @@ describe("AcpRegistryAdapterV2", () => {
           ),
         );
         const modelSelection = { instanceId, model: "default" } as const;
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),

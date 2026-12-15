@@ -115,12 +115,12 @@ import {
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import {
-  AcpProviderCapabilitiesV2,
+  AcpProviderCapabilities,
   acpDefaultPromptFailureClass,
   isAcceptedDecision,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
   type OnicodePermissionDecision,
 } from "@onicode/provider-acp/server/adapter";
 import {
@@ -132,26 +132,26 @@ import {
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
 
-const AntigravityProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
+const AntigravityProviderCapabilities = {
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
     supportsRuntimeModeSwitchInSession: true,
   },
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
     supportsBackgroundWait: true,
   },
   subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
+    ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
-export type AntigravityAdapterV2RuntimeInput = Omit<
+export type AntigravityAdapterRuntimeInput = Omit<
   AntigravityAcpRuntimeInput,
   "spawn" | "childProcessSpawner"
 > & {
@@ -161,11 +161,11 @@ export type AntigravityAdapterV2RuntimeInput = Omit<
   readonly profileMcpLogFile?: string;
 };
 
-export interface AntigravityAdapterV2Options {
+export interface AntigravityAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
   readonly makeRuntime: (
-    input: AntigravityAdapterV2RuntimeInput,
+    input: AntigravityAdapterRuntimeInput,
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError | ProviderSetupError,
@@ -182,14 +182,14 @@ export interface AntigravityAdapterV2Options {
     cwd: string,
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
-  readonly onSessionEvent?: AcpAdapterV2Flavor["onSessionEvent"];
+  readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
   readonly onQuotaExhausted?: (input: {
     readonly model?: string | undefined;
     readonly resetAt?: string | null | undefined;
   }) => Effect.Effect<void>;
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
-  readonly viewedIdlePolicy?: Parameters<typeof makeAcpAdapterV2>[0]["viewedIdlePolicy"];
-  readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
+  readonly viewedIdlePolicy?: Parameters<typeof makeAcpAdapter>[0]["viewedIdlePolicy"];
+  readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
   /**
@@ -226,8 +226,8 @@ const claimsPullRequestCreate = (request: EffectAcpSchema.RequestPermissionReque
  * Below Full access a push runs the repository's hooks only once a person approves them. agy
  * never shows Onicode's elicitation, so the hooks go on the approval card for the call itself.
  */
-const pushHooksPermission = Effect.fn("AntigravityAdapterV2.pushHooksPermission")(function* (
-  input: Parameters<NonNullable<AcpAdapterV2Flavor["onicodePermission"]>>[0],
+const pushHooksPermission = Effect.fn("AntigravityAdapter.pushHooksPermission")(function* (
+  input: Parameters<NonNullable<AcpAdapterFlavor["onicodePermission"]>>[0],
   services: {
     readonly pushTarget: Pick<PullRequestPushTargetShape, "resolve">;
     readonly gitCore: Pick<GitVcsDriver.GitVcsDriver["Service"], "pushHooks">;
@@ -287,7 +287,7 @@ function legacyAntigravityFamily(
  * Native subagent tools report no child session ids, so children stay read-only.
  * Only permission prompts carry the launch; NativeChildWorkQuery matches their ids by this text.
  */
-const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractSubagentUpdate"]> = (
+const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSubagentUpdate"]> = (
   toolCall,
 ) => {
   if (classifyAntigravitySubagentToolCall(toolCall) !== "subagent") {
@@ -332,9 +332,9 @@ const ANTIGRAVITY_TRUSTED_APP_CONTEXT_KEYS: ReadonlySet<string> = new Set(["code
  * capability toggles and sibling threads.
  */
 const antigravityDynamicAppContext = (input: {
-  readonly base?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"] | undefined;
+  readonly base?: ProviderAdapter.ProviderAdapterTurnInput["appContext"] | undefined;
   readonly capabilities?: ReadonlySet<string> | undefined;
-}): ProviderAdapter.ProviderAdapterV2TurnInput["appContext"] => {
+}): ProviderAdapter.ProviderAdapterTurnInput["appContext"] => {
   const entries = (input.base ?? []).filter(
     (entry) => !ANTIGRAVITY_TRUSTED_APP_CONTEXT_KEYS.has(entry.key),
   );
@@ -348,8 +348,8 @@ const antigravityDynamicAppContext = (input: {
 };
 
 export function makeAntigravityAcpAdapterFlavor(
-  options: AntigravityAdapterV2Options & AntigravityFlavorServices,
-): AcpAdapterV2Flavor {
+  options: AntigravityAdapterOptions & AntigravityFlavorServices,
+): AcpAdapterFlavor {
   const {
     profileDirectory,
     pushTarget,
@@ -372,16 +372,16 @@ export function makeAntigravityAcpAdapterFlavor(
   /** Paths outside a thread's folders the person let agy read; they stay readable for the session. */
   const approvedReads = new Map<ThreadId, Set<string>>();
   /** Reads outside the thread's folders follow the runtime mode (deep2 decision 12); Plan asks. */
-  const readsAnywhere = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
+  const readsAnywhere = (policy: ProviderAdapter.ProviderAdapterRuntimePolicy) =>
     policy.interactionMode !== "plan" &&
     (policy.runtimeMode === "full-access" || policy.runtimeMode === "auto");
   const otherThreadsDirs = () => {
     const roots = codeModeRoots(options.host.paths.stateDir);
     return [roots.spills, roots.media, roots.mcpDocs];
   };
-  const readPermission = Effect.fn("AntigravityAdapterV2.readPermission")(function* (input: {
+  const readPermission = Effect.fn("AntigravityAdapter.readPermission")(function* (input: {
     readonly threadId: ThreadId;
-    readonly policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly policy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly request: EffectAcpSchema.RequestPermissionRequest;
   }): Effect.fn.Return<OnicodePermissionDecision> {
     const { threadId, policy, request } = input;
@@ -442,7 +442,7 @@ export function makeAntigravityAcpAdapterFlavor(
   >();
   const runtimeLogFiles = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], string>();
   const runtimeHttpPorts = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], number>();
-  const getRuntimeHttpPort = Effect.fn("AntigravityAdapterV2.getRuntimeHttpPort")(function* (
+  const getRuntimeHttpPort = Effect.fn("AntigravityAdapter.getRuntimeHttpPort")(function* (
     runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) {
     const cached = runtimeHttpPorts.get(runtime);
@@ -498,7 +498,7 @@ export function makeAntigravityAcpAdapterFlavor(
   /** The folders of the skills each thread's view serves, which agy reads through it. */
   const deliveredSkillDirs = new Map<ThreadId, ReadonlyArray<string>>();
   /** The thread's skill view; agy reads it once, at spawn, and a change restarts the session. */
-  const skillAddDirs = Effect.fn("AntigravityAdapterV2.skillAddDirs")(function* (
+  const skillAddDirs = Effect.fn("AntigravityAdapter.skillAddDirs")(function* (
     threadId: ThreadId,
   ) {
     if (skillDelivery === undefined || mcpSessions === undefined) {
@@ -549,7 +549,7 @@ export function makeAntigravityAcpAdapterFlavor(
   });
   // A runtime without a thread credential (a helper or probe) gets no code-mode index.
   const buildSessionSystemPromptAppend = Effect.fnUntraced(function* (
-    input: AcpAdapterV2RuntimeInput,
+    input: AcpAdapterRuntimeInput,
   ) {
     const codeModeThread = options.codeModeThread;
     if (codeModeThread === undefined || input.mcpCapabilities === undefined) {
@@ -571,8 +571,8 @@ export function makeAntigravityAcpAdapterFlavor(
       ? CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS
       : antigravityCodeModeSystemPrompt(dirs.value.coreSignatures);
   });
-  const sessionSystemPromptAppend = Effect.fn("AntigravityAdapterV2.sessionSystemPromptAppend")(
-    function* (input: AcpAdapterV2RuntimeInput) {
+  const sessionSystemPromptAppend = Effect.fn("AntigravityAdapter.sessionSystemPromptAppend")(
+    function* (input: AcpAdapterRuntimeInput) {
       const append = yield* buildSessionSystemPromptAppend(input);
       yield* FeatureMetrics.sample(FeatureMetrics.contextBytes, FeatureMetrics.utf8Bytes(append), {
         provider: "antigravity",
@@ -581,8 +581,8 @@ export function makeAntigravityAcpAdapterFlavor(
       return append;
     },
   );
-  const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
-    function* (input: AcpAdapterV2RuntimeInput) {
+  const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
+    function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
       // Approved reads last as long as this session.
       const approved = new Set<string>();
@@ -742,7 +742,7 @@ export function makeAntigravityAcpAdapterFlavor(
               }),
             ),
           ),
-        prompt: Effect.fn("AntigravityAdapterV2.prompt")(function* (
+        prompt: Effect.fn("AntigravityAdapter.prompt")(function* (
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
@@ -1022,9 +1022,9 @@ export function makeAntigravityAcpAdapterFlavor(
       antigravityDynamicAppContext({ base: appContext, capabilities }),
     trustedAppContextKeys: ANTIGRAVITY_TRUSTED_APP_CONTEXT_KEYS,
     capabilities: {
-      ...AntigravityProviderCapabilitiesV2,
+      ...AntigravityProviderCapabilities,
       turns: {
-        ...AntigravityProviderCapabilitiesV2.turns,
+        ...AntigravityProviderCapabilities.turns,
         supportsActiveSteering: true,
         ...(profileDirectory === undefined ? {} : { activeSteeringConfirmsRead: true }),
       },
@@ -1129,7 +1129,7 @@ export function makeAntigravityAcpAdapterFlavor(
       const family = legacyAntigravityFamily(configOptions, modelId);
       return family === undefined ? undefined : contextWindowsByModel.get(family);
     },
-    applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({
+    applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
       runtime,
       modelSelection,
     }) {
@@ -1375,8 +1375,8 @@ export const antigravityViewedIdlePolicy = (invalidated: Effect.Effect<void> = E
   invalidated,
 });
 
-export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(function* (
-  options: AntigravityAdapterV2Options,
+export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(function* (
+  options: AntigravityAdapterOptions,
 ) {
   const bunRuntime =
     options.bunRuntime ?? Option.getOrUndefined(yield* Effect.serviceOption(BunBinary.BunRuntime));
@@ -1389,7 +1389,7 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
     ...(bunRuntime === undefined ? {} : { bunRuntime }),
     ...(adapterScope === undefined ? {} : { adapterScope }),
   };
-  return yield* makeAcpAdapterV2({
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,

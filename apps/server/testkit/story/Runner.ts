@@ -91,7 +91,7 @@ const run = Effect.fn("Story.run")(function* (
   const quiescence = Quiescence.makeController();
   const activeConsumersBySession = new Map<ProviderSessionId, number>();
   const pendingEventAcks = new Map<
-    ProviderAdapter.ProviderAdapterV2Event,
+    ProviderAdapter.ProviderAdapterEvent,
     { readonly sessionId: ProviderSessionId; readonly done: Deferred.Deferred<void> }
   >();
   const eventObserver: RunExecutionService.ProviderEventObserverShape = {

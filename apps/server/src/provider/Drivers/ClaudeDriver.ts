@@ -28,10 +28,10 @@ import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import {
-  createClaudeAdapterV2,
+  createClaudeAdapter,
   resolveClaudeModeAvailability,
-  type ClaudeAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+  type ClaudeAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
@@ -99,7 +99,7 @@ const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilities
 };
 
 export type ClaudeDriverEnv =
-  | ClaudeAdapterV2DriverEnv
+  | ClaudeAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
@@ -321,7 +321,7 @@ export const ClaudeDriver: ProviderDriver<
     const usesApiCredentials = Effect.suspend(() => readCurrentSnapshot).pipe(
       Effect.map((current) => current?.auth.type === "apiKey"),
     );
-    const orchestrationAdapter = yield* createClaudeAdapterV2(
+    const orchestrationAdapter = yield* createClaudeAdapter(
       {
         instanceId,
         displayName,

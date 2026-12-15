@@ -23,7 +23,7 @@ import {
   acpChangedPathsOfToolCall,
 } from "@onicode/provider-acp/server/clientPolicy";
 import type {
-  AcpAdapterV2Flavor,
+  AcpAdapterFlavor,
   AcpApprovalPresentation,
   AcpPromptSteerBoundary,
 } from "@onicode/provider-acp/server/adapter";
@@ -314,7 +314,7 @@ function splitSingleSelectAttachmentAnswer(
  * lexical order (q1, q10, q2), and a count in the message.
  */
 export const extractAntigravityElicitationForm: NonNullable<
-  AcpAdapterV2Flavor["extractElicitationForm"]
+  AcpAdapterFlavor["extractElicitationForm"]
 > = (request) => {
   if (request.mode !== "form" || !isAskQuestionForm(request.requestedSchema)) return undefined;
   // A form with no question (Onicode's own consent form) would be a card nobody can answer.

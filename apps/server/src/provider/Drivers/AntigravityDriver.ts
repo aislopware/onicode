@@ -99,9 +99,9 @@ import {
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import {
-  makeAntigravityAdapterV2,
-  type AntigravityAdapterV2RuntimeInput,
-} from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+  makeAntigravityAdapter,
+  type AntigravityAdapterRuntimeInput,
+} from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { makeAcpNativeLoggerFactory } from "@onicode/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import {
@@ -825,7 +825,7 @@ export const AntigravityDriver: ProviderDriver<
     >();
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: AntigravityAdapterV2RuntimeInput & {
+      input: AntigravityAdapterRuntimeInput & {
         readonly profileDirectory?: string;
         readonly isolated?: boolean;
         readonly includeDefaultCustomizations?: boolean;
@@ -1353,7 +1353,7 @@ export const AntigravityDriver: ProviderDriver<
             ?.slug ?? catalog?.defaultChatModel,
       ),
     );
-    const orchestrationAdapter = yield* makeAntigravityAdapterV2({
+    const orchestrationAdapter = yield* makeAntigravityAdapter({
       instanceId,
       selfInvocation,
       makeRuntime,

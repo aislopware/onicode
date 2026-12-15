@@ -16,7 +16,7 @@ import * as CursorSdk from "@onicode/provider-cursor/server/CursorSdk";
 import {
   recordCursorAgentSdkReplayTranscript,
   type CursorAgentSdkReplayTranscript,
-} from "../src/orchestration-v2/Adapters/CursorAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
 import {
   CURSOR_MODEL_SELECTION,

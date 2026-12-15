@@ -23,7 +23,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -54,8 +54,8 @@ const instanceId = ProviderInstanceId.make("claudeAgent");
 const modelSelection = { instanceId, model: "claude-test" };
 
 type StartedTurn = {
-  readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
-  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
 };
 
 const makeAdapter = (
@@ -63,15 +63,15 @@ const makeAdapter = (
   turns: Array<StartedTurn>,
   interrupt: () => Effect.Effect<void>,
 ) => {
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         return {
           instanceId,
           driver,
@@ -83,7 +83,7 @@ const makeAdapter = (
             status: "ready",
             cwd,
             model: modelSelection.model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -140,7 +140,7 @@ const makeAdapter = (
 };
 
 const makeLayer = (
-  adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+  adapter: ProviderAdapter.ProviderAdapter["Service"],
   sweeps: Map<string, Effect.Effect<void>>,
 ) => {
   const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
@@ -346,7 +346,7 @@ it.effect.each([
               },
               threadDisposition: "reusable",
             },
-          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
           (event) => Queue.offer(child.events, event),
           { discard: true },
         );
@@ -473,7 +473,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
         (event) => Queue.offer(child.events, event),
         { discard: true },
       );
@@ -649,7 +649,7 @@ const withListedDelegate = <A, E>(
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
         (event) => Queue.offer(parent.events, event),
         { discard: true },
       );

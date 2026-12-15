@@ -566,7 +566,7 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
 
 export const ONICODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ONICODE_MCP_TOOLS));
 
-// Keep in sync with the toolkits' Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
+// Keep in sync with the toolkits' Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
 export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "orchestrator_capabilities",
   "list_scheduled_tasks",

@@ -1,4 +1,4 @@
-// Onicode-specific CodexAdapterV2 regression tests preserved across upstream AdapterHarness migration.
+// Onicode-specific CodexAdapter regression tests preserved across upstream AdapterHarness migration.
 import { historyResponseItems } from "@onicode/provider-core/server/handoffBudget";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -57,9 +57,9 @@ import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.t
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
-import { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
-import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
+import * as CodexAdapter from "./CodexAdapter.ts";
+import { withCodexReplayChildMetadata } from "./CodexAdapter.testkit.ts";
+import * as CodexAdapterTestkit from "./CodexAdapter.testkit.ts";
 
 const replayTranscriptJson = Schema.fromJsonString(CodexReplay.CodexAppServerReplayTranscript);
 const encodeReplayTranscriptJson = Schema.encodeEffect(replayTranscriptJson);
@@ -72,10 +72,10 @@ const layerAdapterTest = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.l
 
 const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 const CODEX_TEST_MODEL_SELECTION = {
-  instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+  instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
   model: "gpt-5.4",
 } satisfies ModelSelection;
-const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: "/workspace",
@@ -93,7 +93,7 @@ function makeCodexTestAppThread(input: {
     id: input.threadId,
     projectId: ProjectId.make(`project-${input.threadId}`),
     title: CODEX_TEST_THREAD_TITLE,
-    providerInstanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+    providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
     modelSelection: CODEX_TEST_MODEL_SELECTION,
     runtimeMode: "full-access",
     interactionMode: "default",
@@ -122,7 +122,7 @@ function makeCodexTestTurnInput(input: {
   readonly now: DateTime.Utc;
   readonly attemptId: RunAttemptId;
   readonly text: string;
-}): ProviderAdapter.ProviderAdapterV2TurnInput {
+}): ProviderAdapter.ProviderAdapterTurnInput {
   return {
     appThread: makeCodexTestAppThread(input),
     threadId: input.threadId,
@@ -216,11 +216,11 @@ function codexReplayPreamble(input: {
         params: {
           config: input.backgroundCompaction
             ? {
-                ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                ...CodexAdapter.CODEX_THREAD_CONFIG,
                 "features.async_compaction": true,
                 suppress_unstable_features_warning: true,
               }
-            : CodexAdapterV2.CODEX_THREAD_CONFIG,
+            : CodexAdapter.CODEX_THREAD_CONFIG,
         },
       },
     },
@@ -439,16 +439,16 @@ function withReplayRequestId(
     : entry;
 }
 
-describe("CodexAdapterV2 Onicode thread load key", () => {
+describe("CodexAdapter Onicode thread load key", () => {
   it("changes with the native servers turned off, skill rules and plugins, not other config", () => {
     const base = {
       model_reasoning_effort: "high",
       "mcp_servers.docs.enabled": false,
       "mcp_servers.onicode": { url: "http://127.0.0.1/mcp" },
     };
-    const key = CodexAdapterV2.codexThreadLoadKey(base);
+    const key = CodexAdapter.codexThreadLoadKey(base);
     assert.equal(
-      CodexAdapterV2.codexThreadLoadKey({ ...base, model_reasoning_effort: "low" }),
+      CodexAdapter.codexThreadLoadKey({ ...base, model_reasoning_effort: "low" }),
       key,
     );
     for (const changed of [
@@ -457,16 +457,16 @@ describe("CodexAdapterV2 Onicode thread load key", () => {
       { ...base, plugins: { "lint@acme": { enabled: false } } },
       { ...base, hooks: { Stop: [{ hooks: [{ type: "command", command: "true" }] }] } },
     ]) {
-      assert.notEqual(CodexAdapterV2.codexThreadLoadKey(changed), key);
+      assert.notEqual(CodexAdapter.codexThreadLoadKey(changed), key);
     }
   });
 });
 
-describe("CodexAdapterV2 Onicode runtime policy", () => {
+describe("CodexAdapter Onicode runtime policy", () => {
   it.effect("routes subscription-sharing subagents through Onicode delegation", () =>
     Effect.gen(function* () {
       const build = (subscriptionSharing: boolean) =>
-        CodexAdapterV2.buildCodexTurnStartParams({
+        CodexAdapter.buildCodexTurnStartParams({
           nativeThreadId: "native-delegation",
           codexInput: [{ type: "text", text: "Ask a subagent to review this change." }],
           runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
@@ -490,7 +490,7 @@ describe("CodexAdapterV2 Onicode runtime policy", () => {
       );
       // The device line goes only to a session that may drive simulators and emulators.
       assert.notInclude(local.additionalContext?.["oni_code_orchestration_01"]?.value, "device.*");
-      const withDevices = yield* CodexAdapterV2.buildCodexTurnStartParams({
+      const withDevices = yield* CodexAdapter.buildCodexTurnStartParams({
         nativeThreadId: "native-devices",
         codexInput: [{ type: "text", text: "Open the app on the simulator." }],
         runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
@@ -512,7 +512,7 @@ describe("CodexAdapterV2 Onicode runtime policy", () => {
         configuredNetworkAccess: boolean | undefined,
         sandboxPolicy?: { readonly type: "workspaceWrite"; readonly networkAccess: boolean },
       ) =>
-        CodexAdapterV2.buildCodexTurnStartParams({
+        CodexAdapter.buildCodexTurnStartParams({
           nativeThreadId: `native-network-${runtimeMode}`,
           codexInput: [{ type: "text", text: "test" }],
           runtimePolicy: {
@@ -536,11 +536,11 @@ describe("CodexAdapterV2 Onicode runtime policy", () => {
   );
 });
 
-describe("CodexAdapterV2 Onicode session initialize", () => {
+describe("CodexAdapter Onicode session initialize", () => {
   const openReplaySession = (
     transcript: CodexReplay.CodexAppServerReplayTranscript,
     beforeEmitInbound?: CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"],
-    compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"],
+    compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"],
   ) =>
     Effect.gen(function* () {
       const driver = yield* CodexReplay.makeReplayDriver(
@@ -548,8 +548,8 @@ describe("CodexAdapterV2 Onicode session initialize", () => {
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
       let initializeRequests = 0;
-      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+      const adapter = yield* CodexAdapter.makeCodexAdapter({
+        instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
         settings: DEFAULT_CODEX_SETTINGS,
         environment: {},
         ...(compatibility === undefined ? {} : { compatibility }),
@@ -572,7 +572,7 @@ describe("CodexAdapterV2 Onicode session initialize", () => {
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterOpenSessionError({
-                    driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                    driver: CodexAdapter.CODEX_DRIVER_KIND,
                     providerSessionId: openInput.providerSessionId,
                     cause,
                   }),
@@ -831,7 +831,7 @@ describe("CodexAdapterV2 Onicode session initialize", () => {
   );
 });
 
-describe("CodexAdapterV2 Onicode replay regressions", () => {
+describe("CodexAdapter Onicode replay regressions", () => {
   const makeChangeSignal = Effect.gen(function* () {
     const changes = yield* PubSub.unbounded<void>();
     const until = (predicate: () => boolean): Effect.Effect<void> =>
@@ -846,15 +846,15 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
 
   const makeCodexReplayHarness = (
     transcript: CodexReplay.CodexAppServerReplayTranscript,
-    onEvent: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<unknown> = () =>
+    onEvent: (event: ProviderAdapter.ProviderAdapterEvent) => Effect.Effect<unknown> = () =>
       Effect.void,
     onRequest: (method: string, params: unknown) => Effect.Effect<void> = () => Effect.void,
     readChildMetadata?: Parameters<typeof withCodexReplayChildMetadata>[2],
     beforeEmitInbound?: CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"],
-    onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"],
+    onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"],
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
-    models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    models?: CodexAdapter.CodexAdapterOptions["models"],
     backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
     attachmentsDir?: string,
   ) =>
@@ -872,13 +872,13 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
         withConfigReads(transcript),
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
-      const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
+      const clientFactory: CodexAdapter.CodexAppServerClientFactoryShape = {
         open: (openInput) =>
           Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterOpenSessionError({
-                  driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                  driver: CodexAdapter.CODEX_DRIVER_KIND,
                   providerSessionId: openInput.providerSessionId,
                   cause,
                 }),
@@ -914,8 +914,8 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
             ),
           ),
       };
-      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+      const adapter = yield* CodexAdapter.makeCodexAdapter({
+        instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
         settings: DEFAULT_CODEX_SETTINGS,
         environment: {},
         clientFactory,
@@ -950,7 +950,7 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
       });
-      const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const events: Array<ProviderAdapter.ProviderAdapterEvent> = [];
       const firstTerminal = yield* Deferred.make<void>();
       yield* runtime.events.pipe(
         Stream.runForEach((event) =>
@@ -977,7 +977,7 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
         events.filter(
           (
             event,
-          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+          ): event is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }> =>
             event.type === "turn.terminal",
         );
       const subagentUpdates = () =>
@@ -985,7 +985,7 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
           (
             event,
           ): event is Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterEvent,
             { type: "subagent.updated" }
           > => event.type === "subagent.updated",
         );
@@ -1015,7 +1015,7 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
       Effect.gen(function* () {
         const nativeThreadId = "steer-app-context-thread";
         const nativeTurnId = "steer-app-context-turn";
-        const startParams = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        const startParams = yield* CodexAdapter.buildCodexTurnStartParams({
           nativeThreadId,
           codexInput: [{ type: "text", text: "Work." }],
           runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
@@ -1332,8 +1332,8 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
           Effect.never,
         );
 
-        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        const adapter = yield* CodexAdapter.makeCodexAdapter({
+          instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CODEX_SETTINGS,
           environment: {},
           clientFactory: { open: () => Effect.succeed(client) },
@@ -1501,8 +1501,8 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
           {},
           Effect.never,
         );
-        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        const adapter = yield* CodexAdapter.makeCodexAdapter({
+          instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CODEX_SETTINGS,
           environment: {},
           clientFactory: { open: () => Effect.succeed(client) },
@@ -2411,7 +2411,7 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
               { name: `codex-background-late-result-${arrival}`, runtimePolicyOverride: { cwd } },
-              CodexAdapterV2Testkit.layer({ transcript: localTranscript, driver: replayDriver }),
+              CodexAdapterTestkit.layer({ transcript: localTranscript, driver: replayDriver }),
               {
                 runEffectWorker: false,
                 continuationRequests: Layer.succeed(
@@ -2626,7 +2626,7 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
 
   // The child's nodes as of its latest subagent.updated, which can end the parent run's ingestion.
   const childNodeStatuses = (
-    events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+    events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
     matches: (subagent: OrchestrationV2Subagent) => boolean = () => true,
   ) => {
     const latest = events.findLastIndex(
@@ -3058,7 +3058,7 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  const childTurnRan = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+  const childTurnRan = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
     events.some(
       (event) =>
         event.type === "provider_turn.updated" &&
@@ -3595,9 +3595,9 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
     runAttemptId: RunAttemptId.make(`run-attempt-${input.id}`),
     nativeTurnRef:
       input.nativeId === null
-        ? { driver: CodexAdapterV2.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
+        ? { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
         : {
-            driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+            driver: CodexAdapter.CODEX_DRIVER_KIND,
             nativeId: input.nativeId,
             strength: "strong",
           },
@@ -3701,7 +3701,7 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
                 threadId: nativeThreadId,
                 lastTurnId: "native-turn-first",
                 excludeTurns: true,
-                config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                config: CodexAdapter.CODEX_THREAD_CONFIG,
               },
             },
           },
@@ -3768,7 +3768,7 @@ describe("CodexAdapterV2 Onicode replay regressions", () => {
         cause: exited,
       });
       assert.strictEqual(
-        yield* CodexAdapterV2.afterAcceptedPrompt(Effect.fail(notSent)).pipe(Effect.flip),
+        yield* CodexAdapter.afterAcceptedPrompt(Effect.fail(notSent)).pipe(Effect.flip),
         exited,
       );
     }),

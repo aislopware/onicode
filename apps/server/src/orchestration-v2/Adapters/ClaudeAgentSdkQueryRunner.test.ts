@@ -38,7 +38,7 @@ import {
   makeLayerQueryRunner,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
-} from "./ClaudeAdapterV2.ts";
+} from "./ClaudeAdapter.ts";
 
 const FORK_SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const LATE_FORK_SESSION_ID = "22222222-2222-4222-8222-222222222222";

@@ -14,10 +14,10 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@onicode/provider-acp/server/adapter";
 import { makeAcpNativeLoggerFactory } from "@onicode/provider-acp/server/nativeLogging";
 import {
@@ -44,30 +44,30 @@ import {
 } from "./acpSupport.ts";
 import { COMMAND_CODE_DEFAULT_MODEL_SLUG } from "./status.ts";
 
-const CommandCodeProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
+const CommandCodeProviderCapabilities = {
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
   },
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-export interface CommandCodeAdapterV2Options {
-  readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+export interface CommandCodeAdapterOptions {
+  readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: CommandCodeSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
   /** Shared with the driver, which publishes what sessions teach it in the snapshot. */
   readonly catalog: SubscriptionRef.SubscriptionRef<CommandCodeCatalog>;
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
-  readonly testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
+  readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
   /** Replaces the `command-code acp` launch (replay tests). */
   readonly makeRuntime?: (
-    input: AcpAdapterV2RuntimeInput,
+    input: AcpAdapterRuntimeInput,
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
@@ -85,7 +85,7 @@ export interface CommandCodeAdapterV2Options {
 const applyCommandCodeModelSelection =
   (
     catalog: SubscriptionRef.SubscriptionRef<CommandCodeCatalog>,
-  ): NonNullable<AcpAdapterV2Flavor["applyModelSelection"]> =>
+  ): NonNullable<AcpAdapterFlavor["applyModelSelection"]> =>
   ({ runtime, startResult, modelSelection }) =>
     Effect.gen(function* () {
       const setup = startResult.sessionSetupResult;
@@ -126,10 +126,10 @@ function commandCodePromptFailure(cause: unknown) {
   });
 }
 
-function makeCommandCodeAcpAdapterFlavor(options: CommandCodeAdapterV2Options): AcpAdapterV2Flavor {
+function makeCommandCodeAcpAdapterFlavor(options: CommandCodeAdapterOptions): AcpAdapterFlavor {
   const makeRuntime =
     options.makeRuntime ??
-    (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterV2RuntimeInput) =>
+    (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterRuntimeInput) =>
       makeCommandCodeAcpRuntime({
         ...input,
         settings: options.settings,
@@ -138,7 +138,7 @@ function makeCommandCodeAcpAdapterFlavor(options: CommandCodeAdapterV2Options): 
   return {
     driver: COMMAND_CODE_DRIVER_KIND,
     runtimeHarness: "Command Code",
-    capabilities: CommandCodeProviderCapabilitiesV2,
+    capabilities: CommandCodeProviderCapabilities,
     makeRuntime,
     promptFailure: commandCodePromptFailure,
     mcpOverHttp: true,
@@ -155,10 +155,10 @@ function makeCommandCodeAcpAdapterFlavor(options: CommandCodeAdapterV2Options): 
   };
 }
 
-const makeCommandCodeAdapterV2 = Effect.fn("makeCommandCodeAdapterV2")(function* (
-  options: CommandCodeAdapterV2Options,
+const makeCommandCodeAdapter = Effect.fn("makeCommandCodeAdapter")(function* (
+  options: CommandCodeAdapterOptions,
 ) {
-  return yield* makeAcpAdapterV2({
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeCommandCodeAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
@@ -167,7 +167,7 @@ const makeCommandCodeAdapterV2 = Effect.fn("makeCommandCodeAdapterV2")(function*
   });
 });
 
-export type CommandCodeAdapterV2DriverEnv =
+export type CommandCodeAdapterDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -177,16 +177,16 @@ export type CommandCodeAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const makeCommandCodeAdapterV2Driver = (
+export const makeCommandCodeAdapterDriver = (
   catalog: SubscriptionRef.SubscriptionRef<CommandCodeCatalog>,
-): ProviderAdapterDriver<CommandCodeSettings, CommandCodeAdapterV2DriverEnv> => ({
-  create: Effect.fn("CommandCodeAdapterV2Driver.create")(
+): ProviderAdapterDriver<CommandCodeSettings, CommandCodeAdapterDriverEnv> => ({
+  create: Effect.fn("CommandCodeAdapterDriver.create")(
     function* (input: ProviderAdapterDriverCreateInput<CommandCodeSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-      return yield* makeCommandCodeAdapterV2({
+      return yield* makeCommandCodeAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),

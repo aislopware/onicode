@@ -30,11 +30,11 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 
 import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
-import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 const MODEL_SELECTION = {
-  instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+  instanceId: ProviderInstanceId.make(ClaudeAdapter.CLAUDE_PROVIDER),
   model: "claude-sonnet-4-6",
   options: [{ id: "effort", value: "high" }],
 } satisfies ModelSelection;
@@ -78,7 +78,7 @@ const makeAppThread = (
   id: threadId,
   projectId: ProjectId.make(`project-${threadId}`),
   title: "Claude settings cache test",
-  providerInstanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+  providerInstanceId: ProviderInstanceId.make(ClaudeAdapter.CLAUDE_PROVIDER),
   modelSelection: MODEL_SELECTION,
   runtimeMode: "full-access",
   interactionMode: "default",
@@ -104,11 +104,11 @@ const makeTurnInput = (input: {
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
-  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly attemptId: RunAttemptId;
   readonly text: string;
   readonly providerTurnOrdinal: number;
-}): ProviderAdapter.ProviderAdapterV2TurnInput => ({
+}): ProviderAdapter.ProviderAdapterTurnInput => ({
   appThread: input.appThread,
   threadId: input.threadId,
   runId: RunId.make(`run-${input.attemptId}`),
@@ -133,7 +133,7 @@ const testLayer = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).p
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-describe("ClaudeAdapterV2 warm settings cache and viewed idle policy", () => {
+describe("ClaudeAdapter warm settings cache and viewed idle policy", () => {
   it.effect(
     "exposes a 10-minute viewedIdlePolicy and caches settings.json reads by stat (mtime, size)",
     () =>
@@ -171,11 +171,11 @@ describe("ClaudeAdapterV2 warm settings cache and viewed idle policy", () => {
         const sdkMessages = yield* Queue.unbounded<SDKMessage>();
         const terminalReceipts =
           yield* Queue.unbounded<
-            Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>
+            Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>
           >();
 
-        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
-          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: { CLAUDE_CONFIG_DIR: configDir },
           attachmentsDir,
@@ -219,7 +219,7 @@ describe("ClaudeAdapterV2 warm settings cache and viewed idle policy", () => {
         assert.equal(adapter.viewedIdlePolicy?.().timeoutMs, 10 * 60 * 1000);
 
         const threadId = ThreadId.make("thread-claude-settings");
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd,
@@ -239,7 +239,7 @@ describe("ClaudeAdapterV2 warm settings cache and viewed idle policy", () => {
         const resumedProviderThread: OrchestrationV2ProviderThread = {
           ...providerThread,
           nativeThreadRef: {
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            driver: ClaudeAdapter.CLAUDE_PROVIDER,
             nativeId: nativeSessionId,
             strength: "strong",
           },
@@ -281,12 +281,12 @@ describe("ClaudeAdapterV2 warm settings cache and viewed idle policy", () => {
           });
 
         // Turn 1: resolveToolSearchOverride populates the cache, resolveAutoCompactWindow hits it
-        // (1 read in ClaudeAdapterV2 + 1 read in ClaudeSkills = 2 total, not 3).
+        // (1 read in ClaudeAdapter + 1 read in ClaudeSkills = 2 total, not 3).
         yield* runTurn("attempt-settings-1", 2);
         const afterTurn1 = settingsReadCount;
         assert.equal(afterTurn1, 2);
 
-        // Turn 2: settings.json unchanged — ClaudeAdapterV2 hits cache (+1 from ClaudeSkills only).
+        // Turn 2: settings.json unchanged — ClaudeAdapter hits cache (+1 from ClaudeSkills only).
         yield* runTurn("attempt-settings-2", 3);
         const afterTurn2 = settingsReadCount;
         assert.equal(afterTurn2 - afterTurn1, 1);

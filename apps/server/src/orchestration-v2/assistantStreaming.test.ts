@@ -32,8 +32,8 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
       createdAt,
       updatedAt: createdAt,
     },
-  }) satisfies ProviderAdapter.ProviderAdapterV2Event;
-const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
+  }) satisfies ProviderAdapter.ProviderAdapterEvent;
+const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
   event?.type === "message.updated" ? event.message.text : null;
 
 const paragraphCases: ReadonlyArray<{
@@ -203,7 +203,7 @@ it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ 
 
 it("flushes continuously streaming reasoning at REASONING_MAX_HOLD_MS without starving on paragraph boundaries", () => {
   const filter = makeAssistantStreamingFilter("paragraph", 800);
-  const reasoning = (text: string, streaming = true): ProviderAdapter.ProviderAdapterV2Event => ({
+  const reasoning = (text: string, streaming = true): ProviderAdapter.ProviderAdapterEvent => ({
     type: "turn_item.updated",
     driver: ProviderDriverKind.make("antigravity"),
     turnItem: {
@@ -226,7 +226,7 @@ it("flushes continuously streaming reasoning at REASONING_MAX_HOLD_MS without st
       updatedAt: createdAt,
     },
   });
-  const reasoningText = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
+  const reasoningText = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
     event?.type === "turn_item.updated" && event.turnItem.type === "reasoning"
       ? event.turnItem.text
       : null;

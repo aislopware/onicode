@@ -289,7 +289,7 @@ describe("Antigravity Auto", () => {
             scope,
           ),
         ).toBe("deny");
-        // Candidate thread dir extraction lets AntigravityAdapterV2 distinguish typoed dirs from
+        // Candidate thread dir extraction lets AntigravityAdapter distinguish typoed dirs from
         // real other-thread dirs while still refusing root reads and outside-workspace paths.
         const realStateDir = yield* fileSystem.realPath(stateDir);
         expect(

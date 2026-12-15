@@ -32,7 +32,7 @@ import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
-} from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+} from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import {
   CLAUDE_CODE_MODE_ALLOWED_TOOLS,
   CLAUDE_CODE_MODE_READ_ONLY_ALLOWED_TOOLS,

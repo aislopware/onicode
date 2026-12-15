@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import { describe } from "@effect/vitest";
 
-import { FxOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/FxAdapterV2.testkit.ts";
+import { FxOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/FxAdapter.testkit.ts";
 import { itRunsReplayFixtures, runReplayFixture } from "../testkit/ProviderReplayFixtures.ts";
 
 describe("fx replay fixtures", () => {

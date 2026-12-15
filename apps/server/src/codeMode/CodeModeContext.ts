@@ -1,5 +1,5 @@
 import type { ExecId, RunId, ThreadId } from "@onicode/contracts";
-import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterRuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@onicode/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 
@@ -65,7 +65,7 @@ export interface ExecContext {
   readonly provider: CodeModeProvider;
   readonly cwd: string;
   readonly extraRoots: ReadonlyArray<string>;
-  readonly policy: ProviderAdapterV2RuntimePolicy;
+  readonly policy: ProviderAdapterRuntimePolicy;
   /** What the script's process sees: the provider's shell environment minus Onicode's own keys. */
   readonly env: Readonly<Record<string, string>>;
   /** Captured at entry; inner calls run under it plus `codeExec`. */
