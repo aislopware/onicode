@@ -65,6 +65,7 @@ export interface LeaseManagerDeps {
   readonly resolveDevice: (deviceId: string) => Effect.Effect<DeviceInfo | undefined>;
   readonly driverFor: (kind: DriverKind) => Driver | undefined;
   readonly agentDevice: AgentDeviceManager | undefined;
+  readonly onRelease?: (deviceId: string, device: DeviceInfo | undefined) => Effect.Effect<void>;
 }
 
 export interface LeaseHealthHooks {
@@ -75,6 +76,7 @@ export interface LeaseHealthHooks {
 export interface LeaseManagerHandle {
   readonly start: (request: LeaseStartRequest) => Effect.Effect<LeaseStartResult>;
   readonly end: (request: LeaseEndRequest) => Effect.Effect<void>;
+  readonly isLeaseActive: (leaseId: string, deviceId: string) => boolean;
   readonly activeLeases: Effect.Effect<ReadonlyArray<readonly [leaseId: string, deviceId: string]>>;
   readonly checkLeasedDevices: (
     snapshot: ReadonlyMap<string, DeviceInfo>,
@@ -190,6 +192,9 @@ export const make = (deps: LeaseManagerDeps): LeaseManagerHandle => {
           yield* deps.agentDevice.stop(request.leaseId);
         }
         const device = yield* deps.resolveDevice(request.deviceId);
+        if (deps.onRelease !== undefined) {
+          yield* deps.onRelease(request.deviceId, device);
+        }
         if (device === undefined) return;
         const driver = deps.driverFor(effectiveDriver(device));
         if (driver !== undefined) {
@@ -246,6 +251,7 @@ export const make = (deps: LeaseManagerDeps): LeaseManagerHandle => {
   return {
     start,
     end,
+    isLeaseActive: (leaseId, deviceId) => active.get(leaseId) === deviceId,
     activeLeases: Effect.sync(() => [...active.entries()]),
     checkLeasedDevices,
     deviceLocks,

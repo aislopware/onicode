@@ -241,6 +241,47 @@ describe("FarmClient HTTP API, errors, media, and agent-device RPC", () => {
     }).pipe(Effect.provide(httpLayer));
   });
 
+  it.effect("sends leaseIosDiag POST body and preserves content-type and raw bytes", () => {
+    let seenUrl = "";
+    let seenBody: unknown;
+    let seenAuth: string | undefined;
+
+    const httpLayer = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request, url) => {
+        seenUrl = url.toString();
+        seenBody = parseBodyJson(request);
+        seenAuth = request.headers.authorization;
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(new Uint8Array([0x01, 0x02, 0x03]), {
+              status: 200,
+              headers: { "content-type": "application/octet-stream" },
+            }),
+          ),
+        );
+      }),
+    );
+
+    return Effect.gen(function* () {
+      const client = yield* FarmClient.makeFarmClient({
+        baseUrl: "https://farm.example",
+        token: "tok-1",
+      });
+      const res = yield* client.leaseIosDiag(
+        "l-ios-1",
+        { op: "memgraph", bundle_id: "com.onicode.dev" },
+        { bearerToken: "handover-tok" },
+      );
+      expect(seenUrl).toBe("https://farm.example/v1/leases/l-ios-1/ios/diag");
+      expect(seenAuth).toBe("Bearer handover-tok");
+      expect(seenBody).toEqual({ op: "memgraph", bundle_id: "com.onicode.dev" });
+      expect(res.contentType).toBe("application/octet-stream");
+      expect(Array.from(res.bytes)).toEqual([1, 2, 3]);
+    }).pipe(Effect.provide(httpLayer));
+  });
+
   it.effect(
     "invokes /rpc and /rpc/checked with protocol v3 header and maps JSON-RPC errors",
     () => {
