@@ -259,8 +259,24 @@ function narrowSkillFilter(
   return { includeGroups, excludeNames };
 }
 
-// agy does not expand ~, so a ~/ path stays relative to the config file.
-function resolveSkillsConfigPath(path: Path.Path, rawPath: string, baseDir: string): string {
+/**
+ * agy 1.5.30+ expands `~` and `~<separator>` to the home folder; `~name` stays relative. `home` is
+ * unset for an older agy, and for a workspace config: agy loads nothing outside the workspace from one.
+ */
+function resolveSkillsConfigPath(
+  path: Path.Path,
+  rawPath: string,
+  baseDir: string,
+  home: string | undefined,
+): string {
+  if (
+    home !== undefined &&
+    (rawPath === "~" ||
+      rawPath.startsWith("~/") ||
+      (path.sep === "\\" && rawPath.startsWith("~\\")))
+  ) {
+    return path.join(home, rawPath.slice(1));
+  }
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
 }
 
@@ -271,6 +287,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
   readonly extraRoots?: ReadonlyArray<string>;
+  /** Whether this agy expands a leading `~` in the user's skills.json (1.5.30+). */
+  readonly expandsHome: boolean;
 }): Effect.fn.Return<
   ReadonlyArray<ServerProviderSkill>,
   AntigravitySkillsProbeError,
@@ -404,6 +422,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   const scanSkillsConfig = Effect.fn("scanAntigravitySkillsConfig")(function* (
     configPath: string,
     baseDir: string,
+    home: string | undefined,
     scope: string,
     filter: SkillEntryFilter,
     visitedConfigs: ReadonlySet<string>,
@@ -436,10 +455,11 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     const nextVisited = new Set(visitedConfigs);
     nextVisited.add(resolvedConfigPath);
     for (const inherited of parsed.value.inherits ?? []) {
-      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir);
+      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir, home);
       yield* scanSkillsConfig(
         inheritedPath,
         path.dirname(inheritedPath),
+        home,
         scope,
         narrowSkillFilter(filter, inherited),
         nextVisited,
@@ -447,7 +467,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       );
     }
     for (const entry of parsed.value.entries ?? []) {
-      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir);
+      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, home);
       yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
     }
   });
@@ -460,22 +480,26 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     {
       configPath: path.resolve(input.cwd, ".agents", "skills.json"),
       baseDir: input.cwd,
+      home: undefined,
       scope: "project",
     },
     {
       configPath: path.resolve(input.cwd, ".agent", "skills.json"),
       baseDir: input.cwd,
+      home: undefined,
       scope: "project",
     },
     ...extraWorkspaceRoots.flatMap((root) => [
       {
         configPath: path.resolve(root, ".agents", "skills.json"),
         baseDir: root,
+        home: undefined,
         scope: "project",
       },
       {
         configPath: path.resolve(root, ".agent", "skills.json"),
         baseDir: root,
+        home: undefined,
         scope: "project",
       },
     ]),
@@ -483,17 +507,20 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     {
       configPath: path.join(input.profileDirectory, "config", "skills.json"),
       baseDir: path.join(input.profileDirectory, "config"),
+      home: input.expandsHome ? input.userHome : undefined,
       scope: "user",
     },
     {
       configPath: path.join(input.userHome, ".gemini", "config", "skills.json"),
       baseDir: path.join(input.userHome, ".gemini", "config"),
+      home: input.expandsHome ? input.userHome : undefined,
       scope: "user",
     },
   ]) {
     yield* scanSkillsConfig(
       config.configPath,
       config.baseDir,
+      config.home,
       config.scope,
       EMPTY_SKILL_FILTER,
       new Set(),

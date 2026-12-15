@@ -101,6 +101,14 @@ function compareVersions(left: ReadonlyArray<number>, right: ReadonlyArray<numbe
 
 // `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
 const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
+// `agy` 1.5.30 expands a leading `~` in the user's skills.json; older runtimes keep it relative.
+const SKILLS_CONFIG_HOME_RELEASE = [1, 5, 30] as const;
+
+/** False for an unknown version, so an unverified runtime keeps the older resolution. */
+export const antigravityExpandsSkillsConfigHome = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed !== undefined && compareVersions(parsed, SKILLS_CONFIG_HOME_RELEASE) >= 0;
+};
 
 /**
  * Whether a runtime that reported its version can run Onicode's threads: from `PLUGIN_MCP_RELEASE`
