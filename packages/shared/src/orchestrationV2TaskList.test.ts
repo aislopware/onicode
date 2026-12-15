@@ -131,10 +131,7 @@ describe("findLatestTaskList", () => {
     );
   });
 
-  const stepStatuses = (
-    runs: TaskListSource["runs"],
-    reportedByRunId?: RunId,
-  ) =>
+  const stepStatuses = (runs: TaskListSource["runs"], reportedByRunId?: RunId) =>
     findLatestTaskList({
       runs,
       plans: [

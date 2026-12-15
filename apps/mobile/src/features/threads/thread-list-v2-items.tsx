@@ -2429,18 +2429,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     theme["--color-thread-hover"],
   );
 
+  const noSwipeActions = primaryAction === null;
   // Without a swipeable, Pressable treats a drag across the row as a tap.
   const pressStartX = useRef<number | null>(null);
-  const rowPress = (close: () => void) => ({
-    onPressIn:
-      primaryAction === null
-        ? (event: GestureResponderEvent) => {
-            pressStartX.current = event.nativeEvent.pageX;
-          }
-        : undefined,
-    onPress: (event: GestureResponderEvent) => {
+  const handleRowPressIn = noSwipeActions
+    ? (event: GestureResponderEvent) => {
+        pressStartX.current = event.nativeEvent.pageX;
+      }
+    : undefined;
+  const selectOrToggle = useCallback(
+    (close: () => void, event: GestureResponderEvent) => {
       if (
-        primaryAction === null &&
+        noSwipeActions &&
         pressStartX.current !== null &&
         Math.abs(event.nativeEvent.pageX - pressStartX.current) > 8
       )
@@ -2449,7 +2449,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (selectionMode) onToggleMultiSelect?.(thread);
       else onSelectThread(thread);
     },
-  });
+    [noSwipeActions, onSelectThread, onToggleMultiSelect, selectionMode, thread],
+  );
   const rowContent = (close: () => void) =>
     variant === "card" || props.outline ? (
       <RowPressable
@@ -2479,7 +2480,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 }
               }
         }
-        {...rowPress(close)}
+        onPressIn={handleRowPressIn}
+        onPress={(event) => selectOrToggle(close, event)}
         style={cardStyle}
       >
         {grouped ? (
@@ -2533,7 +2535,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               }
         }
         className={rowBackgroundClassName}
-        {...rowPress(close)}
+        onPressIn={handleRowPressIn}
+        onPress={(event) => selectOrToggle(close, event)}
         style={slimStyle}
       >
         <View
@@ -2679,50 +2682,63 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   if (props.preview || selectionMode || !canUseMenu)
     return <View style={swipeContainerStyle}>{rowContent(() => {})}</View>;
 
-  const withMenu = (close: () => void) => (
-    <Menu
-      accessibilityLabel={rowAccessibilityLabel}
-      actions={
-        triageOnly
-          ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-          : menuActions
-      }
-      onPressAction={handleMenuAction}
-      shouldOpenOnLongPress
-    >
-      {rowContent(close)}
-    </Menu>
-  );
+  const resolvedMenuActions = triageOnly
+    ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+    : menuActions;
+  if (!primaryAction) {
+    return (
+      <View collapsable={false}>
+        {customSnoozeOpen && (
+          <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
+        )}
+        <View style={swipeContainerStyle}>
+          <Menu
+            accessibilityLabel={rowAccessibilityLabel}
+            actions={resolvedMenuActions}
+            onPressAction={handleMenuAction}
+            shouldOpenOnLongPress
+          >
+            {rowContent(() => {})}
+          </Menu>
+        </View>
+      </View>
+    );
+  }
   return (
     <View collapsable={false}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}
-      {!primaryAction ? (
-        <View style={swipeContainerStyle}>{withMenu(() => {})}</View>
-      ) : (
-        <ThreadSwipeable
-          dormant={dormant}
-          threadKey={`${thread.environmentId}:${thread.id}`}
-          backgroundColor={rowAppearance.swipeBackgroundColor}
-          compactActions={variant !== "card"}
-          containerStyle={swipeContainerStyle}
-          enableTrackpadSwipe
-          fullSwipeAction={buttons.primary === null ? "none" : "primary"}
-          fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
-          listAnimatesLayout
-          onDelete={handleDelete}
-          onSwipeableClose={props.onSwipeableClose}
-          onSwipeableWillOpen={props.onSwipeableWillOpen}
-          primaryAction={primaryAction}
-          secondaryAction={secondaryAction}
-          resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${buttons.primary}:${buttons.secondary}`}
-          simultaneousWith={props.simultaneousSwipeGesture}
-          threadTitle={threadTitleText(thread.title, m)}
-        >
-          {withMenu}
-        </ThreadSwipeable>
-      )}
+      <ThreadSwipeable
+        dormant={dormant}
+        threadKey={`${thread.environmentId}:${thread.id}`}
+        backgroundColor={rowAppearance.swipeBackgroundColor}
+        compactActions={variant !== "card"}
+        containerStyle={swipeContainerStyle}
+        enableTrackpadSwipe
+        fullSwipeAction={buttons.primary === null ? "none" : "primary"}
+        fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
+        listAnimatesLayout
+        onDelete={handleDelete}
+        onSwipeableClose={props.onSwipeableClose}
+        onSwipeableWillOpen={props.onSwipeableWillOpen}
+        primaryAction={primaryAction}
+        secondaryAction={secondaryAction}
+        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${buttons.primary}:${buttons.secondary}`}
+        simultaneousWith={props.simultaneousSwipeGesture}
+        threadTitle={threadTitleText(thread.title, m)}
+      >
+        {(close) => (
+          <Menu
+            accessibilityLabel={rowAccessibilityLabel}
+            actions={resolvedMenuActions}
+            onPressAction={handleMenuAction}
+            shouldOpenOnLongPress
+          >
+            {rowContent(close)}
+          </Menu>
+        )}
+      </ThreadSwipeable>
     </View>
   );
 });

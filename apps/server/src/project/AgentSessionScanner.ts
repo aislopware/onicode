@@ -2623,11 +2623,7 @@ export const make = Effect.gen(function* () {
 
           if (Option.isNone(snapshot.cwd)) return neverImportable();
           const expandedCwd = expandHomePath(
-            yield* projectCwd(
-              isExcludedProjectPath,
-              snapshot.cwd.value,
-              transcript.projectRoots,
-            ),
+            yield* projectCwd(isExcludedProjectPath, snapshot.cwd.value, transcript.projectRoots),
             homeDir,
           );
           if (!path.isAbsolute(expandedCwd)) return neverImportable();

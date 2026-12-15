@@ -2017,19 +2017,17 @@ const make = Effect.gen(function* () {
         );
 
   const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string, fresh = false) =>
-    projects
-      .workspaceScanDirectory(cwd)
-      .pipe(
-        Effect.flatMap((scanCwd) =>
-          providerRegistry.refreshWorkspaceSnapshot({
-            instanceId,
-            cwd,
-            scanCwd,
-            modelsOnly: true,
-            fresh,
-          }),
-        ),
-      );
+    projects.workspaceScanDirectory(cwd).pipe(
+      Effect.flatMap((scanCwd) =>
+        providerRegistry.refreshWorkspaceSnapshot({
+          instanceId,
+          cwd,
+          scanCwd,
+          modelsOnly: true,
+          fresh,
+        }),
+      ),
+    );
 
   const loadOrchestrationCapableInstanceIds = () =>
     providerAdapters.list().pipe(Effect.map((instanceIds) => new Set(instanceIds)));

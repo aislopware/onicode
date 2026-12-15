@@ -7647,7 +7647,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       echoes: true,
       sender: "notice",
       endsBy: "stop",
-      title: "does not warn about or background commands for a notice Claude never read before Stop",
+      title:
+        "does not warn about or background commands for a notice Claude never read before Stop",
     },
     {
       readBy: "none",

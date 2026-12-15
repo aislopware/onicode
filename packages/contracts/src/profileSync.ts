@@ -321,7 +321,7 @@ export const CLIENT_SETTINGS_SYNC = {
   wordWrap: "shared",
   mathRenderingEnabled: "shared",
 
-  // Device-local (never synced — 32 fields)
+  // Device-local (never synced — 33 fields)
   notificationMode: "local",
   inAppNotificationsEnabled: "local",
   panelAnimationDurationMs: "local",
@@ -343,6 +343,7 @@ export const CLIENT_SETTINGS_SYNC = {
   fontFamilyTerminal: "local",
   fontSmoothing: "local",
   onboardingCompletedAt: "local",
+  labsWarningAccepted: "local",
   pullRequestMergeMethodOverrides: "local",
   sendShortcut: "local",
   voiceMicrophone: "local",

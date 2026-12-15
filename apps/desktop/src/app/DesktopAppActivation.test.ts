@@ -117,7 +117,7 @@ describe("desktop app control server", () => {
       yield* Effect.promise(async () => {
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-app-trim-test-"));
         const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
-        await startOkServer(target, userId);
+        await startOkServer(target, userId, platform);
 
         // The completion IPC trims ids, so "abc" and " abc " must not be two pending requests.
         await expect(

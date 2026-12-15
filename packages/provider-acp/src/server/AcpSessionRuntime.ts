@@ -2673,7 +2673,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             code: -32601,
             method: options.resumeMethod === "resume" ? "session/resume" : "session/load",
             errorMessage: "ACP agent does not advertise session/load or session/resume support",
-            method: "session/load",
           });
         }
       } else {

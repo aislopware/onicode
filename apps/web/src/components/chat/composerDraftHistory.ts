@@ -251,4 +251,3 @@ export function restoreComposerDraftEditorState(input: {
   entry.editorState = rehydrated;
   return rehydrated;
 }
-
