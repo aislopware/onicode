@@ -47,7 +47,7 @@ describe("changed-tests", () => {
     assert.isTrue(TEST_FILE_PATTERN.test("apps/server/src/foo.spec.tsx"));
     assert.isTrue(
       TEST_FILE_PATTERN.test(
-        "apps/server/src/orchestration-v2/story/regressions/onicode-regressions.story.ts",
+        "apps/server/src/orchestration-v2/stories/OnicodeRegressions.story.ts",
       ),
     );
     assert.isFalse(TEST_FILE_PATTERN.test("apps/server/src/foo.ts"));
