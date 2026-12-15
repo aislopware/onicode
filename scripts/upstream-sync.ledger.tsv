@@ -9222,3 +9222,4 @@ efc6af690a	take	Ported scheduleSteerBackgroundMoves to ClaudeAdapterV2 while pre
 849be9c716	take	fix(web): a right-to-left machine name reads in order in the composer's Run on picker (#54953)
 7427d68faa	take	Clean port of macOS FSEvents polling fix preserving oni-app-takeover-test- prefix.
 d0ef07d09e	take	perf(shared): avoid a second Node diagnostic report on Linux startup (#54960)
+34738df6ff	take	perf(server): skip local time zone lookups on idle scheduler ticks (#54963)
