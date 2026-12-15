@@ -8151,6 +8151,237 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "defers steer background move grace and retry windows while Bash/PowerShell awaits user approval",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const moves: Array<string> = [];
+        let firstApproved = false;
+        let attemptsAfterApprove = 0;
+        const harness = yield* makeWakeHarnessWithOptions({
+          backgroundTasks: (id) =>
+            Effect.sync(() => {
+              moves.push(id);
+              if (id === "tool-approve-wait") {
+                if (!firstApproved) return false;
+                attemptsAfterApprove += 1;
+                return attemptsAfterApprove >= 2;
+              }
+              return true;
+            }),
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-steer-approval-wait"),
+          text: "Run commands requiring approval.",
+          attachments: [],
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: "/workspace",
+          }),
+        });
+        yield* harness.runtime.startTurn({
+          ...input,
+          appThread: { ...input.appThread, runtimeMode: "approval-required" },
+        });
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        });
+        const canUseTool = harness.getOpenedOptions()?.canUseTool;
+        assert.isDefined(canUseTool);
+
+        const openApproval = (
+          toolName: "Bash" | "PowerShell",
+          toolUseID: string,
+          command: string,
+        ) =>
+          Effect.gen(function* () {
+            const decision = yield* Effect.promise(() =>
+              canUseTool!(
+                toolName,
+                { command },
+                {
+                  signal: new AbortController().signal,
+                  toolUseID,
+                  requestId: `req-${toolUseID}`,
+                },
+              ),
+            ).pipe(Effect.forkScoped);
+            const event = yield* Queue.take(harness.runtimeRequestReceipts);
+            assert.equal(event.runtimeRequest.status, "pending");
+            return { requestId: event.runtimeRequest.id, decision };
+          });
+
+        const sendSteer = (id: string, text: string) =>
+          harness.runtime.steerTurn({
+            threadId: harness.threadId,
+            runId: input.runId,
+            providerThread: harness.providerThread,
+            providerTurnId,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make(id),
+              text,
+              attachments: [],
+            },
+          });
+
+        // Case A: steer arrives while Bash awaits approval for 25s (> 3s grace + 15s retry window).
+        const first = yield* openApproval("Bash", "tool-approve-wait", "sleep 60");
+        yield* sendSteer("steer-during-approval", "Switch plans.");
+        yield* TestClock.adjust("25 seconds");
+        assert.deepEqual(moves, []);
+        firstApproved = true;
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: first.requestId,
+          decision: "accept",
+        });
+        assert.equal((yield* Fiber.join(first.decision))?.behavior, "allow");
+        // Full 3s grace starts from approval time, not when canUseTool arrived.
+        yield* TestClock.adjust(2_999);
+        assert.deepEqual(moves, []);
+        yield* TestClock.adjust(1);
+        assert.deepEqual(moves, ["tool-approve-wait"]);
+        // First backgroundTasks call returned false; retry succeeds 1s later.
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(moves, ["tool-approve-wait", "tool-approve-wait"]);
+
+        // Case B: assistant tool_use arrives before canUseTool while steer is already pending;
+        // entering approval wait cancels the pre-approval move fiber and resets grace on approval.
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "assistant",
+            uuid: "00000000-0000-4000-8000-000000015791",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              id: "msg_pre_steer_powershell",
+              type: "message",
+              role: "assistant",
+              model: "claude-sonnet-4-6",
+              content: [
+                {
+                  type: "tool_use",
+                  id: "tool-pre-steer",
+                  name: "PowerShell",
+                  input: { command: "Start-Sleep 60" },
+                },
+              ],
+            },
+          }),
+        );
+        yield* TestClock.adjust("1 second");
+        const second = yield* openApproval("PowerShell", "tool-pre-steer", "Start-Sleep 60");
+        yield* TestClock.adjust("25 seconds");
+        assert.deepEqual(moves, ["tool-approve-wait", "tool-approve-wait"]);
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: second.requestId,
+          decision: "accept",
+        });
+        assert.equal((yield* Fiber.join(second.decision))?.behavior, "allow");
+        yield* TestClock.adjust(2_999);
+        assert.deepEqual(moves, ["tool-approve-wait", "tool-approve-wait"]);
+        yield* TestClock.adjust(1);
+        assert.deepEqual(moves, ["tool-approve-wait", "tool-approve-wait", "tool-pre-steer"]);
+
+        // Case C: user declines approval — a subsequent steer before tool_result never moves it.
+        const declined = yield* openApproval("Bash", "tool-declined", "rm -rf /tmp/nope");
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: declined.requestId,
+          decision: "decline",
+        });
+        assert.equal((yield* Fiber.join(declined.decision))?.behavior, "deny");
+        yield* sendSteer("steer-after-decline", "Never mind.");
+        yield* TestClock.adjust("10 seconds");
+        assert.deepEqual(moves, ["tool-approve-wait", "tool-approve-wait", "tool-pre-steer"]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "starts steer background move grace from approval when a steer arrives after approval",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const moves: Array<string> = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          backgroundTasks: (id) =>
+            Effect.sync(() => {
+              moves.push(id);
+              return true;
+            }),
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-steer-after-approval"),
+          text: "Run a command requiring approval.",
+          attachments: [],
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: "/workspace",
+          }),
+        });
+        yield* harness.runtime.startTurn({
+          ...input,
+          appThread: { ...input.appThread, runtimeMode: "approval-required" },
+        });
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        });
+        const canUseTool = harness.getOpenedOptions()?.canUseTool;
+        assert.isDefined(canUseTool);
+
+        const decision = yield* Effect.promise(() =>
+          canUseTool!(
+            "Bash",
+            { command: "sleep 60" },
+            {
+              signal: new AbortController().signal,
+              toolUseID: "tool-post-approval-steer",
+              requestId: "req-post-approval-steer",
+            },
+          ),
+        ).pipe(Effect.forkScoped);
+        const event = yield* Queue.take(harness.runtimeRequestReceipts);
+        // User takes 25s to review and approve before steering.
+        yield* TestClock.adjust("25 seconds");
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: event.runtimeRequest.id,
+          decision: "accept",
+        });
+        assert.equal((yield* Fiber.join(decision))?.behavior, "allow");
+
+        // User steers 1s after approval; remaining grace must be 2s (3s from approval), not 0ms.
+        yield* TestClock.adjust("1 second");
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-after-approval"),
+            text: "Check something else first.",
+            attachments: [],
+          },
+        });
+        yield* TestClock.adjust(1_999);
+        assert.deepEqual(moves, []);
+        yield* TestClock.adjust(1);
+        assert.deepEqual(moves, ["tool-post-approval-steer"]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #23948 Claude holds a steer behind a running foreground tool
   // call and goes silent, so each steer stays pending until Claude starts it.
   it.effect("keeps a steer pending until Claude starts it", () =>
