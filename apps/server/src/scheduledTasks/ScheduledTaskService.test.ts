@@ -2147,14 +2147,23 @@ it.effect(
         decorateLaunch: (real) => ({
           ...real,
           isNonGitProject: () => Effect.succeed(true),
-          childWorktreeRepositories: () =>
-            Effect.succeed([{ path: "/work/web" }, { path: "/work/api" }]),
           resolveClientWorkspaceStrategy: (input) =>
-            Effect.succeed(input.workspaceStrategy as never),
+            Effect.succeed(
+              input.workspaceStrategy.type === "worktree"
+                ? {
+                    ...input.workspaceStrategy,
+                    baseRef: input.workspaceStrategy.baseRef ?? "HEAD",
+                  }
+                : input.workspaceStrategy,
+            ),
           launch: (input) =>
             Ref.update(launched, (all) => [...all, input.workspaceStrategy]).pipe(
               Effect.as(makeStubLaunchResult(ThreadId.make("thread:plain-folder"), input)),
             ),
+        }),
+        decorateManagedFolders: (real) => ({
+          ...real,
+          isScratchProject: () => Effect.succeed(false),
         }),
       });
       yield* Effect.gen(function* () {
