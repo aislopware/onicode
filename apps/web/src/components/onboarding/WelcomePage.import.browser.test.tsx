@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthTerminalOperateScope,
   EnvironmentId,
   ProjectId,
@@ -456,7 +457,9 @@ it("checks an agent again once its install command finishes in the setup termina
   using _now = setup();
   appAtomRegistry.set(
     sessionAtom(primaryId),
-    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthTerminalOperateScope])),
+    AsyncResult.success(
+      session([AuthOrchestrationOperateScope, AuthProvidersManageScope, AuthTerminalOperateScope]),
+    ),
   );
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
     cwd: "/Users/dev",

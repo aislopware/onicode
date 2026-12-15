@@ -232,6 +232,7 @@ export class PairingGrantStore extends Context.Service<
     readonly streamChanges: Stream.Stream<BootstrapCredentialChange>;
     readonly revoke: (id: string) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
     readonly revokeUnspent: () => Effect.Effect<void, BootstrapCredentialInternalError>;
+    readonly isDesktopBootstrapCredential: (credential: string) => Effect.Effect<boolean>;
     readonly consume: (
       credential: string,
       input?: {
@@ -628,6 +629,21 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const isDesktopBootstrapCredential: PairingGrantStore["Service"]["isDesktopBootstrapCredential"] =
+    Effect.fn("PairingGrantStore.isDesktopBootstrapCredential")(function* (credential) {
+      const now = yield* DateTime.now;
+      if (yield* consumeRotatingDesktopToken(credential, now.epochMilliseconds)) {
+        return true;
+      }
+      const seeded = yield* Ref.get(seededGrantsRef);
+      const grant = seeded.get(credential);
+      return (
+        grant !== undefined &&
+        grant.method === "desktop-bootstrap" &&
+        DateTime.isLessThan(now, grant.expiresAt)
+      );
+    });
+
   return PairingGrantStore.of({
     issueOneTimeToken,
     listActive,
@@ -636,6 +652,7 @@ const make = Effect.gen(function* () {
     },
     revoke,
     revokeUnspent,
+    isDesktopBootstrapCredential,
     consume,
   });
 });

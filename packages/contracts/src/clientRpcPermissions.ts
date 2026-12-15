@@ -91,7 +91,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
-  [WS_METHODS.threadScriptStateClear]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,
@@ -205,8 +204,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.secretBrokerApproverAdminAction]: AuthProvidersManageScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
-  // Prewarm can spawn a resumed provider process for the thread.
-  [ORCHESTRATION_V2_WS_METHODS.prewarmThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerSessionMcpServerAction]: AuthOrchestrationOperateScope,
   // Finishing /mcp's sign-in stores the credential, as provider.mcpSignIn.complete does.
   [WS_METHODS.providerSessionMcpOAuthCallback]: AuthProvidersManageScope,

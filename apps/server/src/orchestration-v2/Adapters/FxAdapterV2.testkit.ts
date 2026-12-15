@@ -19,7 +19,7 @@ import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import type { ProviderReplayGate } from "@onicode/provider-testing/replayGate";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
+import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
 import {
   type AcpReplayTranscript,
   AcpReplayTranscriptDecodeError,

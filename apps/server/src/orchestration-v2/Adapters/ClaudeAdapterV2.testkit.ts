@@ -45,7 +45,7 @@ import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import {
   makeReplayServerConfig,
   type OrchestratorV2ProviderReplayHarness,
-} from "../testkit/ProviderReplayHarness.ts";
+} from "../../../testkit/ProviderReplayHarness.ts";
 import type { ProviderReplayGate } from "@onicode/provider-testing/replayGate";
 
 export const CLAUDE_AGENT_SDK_REPLAY_PROTOCOL = "claude-agent-sdk.query" as const;

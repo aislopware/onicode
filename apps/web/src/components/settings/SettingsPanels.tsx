@@ -15,7 +15,6 @@ import { useRef, useState } from "react";
 import {
   IDLE_COMPACTION_MODES,
   type IdleCompactionMode,
-  globalIdleCompaction,
   ProviderDriverKind,
   type ProviderInstanceId,
   type SidebarProjectGroupingMode,
@@ -66,7 +65,7 @@ import {
 } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { scopedIdleCompaction } from "./scopedSettings";
+import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
@@ -470,6 +469,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt`Tool calls in chat`]
       : []),
+    ...(settings.openThreadsAtLastUserMessage !==
+    DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage
+      ? [gt`Open threads at your last message`]
+      : []),
     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
       ? [gt`Screen reader announcements`]
       : []),
@@ -614,6 +617,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+      openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
@@ -650,6 +654,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
+      sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
       ...RESET_THREAD_DETAILS_ITEMS,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
@@ -1395,6 +1400,36 @@ export function ChatSettingsPanel() {
         />
       </SettingsSection>
 
+      <SettingsSection id="opening-threads" title={gt`Opening threads`}>
+        <SettingsRow
+          {...setting("open-threads-at-last-user-message")}
+          description={gt`Show your last message at the top with the reply below it, instead of jumping to the end.`}
+          resetAction={
+            settings.openThreadsAtLastUserMessage !==
+            DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset open threads at your last message to default`}
+                onClick={() =>
+                  updateSettings({
+                    openThreadsAtLastUserMessage:
+                      DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.openThreadsAtLastUserMessage}
+              onCheckedChange={(checked) =>
+                updateSettings({ openThreadsAtLastUserMessage: Boolean(checked) })
+              }
+              aria-label={gt`Open threads at your last message`}
+            />
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection id="activity" title={gt`Activity`}>
         <ToolCallVisibilityRow />
       </SettingsSection>
@@ -1818,29 +1853,28 @@ function ScopedCompactIdleThreadsRow() {
   const messages = useMessages();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { targets } = useSettingsScope();
-  const idleCompaction = scopedIdleCompaction(targets.length > 0 ? targets : [{ settings }]);
+  const idleCompactionMixed = useScopedSettingsMixed(["idleCompaction"]);
 
   return (
     <SettingsRow
       serverScoped
-      settingKeys={["idleCompaction", "compactIdleThreads"]}
-      mixed={idleCompaction.mixed}
+      settingKeys={["idleCompaction"]}
+      mixed={idleCompactionMixed}
       {...setting("compact-idle-threads")}
       description={gt`When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.`}
       resetAction={
-        globalIdleCompaction(settings) !== globalIdleCompaction(DEFAULT_UNIFIED_SETTINGS) ? (
+        settings.idleCompaction !== DEFAULT_UNIFIED_SETTINGS.idleCompaction ? (
           <SettingResetButton
             ariaLabel={gt`Reset compact idle threads to default`}
             onClick={() =>
-              updateSettings({ idleCompaction: globalIdleCompaction(DEFAULT_UNIFIED_SETTINGS) })
+              updateSettings({ idleCompaction: DEFAULT_UNIFIED_SETTINGS.idleCompaction })
             }
           />
         ) : null
       }
       control={
         <Select
-          value={idleCompaction.mixed ? null : globalIdleCompaction(settings)}
+          value={idleCompactionMixed ? null : settings.idleCompaction}
           onValueChange={(value) => {
             const mode = IDLE_COMPACTION_MODES.find((candidate) => candidate.value === value);
             if (mode) updateSettings({ idleCompaction: mode.value });
@@ -1859,13 +1893,7 @@ function ScopedCompactIdleThreadsRow() {
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {IDLE_COMPACTION_MODES.map((mode) => (
-              <SelectItem
-                hideIndicator
-                key={mode.value}
-                value={mode.value}
-                // A server from before modes has only the on/off switch, so it cannot store "Never".
-                disabled={mode.value === "off" && !idleCompaction.neverAvailable}
-              >
+              <SelectItem hideIndicator key={mode.value} value={mode.value}>
                 {messages(IDLE_COMPACTION_MODE_LABELS[mode.value])}
               </SelectItem>
             ))}
@@ -1894,7 +1922,7 @@ export function ThreadsSettingsPanel() {
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
   const supportsAutoSettlementScope = connectedEnvironments.every(
-    (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
+    (target) => target.serverConfig !== null,
   );
 
   const textGenerationTargets = useTextGenerationTargets({

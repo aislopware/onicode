@@ -169,287 +169,272 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
-// A server from before `issues.summary` serves rows the detail, which carries the same fields.
-it.each([{ issueSummaries: false }, { issueSummaries: true }])(
-  "opens a linked Linear issue from an inactive thread's sidebar badge (summaries: $issueSummaries)",
-  async ({ issueSummaries }) => {
-    // Each variant reads its own workspace: the app's issue cache outlives a test, and the other
-    // variant leaves this issue shipped.
-    const workspace = issueSummaries ? "example" : "example-details";
-    const first = threadWithHistory("issue-first", 1);
-    const linked = threadWithHistory("issue-linked", 1);
-    const issueRef = {
-      projectId: PROJECT_ID,
-      tracker: IssueTrackerKind.make("linear"),
-      host: "linear.app",
-      scope: "WEB",
-      key: "WEB-123",
-    } satisfies IssueRef;
-    const issue: ThreadIssueLink = {
-      ...issueRef,
-      url: `https://linear.app/${workspace}/issue/WEB-123/add-keyboard-support`,
-      source: "manual",
-      linkedAt: "2026-01-01T00:00:00.000Z",
-      displayKey: "#123",
-      title: "Add keyboard support",
-    };
-    const completed = {
-      ...issue,
-      key: "WEB-124",
-      displayKey: "WEB-124",
-      url: `https://linear.app/${workspace}/issue/WEB-124/keep-tabs-visible`,
-      title: "Keep tabs visible",
-    };
-    const grouped = threadWithHistory("issue-grouped", 1);
-    using _environment = installFakeEnvironment(
-      [
-        first,
+it("opens a linked Linear issue from an inactive thread's sidebar badge", async () => {
+  const workspace = "example";
+  const first = threadWithHistory("issue-first", 1);
+  const linked = threadWithHistory("issue-linked", 1);
+  const issueRef = {
+    projectId: PROJECT_ID,
+    tracker: IssueTrackerKind.make("linear"),
+    host: "linear.app",
+    scope: "WEB",
+    key: "WEB-123",
+  } satisfies IssueRef;
+  const issue: ThreadIssueLink = {
+    ...issueRef,
+    url: `https://linear.app/${workspace}/issue/WEB-123/add-keyboard-support`,
+    source: "manual",
+    linkedAt: "2026-01-01T00:00:00.000Z",
+    displayKey: "#123",
+    title: "Add keyboard support",
+  };
+  const completed = {
+    ...issue,
+    key: "WEB-124",
+    displayKey: "WEB-124",
+    url: `https://linear.app/${workspace}/issue/WEB-124/keep-tabs-visible`,
+    title: "Keep tabs visible",
+  };
+  const grouped = threadWithHistory("issue-grouped", 1);
+  using _environment = installFakeEnvironment([
+    first,
+    {
+      ...linked,
+      issues: [issue],
+      pullRequests: [
         {
-          ...linked,
-          issues: [issue],
-          pullRequests: [
-            {
-              host: "github.com",
-              repository: "aislopware/onicode",
-              number: 124,
-              url: "https://github.com/aislopware/onicode/pull/124",
-              source: "manual",
-              linkedAt: "2026-01-01T00:00:00.000Z",
-              snapshot: null,
-              stack: null,
-            },
-          ],
-        },
-        { ...grouped, issues: [completed, issue] },
-      ],
-      { issueSummaries },
-    );
-    const liveTitle = "Add keyboard shortcuts to the sidebar";
-    const liveDetail = {
-      ...issue,
-      title: liveTitle,
-      author: { login: "sam", name: null, avatarUrl: null },
-      state: { category: "open", name: "Open" },
-      createdAt: issue.linkedAt,
-      updatedAt: issue.linkedAt,
-      closedAt: null,
-      assignees: ["Alex Chen", "Jules Park", "Maya Ito", "Kit Ross"].map((name) => ({
-        login: name.split(" ")[0]!.toLowerCase(),
-        name,
-        avatarUrl: null,
-      })),
-      labels: [],
-      commentCount: 3,
-      projectTitle: "render",
-      writable: false,
-      capabilities: {
-        create: false,
-        edit: false,
-        comment: false,
-        labels: false,
-        assignees: false,
-        reactions: false,
-        templates: false,
-        linkedPullRequests: true,
-        events: false,
-        search: false,
-      },
-      viewerPermissions: {
-        setState: false,
-        comment: false,
-        edit: false,
-        labels: false,
-        assignees: false,
-      },
-      states: [],
-      viewer: null,
-      body: Array.from({ length: 40 }, (_, index) => `Reproduction step ${index + 1}`).join("\n\n"),
-      comments: [],
-      commentsCursor: null,
-      events: [],
-      linkedPullRequests: [
-        {
+          host: "github.com",
           repository: "aislopware/onicode",
           number: 124,
           url: "https://github.com/aislopware/onicode/pull/124",
-          title: "Fix keyboard shortcuts",
-          state: "open",
-          isDraft: false,
-          closesIssue: false,
+          source: "manual",
+          linkedAt: "2026-01-01T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
         },
       ],
-    } satisfies IssueDetail;
-    const completedDetail = {
-      ...liveDetail,
-      key: completed.key,
-      displayKey: completed.displayKey,
-      url: completed.url,
-      title: completed.title,
-      state: { category: "closed", closeReason: "completed", name: "Done" },
-      assignees: [],
-      capabilities: { ...liveDetail.capabilities, linkedPullRequests: false },
-      body: "",
-      linkedPullRequests: [],
-    } satisfies IssueDetail;
-    const detailFor = (input: IssueRef) => {
-      const isCompleted = input.key === completed.key;
-      expect(input).toEqual({ ...readRef, key: isCompleted ? completed.key : issue.key });
-      return isCompleted ? completedDetail : liveDetail;
-    };
-    // Rows read the light summary; the panel the row opens reads the detail. Both keep the
-    // workspace the linked URL names, so another workspace's WEB-123 is never read in its place.
-    const readRef = { ...issueRef, workspace };
-    using _summary = answerRpc(WS_METHODS.issuesSummary, (input: IssueRef) => {
-      expect(issueSummaries).toBe(true);
-      const read = detailFor(input);
-      const summary: IssueSummary = {
-        tracker: read.tracker,
-        host: read.host,
-        scope: read.scope,
-        key: read.key,
-        displayKey: read.displayKey,
-        title: read.title,
-        url: read.url,
-        author: read.author,
-        state: read.state,
-        createdAt: read.createdAt,
-        updatedAt: read.updatedAt,
-        closedAt: read.closedAt,
-        assignees: read.assignees,
-        labels: read.labels,
-        commentCount: read.commentCount,
-      };
-      return Effect.succeed(summary);
-    });
-    let panelOpened = false;
-    const detailKeys: Array<string> = [];
-    using _detail = answerRpc(WS_METHODS.issuesDetail, (input: IssueRef) => {
-      detailKeys.push(input.key);
-      // With summaries, only the issue panel reads the full detail.
-      if (issueSummaries) expect(panelOpened).toBe(true);
-      return Effect.succeed(detailFor(input));
-    });
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    });
-    await page.viewport(1400, 900);
-    const router = getRouter(
-      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
-    );
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, {
-      // AppRoot brings its own router.
-      router: false,
-    });
-    for (const thread of [first, linked, grouped]) await emitShellThread(thread.id);
-    // The badge names the live title the tooltip shows, not the one stored when it was linked.
-    const badge = page.getByRole("button", {
-      name: `Issue ${issue.displayKey}: ${liveTitle}, Open`,
-    });
-    await expect.element(badge).toBeVisible();
-    expect(badge.element().querySelector("span")).toHaveClass(/text-emerald-600/);
-    expect(badge.element()).toHaveTextContent("123");
-    expect(badge.element()).not.toHaveTextContent("#");
-    const prBadge = page.getByRole("link", { name: "PR #124, status pending" });
-    await expect.element(prBadge).toHaveTextContent("124");
-    for (const control of [badge, prBadge]) {
-      expect(control.element().querySelector("span")).toHaveClass(
-        "contents",
-        "text-xs",
-        "tabular-nums",
-      );
-    }
-    const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
-    await expect.element(groupedBadge).toBeVisible();
-    // A bare count would read as the issue number of a single linked issue.
-    await expect.element(groupedBadge).toHaveTextContent("+2");
-    if (issueSummaries) {
-      // A group shows its open issue's state over a completed one.
-      await vi.waitFor(() =>
-        expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-emerald-600/),
-      );
-    } else {
-      // An older server has no summaries, and a group never reads full details for an icon.
-      expect(detailKeys).not.toContain(completed.key);
-    }
-    await userEvent.hover(badge);
-    const issueName = `Issue ${issue.displayKey}: ${liveTitle}`;
-    const previewLink = page.getByRole("link", { name: issueName });
-    await userEvent.hover(previewLink.getByText("sam", { exact: true }));
-    await expect.element(previewLink).toBeVisible();
-    const contextMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-    await act(() => previewLink.element().dispatchEvent(contextMenu));
-    expect(contextMenu.defaultPrevented).toBe(false);
-    await userEvent.click(badge);
-    const issueRow = page
-      .getByRole("region", { name: "Linked items" })
-      .getByRole("link", { name: issueName });
-    await expect.element(issueRow.getByRole("img", { name: "Open" })).toBeVisible();
-    await expect
-      .element(
-        issueRow.getByRole("img", {
-          name: "Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross",
-        }),
-      )
-      .toBeVisible();
-    await issueRow.getByRole("img", { name: /^Assignees:/ }).hover();
-    await expect
-      .element(page.getByText("Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross"))
-      .toBeVisible();
-    await expect.element(issueRow.getByRole("img", { name: "3 comments" })).toBeVisible();
-    await expect.element(issueRow.getByRole("img", { name: "Linear" })).toBeVisible();
-    await expect.element(issueRow.getByText(issue.scope, { exact: true })).toBeVisible();
-    panelOpened = true;
-    await userEvent.click(issueRow);
-    expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
-    await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
-    const linkedPr = page.getByRole("link", { name: /Fix keyboard shortcuts/ });
-    const issueScroller = () =>
-      linkedPr.element().closest<HTMLElement>("[data-pull-request-summary-scroll]")!;
-    const prRow = await linkedPr.findElement();
-    await expect.element(page.getByText("Reproduction step 40", { exact: true })).toBeVisible();
-    // The panel saves its position from the scroll event, which lands after scrollIntoView.
-    const scrolled = new Promise((resolve) =>
-      issueScroller().addEventListener("scroll", resolve, { once: true }),
-    );
-    prRow.scrollIntoView({ block: "center" });
-    await scrolled;
-    const issueScrollTop = issueScroller().scrollTop;
-    expect(issueScrollTop).toBeGreaterThan(0);
-    // A Linear issue's pull request opens through its repository's project, which this fixture
-    // lacks, so the pull request tab opens from the store.
-    await act(() =>
-      useRightPanelStore.getState().openPullRequest(scopeThreadRef(ENVIRONMENT_ID, linked.id), {
-        projectId: PROJECT_ID,
-        host: "github.com",
+    },
+    { ...grouped, issues: [completed, issue] },
+  ]);
+  const liveTitle = "Add keyboard shortcuts to the sidebar";
+  const liveDetail = {
+    ...issue,
+    title: liveTitle,
+    author: { login: "sam", name: null, avatarUrl: null },
+    state: { category: "open", name: "Open" },
+    createdAt: issue.linkedAt,
+    updatedAt: issue.linkedAt,
+    closedAt: null,
+    assignees: ["Alex Chen", "Jules Park", "Maya Ito", "Kit Ross"].map((name) => ({
+      login: name.split(" ")[0]!.toLowerCase(),
+      name,
+      avatarUrl: null,
+    })),
+    labels: [],
+    commentCount: 3,
+    projectTitle: "render",
+    writable: false,
+    capabilities: {
+      create: false,
+      edit: false,
+      comment: false,
+      labels: false,
+      assignees: false,
+      reactions: false,
+      templates: false,
+      linkedPullRequests: true,
+      events: false,
+      search: false,
+    },
+    viewerPermissions: {
+      setState: false,
+      comment: false,
+      edit: false,
+      labels: false,
+      assignees: false,
+    },
+    states: [],
+    viewer: null,
+    body: Array.from({ length: 40 }, (_, index) => `Reproduction step ${index + 1}`).join("\n\n"),
+    comments: [],
+    commentsCursor: null,
+    events: [],
+    linkedPullRequests: [
+      {
         repository: "aislopware/onicode",
         number: 124,
         url: "https://github.com/aislopware/onicode/pull/124",
+        title: "Fix keyboard shortcuts",
+        state: "open",
+        isDraft: false,
+        closesIssue: false,
+      },
+    ],
+  } satisfies IssueDetail;
+  const completedDetail = {
+    ...liveDetail,
+    key: completed.key,
+    displayKey: completed.displayKey,
+    url: completed.url,
+    title: completed.title,
+    state: { category: "closed", closeReason: "completed", name: "Done" },
+    assignees: [],
+    capabilities: { ...liveDetail.capabilities, linkedPullRequests: false },
+    body: "",
+    linkedPullRequests: [],
+  } satisfies IssueDetail;
+  const detailFor = (input: IssueRef) => {
+    const isCompleted = input.key === completed.key;
+    expect(input).toEqual({ ...readRef, key: isCompleted ? completed.key : issue.key });
+    return isCompleted ? completedDetail : liveDetail;
+  };
+  // Rows read the light summary; the panel the row opens reads the detail. Both keep the
+  // workspace the linked URL names, so another workspace's WEB-123 is never read in its place.
+  const readRef = { ...issueRef, workspace };
+  using _summary = answerRpc(WS_METHODS.issuesSummary, (input: IssueRef) => {
+    const read = detailFor(input);
+    const summary: IssueSummary = {
+      tracker: read.tracker,
+      host: read.host,
+      scope: read.scope,
+      key: read.key,
+      displayKey: read.displayKey,
+      title: read.title,
+      url: read.url,
+      author: read.author,
+      state: read.state,
+      createdAt: read.createdAt,
+      updatedAt: read.updatedAt,
+      closedAt: read.closedAt,
+      assignees: read.assignees,
+      labels: read.labels,
+      commentCount: read.commentCount,
+    };
+    return Effect.succeed(summary);
+  });
+  let panelOpened = false;
+  const detailKeys: Array<string> = [];
+  using _detail = answerRpc(WS_METHODS.issuesDetail, (input: IssueRef) => {
+    detailKeys.push(input.key);
+    // Only the issue panel reads the full detail.
+    expect(panelOpened).toBe(true);
+    return Effect.succeed(detailFor(input));
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  for (const thread of [first, linked, grouped]) await emitShellThread(thread.id);
+  // The badge names the live title the tooltip shows, not the one stored when it was linked.
+  const badge = page.getByRole("button", {
+    name: `Issue ${issue.displayKey}: ${liveTitle}, Open`,
+  });
+  await expect.element(badge).toBeVisible();
+  expect(badge.element().querySelector("span")).toHaveClass(/text-emerald-600/);
+  expect(badge.element()).toHaveTextContent("123");
+  expect(badge.element()).not.toHaveTextContent("#");
+  const prBadge = page.getByRole("link", { name: "PR #124, status pending" });
+  await expect.element(prBadge).toHaveTextContent("124");
+  for (const control of [badge, prBadge]) {
+    expect(control.element().querySelector("span")).toHaveClass(
+      "contents",
+      "text-xs",
+      "tabular-nums",
+    );
+  }
+  const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
+  await expect.element(groupedBadge).toBeVisible();
+  // A bare count would read as the issue number of a single linked issue.
+  await expect.element(groupedBadge).toHaveTextContent("+2");
+  // A group shows its open issue's state over a completed one.
+  await vi.waitFor(() =>
+    expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-emerald-600/),
+  );
+  await userEvent.hover(badge);
+  const issueName = `Issue ${issue.displayKey}: ${liveTitle}`;
+  const previewLink = page.getByRole("link", { name: issueName });
+  await userEvent.hover(previewLink.getByText("sam", { exact: true }));
+  await expect.element(previewLink).toBeVisible();
+  const contextMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  await act(() => previewLink.element().dispatchEvent(contextMenu));
+  expect(contextMenu.defaultPrevented).toBe(false);
+  await userEvent.click(badge);
+  const issueRow = page
+    .getByRole("region", { name: "Linked items" })
+    .getByRole("link", { name: issueName });
+  await expect.element(issueRow.getByRole("img", { name: "Open" })).toBeVisible();
+  await expect
+    .element(
+      issueRow.getByRole("img", {
+        name: "Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross",
       }),
-    );
-    await expect.element(linkedPr).not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: issue.key, exact: true }));
-    await vi.waitFor(() => expect(issueScroller().scrollTop).toBe(issueScrollTop));
-    // Closed elsewhere: refreshing the panel also refreshes the state its tab shows.
-    Object.assign(liveDetail, { state: { category: "closed", name: "Shipped" } });
-    await userEvent.click(page.getByRole("button", { name: "Refresh issue" }));
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector("[data-active-tab='true'] [role='img'][aria-label='Shipped']"),
-      ).toBeVisible(),
-    );
-    await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
-    await expect
-      .element(
-        page.getByRole("region", { name: "Thread details" }).getByRole("link", {
-          name: issueName,
-          exact: true,
-        }),
-      )
-      .toBeVisible();
-  },
-);
+    )
+    .toBeVisible();
+  await issueRow.getByRole("img", { name: /^Assignees:/ }).hover();
+  await expect
+    .element(page.getByText("Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross"))
+    .toBeVisible();
+  await expect.element(issueRow.getByRole("img", { name: "3 comments" })).toBeVisible();
+  await expect.element(issueRow.getByRole("img", { name: "Linear" })).toBeVisible();
+  await expect.element(issueRow.getByText(issue.scope, { exact: true })).toBeVisible();
+  panelOpened = true;
+  await userEvent.click(issueRow);
+  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
+  await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
+  const linkedPr = page.getByRole("link", { name: /Fix keyboard shortcuts/ });
+  const issueScroller = () =>
+    linkedPr.element().closest<HTMLElement>("[data-pull-request-summary-scroll]")!;
+  const prRow = await linkedPr.findElement();
+  await expect.element(page.getByText("Reproduction step 40", { exact: true })).toBeVisible();
+  // The panel saves its position from the scroll event, which lands after scrollIntoView.
+  const scrolled = new Promise((resolve) =>
+    issueScroller().addEventListener("scroll", resolve, { once: true }),
+  );
+  prRow.scrollIntoView({ block: "center" });
+  await scrolled;
+  const issueScrollTop = issueScroller().scrollTop;
+  expect(issueScrollTop).toBeGreaterThan(0);
+  // A Linear issue's pull request opens through its repository's project, which this fixture
+  // lacks, so the pull request tab opens from the store.
+  await act(() =>
+    useRightPanelStore.getState().openPullRequest(scopeThreadRef(ENVIRONMENT_ID, linked.id), {
+      projectId: PROJECT_ID,
+      host: "github.com",
+      repository: "aislopware/onicode",
+      number: 124,
+      url: "https://github.com/aislopware/onicode/pull/124",
+    }),
+  );
+  await expect.element(linkedPr).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: issue.key, exact: true }));
+  await vi.waitFor(() => expect(issueScroller().scrollTop).toBe(issueScrollTop));
+  // Closed elsewhere: refreshing the panel also refreshes the state its tab shows.
+  Object.assign(liveDetail, { state: { category: "closed", name: "Shipped" } });
+  await userEvent.click(page.getByRole("button", { name: "Refresh issue" }));
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector("[data-active-tab='true'] [role='img'][aria-label='Shipped']"),
+    ).toBeVisible(),
+  );
+  await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
+  await expect
+    .element(
+      page.getByRole("region", { name: "Thread details" }).getByRole("link", {
+        name: issueName,
+        exact: true,
+      }),
+    )
+    .toBeVisible();
+});
 
 it("reads only the linked issues a thread shows", async () => {
   const many = threadWithHistory("issue-many", 1);

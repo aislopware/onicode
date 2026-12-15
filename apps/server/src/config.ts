@@ -97,6 +97,10 @@ export class ServerConfig extends Context.Service<
     readonly baseDir: string;
     /** Running from a checkout in development (`--dev` / `ONICODE_DEV`). */
     readonly dev: boolean;
+    /** Explicit minimum client version enforced on handshakes (`--min-client-version` / `ONICODE_MIN_CLIENT_VERSION`). */
+    readonly minClientVersion?: string | undefined;
+    /** Dev-only opt-out from strict client/server version parity (`--allow-version-mismatch` / `ONICODE_ALLOW_VERSION_MISMATCH`). */
+    readonly allowVersionMismatch?: boolean | undefined;
     readonly desktopBootstrapToken: string | undefined;
     readonly desktopBootstrapSecret?: string | undefined;
     readonly desktopReadinessSecret?: string | undefined;

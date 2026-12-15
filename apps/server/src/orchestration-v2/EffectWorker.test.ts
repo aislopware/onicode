@@ -34,8 +34,8 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { makePersistenceLayers } from "./testkit/PersistenceFixtures.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const providerThreadId = ProviderThreadId.make("provider-thread:effect-worker-restart");

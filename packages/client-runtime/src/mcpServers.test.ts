@@ -290,61 +290,18 @@ describe("MCP server form", () => {
     ).toEqual({ kind: "code-mode", tone: "ready" });
   });
 
-  it("uses atomic dismissal patches when supported and falls back to whole arrays for older servers", () => {
-    expect(
-      mcpSignInDismissalPatch({
-        server: "linear",
-        dismissed: true,
-        currentDismissed: ["github"],
-        supportsAtomicChanges: true,
-      }),
-    ).toEqual({ setMcpSignInDismissals: [{ server: "linear", dismissed: true }] });
-
-    expect(
-      mcpSignInDismissalPatch({
-        server: "linear",
-        dismissed: true,
-        currentDismissed: ["github", "github"],
-        supportsAtomicChanges: false,
-      }),
-    ).toEqual({ dismissedMcpSignIns: ["github", "linear"] });
-
-    expect(
-      mcpSignInDismissalPatch({
-        server: "github",
-        dismissed: false,
-        currentDismissed: ["github", "linear", "github"],
-        supportsAtomicChanges: false,
-      }),
-    ).toEqual({ dismissedMcpSignIns: ["linear"] });
-  });
-
-  it("uses atomic disabledAgentMcpServers patches when supported and falls back to whole arrays for older servers", () => {
-    expect(
-      agentMcpServerOffPatch({
-        server: "linear",
-        off: true,
-        currentOff: ["github"],
-        supportsAtomicChanges: true,
-      }),
-    ).toEqual({ setDisabledAgentMcpServers: [{ server: "linear", disabled: true }] });
-
-    expect(
-      agentMcpServerOffPatch({
-        server: "linear",
-        off: true,
-        currentOff: ["github", "github"],
-        supportsAtomicChanges: false,
-      }),
-    ).toEqual({ disabledAgentMcpServers: ["github", "linear"] });
-
-    expect(
-      agentMcpServerOffPatch({
-        server: "github",
-        off: false,
-        currentOff: ["github", "linear", "github"],
-        supportsAtomicChanges: false,
-      }),
-    ).toEqual({ disabledAgentMcpServers: ["linear"] });
+  it("builds atomic dismissal and disabledAgentMcpServers patches", () => {
+    expect(mcpSignInDismissalPatch({ server: "linear", dismissed: true })).toEqual({
+      setMcpSignInDismissals: [{ server: "linear", dismissed: true }],
+    });
+    expect(mcpSignInDismissalPatch({ server: "github", dismissed: false })).toEqual({
+      setMcpSignInDismissals: [{ server: "github", dismissed: false }],
+    });
+    expect(agentMcpServerOffPatch({ server: "linear", off: true })).toEqual({
+      setDisabledAgentMcpServers: [{ server: "linear", disabled: true }],
+    });
+    expect(agentMcpServerOffPatch({ server: "github", off: false })).toEqual({
+      setDisabledAgentMcpServers: [{ server: "github", disabled: false }],
+    });
   });
 });

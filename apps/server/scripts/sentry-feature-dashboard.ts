@@ -145,6 +145,18 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         "categorical_bar",
       ),
       widget("MCP sign-ins", FeatureMetrics.mcpSignIns, ["stage"], "bar"),
+      widget(
+        "Version sync handshake checks",
+        FeatureMetrics.versionSyncChecks,
+        ["surface", "outcome", "reason"],
+        "categorical_bar",
+      ),
+      widget(
+        "Version sync minimum policy updates",
+        FeatureMetrics.versionSyncMinSource,
+        ["source", "outcome"],
+        "categorical_bar",
+      ),
     ],
   },
   {

@@ -612,7 +612,7 @@ describe("ProfileSyncService", () => {
   );
 
   it.effect(
-    "resolveDispute writes ONLY to local_decisions (never ledger entries), legacy-client guard & ScheduledTaskReconcileGate release on reconcileNow",
+    "resolveDispute writes ONLY to local_decisions (never ledger entries) and ScheduledTaskReconcileGate releases on reconcileNow",
     () =>
       Effect.gen(function* () {
         const nodeA = yield* makeNode({ environmentId: "env-a", label: "Host A" });
@@ -620,10 +620,7 @@ describe("ProfileSyncService", () => {
           Layer.provide(Layer.succeed(ProfileSyncService, nodeA.sync)),
         );
 
-        // Not in profile: legacy client guard is false, gate is immediately reconciled.
-        expect(
-          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: false }),
-        ).toBe(false);
+        // Not in profile: gate is immediately reconciled.
         const gateBeforeProfile = yield* Effect.flatMap(
           ScheduledTaskService.ScheduledTaskReconcileGate,
           (g) => g.isReconciled,
@@ -632,13 +629,7 @@ describe("ProfileSyncService", () => {
 
         yield* nodeA.sync.createProfile({ profileName: "Gate & Dispute" });
 
-        // Before first reconcile: legacy client guard defers; profile-sync-capable client does not; gate is not reconciled.
-        expect(
-          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: false }),
-        ).toBe(true);
-        expect(
-          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: true }),
-        ).toBe(false);
+        // Before first reconcile: gate is not reconciled.
         const gateBeforeReconcile = yield* Effect.flatMap(
           ScheduledTaskService.ScheduledTaskReconcileGate,
           (g) => g.isReconciled,
@@ -655,11 +646,8 @@ describe("ProfileSyncService", () => {
         const decision = yield* nodeA.ledger.getLocalDecision("mutual_removal", "mem-other");
         expect(decision?.decision).toBe("reject");
 
-        // After reconcileNow(): legacy guard lifts and ScheduledTaskReconcileGate releases.
+        // After reconcileNow(): ScheduledTaskReconcileGate releases.
         yield* nodeA.sync.reconcileNow();
-        expect(
-          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: false }),
-        ).toBe(false);
         const gateAfterReconcile = yield* Effect.flatMap(
           ScheduledTaskService.ScheduledTaskReconcileGate,
           (g) => g.isReconciled,

@@ -1,4 +1,8 @@
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@onicode/shared/speech";
+import {
+  cloudSpeechLanguages,
+  effectiveSpeechLanguage,
+  encodeSpeechPcm16,
+} from "@onicode/shared/speech";
 import {
   requireCloudSpeechKey,
   transcribeCloudPcm,
@@ -54,7 +58,9 @@ export function createBrowserVoiceInputPlatform(input: {
     ) => {
       try {
         const response = await fetch(uri, { signal: transcriptionSignal });
-        const pcm = new Uint8Array(await response.arrayBuffer());
+        const recording = await response.arrayBuffer();
+        // PCM16 halves the upload size vs raw Float32 from the browser recorder.
+        const pcm = { s16le: encodeSpeechPcm16(new Float32Array(recording)) };
         const result = await runEnvironmentSpeech(
           input.cloudProvider
             ? transcribeCloudPcm(

@@ -183,9 +183,18 @@ const link = (target: string, overrides: Partial<PeerLinkSummary> = {}): PeerLin
   ...overrides,
 });
 
-const config = (linkPairingForLink: boolean) =>
+const config = (linkedEnvironmentsAllowed: boolean) =>
   ({
-    environment: { capabilities: { peerLinks: true, linkPairingForLink } },
+    environment: { capabilities: {} },
+    ...(linkedEnvironmentsAllowed
+      ? {}
+      : {
+          managedPolicy: {
+            organization: "Example Corp",
+            lockedSettings: [],
+            limits: { linkedEnvironments: false },
+          },
+        }),
   }) as unknown as ServerConfig;
 
 describe("linkThroughRoutes", () => {
@@ -194,8 +203,12 @@ describe("linkThroughRoutes", () => {
       sourceEnvironmentId: id("source"),
       hosts: [
         { environmentId: id("source"), config: config(true), links: [link("own")] },
-        // A version that cannot get a code for a link leaves the route to one that can.
-        { environmentId: id("old"), config: config(false), links: [link("open"), link("legacy")] },
+        // An environment whose policy disables links leaves the route to one that offers them.
+        {
+          environmentId: id("disabled"),
+          config: config(false),
+          links: [link("open"), link("legacy")],
+        },
         {
           environmentId: id("via"),
           config: config(true),

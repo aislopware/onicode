@@ -255,7 +255,8 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
       'new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),',
       "invalid_request",
     ],
-    ["Give `themeId`, `appearance`, or both. `theme` nee", "invalid_request"],
+    ["Give `themeId`, `appearance`, `sidebarRowLayout`, ", "invalid_request"],
+    ["`\\`sidebarRowLayout\\` was not set: ${layoutProblem}`", "invalid_request"],
     [
       'new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),',
       "invalid_request",

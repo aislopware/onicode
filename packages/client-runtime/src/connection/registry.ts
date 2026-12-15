@@ -64,12 +64,13 @@ const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
 function unsupportedState(
   entry: ConnectionCatalogEntry,
-): Pick<ConnectionCatalogEntry, "unsupportedReason" | "serverUpdateRequired"> {
+): Pick<ConnectionCatalogEntry, "unsupportedReason" | "serverUpdateRequired" | "versionMismatch"> {
   return {
     ...(entry.unsupportedReason === undefined
       ? {}
       : { unsupportedReason: entry.unsupportedReason }),
     ...(entry.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
+    ...(entry.versionMismatch === undefined ? {} : { versionMismatch: entry.versionMismatch }),
   };
 }
 
@@ -556,7 +557,12 @@ export const make = Effect.gen(function* () {
     if (pullRequestRoutingConnectionKey(previous) === pullRequestRoutingConnectionKey(next)) {
       return { entry: next, addressesChanged: false };
     }
-    const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = next;
+    const {
+      unsupportedReason: _reason,
+      serverUpdateRequired: _update,
+      versionMismatch: _mismatch,
+      ...rest
+    } = next;
     return { entry: rest, addressesChanged: true };
   };
 
@@ -1106,7 +1112,17 @@ export const make = Effect.gen(function* () {
   });
 
   const retryNow = (environmentId: EnvironmentId) =>
-    acquireSupervisor(environmentId).pipe(
+    SubscriptionRef.get(entries).pipe(
+      Effect.flatMap((current) => {
+        const entry = current.get(environmentId);
+        // `setCompatibility` pauses the supervisor (`desired = false`) when blocked on an
+        // unsupported version. Clear the cached compatibility block before kicking the
+        // supervisor so manual Retry buttons actually reconnect and re-probe the host.
+        return entry !== undefined && entry.unsupportedReason !== undefined && entry.enabled
+          ? setCompatibility(environmentId, null)
+          : Effect.void;
+      }),
+      Effect.andThen(acquireSupervisor(environmentId)),
       Effect.flatMap((supervisor) => supervisor.retryNow),
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),
@@ -1124,6 +1140,10 @@ export const make = Effect.gen(function* () {
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
             detail: entry.unsupportedReason,
+            ...(entry.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
+            ...(entry.versionMismatch === undefined
+              ? {}
+              : { versionMismatch: entry.versionMismatch }),
           });
         }
         if (entry.enabled === enabled && !retryUnsupported) {
@@ -1133,7 +1153,12 @@ export const make = Effect.gen(function* () {
           yield* registrations.setEnabled(environmentId, enabled);
         }
         // A cached rejection can outlive a server update.
-        const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = entry;
+        const {
+          unsupportedReason: _reason,
+          serverUpdateRequired: _update,
+          versionMismatch: _mismatch,
+          ...rest
+        } = entry;
         const next: ConnectionCatalogEntry = { ...(retryUnsupported ? rest : entry), enabled };
         // Update the lease in place so the supervisor keeps its generation and
         // durable streams; `installEntryLocked` would tear it down instead.
@@ -1248,15 +1273,24 @@ export const make = Effect.gen(function* () {
       environmentId,
       Effect.gen(function* () {
         const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (entry === undefined) return;
+        const sameMismatch =
+          entry.versionMismatch?.reason === error?.versionMismatch?.reason &&
+          entry.versionMismatch?.serverVersion === error?.versionMismatch?.serverVersion &&
+          entry.versionMismatch?.clientVersion === error?.versionMismatch?.clientVersion &&
+          entry.versionMismatch?.minClientVersion === error?.versionMismatch?.minClientVersion &&
+          entry.versionMismatch?.outdatedSide === error?.versionMismatch?.outdatedSide &&
+          entry.versionMismatch?.action === error?.versionMismatch?.action;
         if (
-          entry === undefined ||
-          (entry.unsupportedReason === (error?.message ?? undefined) &&
-            entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined))
+          entry.unsupportedReason === (error?.message ?? undefined) &&
+          entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined) &&
+          sameMismatch
         )
           return;
         const {
           unsupportedReason: _previousReason,
           serverUpdateRequired: _previousUpdateRequired,
+          versionMismatch: _previousVersionMismatch,
           ...rest
         } = entry;
         // Compatibility pauses connections without changing the user's saved on/off choice.
@@ -1267,6 +1301,9 @@ export const make = Effect.gen(function* () {
                 ...rest,
                 unsupportedReason: error.message,
                 ...(error.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
+                ...(error.versionMismatch === undefined
+                  ? {}
+                  : { versionMismatch: error.versionMismatch }),
               };
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
         if (lease !== undefined) {

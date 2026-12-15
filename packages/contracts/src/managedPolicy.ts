@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { SemverVersionString } from "./versionSync.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
 
@@ -57,6 +58,8 @@ export const ManagedUpdatesPolicy = Schema.Struct({
   mode: ManagedUpdatesMode,
   /** A generic electron-updater feed the desktop app updates from instead of Onicode's own. */
   feedUrl: Schema.optionalKey(HttpsUrl),
+  /** Minimum Onicode client version allowed to connect to this server. */
+  minClientVersion: Schema.optionalKey(SemverVersionString),
 });
 export type ManagedUpdatesPolicy = typeof ManagedUpdatesPolicy.Type;
 

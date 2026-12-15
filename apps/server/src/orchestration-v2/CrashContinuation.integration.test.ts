@@ -52,7 +52,7 @@ import {
   continuationStartRetryDelayMs,
   isProviderExitContinuationSource,
 } from "./RestartBackgroundNote.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");

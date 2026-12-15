@@ -252,7 +252,7 @@ export function PullRequestsScreen(
     environmentLabels: new Map(
       environments.map((item) => [item.environmentId, item.environmentLabel]),
     ),
-    servesPullRequests: (id) => configs.get(id)?.environment.capabilities.pullRequests === true,
+    servesPullRequests: (id) => configs.has(id),
   });
   const typedParsed = parsePullRequestQuery(typedQuery);
   const filters = usePullRequestListFilters({

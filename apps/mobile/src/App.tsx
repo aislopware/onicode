@@ -56,6 +56,7 @@ import {
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider, useSettledLocale } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
@@ -141,7 +142,10 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
-import { installStoreUpdateChecks } from "./features/updates/store-update";
+import {
+  installServerVersionMismatchUpdateWatcher,
+  installStoreUpdateChecks,
+} from "./features/updates/store-update";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";
@@ -279,6 +283,7 @@ const appServiceDisposers = [
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   }),
   installAppearanceRuntime(),
+  installAgentThreadRowLayout(),
   installSubscriptionUsageRefresh(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
@@ -386,6 +391,7 @@ const appServiceDisposers = [
   installAgentAwareness(),
   installAppUpdateChecks(),
   installStoreUpdateChecks(),
+  installServerVersionMismatchUpdateWatcher(),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {

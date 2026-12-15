@@ -19,7 +19,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
 )(function* (input: {
   readonly prepared: PreparedConnection;
   readonly threadId: ThreadId;
-  readonly deferTurns?: boolean;
+  readonly historyGap?: boolean;
   readonly timeoutMs?: number;
 }) {
   const endpoint = {
@@ -32,7 +32,8 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
       pruneOffWindowMessages: "1",
       deferWork: "1",
       historyGaps: "1",
-      ...(input.deferTurns === false ? {} : { deferTurns: "1" }),
+      deferTurns: "1",
+      ...(input.historyGap === true ? { historyGap: "1" } : {}),
     },
   };
   return yield* executeAuthenticatedEnvironmentHttpRequest({
@@ -75,7 +76,7 @@ export const layer: Layer.Layer<
         return fetchEnvironmentBoundedThreadSnapshot({
           prepared,
           threadId,
-          ...(options?.deferTurns === undefined ? {} : { deferTurns: options.deferTurns }),
+          ...(options?.historyGap === undefined ? {} : { historyGap: options.historyGap }),
         }).pipe(
           Effect.map((bounded): ThreadSnapshotLoader.ThreadSnapshotLoadResult => ({
             _tag: "present",
@@ -89,6 +90,9 @@ export const layer: Layer.Layer<
               hasMoreHistory: bounded.hasMoreHistory,
               latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
               ...(bounded.historyGaps === undefined ? {} : { historyGaps: bounded.historyGaps }),
+              ...(bounded.historyGapCursor === undefined
+                ? {}
+                : { historyGapCursor: bounded.historyGapCursor }),
             },
           })),
           Effect.provideService(HttpClient.HttpClient, httpClient),

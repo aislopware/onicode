@@ -342,7 +342,7 @@ function ConnectionsSettingsContent({
     accessEnvironmentId !== null && accessEnvironmentId === primaryEnvironmentId;
   const accessSessionState = useEnvironmentSessionState(accessEnvironmentId);
   const currentSessionScopes = accessSessionState.data?.authenticated
-    ? (accessSessionState.data.permissions ?? accessSessionState.data.scopes ?? null)
+    ? (accessSessionState.data.scopes ?? null)
     : null;
   const currentAuthPolicy = desktopBridge ? null : (accessSessionState.data?.auth.policy ?? null);
   const savedEnvironments = environments.filter(
@@ -684,7 +684,7 @@ function ConnectionsSettingsContent({
     setIsUpdatingTailscaleServe(false);
   };
 
-  const handleStartTailscaleServeDisable = (_endpoint: AdvertisedEndpoint) => {
+  const handleStartTailscaleServeDisable = () => {
     setDisableTailscaleServeDialogOpen(true);
   };
 
@@ -1155,37 +1155,31 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     );
   };
 
+  const tailscaleEnabled = desktopServerExposureState?.tailscaleServeEnabled === true;
   const renderTailscaleRow = () => (
     <SettingsRow
       title={searchableSetting("tailscale-https").title}
       description={
-        tailscaleHttpsEndpoint
-          ? tailscaleHttpsEndpoint.status === "available"
-            ? tailscaleHttpsEndpoint.httpBaseUrl
-            : // Serve was turned on but does not answer; the desktop says why when it knows.
-              ((desktopServerExposureState?.tailscaleServeEnabled
-                ? tailscaleHttpsEndpoint.description
-                : undefined) ??
-              gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`)
-          : missingTailscaleEndpointDescription(desktopServerExposureState, m)
+        tailscaleHttpsEndpoint?.status === "available"
+          ? tailscaleHttpsEndpoint.httpBaseUrl
+          : tailscaleEnabled
+            ? gt`Not connected`
+            : tailscaleHttpsEndpoint
+              ? gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
+              : missingTailscaleEndpointDescription(desktopServerExposureState, m)
       }
       control={
-        tailscaleHttpsEndpoint ? (
-          <Switch
-            checked={tailscaleHttpsEndpoint.status === "available"}
-            disabled={isUpdatingTailscaleServe}
-            onCheckedChange={(checked) => {
-              if (checked) {
-                handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
-                return;
-              }
-              handleStartTailscaleServeDisable(tailscaleHttpsEndpoint);
-            }}
-            aria-label={gt`Enable Tailscale HTTPS`}
-          />
-        ) : null
+        <Switch
+          checked={tailscaleEnabled}
+          disabled={isUpdatingTailscaleServe || (!tailscaleEnabled && !tailscaleHttpsEndpoint)}
+          onCheckedChange={(checked) => {
+            if (!checked) handleStartTailscaleServeDisable();
+            else if (tailscaleHttpsEndpoint) handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+          }}
+          aria-label={gt`Enable Tailscale HTTPS`}
+        />
       }
-      managed={tailscaleHttpsEndpoint?.status === "available" ? undefined : remoteClientsDenial}
+      managed={tailscaleEnabled ? undefined : remoteClientsDenial}
     />
   );
   const newestPairingLink = visibleDesktopPairingLinks.find(
@@ -1453,19 +1447,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
-            {accessServerConfig?.environment.capabilities.tailnetDevices === true
-              ? renderTailnetSignInRow()
-              : null}
+            {accessServerConfig !== null ? renderTailnetSignInRow() : null}
             {accessEnvironment && accessEnvironmentId !== null ? (
               <EnvironmentMcpUrlRow
                 environmentId={accessEnvironmentId}
                 environment={accessEnvironment}
-                publicAccess={
-                  accessServerConfig?.environment.capabilities.webhookSchedules === true
-                }
+                publicAccess={accessServerConfig !== null}
               />
             ) : null}
-            {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
+            {accessServerConfig !== null ? (
               <SettingsRow
                 title={searchableSetting("preview-tunnel").title}
                 description={gt`Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.`}
@@ -1499,7 +1489,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
-          {accessServerConfig?.environment.capabilities.webhookSchedules === true ? (
+          {accessServerConfig !== null ? (
             <PublicAccessSettings environmentId={accessEnvironmentId} />
           ) : null}
 

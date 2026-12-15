@@ -59,7 +59,6 @@ const grantedSession = Atom.make(
     authenticated: true,
     auth: { policy: "remote-reachable", bootstrapMethods: [] },
     scopes: [AuthOrchestrationOperateScope, AuthProvidersManageScope],
-    permissions: [AuthOrchestrationOperateScope, AuthProvidersManageScope],
   }),
 );
 

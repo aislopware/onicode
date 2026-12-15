@@ -3,19 +3,13 @@ import {
   environmentAtomList,
   environmentIdsKey,
 } from "@onicode/client-runtime/state/environment-atom-list";
-import {
-  createProfileSyncEnvironmentAtoms,
-  offersProfilePipe,
-  offersProfileSync,
-} from "@onicode/client-runtime/state/profile-sync";
+import { createProfileSyncEnvironmentAtoms } from "@onicode/client-runtime/state/profile-sync";
 import type { EnvironmentId, ProfileSyncStatus } from "@onicode/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironments, type EnvironmentPresentation } from "./environments";
 import { environmentPresentations } from "./presentation";
-
-export { offersProfilePipe, offersProfileSync };
 
 export const profileSyncEnvironment = createProfileSyncEnvironmentAtoms(connectionAtomRuntime);
 
@@ -79,7 +73,7 @@ export function useProfileSyncFleetSummary(): ProfileSyncFleetSummary {
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const capableEnvironments = environments.filter(
     (environment) =>
-      environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
+      environment.connection.phase === "connected" && environment.serverConfig != null,
   );
   const capableIds = capableEnvironments.map((environment) => environment.environmentId);
   const statusResults = useAtomValue(profileSyncStatusesAtom(environmentIdsKey(capableIds)));

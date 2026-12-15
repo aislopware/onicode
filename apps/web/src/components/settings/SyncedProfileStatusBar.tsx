@@ -5,11 +5,7 @@ import { T, useGT, Var } from "gt-react";
 import { KeyRoundIcon, LayersIcon, ShieldCheckIcon } from "~/icons";
 
 import type { EnvironmentPresentation } from "../../state/environments";
-import {
-  offersProfileSync,
-  profileSyncEnvironment,
-  useProfileSyncAttentionSummary,
-} from "../../state/profileSync";
+import { profileSyncEnvironment, useProfileSyncAttentionSummary } from "../../state/profileSync";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -39,7 +35,7 @@ export function SyncedProfileStatusBar({
   const { scope, connectedEnvironments } = useSettingsScope();
   const attentionSummary = useProfileSyncAttentionSummary();
 
-  const syncEnvs = connectedEnvironments.filter((env) => offersProfileSync(env.serverConfig));
+  const syncEnvs = connectedEnvironments.filter((env) => env.serverConfig !== null);
   const profileInfoMap = useAtomValue(
     profileSyncEnvironment.environmentProfileInfoMapAtom(syncEnvs.map((env) => env.environmentId)),
   );

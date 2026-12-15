@@ -19,11 +19,12 @@ import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/Cod
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { make, ownedAgentSlice } from "./agentScope.ts";
+import type { WindowsKillJob } from "./windowsJob.ts";
 
 const GiB = 1024 ** 3;
 const memory = vi.hoisted(() => ({ total: 16 * 1024 ** 3, swapKb: 2 * 1024 ** 2 }));
 const fakeWindowsJob = vi.hoisted(() => ({
-  killJob: (_pid: number): (() => void) | undefined => undefined,
+  killJob: (_pid: number): WindowsKillJob | undefined => undefined,
 }));
 vi.mock("node:os", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:os")>()),
@@ -411,8 +412,11 @@ describe("AgentScope service", () => {
       const endedPids: Array<number> = [];
       fakeWindowsJob.killJob = (pid) => {
         heldPids.push(pid);
-        return () => {
-          endedPids.push(pid);
+        return {
+          stop: () => {
+            endedPids.push(pid);
+          },
+          pids: () => [pid],
         };
       };
       const scope = yield* make.pipe(Effect.provideService(HostProcess.Platform, "win32"));

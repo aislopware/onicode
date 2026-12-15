@@ -875,8 +875,6 @@ export const PullRequestActionInput = Schema.Struct({
   action: PullRequestAction,
   mergeMethod: Schema.optional(PullRequestMergeMethod),
   updateMethod: Schema.optional(PullRequestUpdateMethod),
-  /** Opt-in, because older clients decode the action's success as void and reject a summary. */
-  replyWithSummary: Schema.optional(Schema.Literal(true)),
 });
 export type PullRequestActionInput = typeof PullRequestActionInput.Type;
 
@@ -1042,12 +1040,7 @@ export const PullRequestRefreshEvent = Schema.Struct({
 export type PullRequestRefreshEvent = typeof PullRequestRefreshEvent.Type;
 
 /** Legacy subscribers decode bare revision integers; scoped subscribers decode full refresh events. */
-export const PullRequestRefreshSignal = Schema.Union([NonNegativeInt, PullRequestRefreshEvent]);
-export type PullRequestRefreshSignal = typeof PullRequestRefreshSignal.Type;
-
-export const PullRequestSubscribeRefreshesInput = Schema.Struct({
-  scoped: Schema.optional(Schema.Boolean),
-});
+export const PullRequestSubscribeRefreshesInput = Schema.Struct({});
 export type PullRequestSubscribeRefreshesInput = typeof PullRequestSubscribeRefreshesInput.Type;
 
 /**

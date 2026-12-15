@@ -480,28 +480,6 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   return match;
 });
 
-// Servers before 0.12 accept only afterPosition >= 0, and read from the start without one.
-const START_POSITION_REFUSAL =
-  /Invalid parameters for tool 'oni_thread_read': [\s\S]*\["afterPosition"\]/;
-
-/** One page of oni_thread_read, read from the start the older way when the server refuses -1. */
-const readPage = Effect.fn("cli.thread.readPage")(function* (
-  tools: ThreadTools,
-  args: Readonly<Record<string, unknown>>,
-) {
-  const read = (input: Readonly<Record<string, unknown>>) =>
-    tools.call("oni_thread_read", input, OrchestratorMcpThreadReadResult);
-  if (args.afterPosition !== -1) return yield* read(args);
-  const { afterPosition: _fromStart, ...fromStart } = args;
-  return yield* read(args).pipe(
-    Effect.catchIf(
-      (error) =>
-        error._tag === "ThreadToolFailedError" && START_POSITION_REFUSAL.test(error.detail),
-      () => read(fromStart),
-    ),
-  );
-});
-
 /** Every item on a timeline view, oldest first. */
 const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   tools: ThreadTools,
@@ -512,14 +490,18 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   let afterPosition: number | null = -1;
   let page: OrchestratorMcpThreadReadResult;
   do {
-    page = yield* readPage(tools, {
-      threadId,
-      view,
-      limit: READ_PAGE_LIMIT,
-      maxCharsPerItem: READ_ITEM_MAX_CHARS,
-      runLimit: 1,
-      afterPosition,
-    });
+    page = yield* tools.call(
+      "oni_thread_read",
+      {
+        threadId,
+        view,
+        limit: READ_PAGE_LIMIT,
+        maxCharsPerItem: READ_ITEM_MAX_CHARS,
+        runLimit: 1,
+        afterPosition,
+      },
+      OrchestratorMcpThreadReadResult,
+    );
     items.push(...page.items);
     afterPosition = page.nextPosition;
   } while (page.hasMore && afterPosition !== null);
@@ -545,6 +527,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
     { threadId, limit: 1, runLimit: 1 },
     OrchestratorMcpThreadReadResult,
   );
+  if (count === 0) return { thread, messages: [] };
   let messages: Array<OrchestratorMcpThreadTimelineItem> = [];
   // The newest window has no upper bound, so items added since the first
   // read are still shown.
@@ -558,14 +541,18 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
     let afterPosition = start - 1;
     let page: OrchestratorMcpThreadReadResult;
     do {
-      page = yield* readPage(tools, {
-        threadId,
-        view: "messages",
-        limit: READ_PAGE_LIMIT,
-        maxCharsPerItem: READ_ITEM_MAX_CHARS,
-        runLimit: 1,
-        afterPosition,
-      });
+      page = yield* tools.call(
+        "oni_thread_read",
+        {
+          threadId,
+          view: "messages",
+          limit: READ_PAGE_LIMIT,
+          maxCharsPerItem: READ_ITEM_MAX_CHARS,
+          runLimit: 1,
+          afterPosition,
+        },
+        OrchestratorMcpThreadReadResult,
+      );
       window.push(
         ...page.items.filter(
           (item) =>
@@ -1026,9 +1013,6 @@ const decodeThreadId = (value: string) =>
     ),
   );
 
-// The server's unknown-argument diagnostic, plain or JSON-escaped inside a JSON-RPC error.
-const REFUSES_INCLUDE_DELEGATED = /Unknown arguments? [^.]*\\?"includeDelegated\\?"/;
-
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
@@ -1043,41 +1027,21 @@ const threadListCommand = Command.make("list", {
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
         const project = yield* resolveProject(tools, flags.project);
-        const listPage = (from: number, olderServer: boolean) =>
-          tools.call(
-            "oni_thread_list",
-            olderServer
-              ? { projectId: project.id, includeSubagents: true, limit: 100, cursor: from }
-              : {
-                  projectId: project.id,
-                  includeSubagents: false,
-                  includeDelegated: true,
-                  limit: 100,
-                  cursor: from,
-                },
-            OrchestratorMcpThreadListResult,
-          );
         const threads: Array<OrchestratorMcpThreadListItem> = [];
-        // A server older than `includeDelegated` refuses it; subagents are then left out here.
-        let olderServer = false;
         let cursor: number | null = 0;
         while (cursor !== null) {
-          const from: number = cursor;
-          const page: OrchestratorMcpThreadListResult = yield* listPage(from, olderServer).pipe(
-            Effect.catchIf(
-              (error) =>
-                from === 0 && !olderServer && REFUSES_INCLUDE_DELEGATED.test(error.message),
-              () => {
-                olderServer = true;
-                return listPage(0, true);
-              },
-            ),
+          const page: OrchestratorMcpThreadListResult = yield* tools.call(
+            "oni_thread_list",
+            {
+              projectId: project.id,
+              includeSubagents: false,
+              includeDelegated: true,
+              limit: 100,
+              cursor,
+            },
+            OrchestratorMcpThreadListResult,
           );
-          threads.push(
-            ...(olderServer
-              ? page.threads.filter((thread) => thread.relationshipToParent !== "subagent")
-              : page.threads),
-          );
+          threads.push(...page.threads);
           cursor = page.nextCursor;
         }
         if (flags.json) {

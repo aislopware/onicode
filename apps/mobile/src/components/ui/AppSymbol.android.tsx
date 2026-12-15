@@ -67,6 +67,7 @@ import hugeiconsGlobe02 from "@hugeicons/core-free-icons/Globe02Icon";
 import hugeiconsHammer from "@hugeicons/core-free-icons/HammerIcon";
 import hugeiconsHardDrive from "@hugeicons/core-free-icons/HardDriveIcon";
 import hugeiconsHeadphones from "@hugeicons/core-free-icons/HeadphonesIcon";
+import hugeiconsHelpCircle from "@hugeicons/core-free-icons/HelpCircleIcon";
 import hugeiconsHome01 from "@hugeicons/core-free-icons/Home01Icon";
 import hugeiconsHourglass from "@hugeicons/core-free-icons/HourglassIcon";
 import hugeiconsImage01 from "@hugeicons/core-free-icons/Image01Icon";
@@ -115,6 +116,7 @@ import hugeiconsSearch01 from "@hugeicons/core-free-icons/Search01Icon";
 import hugeiconsServer from "@hugeicons/core-free-icons/ServerIcon";
 import hugeiconsSettings02 from "@hugeicons/core-free-icons/Settings02Icon";
 import hugeiconsShare08 from "@hugeicons/core-free-icons/Share08Icon";
+import hugeiconsShieldAlert from "@hugeicons/core-free-icons/ShieldAlertIcon";
 import hugeiconsShieldQuestionMark from "@hugeicons/core-free-icons/ShieldQuestionMarkIcon";
 import hugeiconsSidebarLeft from "@hugeicons/core-free-icons/SidebarLeftIcon";
 import hugeiconsSidebarRight from "@hugeicons/core-free-icons/SidebarRightIcon";
@@ -160,7 +162,10 @@ import { createIcon, type IconComponent } from "./createIcon";
 
 const IconAdjustmentsHorizontal = createIcon(hugeiconsSlidersHorizontal);
 const IconAlarm = createIcon(hugeiconsAlarmClock);
+const IconAlarmFilled = createIcon(hugeiconsAlarmClock, { filled: true });
 const IconAlertCircle = createIcon(hugeiconsAlertCircle);
+const IconAlertCircleFilled = createIcon(hugeiconsAlertCircle, { filled: true });
+const IconHelpCircleFilled = createIcon(hugeiconsHelpCircle, { filled: true });
 const IconAlertTriangle = createIcon(hugeiconsAlert02);
 const IconAlignLeft = createIcon(hugeiconsTextAlignLeft);
 const IconApps = createIcon(hugeiconsDashboardSquare01);
@@ -196,6 +201,7 @@ const IconChevronRight = createIcon(hugeiconsArrowRight01);
 const IconChevronUp = createIcon(hugeiconsArrowUp01);
 const IconCircle = createIcon(hugeiconsCircle);
 const IconCircleCheck = createIcon(hugeiconsCheckmarkCircle02);
+const IconCircleCheckFilled = createIcon(hugeiconsCheckmarkCircle02, { filled: true });
 const IconCircleDashed = createIcon(hugeiconsDashedLineCircle);
 const IconCircleDot = createIcon(hugeiconsCircleDot);
 const IconCircleFilled = createIcon(hugeiconsCircle, { filled: true });
@@ -285,6 +291,7 @@ const IconSearch = createIcon(hugeiconsSearch01);
 const IconServer = createIcon(hugeiconsServer);
 const IconSettings = createIcon(hugeiconsSettings02);
 const IconShare = createIcon(hugeiconsShare08);
+const IconShieldExclamation = createIcon(hugeiconsShieldAlert, { filled: true });
 const IconShieldQuestion = createIcon(hugeiconsShieldQuestionMark);
 const IconSitemap = createIcon(hugeiconsWorkflowSquare01);
 const IconStack2 = createIcon(hugeiconsLayers01);
@@ -307,6 +314,7 @@ const IconUserCircle = createIcon(hugeiconsUserCircle);
 const IconUserPlus = createIcon(hugeiconsUserPlus);
 const IconUserQuestion = createIcon(hugeiconsUserQuestion01);
 const IconUserExclamation = createIcon(hugeiconsUserWarning01);
+const IconUserExclamationFilled = createIcon(hugeiconsUserWarning01, { filled: true });
 const IconUserX = createIcon(hugeiconsUserRemove01);
 const IconUsers = createIcon(hugeiconsUsers);
 const IconVolume = createIcon(hugeiconsVolumeHigh);
@@ -359,7 +367,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "chart.bar.xaxis": IconChartBar,
   checkmark: IconCheck,
   "checkmark.circle": IconCircleCheck,
-  "checkmark.circle.fill": IconCircleCheck,
+  "checkmark.circle.fill": IconCircleCheckFilled,
   circle: IconCircle,
   "circle.fill": IconCircleFilled,
   "circle.dashed": IconCircleDashed,
@@ -367,6 +375,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "circle.dashed.inset.filled": IconCircleDot,
   "calendar.badge.clock": IconCalendarClock,
   alarm: IconAlarm,
+  "alarm.fill": IconAlarmFilled,
   clock: IconClock,
   timer: IconClock,
   hourglass: IconHourglass,
@@ -394,6 +403,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "envelope.badge": IconMail,
   "exclamationmark.triangle": IconAlertTriangle,
   "exclamationmark.circle": IconAlertCircle,
+  "exclamationmark.circle.fill": IconAlertCircleFilled,
   eye: IconEye,
   "eye.slash": IconEyeOff,
   flask: IconFlask,
@@ -428,6 +438,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   pencil: IconPencil,
   "pencil.circle": IconPencil,
   "person.crop.circle": IconUserCircle,
+  "person.crop.circle.badge.exclamationmark.fill": IconUserExclamationFilled,
   "person.2": IconUsers,
   "person.fill.checkmark": IconUserCheck,
   "person.fill.xmark": IconUserX,
@@ -472,7 +483,9 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "text.bubble": IconMessage,
   "quote.bubble": IconQuote,
   "questionmark.bubble": IconMessageCircleQuestion,
+  "questionmark.circle.fill": IconHelpCircleFilled,
   "exclamationmark.shield": IconShieldQuestion,
+  "exclamationmark.shield.fill": IconShieldExclamation,
   "bubble.left.and.bubble.right": IconMessage,
   "bubble.left": IconMessage,
   "plus.bubble": IconMessagePlus,

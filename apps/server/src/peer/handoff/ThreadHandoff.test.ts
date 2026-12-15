@@ -51,8 +51,8 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import {
   type CapturedTurn,
   makeCapturingCodexAdapter,
-} from "../../orchestration-v2/testkit/CapturingCodexAdapter.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+} from "../../../testkit/CapturingCodexAdapter.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -81,7 +81,7 @@ import * as PeerLinkRequests from "../PeerLinkRequests.ts";
 // its conversation and its git work, and only one copy stays live.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", { threadImport: true });
+const box = descriptorOf("environment-box", "Box");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
@@ -1108,68 +1108,6 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live(
-  "a machine whose Onicode cannot import a thread is offered as unavailable and refused",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const { root, laptopRepo, boxRepo } = yield* makeRepos;
-        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-        const a = yield* makeLaptop(laptopRepo, turns);
-        yield* linkTo(a.links, b, "full-access");
-        yield* seedThread(a, laptopRepo);
-        // The box runs an Onicode from before thread moves.
-        yield* Ref.update(
-          b.descriptor,
-          ({ capabilities: { threadImport: _, ...rest }, ...descriptor }) => ({
-            ...descriptor,
-            capabilities: rest,
-          }),
-        );
-
-        expect(yield* a.handoff.options(threadId)).toEqual([
-          {
-            environmentId: box.environmentId,
-            label: "Box",
-            projectId: null,
-            reason:
-              "Box runs an Onicode version without thread moves. Update it, then move the thread.",
-          },
-        ]);
-        const refused = yield* a.handoff
-          .start({ threadId, environmentId: box.environmentId })
-          .pipe(Effect.flip);
-        expect(refused.message).toContain("without thread moves");
-        expect(
-          (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff,
-        ).toBeUndefined();
-
-        // A move a restart left unsure of its import fails instead of retrying forever.
-        yield* a.orchestrator.dispatch({
-          type: "thread.handoff.update",
-          commandId: CommandId.make("command:handoff:unsure"),
-          threadId,
-          expected: null,
-          handoff: {
-            state: "departing",
-            handoffId: "handoff-unsure",
-            environmentId: box.environmentId,
-            label: "Box",
-            confirmingImport: true,
-          },
-        });
-        yield* a.handoff.settle(threadId);
-        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
-          state: "failed",
-          lastError:
-            "Box runs an Onicode version without thread moves. Update it, then move the thread.",
-        });
-      }),
-    ).pipe(Effect.provide(layerTestHost)),
-);
-
 it.live.each(["branch diverged", "worktree unavailable"] as const)(
   "a move refused because the %s releases the source thread",
   (reason) =>
@@ -1315,7 +1253,7 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
         yield* git(healthyRepo, ["config", `url.${origin}.insteadOf`, forgeUrl]);
         const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-        const healthy = descriptorOf("environment-healthy", "Healthy box", { threadImport: true });
+        const healthy = descriptorOf("environment-healthy", "Healthy box");
         const secondServer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
         const c = yield* serveBox(
           healthyRepo,

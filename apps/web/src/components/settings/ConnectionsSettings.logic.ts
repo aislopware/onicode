@@ -359,7 +359,7 @@ export function sortDesktopClientSessions(sessions: ReadonlyArray<ServerClientSe
 export function toDesktopPairingLinkRecord(pairingLink: AuthPairingLink): ServerPairingLinkRecord {
   return {
     ...pairingLink,
-    scopes: pairingLink.permissions ?? pairingLink.scopes,
+    scopes: pairingLink.scopes,
     createdAt: DateTime.formatIso(pairingLink.createdAt),
     expiresAt: DateTime.formatIso(pairingLink.expiresAt),
   };
@@ -370,7 +370,7 @@ export function toDesktopClientSessionRecord(
 ): ServerClientSessionRecord {
   return {
     ...clientSession,
-    scopes: clientSession.permissions ?? clientSession.scopes,
+    scopes: clientSession.scopes,
     issuedAt: DateTime.formatIso(clientSession.issuedAt),
     expiresAt: DateTime.formatIso(clientSession.expiresAt),
     lastConnectedAt:

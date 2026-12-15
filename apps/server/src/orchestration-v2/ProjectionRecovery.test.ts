@@ -1044,7 +1044,13 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         "subagents_pending_completion_idx",
       ],
       ["unread-delegated-steers", [retriedAfterStop, unreadDelegated], "notification_unread_idx"],
-      ["subagent-results", [], "threads_subagent_result_idx", "runs_delegated_task_idx"],
+      [
+        "subagent-results",
+        [],
+        "threads_subagent_result_idx",
+        "runs_delegated_task_idx",
+        "context_transfers_subagent_result_idx",
+      ],
     ] as const) {
       const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
       const observe: Statement.Transformer = (statement) => {

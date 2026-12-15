@@ -296,6 +296,7 @@ export class McpOAuth extends Context.Service<
       readonly urls: McpOAuthUrls;
       readonly token: AuthMcpTokenRequest;
     }) => Effect.Effect<AuthMcpTokenResult, AuthMcpTokenError>;
+    readonly isPeerLinkClientId: (clientId: string | undefined) => Effect.Effect<boolean>;
   }
 >()("onicode/auth/McpOAuth") {}
 
@@ -978,6 +979,11 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const isPeerLinkClientId: McpOAuth["Service"]["isPeerLinkClientId"] = (clientId) =>
+    clientId === undefined
+      ? Effect.succeed(false)
+      : parseClientId(clientId).pipe(Effect.map((client) => client?.peerLink === true));
+
   return McpOAuth.of({
     beginSignIn,
     signInPage,
@@ -990,6 +996,7 @@ const make = Effect.gen(function* () {
     validateAuthorization,
     approve,
     exchangeCode,
+    isPeerLinkClientId,
   });
 });
 

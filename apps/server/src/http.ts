@@ -70,11 +70,13 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { deriveAuthClientMetadata, isDirectRouteRequest } from "./auth/utils.ts";
 import {
   annotateEnvironmentRequest,
+  authenticateWithVersionPolicy,
   failEnvironmentScopeRequired,
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as ServerVersionPolicy from "./versionPolicy.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import {
   createPreAuthConnectionLimiter,
@@ -569,17 +571,29 @@ const authenticateRawRouteWithScope =
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
-      Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-        failEnvironmentAuthInvalid(
-          EnvironmentAuth.serverAuthCredentialReason(error),
-          EnvironmentAuth.serverAuthCredentialFailureReason(error),
+    const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
+    const authenticate = () =>
+      serverAuth.authenticateHttpRequest(request).pipe(
+        Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+          failEnvironmentAuthInvalid(
+            EnvironmentAuth.serverAuthCredentialReason(error),
+            EnvironmentAuth.serverAuthCredentialFailureReason(error),
+          ),
         ),
-      ),
-      Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-        failEnvironmentInternal("internal_error", error),
-      ),
-    );
+        Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+          failEnvironmentInternal("internal_error", error),
+        ),
+      );
+    const session = yield* authenticateWithVersionPolicy({
+      checkVersion: (ignoreMinClientFloor) =>
+        versionPolicy.checkClientRequest({
+          request,
+          surface: "http",
+          mode: "normal",
+          ...(ignoreMinClientFloor ? { ignoreMinClientFloor: true } : {}),
+        }),
+      authenticate,
+    });
     if (!session.scopes.includes(scope)) {
       return yield* failEnvironmentScopeRequired(scope);
     }
@@ -684,6 +698,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
       EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
       EnvironmentInternalError: HttpServerRespondable.toResponse,
       EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+      EnvironmentVersionIncompatibleError: HttpServerRespondable.toResponse,
     }),
     HttpMiddleware.decompression({ maxDecompressedSize: API_MAX_BODY_BYTES }),
     Effect.withTracerEnabled(false),
@@ -972,6 +987,17 @@ export const layerProfileSyncVouchExchangeRoute = (() => {
         return HttpServerResponse.text("Forbidden", { status: 403 });
       }
       const request = yield* HttpServerRequest.HttpServerRequest;
+      const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
+      const versionCheck = yield* versionPolicy
+        .checkClientRequest({
+          request,
+          surface: "http",
+          mode: "normal",
+        })
+        .pipe(Effect.result);
+      if (versionCheck._tag === "Failure") {
+        return yield* HttpServerRespondable.toResponse(versionCheck.failure);
+      }
       const nowMs = yield* Clock.currentTimeMillis;
       if (hitsByIp.size >= 512) {
         pruneVouchRateLimiterMap(hitsByIp, nowMs);

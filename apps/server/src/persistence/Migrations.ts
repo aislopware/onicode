@@ -7,9 +7,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
-  DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
+  formatDatabaseMigrationProgress,
 } from "@onicode/shared/databaseMigrationLog";
 import {
   reconciledV2PreviewHistory,
@@ -192,6 +192,8 @@ import Migration0173 from "./Migrations/173_PendingHandoffIndex.ts";
 import Migration0174 from "./Migrations/174_ThreadWorktreeLookupIndex.ts";
 import Migration0175 from "./Migrations/175_IssueThreadIndex.ts";
 import Migration0176 from "./Migrations/176_ScheduledTaskSendMode.ts";
+import Migration0177 from "./Migrations/177_SubagentResultTransferIndex.ts";
+import Migration0178 from "./Migrations/178_EffectOutboxPruneIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -371,9 +373,18 @@ const migrationEntries = [
   [174, "ThreadWorktreeLookupIndex", Migration0174],
   [175, "IssueThreadIndex", Migration0175],
   [176, "ScheduledTaskSendMode", Migration0176],
+  [177, "SubagentResultTransferIndex", Migration0177],
+  [178, "EffectOutboxPruneIndex", Migration0178],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+
+// Each of these scans or rewrites every turn item, event, or message: 171 took 38s on a 10 GB
+// database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
+const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
+  60, 62, 64, 66, 68, 69, 72, 73, 86, 87, 91, 92, 94, 97, 99, 100, 104, 120, 129, 133, 142, 151,
+  155, 161, 162, 165, 171,
+]);
 
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
@@ -490,13 +501,16 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   yield* Effect.gen(function* () {
     for (const [index, [id, name]] of pending.entries()) {
+      const step = {
+        current: index + 1,
+        total: pending.length,
+        ...(LONG_MIGRATION_IDS.has(id) ? { long: true } : {}),
+      };
       if (Option.isSome(progress)) {
-        yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
+        yield* Ref.set(progress.value.current, step);
       }
       if (latestRecordedId > 0) {
-        yield* Effect.log(
-          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${pending.length})`,
-        ).pipe(
+        yield* Effect.log(formatDatabaseMigrationProgress(step)).pipe(
           Effect.annotateLogs({
             migration: `${id}_${name}`,
             progress: `${index + 1} of ${pending.length}`,

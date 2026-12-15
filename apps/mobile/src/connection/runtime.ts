@@ -1,5 +1,5 @@
 import { Connection } from "@onicode/client-runtime/connection";
-import { ClientDiagnostics } from "@onicode/client-runtime/platform";
+import { ClientCapabilities, ClientDiagnostics } from "@onicode/client-runtime/platform";
 import { ShellSnapshotLoader } from "@onicode/client-runtime/state/shell";
 import { PullRequestDiffLoader } from "@onicode/client-runtime/state/pull-requests";
 import {
@@ -29,6 +29,7 @@ const layerSnapshotLoader = Layer.mergeAll(
   BoundedThreadSnapshotLoader.layer,
   ShellSnapshotLoader.layer,
   ThreadHistoryController.layer,
+  Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
 );
 
 type ConnectionLayerSource =

@@ -75,7 +75,7 @@ function LinkedIssueRowImpl({
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const configs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
-      if (configs.get(threadRef.environmentId)?.environment.capabilities.issues !== true) return;
+      if (!configs.has(threadRef.environmentId)) return;
       event.preventDefault();
       useRightPanelStore.getState().openIssue(threadRef, link);
       onOpen?.();

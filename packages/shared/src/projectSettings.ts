@@ -871,21 +871,10 @@ export interface ProjectOverrideWrite {
   readonly keys: readonly string[];
 }
 
-/**
- * Servers that merge per key get only the changed keys, so a write from a stale copy cannot
- * restore a key another device changed meanwhile. Older servers get whole entries.
- */
+/** Builds a per-key project override patch so concurrent edits to other keys are preserved. */
 export function projectOverridesPatch(
   writes: readonly ProjectOverrideWrite[],
-  perKey: boolean,
 ): ServerSettingsPatch {
-  if (!perKey) {
-    return {
-      projectSettingsOverrides: Object.fromEntries(
-        writes.map(({ projectId, next }) => [projectId, next]),
-      ),
-    };
-  }
   const stored = (next: ProjectSettingsOverrides | null, key: string) =>
     next !== null && Object.hasOwn(next, key);
   return {

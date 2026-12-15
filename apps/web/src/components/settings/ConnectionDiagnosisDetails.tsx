@@ -33,13 +33,17 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
   );
   const phase = environment.connection.phase;
   const diagnosis =
-    environment.entry.enabled && phase !== "connected" && phase !== "unsupported"
+    (environment.entry.enabled && phase !== "connected" && phase !== "unsupported") ||
+    (phase === "unsupported" && environment.connection.versionMismatch !== undefined)
       ? presentConnectionDiagnosis(
           {
             hostLabel: environment.label,
             state,
             clientVersion: APP_VERSION,
-            serverVersion: environment.serverConfig?.environment.serverVersion,
+            serverVersion:
+              environment.connection.versionMismatch?.serverVersion ??
+              environment.serverConfig?.environment.serverVersion,
+            versionMismatch: environment.connection.versionMismatch,
             primary: environment.entry.target._tag === "PrimaryConnectionTarget",
           },
           m,

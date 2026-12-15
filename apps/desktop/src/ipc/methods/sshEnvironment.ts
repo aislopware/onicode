@@ -21,6 +21,7 @@ import {
   EnvironmentOperationForbiddenError,
   EnvironmentRequestInvalidError,
   EnvironmentScopeRequiredError,
+  EnvironmentVersionIncompatibleError,
   AuthAccessTokenResult,
   AuthSessionState,
 } from "@onicode/contracts";
@@ -50,6 +51,7 @@ const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 const isEnvironmentOperationForbiddenError = Schema.is(EnvironmentOperationForbiddenError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 const isEnvironmentScopeRequiredError = Schema.is(EnvironmentScopeRequiredError);
+const isEnvironmentVersionIncompatibleError = Schema.is(EnvironmentVersionIncompatibleError);
 const isRemoteEnvironmentAuthUndeclaredStatusError = Schema.is(
   RemoteEnvironmentAuthUndeclaredStatusError,
 );
@@ -70,6 +72,9 @@ function readSshHttpStatus(cause: DesktopSshEnvironmentRequestCause): number | n
   }
   if (isEnvironmentOperationForbiddenError(cause)) {
     return 403;
+  }
+  if (isEnvironmentVersionIncompatibleError(cause)) {
+    return 426;
   }
   if (isEnvironmentInternalError(cause)) {
     return 500;

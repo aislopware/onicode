@@ -32,7 +32,7 @@ import {
   threadGroupCollapsed,
   threadGroupRows,
   threadGroups,
-  threadHasVisiblePullRequest,
+  threadGroupPullRequestCount,
 } from "./threadGroups.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
@@ -593,12 +593,12 @@ export function resolveOlderSettledScopes(input: {
   });
 }
 
-export type ThreadListV2Variant = "card" | "slim" | "folder";
+export type ThreadListVariant = "card" | "slim" | "folder";
 export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
 
 export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
 
-export interface ThreadListV2ProjectFolders {
+export interface ThreadListProjectFolders {
   readonly groups: ReadonlyArray<{
     readonly key: string;
     readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
@@ -608,7 +608,7 @@ export interface ThreadListV2ProjectFolders {
   readonly showAllKeys: ReadonlySet<string>;
 }
 
-export interface ThreadListV2ProjectFolder {
+export interface ThreadListProjectFolder {
   readonly key: string;
   readonly collapsed: boolean;
   readonly startIndex: number;
@@ -618,8 +618,8 @@ export interface ThreadListV2ProjectFolder {
   readonly canShowLess: boolean;
 }
 
-export interface ThreadListV2ProjectFolderListItem {
-  readonly type: "v2-project-folder";
+export interface ThreadListProjectFolderListItem {
+  readonly type: "list-project-folder";
   readonly key: string;
   readonly folderKey: string;
   readonly collapsed: boolean;
@@ -628,8 +628,8 @@ export interface ThreadListV2ProjectFolderListItem {
   readonly disabled: boolean;
 }
 
-export interface ThreadListV2ProjectFolderMoreListItem {
-  readonly type: "v2-project-folder-more";
+export interface ThreadListProjectFolderMoreListItem {
+  readonly type: "list-project-folder-more";
   readonly key: string;
   readonly folderKey: string;
   readonly hiddenCount: number;
@@ -661,12 +661,12 @@ export function resolveProjectFolderDot(
 
 /** Group active threads into boring-mode project folders and slice each folder's preview. */
 export function buildProjectFolderSections(input: {
-  readonly projectFolders: ThreadListV2ProjectFolders;
+  readonly projectFolders: ThreadListProjectFolders;
   readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly startIndex: number;
   readonly selectedThreadKey: string | null;
 }): {
-  readonly folders: ThreadListV2ProjectFolder[];
+  readonly folders: ThreadListProjectFolder[];
   readonly visibleThreads: EnvironmentThreadShell[];
 } {
   const { groups, collapsedKeys, showAllKeys } = input.projectFolders;
@@ -681,7 +681,7 @@ export function buildProjectFolderSections(input: {
     const idx = groupIndexByProject.get(`${thread.environmentId}:${thread.projectId}`);
     if (idx !== undefined) buckets[idx]!.push(thread);
   }
-  const folders: ThreadListV2ProjectFolder[] = [];
+  const folders: ThreadListProjectFolder[] = [];
   const visibleThreads: EnvironmentThreadShell[] = [];
   for (let index = 0; index < groups.length; index += 1) {
     const group = groups[index]!;
@@ -716,16 +716,15 @@ export function buildProjectFolderSections(input: {
 export function spliceProjectFolderListItems<Item>(
   threadItems: ReadonlyArray<Item>,
   activeEnd: number,
-  folders: ReadonlyArray<ThreadListV2ProjectFolder>,
+  folders: ReadonlyArray<ThreadListProjectFolder>,
   shelfDisabled: boolean,
-): Array<Item | ThreadListV2ProjectFolderListItem | ThreadListV2ProjectFolderMoreListItem> {
-  const out: Array<
-    Item | ThreadListV2ProjectFolderListItem | ThreadListV2ProjectFolderMoreListItem
-  > = threadItems.slice(0, folders[0]?.startIndex ?? activeEnd);
+): Array<Item | ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem> {
+  const out: Array<Item | ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem> =
+    threadItems.slice(0, folders[0]?.startIndex ?? activeEnd);
   for (const folder of folders) {
     out.push({
-      type: "v2-project-folder",
-      key: `v2-project-folder:${folder.key}`,
+      type: "list-project-folder",
+      key: `list-project-folder:${folder.key}`,
       folderKey: folder.key,
       collapsed: folder.collapsed,
       hiddenCount: folder.hiddenCount,
@@ -735,8 +734,8 @@ export function spliceProjectFolderListItems<Item>(
     out.push(...threadItems.slice(folder.startIndex, folder.startIndex + folder.rowCount));
     if ((!folder.collapsed && folder.hiddenCount > 0) || folder.canShowLess) {
       out.push({
-        type: "v2-project-folder-more",
-        key: `v2-project-folder-more:${folder.key}`,
+        type: "list-project-folder-more",
+        key: `list-project-folder-more:${folder.key}`,
         folderKey: folder.key,
         hiddenCount: folder.collapsed ? 0 : folder.hiddenCount,
       });
@@ -747,12 +746,12 @@ export function spliceProjectFolderListItems<Item>(
 
 export function projectFolderListItemsAreEqual(
   previous: { readonly type: string },
-  item: ThreadListV2ProjectFolderListItem | ThreadListV2ProjectFolderMoreListItem,
+  item: ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem,
 ): boolean {
-  if (item.type === "v2-project-folder") {
-    const prev = previous as ThreadListV2ProjectFolderListItem;
+  if (item.type === "list-project-folder") {
+    const prev = previous as ThreadListProjectFolderListItem;
     return (
-      prev.type === "v2-project-folder" &&
+      prev.type === "list-project-folder" &&
       prev.folderKey === item.folderKey &&
       prev.collapsed === item.collapsed &&
       prev.hiddenCount === item.hiddenCount &&
@@ -760,15 +759,15 @@ export function projectFolderListItemsAreEqual(
       prev.disabled === item.disabled
     );
   }
-  const prev = previous as ThreadListV2ProjectFolderMoreListItem;
+  const prev = previous as ThreadListProjectFolderMoreListItem;
   return (
-    prev.type === "v2-project-folder-more" &&
+    prev.type === "list-project-folder-more" &&
     prev.folderKey === item.folderKey &&
     prev.hiddenCount === item.hiddenCount
   );
 }
 
-export interface ThreadListV2GroupHeading {
+export interface ThreadListGroupHeading {
   /** `group:<section>:<group id>`; a group with threads in two sections has a heading in each. */
   readonly key: string;
   readonly group: ThreadGroup;
@@ -788,13 +787,13 @@ export interface ThreadListV2GroupHeading {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
 }
 
-export interface ThreadListV2GroupHeadingPlacement {
+export interface ThreadListGroupHeadingPlacement {
   /** Lists before `items[index]`, or last in its section when no row of the section follows. */
   readonly index: number;
-  readonly heading: ThreadListV2GroupHeading;
+  readonly heading: ThreadListGroupHeading;
 }
 
-export function threadGroupHeadingsEqual(a: ThreadListV2GroupHeading, b: ThreadListV2GroupHeading) {
+export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadListGroupHeading) {
   return (
     a.key === b.key &&
     a.group.name === b.group.name &&
@@ -825,7 +824,7 @@ export function layoutThreadGroupSection(input: {
 }) {
   const { threads, section } = input;
   const groups = threadGroups(threads);
-  const headings: ThreadListV2GroupHeadingPlacement[] = [];
+  const headings: ThreadListGroupHeadingPlacement[] = [];
   const ends = new Set<EnvironmentThreadShell>();
   const activeIds = new Set<string>();
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
@@ -864,7 +863,7 @@ export function layoutThreadGroupSection(input: {
           collapsed,
           active: selected !== undefined,
           dot: collapsed ? resolveProjectFolderDot(members) : null,
-          pullRequestCount: members.filter(threadHasVisiblePullRequest).length,
+          pullRequestCount: threadGroupPullRequestCount(members),
           sharedWakeAt:
             section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
               ? wake
@@ -878,10 +877,10 @@ export function layoutThreadGroupSection(input: {
   return { threads: shown, outlines, headings, ends, activeIds };
 }
 
-export interface ThreadListV2GroupListItem {
-  readonly type: "v2-group";
+export interface ThreadListGroupListItem {
+  readonly type: "list-group";
   readonly key: string;
-  readonly heading: ThreadListV2GroupHeading;
+  readonly heading: ThreadListGroupHeading;
   readonly sharedWakeLabelText: string | undefined;
 }
 
@@ -893,13 +892,13 @@ export function withThreadGroupHeadings<Row>(
   rows: ReadonlyArray<Row>,
   start: number,
   end: number,
-  headings: ReadonlyArray<ThreadListV2GroupHeadingPlacement>,
+  headings: ReadonlyArray<ThreadListGroupHeadingPlacement>,
   sections: ReadonlyArray<ThreadListSection>,
-  toItem: (heading: ThreadListV2GroupHeading) => ThreadListV2GroupListItem,
-): Array<Row | ThreadListV2GroupListItem> {
+  toItem: (heading: ThreadListGroupHeading) => ThreadListGroupListItem,
+): Array<Row | ThreadListGroupListItem> {
   const listed = headings.filter((placement) => sections.includes(placement.heading.section));
   if (listed.length === 0) return rows.slice(start, end);
-  const out: Array<Row | ThreadListV2GroupListItem> = [];
+  const out: Array<Row | ThreadListGroupListItem> = [];
   let next = 0;
   for (let index = start; index <= end; index += 1) {
     while (next < listed.length && listed[next]!.index <= index) {
@@ -911,16 +910,16 @@ export function withThreadGroupHeadings<Row>(
   return out;
 }
 
-export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
+export type ThreadListSwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
-export function resolveThreadListV2SwipeActions(input: {
-  readonly variant: ThreadListV2Variant;
+export function resolveThreadListSwipeActions(input: {
+  readonly variant: ThreadListVariant;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozable: boolean;
   readonly snoozed?: boolean;
 }): {
-  readonly primary: Exclude<ThreadListV2SwipeAction, "snooze">;
+  readonly primary: Exclude<ThreadListSwipeAction, "snooze">;
   readonly secondary: "snooze" | null;
 } {
   if (input.snoozed === true) {
@@ -980,7 +979,7 @@ export function changeThreadSwipe(
 }
 
 export function resolveThreadSwipeButtons(
-  defaults: ReturnType<typeof resolveThreadListV2SwipeActions>,
+  defaults: ReturnType<typeof resolveThreadListSwipeActions>,
   preferences: ThreadSwipePreferences = DEFAULT_THREAD_SWIPES,
   thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime">,
   canOperate: boolean,

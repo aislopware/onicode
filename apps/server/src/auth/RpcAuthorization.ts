@@ -3,7 +3,6 @@ import {
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
   clientRpcRequiredScopes,
-  authScopeRequiredResponse,
   AssetCreateUrlInput,
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -49,7 +48,6 @@ export const RPC_REQUIRED_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
-  [ORCHESTRATION_V2_WS_METHODS.prewarmThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getTurnDiff]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.searchThreads]: AuthOrchestrationReadScope,
@@ -139,7 +137,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.peerLinksThreadItem]: AuthOrchestrationReadScope,
   // Moving a thread drives the linked environment through this one's link.
   [WS_METHODS.threadHandoffOptions]: AuthOrchestrationReadScope,
-  [WS_METHODS.threadScriptStateRead]: AuthOrchestrationReadScope,
   // Reading them takes what saving them takes: they are the user's, not a thread's.
   [WS_METHODS.instructionsRead]: AuthProvidersManageScope,
   [WS_METHODS.instructionsSubscribe]: AuthProvidersManageScope,
@@ -343,7 +340,7 @@ export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope 
 export const rpcAuthorizationError = (requiredScope: AuthEnvironmentScope) =>
   new EnvironmentAuthorizationError({
     message: `The authenticated token is missing required scope: ${requiredScope}.`,
-    ...authScopeRequiredResponse(requiredScope),
+    requiredScope,
   });
 
 const SettingsUpdate = Schema.Struct({

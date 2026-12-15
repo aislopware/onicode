@@ -42,10 +42,7 @@ export function useAvailableSettingsSearchItems() {
         environment.connection.phase === "connected" &&
         environment.serverConfig?.environment.capabilities.fastWorktreeCheckout === true,
     ) === true;
-  const hasPublicAccessEnvironment =
-    environments.some(
-      (environment) => environment.serverConfig?.environment.capabilities.webhookSchedules === true,
-    ) === true;
+  const hasPublicAccessEnvironment = hasEnvironment;
   const hasTextGeneratorsEnvironment =
     environments.some(
       (environment) =>

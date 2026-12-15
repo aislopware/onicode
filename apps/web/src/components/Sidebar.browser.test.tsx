@@ -830,7 +830,6 @@ describe("sidebar settled pagination", () => {
           activeProject.environmentId,
           {
             scratchWorkspaceRoot: null,
-            shellThreadFamilies: false,
           } as unknown as EnvironmentServerConfig,
         ],
       ]),

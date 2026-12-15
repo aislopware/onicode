@@ -16,9 +16,9 @@ import * as PushActivityRelay from "./PushActivityRelay.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const NoTools = Toolkit.make();
-const serve = (capabilities: { readonly linkPushActivity?: boolean }) =>
+const serve = () =>
   servePeer(
-    descriptorOf("environment-box", "Box", capabilities),
+    descriptorOf("environment-box", "Box"),
     McpHttpServer.toolkitRegistration(NoTools, McpToolAccess.toLayer(NoTools, {})),
   );
 
@@ -56,7 +56,7 @@ const makeLaptop = Effect.gen(function* () {
 it.effect("shows agents on a linked environment's card only through the link's own session", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const box = yield* serve({ linkPushActivity: true });
+      const box = yield* serve();
       const a = yield* makeLaptop;
       yield* linkTo(a.links, box);
 
@@ -73,21 +73,6 @@ it.effect("shows agents on a linked environment's card only through the link's o
         .pipe(Effect.flip);
       expect(refused.reason).toBe("EnvironmentHttpUnauthorizedError");
       expect(yield* Ref.get(box.relayed)).toHaveLength(1);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("asks nothing of a linked environment from before cards took other environments", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const box = yield* serve({});
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, box);
-      const refused = yield* a.relay
-        .report(EnvironmentId.make("environment-box"), request)
-        .pipe(Effect.flip);
-      expect(refused.reason).toBe("version");
-      expect(yield* Ref.get(box.requested)).not.toContain("/api/peer-link/push-activity");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

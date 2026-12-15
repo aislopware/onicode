@@ -1,16 +1,14 @@
 import type {
-  EnvironmentId,
   ServerConfig,
   ServerInstallation,
   ServerSelfUpdateCapability,
+  VersionMismatchDetails,
 } from "@onicode/contracts";
 import type { ServerUpdateState } from "@onicode/client-runtime/state/server";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
 import { APP_VERSION } from "./branding";
-import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 import { m, type MessageResolver } from "./i18n/messages";
 
 export interface VersionMismatch {
@@ -18,8 +16,6 @@ export interface VersionMismatch {
   readonly serverVersion: string;
   readonly hint: string;
 }
-
-const VERSION_MISMATCH_DISMISSALS_STORAGE_KEY = "onicode:version-mismatch-dismissals:v1";
 
 const dismissedServerUpdateFailures = new WeakSet<ServerUpdateState>();
 
@@ -30,12 +26,6 @@ export function isServerUpdateFailureDismissed(state: ServerUpdateState): boolea
 export function dismissServerUpdateFailure(state: ServerUpdateState): void {
   if (state.status === "failed") dismissedServerUpdateFailures.add(state);
 }
-
-const VersionMismatchDismissalsSchema = Schema.Struct({
-  keys: Schema.Array(Schema.String),
-});
-
-type VersionMismatchDismissals = typeof VersionMismatchDismissalsSchema.Type;
 
 function normalizeVersion(version: string | null | undefined): string | null {
   const trimmed = version?.trim();
@@ -70,9 +60,7 @@ export function resolveVersionMismatch(
   return {
     clientVersion: normalizedClientVersion,
     serverVersion: normalizedServerVersion,
-    hint: resolve(
-      msg("Version mismatch. Try syncing the client and server to the same Onicode version."),
-    ),
+    hint: resolve(msg("Version mismatch. Sync the client and server to the same Onicode version.")),
   };
 }
 
@@ -112,55 +100,29 @@ export function manualServerUpdateCommand(
   return `${runner} onicode@${targetVersion}`;
 }
 
-export function buildVersionMismatchDismissalKey(
-  environmentId: EnvironmentId,
-  mismatch: Pick<VersionMismatch, "clientVersion" | "serverVersion">,
+export function versionMismatchHeadline(
+  mismatch: VersionMismatchDetails | undefined,
+  resolve: MessageResolver = m,
 ): string {
-  return `${environmentId}:${mismatch.clientVersion}:${mismatch.serverVersion}`;
+  if (mismatch?.outdatedSide === "server") {
+    return resolve(msg("Server update required"));
+  }
+  if (mismatch?.outdatedSide === "client") {
+    return resolve(msg("App update required"));
+  }
+  return resolve(msg("Version mismatch"));
 }
 
-function readVersionMismatchDismissals(): VersionMismatchDismissals {
-  try {
-    return (
-      getLocalStorageItem(
-        VERSION_MISMATCH_DISMISSALS_STORAGE_KEY,
-        VersionMismatchDismissalsSchema,
-      ) ?? { keys: [] }
+export function formatVersionMismatchPair(
+  mismatch: VersionMismatchDetails,
+  resolve: MessageResolver = m,
+): string {
+  if (mismatch.reason === "client_below_min_version" && mismatch.minClientVersion !== null) {
+    return resolve(
+      msg`App ${{ clientVersion: mismatch.clientVersion ?? "unknown" }} · Min ${{ minClientVersion: mismatch.minClientVersion }}`,
     );
-  } catch (error) {
-    console.error("Could not read version-mismatch dismissals.", error);
-    return { keys: [] };
   }
-}
-
-function writeVersionMismatchDismissals(document: VersionMismatchDismissals): void {
-  try {
-    setLocalStorageItem(
-      VERSION_MISMATCH_DISMISSALS_STORAGE_KEY,
-      document,
-      VersionMismatchDismissalsSchema,
-    );
-  } catch (error) {
-    console.error("Could not persist version-mismatch dismissals.", error);
-  }
-}
-
-export function isVersionMismatchDismissed(dismissalKey: string | null | undefined): boolean {
-  if (!dismissalKey) {
-    return false;
-  }
-  return readVersionMismatchDismissals().keys.includes(dismissalKey);
-}
-
-export function dismissVersionMismatch(dismissalKey: string | null | undefined): void {
-  if (!dismissalKey) {
-    return;
-  }
-  const document = readVersionMismatchDismissals();
-  if (document.keys.includes(dismissalKey)) {
-    return;
-  }
-  writeVersionMismatchDismissals({
-    keys: [...document.keys, dismissalKey],
-  });
+  return resolve(
+    msg`App ${{ clientVersion: mismatch.clientVersion ?? "unknown" }} · Server ${{ serverVersion: mismatch.serverVersion }}`,
+  );
 }

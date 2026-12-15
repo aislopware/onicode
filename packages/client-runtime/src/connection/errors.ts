@@ -1,7 +1,11 @@
-import type { EnvironmentAuthInvalidError } from "@onicode/contracts";
+import type {
+  EnvironmentAuthInvalidError,
+  EnvironmentVersionIncompatibleError,
+} from "@onicode/contracts";
 import { msg } from "gt-i18n";
 import type { RemoteEnvironmentAuthError } from "../authorization/remote.ts";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
+import { localizedVersionMismatchDetail } from "./compatibility.ts";
 import {
   ConnectionBlockedError,
   type ConnectionAttemptError,
@@ -91,10 +95,34 @@ function mapEnvironmentAuthInvalidError(
     hop: "server",
   });
 }
+function mapVersionIncompatibleError(
+  error: EnvironmentVersionIncompatibleError,
+): ConnectionBlockedError {
+  const versionMismatch = {
+    reason: error.reason,
+    outdatedSide: error.outdatedSide,
+    action: error.action,
+    serverVersion: error.serverVersion,
+    clientVersion: error.clientVersion,
+    minClientVersion: error.minClientVersion,
+    guidance: error.guidance,
+  } as const;
+  return new ConnectionBlockedError({
+    reason: "unsupported",
+    ...localizedVersionMismatchDetail("this server", versionMismatch),
+    traceId: error.traceId,
+    hop: error.outdatedSide === "server" ? "server" : "device",
+    ...(error.action === "update_server" ? { serverUpdateRequired: true } : {}),
+    versionMismatch,
+  });
+}
+
 export function mapRemoteEnvironmentError(
   error: RemoteEnvironmentAuthError,
 ): ConnectionAttemptError {
   switch (error._tag) {
+    case "EnvironmentVersionIncompatibleError":
+      return mapVersionIncompatibleError(error);
     case "EnvironmentAuthInvalidError":
       return mapEnvironmentAuthInvalidError(error);
     case "EnvironmentScopeRequiredError":

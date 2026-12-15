@@ -51,6 +51,7 @@ import {
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
+  type VoiceInputSessionActivity,
   type VoiceInputTarget,
 } from "./voiceInputSession";
 
@@ -345,8 +346,10 @@ type HookInput = {
   readonly offerSetup?: boolean | undefined;
   /** The editor shows a first-use model download beside its mic, so setup skips the dialog. */
   readonly inlineSetup?: boolean | undefined;
-  /** False for editors that show neither the level nor live text, sparing them the many updates a second. */
+  /** False for editors that do not show live text, sparing them its updates and the stream's partial text. */
   readonly readsActivity?: boolean | undefined;
+  /** True for editors that draw the microphone level from this hook; each level re-renders them. */
+  readonly readsLevel?: boolean | undefined;
   /** False keeps the transcript off the cleanup provider even when cleanup is on; the model test uses it. */
   readonly cleanup?: boolean | undefined;
   readonly readDraft: () => DraftInput;
@@ -401,10 +404,9 @@ export function useVoiceTranscriptionDestination() {
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-  const supported =
-    environment?.serverConfig?.environment.capabilities[
-      provider ? "cloudVoiceTranscription" : "voiceTranscription"
-    ] === true;
+  const supported = provider
+    ? environment?.serverConfig != null
+    : environment?.serverConfig?.environment.capabilities.voiceTranscription === true;
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
     ...(hydrated &&
@@ -431,6 +433,9 @@ export function useVoiceTranscriptionDestination() {
   };
 }
 
+const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
+const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
+
 export function useEnvironmentSpeechInput(input: HookInput) {
   const navigate = useNavigate();
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
@@ -440,15 +445,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const grantId = destination.grantId;
   const cloudProvider = destination.cloudProvider;
   const cloudModel = destination.cloudModel;
-  const draftCapabilities = useEnvironment(input.environmentId)?.serverConfig?.environment
-    .capabilities;
+  const draftServerConfig = useEnvironment(input.environmentId)?.serverConfig;
   const originatingConnection = Option.getOrNull(usePreparedConnection(input.environmentId));
   const canCleanUp = useEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope);
-  const cleanupPrepared =
-    canCleanUp &&
-    (draftCapabilities?.voiceTranscription || draftCapabilities?.cloudVoiceTranscription)
-      ? originatingConnection
-      : null;
+  const cleanupPrepared = canCleanUp && draftServerConfig != null ? originatingConnection : null;
   const clientSettings = useClientSettings();
   const projectId = input.projectId ?? null;
   const projectWords = useEnvironmentSettings(
@@ -493,9 +493,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   });
   const snapshot = useVoiceInputSessionSnapshot(session);
   const owns = snapshot.target?.ownerKey === input.ownerKey;
-  const activity = useVoiceInputSessionActivity(
+  const preview = useVoiceInputSessionActivity(
     input.readsActivity === false ? null : session,
     input.ownerKey,
+    selectPreview,
+  );
+  const level = useVoiceInputSessionActivity(
+    input.readsLevel ? session : null,
+    input.ownerKey,
+    selectLevel,
   );
   const state = owns ? snapshot.state : IDLE_VOICE_STATE;
   const retryingDictation =
@@ -1082,9 +1088,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         }
       : {}),
     state,
-    preview:
-      state.phase === "recording" || state.phase === "transcribing" ? activity.preview : null,
-    level: activity.level,
+    preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,
+    level,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
     draftHadText: owns && snapshot.draftHadText,
     preparing: state.phase === "preparing",

@@ -1,64 +1,91 @@
-import type {
-  EnvironmentId,
-  OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2RemoteTaskChild,
-  ScopedThreadRef,
-  ThreadId,
-  TurnItemId,
-} from "@onicode/contracts";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import type { ThreadStructure } from "@onicode/client-runtime/state/shell";
+import type { CommandOutputView } from "@onicode/client-runtime/state/command-output";
+import { commandDisplayText } from "@onicode/client-runtime/work-log/command-label";
+import { formatSubagentDisplayTitle } from "@onicode/client-runtime/state/subagent-display";
+import {
+  type EnvironmentId,
+  type OrchestrationV2PendingBackgroundTask,
+  type ThreadId,
+  type TurnItemId,
+} from "@onicode/contracts";
 import {
   activeCodeExecOfTurnItem,
   backgroundWorkHoldsCompletion,
   backgroundWorkTextPreview,
+  isPullRequestWatchTask,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
-import { T, useGT } from "gt-react";
-import { useState } from "react";
-import type { CommandOutputView } from "@onicode/client-runtime/state/command-output";
+import * as DateTime from "effect/DateTime";
+import { T, useGT, useMessages, msg } from "gt-react";
+import { useId, useState, type ComponentProps } from "react";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { observeResize } from "../../lib/observeResize";
+import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { Button, InlineButton } from "../ui/button";
-import {
-  Dialog,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-  DialogTrigger,
-} from "../ui/dialog";
+import { InlineButton } from "../ui/button";
+import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
+import { ScrollArea } from "../ui/scroll-area";
+import { TooltipScrollDismissArea } from "../ui/tooltip";
+import { BackgroundWorkStatus } from "./AgentElapsed";
 import { backgroundTaskLaunch } from "./BackgroundWorkDetails.logic";
 import { CodeExecStopAction } from "./CodeExecStopAction";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { ShellCommandBlock } from "./ShellCommandBlock";
+import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+import { SubagentTurnItemLink } from "./V2LifecycleRow";
+import { WatchedPullRequests } from "./WatchedPullRequests";
 
-function RemoteSubagentOpenButton(props: {
-  readonly parentRef: ScopedThreadRef;
-  readonly remoteChild: OrchestrationV2RemoteTaskChild;
-  readonly title: string;
-  readonly onOpened: () => void;
+function PendingSubagentStatus({
+  environmentId,
+  childThreadId,
+}: {
+  environmentId: EnvironmentId;
+  childThreadId: ThreadId | null | undefined;
 }) {
-  const opener = useLinkedThreadOpener(props.parentRef, props.remoteChild, props.title);
-  const trigger = useSideThreadTrigger();
-  if (!opener) return null;
+  const m = useMessages();
+  const child = useQuietThreadShell(
+    childThreadId ? scopeThreadRef(environmentId, childThreadId) : null,
+  )?.source;
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      {...trigger(
-        (intent) => {
-          props.onOpened();
-          opener.open(intent);
-        },
-        { panel: opener.mode === "linked" },
-      )}
-    >
-      <T>Open subagent</T>
-    </Button>
+    <span className="shrink-0 text-xs font-normal text-muted-foreground">
+      {threadRelationshipStatusLabel(child?.activityRunStatus ?? child?.status ?? null, m)}
+    </span>
+  );
+}
+
+function BackgroundCommand({ command }: { command: string }) {
+  const gt = useGT();
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const measure = (box: HTMLDivElement | null) => {
+    if (!box) return;
+    const update = () => setClipped(box.scrollHeight > box.clientHeight + 1);
+    update();
+    return observeResize(box, update);
+  };
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="font-mono whitespace-pre-wrap wrap-anywhere">
+        <div id={id} ref={measure} className={expanded ? undefined : "line-clamp-4"}>
+          <ShellCommandBlock command={commandDisplayText(command)} />
+        </div>
+      </div>
+      {clipped || expanded ? (
+        <InlineButton
+          className="mt-1"
+          tone="muted"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? gt`Show less` : gt`Show more`}
+        </InlineButton>
+      ) : null}
+    </div>
   );
 }
 
@@ -67,16 +94,12 @@ export function BackgroundWorkDetails(props: {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
-  readonly onOpenThread: (
-    threadId: ThreadId,
-    environmentId?: EnvironmentId,
-    intent?: SideThreadOpenIntent,
-  ) => void;
+  readonly onOpenThread: ComponentProps<typeof SubagentTurnItemLink>["onOpenThread"];
   /** The single task's text as the line shows it; without it, Details is always offered. */
   readonly lineLabel: string | undefined;
 }) {
   const gt = useGT();
-  const trigger = useSideThreadTrigger();
+  const m = useMessages();
   const kindLabel = (kind: string) => {
     switch (kind) {
       case "subagent":
@@ -92,43 +115,70 @@ export function BackgroundWorkDetails(props: {
     }
   };
   const [open, setOpen] = useState(false);
+  const trigger = useSideThreadTrigger();
+  const subagentsId = useId();
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
   const parentRef = scopeThreadRef(props.environmentId, props.threadId);
-  const sections = props.tasks.map((task) => {
-    const { item, command } = backgroundTaskLaunch(task, props.turnItems);
-    const description = task.description?.trim();
-    const describedApart =
-      !!description && description !== backgroundWorkTextPreview(command?.trim() ?? "");
-    const title = describedApart
-      ? description
-      : command
-        ? gt({ context: "title of a background shell command" })`Command`
-        : kindLabel(task.kind);
-    const itemId = item?.type === "command_execution" ? item.id : undefined;
-    const outputItemId = itemId && streamsOutput && item?.status === "running" ? itemId : undefined;
-    const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-    const remoteChild =
-      task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
-    const activeExec = item === undefined ? undefined : activeCodeExecOfTurnItem(item);
-    const addsToLine =
-      (describedApart && description !== props.lineLabel) ||
-      (!!command && command.trim() !== props.lineLabel) ||
-      !!childThreadId ||
-      !!remoteChild ||
-      !!activeExec;
-    return {
-      task,
-      item,
-      activeExec,
-      command,
-      title,
-      outputItemId,
-      childThreadId,
-      remoteChild,
-      addsToLine,
-    };
-  });
-  const [only] = sections.length === 1 ? sections : [];
+  const requests = useChildThreadInputs(open ? parentRef : null);
+  const watches = props.tasks.filter(isPullRequestWatchTask);
+  const sections = props.tasks
+    .filter((task) => !isPullRequestWatchTask(task))
+    .map((task) => {
+      const { item, command } = backgroundTaskLaunch(task, props.turnItems);
+      const description = task.description?.trim();
+      const describedApart =
+        !!description && description !== backgroundWorkTextPreview(command?.trim() ?? "");
+      const title = describedApart
+        ? description
+        : command
+          ? gt({ context: "title of a background shell command" })`Command`
+          : kindLabel(task.kind);
+      const outputItemId =
+        streamsOutput && item?.type === "command_execution" && item.status === "running"
+          ? item.id
+          : undefined;
+      const agent = task.kind === "subagent" && item?.type === "subagent" ? item : undefined;
+      const childThreadId =
+        task.kind === "subagent" ? (task.childThreadId ?? agent?.childThreadId) : undefined;
+      const activeExec = item === undefined ? undefined : activeCodeExecOfTurnItem(item);
+      const addsToLine =
+        (describedApart && description !== props.lineLabel) ||
+        (!!command && command.trim() !== props.lineLabel) ||
+        !!childThreadId ||
+        !!agent ||
+        !!activeExec;
+      return {
+        task,
+        item,
+        activeExec,
+        command,
+        commandAsTitle: !!command && !describedApart,
+        title,
+        outputItemId,
+        childThreadId,
+        agent,
+        addsToLine,
+      };
+    });
+  const agents = sections
+    .filter((row) => row.task.kind === "subagent")
+    .map((row) => {
+      const remote = row.agent?.remoteChild;
+      const request = requests.find(
+        (child) =>
+          child.environmentId === (remote?.environmentId ?? props.environmentId) &&
+          child.id === (remote?.threadId ?? row.childThreadId),
+      );
+      const action = request ? (
+        <span className="text-info-foreground group-hover/subagent:underline underline-offset-2">
+          {request.hasPendingApprovals ? <T>Open approval</T> : <T>Open question</T>}
+        </span>
+      ) : null;
+      return { ...row, action };
+    })
+    .sort((a, b) => Number(!!b.action) - Number(!!a.action));
+  const other = sections.filter((row) => row.task.kind !== "subagent");
+  const [only] = props.tasks.length === 1 ? sections : [];
   const [outputSeenFor, setOutputSeenFor] = useState<TurnItemId | null>(null);
   // Only the output says whether a running command has printed anything, so watch it until the
   // first text arrives, then stop. A silent command sends nothing after the first frame.
@@ -162,81 +212,160 @@ export function BackgroundWorkDetails(props: {
       >
         <T>Details</T>
       </DialogTrigger>
-      <DialogPopup>
-        <DialogHeader>
+      <DialogPopup className="max-h-[calc(100dvh-4rem)] max-w-2xl">
+        <div className="flex min-h-13 shrink-0 items-center ps-6 pe-12">
           <DialogTitle>
             <T>Background work</T>
           </DialogTitle>
-        </DialogHeader>
-        <DialogPanel>
-          <div className="space-y-5">
-            {sections.map(
-              ({
-                task,
-                item,
-                activeExec,
-                command,
-                title,
-                outputItemId,
-                childThreadId,
-                remoteChild,
-              }) => (
-                <section key={task.taskId} className="space-y-2 text-sm">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="font-medium">{title}</h3>
-                    <span className="flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground">
-                      {activeExec?.queued
-                        ? gt({ context: "status of background work" })`Queued`
-                        : backgroundWorkHoldsCompletion([task])
-                          ? gt({ context: "status of background work" })`Waiting`
-                          : gt({ context: "status of background work" })`Running`}
-                      {activeExec && item ? (
-                        <CodeExecStopAction
-                          environmentId={props.environmentId}
-                          threadId={item.threadId}
-                          execId={activeExec.execId}
-                        />
-                      ) : null}
-                    </span>
-                  </div>
-                  {command ? (
-                    <div className="rounded-md border border-border p-3 font-mono text-xs whitespace-pre-wrap break-words">
-                      <ShellCommandBlock command={command} />
-                    </div>
-                  ) : null}
-                  {outputItemId ? (
-                    <div className="font-mono text-xs whitespace-pre-wrap break-words">
-                      <CommandOutputPanel
-                        environmentId={props.environmentId}
-                        threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
-                        itemId={outputItemId}
-                      />
-                    </div>
-                  ) : null}
-                  {childThreadId ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      {...trigger((intent) => {
-                        setOpen(false);
-                        props.onOpenThread(childThreadId, undefined, intent);
-                      })}
-                    >
-                      <T>Open subagent</T>
-                    </Button>
-                  ) : remoteChild ? (
-                    <RemoteSubagentOpenButton
+        </div>
+        <ScrollArea
+          scrollFade
+          observeContent
+          render={<TooltipScrollDismissArea holdPositionOnExit />}
+        >
+          <div className="divide-y divide-border/70 px-4 pb-4 [&>section:not(:first-child)]:pt-2 [&>section:not(:last-child)]:pb-2">
+            {agents.length > 0 ? (
+              <section aria-labelledby={subagentsId}>
+                <h3 id={subagentsId} className="flex min-h-7 items-center px-2 text-sm font-bold">
+                  {gt`Subagents`}
+                </h3>
+                {agents.map(({ task, agent, title, childThreadId, action }) => {
+                  if (!agent) {
+                    return (
+                      <ThreadDetailsControl
+                        key={task.taskId}
+                        part="backgroundAgent"
+                        {...(childThreadId
+                          ? trigger((intent) => {
+                              setOpen(false);
+                              props.onOpenThread(childThreadId, undefined, intent);
+                            })
+                          : { render: <div /> })}
+                      >
+                        <span className="min-w-0 flex-1 truncate text-foreground">
+                          {formatSubagentDisplayTitle(title)}
+                        </span>
+                        {action ?? (
+                          <PendingSubagentStatus
+                            environmentId={props.environmentId}
+                            childThreadId={childThreadId}
+                          />
+                        )}
+                      </ThreadDetailsControl>
+                    );
+                  }
+                  return (
+                    <SubagentTurnItemLink
+                      key={task.taskId}
                       parentRef={parentRef}
-                      remoteChild={remoteChild}
-                      title={title}
-                      onOpened={() => setOpen(false)}
+                      item={agent}
+                      onOpenThread={props.onOpenThread}
+                      background={{
+                        action,
+                        fallbackTitle: title,
+                        childThreadId,
+                        onOpen: () => setOpen(false),
+                      }}
                     />
-                  ) : null}
-                </section>
-              ),
-            )}
+                  );
+                })}
+              </section>
+            ) : null}
+            {other.length > 0 ? (
+              <section
+                aria-label={
+                  other.every((row) => row.task.kind === "command") ? gt`Commands` : gt`Tasks`
+                }
+              >
+                {other.map(
+                  ({ task, title, activeExec, command, commandAsTitle, outputItemId, item }) => {
+                    const status = (
+                      <span className="ms-auto flex shrink-0 items-baseline gap-2">
+                        <BackgroundWorkStatus
+                          environmentId={props.environmentId}
+                          label={
+                            activeExec?.queued
+                              ? gt({ context: "status of background work" })`Queued`
+                              : (
+                                    item
+                                      ? item.status === "waiting"
+                                      : backgroundWorkHoldsCompletion([task])
+                                  )
+                                ? gt({ context: "status of background work" })`Waiting`
+                                : gt({ context: "status of background work" })`Running`
+                          }
+                          timing={
+                            item?.startedAt
+                              ? {
+                                  status: item.status,
+                                  startedAt: DateTime.formatIso(item.startedAt),
+                                  completedAt: null,
+                                }
+                              : null
+                          }
+                        />
+                        {activeExec && item ? (
+                          <CodeExecStopAction
+                            environmentId={props.environmentId}
+                            threadId={item.threadId}
+                            execId={activeExec.execId}
+                          />
+                        ) : null}
+                      </span>
+                    );
+                    return (
+                      <div key={task.taskId} className="space-y-1.5 px-2 py-1.5 text-sm">
+                        {!commandAsTitle ? (
+                          <div className="flex items-baseline gap-2">
+                            <span className="font-medium wrap-anywhere">{title}</span>
+                            {status}
+                          </div>
+                        ) : null}
+                        {command || outputItemId ? (
+                          <div className="overflow-hidden rounded-lg border border-border bg-code text-xs">
+                            {command ? (
+                              <div className="flex items-baseline gap-2 bg-foreground/5 px-3 py-1.5">
+                                <span
+                                  aria-hidden
+                                  className="font-mono text-muted-foreground select-none"
+                                >
+                                  $
+                                </span>
+                                <BackgroundCommand command={command} />
+                                {commandAsTitle ? status : null}
+                              </div>
+                            ) : null}
+                            {outputItemId ? (
+                              <div
+                                role="region"
+                                aria-label={m(msg("Output"))}
+                                className="border-t border-border px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden"
+                              >
+                                <CommandOutputPanel
+                                  environmentId={props.environmentId}
+                                  threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
+                                  itemId={outputItemId}
+                                  resizable={props.tasks.length > 1 ? "compact" : "full"}
+                                />
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  },
+                )}
+              </section>
+            ) : null}
+            {watches.length > 0 ? (
+              <WatchedPullRequests
+                threadRef={parentRef}
+                tasks={watches}
+                onClose={() => setOpen(false)}
+              />
+            ) : null}
           </div>
-        </DialogPanel>
+        </ScrollArea>
       </DialogPopup>
     </Dialog>
   );

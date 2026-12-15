@@ -12,14 +12,15 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { MessageResolver } from "../../i18n/messages";
+import { openMobileAppUpdate } from "../updates/store-update";
 
 function noticeTitle(
-  phase: EnvironmentConnectionPhase,
+  connection: EnvironmentConnectionPresentation,
   environmentLabel: string,
   resolve: MessageResolver,
 ): string {
   const environment = environmentLabel;
-  switch (phase) {
+  switch (connection.phase) {
     case "offline":
       return resolve(msg("You are offline"));
     case "connecting":
@@ -27,7 +28,11 @@ function noticeTitle(
     case "reconnecting":
       return resolve(msg`Reconnecting to ${{ environment }}…`);
     case "unsupported":
-      return resolve(msg("Client not supported"));
+      return connection.versionMismatch?.outdatedSide === "server"
+        ? resolve(msg("Server update required"))
+        : connection.versionMismatch?.outdatedSide === "client"
+          ? resolve(msg("App update required"))
+          : resolve(msg("Version mismatch"));
     case "error":
       return resolve(msg`${{ environment }} is unavailable`);
     case "available":
@@ -120,7 +125,7 @@ export function EnvironmentConnectionNotice(props: {
         )}
 
         <Text className="text-center text-lg font-oni-bold text-foreground">
-          {noticeTitle(props.connection.phase, props.environmentLabel, m)}
+          {noticeTitle(props.connection, props.environmentLabel, m)}
         </Text>
         <Text className="text-center text-sm leading-normal text-foreground-muted">
           {noticeDetail(
@@ -134,7 +139,23 @@ export function EnvironmentConnectionNotice(props: {
           ) : null}
         </Text>
 
-        {props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
+        {props.connection.phase === "unsupported" &&
+        props.connection.versionMismatch !== undefined &&
+        (props.connection.versionMismatch.outdatedSide === "client" ||
+          props.connection.versionMismatch.outdatedSide === "both") ? (
+          <View className="mt-1">
+            <Button
+              label={gt`Update app`}
+              tone="primary"
+              onPress={() =>
+                void openMobileAppUpdate(
+                  props.connection.versionMismatch?.minClientVersion ??
+                    props.connection.versionMismatch?.serverVersion,
+                )
+              }
+            />
+          </View>
+        ) : props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
           <View className="mt-1">
             <Button label={gt`Retry now`} tone="secondary" onPress={props.onRetry} />
           </View>

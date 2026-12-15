@@ -380,17 +380,10 @@ describe("selecting and finding machines", () => {
 });
 
 describe("resolveOutgoingOffReason", () => {
-  const config = (options: {
-    readonly peerLinks?: boolean;
-    readonly policyDisabled?: boolean;
-    readonly legacyDisabled?: boolean;
-  }) =>
+  const config = (options: { readonly policyDisabled?: boolean }) =>
     ({
       environment: {
-        capabilities: { peerLinks: options.peerLinks ?? true },
-      },
-      settings: {
-        linkedEnvironmentsEnabled: !options.legacyDisabled,
+        capabilities: {},
       },
       ...(options.policyDisabled
         ? {
@@ -403,21 +396,12 @@ describe("resolveOutgoingOffReason", () => {
         : {}),
     }) as unknown as ServerConfig;
 
-  it("distinguishes managed policy denial, missing peerLinks capability, and legacy Labs toggle", () => {
+  it("reports managed policy denial when linked environments are locked off", () => {
     expect(resolveOutgoingOffReason(null)).toBeNull();
     expect(resolveOutgoingOffReason(config({}))).toBeNull();
-    // Current servers also report linkedEnvironmentsEnabled: false for lagging clients when policy denies links.
-    expect(
-      resolveOutgoingOffReason(config({ policyDisabled: true, legacyDisabled: true })),
-    ).toEqual({
+    expect(resolveOutgoingOffReason(config({ policyDisabled: true }))).toEqual({
       kind: "policy",
       message: "Example Corp's policy does not allow linked environments.",
-    });
-    expect(resolveOutgoingOffReason(config({ peerLinks: false }))).toEqual({
-      kind: "unsupported",
-    });
-    expect(resolveOutgoingOffReason(config({ legacyDisabled: true }))).toEqual({
-      kind: "legacy-labs",
     });
   });
 

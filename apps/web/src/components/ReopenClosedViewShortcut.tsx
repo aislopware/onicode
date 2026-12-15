@@ -221,8 +221,7 @@ export function ReopenClosedViewShortcut() {
           entry.surface.kind !== "thread" ||
           readThreadShell(scopeThreadRef(ref.environmentId, entry.surface.threadId)) !== null ||
           // The shell leaves idle subagents out, so one it does not list may still exist.
-          appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
-            ?.shellThreadFamilies === true,
+          appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId)) !== null,
         shellLive,
         panel,
       };

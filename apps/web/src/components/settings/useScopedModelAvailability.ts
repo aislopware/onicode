@@ -10,6 +10,7 @@ export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
   entries: readonly ProviderInstanceEntry[],
   textGeneration = false,
+  requireCheckoutInvestigation = false,
 ) {
   const gt = useGT();
   const { targets } = useSettingsScope();
@@ -22,6 +23,7 @@ export function useScopedModelDisabledReason(
     environments,
     providersByEnvironment,
     textGeneration,
+    requireCheckoutInvestigation,
     unavailableMessage: (environment) =>
       environment === undefined
         ? gt`This model is unavailable on a selected environment. Select that environment to choose its model separately.`

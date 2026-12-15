@@ -22,6 +22,6 @@ export function clientPresentationMetadata(input: {
     deviceType: "desktop",
     os: clientOsFromElectronPlatform(input.desktopBridge?.getClientPlatform()),
     surface: "desktop",
-    ...(input.appVersion === "0.0.0" ? {} : { appVersion: input.appVersion }),
+    appVersion: input.appVersion,
   };
 }

@@ -26,7 +26,6 @@ import {
   ForwardCompatibleOptional,
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
-  hasUnknownUnionTag,
   isUnknownUnionMember,
   NonNegativeInt,
   PlanId,
@@ -89,7 +88,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ThreadAccountRouting } from "./providerPool.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
-import { PROJECT_TRACKED_FOLDERS_MAX } from "./project.ts";
+import { PROJECT_TRACKED_FOLDERS_MAX, ProjectIconOverride } from "./project.ts";
 import {
   TurnTokenUsage,
   ToolActivitySurface,
@@ -598,8 +597,21 @@ export function missingWorkspacePath(message: string | null | undefined): string
 export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+  icon: Schema.optional(ProjectIconOverride),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
+
+const iconKey = (icon: ProjectIconOverride | undefined) =>
+  icon === undefined
+    ? ""
+    : icon.kind === "emoji"
+      ? `emoji:${icon.emoji}`
+      : `${icon.kind}:${icon.kind === "lucide" ? icon.name : icon.text}:${icon.color}`;
+
+export const sameThreadGroup = (
+  a: ThreadGroup | null | undefined,
+  b: ThreadGroup | null | undefined,
+) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
@@ -2517,8 +2529,6 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
 export const OrchestrationV2TurnItem = turnItemSchema(Schema.DateTimeUtc);
 export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;
 
-const isUnknownTurnItem = hasUnknownUnionTag(OrchestrationV2TurnItem.members, "type");
-
 const turnItemArray = <Members extends ReadonlyArray<Schema.Top & { readonly fields: object }>>(
   union: Schema.Union<Members>,
 ) => ForwardCompatibleUnionArray(union.members, "type");
@@ -2789,45 +2799,10 @@ export const OrchestrationV2LatestVisibleMessageSummary = Schema.Struct({
 export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
-// Clients that predate GitRefName decode a shell's branch as TrimmedNonEmptyString: one made only
-// of Unicode whitespace would fail their whole thread list, so the shell sends it as no branch, and
-// a pull request snapshot or stack that names one as none.
-const omitBlankBranches = <A>(branches: (value: A) => ReadonlyArray<string>) =>
-  SchemaTransformation.transform<A | null, A | null>({
-    decode: (value) => value,
-    encode: (value) =>
-      value !== null && branches(value).some((branch) => branch.trim().length === 0) ? null : value,
-  });
-
-const ThreadShellBranch = Schema.NullOr(GitRefName).pipe(
-  Schema.decodeTo(
-    Schema.NullOr(GitRefName),
-    omitBlankBranches<string>((branch) => [branch]),
-  ),
-);
-
 const ThreadShellPullRequestLink = Schema.Struct({
   ...ThreadPullRequestLink.fields,
-  snapshot: ThreadPullRequestLink.fields.snapshot.pipe(
-    Schema.decodeTo(
-      Schema.toType(ThreadPullRequestLink.fields.snapshot),
-      omitBlankBranches<ThreadPullRequestSnapshot>((snapshot) => [
-        snapshot.headBranch,
-        snapshot.baseBranch,
-      ]),
-    ),
-  ),
-  stack: ThreadPullRequestLink.fields.stack.pipe(
-    Schema.decodeTo(
-      Schema.toType(ThreadPullRequestLink.fields.stack),
-      omitBlankBranches<ThreadPullRequestStack>((stack) => [
-        stack.base,
-        ...stack.layers.map((layer) => layer.headBranch),
-      ]),
-    ),
-  ),
   // Clients never read endedWatch on shell pull requests; omit it on encode while keeping decode
-  // optional so older servers and cached snapshots remain compatible.
+  // optional so cached snapshots remain compatible.
   endedWatch: ThreadPullRequestLink.fields.endedWatch.pipe(
     Schema.decodeTo(
       Schema.toType(ThreadPullRequestLink.fields.endedWatch),
@@ -2853,7 +2828,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
-  branch: ThreadShellBranch,
+  branch: Schema.NullOr(GitRefName),
   worktreePath: Schema.NullOr(NonBlankString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadShellPullRequestLink)),
@@ -4642,7 +4617,6 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
-  prewarmThread: "orchestration.prewarmThread",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
@@ -4681,11 +4655,6 @@ export class OrchestrationV2CommandOutputError extends Schema.TaggedError<Orches
 export const OrchestrationV2SubscribePromptSuggestionInput = Schema.Struct({
   threadId: ThreadId,
 });
-
-export const OrchestrationV2PrewarmThreadInput = Schema.Struct({
-  threadId: ThreadId,
-});
-export type OrchestrationV2PrewarmThreadInput = typeof OrchestrationV2PrewarmThreadInput.Type;
 
 /** Unpersisted predicted next prompt for the run that produced it; null when there is none. */
 export const OrchestrationV2PromptSuggestion = Schema.NullOr(
@@ -4966,6 +4935,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptCodeModeProgress: Schema.optionalKey(Schema.Boolean),
   /** The client accepts pinned current-turn conversation rows with explicit `historyGaps`. */
   acceptHistoryGaps: Schema.optionalKey(Schema.Boolean),
+  /** The client draws history gaps, so a bounded snapshot may carry `historyGapCursor`. */
+  acceptHistoryGap: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -4987,6 +4958,12 @@ export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
   hasMoreHistory: Schema.optionalKey(Schema.Boolean),
   latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   historyGaps: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadHistoryGap)),
+  /**
+   * Set only for clients that accept a history gap: the newest turn is too long to load whole,
+   * so the window holds its prompt, then the turn's latest rows. This cursor loads the rows
+   * between them, newest first; `historyCursor` loads the rows before the prompt.
+   */
+  historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDetailSnapshot.Type;
 
@@ -4999,6 +4976,7 @@ export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
     hasMoreHistory: Schema.Boolean,
     latestLocalTurnOrdinal: Schema.NullOr(NonNegativeInt),
     historyGaps: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadHistoryGap)),
+    historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
     /**
      * Set only for clients that opted in: `projection.turnItems` omits the items
      * of local visible rows, which lead the full list. Clients must restore them
@@ -5049,39 +5027,6 @@ const knownDomainEventTypes: ReadonlySet<string> = new Set(
 export function isKnownOrchestrationV2EventType(type: string): boolean {
   return knownDomainEventTypes.has(type);
 }
-
-// Skip unknown event or turn-item types while advancing the resume cursor.
-const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
-  kind: Schema.Literal("event"),
-  sequence: NonNegativeInt,
-  event: Schema.Struct({
-    type: Schema.String,
-    payload: Schema.optional(Schema.Unknown),
-  }).check(
-    Schema.makeFilter(
-      (event) =>
-        !knownDomainEventTypes.has(event.type) ||
-        (event.type === "turn-item.updated" && isUnknownTurnItem(event.payload)) ||
-        "A known event type must decode in full.",
-    ),
-  ),
-}).pipe(
-  Schema.decodeTo(
-    Schema.Struct({
-      kind: Schema.Literal("unknown-event"),
-      sequence: NonNegativeInt,
-      eventType: Schema.String,
-    }),
-    {
-      decode: SchemaGetter.transform((item) => ({
-        kind: "unknown-event" as const,
-        sequence: item.sequence,
-        eventType: item.event.type,
-      })),
-      encode: SchemaGetter.forbidden(() => "Servers never send unknown thread events."),
-    },
-  ),
-);
 
 const OrchestrationV2ThreadTextDelta = Schema.Union([
   Schema.Struct({
@@ -5135,6 +5080,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
       historyGaps: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadHistoryGap)),
+      historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
       turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
       idTable: IdTableMarker,
     }),
@@ -5148,7 +5094,6 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       progress: CodeModeLiveProgress,
     }),
     ...OrchestrationV2ThreadTextDelta.members,
-    OrchestrationV2UnknownThreadStreamEvent,
   ]),
   (item) => (item.kind === "snapshot" ? "projection" : undefined),
 );
@@ -5519,10 +5464,6 @@ export const OrchestrationV2RpcSchemas = {
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,
     output: OrchestrationV2ForceStopThreadResult,
-  },
-  prewarmThread: {
-    input: OrchestrationV2PrewarmThreadInput,
-    output: Schema.Void,
   },
   getWorkflowScript: {
     input: OrchestrationV2GetWorkflowScriptInput,

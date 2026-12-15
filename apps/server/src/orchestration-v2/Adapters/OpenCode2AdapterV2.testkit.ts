@@ -22,7 +22,7 @@ import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "@onicode/provider-testing/replayGate";
-import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
+import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import { OPENCODE_PROVIDER } from "@onicode/provider-opencode/testing";
 import {

@@ -12,7 +12,7 @@ import {
   type DstProviderKey,
   type DstStep,
   type DstThreadSlot,
-} from "./testkit/OrchestratorOracleDriver.ts";
+} from "../../testkit/OrchestratorOracleDriver.ts";
 
 interface ReferenceThreadState {
   exists: boolean;

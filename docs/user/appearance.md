@@ -97,11 +97,7 @@ pick another theme.
 
 ### Ask an agent
 
-An agent running in the desktop app's local environment can restyle Onicode for you. Ask it to change the look,
-for example "make Onicode's chat header taller" or "give Onicode a solarized theme". It publishes
-an [environment theme](#environment-themes) with colors and CSS, and the desktop app switches to it.
-It can also switch it to light, dark, or system mode. The thread must run
-in Full access. Ask the agent to set the built-in `onicode` theme to undo it.
+An agent running in the desktop app's local environment in **Full access** mode can restyle Onicode for you (for example, "make Onicode's chat header taller" or "give Onicode a solarized theme"). It publishes an [environment theme](#environment-themes) with colors and CSS, and the desktop app switches to it; it can also switch light, dark, or system mode. Ask the agent to set the built-in `onicode` theme to undo it. It can also arrange thread rows in the sidebar and the mobile thread list (for example, "put the branch on the top line and hide the project name"). Each device applies the layout once; your own later edits in **Settings → Appearance** (mobile: **Settings → Thread rows**) win.
 
 ## Environment themes
 

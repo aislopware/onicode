@@ -2,18 +2,15 @@
 import * as NodeCrypto from "node:crypto";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentTheme as EnvironmentThemeSchema,
   EnvironmentThemeFile,
   type ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
-  THEME_CSS_MAX_LENGTH,
 } from "@onicode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -28,6 +25,7 @@ import { vi } from "vite-plus/test";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
+import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT } from "@onicode/shared/sidebarRowLayout";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 
 // Roots registered here silence native parent watches so poll tests do not rely on OS watch misses.
@@ -544,31 +542,6 @@ describe("environment theme", () => {
   );
 });
 
-it("sends long theme CSS only to clients that decode it", () => {
-  // The theme schema desktop 0.15.0 and older decode on the config stream.
-  const decodeOnLegacyClient = Schema.decodeUnknownExit(
-    Schema.Array(
-      Schema.Struct({
-        ...EnvironmentThemeSchema.fields,
-        css: Schema.optional(Schema.String.check(Schema.isMaxLength(20_000))),
-      }),
-    ),
-  );
-  const decodeOnClient = Schema.decodeUnknownExit(Schema.Array(EnvironmentThemeSchema));
-  const longCss = `/* ${"x".repeat(THEME_CSS_MAX_LENGTH - 6)} */`;
-  const short = { id: "short", ...SHARED_THEME, css: ".dark { color: red; }" };
-  const themes = [{ id: "long", ...NIGHTFALL_THEME, css: longCss }, short];
-  assert.isTrue(Exit.isFailure(decodeOnLegacyClient(themes)));
-
-  const legacy = EnvironmentTheme.themesForClient(themes, false);
-  assert.isTrue(Exit.isSuccess(decodeOnLegacyClient(legacy)));
-  assert.deepEqual(legacy, [{ id: "long", ...NIGHTFALL_THEME }, short]);
-
-  const current = EnvironmentTheme.themesForClient(themes, true);
-  assert.isTrue(Exit.isSuccess(decodeOnClient(current)));
-  assert.equal(current[0]?.css, longCss);
-});
-
 describe("environment theme sync hooks", () => {
   it.effect("refuses themes with remote-loading CSS on the disk-read path", () =>
     withEnvironmentThemes(
@@ -661,45 +634,66 @@ describe("environment theme sync hooks", () => {
       ),
   );
 
-  it.effect("exports and applies atomic theme-default/{theme,appearance} pairs", () => {
-    const patches: Array<ServerSettingsPatch> = [];
-    return withEnvironmentThemes(
-      {},
-      Effect.gen(function* () {
-        const service = yield* EnvironmentTheme.EnvironmentThemeService;
-        const exported = yield* service.exportAtomicThemeDefaults();
-        assert.deepEqual(exported, {
-          theme: { defaultTheme: "nordic", defaultThemeSetAt: "2026-12-09T01:00:00.000Z" },
-          appearance: {
+  it.effect(
+    "exports and applies atomic theme-default/{theme,appearance,sidebarRowLayout} pairs",
+    () => {
+      const patches: Array<ServerSettingsPatch> = [];
+      return withEnvironmentThemes(
+        {},
+        Effect.gen(function* () {
+          const service = yield* EnvironmentTheme.EnvironmentThemeService;
+          const exported = yield* service.exportAtomicThemeDefaults();
+          assert.deepEqual(exported, {
+            theme: { defaultTheme: "nordic", defaultThemeSetAt: "2026-12-09T01:00:00.000Z" },
+            appearance: {
+              defaultAppearance: "dark",
+              defaultAppearanceSetAt: "2026-12-09T02:00:00.000Z",
+            },
+            sidebarRowLayout: {
+              defaultSidebarRowLayout: {},
+              defaultSidebarRowLayoutSetAt: "",
+            },
+          });
+
+          yield* service.applyAtomicThemeDefault({
+            kind: "theme",
+            value: { defaultTheme: "nightfall", defaultThemeSetAt: "2026-12-09T03:00:00.000Z" },
+          });
+          yield* service.applyAtomicThemeDefault({
+            kind: "appearance",
+            value: {
+              defaultAppearance: "light",
+              defaultAppearanceSetAt: "2026-12-09T04:00:00.000Z",
+            },
+          });
+          yield* service.applyAtomicThemeDefault({
+            kind: "sidebarRowLayout",
+            value: {
+              defaultSidebarRowLayout: DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+              defaultSidebarRowLayoutSetAt: "2026-12-09T05:00:00.000Z",
+            },
+          });
+
+          assert.deepEqual(patches, [
+            { defaultTheme: "nightfall", defaultThemeSetAt: "2026-12-09T03:00:00.000Z" },
+            { defaultAppearance: "light", defaultAppearanceSetAt: "2026-12-09T04:00:00.000Z" },
+            {
+              defaultSidebarRowLayout: DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+              defaultSidebarRowLayoutSetAt: "2026-12-09T05:00:00.000Z",
+            },
+          ]);
+        }),
+        {
+          patches,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            defaultTheme: "nordic",
+            defaultThemeSetAt: "2026-12-09T01:00:00.000Z",
             defaultAppearance: "dark",
             defaultAppearanceSetAt: "2026-12-09T02:00:00.000Z",
           },
-        });
-
-        yield* service.applyAtomicThemeDefault({
-          kind: "theme",
-          value: { defaultTheme: "nightfall", defaultThemeSetAt: "2026-12-09T03:00:00.000Z" },
-        });
-        yield* service.applyAtomicThemeDefault({
-          kind: "appearance",
-          value: { defaultAppearance: "light", defaultAppearanceSetAt: "2026-12-09T04:00:00.000Z" },
-        });
-
-        assert.deepEqual(patches, [
-          { defaultTheme: "nightfall", defaultThemeSetAt: "2026-12-09T03:00:00.000Z" },
-          { defaultAppearance: "light", defaultAppearanceSetAt: "2026-12-09T04:00:00.000Z" },
-        ]);
-      }),
-      {
-        patches,
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          defaultTheme: "nordic",
-          defaultThemeSetAt: "2026-12-09T01:00:00.000Z",
-          defaultAppearance: "dark",
-          defaultAppearanceSetAt: "2026-12-09T02:00:00.000Z",
         },
-      },
-    );
-  });
+      );
+    },
+  );
 });

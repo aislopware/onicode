@@ -11,7 +11,6 @@ import {
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
-  type ThreadGroup,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
   type ThreadId,
@@ -139,20 +138,10 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group, but must not silently lose the branches.
-const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
-  failure.code === "invalid_request" &&
-  /^Invalid parameters for tool 'oni_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
-    .exec(failure.message)?.[1]
-    ?.split(", ")
-    .includes(`"${name}"`) === true;
-
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
-    message: refusesArgument(cause, "subagentBranches")
-      ? "Update Onicode on the other machine before moving a thread with subagent branches."
-      : cause.message,
+    message: cause.message,
     cause,
   });
 
@@ -310,23 +299,17 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Fails unless the machine there runs an Onicode that imports moved threads. */
-  const importsThreads = Effect.fn("ThreadHandoff.importsThreads")(function* (
+  /** Resolves the peer link and verifies reachability and version sync. */
+  const resolveDestinationLink = Effect.fn("ThreadHandoff.resolveDestinationLink")(function* (
     environmentId: EnvironmentId,
   ) {
-    const resolved = yield* links
+    yield* links
       .resolve(environmentId)
       .pipe(
         Effect.mapError(
           (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
         ),
       );
-    if (resolved.capabilities.threadImport !== true) {
-      return yield* new ThreadHandoffError({
-        reason: "refused",
-        message: `${resolved.link.label} runs an Onicode version without thread moves. Update it, then move the thread.`,
-      });
-    }
   });
 
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
@@ -622,14 +605,7 @@ const make = Effect.gen(function* () {
     let uncertain = handoff.confirmingImport === true;
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
-    // A machine without thread moves never imported an earlier attempt either.
-    const unsupported = yield* importsThreads(handoff.environmentId).pipe(
-      Effect.as(undefined),
-      Effect.catch((error) => Effect.succeed(error.reason === "refused" ? error : undefined)),
-    );
-    if (unsupported !== undefined) uncertain = false;
     const result = yield* Effect.gen(function* () {
-      if (unsupported !== undefined) return yield* unsupported;
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -763,19 +739,14 @@ const make = Effect.gen(function* () {
         ...(thread.toolOverrides === undefined ? {} : { toolOverrides: thread.toolOverrides }),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
+        ...(thread.group == null ? {} : { group: thread.group }),
       };
-      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
-        forwarding.call(scope, ProjectToolkit.tools.oni_thread_import, handoff.environmentId, args);
-      const group = thread.group;
-      const importThere = group
-        ? importWith({ ...importArgs, group }).pipe(
-            Effect.catchIf(
-              (error) =>
-                refusesArgument(error, "group") && !refusesArgument(error, "subagentBranches"),
-              () => importWith(importArgs),
-            ),
-          )
-        : importWith(importArgs);
+      const importThere = forwarding.call(
+        scope,
+        ProjectToolkit.tools.oni_thread_import,
+        handoff.environmentId,
+        importArgs,
+      );
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
@@ -911,14 +882,11 @@ const make = Effect.gen(function* () {
                   "This thread's folder is not a Git repository with a commit, so it cannot move.",
               };
             }
-            return yield* importsThreads(link.environmentId).pipe(
-              Effect.andThen(
-                inspectRemoteProject(
-                  scopeFor(records.thread),
-                  link.environmentId,
-                  records.thread.projectId,
-                ),
-              ),
+            return yield* inspectRemoteProject(
+              scopeFor(records.thread),
+              link.environmentId,
+              records.thread.projectId,
+            ).pipe(
               Effect.map((match) => ({ ...destination, ...match })),
               Effect.catch((error) =>
                 Effect.succeed({ ...destination, projectId: null, reason: error.message }),
@@ -1110,7 +1078,7 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
-      yield* importsThreads(input.environmentId);
+      yield* resolveDestinationLink(input.environmentId);
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??

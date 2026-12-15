@@ -92,16 +92,26 @@ glab auth login
 
 Open **Settings → Source control & issues**, expand **Bitbucket**, and enter one of:
 
-- **Access token**: a token created for one repository, project, or workspace. It can only reach
-  what it was created for.
-- **Atlassian account email** and **API token**: an Atlassian API token for your account. It can
-  reach every repository you can. Give it read/write access to repositories and pull requests, plus
-  user read access (`read:user:bitbucket`) and workspace read access (`read:workspace:bitbucket`).
+- **Access token**: a token created in the settings of the repository, project, or workspace it
+  should reach. It reaches nothing else. Give it read and write access to repositories and pull
+  requests. A read-only token can show pull requests but cannot open, comment on, or merge them. To
+  publish new repositories, use a workspace access token and also give it the `repository:admin`
+  scope. A repository or project access token cannot publish.
+- **Atlassian account email** and **API token**: an Atlassian API token for your account. It reaches
+  every repository your Atlassian account can. Click **Create an API token** under the API token
+  field to open Atlassian's token page with the Bitbucket app, every scope Onicode uses, and a
+  30-day expiry already selected (you can change the expiry before creating the token). The scopes
+  are `read:user`, `read:workspace`, `read:repository`, `write:repository`, `admin:repository`,
+  `read:pullrequest`, and `write:pullrequest` (each ending in `:bitbucket`); `admin:repository` is
+  only needed to publish new repositories. Use the same scopes for a token set in the server
+  environment.
 
-A field saves when you leave it, and applies right away. The access token wins when both are saved.
-Credentials are saved on the environment's server, so select a remote environment to configure
-it. Saved tokens can't be viewed again; enter a new one to replace it, or choose **Remove** to clear
-everything saved for Bitbucket.
+A field saves when you leave it, and applies right away. A saved access token wins over the API
+token, so clear the **Access token** field when switching to an API token. Credentials are saved on
+the environment's server, so select a remote environment to configure it. Saved tokens can't be
+viewed again; enter a new one to replace it, or choose **Remove** to clear everything saved for
+Bitbucket. Git `push` and `clone` still require Git SSH/HTTPS credentials on the server, separate
+from API tokens.
 
 If no credentials are saved, Onicode falls back to these variables in the server's environment.
 Restart the server after changing them:

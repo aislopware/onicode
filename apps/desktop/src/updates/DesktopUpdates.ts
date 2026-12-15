@@ -9,6 +9,7 @@ import {
 import { errorTag } from "@onicode/shared/observability";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { normalizeStrictSemver } from "@onicode/shared/versionSync";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -69,6 +70,7 @@ const AUTO_UPDATE_WAKE_DELAY_MS = Duration.toMillis(Duration.seconds(30));
 const AUTO_UPDATE_POLL_TICK = "1 minute";
 const USER_AWAY_IDLE_SECONDS = 15 * 60;
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
+const INSTALL_CHECK_FRESH_MS = 60_000;
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
@@ -115,6 +117,17 @@ const encodeInstallRecord = Schema.encodeEffect(DesktopUpdateInstallRecord);
 const decodeAppUpdateYmlConfig = Schema.decodeUnknownEffect(AppUpdateYmlConfig);
 const decodeUpdateInfo = Schema.decodeUnknownEffect(UpdateInfo);
 const decodeDownloadProgressInfo = Schema.decodeUnknownEffect(DownloadProgressInfo);
+
+function parseFeedMinimumSupportedVersion(raw: unknown): string | null {
+  return typeof raw === "string" ? (normalizeStrictSemver(raw) ?? null) : null;
+}
+
+function readOptionalMinimumSupportedVersion(raw: unknown): string | null | undefined {
+  if (raw === undefined || raw === null || typeof raw !== "object") return undefined;
+  return parseFeedMinimumSupportedVersion(
+    (raw as { readonly minimumSupportedVersion?: unknown }).minimumSupportedVersion,
+  );
+}
 
 const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
@@ -398,6 +411,10 @@ export const make = Effect.gen(function* () {
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   const lastCheckFailedRef = yield* Ref.make(false);
   const nextPollAtRef = yield* Ref.make(Number.POSITIVE_INFINITY);
+  const downloadCheckRef = yield* Ref.make<{
+    version: string;
+    checkedAt: number;
+  } | null>(null);
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
     createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo),
   );
@@ -587,6 +604,7 @@ export const make = Effect.gen(function* () {
         yield* updateState((current) => reduceDesktopUpdateStateOnCheckStart(current, checkedAt));
       }
       yield* logUpdaterInfo("checking for updates", { reason });
+      yield* Ref.set(downloadCheckRef, null);
 
       return yield* electronUpdater.checkForUpdates(manualInstall).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
@@ -700,6 +718,7 @@ export const make = Effect.gen(function* () {
       if (refresh) {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
+        yield* Ref.set(downloadCheckRef, null);
         const checked = yield* electronUpdater.checkForUpdates(false).pipe(
           Effect.as(true),
           // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
@@ -711,6 +730,15 @@ export const make = Effect.gen(function* () {
               }).pipe(Effect.as(false)),
           }),
         );
+        if (checked) {
+          const current = yield* Ref.get(updateStateRef);
+          if (current.status === "available" && current.availableVersion !== null) {
+            yield* Ref.set(downloadCheckRef, {
+              version: current.availableVersion,
+              checkedAt: DateTime.toEpochMillis(yield* DateTime.now),
+            });
+          }
+        }
         // That earlier result can be older than the version a recovery must restore.
         if (!checked && minimumVersion !== undefined) {
           yield* failDownload(`Could not check for ${minimumVersion} again.`);
@@ -1021,6 +1049,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  let preparingInstall: { error: Option.Option<unknown> } | undefined;
   const installDownloadedUpdate = (expectedVersion?: string) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1072,8 +1101,12 @@ export const make = Effect.gen(function* () {
             instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
           );
           yield* Ref.set(installRunningBackendsRef, runningInstances);
-          yield* Effect.all(
+          // Finish stopping the backends even when native staging fails. Recovery restarts them.
+          const preparation = { error: Option.none<unknown>() };
+          preparingInstall = preparation;
+          const [prepared] = yield* Effect.all(
             [
+              Effect.exit(electronUpdater.prepareInstall),
               Effect.forEach(
                 instances,
                 (instance) =>
@@ -1083,7 +1116,18 @@ export const make = Effect.gen(function* () {
               sshEnvironment.closeAllTunnels,
             ],
             { concurrency: "unbounded" },
+          ).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                preparingInstall = undefined;
+              }),
+            ),
           );
+          yield* prepared;
+          if (Option.isSome(preparation.error)) {
+            yield* handleUpdaterError(preparation.error.value);
+            return { accepted: true, completed: false, failed: true };
+          }
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -1176,6 +1220,14 @@ export const make = Effect.gen(function* () {
     let installVersion = expectedVersion;
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
+    const check = yield* Ref.get(downloadCheckRef);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const freshlyChecked =
+      retained.status === "downloaded" &&
+      check !== null &&
+      check.version === retainedVersion &&
+      now >= check.checkedAt &&
+      now - check.checkedAt < INSTALL_CHECK_FRESH_MS;
     const retainsExpectedDownload =
       retainedVersion !== null &&
       (expectedVersion === undefined || retainedVersion === expectedVersion);
@@ -1211,6 +1263,7 @@ export const make = Effect.gen(function* () {
       // A download can be hours old: a release published since replaces it before restarting.
       !pinned &&
       retainsExpectedDownload &&
+      !freshlyChecked &&
       (yield* checkForUpdates("install")) &&
       (yield* Ref.get(updateStateRef)).status === "available"
     ) {
@@ -1324,16 +1377,20 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateAvailable")(function* (info) {
           const state = yield* Ref.get(updateStateRef);
+          const minimumSupportedVersion = parseFeedMinimumSupportedVersion(
+            info.minimumSupportedVersion,
+          );
           const requiredReason = resolveRequiredReason(
             environment.appVersion,
-            info.minimumSupportedVersion,
+            minimumSupportedVersion,
             state.pendingSince,
             yield* nowMs,
           );
           if (
             isOffered(state) &&
             state.availableVersion === info.version &&
-            (state.requiredReason ?? null) === requiredReason
+            (state.requiredReason ?? null) === requiredReason &&
+            (state.minimumSupportedVersion ?? null) === minimumSupportedVersion
           ) {
             return;
           }
@@ -1360,11 +1417,13 @@ export const make = Effect.gen(function* () {
               releaseNotes,
               omittedReleaseCount,
               requiredReason,
+              minimumSupportedVersion,
             ),
           );
           yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
           yield* logUpdaterInfo("update available", {
             version: info.version,
+            minimumSupportedVersion,
             requiredReason,
             releaseNoteGroups: releaseNotes.length,
             omittedReleaseCount,
@@ -1385,13 +1444,19 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const handleUpdateNotAvailable = Effect.gen(function* () {
+  const handleUpdateNotAvailable = Effect.fn("desktop.updates.handleUpdateNotAvailable")(function* (
+    raw?: unknown,
+  ) {
     const checkedAt = yield* currentIsoTimestamp;
     const state = yield* Ref.get(updateStateRef);
-    yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt));
+    const minimumSupportedVersion = readOptionalMinimumSupportedVersion(raw);
+    yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt, minimumSupportedVersion));
     yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
-    yield* logUpdaterInfo("no updates available");
-  }).pipe(Effect.withSpan("desktop.updates.handleUpdateNotAvailable"));
+    yield* logUpdaterInfo(
+      "no updates available",
+      minimumSupportedVersion !== undefined ? { minimumSupportedVersion } : {},
+    );
+  });
 
   const handleUpdaterError = Effect.fn("desktop.updates.handleUpdaterError")(function* (
     cause: unknown,
@@ -1610,11 +1675,13 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.on("update-available", (info: unknown) => {
         runEffect(handleUpdateAvailable(info));
       });
-      yield* electronUpdater.on("update-not-available", () => {
-        runEffect(handleUpdateNotAvailable);
+      yield* electronUpdater.on("update-not-available", (info: unknown) => {
+        runEffect(handleUpdateNotAvailable(info));
       });
       yield* electronUpdater.on("error", (error: unknown) => {
-        runEffect(handleUpdaterError(error));
+        // A forwarded native error must not restart a backend that is still stopping.
+        if (preparingInstall) preparingInstall.error = Option.some(error);
+        else runEffect(handleUpdaterError(error));
       });
       if (manualInstall) return yield* startUpdatePollers;
       yield* electronUpdater.on("download-progress", (progress: unknown) => {

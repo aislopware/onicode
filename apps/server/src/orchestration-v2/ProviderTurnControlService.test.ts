@@ -206,6 +206,8 @@ function layerProjectionStore(
       getCheckpointRefresh: () => Effect.die("not used"),
       getCheckpointRollbackContext: () => Effect.die("unused rollback context"),
       getCheckpointCaptureContext: () => Effect.die("not used"),
+      getLiveSessionCwds: () => Effect.die("unused getLiveSessionCwds"),
+      getCheckpointScopeCwds: () => Effect.die("unused getCheckpointScopeCwds"),
       getRunMessage: () => Effect.die("not used"),
       getDelegatedChildControls: () => Effect.die("not used"),
       getRun: () => Effect.die("not used"),

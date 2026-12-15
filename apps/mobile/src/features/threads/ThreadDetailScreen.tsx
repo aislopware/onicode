@@ -395,12 +395,7 @@ function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }
   const config = useEnvironmentServerConfig(threadRef?.environmentId ?? null);
   const theme = useHtmlRenderTheme();
   useAtomMount(threadStreamHaptics(threadRef));
-  useAtomMount(
-    previewEnvironment.htmlPreviewTheme(
-      config?.environment.capabilities.htmlPreviewTheme === true ? threadRef : null,
-      theme,
-    ),
-  );
+  useAtomMount(previewEnvironment.htmlPreviewTheme(config != null ? threadRef : null, theme));
   return null;
 }
 
@@ -560,8 +555,7 @@ function ThreadDetailBody(
       threadId: props.selectedThread.id,
     });
   };
-  const serverBrowserEnabled =
-    !props.draftMode && props.serverConfig?.environment.capabilities.serverBrowser === true;
+  const serverBrowserEnabled = !props.draftMode && props.serverConfig != null;
   const browserTabCount = useThreadServerBrowserTabCount({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -624,6 +618,9 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
+  const openAtLastUserMessage = AsyncResult.isSuccess(preferences)
+    ? preferences.value.openThreadsAtLastUserMessage === true
+    : false;
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
   const pinnedTaskPlanId = usePinnedTaskPlanId(
@@ -696,7 +693,7 @@ function ThreadDetailBody(
   });
   const canForceStop =
     useAtomValue(orchestrationEnvironment.forceStopThread.permissionAtom(props.environmentId)) &&
-    props.serverConfig?.environment.capabilities.threadForceStop === true;
+    props.serverConfig != null;
   const [forceStoppingKey, setForceStoppingKey] = useState<string | null>(null);
   const statusRequest = props.statusRequests[selectedThreadKey] ?? null;
   const statusPending = isBackgroundWorkStopPending(
@@ -1103,9 +1100,7 @@ function ThreadDetailBody(
   const freshSessionAvailable =
     !props.draftMode &&
     composerOffersFreshSession({
-      freshSessionSupported:
-        props.selectedThread.latestRun != null &&
-        props.serverConfig?.environment.capabilities.freshContext === true,
+      freshSessionSupported: props.selectedThread.latestRun != null && props.serverConfig != null,
       requestPending: props.activePendingApproval !== null || props.activePendingUserInput !== null,
       editingQueuedMessage: props.queuedRunEdit !== null,
       canOperateThread: props.canOperateThread,
@@ -1777,6 +1772,7 @@ function ThreadDetailBody(
                     listRef={listRef}
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}
+                    openAtLastUserMessage={openAtLastUserMessage}
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}

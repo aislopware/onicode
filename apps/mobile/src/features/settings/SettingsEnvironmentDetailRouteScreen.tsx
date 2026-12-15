@@ -37,7 +37,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
@@ -48,6 +48,9 @@ import { HostPressureDetails } from "../home/HostPressureBanner";
 import { EnvironmentHardwareSection } from "./EnvironmentHardwareSection";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
+import { openMobileAppUpdate } from "../updates/store-update";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import Constants from "expo-constants";
 import { PublicAccessSection } from "./PublicAccessSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -86,9 +89,20 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const session = useAtomValue(environmentSession.sessionStateValueAtom(environmentId));
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
-  const outdated =
-    useAtomValue(environmentPresentations.presentationAtom(environmentId))?.entry
-      .serverUpdateRequired === true;
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const outdated = presentation?.entry.serverUpdateRequired === true;
+  const blockedVersionMismatch =
+    presentation?.connection.phase === "unsupported"
+      ? presentation.connection.versionMismatch
+      : undefined;
+  const clientUpdateRequired =
+    blockedVersionMismatch !== undefined &&
+    (blockedVersionMismatch.outdatedSide === "client" ||
+      blockedVersionMismatch.outdatedSide === "both");
+  const manualServerUpdateRequired =
+    !outdated &&
+    blockedVersionMismatch !== undefined &&
+    blockedVersionMismatch.outdatedSide === "server";
   const updateServer = useAtomCommand(serverEnvironment.updateServer);
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider);
   const cancelProviderUpdate = useAtomCommand(serverEnvironment.cancelProviderUpdate);
@@ -132,7 +146,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const version = config?.environment.serverVersion;
   const checkedRelease = release?.fromVersion === version ? release : null;
   const capabilities = config?.environment.capabilities;
-  const offersSync = connected && offersProfileSync(config);
+  const offersSync = connected && config != null;
   const offersSecretBroker = connected && capabilities?.secretBroker === true;
   const syncStatus = useEnvironmentQuery(
     offersSync ? profileSyncEnvironment.status({ environmentId, input: {} }) : null,
@@ -313,7 +327,61 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               <OutdatedServerUpdateSection
                 environmentId={environmentId}
                 label={environment.environmentLabel}
+                {...(blockedVersionMismatch?.serverVersion === undefined
+                  ? {}
+                  : { fromVersion: blockedVersionMismatch.serverVersion })}
               />
+            ) : clientUpdateRequired && blockedVersionMismatch !== undefined ? (
+              <SettingsSection title={gt`App update required`}>
+                <View className="gap-1 p-4">
+                  <Text className="text-base text-foreground">
+                    {blockedVersionMismatch.reason === "client_below_min_version" &&
+                    blockedVersionMismatch.minClientVersion !== null
+                      ? gt`App ${{ clientVersion: blockedVersionMismatch.clientVersion ?? "unknown" }} · Min ${{ minClientVersion: blockedVersionMismatch.minClientVersion }}`
+                      : gt`App ${{ clientVersion: blockedVersionMismatch.clientVersion ?? "unknown" }} · Server ${{ serverVersion: blockedVersionMismatch.serverVersion }}`}
+                  </Text>
+                  <Text className="text-sm text-foreground-muted">
+                    {blockedVersionMismatch.reason === "client_below_min_version" &&
+                    blockedVersionMismatch.minClientVersion !== null
+                      ? gt`This server requires Onicode ${{ minVersion: blockedVersionMismatch.minClientVersion }} or newer. Update this app to reconnect.`
+                      : gt`This server runs Onicode ${{ serverVersion: blockedVersionMismatch.serverVersion }}. Update this app so both versions match.`}
+                  </Text>
+                </View>
+                <SettingsActionRow
+                  icon="arrow.up.circle"
+                  label={gt`Update app`}
+                  onPress={() =>
+                    void openMobileAppUpdate(
+                      blockedVersionMismatch.minClientVersion ??
+                        blockedVersionMismatch.serverVersion,
+                    )
+                  }
+                />
+              </SettingsSection>
+            ) : manualServerUpdateRequired && blockedVersionMismatch !== undefined ? (
+              <SettingsSection title={gt`Server update required`}>
+                <View className="gap-1 p-4">
+                  <Text className="text-base text-foreground">
+                    {gt`Server ${{ serverVersion: blockedVersionMismatch.serverVersion }} · App ${{ clientVersion: blockedVersionMismatch.clientVersion ?? Constants.expoConfig?.version ?? "unknown" }}`}
+                  </Text>
+                  <Text className="text-sm text-foreground-muted">
+                    {gt`Update and restart Onicode on this machine so both versions match, then reconnect.`}
+                  </Text>
+                </View>
+                <SettingsActionRow
+                  icon="doc.on.doc"
+                  label={gt`Copy update command`}
+                  onPress={() => {
+                    const target = Constants.expoConfig?.version ?? "latest";
+                    copyTextWithHaptic(`npx onicode@${target}`, { target: "update-command" });
+                  }}
+                />
+                <SettingsActionRow
+                  icon="arrow.clockwise"
+                  label={gt`Retry connection`}
+                  onPress={() => void connections.onReconnectEnvironment(environmentId)}
+                />
+              </SettingsSection>
             ) : !connected ? (
               <Text className="px-2 text-sm text-foreground-muted">
                 <T>Connect this environment to manage it.</T>
@@ -422,33 +490,31 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   ) : null}
                 </SettingsSection>
-                {connected && canRead && capabilities?.hostHardware === true ? (
+                {connected && canRead ? (
                   <EnvironmentHardwareSection
                     environmentId={environmentId}
                     machine={resolveEnvironmentMachineKind(config)}
                     pressure={reportedHostPressure(config)}
                   />
                 ) : null}
-                {capabilities?.tailnetDevices === true ? (
-                  <SettingsSection title={gt`Sharing`}>
-                    <SettingsSwitchRow
-                      label={gt`Tailscale sign-in`}
-                      subtitle={gt`Devices signed in to Tailscale as this machine's user, and devices your tailnet policy grants ${{ capability: TAILNET_APP_CAPABILITY }}, connect without a pairing code.`}
-                      value={config.settings.tailnetSignIn}
-                      disabled={busy || !canWriteAccess || !canWriteSettings}
-                      onValueChange={(tailnetSignIn) =>
-                        void run("tailnet-sign-in", async () => {
-                          const result = await updateSettings({
-                            environmentId,
-                            input: { patch: { tailnetSignIn } },
-                          });
-                          if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
-                        })
-                      }
-                    />
-                  </SettingsSection>
-                ) : null}
-                {connected && capabilities?.webhookSchedules === true ? (
+                <SettingsSection title={gt`Sharing`}>
+                  <SettingsSwitchRow
+                    label={gt`Tailscale sign-in`}
+                    subtitle={gt`Devices signed in to Tailscale as this machine's user, and devices your tailnet policy grants ${{ capability: TAILNET_APP_CAPABILITY }}, connect without a pairing code.`}
+                    value={config.settings.tailnetSignIn}
+                    disabled={busy || !canWriteAccess || !canWriteSettings}
+                    onValueChange={(tailnetSignIn) =>
+                      void run("tailnet-sign-in", async () => {
+                        const result = await updateSettings({
+                          environmentId,
+                          input: { patch: { tailnetSignIn } },
+                        });
+                        if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+                      })
+                    }
+                  />
+                </SettingsSection>
+                {connected ? (
                   <>
                     <PublicAccessSection environmentId={environmentId} />
                     <SettingsSection title={gt`Other apps`}>
@@ -465,20 +531,17 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 ) : null}
                 {offersSync || offersSecretBroker ? (
                   <SettingsSection title={gt`Sync & secrets`}>
-                    {offersSync ? (
-                      <SettingsActionRow
-                        icon="arrow.triangle.2.circlepath"
-                        label={gt`Synced machines`}
-                        description={
-                          syncStatus.data?.profileName != null
-                            ? gt`Profile: ${{ profile: syncStatus.data.profileName }}`
-                            : gt`Create or join a sync profile for this machine.`
-                        }
-                        onPress={() => navigation.navigate("SettingsSyncedMachines")}
-                      />
-                    ) : null}
-                    {offersSync &&
-                    syncStatus.data !== null &&
+                    <SettingsActionRow
+                      icon="arrow.triangle.2.circlepath"
+                      label={gt`Synced machines`}
+                      description={
+                        syncStatus.data?.profileName != null
+                          ? gt`Profile: ${{ profile: syncStatus.data.profileName }}`
+                          : gt`Create or join a sync profile for this machine.`
+                      }
+                      onPress={() => navigation.navigate("SettingsSyncedMachines")}
+                    />
+                    {syncStatus.data !== null &&
                     Math.max(syncStatus.data.attentionCount, syncStatus.data.pendingApprovalCount) >
                       0 ? (
                       <SettingsActionRow
@@ -507,7 +570,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     ) : null}
                   </SettingsSection>
                 ) : null}
-                {connected && capabilities?.plugins === true ? (
+                {connected ? (
                   <SettingsSection title={gt`Plugins`}>
                     <SettingsActionRow
                       icon="cube"
@@ -519,7 +582,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   </SettingsSection>
                 ) : null}
-                {connected && config.remoteDesktop === true ? (
+                {connected ? (
                   <SettingsSection title={gt`Remote desktop`}>
                     <SettingsActionRow
                       icon="desktopcomputer"
@@ -529,7 +592,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   </SettingsSection>
                 ) : null}
-                {connected && (canRead || capabilities?.skills === true) ? (
+                {connected ? (
                   <SettingsSection title={gt`Agents`}>
                     {canRead ? (
                       <SettingsActionRow
@@ -541,16 +604,14 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                         }
                       />
                     ) : null}
-                    {capabilities?.skills === true ? (
-                      <SettingsActionRow
-                        icon="doc.text"
-                        label={gt`Skills`}
-                        description={gt`Add, update and switch the skills every agent here gets.`}
-                        onPress={() =>
-                          navigation.navigate("SettingsEnvironmentSkills", { environmentId })
-                        }
-                      />
-                    ) : null}
+                    <SettingsActionRow
+                      icon="doc.text"
+                      label={gt`Skills`}
+                      description={gt`Add, update and switch the skills every agent here gets.`}
+                      onPress={() =>
+                        navigation.navigate("SettingsEnvironmentSkills", { environmentId })
+                      }
+                    />
                   </SettingsSection>
                 ) : null}
                 <SettingsSection title={gt`Providers`}>
@@ -666,9 +727,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                               onPress={() => requestProviderUpdate(provider)}
                             />
                           ) : null}
-                          {capabilities?.providerUpdateCancel === true &&
-                          (provider.updateState?.status === "queued" ||
-                            provider.updateState?.status === "running") ? (
+                          {provider.updateState?.status === "queued" ||
+                          provider.updateState?.status === "running" ? (
                             <SettingsActionRow
                               icon="xmark.circle.fill"
                               label={gt`Cancel ${{ provider: provider.displayName ?? provider.driver }} update`}

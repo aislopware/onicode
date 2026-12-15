@@ -5,6 +5,8 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   AuthAccessWriteScope,
+  CLIENT_VERSION_HEADER,
+  CLIENT_VERSION_QUERY_PARAM,
   type EnvironmentId,
   PROFILE_SYNC_CAPABILITY_PERSISTENT_V1,
   PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
@@ -47,6 +49,7 @@ import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { IsPublicRequest } from "../publicAccess/publicRequest.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { declineSocketCompression } from "../socketCompression.ts";
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 import type { AuthenticatedClockReport, ClockStateTracker } from "./ProfileClock.ts";
 import {
   type MemberKeyPair,
@@ -1527,6 +1530,7 @@ export const dialProfileSyncWebSocket = Effect.fn("ProfileSync.dialProfileSyncWe
     },
   ) {
     const wsUrl = yield* Effect.fromResult(buildProfileSyncWsUrl(baseUrl, options?.path));
+    const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
     const timeoutMs = options?.connectTimeoutMs ?? PROFILE_SYNC_DEFAULT_HANDSHAKE_TIMEOUT_MS;
     const maxFrameBytes = options?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES;
     const maybeStream = yield* Effect.callback<SyncByteStream, ProfileTransportError>((resume) => {
@@ -1534,6 +1538,7 @@ export const dialProfileSyncWebSocket = Effect.fn("ProfileSync.dialProfileSyncWe
       const ws = new NodeWS.WebSocket(wsUrl, {
         maxPayload: maxFrameBytes,
         perMessageDeflate: false,
+        headers: { [CLIENT_VERSION_HEADER]: versionPolicy.serverVersion },
       });
       ws.binaryType = "arraybuffer";
       const cleanupHandshakeListeners = () => {
@@ -4785,6 +4790,27 @@ const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade
       status: 403,
     });
   }
+  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
+  const versionFailure = yield* versionPolicy
+    .checkClientRequest({
+      request,
+      surface: "profile_sync",
+      mode: "normal",
+      explicitClientVersion: parsedUrl?.searchParams.get(CLIENT_VERSION_QUERY_PARAM),
+    })
+    .pipe(
+      Effect.as<HttpServerResponse.HttpServerResponse | undefined>(undefined),
+      Effect.catchTags({
+        EnvironmentVersionIncompatibleError: (error) =>
+          FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+            transport: "direct",
+            outcome: "rejected",
+          }).pipe(Effect.andThen(HttpServerRespondable.toResponse(error))),
+      }),
+    );
+  if (versionFailure !== undefined) {
+    return versionFailure;
+  }
 
   const remoteIp = preAuthLimiter !== undefined ? extractPreAuthRemoteIp(request) : "";
   const activeForIp =
@@ -4937,6 +4963,14 @@ const handleProfilePipeUpgrade = Effect.fn("ProfileSync.handleProfilePipeUpgrade
   if (request.headers.upgrade?.toLowerCase() !== "websocket") {
     return HttpServerResponse.text("WebSocket upgrade required.", { status: 426 });
   }
+  const parsedUrl = Option.getOrUndefined(requestUrl(request));
+  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
+  yield* versionPolicy.checkClientRequest({
+    request,
+    surface: "profile_sync",
+    mode: "normal",
+    explicitClientVersion: parsedUrl?.searchParams.get(CLIENT_VERSION_QUERY_PARAM),
+  });
 
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "profile-pipe").pipe(
@@ -4951,7 +4985,6 @@ const handleProfilePipeUpgrade = Effect.fn("ProfileSync.handleProfilePipeUpgrade
     return yield* failEnvironmentScopeRequired(AuthAccessWriteScope);
   }
 
-  const parsedUrl = Option.getOrUndefined(requestUrl(request));
   const peerMemberId = parsedUrl?.searchParams.get("peerMemberId")?.trim() ?? "";
   if (peerMemberId.length === 0) {
     return HttpServerResponse.text("Missing peerMemberId parameter.", { status: 400 });
@@ -5022,6 +5055,7 @@ export function makeProfilePipeRouteLayer(
       }
       return yield* handleProfilePipeUpgrade(request, context).pipe(
         Effect.catchTags({
+          EnvironmentVersionIncompatibleError: HttpServerRespondable.toResponse,
           EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
           EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
           EnvironmentInternalError: HttpServerRespondable.toResponse,

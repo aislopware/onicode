@@ -1,5 +1,5 @@
 import { SpeechSynthesisError } from "@onicode/contracts";
-import { decodeSpeechPcmRequest } from "@onicode/shared/speech";
+import { decodeSpeechPcmRequestRaw } from "@onicode/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -39,7 +39,7 @@ import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 
-const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
+const parseAudio = Option.liftThrowable(decodeSpeechPcmRequestRaw);
 const isTextGenerationError = Schema.is(TextGenerationError);
 const MAX_CLEANUP_FAILURE_DETAIL_LENGTH = 500;
 
@@ -381,9 +381,10 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           const text = yield* cloud
             .transcribe(
               args.params.provider,
-              decoded.value.pcm,
+              decoded.value.audio,
               decoded.value.options,
               args.query.model,
+              decoded.value.encoding,
             )
             .pipe(
               Effect.catchTags({
@@ -490,7 +491,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
           const text = yield* speech
-            .transcribe(decoded.value.pcm, decoded.value.options)
+            .transcribe(decoded.value.audio, decoded.value.options, decoded.value.encoding)
             .pipe(mapSpeechError);
           return { text };
         }),

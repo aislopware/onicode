@@ -1057,10 +1057,7 @@ export interface ProfileSyncServiceShape {
     ProfileSyncError
   >;
 
-  // Legacy-Client Guard & First-Reconcile Gate
-  readonly shouldDeferLegacySettingsPublish: (input: {
-    readonly clientSupportsProfileSync: boolean;
-  }) => Effect.Effect<boolean>;
+  // First-Reconcile Gate
   readonly isFirstReconcileCompleted: Effect.Effect<boolean>;
   readonly awaitFirstReconcile: (timeoutMs?: number) => Effect.Effect<void>;
   readonly isApplyingProjection: Effect.Effect<boolean>;
@@ -1453,7 +1450,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     ReadonlyArray<{
       readonly event: ServerSettingsService.ServerSettingsMutationEvent;
       readonly keys: ReadonlySet<string>;
-      readonly deferredLegacy: boolean;
     }>
   >([]);
   const pendingRetryInstructionPublishesRef = yield* Ref.make<
@@ -9802,22 +9798,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     // Helper to replay queued settings mutations whose keys still match current effective settings.
     const replayPendingSettingEvents = Effect.fn("ProfileSync.replayPendingSettingEvents")(
-      function* (
-        predicate: (item: {
-          readonly event: ServerSettingsService.ServerSettingsMutationEvent;
-          readonly keys: ReadonlySet<string>;
-          readonly deferredLegacy: boolean;
-        }) => boolean,
-      ) {
-        const toReplay = yield* Ref.modify(pendingRetrySettingEventsRef, (queued) => {
-          const matching: Array<(typeof queued)[number]> = [];
-          const kept: Array<(typeof queued)[number]> = [];
-          for (const item of queued) {
-            if (predicate(item)) matching.push(item);
-            else kept.push(item);
-          }
-          return [matching, kept] as const;
-        });
+      function* () {
+        const toReplay = yield* Ref.getAndSet(pendingRetrySettingEventsRef, []);
         if (toReplay.length === 0) return false;
         const remaining: Array<(typeof toReplay)[number]> = [];
         const currentEffectiveSettings = Option.isSome(serverSettingsOpt)
@@ -9870,9 +9852,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       },
     );
 
-    // Replay transiently failed non-legacy publishes BEFORE projection so a failed live edit made
+    // Replay transiently failed publishes BEFORE projection so a failed live edit made
     // before the first reconcile is not overwritten by an older ledger entry during projection.
-    let replayedLiveFailure = yield* replayPendingSettingEvents((item) => !item.deferredLegacy);
+    let replayedLiveFailure = yield* replayPendingSettingEvents();
     const pendingInstrRetries = yield* Ref.getAndSet(pendingRetryInstructionPublishesRef, []);
     for (const item of pendingInstrRetries) {
       const instrRes = yield* Effect.result(
@@ -10153,9 +10135,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(firstReconcileRef, true);
     yield* Deferred.succeed(firstReconcileDeferred, undefined);
 
-    // Replay deferred legacy-client publishes AFTER first-reconcile projection so fleet state
-    // takes precedence while edits that survived projection still publish.
-    yield* replayPendingSettingEvents((item) => item.deferredLegacy);
     yield* publishLocalMemberDigest(refreshedCtx).pipe(Effect.ignore);
     yield* ensurePersistentPeersIfActive(refreshedCtx).pipe(Effect.ignore);
 
@@ -12417,16 +12396,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     };
   });
 
-  const shouldDeferLegacySettingsPublish = Effect.fn(
-    "ProfileSync.shouldDeferLegacySettingsPublish",
-  )(function* (input: { readonly clientSupportsProfileSync: boolean }) {
-    if (input.clientSupportsProfileSync) return false;
-    const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
-    if (ctx === null) return false;
-    const reconciled = yield* Ref.get(firstReconcileRef);
-    return !reconciled;
-  });
-
   const isFirstReconcileCompleted: Effect.Effect<boolean> = Effect.gen(function* () {
     const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
     if (ctx === null) return true;
@@ -13826,17 +13795,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
       if (syncableKeys.size === 0) return;
 
-      if (event.clientSupportsProfileSync !== undefined) {
-        const defer = yield* shouldDeferLegacySettingsPublish({
-          clientSupportsProfileSync: event.clientSupportsProfileSync,
-        });
-        if (defer) {
-          yield* Ref.update(pendingRetrySettingEventsRef, (queued) =>
-            [...queued, { event, keys: syncableKeys, deferredLegacy: true }].slice(-64),
-          );
-          return;
-        }
-      }
       const publishRes = yield* Effect.result(
         publishLocalSettingsChange({
           userSettings: event.after,
@@ -13850,7 +13808,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       );
       if (publishRes._tag === "Failure") {
         yield* Ref.update(pendingRetrySettingEventsRef, (queued) =>
-          [...queued, { event, keys: syncableKeys, deferredLegacy: false }].slice(-64),
+          [...queued, { event, keys: syncableKeys }].slice(-64),
         );
         yield* Effect.logWarning("Failed to publish server settings change to profile sync", {
           error: publishRes.failure,
@@ -13952,7 +13910,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     redeemSessionVoucher,
     exportBackup,
     importBackup,
-    shouldDeferLegacySettingsPublish,
     isFirstReconcileCompleted,
     awaitFirstReconcile,
     isApplyingProjection,

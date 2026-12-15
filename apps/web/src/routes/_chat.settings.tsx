@@ -15,11 +15,7 @@ import {
   useSettingsScope,
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
-import {
-  offersProfileSync,
-  profileSyncEnvironment,
-  useHasJoinedSyncProfile,
-} from "../state/profileSync";
+import { profileSyncEnvironment, useHasJoinedSyncProfile } from "../state/profileSync";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import {
   SETTINGS_DEVICE_ONLY_PATHS,
@@ -197,7 +193,7 @@ function SettingsRouteLayout() {
   const syncConnectedIds = environments
     .filter(
       (environment) =>
-        environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
+        environment.connection.phase === "connected" && environment.serverConfig !== null,
     )
     .map((environment) => environment.environmentId);
   const profileIds = useAtomValue(

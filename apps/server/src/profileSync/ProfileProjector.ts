@@ -42,17 +42,16 @@ import {
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
-  globalIdleCompaction,
   isManagedDriverAllowed,
   isManagedSettingPath,
   managedCapabilityDenial,
   managedSyncMaxPluginBundleBytes,
   requiredScopesForProfileSyncApproval,
   resolveProviderInstanceEnabled,
-  withIdleCompaction,
 } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 import { resolveClampedProjectProviderInstanceEnabled } from "@onicode/shared/projectSettings";
+import type { StoredSidebarRowLayout } from "@onicode/shared/sidebarRowLayout";
 import { themeCssLoadsRemoteFiles } from "@onicode/shared/themeCss";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -428,7 +427,9 @@ export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<stri
         ? ["defaultTheme", "defaultThemeSetAt"]
         : key === "appearance"
           ? ["defaultAppearance", "defaultAppearanceSetAt"]
-          : [];
+          : key === "sidebarRowLayout"
+            ? ["defaultSidebarRowLayout", "defaultSidebarRowLayoutSetAt"]
+            : [];
     case "repo-exec": {
       const parsed = parseRepoExecKey(key);
       if (parsed === null) return [];
@@ -1406,15 +1407,24 @@ export function splitServerSettingsForSync(
       continue;
     }
 
-    if (key === "githubStarPromptDismissed") {
-      if (settings.githubStarPromptDismissed === true) {
-        items.push({ ns: "settings", key, payload: true });
+    if (key === "defaultSidebarRowLayout" || key === "defaultSidebarRowLayoutSetAt") {
+      if (key === "defaultSidebarRowLayout" || !shouldInclude("defaultSidebarRowLayout")) {
+        items.push({
+          ns: "theme-default",
+          key: "sidebarRowLayout",
+          payload: {
+            defaultSidebarRowLayout: settings.defaultSidebarRowLayout,
+            defaultSidebarRowLayoutSetAt: settings.defaultSidebarRowLayoutSetAt,
+          },
+        });
       }
       continue;
     }
 
-    if (key === "compactIdleThreads") {
-      // Derived from idleCompaction; synced atomically through idleCompaction.
+    if (key === "githubStarPromptDismissed") {
+      if (settings.githubStarPromptDismissed === true) {
+        items.push({ ns: "settings", key, payload: true });
+      }
       continue;
     }
 
@@ -2933,15 +2943,6 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }
             if (workingSettings !== null) {
               workingSettings[entry.key] = validated;
-              if (entry.key === "idleCompaction" && typeof validated === "string") {
-                Object.assign(
-                  workingSettings,
-                  withIdleCompaction(
-                    workingSettings as unknown as ServerSettings,
-                    validated as NonNullable<ServerSettings["idleCompaction"]>,
-                  ),
-                );
-              }
             }
             settingsMutated = true;
             if (providerPoolsDeferred) {
@@ -4045,6 +4046,33 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 error: applyRes.failure,
               });
             }
+          } else if (
+            entry.key === "sidebarRowLayout" &&
+            isRecord(payload.defaultSidebarRowLayout) &&
+            typeof payload.defaultSidebarRowLayoutSetAt === "string"
+          ) {
+            const applyRes = yield* Effect.result(
+              hooks.applyAtomicThemeDefault({
+                kind: "sidebarRowLayout",
+                value: {
+                  defaultSidebarRowLayout:
+                    payload.defaultSidebarRowLayout as StoredSidebarRowLayout,
+                  defaultSidebarRowLayoutSetAt: payload.defaultSidebarRowLayoutSetAt,
+                },
+              }),
+            );
+            if (applyRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning(
+                "Failed to apply projected sidebar row layout default; will retry",
+                {
+                  key: entry.key,
+                  error: applyRes.failure,
+                },
+              );
+            }
           }
         }
         continue;
@@ -4219,13 +4247,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             key === "defaultTheme" ||
             key === "defaultThemeSetAt" ||
             key === "defaultAppearance" ||
-            key === "defaultAppearanceSetAt"
+            key === "defaultAppearanceSetAt" ||
+            key === "defaultSidebarRowLayout" ||
+            key === "defaultSidebarRowLayoutSetAt"
           ) {
             continue;
           }
           if (presentSettingKeys.has(key)) continue;
-          // `compactIdleThreads` is derived from `idleCompaction`; don't clobber an explicit idleCompaction.
-          if (key === "compactIdleThreads" && presentSettingKeys.has("idleCompaction")) continue;
           if (overrides.has(`settings/${key}`)) continue;
           if (
             input.managedPolicySummary !== undefined &&
@@ -4234,10 +4262,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             continue;
           }
           const typedKey = key as keyof ServerSettings;
-          const defaultVal =
-            key === "idleCompaction"
-              ? globalIdleCompaction(DEFAULT_SERVER_SETTINGS)
-              : DEFAULT_SERVER_SETTINGS[typedKey];
+          const defaultVal = DEFAULT_SERVER_SETTINGS[typedKey];
           if (!Equal.equals(nextSettings[typedKey], defaultVal)) {
             if (
               (key === "providerPools" ||

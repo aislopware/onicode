@@ -56,6 +56,10 @@
       "types": "./src/themePalettes.ts",
       "import": "./src/themePalettes.ts"
     },
+    "./sidebarRowLayout": {
+      "types": "./src/sidebarRowLayout.ts",
+      "import": "./src/sidebarRowLayout.ts"
+    },
     "./themeCss": {
       "types": "./src/themeCss.ts",
       "import": "./src/themeCss.ts"
@@ -159,6 +163,10 @@
     "./semver": {
       "types": "./src/semver.ts",
       "import": "./src/semver.ts"
+    },
+    "./versionSync": {
+      "types": "./src/versionSync.ts",
+      "import": "./src/versionSync.ts"
     },
     "./Net": {
       "types": "./src/Net.ts",

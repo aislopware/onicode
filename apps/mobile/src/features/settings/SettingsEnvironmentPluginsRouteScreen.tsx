@@ -46,7 +46,7 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useEnvironmentPresentation } from "../../state/presentation";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -117,7 +117,6 @@ function PluginsPage({
   const insets = useSafeAreaInsets();
   const { presentation } = useEnvironmentPresentation(environmentId);
   const connected = presentation?.connection.phase === "connected";
-  const supported = presentation?.serverConfig?.environment.capabilities.plugins === true;
   return (
     <ScreenScrollView
       contentInsetAdjustmentBehavior="automatic"
@@ -129,10 +128,6 @@ function PluginsPage({
       {!connected ? (
         <Text className="px-2 text-base text-foreground-muted">
           <T>Connect to the environment first.</T>
-        </Text>
-      ) : !supported ? (
-        <Text className="px-2 text-base text-foreground-muted">
-          <T>Update Onicode on this environment to install plugins there.</T>
         </Text>
       ) : (
         <PluginsQuery environmentId={environmentId}>{children}</PluginsQuery>
@@ -181,7 +176,7 @@ function InstalledPlugins({
   const m = useMessages();
   const navigation = useNavigation();
   const { presentation } = useEnvironmentPresentation(environmentId);
-  const syncCapable = offersProfileSync(presentation?.serverConfig);
+  const syncCapable = presentation?.serverConfig != null;
   const pendingQuery = useEnvironmentQuery(
     syncCapable ? profileSyncEnvironment.pendingApprovals({ environmentId, input: {} }) : null,
   );

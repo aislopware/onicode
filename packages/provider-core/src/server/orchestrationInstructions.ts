@@ -37,7 +37,11 @@ Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`
 - Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim, never a bare id. Read a given thread (\`oni.threads.read\`) before answering about it; settle one with \`oni.threads.organize.settle\`.
 - A login, password, token, PIN, pairing or authorization code, or sudo password only the user can give: open \`request_secret\`'s private card at once rather than offer it, so it never passes through chat; a value from an earlier thread is not reused.
 - Other machines: \`oni.environment.links\`, \`oni_environment_link\`; \`oni_thread_handoff\` moves this thread.
-- MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${themeRouting ? `\n${THEME_ROUTING}` : ""}${device ? `\n${DEVICE_RULE}` : ""}`,
+- MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${themeRouting ? `\n${THEME_ROUTING}` : ""}\n- ${
+    themeRouting
+      ? `Asked by name to change what Onicode's own sidebar thread rows show: \`oni.theme.set\` does that too`
+      : `\`oni.theme.set\` also arranges Onicode's own sidebar thread rows. Asked by name to change what they show: use it`
+  }, never settings.json, and Onicode's source only when asked to edit it. Any other sidebar is the project's: edit its files.${device ? `\n${DEVICE_RULE}` : ""}`,
   `### Visuals and browser
 
 - Charts for trend or comparison data, and visuals the user asks for: \`oni.html.preview\`, then \`oni.html.render\`. Local images: absolute paths, unresized.

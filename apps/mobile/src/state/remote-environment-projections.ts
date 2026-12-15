@@ -89,6 +89,7 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
         connection.error === previousConnection?.error &&
         connection.i18nError === previousConnection?.i18nError &&
         connection.traceId === previousConnection?.traceId &&
+        connection.versionMismatch === previousConnection?.versionMismatch &&
         serverConfig === previousServerConfig
       ) {
         return previous;
@@ -103,6 +104,9 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
           ? { i18nConnectionError: connection.i18nError }
           : {}),
         connectionErrorTraceId: connection.traceId,
+        ...(connection.versionMismatch !== undefined
+          ? { versionMismatch: connection.versionMismatch }
+          : {}),
         serverConfig,
       };
       return previous;

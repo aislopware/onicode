@@ -28,7 +28,6 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironments } from "../../state/environments";
 import {
-  offersProfileSync,
   profileSyncApprovePermissionsAtom,
   profileSyncEnvironment,
   profileSyncPendingApprovalsListAtom,
@@ -78,7 +77,7 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
   const approvalTarget = { ns, key };
   const requiredScopes = requiredScopesForProfileSyncApproval(ns, key);
   const capableEnvironments = environments.filter(
-    (entry) => entry.connection.phase === "connected" && offersProfileSync(entry.serverConfig),
+    (entry) => entry.connection.phase === "connected" && entry.serverConfig != null,
   );
   const capableIds = capableEnvironments.map((entry) => entry.environmentId);
   const capableKey = environmentIdsKey(capableIds);

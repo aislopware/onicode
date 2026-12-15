@@ -90,8 +90,7 @@ export function TextGeneratorsSettings({
   const messages = useMessages();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
-  const acceptsUpdates =
-    useServerConfigs().get(environmentId)?.environment.capabilities.textGeneratorUpdates === true;
+  const acceptsUpdates = useServerConfigs().has(environmentId);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<ProviderInstanceId | null>(null);
   const [viewing, setViewing] = useState<Saved | null>(null);

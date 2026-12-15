@@ -23,12 +23,19 @@ export const PeerLink = Schema.Struct({
 export type PeerLink = typeof PeerLink.Type;
 
 /** Whether a link can be used now, as worked out when it is listed. */
-export const PeerLinkStatus = Schema.Literals(["reachable", "unreachable", "expired"]);
+export const PeerLinkStatus = Schema.Literals([
+  "reachable",
+  "unreachable",
+  "expired",
+  "version_mismatch",
+]);
 export type PeerLinkStatus = typeof PeerLinkStatus.Type;
 
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
+  /** Last reported Onicode version of the linked peer, when known. */
+  peerVersion: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 
@@ -76,6 +83,7 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLink
     "unreachable",
     "not_an_onicode_environment",
     "incompatible",
+    "version_mismatch",
     "self",
     "pairing_rejected",
     "expired",
@@ -88,6 +96,11 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLink
   answeredAs: Schema.optionalKey(Schema.String),
   /** Node's TLS code when an address presented a certificate this machine rejected; waiting will not fix it. */
   certificate: Schema.optionalKey(Schema.String),
+  /** Version metadata when `reason === "version_mismatch"`. */
+  localVersion: Schema.optionalKey(Schema.String),
+  peerVersion: Schema.optionalKey(Schema.String),
+  minVersion: Schema.optionalKey(Schema.String),
+  outdatedSide: Schema.optionalKey(Schema.Literals(["local", "peer", "both"])),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
@@ -160,6 +173,8 @@ export class PeerLinkThreadReadError extends Schema.TaggedError<PeerLinkThreadRe
       "rejected",
       "unreachable",
       "thread_not_found",
+      /** The linked environment runs a different Onicode version and must be updated to match. */
+      "version_mismatch",
       /** The linked environment runs a version that does not serve its threads to a link. */
       "incompatible",
     ]),

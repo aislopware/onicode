@@ -9590,3 +9590,124 @@ d163cd04ee	take	fix(github): protect quota reserves and keep REST and GraphQL li
 d1b8acdbb9	take	perf(web): first command palette search folds ASCII titles 4x faster (#55664)
 a0f3448b05	take	fix(shared): MCP apps render in Firefox again (#55705)
 27a7299ec7	take	Ported GitHub branch PR lookup batching across sync sweep preserving interceptGitExecute and object prListGate compatibility
+63e468df07	take	Lift stories/, replays/, testkit/, and benchmarks/ to apps/server root including Onicode stories/testkit/importers
+cdf9a35a77	take	Reduce GitHub GraphQL cost for PR conversations; preserve Onicode WatchReactor merge/close hooks, placeholder unreadAt, and rendersEmptyMarkdown
+30ffbb0a4f	take	Ignore cleared Git remote URLs when matching pull requests preserving readRewrittenRemoteUrl
+c3835ce9ba	take	perf(server): use partial indexes in KeepAwake.hasActiveWork (#55690)
+6018ab00d9	take	perf(shared): add plain-text fast path in markdownThreadFindText (#55665)
+cbbafdc59c	take	Opt-in open threads at last message with Cold Payloads hydration, PR #1169 historyGaps composition, classic RN, and 11-locale i18n
+b4740588a9	take	Filled status icons and blue Woke status; preserved PR #1159 amber input color, Hugeicons Android symbols, and ~/icons
+d199c14627	skip	Adopt-vs-Keep: kept Onicode McpAppModelContext.forThread using migration 131 scheduled_session
+33cd163de0	take	Filter older settled threads from active shell index in ThreadSearch preserving holdsEveryToken/shownInThreadCondition
+241e553367	skip	T3 Connect AgentAwarenessRelay removed in Onicode
+9bfa86e7d8	take	Forward shortcuts from HTML render cards in popped-out chats preserving keyboardLayout
+688d971d06	take	perf(web): spend less time splitting files when expanding diffs (#55731)
+b5c451ad4f	skip	Upstream mobile version 2.6.0 bump; Onicode derives version from server package.json
+1b75051079	take	perf(server): checkpoint restore checks read scope folders in one query (#55697)
+8798218f50	take	fix(server): HTTP quota refresh follows a background profile change right away (#55738)
+e4db44d014	take	fix(server): keep attachment placeholders out of prompt suggestions (#55704)
+ae2ecf44dc	take	Preserve filenames in chat review diff excerpts (classic RN kept, mobile-nitro omitted)
+0502a07aa8	take	Desktop startup DB migration progress with remapped Onicode LONG_MIGRATION_IDS (up 139->171), JSON-only 503, and #boot-splash layout
+1eb16642cb	take	Reveal in File Explorer finds Windows drive paths on a WSL server preserving windowsPowerShellPath
+4c9e373c08	take	fix(web): show pin icon on pinned Boring sidebar folders (#55602)
+e48d63b16a	take	fix(web): heading links work after code blocks in streamed lists (#55741)
+a580c09578	skip	T3 Connect AgentAwarenessRelay removed in Onicode
+775c6d0792	take	perf(web): index long CSV and TSV fields in runs (#55733)
+5a762b26e7	take	fix(server): keep whole-word regex matches while indexing (#55758)
+28e50c819d	take	fix(web): select the first visible cell in spreadsheet previews (#55746)
+ede60c8ad0	take	Skip unnecessary full-patch scans in relativeHeaderPaths while keeping Onicode trimTruncatedMultiFileHeader
+c9d2e740b7	take	Failed earlier-turns load hides raw request URL and cursor
+05e59d565f	take	Seed review guide model override from selectable capable agent preserving cached scopedModelAvailability.logic
+150eccf13a	take	test(web): timeline end-follow test ignores the inset shrink's queued clamp scroll (#55777)
+851fd5c092	take	Reuse PDF page text while refining a search
+e683277d6f	take	Decode embedded EPUB assets via base64Bytes preserving OfficeArchive/fflate
+bc9b51d0e1	take	Use recovery/status indexes in getRuntimeRecoveryProjection preserving Cold Payloads payloadField
+8a83968cde	take	fix(mobile): start iOS voice recording without waiting on audio interruption (#55774) (omitted removed: apps/mobile-nitro/Modules/OniVoice/ios/HybridOniVoice.swift)
+b9c7ec2907	take	Use run status index for includeLatestRun preserving Cold Payloads payloadField
+c8b2e126fb	skip	Removed apps/mobile-nitro Android MarkdownBlocks.kt; classic RN uses native AppCompatTextView/Text
+3d325b4f62	take	Split environment and worktree in thread details with ~/icons and 11-locale web i18n
+5d913a568d	take	perf(server): avoid rehashing unchanged files across threads in the same workspace (#55776)
+8d114692eb	take	Link Bitbucket API token setup with prose docs, ONICODE_BITBUCKET_*, and 11-locale web i18n
+ab5da6d6e1	take	perf(server): checkpoint restore checks read live session folders in one query (#55698)
+2b543a5ca4	take	perf(server): bound EffectOutbox active-status lookup and nextClaimableAt scan (#55782)
+ee835782a1	take	fix(provider-pi): Pi turns record turnTokenUsage summed over the turn's messages (#55788)
+2068b56330	take	fix(web): step through prompt history with Up and Down arrows in popped-out chats (#55748)
+ed917ee4b8	take	perf(cli): skip the message page for thread show --messages 0 (#55775)
+8854a5ca28	take	fix(web): drop inline references to images the stash could not save (#55789)
+4f41819e85	take	perf(web): project settings no longer re-render on thread shell updates (#55778)
+8a6dda0df6	skip	Revert Pair B: bit-for-bit revert of skipped #3763+#3806; preserves PR #1012/#1117/#1120 pooled usage UI
+3c28bc5062	take	Replace project icon with multi-select checkbox in place on mobile thread rows preserving ThreadSelectionCheckbox and style
+da61353566	take	Add scrollbar-gutter-stable to HtmlRenderDialog preserving Capy ring-border
+96b8ff602d	take	fix(client-runtime): thread cache write order no longer keeps tickets after saves finish (#55806) (omitted removed: apps/mobile-nitro/src/connection/cache.ts)
+2462976ac5	take	Keep Reply linked across provider switches using oni.threads.read and oni-context://
+b1e7e2c9b8	take	Refresh open PR detail description edited outside Onicode
+0f7d6681b3	take	fix(web): a fork that never ran no longer shows as Queued in Lineage (#55796)
+dfd6cd6aee	take	Undoing past a citation comment no longer wipes the composer draft
+f4f33942b0	take	fix(web): largeText worker type-checks under tsc (#55823)
+9516158934	take	fix(shared): formulas joined in brackets after an amount or skill no longer hide file and skill chips (#55801)
+3e9ede2948	take	fix(web): keep the active terminal visible in contrast themes (#55816)
+6094bcd2b5	take	Keep savedPullRequestSummariesAtom stable across non-PR thread shell updates preserving quietEnvironmentThreadsAtom and savedLinkPullRequestKey
+84246c6753	skip	Upstream mobile version 2.6.1 bump; Onicode derives version from server package.json
+1ad44f7020	take	fix(web): cancel rejected file preview downloads (#55830)
+dde99e501d	take	perf(server): turn starts on long threads reuse the previous read's decoded runs (#55837)
+ab5e6c942e	take	fix(web): Shift+Tab restarts the numbers of items left under a lifted composer item (#55839)
+0c6f2c2f98	take	perf(server): thread search skips the accent scan for messages without accents (#55833)
+08c8b8745b	take	fix(client-runtime): release thread cache write tickets when saves finish (#55804) (omitted removed: apps/mobile-nitro/src/connection/cache.ts)
+ffa0098dcc	take	Navigate effort slider and permissions pickers with keyboard in popped-out chats using ownerDocument.activeElement
+e98af32504	take	Agents can arrange sidebar thread rows with PR #1164 ProfileSync wiring, Code Mode, 9 evals, and 6-key context budget
+feedef6fe3	take	perf(acp-registry): normalize live configuration once when the model catalog is unchanged (#55822)
+ab411e5afe	take	Scheduled task editor uses useQuietThreadShell (classic RN kept, mobile-nitro omitted)
+8ce5e09a4e	take	perf(server): content search checks ignore files once per file while the index warms (#55828)
+e25f19ece7	take	Add migration 177_SubagentResultTransferIndex and optimize startup recovery preserving Cold Payloads payloadField
+40ebf4af51	take	fix(test): Windows fixed-drive gate test no longer flakes when the worker exits before the assertion (#55869)
+a30c17442b	take	Respect OpenCode inline JSONC compaction toggle with Onicode-branded i18n and docs
+bd13277b0b	take	Shared-worktree settle scripts hybrid: keep blocker-indexed waitingScripts + adopt move cleanup, child exclusion, and isQueued
+852d5c9dd8	skip	Onicode uses server-driven APNs push-to-start via agentAwareness.ts, not removed remoteRegistration.ts
+8b22afac80	take	test(server): migrate to head before the 066 repair test rebuilds projections (#55891)
+4ed2407170	take	fix(shared): Find in thread no longer counts the hidden delimiter row of a one-column table (#55836)
+7c907c5fc0	take	Keep image previews fitted when pinching out (adopt factor===1/MIN_ZOOM and keep both tall+strip browser tests)
+d74b36b35b	take	Drop finished awaited background commands on ACP wake turns preserving cache-first precedence
+314ce215a1	skip	Removed apps/mobile-nitro only; classic RN outbox persists uploaded IDs and restores safely
+011fbd0a82	take	Readable background work with watched PRs; updated useViewportValue, Capy tokens, setIdleTTL, CodeExecStop preservation, and 11-locale i18n
+e16f45617e	take	Ctrl+Tab recent-thread switcher without when:isDesktop, Capy styling, and 11-locale web i18n
+5f58713105	skip	Adopt-vs-Keep: kept Onicode stronger 4-level ownerDocument fallback & iframe test in ImageAnnotationOverlay/ExpandedImageDialog
+af46f77010	take	Count all visible pull requests in thread groups with ~/icons, threadList.ts update, and 11-locale i18n
+14813f466e	take	fix(acp): keep the active selection in long option lists (#55927)
+6de65bc95a	take	Ctrl+V pastes in terminal on Windows preserving isImeKeyDown, blur test, and mobile terminal docs
+67cbebd6bb	take	fix(acp): pre-tool replies with a message ID fold instead of staying pinned (#55914)
+8e2f452ef7	take	Skip cleared Git remote URLs in RepositoryIdentityResolver via sourceControlDefinitions.ts
+acadded90e	take	perf(web): avoid temporary arrays during document XML searches (#55942)
+378fa75d64	take	perf(web): encode embedded EPUB fonts without a temporary binary string (#55939)
+bd0d576d91	take	Avoid cleaning saved notebook text twice preserving Onicode grouped stream layout
+2f12a360ce	take	fix(web): keep the selected color when grabbing a picker thumb (#55948)
+2939d6c3eb	take	fix(web): thread details hides the empty workspace block in plain folders (#55932)
+1bcee2d791	take	Claude background compaction waits past copied task notification for /compact
+ff03ae0bbe	take	perf(web): skip PDF highlight scans when Find is empty (#55937)
+649aa655b0	take	Add migration 178_EffectOutboxPruneIndex for hourly settled effect prune
+48e01e82be	skip	Removed apps/mobile-nitro only; classic RN attachment tests do not call vi.resetModules()
+318b6bcd52	take	fix(web): items renumbered to 10 keep their nested items in the composer's sent Markdown (#55966)
+4eb8da9655	take	Resolve cd ~/folder file links preserving Onicode literalDirectories
+082ecd49f7	take	Voice dictation perf optimizations preserving oni-speech-reply, bounded CPU replay, PROBE_RETRY, and omitting mobile-nitro
+6f0bb52a57	take	Drop obsolete V2 names from thread lists/sidebars; updated thread-order.ts, mobile reactCompilerCoverage, client-runtime threadList.ts, and preserved rounded-lg
+f7188d9b74	take	Detach background tasks from Claude compaction copies preserving safe JSON.parse and firstUser test
+24b16e5844	take	Keep Codex workers alive through Windows idle release preserving ONICODE_THREAD_ID, makeWindowsKillJob, stoppedUnits guard, and Windows job tests
+0e01c635d4	take	perf(server): skip merge-base while Changes totals wait to retry (#54951)
+8488e6f312	take	Thread group icon, color, and optional tint with ~/icons, 6-key budget, memo guard, and 11-locale web i18n
+26ccb9fb32	take	Shorten update restarts when Tailscale is offline adapted for single-channel updater and server layers
+c9967b3b74	take	Keep Reply links on fork merge-back using oni.threads.read
+005df83e01	take	Keep both pathspec magic test and vanishing/ignored untracked-file review tests
+6f1e24a078	take	Keep TimelineMinimap stripRef and both thinking/task tests alongside pop-out minimap test
+c9090f482c	take	Use display names and per-model effort levels from fx while keeping more_count cut check
+0f3c0e5c63	skip	Removed apps/mobile-nitro only; classic RN already passes m to submitCodexFeedback
+75eb4f6087	take	Adopt discriminated linkedCallers refusal in McpToolAccess and update environment/sync handlers
+e0bd19215b	take	fix(web): Preview media opens the file a chat link names (#55991)
+e7db193822	skip	Removed T3 Connect Relay surface (client-runtime/src/relay)
+a036caa3ed	skip	Revert Pair C: bit-for-bit reverted by #4047 (71b792f1ae7); skip both together
+908a4d22a2	take	fix(voice): keep Hindi words separate in automatic dictation (#55992)
+d78904d879	take	Keep Windows drive paths as text on Linux hosts (classic RN kept, mobile-nitro omitted)
+e305ce735b	take	Load onicode session MCP server eagerly on Antigravity 1.5.26+ preserving plugin alwaysLoad split
+9da28e7dff	take	Localize PR changed file and diff counts using Onicode cached formatDiffCount
+7a10ddfcba	take	fix(web): honor PNG cICP color space over an earlier iCCP chunk when detecting Display P3 (#56013)
+3efc7fdc7d	take	fix(web): pasting a Markdown list that ends with a newline into a list item adds every item (#56017)
+e21a0b2d48	take	fix(web): show code block filenames when the quoted title is blank (#56009)
+2ae14db25c	take	Prepare macOS updates and stop device helpers on shutdown adapted for single-channel updater

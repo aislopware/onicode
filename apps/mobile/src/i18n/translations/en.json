@@ -49,10 +49,12 @@
     "'s policy does not allow project worktree layout commands."
   ],
   "8c98e3bc48894bde": [["organization"], "'s policy does not allow linked environments."],
-  "7f077a6f7a5a8548": [
+  "29ca71aaec1a2e0f": [
     "Prepare context while the agent works with ",
     ["providers"],
-    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time Onicode starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
@@ -3445,6 +3447,63 @@
   "96e261ec462ae465": "Finished",
   "8ba17ef39c0af4ea": "Ended early",
   "714fc58594f960e9": [["seconds"], "s"],
+  "df9b3b867df4754e": [
+    ["host"],
+    " requires Onicode ",
+    ["minVersion"],
+    " or newer. Update Onicode to connect."
+  ],
+  "39445d919a0a81c0": [
+    "Onicode ",
+    ["minVersion"],
+    " or newer is required. Update both this app (",
+    ["clientVersion"],
+    ") and ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ")."
+  ],
+  "8223f836f132c3f9": [
+    "This app (",
+    ["clientVersion"],
+    ") is below the minimum version (",
+    ["minVersion"],
+    ") required by ",
+    ["host"],
+    ". Update Onicode to continue."
+  ],
+  "13ca42245cc2d9f2": [
+    "This app (",
+    ["clientVersion"],
+    ") is older than ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    "). Update Onicode to ",
+    ["serverVersion"],
+    " to connect."
+  ],
+  "e520087cc45e251c": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") is older than this app (",
+    ["clientVersion"],
+    "). Update Onicode on ",
+    ["host"],
+    " to connect."
+  ],
+  "81bb1ba639807dfc": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") is older than this app (",
+    ["clientVersion"],
+    "). Run `onicode update` on ",
+    ["host"],
+    " to update it."
+  ],
   "9c707077ee352c90": [
     "This client is not supported by this server. Update your app or use a compatible release to connect to ",
     ["host"],
@@ -3457,6 +3516,7 @@
   ],
   "061db4286660c980": "This device is offline",
   "39815d187e40e09b": [["host"], " runs an older Onicode"],
+  "f9a14f31e06c4861": "This app needs an update to connect",
   "bd4cc54e0b51e479": ["Another Onicode answers at the address of ", ["host"]],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
@@ -3467,7 +3527,16 @@
   "775c496e0a449680": ["Could not connect to Onicode on ", ["host"]],
   "a631a1a00876b7ac": ["Onicode on ", ["host"], " did not answer"],
   "31fb114fa8f62be6": "Connect this device to the network. Onicode reconnects on its own.",
+  "872765d92b7020e9": ["Run `onicode update` on ", ["host"], " so it matches this app's version."],
   "990acfb1bf3de54a": ["Update Onicode on ", ["host"], "."],
+  "95c83fc6c1be7e7a": [
+    "Update Onicode on this device to ",
+    ["minVersion"],
+    " or newer, then update ",
+    ["host"],
+    " to match."
+  ],
+  "5606cf3721537a42": ["Update Onicode on this device to ", ["targetVersion"], "."],
   "2368f3326dd38c6d": "If this device is on another network, another machine may have that address there. Onicode tries again when the network changes.",
   "602cfc47b0fa27ce": "Restart Onicode on this device.",
   "1ec004b7f0e7b2fc": [
@@ -3526,6 +3595,7 @@
   "5f9328ee267bd6f3": "Next retry",
   "d9f6965d342cec70": "App version",
   "575601234743a0b1": "Host version",
+  "810c8558b44d63f2": "Minimum version",
   "7ce5c72d71db3d27": "Error",
   "66185fb44d236449": "Trace ID",
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
@@ -3574,6 +3644,8 @@
   "da04bd2d4b29e585": ["Failed to connect. Reconnecting… Reason: ", ["error"]],
   "54749e4dbf685fcb": "Reconnecting…",
   "3f7a4f552eb9ee75": "Connected",
+  "48d819eee122a20e": "Server update required",
+  "d29ef5e12104c38f": "App update required",
   "3cfa4620b84de811": "Client not supported",
   "783fe8721ae775b4": ["Connection failed. Reason: ", ["error"]],
   "9dbe8b76006179c9": "Connection failed",
@@ -3992,7 +4064,6 @@
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],
   "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
-  "16fdda75ed209332": "The environment has no session.",
   "73697a9ce78c8797": "The source environment is not connected.",
   "a4737907fab5726a": "The folder for threads without a project has not reached this device yet. Try again.",
   "6a34c0d17c259cc9": "No project",
@@ -8340,6 +8411,9 @@
   "646d46d0975c2a7b": "Could not paste images",
   "97275f1e88685cc7": "Could not attach pasted text",
   "25ea9413fd563724": "Failed to pair with the environment.",
+  "8d70ceebf4477833": "Version mismatch",
+  "e821adbeb7085e2f": "Later",
+  "ea1bf3217916dcaa": "Update app",
   "795f6b613f378165": "Remove",
   "819a868b666b7c22": "Remove from this device?",
   "27e712cc626ee211": [
@@ -8412,7 +8486,6 @@
   "a3bf0c85c10be78d": "Side chats cannot start side chats.",
   "809d0e3585ae77f9": "Subagent threads cannot start side chats.",
   "2bf8fbd744403f7e": "Side chats are not ready yet. Try again in a moment.",
-  "dccf14facc5fd5a5": ["Update this environment's ", ["product"], " server to use side chats."],
   "04c97ae61f290b83": "Side chats start after the first message.",
   "48b6684ebd5e0190": "Available once the thread's worktree is set up.",
   "dda9fdfd76d93cca": ["Running for ", ["elapsed"], "s"],
@@ -8643,13 +8716,13 @@
   "b55a46e7bc8068f6": [["environment"], " doesn't share its localhost"],
   "e6367510c95a827c": ["Can't open ", ["environment"], "’s localhost pages here"],
   "82bcca755b3375da": "The preview tunnel is off there, so its local servers only open in the streamed browser.",
-  "ff3a46836a84063c": ["Update Onicode on ", ["environment"], " to open them on this device."],
   "d567c79da613adaf": "This connection needs the Use terminals permission. Pair again using a new link with the permissions you need.",
   "02149a5e94cf92b9": "This device can't open localhost pages",
   "13fe8cda01505bba": "Update Android System WebView to open them here. You can still use the streamed browser for this tab.",
   "6b591f2bae691d68": "Another environment’s page is open",
   "75468727bc97f171": ["Not connected to ", ["environment"]],
   "ef0966762e0bc8a2": ["Can't reach ", ["host"]],
+  "ff3a46836a84063c": ["Update Onicode on ", ["environment"], " to open them on this device."],
   "2e7de7e9a419d370": "This device shows one environment’s localhost pages at a time. Close the other page, then try again.",
   "ca1cd9264929b3cb": [
     "This device reaches ",
@@ -8843,6 +8916,12 @@
   "03860d65c4052ab5": "Checking which machines are already linked…",
   "78258a630e2c20fe": ["Linked from ", ["environment"]],
   "795a90347cecb382": "Expired. Link it again with a new pairing code.",
+  "2a8b23f28889b50c": [
+    "Version mismatch (peer is on ",
+    ["version"],
+    "). Update both machines to the same Onicode version."
+  ],
+  "2d2abc54e497d21c": "Version mismatch. Update both machines to the same Onicode version.",
   "5b60debdda719afc": "Not answering right now.",
   "03620c7b7897054d": [
     [
@@ -9642,11 +9721,9 @@
   "dd38bbcbd86d51eb": "Couldn't load issues",
   "6d1d1257c22978e4": "No matching issues",
   "06f372b474ad4cc7": "Environment offline",
-  "9d4dd7d1d3c2c1bf": "Issues unavailable",
   "a20baba0c6f9c47f": "Connect an environment",
   "ae0851d12d2bdf5d": "Issues from your environments' projects appear here.",
   "d499607681259951": "Reconnect to load issues.",
-  "45b662a3ad9bd2fe": "Update the environment's Onicode server to browse issues.",
   "6302509a41c43566": "Add an environment in Settings to browse its issues.",
   "fc6d5dcb13f10325": "This device isn't allowed to change source control on this environment.",
   "e3637d4c1e914b96": "Reconnect to make changes.",
@@ -11179,12 +11256,6 @@
   "334e3eabe5154891": "This environment is no longer saved on this device.",
   "a379a2acaafb44e3": "Opening remote desktop…",
   "e92cc2a7387f69a1": ["Connecting to ", ["label"], "…"],
-  "af7cf90dd62b722b": "Update Onicode on that machine",
-  "738b2906b5e8ae05": [
-    "The version of Onicode on ",
-    ["label"],
-    " cannot share its screen. Update it there to use remote desktop."
-  ],
   "947fe765b67c5cb8": "Remote desktop unavailable",
   "ad549966efbb5066": "This connection does not have permission to use terminals, which remote desktop needs. Pair this device again with that permission.",
   "e179df10c630fb6a": "Could not check for a shared screen",
@@ -11446,6 +11517,7 @@
   "fa06965dfd9ea0d0": "Sign in with OpenRouter",
   "afbadb4e8f9cf280": "Finish signing in on OpenRouter, then come back here.",
   "394673f8222519ae": "or paste an API key",
+  "539d44d1b41a6201": "Could not check the server version.",
   "27466aeeff56956a": ["Update ", ["environment"], "?"],
   "c3e3275eb18a9258": [
     "Install ",
@@ -11457,17 +11529,15 @@
     " restarts on that machine and reconnects. Running threads may be interrupted."
   ],
   "97dc8d17b7903d75": "Update",
-  "df0efc81cb7bcfa1": ["Version ", ["version"]],
-  "4a5322248e3eb6a1": "Update required",
+  "fa87bbcff908aa58": ["Server ", ["version"]],
   "33568e1ec527ca9b": "Restarting and reconnecting…",
   "b87311431b699e09": "Installing update…",
   "2afa39d723d2310b": "Downloading update…",
-  "9b6270295aed9be3": ["Version ", ["version"], " is available."],
-  "29ae57a173db626e": "No newer version is available yet.",
-  "e6f3e7ba99fb4039": ["This app needs a newer version of ", ["product"], " on this machine."],
-  "785d723afe13e35d": "Check for updates",
+  "5b4f7e1935908ab3": ["Update this server to ", ["version"], " to match this app."],
+  "4481e83012ac1bbe": ["This app needs the same version of ", ["product"], " on this machine."],
   "a6fb12d3c1a0859c": "Retry update",
-  "72dea87608e4858d": ["Update to ", ["version"]],
+  "23f1fbffdc3df9fb": ["Update server to ", ["version"]],
+  "d6ac356cd353f2e4": "Check server version",
   "bf150a2c85925c19": ["Couldn't stop trusting ", ["server"]],
   "07b0922890c54f70": ["Couldn't trust ", ["server"]],
   "7257877d17539eae": ["Trust the new ", ["server"], "?"],
@@ -11648,6 +11718,7 @@
   "e53efea34895f488": "Update ready",
   "e0f68c2e11d6a0a1": "Restarting…",
   "2db0c95613f59c24": "App",
+  "df0efc81cb7bcfa1": ["Version ", ["version"]],
   "18040c4f55f3b533": "Version",
   "c3a48b9bbe9004ae": "Show usage consumed",
   "9fb5b0ab2b41bf4d": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
@@ -11688,11 +11759,30 @@
   "4b600395ccdec9fc": "Connection",
   "58781dc210c29b9b": "Pin",
   "7e5ae6b7615b70f6": "Pinned environments come first in environment pickers.",
+  "4b3ad477e9d78930": ["App ", ["clientVersion"], " · Min ", ["minClientVersion"]],
+  "8cece14c47608c4b": ["App ", ["clientVersion"], " · Server ", ["serverVersion"]],
+  "e2da2df28a0547b0": [
+    "This server requires Onicode ",
+    ["minVersion"],
+    " or newer. Update this app to reconnect."
+  ],
+  "32ecc79264630b38": [
+    "This server runs Onicode ",
+    ["serverVersion"],
+    ". Update this app so both versions match."
+  ],
+  "fd5b4878a83c7ccf": ["Server ", ["serverVersion"], " · App ", ["clientVersion"]],
+  "70fc63753b4c441e": "Update and restart Onicode on this machine so both versions match, then reconnect.",
+  "791034d8f578b489": "Copy update command",
+  "d5f214a66343da58": "Retry connection",
   "3506f333d9e42368": "This connection does not have permission to manage the environment.",
+  "9b6270295aed9be3": ["Version ", ["version"], " is available."],
   "a15257510a1a91f5": "You are up to date.",
   "cc6d88f9820517a8": "Update the desktop app on this machine.",
   "41b67c1c5549c994": ["Update and restart ", ["product"], " on this machine."],
   "513d89bb3dc1272b": ["Get help from ", ["organization"]],
+  "785d723afe13e35d": "Check for updates",
+  "72dea87608e4858d": ["Update to ", ["version"]],
   "5f142e7c32e0826e": "Sharing",
   "924b4b9b08ce0af3": "Tailscale sign-in",
   "750aa86757c5cc37": [
@@ -11799,7 +11889,6 @@
   "d5e9b9dc161a91ab": ["Revoke ", ["agent"]],
   "a25aa3b0fd78e5ae": ["Copy ", ["label"]],
   "a4e67a8afed622c8": "Connect to the environment first.",
-  "cf7e2f5f1a427445": "Update Onicode on this environment to use it from other apps.",
   "254c52cdab30c88f": "Apps such as Claude Code, Codex, Claude and ChatGPT use Onicode over MCP. When one signs in, approve it in Onicode on any of your devices, and check that both show the same code.",
   "e23dba7815539383": "Agents finish signing in only over https or on the computer running Onicode. Turn on Tailscale HTTPS in Settings → Sharing & access on that computer, or turn on public agents.",
   "9f22628da190a33f": "Cloud apps, such as Claude and ChatGPT, reach Onicode from the internet. Public agents publishes only /mcp, its sign-in and file uploads through Tailscale Funnel; every app still needs your approval. The tailnet needs HTTPS certificates and the funnel node attribute.",
@@ -11886,7 +11975,6 @@
   "09a8d622e10913e3": "Couldn't read it.",
   "aa07a42dcd6d22f0": ["Imported from ", ["provider"]],
   "b5db0e9ef0beac19": "This plugin is no longer installed.",
-  "b3dcd16c1f1ed1e6": "Update Onicode on this environment to install plugins there.",
   "582e155f909e9bc4": "Loading plugins…",
   "13cf707459294230": "Skills, commands, subagents, hooks, rules and MCP servers in one package. Every agent on this environment gets what its provider supports.",
   "ab28f17bc4d6aaff": "No plugins yet. Plugins you installed in Claude Code, Codex, Cursor or Antigravity show up here on their own.",
@@ -11940,7 +12028,6 @@
   "640b6a2a65907cb6": ["MCP: ", ["server"]],
   "cf175e1304b07369": ["Plugin: ", ["plugin"]],
   "f869a783945c014a": "Onicode",
-  "00fce97e893c9b3d": "Update Onicode on this environment to manage skills there.",
   "9c6936e59bee4e74": "No skills yet. Add one below.",
   "1e846a5f149d02b8": "Use lowercase letters, digits, - and _, starting with a letter or digit.",
   "c2012eda0b042861": "No skills match.",
@@ -12062,7 +12149,6 @@
   "a96c8598ac960564": "Discard changes",
   "cf657da872245260": "Connect to this environment to edit its instructions.",
   "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
-  "12737a56f0a88470": "Update Onicode on this environment to keep instructions.",
   "1a4a8e845b1c3a17": "Select a project with a checkout on a connected environment.",
   "d7fce5b9621fc978": [["project"], " on ", ["environment"]],
   "70a988e9bec70b85": ["Every project on ", ["environment"]],
@@ -12130,11 +12216,6 @@
   "c1bbf74f588cbed6": "Connect to this environment to see its memory.",
   "0487a7e8af9d650d": "Connect an environment to see its memory.",
   "88811154ed734369": "No environments match these filters. Change the filter above.",
-  "59ded5a598eeb696": [
-    ["environment"],
-    ": this server does not keep memory. Update Onicode on it to use it."
-  ],
-  "86036a2e9dbe9119": "This environment's server does not keep memory. Update Onicode on it to use it.",
   "67d8d81163c601bc": [
     [
       "count",
@@ -12191,8 +12272,6 @@
   "f7a861fba504613d": "This repository may have been removed or moved to another remote.",
   "f8124f2bd94a7665": "Could not start memory tidying",
   "b377294f316c50e5": "Could not start a tidying thread right now.",
-  "ae95ba69141733e1": "Tidying memory",
-  "71002213f8e6514a": "An agent is checking notes for duplicates and stale facts.",
   "02323d982e107760": [["schedule"], " · Last run failed (", ["when"], ")"],
   "f1b55f11a1a22ae5": ["Last run failed (", ["when"], ")"],
   "1b66010c1f1f7ae4": [["schedule"], " · Last tidied ", ["when"]],
@@ -12533,12 +12612,6 @@
   "2b79cc41a1d0bc6a": "Wait for the task to finish saving before leaving.",
   "ca125bcb6f054c11": "Connect an environment to create a scheduled task.",
   "6736b8861264ef69": "No environments match the current filters. Change the filters to create a task.",
-  "823ef8049b83077e": "Webhooks are not available here",
-  "df47f8877cd90e31": [
-    "This environment runs an older ",
-    ["product"],
-    ". Update it to run a task on a webhook, or pick another schedule."
-  ],
   "a401b88ac0ef40f3": "Invalid filter",
   "6c71c50dd1924719": "Duplicate request key must contain a valid request placeholder.",
   "0d056a98f0a43182": "Coalesce key must contain a valid request placeholder.",
@@ -12546,12 +12619,6 @@
   "29b296900c01419b": "Invalid webhook settings",
   "c41d78e668dd462a": "Signing secret is required",
   "7d244941d6f1de30": "Enter the signature header and secret.",
-  "5e234c337a1af33b": "Once is not available here",
-  "68c10cbbb0399ed2": [
-    "This environment runs an older ",
-    ["product"],
-    ". Update it to schedule a one-time task, or pick another schedule."
-  ],
   "cc96c451cbd93a5f": "Incomplete task",
   "6b02d0bb48326582": "Add a name, prompt, project, model, valid schedule, and checkout path if needed.",
   "8291edd601f8134e": "Project unavailable",
@@ -12977,7 +13044,6 @@
   "c50712bda53ff349": "Synced workflow · local automatic triggers",
   "fd320a2380dfb6dc": "Local automatic triggers",
   "dc24b0a2eec57032": "Sync settings, encrypted credentials, instructions, memory, skills, plugins, MCP servers, and workflows across your machines. Joining a profile adopts the shared profile cleanly with no separate per-machine overrides.",
-  "05f1cbfc283ddc57": "Update Onicode on this machine to use Synced machines.",
   "a743f85130edd983": "Loading sync status…",
   "c0cc373effe52208": "Sync disabled by policy",
   "acb97b92bf18b75a": "No other connected machine belongs to a sync profile yet. Create one above, or connect an already-synced machine.",
@@ -14482,11 +14548,8 @@
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "aa485acaeb072b16": "Drag to reorder, pin, or settle. Changes save when you drop.",
   "c0ba1ec68e4e3faf": "Command",
-  "56a4f42d7088ad75": "Monitor",
-  "51501c6c2d5a471e": "Background task",
   "a3a757da09429992": "Background work",
   "5fd3e9d8430ef53c": "Queued",
-  "f23bdd9e60895d3b": ["Open subagent ", ["label"]],
   "c3ae82e703d6e80b": "Nothing running in the background.",
   "ece450a743ee54dc": [
     "Waiting on you · ",
@@ -14865,6 +14928,7 @@
   "93588122692ad0be": "Opening thread…",
   "9950fe1527269349": "Environment not added",
   "1ff116090cdf42cb": "Add it to open this thread.",
+  "8897d8129957b7be": "Update the app and server to the same Onicode version to connect.",
   "8f8642c009bcb299": [["environment"], " is switched off"],
   "59663bc2895bd020": "Thread not found",
   "25d88defe97b83fd": "Turn it on to open this thread.",
@@ -15144,16 +15208,6 @@
       {
         "one": [["shown"], " thread"],
         "other": [["shown"], " threads"]
-      }
-    ]
-  ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread with a pull request"],
-        "other": [["shown"], " threads with a pull request"]
       }
     ]
   ],
@@ -15476,8 +15530,44 @@
   "2c04f3c4fc32a199": "Could not save pending state.",
   "e73066565ec617af": "Downloaded, but could not restart the app.",
   "33ceaf55cd028504": "A new version has been downloaded and installs automatically the next time you leave the app. Install it now instead?",
-  "e821adbeb7085e2f": "Later",
   "f6b7dae49b652100": "Install Now",
+  "fdeb159d7f347289": [
+    ["host"],
+    " requires Onicode ",
+    ["minVersion"],
+    " or newer (this app is ",
+    ["clientVersion"],
+    "). Update from ",
+    ["store"],
+    " to keep working."
+  ],
+  "35d869cf8204b8b5": [
+    ["host"],
+    " requires Onicode ",
+    ["minVersion"],
+    " or newer (this app is ",
+    ["clientVersion"],
+    "). Update Onicode to keep working."
+  ],
+  "a15d05e80e100dcf": [
+    ["host"],
+    " runs Onicode ",
+    ["serverVersion"],
+    " (this app is ",
+    ["clientVersion"],
+    "). Update from ",
+    ["store"],
+    " so both versions match."
+  ],
+  "3015d01baa9a27a4": [
+    ["host"],
+    " runs Onicode ",
+    ["serverVersion"],
+    " (this app is ",
+    ["clientVersion"],
+    "). Update Onicode so both versions match."
+  ],
+  "4a5322248e3eb6a1": "Update required",
   "d602fd8d8533690c": [
     "This version of Onicode is no longer supported. Install ",
     ["version"],
@@ -16460,5 +16550,12 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "025dcc42eb22e58a": "Open threads at your last message",
+  "3b2d9ef9d4799c03": "Opening threads",
+  "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
+  "9aea90dd2673afd1": "Resize command output",
+  "a97a2bca7216d622": "Open approval",
+  "820ab9da43259b4a": "Open question",
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
 }

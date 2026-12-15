@@ -23,6 +23,7 @@ import {
   buildBoundedThreadProjection,
   type BoundedProjectionResult,
   type PinnedTurnConversationSnapshot,
+  type DetachedPrompt,
 } from "./threadHistoryPaging.ts";
 import {
   capProjectionCheckpointFilesForWire,
@@ -94,6 +95,9 @@ export function boundedSnapshotResponseFields(input: {
     hasMoreHistory: bounded.hasMoreHistory,
     latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
     ...(bounded.historyGaps === undefined ? {} : { historyGaps: bounded.historyGaps }),
+    ...(bounded.historyGapCursor === undefined
+      ? {}
+      : { historyGapCursor: bounded.historyGapCursor }),
     ...(compactProjection === null ? {} : { turnItemsOmitLocalVisible: true as const }),
     ...(input.compactIds ? { idTable: true as const } : {}),
   };
@@ -123,6 +127,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly pruneOffWindowMessages?: boolean;
   readonly acceptHistoryGaps?: boolean;
   readonly pinnedTurnConversation?: PinnedTurnConversationSnapshot | undefined;
+  readonly detachedPrompt?: DetachedPrompt | undefined;
 }): ThreadSnapshotStreamItem {
   // Compact wire bodies before budgeting so the 1 MB snapshot window charges actual wire bytes.
   const prepared = prepareProjectionForBoundedSnapshot({
@@ -140,6 +145,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
     compactTurnItems: input.compactTurnItems === true,
     acceptHistoryGaps: input.acceptHistoryGaps === true,
     pinnedTurnConversation: preparedPinned,
+    detachedPrompt: input.detachedPrompt,
   });
   return {
     kind: "snapshot",

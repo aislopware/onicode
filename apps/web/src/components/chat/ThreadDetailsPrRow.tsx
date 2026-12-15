@@ -1,3 +1,4 @@
+import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 import { resolvePullRequestDetailChecks } from "@onicode/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
@@ -135,10 +136,7 @@ export function ThreadDetailsPrRow({
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
-  const supportsChecks = useServerConfig(
-    environmentId,
-    (config) => config?.environment.capabilities.pullRequestChecks === true,
-  );
+  const supportsChecks = useServerConfig(environmentId, (config) => config != null);
   const checksAtom =
     supportsChecks && reference !== null && detailData !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
@@ -377,8 +375,8 @@ export function ThreadDetailsPrRow({
                     {gt`${plural(
                       { count: detail.changedFiles },
                       {
-                        one: gtPart`${{ formatted: detail.changedFiles.toLocaleString(locale) }} file`,
-                        other: gtPart`${{ formatted: detail.changedFiles.toLocaleString(locale) }} files`,
+                        one: gtPart`${{ formatted: formatDiffCount(detail.changedFiles, locale) }} file`,
+                        other: gtPart`${{ formatted: formatDiffCount(detail.changedFiles, locale) }} files`,
                       },
                     )}`}
                     <PullRequestDiffStat

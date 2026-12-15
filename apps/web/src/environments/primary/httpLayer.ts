@@ -1,8 +1,10 @@
+import { CLIENT_VERSION_HEADER } from "@onicode/contracts";
 import { layerRemoteHttpClient } from "@onicode/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
+import { APP_VERSION } from "~/branding";
 import { readDesktopPrimaryBearerToken } from "./desktopAuth";
 
 function withPrimaryBearerToken(client: HttpClient.HttpClient): HttpClient.HttpClient {
@@ -15,9 +17,16 @@ function withPrimaryBearerToken(client: HttpClient.HttpClient): HttpClient.HttpC
             reason: new HttpClientError.TransportError({ request, cause }),
           }),
       }).pipe(
-        Effect.map((bearerToken) =>
-          bearerToken ? HttpClientRequest.bearerToken(request, bearerToken) : request,
-        ),
+        Effect.map((bearerToken) => {
+          const withVersion = HttpClientRequest.setHeader(
+            request,
+            CLIENT_VERSION_HEADER,
+            APP_VERSION,
+          );
+          return bearerToken
+            ? HttpClientRequest.bearerToken(withVersion, bearerToken)
+            : withVersion;
+        }),
       ),
     ),
   );

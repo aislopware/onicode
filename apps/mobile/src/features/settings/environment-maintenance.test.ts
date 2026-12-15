@@ -1,5 +1,5 @@
 import {
-  AuthOrchestrationOperateScope,
+  AuthEnvironmentMaintainScope,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -15,14 +15,14 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("environment maintenance access", () => {
-  it("requires a connected authenticated session with operate permission", () => {
+  it("requires a connected authenticated session with environment:maintain permission", () => {
     const session = {
       authenticated: true,
       auth: {
         policy: "remote-reachable" as const,
         bootstrapMethods: [],
       },
-      scopes: [AuthOrchestrationOperateScope],
+      scopes: [AuthEnvironmentMaintainScope],
     };
     expect(canMaintainEnvironment(session, true)).toBe(true);
     expect(canMaintainEnvironment(session, false)).toBe(false);
@@ -34,29 +34,25 @@ describe("environment maintenance access", () => {
   });
 
   it.each([
-    { permissions: ["environment:maintain"], expected: true },
-    { permissions: ["providers:manage"], expected: false },
-    { permissions: [], expected: false },
-  ] as const)(
-    "honors exact permissions over legacy scopes: $permissions",
-    ({ permissions, expected }) => {
-      expect(
-        canMaintainEnvironment(
-          {
-            authenticated: true,
-            auth: {
-              policy: "remote-reachable",
-              bootstrapMethods: [],
-              serverUpdateScope: "environment:maintain",
-            },
-            scopes: ["orchestration:operate"],
-            permissions,
+    { scopes: ["environment:maintain"], expected: true },
+    { scopes: ["orchestration:operate"], expected: false },
+    { scopes: ["providers:manage"], expected: false },
+    { scopes: [], expected: false },
+  ] as const)("honors exact scopes: $scopes", ({ scopes, expected }) => {
+    expect(
+      canMaintainEnvironment(
+        {
+          authenticated: true,
+          auth: {
+            policy: "remote-reachable",
+            bootstrapMethods: [],
           },
-          true,
-        ),
-      ).toBe(expected);
-    },
-  );
+          scopes,
+        },
+        true,
+      ),
+    ).toBe(expected);
+  });
 });
 
 describe("environment provider actions", () => {

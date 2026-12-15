@@ -104,7 +104,6 @@ import {
   PluginStagingInput,
   PluginSummary,
 } from "./plugins.ts";
-import { ThreadScriptState, ThreadScriptStateError } from "./codeMode.ts";
 import {
   InstructionsChange,
   InstructionsError,
@@ -415,7 +414,7 @@ import {
   PullRequestDiffFileContentsResult,
   PullRequestFilesViewedResult,
   PullRequestInvalidateInput,
-  PullRequestRefreshSignal,
+  PullRequestRefreshEvent,
   PullRequestReportStateInput,
   PullRequestSubscribeRefreshesInput,
   PullRequestListInput,
@@ -900,8 +899,6 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
-  threadScriptStateRead: "threadScriptState.read",
-  threadScriptStateClear: "threadScriptState.clear",
   instructionsRead: "instructions.read",
   instructionsWrite: "instructions.write",
   instructionsSubscribe: "instructions.subscribe",
@@ -1485,19 +1482,6 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
-// Scripts keep no state any more; released clients still call these, so the server serves them empty.
-const WsThreadScriptStateReadRpc = Rpc.make(WS_METHODS.threadScriptStateRead, {
-  payload: Schema.Struct({ threadId: ThreadId }),
-  success: ThreadScriptState,
-  error: Schema.Union([ThreadScriptStateError, EnvironmentAuthorizationError]),
-});
-
-const WsThreadScriptStateClearRpc = Rpc.make(WS_METHODS.threadScriptStateClear, {
-  payload: Schema.Struct({ threadId: ThreadId }),
-  success: Schema.Struct({}),
-  error: Schema.Union([ThreadScriptStateError, EnvironmentAuthorizationError]),
-});
-
 const WsInstructionsReadRpc = Rpc.make(WS_METHODS.instructionsRead, {
   payload: InstructionsReadInput,
   success: InstructionsReadResult,
@@ -1937,7 +1921,7 @@ const WsPullRequestsSetFilesViewedRpc = Rpc.make(WS_METHODS.pullRequestsSetFiles
 
 const WsPullRequestsRunActionRpc = Rpc.make(WS_METHODS.pullRequestsRunAction, {
   payload: PullRequestActionInput,
-  // Undefined unless asked for with replyWithSummary, or when the host's reply lacked it.
+  // Undefined when the host's reply lacked a summary.
   success: Schema.UndefinedOr(PullRequestSummary),
   error: PullRequestRpcError,
 });
@@ -1998,7 +1982,7 @@ const WsPullRequestsReportStateRpc = Rpc.make(WS_METHODS.pullRequestsReportState
 
 const WsPullRequestsSubscribeRefreshesRpc = Rpc.make(WS_METHODS.pullRequestsSubscribeRefreshes, {
   payload: PullRequestSubscribeRefreshesInput,
-  success: PullRequestRefreshSignal,
+  success: PullRequestRefreshEvent,
   error: EnvironmentAuthorizationError,
   stream: true,
 });
@@ -3057,12 +3041,6 @@ const WsOrchestrationV2ForceStopThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2ForceStopThreadError, EnvironmentAuthorizationError]),
 });
 
-const WsOrchestrationV2PrewarmThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.prewarmThread, {
-  payload: OrchestrationV2RpcSchemas.prewarmThread.input,
-  success: OrchestrationV2RpcSchemas.prewarmThread.output,
-  error: EnvironmentAuthorizationError,
-});
-
 const WsOrchestrationV2GetWorkflowScriptRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
   {
@@ -3149,10 +3127,7 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     sparseSettings: Schema.optional(Schema.Boolean),
     /** Compiled digest of client default `ServerSettings`; mismatches fall back to full settings. */
     settingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
-    /** Opt-in protects older clients that reject unknown theme event types. */
     environmentThemes: Schema.optional(Schema.Boolean),
-    /** Decodes theme CSS up to `THEME_CSS_MAX_LENGTH`; older clients reject CSS over 20,000 characters. */
-    longThemeCss: Schema.optional(Schema.Boolean),
     usageLimitSources: Schema.optional(Schema.Boolean),
     hostPressure: Schema.optional(Schema.Boolean),
     /** Advertise client handling before the server offers /usage-limits, or older clients send it as a prompt. */
@@ -3912,8 +3887,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
-  WsThreadScriptStateReadRpc,
-  WsThreadScriptStateClearRpc,
   WsInstructionsReadRpc,
   WsInstructionsWriteRpc,
   WsInstructionsSubscribeRpc,
@@ -4226,7 +4199,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetNativeChildWorkRpc,
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
-  WsOrchestrationV2PrewarmThreadRpc,
   WsOrchestrationV2GetTurnItemRpc,
   WsOrchestrationV2GetTurnDiffRpc,
   WsOrchestrationV2GetFullThreadDiffRpc,
@@ -4245,4 +4217,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+).middleware(RpcScopeAuthorization);
+
+/**
+ * Minimal RPC group mounted on `/ws?updateOnly=1` when a newer client connects to an older
+ * server solely to upgrade it to match versions. Every other RPC is refused.
+ */
+export const UpdateOnlyWsRpcGroup = RpcGroup.make(
+  WsServerUpdateServerRpc,
+  WsServerUpdateServerWithProgressRpc,
+  WsServerCommitDesktopUpdateRpc,
 ).middleware(RpcScopeAuthorization);

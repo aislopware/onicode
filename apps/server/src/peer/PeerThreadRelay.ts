@@ -1,4 +1,5 @@
 import {
+  CLIENT_VERSION_HEADER,
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
@@ -28,6 +29,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /**
@@ -82,7 +84,8 @@ const fromLinkError = (error: PeerLinkError, label: string) =>
     reason:
       error.reason === "unknown_link" ||
       error.reason === "expired" ||
-      error.reason === "incompatible"
+      error.reason === "incompatible" ||
+      error.reason === "version_mismatch"
         ? error.reason
         : "unreachable",
     label,
@@ -93,6 +96,13 @@ const fromLinkError = (error: PeerLinkError, label: string) =>
 
 /** The linked environment's refusal, as the client that asked hears it. */
 const fromStatus = (status: number, code: string | undefined, label: string) => {
+  if (status === 426) {
+    return new PeerLinkThreadReadError({
+      reason: "version_mismatch",
+      label,
+      message: `${label} runs a different Onicode version. Update both environments to the same version.`,
+    });
+  }
   if (status === 404 && code === "thread_not_found") {
     return new PeerLinkThreadReadError({
       reason: "thread_not_found",
@@ -114,7 +124,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
       label,
       message:
         code === "linked_environments_off"
-          ? `${label} has linked environments turned off. If it runs an older Onicode version, update it or turn them on in its Settings → Labs.`
+          ? `${label} has linked environments turned off by its organization's policy.`
           : `${label} refused the read. Its link may have been revoked there; link it again.`,
     });
   }
@@ -124,6 +134,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
+  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
 
   /**
    * Asks the linked environment for `route` of the thread. The response stays open until the
@@ -172,15 +183,15 @@ const make = Effect.gen(function* () {
     const resolved = yield* links
       .resolve(input.environmentId)
       .pipe(Effect.mapError((error) => fromLinkError(error, label)));
-    if (resolved.capabilities.linkThreadStream !== true) {
-      return yield* fromStatus(404, undefined, label);
-    }
     const timeout = PeerLinks.probeTimeout(resolved.url);
     const query = new URLSearchParams({ thread: input.threadId, ...params });
     const response = yield* HttpClient.withScope(httpClient)
       .execute(
         HttpClientRequest.get(`${resolved.url}${route}?${query}`).pipe(
-          HttpClientRequest.setHeaders({ authorization: `Bearer ${resolved.token}` }),
+          HttpClientRequest.setHeaders({
+            authorization: `Bearer ${resolved.token}`,
+            [CLIENT_VERSION_HEADER]: versionPolicy.serverVersion,
+          }),
         ),
       )
       .pipe(
@@ -244,13 +255,9 @@ const make = Effect.gen(function* () {
             }),
             Stream.decodeText,
             Stream.pipeThroughChannel(Sse.decode()),
-            // An item this version cannot read is skipped, as the owner's own client skips it.
-            // That includes an event type from a newer peer, which cannot be encoded again.
             Stream.filterMap((event) => {
               const item = decodeStreamItem(event.data);
-              return Option.isSome(item) && item.value.kind !== "unknown-event"
-                ? Result.succeed(item.value)
-                : Result.failVoid;
+              return Option.isSome(item) ? Result.succeed(item.value) : Result.failVoid;
             }),
             Stream.mapError((error) =>
               error._tag === "PeerLinkThreadReadError" ? error : unreachable(label, error),

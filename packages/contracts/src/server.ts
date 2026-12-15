@@ -41,7 +41,6 @@ import {
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
   ServerSettings,
-  ServerSettingsFullWire,
   ServerSettingsWirePatch,
   SparseServerSettings,
   decodeSparseServerSettings,
@@ -776,6 +775,10 @@ export const isProviderAvailable = (snapshot: ServerProvider): boolean =>
 export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boolean =>
   snapshot.supportsTextGeneration !== false;
 
+/** Legacy servers omit this field; keep existing behavior until the server reports it. */
+export const isProviderCheckoutInvestigationCapable = (snapshot: ServerProvider): boolean =>
+  snapshot.investigatesCheckout !== false;
+
 export const OtlpEndpointSource = Schema.Literals(["environment", "bootstrap", "settings"]);
 export type OtlpEndpointSource = typeof OtlpEndpointSource.Type;
 
@@ -1147,34 +1150,13 @@ export const ServerConfig = Schema.Struct({
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
-  settings: ServerSettingsFullWire,
+  settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
-  shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
-  /**
-   * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
-   * `getThreadFamily` and `getWorktreeThreadIds` serve the rows it leaves out.
-   */
-  shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
-  threadLinkMetadata: Schema.optionalKey(Schema.Boolean),
-  /**
-   * The shell can leave older settled threads out of snapshots (`omitOlderSettled`), and
-   * `getOlderSettledThreads` serves them. Only servers that also advertise `shellThreadFamilies`.
-   */
-  shellOlderSettled: Schema.optionalKey(Schema.Boolean),
-  /** Serves the `remoteDesktop.*` methods. A host exists only while a desktop app shares. */
-  remoteDesktop: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
-  threadResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
-  /** Send window fields only when advertised. */
-  threadSnapshotPagination: Schema.optionalKey(Schema.Boolean),
-  threadFind: Schema.optionalKey(Schema.Boolean),
-  threadFindProgressive: Schema.optionalKey(Schema.Boolean),
   /** Serves `filesystem.findDirectories`; set only when zoxide runs on the host. */
   findDirectories: Schema.optionalKey(Schema.Boolean),
-  /** Server resolves skill labels from its provider catalog when `searchThread` omits `skills`. */
-  threadFindServerSkills: Schema.optionalKey(Schema.Boolean),
   featureFlags: Schema.optionalKey(ServerFeatureFlags),
   /** Server supports zero-exposure broker leases, deferred Morning Digest, and Overnight Passes. */
   secretLeases: Schema.optionalKey(Schema.Boolean),
@@ -1292,7 +1274,7 @@ export type ServerRemoveKeybindingResult = typeof ServerRemoveKeybindingResult.T
 export const ServerConfigUpdatedPayload = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviders,
-  settings: Schema.optional(ServerSettingsFullWire),
+  settings: Schema.optional(ServerSettings),
 });
 export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 
@@ -1319,7 +1301,7 @@ export type ServerConfigProviderStatusDeltasPayload =
   typeof ServerConfigProviderStatusDeltasPayload.Type;
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
-  settings: ServerSettingsFullWire,
+  settings: ServerSettings,
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 
@@ -1579,6 +1561,7 @@ export class ServerProviderUpdateError extends Schema.TaggedError<ServerProvider
 export const DatabaseMigrationProgress = Schema.Struct({
   current: Schema.Int.check(Schema.isGreaterThan(0)),
   total: Schema.Int.check(Schema.isGreaterThan(0)),
+  long: Schema.optionalKey(Schema.Boolean),
 });
 export type DatabaseMigrationProgress = typeof DatabaseMigrationProgress.Type;
 

@@ -694,6 +694,7 @@ export function makeAntigravityAcpAdapterFlavor(
             clientFileReads: true,
             sessionSystemPromptAppend: yield* sessionSystemPromptAppend(input),
             addDirs: skillView.addDirs,
+            eagerMcpServers: ["onicode"],
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));

@@ -31,7 +31,6 @@ import {
   type PullRequestRefreshEvent,
   type PullRequestRefreshRepository,
   type PullRequestRefreshScope,
-  type PullRequestRefreshSignal,
   type PullRequestState,
   type PullRequestSubscribeRefreshesInput,
   PullRequestOperationError,
@@ -72,7 +71,6 @@ import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
-import { createEnvironmentSessionAtoms } from "./session.ts";
 
 export {
   type PullRequestDiffLoadError,
@@ -979,12 +977,6 @@ export interface ScopedPullRequestRefreshState {
   readonly matchingRevision: number;
 }
 
-function normalizePullRequestRefreshSignal(
-  signal: PullRequestRefreshSignal,
-): PullRequestRefreshEvent {
-  return typeof signal === "number" ? { revision: signal } : signal;
-}
-
 function samePullRequestRefreshScope(
   left: PullRequestRefreshScope | undefined,
   right: PullRequestRefreshScope | undefined,
@@ -1034,9 +1026,8 @@ function samePullRequestRefreshScope(
 
 export function appendPullRequestRefreshLog(
   log: PullRequestRefreshLog,
-  signal: PullRequestRefreshSignal,
+  raw: PullRequestRefreshEvent,
 ): PullRequestRefreshLog {
-  const raw = normalizePullRequestRefreshSignal(signal);
   // Some streams seed revision 0 before the first real refresh; preserve baseline 0 without fabricating revision 1.
   if (raw.revision === 0 && log.lastSignal === undefined && log.latestRevision === 0) {
     return log;
@@ -1417,7 +1408,7 @@ function createScopedRefreshAtom<Input>(
   }
   const states = Atom.family((key: string) => {
     const [environmentId, input] = JSON.parse(key) as [EnvironmentId, Input];
-    const logAtom = refreshLog({ environmentId, input: { scoped: true } });
+    const logAtom = refreshLog({ environmentId, input: {} });
     return Atom.make((get): ScopedPullRequestRefreshState => {
       const previous = Option.getOrUndefined(get.self<ScopedPullRequestRefreshState>());
       const result = get(logAtom);
@@ -1509,10 +1500,7 @@ function makePullRequestRefreshAtomFamily<R, E>(
   });
   const revisionsByEnvironment = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
-      AsyncResult.map(
-        get(refreshLog({ environmentId, input: { scoped: true } })),
-        (log) => log.latestRevision,
-      ),
+      AsyncResult.map(get(refreshLog({ environmentId, input: {} })), (log) => log.latestRevision),
     ).pipe(Atom.setIdleTTL(5 * 60_000)),
   );
   const refreshes = (target: {
@@ -1729,36 +1717,17 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   const refreshesForRef = normalizePullRequestQuery((target) =>
     refreshesForRefFamily(refRefreshKey(target.environmentId, target.input)),
   );
-  const sessions = createEnvironmentSessionAtoms(runtime);
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
-  // Servers without `linkedThreadRefreshes` never signal link changes, so poll them instead.
   const linkChanges = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get): unknown => {
-      const config = get(sessions.initialConfigValueAtom(environmentId));
-      if (config?.environment.capabilities.linkedThreadRefreshes === true) {
-        return get(linkedThreadSignals(environmentId));
-      }
-      // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
-      const handle = setTimeout(() => get.refreshSelf(), 10_000);
-      get.addFinalizer(() => clearTimeout(handle));
-      return {};
-    }),
+    Atom.make((get): unknown => get(linkedThreadSignals(environmentId))),
   );
   const linkedThreadsRefreshes = Atom.family((key: string) => {
     const [environmentId, input] = JSON.parse(key) as [EnvironmentId, PullRequestRef];
     const refRefresh = refRefreshTrigger({ environmentId, input });
-    let legacyPollTick = 0;
-    return Atom.make((get): unknown => {
-      const signal = get(refRefresh);
-      const config = get(sessions.initialConfigValueAtom(environmentId));
-      if (config?.environment.capabilities.linkedThreadRefreshes === true) {
-        return [signal, get(linkedThreadSignals(environmentId))];
-      }
-      // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
-      const handle = setTimeout(() => get.refreshSelf(), 10_000);
-      get.addFinalizer(() => clearTimeout(handle));
-      return (legacyPollTick += 1);
-    }).pipe(Atom.withEquality(sameData));
+    return Atom.make((get): unknown => [
+      get(refRefresh),
+      get(linkedThreadSignals(environmentId)),
+    ]).pipe(Atom.withEquality(sameData));
   });
   const commandScheduler = createAtomCommandScheduler();
   const routedRequest = createPullRequestRouter({
@@ -1797,6 +1766,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         tag: WS_METHODS.pullRequestsDetail,
         execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
         staleTimeMs: 60_000,
+        // No server event reports an edit made on the host, and never final: a merged pull
+        // request's title and description stay editable. Longer than the server's 60 s detail
+        // cache: at 60 s a re-read races that cache's expiry and can get the old answer again.
+        refreshIntervalMs: 65_000,
         refreshTrigger: refRefreshTrigger,
         onAnswer: (target, value, registry) =>
           Effect.sync(() => {
@@ -2056,10 +2029,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           : {}),
       };
     }
-    return yield* routedRequest(WS_METHODS.pullRequestsRunAction, {
-      ...preparedInput,
-      replyWithSummary: true,
-    });
+    return yield* routedRequest(WS_METHODS.pullRequestsRunAction, preparedInput);
   });
   const actionReplyReaders = (registry: AtomRegistry.AtomRegistry) =>
     Array.from(registry.getNodes().keys()).flatMap((atom) => {
