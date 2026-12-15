@@ -13,6 +13,7 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const Appearance = Schema.Literals(["light", "dark", "system"]);
+const SidebarRowLayout = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
 const shared = {
   failure: OrchestratorMcpFailure,
@@ -28,7 +29,7 @@ const shared = {
 const ThemeReadTool = Tool.make("oni_theme_read", {
   ...shared,
   description:
-    "Read Onicode's own themes and the guide to restyle it: color roles and CSS selectors. Call before `oni_theme_set`.",
+    "Read Onicode's own themes, sidebar row layout, and the guide to change them: color roles, CSS selectors, row items. Call before `oni_theme_set`.",
   parameters: Schema.Struct({
     themeId: Schema.optionalKey(
       EnvironmentThemeId.annotate({ description: "Also return this published theme's file." }),
@@ -36,6 +37,7 @@ const ThemeReadTool = Tool.make("oni_theme_read", {
   }),
   success: Schema.Struct({
     current: DefaultThemePreference,
+    sidebarRowLayout: SidebarRowLayout,
     builtIn: Schema.Array(Schema.String),
     published: Schema.Array(
       Schema.Struct({
@@ -55,11 +57,12 @@ const ThemeReadTool = Tool.make("oni_theme_read", {
 
 const ThemeSetTool = Tool.make("oni_theme_set", {
   ...shared,
-  description: `Restyle Onicode itself, only when the user asks. With \`theme\`, publish it as \`themeId\` (same id updates it) and switch the desktop app running on this machine to it. Without \`theme\`, switch to a published \`themeId\`, or to \`${BUILT_IN_THEME_ID}\`, the built-in look. \`appearance\` sets light, dark, or system mode. Live full-access caller outside plan mode only.`,
+  description: `Restyle Onicode itself, only when the user asks. With \`theme\`, publish it as \`themeId\` (same id updates it) and switch the desktop app running on this machine to it. Without \`theme\`, switch to a published \`themeId\`, or to \`${BUILT_IN_THEME_ID}\`, the built-in look. \`appearance\` sets light, dark, or system mode. \`sidebarRowLayout\` arranges thread rows in the sidebar and mobile list; see \`oni_theme_read\`'s guide. Live full-access caller outside plan mode only.`,
   parameters: Schema.Struct({
     themeId: Schema.optionalKey(EnvironmentThemeId),
     theme: Schema.optionalKey(EnvironmentThemeFile),
     appearance: Schema.optionalKey(Appearance),
+    sidebarRowLayout: Schema.optionalKey(SidebarRowLayout),
   }),
   success: Schema.Struct({
     themeId: Schema.optionalKey(EnvironmentThemeId),

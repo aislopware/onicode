@@ -52,6 +52,7 @@ import {
 } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 import { resolveClampedProjectProviderInstanceEnabled } from "@onicode/shared/projectSettings";
+import type { StoredSidebarRowLayout } from "@onicode/shared/sidebarRowLayout";
 import { themeCssLoadsRemoteFiles } from "@onicode/shared/themeCss";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -364,7 +365,9 @@ export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<stri
         ? ["defaultTheme", "defaultThemeSetAt"]
         : key === "appearance"
           ? ["defaultAppearance", "defaultAppearanceSetAt"]
-          : [];
+          : key === "sidebarRowLayout"
+            ? ["defaultSidebarRowLayout", "defaultSidebarRowLayoutSetAt"]
+            : [];
     case "repo-exec": {
       const parsed = parseRepoExecKey(key);
       if (parsed === null) return [];
@@ -1332,6 +1335,20 @@ export function splitServerSettingsForSync(
           payload: {
             defaultAppearance: settings.defaultAppearance,
             defaultAppearanceSetAt: settings.defaultAppearanceSetAt,
+          },
+        });
+      }
+      continue;
+    }
+
+    if (key === "defaultSidebarRowLayout" || key === "defaultSidebarRowLayoutSetAt") {
+      if (key === "defaultSidebarRowLayout" || !shouldInclude("defaultSidebarRowLayout")) {
+        items.push({
+          ns: "theme-default",
+          key: "sidebarRowLayout",
+          payload: {
+            defaultSidebarRowLayout: settings.defaultSidebarRowLayout,
+            defaultSidebarRowLayoutSetAt: settings.defaultSidebarRowLayoutSetAt,
           },
         });
       }
@@ -3663,6 +3680,33 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 error: applyRes.failure,
               });
             }
+          } else if (
+            entry.key === "sidebarRowLayout" &&
+            isRecord(payload.defaultSidebarRowLayout) &&
+            typeof payload.defaultSidebarRowLayoutSetAt === "string"
+          ) {
+            const applyRes = yield* Effect.result(
+              hooks.applyAtomicThemeDefault({
+                kind: "sidebarRowLayout",
+                value: {
+                  defaultSidebarRowLayout:
+                    payload.defaultSidebarRowLayout as StoredSidebarRowLayout,
+                  defaultSidebarRowLayoutSetAt: payload.defaultSidebarRowLayoutSetAt,
+                },
+              }),
+            );
+            if (applyRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning(
+                "Failed to apply projected sidebar row layout default; will retry",
+                {
+                  key: entry.key,
+                  error: applyRes.failure,
+                },
+              );
+            }
           }
         }
         continue;
@@ -3820,7 +3864,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             key === "defaultTheme" ||
             key === "defaultThemeSetAt" ||
             key === "defaultAppearance" ||
-            key === "defaultAppearanceSetAt"
+            key === "defaultAppearanceSetAt" ||
+            key === "defaultSidebarRowLayout" ||
+            key === "defaultSidebarRowLayoutSetAt"
           ) {
             continue;
           }

@@ -9654,3 +9654,4 @@ ab5e6c942e	take	fix(web): Shift+Tab restarts the numbers of items left under a l
 0c6f2c2f98	take	perf(server): thread search skips the accent scan for messages without accents (#55833)
 08c8b8745b	take	fix(client-runtime): release thread cache write tickets when saves finish (#55804) (omitted removed: apps/mobile-nitro/src/connection/cache.ts)
 ffa0098dcc	take	Navigate effort slider and permissions pickers with keyboard in popped-out chats using ownerDocument.activeElement
+e98af32504	take	Agents can arrange sidebar thread rows with PR #1164 ProfileSync wiring, Code Mode, 9 evals, and 6-key context budget
