@@ -9938,3 +9938,4 @@ f66f15bc09	take	fix(shared): preview Terraform, Protocol Buffers and Prisma file
 7ba1693701	take	fix(web): keep the callout when copying a list inside it (#56477)
 7a0e1878c8	take	Ported RTL file name dir attribute omitting removed GuestMessageAttachments.tsx
 6ba4bfbe17	take	Adopted upstream READY_STATUS=1 numeric check and tunnel.test.ts coverage
+1a19387c7c	take	Ported same-host bare PR target resolution preserving PullRequestHostInvalidError and port-safe .host comparison
