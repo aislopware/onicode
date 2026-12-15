@@ -9948,3 +9948,4 @@ c663f4cff2	take	fix(web): keep the quote when copying rows of a quoted table (#5
 a8baf36213	take	Ported ODP numbered list continuity over plain paragraphs
 3b831e89f1	take	Ported webpack/Rspack module error line extraction (with POSITION_BEFORE_MEMBER_PATTERN)
 311853f25f	take	Ported GNU Make error line extraction preserving combining-mark pattern
+2a9d653505	take	Ported chat minimap header alignment and playback animation with @particle/dbus-next, onicode.minimapSystemAudio, desktop-only rendering, and +3 web i18n keys
