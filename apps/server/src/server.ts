@@ -946,6 +946,16 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       Effect.asVoid,
       Effect.forkScoped,
     );
+
+    // Keep member/<self>/self origins and capabilities fresh as Tailscale/LAN interfaces change.
+    yield* Effect.sleep(Duration.seconds(5)).pipe(
+      Effect.andThen(
+        profileSync
+          .refreshSelfOrigins({ fullResolve: true })
+          .pipe(Effect.ignore, Effect.repeat(Schedule.spaced(Duration.seconds(30))), Effect.asVoid),
+      ),
+      Effect.forkScoped,
+    );
   }),
 );
 
@@ -1591,7 +1601,9 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     ServerHttp.layerProfileSyncRoute,
+    ServerHttp.layerProfileSyncPersistentRoute,
     ServerHttp.layerProfilePipeRoute,
+    ServerHttp.layerProfileSyncVouchExchangeRoute,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,

@@ -146,6 +146,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncOfferRoute]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncReadClientPrefs]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncWriteClientPrefs]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncReadClientPrefsV2]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncWriteClientPrefsV2]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncSubscribeClientPrefs]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncSetMachineOverride]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncResetToShared]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncResetAllToShared]: AuthSettingsWriteScope,
@@ -164,6 +167,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncSetCredentialSync]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncExportBackup]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncImportBackup]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncVouchClientSession]: AuthAccessWriteScope,
   // Execution approvals (dynamic per namespace/key) and skill trust / rollback controls.
   [WS_METHODS.profileSyncApprove]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncApproveBatch]: AuthProvidersManageScope,

@@ -86,6 +86,11 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     tag: WS_METHODS.scheduledTasksListRemote,
     staleTimeMs: 10_000,
   });
+  const memberDigests = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:profile-sync:member-digests",
+    tag: WS_METHODS.profileSyncListMemberDigests,
+    staleTimeMs: 10_000,
+  });
 
   // Derives each connected environment's active profileId; omit unsettled/failed entries so callers fall back to serverConfig.
   const environmentProfileIdMapFamily = Atom.family((key: string) => {
@@ -141,6 +146,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
       registry.refresh(pendingApprovals({ environmentId, input: {} }));
       registry.refresh(attention({ environmentId, input: {} }));
       registry.refresh(machineOverrides({ environmentId, input: {} }));
+      registry.refresh(memberDigests({ environmentId, input: {} }));
     });
 
   const refreshApprovals = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
@@ -171,6 +177,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     repoBindings,
     workflowControlState,
     remoteSchedules,
+    memberDigests,
     profileSyncStatusAtom: status,
     profileSyncMembersAtom: members,
     profileSyncPendingApprovalsAtom: pendingApprovals,
@@ -310,6 +317,22 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
         Effect.sync(() => {
           registry.refresh(status({ environmentId, input: {} }));
         }),
+    }),
+    readClientPrefsV2: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:read-client-prefs-v2",
+      tag: WS_METHODS.profileSyncReadClientPrefsV2,
+    }),
+    writeClientPrefsV2: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:write-client-prefs-v2",
+      tag: WS_METHODS.profileSyncWriteClientPrefsV2,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(status({ environmentId, input: {} }));
+        }),
+    }),
+    vouchClientSession: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:vouch-client-session",
+      tag: WS_METHODS.profileSyncVouchClientSession,
     }),
     configureRelay: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:configure-relay",

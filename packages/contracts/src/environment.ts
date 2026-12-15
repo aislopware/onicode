@@ -305,6 +305,16 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   /** Server supports cross-environment Sync Profiles (`profileSync.*` and `/profile-sync`). */
   profileSync: Schema.optionalKey(Schema.Boolean),
+  /** Server accepts `/profile-sync/persistent` long-lived SIGMA-I sessions (`persistent-v1`). */
+  profileSyncPersistent: Schema.optionalKey(Schema.Boolean),
+  /** Server supports opaque V2 client preferences (`client-pref` & `client-device`). */
+  clientPrefsV2: Schema.optionalKey(Schema.Boolean),
+  /** Server exposes `profileSync.subscribeClientPrefs` live change stream. */
+  clientPrefsStream: Schema.optionalKey(Schema.Boolean),
+  /** Server exposes `profileSync.listMemberDigests` for Fleet Drift Inspector. */
+  profileSyncMemberDigests: Schema.optionalKey(Schema.Boolean),
+  /** Server supports member-vouched client session exchange (`/api/profile-sync/vouch-exchange`). */
+  profileSyncVouchSession: Schema.optionalKey(Schema.Boolean),
   /** Server accepts `/profile-sync/pipe` blind E2E SIGMA-I pipes for remote-only desktops. */
   profilePipe: Schema.optionalKey(Schema.Boolean),
   /** Server supports `SecretReference` in MCP server variables and OAuth client secrets. */

@@ -5,6 +5,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  ProfileSyncVouchExchangeInput,
 } from "@onicode/contracts";
 import {
   injectMcpAppCookieBootstrap,
@@ -29,6 +30,7 @@ import {
 import { decodeOtlpTraceRecords } from "@onicode/shared/observability";
 import * as HttpObservability from "@onicode/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -63,6 +65,7 @@ import {
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import { IsPublicRequest } from "./publicAccess/publicRequest.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { isDirectRouteRequest } from "./auth/utils.ts";
 import {
@@ -904,5 +907,86 @@ const resolveProfileSyncContext = Effect.fn("http.resolveProfileSyncContext")(fu
 /** Direct S2S SIGMA-I endpoint (`/profile-sync`); main listener only, never Tailscale Funnel. */
 export const layerProfileSyncRoute = makeProfileSyncRouteLayer(resolveProfileSyncContext);
 
+/** Persistent S2S SIGMA-I endpoint (`/profile-sync/persistent`); main listener only, never Tailscale Funnel. */
+export const layerProfileSyncPersistentRoute = makeProfileSyncRouteLayer(
+  resolveProfileSyncContext,
+  "persistent",
+);
+
 /** Blind SIGMA-I pipe endpoint (`/profile-sync/pipe`); main listener only, never Tailscale Funnel. */
 export const layerProfilePipeRoute = makeProfilePipeRouteLayer(resolveProfileSyncContext);
+
+const PROFILE_SYNC_VOUCH_EXCHANGE_PATH = "/api/profile-sync/vouch-exchange";
+const VOUCH_EXCHANGE_RATE_WINDOW_MS = 60_000;
+const VOUCH_EXCHANGE_MAX_PER_IP = 20;
+const decodeVouchExchangeInput = Schema.decodeUnknownOption(ProfileSyncVouchExchangeInput);
+
+function extractVouchRequestRemoteIp(request: HttpServerRequest.HttpServerRequest): string {
+  try {
+    const rawIp = NodeHttpServerRequest.toIncomingMessage(request).socket?.remoteAddress;
+    if (typeof rawIp === "string" && rawIp.length > 0) {
+      return rawIp.startsWith("::ffff:") ? rawIp.slice("::ffff:".length) : rawIp;
+    }
+  } catch {
+    // Non-Node test requests fall back to HttpServerRequest.remoteAddress.
+  }
+  return Option.getOrElse(request.remoteAddress, () => "unknown");
+}
+
+/** Member-vouched client session exchange (`/api/profile-sync/vouch-exchange`); main listener only, never Tailscale Funnel. */
+export const layerProfileSyncVouchExchangeRoute = (() => {
+  const hitsByIp = new Map<string, Array<number>>();
+  return HttpRouter.add(
+    "POST",
+    PROFILE_SYNC_VOUCH_EXCHANGE_PATH,
+    Effect.gen(function* () {
+      if (yield* IsPublicRequest) {
+        return HttpServerResponse.text("Forbidden", { status: 403 });
+      }
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const nowMs = yield* Clock.currentTimeMillis;
+      const remoteIp = extractVouchRequestRemoteIp(request);
+      const recent = (hitsByIp.get(remoteIp) ?? []).filter(
+        (ts) => nowMs - ts < VOUCH_EXCHANGE_RATE_WINDOW_MS,
+      );
+      if (recent.length >= VOUCH_EXCHANGE_MAX_PER_IP) {
+        hitsByIp.set(remoteIp, recent);
+        return HttpServerResponse.text("Too many voucher exchange attempts.", { status: 429 });
+      }
+      recent.push(nowMs);
+      hitsByIp.set(remoteIp, recent);
+
+      const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
+      if (Option.isNone(profileSyncOpt)) {
+        return HttpServerResponse.text("Profile sync is not active.", { status: 404 });
+      }
+      const body = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
+      const decoded = decodeVouchExchangeInput(body);
+      if (Option.isNone(decoded)) {
+        return HttpServerResponse.text("Invalid voucher exchange payload.", { status: 400 });
+      }
+      const exchanged = yield* Effect.result(
+        profileSyncOpt.value.redeemSessionVoucher(decoded.value),
+      );
+      if (exchanged._tag === "Failure") {
+        const reason = exchanged.failure.reason;
+        const status =
+          reason === "not_in_profile"
+            ? 404
+            : reason === "policy_denied"
+              ? 403
+              : reason === "invalid_input" || reason === "member_not_found"
+                ? 401
+                : 500;
+        return HttpServerResponse.jsonUnsafe(
+          { error: reason, message: exchanged.failure.detail },
+          { status, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      return HttpServerResponse.jsonUnsafe(exchanged.success, {
+        status: 200,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }),
+  );
+})();

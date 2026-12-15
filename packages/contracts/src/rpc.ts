@@ -124,6 +124,7 @@ import {
   ProfileSyncApproveInput,
   ProfileSyncApproveResult,
   ProfileSyncAttentionResult,
+  ProfileSyncClientPrefsEvent,
   ProfileSyncCompleteJoinInput,
   ProfileSyncConfigureRelayInput,
   ProfileSyncConfigureRelayResult,
@@ -140,12 +141,15 @@ import {
   ProfileSyncLeaveInput,
   ProfileSyncLeaveResult,
   ProfileSyncListMachineOverridesResult,
+  ProfileSyncListMemberDigestsResult,
   ProfileSyncMachineOverrideResult,
   ProfileSyncMembersResult,
   ProfileSyncOfferRouteInput,
   ProfileSyncOfferRouteResult,
   ProfileSyncPendingApprovalsResult,
   ProfileSyncReadClientPrefsResult,
+  ProfileSyncReadClientPrefsV2Input,
+  ProfileSyncReadClientPrefsV2Result,
   ProfileSyncReconcileInput,
   ProfileSyncReconcileResult,
   ProfileSyncRejectApprovalInput,
@@ -169,10 +173,15 @@ import {
   ProfileSyncStartCleanEpochInput,
   ProfileSyncStartCleanEpochResult,
   ProfileSyncStatus,
+  ProfileSyncSubscribeClientPrefsInput,
   ProfileSyncTrustSkillOriginInput,
   ProfileSyncTrustSkillOriginResult,
+  ProfileSyncVouchClientSessionInput,
+  ProfileSyncVouchClientSessionResult,
   ProfileSyncWriteClientPrefsInput,
   ProfileSyncWriteClientPrefsResult,
+  ProfileSyncWriteClientPrefsV2Input,
+  ProfileSyncWriteClientPrefsV2Result,
   RepoBindingBindInput,
   RepoBindingError,
   RepoBindingRecord,
@@ -990,6 +999,11 @@ export const WS_METHODS = {
   profileSyncListMachineOverrides: "profileSync.listMachineOverrides",
   profileSyncReadClientPrefs: "profileSync.readClientPrefs",
   profileSyncWriteClientPrefs: "profileSync.writeClientPrefs",
+  profileSyncReadClientPrefsV2: "profileSync.readClientPrefsV2",
+  profileSyncWriteClientPrefsV2: "profileSync.writeClientPrefsV2",
+  profileSyncSubscribeClientPrefs: "profileSync.subscribeClientPrefs",
+  profileSyncListMemberDigests: "profileSync.listMemberDigests",
+  profileSyncVouchClientSession: "profileSync.vouchClientSession",
   profileSyncConfigureRelay: "profileSync.configureRelay",
   profileSyncExportBackup: "profileSync.exportBackup",
   profileSyncImportBackup: "profileSync.importBackup",
@@ -3455,6 +3469,37 @@ const WsProfileSyncWriteClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncWriteCli
   error: ProfileSyncRpcError,
 });
 
+const WsProfileSyncReadClientPrefsV2Rpc = Rpc.make(WS_METHODS.profileSyncReadClientPrefsV2, {
+  payload: ProfileSyncReadClientPrefsV2Input,
+  success: ProfileSyncReadClientPrefsV2Result,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncWriteClientPrefsV2Rpc = Rpc.make(WS_METHODS.profileSyncWriteClientPrefsV2, {
+  payload: ProfileSyncWriteClientPrefsV2Input,
+  success: ProfileSyncWriteClientPrefsV2Result,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncSubscribeClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncSubscribeClientPrefs, {
+  payload: ProfileSyncSubscribeClientPrefsInput,
+  success: ProfileSyncClientPrefsEvent,
+  error: ProfileSyncRpcError,
+  stream: true,
+});
+
+const WsProfileSyncListMemberDigestsRpc = Rpc.make(WS_METHODS.profileSyncListMemberDigests, {
+  payload: Schema.Struct({}),
+  success: ProfileSyncListMemberDigestsResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncVouchClientSessionRpc = Rpc.make(WS_METHODS.profileSyncVouchClientSession, {
+  payload: ProfileSyncVouchClientSessionInput,
+  success: ProfileSyncVouchClientSessionResult,
+  error: ProfileSyncRpcError,
+});
+
 const WsProfileSyncConfigureRelayRpc = Rpc.make(WS_METHODS.profileSyncConfigureRelay, {
   payload: ProfileSyncConfigureRelayInput,
   success: ProfileSyncConfigureRelayResult,
@@ -3978,6 +4023,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsProfileSyncListMachineOverridesRpc,
   WsProfileSyncReadClientPrefsRpc,
   WsProfileSyncWriteClientPrefsRpc,
+  WsProfileSyncReadClientPrefsV2Rpc,
+  WsProfileSyncWriteClientPrefsV2Rpc,
+  WsProfileSyncSubscribeClientPrefsRpc,
+  WsProfileSyncListMemberDigestsRpc,
+  WsProfileSyncVouchClientSessionRpc,
   WsProfileSyncConfigureRelayRpc,
   WsProfileSyncExportBackupRpc,
   WsProfileSyncImportBackupRpc,

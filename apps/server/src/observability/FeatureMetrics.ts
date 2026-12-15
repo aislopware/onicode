@@ -535,6 +535,9 @@ const PROFILE_SYNC_CLASS_B_NAMESPACES: ReadonlySet<string> = new Set([
 const PROFILE_SYNC_CLASS_A_NAMESPACES: ReadonlySet<string> = new Set([
   "settings",
   "client",
+  "client-pref",
+  "client-device",
+  "member-digest",
   "provider",
   "model-favorite",
   "model-pref",
@@ -792,6 +795,29 @@ export const profileSyncGrantRefreshGuard = counter(
   "Single-refresher MCP grant coordination decisions across synced machines.",
   {
     action: ["skipped_non_owner", "takeover", "epoch_rejected", "invalid_grant_deferred"],
+  },
+);
+
+export const profileSyncConvergenceMs = distribution(
+  "profile_sync.convergence_ms",
+  "millisecond",
+  "Observed end-to-end delivery latency from entry HLC wall time to peer merge.",
+  {
+    transport: ["direct", "ssh_offer", "blind_pipe", "relay"],
+  },
+);
+
+export const profileSyncSessionFallback = counter(
+  "profile_sync.session_fallback",
+  "Persistent session lifecycle fallbacks, tie-break supersessions, stale replacements, and planned reconnects.",
+  {
+    reason: [
+      "peer_legacy",
+      "upgrade_rejected",
+      "superseded",
+      "stale_replaced",
+      "planned_reconnect",
+    ],
   },
 );
 
@@ -1172,6 +1198,8 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncCoverage,
   profileSyncDriftRepaired,
   profileSyncGrantRefreshGuard,
+  profileSyncConvergenceMs,
+  profileSyncSessionFallback,
   vaultProviderLockedReads,
   vaultBrokerLifecycle,
   vaultBrokerOperations,

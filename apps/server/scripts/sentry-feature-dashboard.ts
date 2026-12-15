@@ -262,10 +262,13 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         ["action"],
         "bar",
       ),
+      widget("Profile sync convergence latency", FeatureMetrics.profileSyncConvergenceMs, [
+        "transport",
+      ]),
       widget(
-        "Vault provider locked reads",
-        FeatureMetrics.vaultProviderLockedReads,
-        ["providerKind", "outcome"],
+        "Profile sync session lifecycle",
+        FeatureMetrics.profileSyncSessionFallback,
+        ["reason"],
         "categorical_bar",
       ),
     ],
@@ -273,6 +276,12 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
   {
     title: `${DASHBOARD_TITLE}: Providers, Browser & Storage`,
     widgets: [
+      widget(
+        "Vault provider locked reads",
+        FeatureMetrics.vaultProviderLockedReads,
+        ["providerKind", "outcome"],
+        "categorical_bar",
+      ),
       widget(
         "Vault broker lifecycle",
         FeatureMetrics.vaultBrokerLifecycle,
@@ -371,6 +380,11 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         ["outcome"],
         "bar",
       ),
+    ],
+  },
+  {
+    title: `${DASHBOARD_TITLE}: Usage & Storage`,
+    widgets: [
       widget(
         "Usage cache SQLite migrations",
         FeatureMetrics.usageCacheMigration,

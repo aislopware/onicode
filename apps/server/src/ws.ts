@@ -5102,6 +5102,25 @@ export const layerWsRpc = (
               }),
             ),
           ),
+        [WS_METHODS.profileSyncReadClientPrefsV2]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.readClientPrefsV2(input))),
+        [WS_METHODS.profileSyncWriteClientPrefsV2]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.writeClientPrefsV2(input))),
+        [WS_METHODS.profileSyncSubscribeClientPrefs]: (input) =>
+          Stream.unwrap(
+            requireProfileSync.pipe(Effect.map((sync) => sync.subscribeClientPrefs(input))),
+          ),
+        [WS_METHODS.profileSyncListMemberDigests]: () =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.listMemberDigests())),
+        [WS_METHODS.profileSyncVouchClientSession]: (input) =>
+          requireProfileSync.pipe(
+            Effect.flatMap((sync) =>
+              sync.vouchClientSession(input, {
+                sessionId: currentSession.sessionId,
+                scopes: currentSession.scopes,
+              }),
+            ),
+          ),
         [WS_METHODS.profileSyncConfigureRelay]: (input) =>
           requireProfileSync.pipe(Effect.flatMap((sync) => sync.configureRelay(input))),
         [WS_METHODS.profileSyncExportBackup]: (input) =>

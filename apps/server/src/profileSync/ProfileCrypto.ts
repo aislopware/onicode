@@ -1,7 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Profile sync requires Node Ed25519, X25519, HKDF, AES-256-GCM, and scrypt.
 import * as NodeCrypto from "node:crypto";
 
-import { PROFILE_SYNC_ENVELOPE_VERSION, PROFILE_SYNC_SIGNATURE_DOMAINS } from "@onicode/contracts";
+import {
+  PROFILE_SYNC_ENVELOPE_VERSION,
+  PROFILE_SYNC_SIGNATURE_DOMAINS,
+  type ProfileSyncSessionVoucher,
+} from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -831,6 +835,43 @@ export function verifyRelayHead(
       return false;
     }
     return ed25519Verify(digest, sig, signPubKey);
+  } catch {
+    return false;
+  }
+}
+
+function sessionVoucherPreimageBytes(voucher: ProfileSyncSessionVoucher): Uint8Array {
+  const sortedScopes = [...voucher.scopes].sort(compareLex);
+  return concatBytes(
+    lp(PROFILE_SYNC_SIGNATURE_DOMAINS.sessionVoucher),
+    u32be(voucher.v),
+    lp(voucher.profileId),
+    lp(voucher.voucherMemberId),
+    lp(voucher.targetMemberId),
+    lp(voucher.targetEnvironmentId),
+    lp(voucher.nonce),
+    lp(voucher.clientLabel),
+    u32be(sortedScopes.length),
+    ...sortedScopes.map((scope) => lp(scope)),
+    u64be(voucher.issuedAtMs),
+    u64be(voucher.expiresAtMs),
+  );
+}
+
+export function signSessionVoucher(
+  voucher: ProfileSyncSessionVoucher,
+  signPrivDer: Uint8Array,
+): Uint8Array {
+  return ed25519Sign(sha256Bytes(sessionVoucherPreimageBytes(voucher)), signPrivDer);
+}
+
+export function verifySessionVoucher(
+  voucher: ProfileSyncSessionVoucher,
+  sig: Uint8Array,
+  signPubKey: Uint8Array | string,
+): boolean {
+  try {
+    return ed25519Verify(sha256Bytes(sessionVoucherPreimageBytes(voucher)), sig, signPubKey);
   } catch {
     return false;
   }
