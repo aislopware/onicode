@@ -19,7 +19,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@onicode/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@onicode/contracts";
 import {
   type NewThreadLink,
@@ -36,13 +39,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { newProjectId } from "~/lib/utils";
-import {
-  readProjects,
-  readThreadShells,
-  useProjects,
-  useThreadShells,
-  waitForProject,
-} from "~/state/entities";
+import { readProjects, readThreadShells, useProjects, waitForProject } from "~/state/entities";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
@@ -75,7 +72,7 @@ type LinkState =
 type LinkLaunch =
   | {
       readonly kind: "thread";
-      readonly thread: Pick<ReturnType<typeof useThreadShells>[number], "environmentId" | "id">;
+      readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "id">;
     }
   | { readonly kind: "draft"; readonly project: EnvironmentProject }
   | { readonly kind: "scratch" };
@@ -128,7 +125,6 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const ready = useAtomValue(allReachableShellsLiveAtom);
   const repositoryLookupPending = useAtomValue(pendingRepositoryLookupAtom);
   const projects = useProjects();
-  const threads = useThreadShells();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const handleNewThread = useNewThreadHandler();
@@ -143,7 +139,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const [launch, setLaunch] = useState<LinkLaunch | null>(null);
   const launchedRef = useRef<LinkLaunch | null>(null);
 
-  const recentProjects = () =>
+  const recentProjects = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
     sortScopedProjectsForSidebar(
       projects.filter((project) => project.isScratch !== true),
       threads,
@@ -151,8 +147,8 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     );
 
   const lastActiveEnvironmentId = () => {
-    let latest: (typeof threads)[number] | undefined;
-    for (const thread of threads) {
+    let latest: EnvironmentThreadShell | undefined;
+    for (const thread of readThreadShells()) {
       if (latest === undefined || thread.updatedAt > latest.updatedAt) latest = thread;
     }
     return latest?.environmentId ?? primaryEnvironmentId;
@@ -312,18 +308,16 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     await openDraft(project);
   };
 
+  const deciding = ready && state.status === "opening" && !started;
+  const decisionThreads = deciding ? readThreadShells() : [];
   const localPullRequestThread =
-    ready && link.kind === "pull-request"
-      ? findPromptLinkPullRequestThread(threads, link.pullRequest)
+    deciding && link.kind === "pull-request"
+      ? findPromptLinkPullRequestThread(decisionThreads, link.pullRequest)
       : undefined;
   // Mounted only while deciding, so "Open it again" asks the server again.
   const lookupProjects =
-    ready &&
-    state.status === "opening" &&
-    !started &&
-    link.kind === "pull-request" &&
-    localPullRequestThread === undefined
-      ? findPromptLinkProjects(recentProjects(), link.pullRequest.repository)
+    deciding && link.kind === "pull-request" && localPullRequestThread === undefined
+      ? findPromptLinkProjects(recentProjects(decisionThreads), link.pullRequest.repository)
       : [];
   const serverPullRequestThread = useAtomValue(
     link.kind === "pull-request" && lookupProjects.length > 0
@@ -337,13 +331,12 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       : NO_PULL_REQUEST_THREAD_LOOKUP,
   );
 
-  const deciding =
-    ready && serverPullRequestThread !== undefined && state.status === "opening" && !started;
+  const readyToDecide = deciding && serverPullRequestThread !== undefined;
   const linkRepository = link.kind === "new" ? link.repository : link.pullRequest.repository;
   const linkPullRequestThread = localPullRequestThread ?? serverPullRequestThread ?? undefined;
   const linkProject =
-    deciding && linkRepository !== null
-      ? findPromptLinkProjects(recentProjects(), linkRepository)[0]
+    readyToDecide && linkRepository !== null
+      ? findPromptLinkProjects(recentProjects(decisionThreads), linkRepository)[0]
       : undefined;
   // A project still being looked up may be the repository; decide once its lookup ends.
   const awaitingLookup =
@@ -351,7 +344,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     linkRepository !== null &&
     linkProject === undefined &&
     repositoryLookupPending;
-  if (deciding && !awaitingLookup) {
+  if (readyToDecide && !awaitingLookup) {
     setStarted(true);
     if (linkPullRequestThread !== undefined) {
       setState({ status: "opened" });
@@ -369,14 +362,16 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
 
   // A project's repository identity, or the PR's thread, can arrive after startup, so a decided
   // "missing" re-decides.
-  if (
-    ready &&
-    state.status === "missing-repository" &&
-    (localPullRequestThread !== undefined ||
-      findPromptLinkProjects(recentProjects(), state.repository).length > 0)
-  ) {
-    setStarted(false);
-    setState({ status: "opening" });
+  if (ready && state.status === "missing-repository") {
+    const missingThreads = readThreadShells();
+    if (
+      (link.kind === "pull-request" &&
+        findPromptLinkPullRequestThread(missingThreads, link.pullRequest) !== undefined) ||
+      findPromptLinkProjects(recentProjects(missingThreads), state.repository).length > 0
+    ) {
+      setStarted(false);
+      setState({ status: "opening" });
+    }
   }
 
   const runLaunch = useEffectEvent((next: LinkLaunch) => {

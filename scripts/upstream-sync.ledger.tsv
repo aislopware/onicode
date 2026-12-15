@@ -9854,3 +9854,4 @@ b689fa7a59	take	Ported 60s thread history timeout with remote link comment
 5667e59b3e	take	Ported review guide slow status polling; omitted mobile-nitro
 4013896636	skip	Already O(1) via coveredRunIds Set in ProviderTurnStartService.ts (with steering_restart & omittedResentUserMessageIds)
 6209863c32	take	Kept Onicode chevron muted color alongside dir={textDirection(title)}
+c731ea3235	take	Ported NewThreadLinkView live shell decoupling preserving awaitingLookup; keeping useThreadShells in entities.ts until Wave 125e removes ThreadGroupDialog caller
