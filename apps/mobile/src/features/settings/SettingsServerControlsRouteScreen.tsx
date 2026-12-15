@@ -228,11 +228,22 @@ function splitProfileSharedPatch(patch: ServerSettingsPatch): {
       serverSettingsKeysForPatch({ [key]: value } as ServerSettingsPatch),
     );
     const effectiveKeys = mappedKeys.length > 0 ? mappedKeys : [key as keyof ServerSettings];
+    const isSharedStorageCleanupValue =
+      key === "storageCleanup" &&
+      typeof value === "object" &&
+      value !== null &&
+      Object.keys(value as Record<string, unknown>).some(
+        (k) => (value as Record<string, unknown>)[k] !== undefined,
+      ) &&
+      Object.keys(value as Record<string, unknown>)
+        .filter((k) => (value as Record<string, unknown>)[k] !== undefined)
+        .every((k) => k !== "defaultsGraceUntil" && k !== "defaultsNoticeDismissed");
     if (
       effectiveKeys.every(
         (targetKey) =>
           Object.hasOwn(SERVER_SETTINGS_SYNC, targetKey) &&
-          SERVER_SETTINGS_SYNC[targetKey] === "shared",
+          (SERVER_SETTINGS_SYNC[targetKey] === "shared" ||
+            (targetKey === "storageCleanup" && isSharedStorageCleanupValue)),
       )
     ) {
       shared[key] = value;

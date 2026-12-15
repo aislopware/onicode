@@ -3945,4 +3945,130 @@ describe("ProfileSyncService", () => {
         ).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "Wave 1 end-to-end: rejectApproval hides until new execHash, Class B map deletions propagate, approveBatch/rejectBatch/revertEntry work, and isApplyingProjection is truthful",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({ environmentId: "env-w1-a", label: "Mac mini" });
+        const nodeB = yield* makeNode({ environmentId: "env-w1-b", label: "MacBook Pro" });
+
+        // isApplyingProjection starts false.
+        expect(yield* nodeA.sync.isApplyingProjection).toBe(false);
+
+        const mcpKeep = "linear" as McpServerName;
+        const mcpDrop = "temp-mcp" as McpServerName;
+        const tgKey = "tg-1" as keyof ServerSettings["textGenerators"];
+        const settingsA: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          mcpServers: {
+            [mcpKeep]: {
+              enabled: true,
+              transport: { type: "http", url: "https://mcp.linear.app/v1", headers: [] },
+            },
+            [mcpDrop]: {
+              enabled: true,
+              transport: { type: "http", url: "https://temp.example.com/mcp", headers: [] },
+            },
+          },
+          textGenerators: {
+            [tgKey]: {
+              kind: "openaiCompatible",
+              label: "Fast TG",
+              baseUrl: "https://api.openai.com/v1",
+              apiKey: "",
+              enabled: true,
+            } as ServerSettings["textGenerators"][keyof ServerSettings["textGenerators"]],
+          },
+        };
+        nodeA.setSettings(settingsA);
+        yield* nodeA.sync.createProfile({ profileName: "Wave 1 Fleet" });
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: settingsA,
+          explicitlyChangedKeys: new Set(["mcpServers", "textGenerators"]),
+        });
+        const candB = yield* nodeB.sync.prepareJoin();
+        const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+        yield* nodeB.sync.completeJoin(bundleB);
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        const pendingInitial = yield* nodeB.sync.pendingApprovals();
+        const pKeep = pendingInitial.find((p) => p.ns === "mcp" && p.key === "linear");
+        const pDrop = pendingInitial.find((p) => p.ns === "mcp" && p.key === "temp-mcp");
+        const pTg = pendingInitial.find((p) => p.ns === "text-generator" && p.key === "tg-1");
+        expect(pKeep).toBeDefined();
+        expect(pDrop).toBeDefined();
+        expect(pTg).toBeDefined();
+
+        // Batch approve linear + tg-1, and reject temp-mcp.
+        const batchRes = yield* nodeB.sync.approveBatch({
+          items: [
+            { ns: "mcp", key: "linear", execHash: pKeep!.execHash },
+            { ns: "text-generator", key: "tg-1", execHash: pTg!.execHash },
+          ],
+        });
+        expect(batchRes.approvedCount).toBe(2);
+        expect(batchRes.failedCount).toBe(0);
+        expect(nodeB.getSettings().mcpServers[mcpKeep]).toBeDefined();
+        expect(nodeB.getSettings().textGenerators[tgKey]).toBeDefined();
+
+        // Reject temp-mcp -> must disappear from pendingApprovals immediately!
+        const rejBatch = yield* nodeB.sync.rejectBatch({
+          items: [{ ns: "mcp", key: "temp-mcp", execHash: pDrop!.execHash }],
+        });
+        expect(rejBatch.rejectedCount).toBe(1);
+        expect(
+          (yield* nodeB.sync.pendingApprovals()).some(
+            (p) => p.ns === "mcp" && p.key === "temp-mcp",
+          ),
+        ).toBe(false);
+
+        // Update linear on Node A -> Node B approves v2 -> then revertEntry restores v1!
+        const settingsAV2: ServerSettings = {
+          ...settingsA,
+          mcpServers: {
+            [mcpKeep]: {
+              enabled: true,
+              transport: { type: "http", url: "https://mcp.linear.app/v2", headers: [] },
+            },
+          },
+          textGenerators: {},
+        };
+        nodeA.setSettings(settingsAV2);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: settingsAV2,
+          explicitlyChangedKeys: new Set(["mcpServers", "textGenerators"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        // Bug #2: deleted textGenerator `tg-1` was removed from Node B!
+        expect(nodeB.getSettings().textGenerators[tgKey]).toBeUndefined();
+
+        // Approve linear v2 on Node B.
+        const pKeepV2 = (yield* nodeB.sync.pendingApprovals()).find(
+          (p) => p.ns === "mcp" && p.key === "linear",
+        );
+        expect(pKeepV2).toBeDefined();
+        yield* nodeB.sync.approve({
+          ns: "mcp",
+          key: "linear",
+          execHash: pKeepV2!.execHash,
+        });
+        const linearTransportV2 = nodeB.getSettings().mcpServers[mcpKeep]?.transport;
+        expect(linearTransportV2?.type === "http" ? linearTransportV2.url : undefined).toBe(
+          "https://mcp.linear.app/v2",
+        );
+
+        // Revert linear -> restores v1 approval & re-projects v1!
+        const revertRes = yield* nodeB.sync.revertEntry({ ns: "mcp", key: "linear" });
+        expect(revertRes.reverted).toBe(true);
+        expect(revertRes.execHash).toBe(pKeep!.execHash);
+        const linearTransportV1 = nodeB.getSettings().mcpServers[mcpKeep]?.transport;
+        expect(linearTransportV1?.type === "http" ? linearTransportV1.url : undefined).toBe(
+          "https://mcp.linear.app/v1",
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

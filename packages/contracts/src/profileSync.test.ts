@@ -197,9 +197,11 @@ describe("profileSync contracts", () => {
       "defaultTheme",
       "defaultThemeSetAt",
       "defaultThreadEnvMode",
+      "disabledAgentMcpServers",
       "disabledSkills",
       "enableProviderUpdateChecks",
       "fallbackModelSelection",
+      "fastWorktreeCheckout",
       "favorites",
       "ghqCloneLayout",
       "githubStarPromptDismissed",
@@ -235,6 +237,7 @@ describe("profileSync contracts", () => {
       "usageModelFilter",
       "usagePriceOverrides",
       "workflowSkippedRunsKept",
+      "workflowsEnabled",
       "worktreeSubmodules",
     ] as const;
 
@@ -374,6 +377,18 @@ describe("profileSync contracts", () => {
     expect(SERVER_SETTINGS_SYNC.favorites).toBe("shared");
     expect(SERVER_SETTINGS_SYNC.githubStarPromptDismissed).toBe("shared");
     expect(SERVER_SETTINGS_SYNC.providerModelPreferences).toBe("shared");
+    expect(SERVER_SETTINGS_SYNC.storageCleanup).toBe("split");
+    for (const legacyKey of [
+      "worktreeCleanup",
+      "codeMode",
+      "linkedEnvironmentsEnabled",
+      "mcpGatewayEnabled",
+      "automaticGitFetchInterval",
+      "providerHealthRefreshInterval",
+      "backgroundActivityProfile",
+    ] as const) {
+      expect(SERVER_SETTINGS_SYNC[legacyKey]).toBe("legacy");
+    }
     expect(SERVER_SETTINGS_PATCH_TARGET_KEYS.setModelFavorites).toEqual(["favorites"]);
     expect(SERVER_SETTINGS_PATCH_TARGET_KEYS.setModelsHidden).toEqual(["providerModelPreferences"]);
     expect(SERVER_SETTINGS_PATCH_TARGET_KEYS.setProviderModelOrder).toEqual([

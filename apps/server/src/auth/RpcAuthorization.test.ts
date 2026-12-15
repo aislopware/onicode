@@ -1418,6 +1418,116 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
         });
       }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "enforces dynamic union of per-item scopes on profileSync.approveBatch, rejectBatch, and revertEntry",
+    () =>
+      Effect.gen(function* () {
+        const kept = new Set<string>([
+          WS_METHODS.profileSyncApproveBatch,
+          WS_METHODS.profileSyncRejectBatch,
+          WS_METHODS.profileSyncRevertEntry,
+        ]);
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<
+              keyof typeof RPC_REQUIRED_SCOPES,
+              | typeof WS_METHODS.profileSyncApproveBatch
+              | typeof WS_METHODS.profileSyncRejectBatch
+              | typeof WS_METHODS.profileSyncRevertEntry
+            > => !kept.has(tag),
+          ),
+        );
+        const handlers = Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.profileSyncApproveBatch, ({ items }) =>
+            Effect.succeed({
+              results: items.map((item) => ({
+                ns: item.ns,
+                key: item.key,
+                execHash: item.execHash,
+                ok: true,
+              })),
+              approvedCount: items.length,
+              failedCount: 0,
+            }),
+          ),
+          group.toLayerHandler(WS_METHODS.profileSyncRejectBatch, ({ items }) =>
+            Effect.succeed({
+              results: items.map((item) => ({
+                ns: item.ns,
+                key: item.key,
+                ok: true,
+              })),
+              rejectedCount: items.length,
+              failedCount: 0,
+            }),
+          ),
+          group.toLayerHandler(WS_METHODS.profileSyncRevertEntry, ({ ns, key }) =>
+            Effect.succeed({
+              reverted: true as const,
+              ns,
+              key,
+              execHash: "c".repeat(64),
+            }),
+          ),
+        );
+        const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+          );
+
+        // Mixed batch (workflow + mcp) requires terminal:operate + providers:manage + settings:write.
+        const mixedBatch = {
+          items: [
+            { ns: "workflow" as const, key: "deploy", execHash: "a".repeat(64) },
+            { ns: "mcp" as const, key: "linear", execHash: "b".repeat(64) },
+          ],
+        };
+        const missingSettings = yield* clientWith(
+          AuthTerminalOperateScope,
+          AuthProvidersManageScope,
+        );
+        expect(
+          yield* missingSettings[WS_METHODS.profileSyncApproveBatch](mixedBatch).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+        expect(
+          yield* missingSettings[WS_METHODS.profileSyncRejectBatch](mixedBatch).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+
+        const missingTerminal = yield* clientWith(AuthProvidersManageScope, AuthSettingsWriteScope);
+        expect(
+          yield* missingTerminal[WS_METHODS.profileSyncApproveBatch](mixedBatch).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+        expect(
+          yield* missingTerminal[WS_METHODS.profileSyncRevertEntry]({
+            ns: "workflow",
+            key: "deploy",
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+
+        const fullClient = yield* clientWith(
+          AuthTerminalOperateScope,
+          AuthProvidersManageScope,
+          AuthSettingsWriteScope,
+        );
+        expect(yield* fullClient[WS_METHODS.profileSyncApproveBatch](mixedBatch)).toMatchObject({
+          approvedCount: 2,
+          failedCount: 0,
+        });
+        expect(yield* fullClient[WS_METHODS.profileSyncRejectBatch](mixedBatch)).toMatchObject({
+          rejectedCount: 2,
+          failedCount: 0,
+        });
+        expect(
+          yield* fullClient[WS_METHODS.profileSyncRevertEntry]({
+            ns: "workflow",
+            key: "deploy",
+          }),
+        ).toMatchObject({ reverted: true });
+      }).pipe(Effect.scoped),
+  );
 });
 
 it.effect("requires provider management to run memory.tidy", () =>

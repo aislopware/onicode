@@ -42,12 +42,14 @@ import {
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
+  globalIdleCompaction,
   isManagedDriverAllowed,
   isManagedSettingPath,
   isSecretReference,
   managedCapabilityDenial,
   managedSyncMaxPluginBundleBytes,
   requiredScopesForProfileSyncApproval,
+  resolveProviderInstanceEnabled,
   withIdleCompaction,
 } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
@@ -282,6 +284,8 @@ export interface EvaluateProjectionInput {
   readonly managedPolicySummary?: ManagedPolicySummary | undefined;
   readonly shadowedNatives?: ReadonlyMap<string, NativeShadowState>;
   readonly approvals?: ReadonlyMap<string, ApprovalRecord>;
+  /** Local per-entry rejected approval hashes (`${ns}/${key}` -> rejected `execHash`, or `"*"` legacy). */
+  readonly rejectedApprovals?: ReadonlyMap<string, string>;
   readonly skillAutoAccepts?: ReadonlySet<string>;
   readonly clockOrEquivocationAlarmMemberIds?: ReadonlySet<string>;
   readonly localClockState?: "ok" | "ahead" | "behind_suspected";
@@ -291,6 +295,8 @@ export interface EvaluateProjectionResult {
   readonly held: ProfileSyncHeldReason | null;
   readonly execHash: string | null;
   readonly autoAcceptedSkillUpdate: boolean;
+  /** True when the current `execHash` was explicitly rejected locally (suppressed from pendingApprovals until changed). */
+  readonly rejectedByUser?: boolean;
 }
 
 function hasBlobAvailable(
@@ -624,7 +630,15 @@ export function evaluateProjectionDetailed(
       }
     }
 
-    return { held: "approval", execHash, autoAcceptedSkillUpdate: false };
+    const rejectedHash = input.rejectedApprovals?.get(`${entry.ns}/${entry.key}`);
+    const rejectedByUser =
+      rejectedHash !== undefined && (rejectedHash === execHash || rejectedHash === "*");
+    return {
+      held: "approval",
+      execHash,
+      autoAcceptedSkillUpdate: false,
+      ...(rejectedByUser ? { rejectedByUser: true } : {}),
+    };
   }
 
   // 12. Ready to materialize.
@@ -960,6 +974,29 @@ function sanitizeMcpTransportForSync(transport: McpServerTransport): McpServerTr
   };
 }
 
+export function sanitizeMcpProjectOverrideForSync(
+  override: McpServerProjectOverride,
+): McpServerProjectOverride | null {
+  if (override.repository !== undefined) return null;
+  if (override.transport === undefined) return null;
+  return {
+    enabled: override.enabled ?? true,
+    transport: sanitizeMcpTransportForSync(override.transport),
+  };
+}
+
+/** Strips strictly machine-local grace/notice fields from `storageCleanup`, keeping portable retention rules. */
+function sanitizeStorageCleanupForSync(
+  cleanup: ServerSettings["storageCleanup"],
+): Omit<ServerSettings["storageCleanup"], "defaultsGraceUntil" | "defaultsNoticeDismissed"> {
+  const {
+    defaultsGraceUntil: _grace,
+    defaultsNoticeDismissed: _notice,
+    ...portableRules
+  } = cleanup;
+  return portableRules;
+}
+
 function splitProviderInstanceForSync(
   instanceId: string,
   instance: ProviderInstanceConfig,
@@ -1012,8 +1049,13 @@ function splitProviderInstanceForSync(
     }
   }
 
+  const desiredEnabled = resolveProviderInstanceEnabled(instance);
   const shared: Record<string, unknown> = {
     driver: instance.driver,
+    desiredEnabled,
+    ...(instance.usageAccess === "allowed" || instance.usageAccess === "denied"
+      ? { usageAccess: instance.usageAccess }
+      : {}),
     ...(instance.displayName !== undefined ? { displayName: instance.displayName } : {}),
     ...(instance.accentColor !== undefined ? { accentColor: instance.accentColor } : {}),
     ...(Object.keys(sharedConfig).length > 0 ? { config: sharedConfig } : {}),
@@ -1281,7 +1323,7 @@ export function splitServerSettingsForSync(
   const items: Array<SyncableLedgerItem> = [];
 
   for (const [key, rule] of Object.entries(SERVER_SETTINGS_SYNC)) {
-    if (rule === "local") continue;
+    if (rule === "local" || rule === "legacy") continue;
     if (!shouldInclude(key)) continue;
 
     if (key === "favorites") {
@@ -1536,6 +1578,15 @@ export function splitServerSettingsForSync(
           payload: { otlpTracesUrl, otlpMetricsUrl, otlpLogsUrl },
         });
       }
+      continue;
+    }
+
+    if (key === "storageCleanup") {
+      items.push({
+        ns: "settings",
+        key: "storageCleanup",
+        payload: sanitizeStorageCleanupForSync(settings.storageCleanup),
+      });
     }
   }
 
@@ -1700,7 +1751,7 @@ export function extractSyncableServerSettings(
   const restrictToExplicit = input.explicitlyChangedKeys !== undefined;
   for (const key of Object.keys(SERVER_SETTINGS_SYNC)) {
     const rule = SERVER_SETTINGS_SYNC[key as keyof ServerSettings];
-    if (rule === "local") continue;
+    if (rule === "local" || rule === "legacy") continue;
     if (lockedSummary !== undefined && isManagedSettingPath(lockedSummary, key)) continue;
 
     if (restrictToExplicit) {
@@ -1964,6 +2015,7 @@ export interface ProjectEntriesInput {
   readonly machineOverrideKeys?: ReadonlySet<string>;
   readonly shadowedNatives?: ReadonlyMap<string, NativeShadowState>;
   readonly approvals?: ReadonlyMap<string, ApprovalRecord>;
+  readonly rejectedApprovals?: ReadonlyMap<string, string>;
   readonly skillAutoAccepts?: ReadonlySet<string>;
   readonly clockOrEquivocationAlarmMemberIds?: ReadonlySet<string>;
   readonly localClockState?: "ok" | "ahead" | "behind_suspected";
@@ -2088,6 +2140,10 @@ function mergeProviderInstanceSharedAndExec(
   if (shared !== undefined) {
     delete baseRecord.displayName;
     delete baseRecord.accentColor;
+    if (typeof shared.desiredEnabled === "boolean") {
+      // Remove any legacy config.enabled conflict so explicit desiredEnabled takes effect cleanly.
+      delete mergedConfig.enabled;
+    }
   }
   if (exec !== undefined || execDeleted) {
     delete baseRecord.environment;
@@ -2158,6 +2214,10 @@ function mergeProviderInstanceSharedAndExec(
   return {
     ...(baseRecord as Partial<ProviderInstanceConfig>),
     driver,
+    ...(typeof shared?.desiredEnabled === "boolean" ? { enabled: shared.desiredEnabled } : {}),
+    ...(shared?.usageAccess === "allowed" || shared?.usageAccess === "denied"
+      ? { usageAccess: shared.usageAccess }
+      : {}),
     ...(typeof shared?.displayName === "string" ? { displayName: shared.displayName } : {}),
     ...(typeof shared?.accentColor === "string" ? { accentColor: shared.accentColor } : {}),
     ...(mergedEnvironment !== undefined ? { environment: mergedEnvironment } : {}),
@@ -2332,6 +2392,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         managedPolicySummary: input.managedPolicySummary,
         ...(input.shadowedNatives !== undefined ? { shadowedNatives: input.shadowedNatives } : {}),
         ...(input.approvals !== undefined ? { approvals: input.approvals } : {}),
+        ...(input.rejectedApprovals !== undefined
+          ? { rejectedApprovals: input.rejectedApprovals }
+          : {}),
         ...(input.skillAutoAccepts !== undefined
           ? { skillAutoAccepts: input.skillAutoAccepts }
           : {}),
@@ -2345,7 +2408,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         heldEntries.push({ entry, reason: detail.held });
         heldByReason.set(detail.held, (heldByReason.get(detail.held) ?? 0) + 1);
         yield* clearAppliedHashIfPresent(entry.ns, entry.key);
-        if (detail.held === "approval") {
+        if (detail.held === "approval" && detail.rejectedByUser !== true) {
           const existingApproval = input.approvals?.get(`${entry.ns}/${entry.key}`);
           pendingApprovals.push(
             describePendingApproval(entry, roster, existingApproval, { allowSkillAutoAccept }),
@@ -2413,6 +2476,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     const mcpTransportByName = new Map<string, McpServerTransport | null>();
     const mcpSwitchByName = new Map<string, boolean>();
     const dirtyMcpNames = new Set<string>();
+    const deletedMcpNames = new Set<string>();
+    const deletedTextGeneratorIds = new Set<string>();
+    const deletedUsageSourceIds = new Set<string>();
+    const deletedSecretProviderIds = new Set<string>();
     const pendingMcpHashes: Array<PendingAppliedHash> = [];
 
     const favoritesMap = new Map<string, NonNullable<ServerSettings["favorites"]>[number]>();
@@ -2505,6 +2572,35 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           continue;
         }
         if (Object.hasOwn(SERVER_SETTINGS_SYNC, entry.key)) {
+          if (entry.key === "storageCleanup" && workingSettings !== null) {
+            const decodedCleanup = decodeSingleServerSetting("storageCleanup", payload);
+            if (Option.isNone(decodedCleanup)) {
+              yield* holdMalformedEntry(
+                entry,
+                'Settings value failed schema validation for "storageCleanup".',
+              );
+              continue;
+            }
+            const portableRules = sanitizeStorageCleanupForSync(
+              decodedCleanup.value as ServerSettings["storageCleanup"],
+            );
+            const currentCleanup =
+              workingSettings.storageCleanup as ServerSettings["storageCleanup"];
+            const mergedCleanup: ServerSettings["storageCleanup"] = {
+              ...portableRules,
+              ...(currentCleanup.defaultsGraceUntil !== undefined
+                ? { defaultsGraceUntil: currentCleanup.defaultsGraceUntil }
+                : {}),
+              ...(currentCleanup.defaultsNoticeDismissed !== undefined
+                ? { defaultsNoticeDismissed: currentCleanup.defaultsNoticeDismissed }
+                : {}),
+            };
+            settingsPatch.storageCleanup = mergedCleanup;
+            workingSettings.storageCleanup = mergedCleanup;
+            settingsMutated = true;
+            pendingSettingsAppliedHashes.push(hashRecord);
+            continue;
+          }
           if (SERVER_SETTINGS_SYNC[entry.key as keyof ServerSettings] === "shared") {
             const decodedField = decodeSingleServerSetting(
               entry.key as keyof ServerSettings,
@@ -2888,6 +2984,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         };
         if (entry.deleted > 0) {
           delete nextMap[entry.key];
+          deletedTextGeneratorIds.add(entry.key);
         } else {
           const decodedGen = decodeTextGeneratorOption(payload);
           if (Option.isNone(decodedGen)) {
@@ -2896,6 +2993,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           }
           const prevGen = currentMap[entry.key as ProviderInstanceId];
           const incomingGen = decodedGen.value;
+          deletedTextGeneratorIds.delete(entry.key);
           nextMap[entry.key] =
             prevGen !== undefined &&
             incomingGen.apiKey === "" &&
@@ -2907,7 +3005,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               : incomingGen;
         }
         const typedMap = nextMap as ServerSettings["textGenerators"];
-        settingsPatch.textGenerators = typedMap;
+        const patchMap: Record<string, unknown> = { ...typedMap };
+        for (const removedId of deletedTextGeneratorIds) {
+          if (!Object.hasOwn(patchMap, removedId)) {
+            patchMap[removedId] = null;
+          }
+        }
+        settingsPatch.textGenerators = patchMap;
         workingSettings.textGenerators = typedMap;
         settingsMutated = true;
         pendingSettingsAppliedHashes.push(hashRecord);
@@ -2932,6 +3036,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         > = { ...currentMap };
         if (entry.deleted > 0) {
           delete nextMap[entry.key];
+          deletedUsageSourceIds.add(entry.key);
         } else {
           const decodedSource = decodeUsageLimitSourceOption(payload);
           if (Option.isNone(decodedSource)) {
@@ -2942,6 +3047,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           const incomingSource = decodedSource.value;
           const prevRec = prevSource as Record<string, unknown> | undefined;
           const incRec = incomingSource as Record<string, unknown>;
+          deletedUsageSourceIds.delete(entry.key);
           nextMap[entry.key] =
             prevRec !== undefined &&
             incRec.managementKey === "" &&
@@ -2955,7 +3061,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               : incomingSource;
         }
         const typedMap = nextMap as ServerSettings["usageLimitSources"];
-        settingsPatch.usageLimitSources = typedMap;
+        const patchMap: Record<string, unknown> = { ...typedMap };
+        for (const removedId of deletedUsageSourceIds) {
+          if (!Object.hasOwn(patchMap, removedId)) {
+            patchMap[removedId] = null;
+          }
+        }
+        settingsPatch.usageLimitSources = patchMap;
         workingSettings.usageLimitSources = typedMap;
         settingsMutated = true;
         pendingSettingsAppliedHashes.push(hashRecord);
@@ -2980,6 +3092,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         > = { ...currentMap };
         if (entry.deleted > 0) {
           delete nextMap[entry.key];
+          deletedSecretProviderIds.add(entry.key);
         } else {
           const sanitized = sanitizeSecretProviderForSync(payload);
           const decodedProvider =
@@ -2988,10 +3101,17 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             yield* holdMalformedEntry(entry, "Invalid or unsafe secret-provider payload.");
             continue;
           }
+          deletedSecretProviderIds.delete(entry.key);
           nextMap[entry.key] = decodedProvider.value;
         }
         const typedMap = nextMap as ServerSettings["secretProviders"];
-        settingsPatch.secretProviders = typedMap;
+        const patchMap: Record<string, unknown> = { ...typedMap };
+        for (const removedId of deletedSecretProviderIds) {
+          if (!Object.hasOwn(patchMap, removedId)) {
+            patchMap[removedId] = null;
+          }
+        }
+        settingsPatch.secretProviders = patchMap;
         workingSettings.secretProviders = typedMap;
         settingsMutated = true;
         pendingSettingsAppliedHashes.push(hashRecord);
@@ -3751,8 +3871,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             const transport = mcpTransportByName.get(name);
             if (transport === null || transport === undefined) {
               delete nextMcp[name];
+              deletedMcpNames.add(name);
             } else {
               const existing = nextMcp[name];
+              deletedMcpNames.delete(name);
               nextMcp[name] = {
                 enabled: mcpSwitchByName.get(name) ?? existing?.enabled ?? true,
                 transport,
@@ -3774,7 +3896,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           currentSettings !== null
             ? preserveLocalMcpSecretsOnSync(currentSettings, candidateSettings)
             : candidateSettings;
-        settingsPatch.mcpServers = nextSettings.mcpServers;
+        const mcpPatchMap: Record<string, unknown> = { ...nextSettings.mcpServers };
+        for (const removedName of deletedMcpNames) {
+          if (!Object.hasOwn(mcpPatchMap, removedName)) {
+            mcpPatchMap[removedName] = null;
+          }
+        }
+        settingsPatch.mcpServers = mcpPatchMap;
         settingsMutated = true;
         pendingSettingsAppliedHashes.push(...pendingMcpHashes);
       }
@@ -3836,7 +3964,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           }
           const typedKey = key as keyof ServerSettings;
           const defaultVal =
-            key === "idleCompaction" ? "beforeCacheExpires" : DEFAULT_SERVER_SETTINGS[typedKey];
+            key === "idleCompaction"
+              ? globalIdleCompaction(DEFAULT_SERVER_SETTINGS)
+              : DEFAULT_SERVER_SETTINGS[typedKey];
           if (!Equal.equals(nextSettings[typedKey], defaultVal)) {
             if (
               (key === "providerPools" ||
@@ -3855,6 +3985,36 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               settingsPatch[typedKey] = defaultVal;
             }
             (nextSettings as Record<string, unknown>)[typedKey] = defaultVal;
+            settingsMutated = true;
+          }
+        }
+
+        // Reset unlisted portable `storageCleanup` retention rules while preserving local grace/notice flags.
+        if (
+          !presentSettingKeys.has("storageCleanup") &&
+          !overrides.has("settings/storageCleanup") &&
+          !(
+            input.managedPolicySummary !== undefined &&
+            isManagedSettingPath(input.managedPolicySummary, "storageCleanup")
+          )
+        ) {
+          const defaultRules = sanitizeStorageCleanupForSync(
+            DEFAULT_SERVER_SETTINGS.storageCleanup,
+          );
+          const currentCleanup = nextSettings.storageCleanup;
+          const currentRules = sanitizeStorageCleanupForSync(currentCleanup);
+          if (!Equal.equals(currentRules, defaultRules)) {
+            const mergedCleanup: ServerSettings["storageCleanup"] = {
+              ...defaultRules,
+              ...(currentCleanup.defaultsGraceUntil !== undefined
+                ? { defaultsGraceUntil: currentCleanup.defaultsGraceUntil }
+                : {}),
+              ...(currentCleanup.defaultsNoticeDismissed !== undefined
+                ? { defaultsNoticeDismissed: currentCleanup.defaultsNoticeDismissed }
+                : {}),
+            };
+            settingsPatch.storageCleanup = mergedCleanup;
+            nextSettings = { ...nextSettings, storageCleanup: mergedCleanup };
             settingsMutated = true;
           }
         }

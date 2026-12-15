@@ -320,6 +320,32 @@ function discoveryFrom(
   };
 }
 
+export interface McpOAuthSyncCoordinatorShape {
+  /** Whether this host is the single refresher owner that should arm proactive `refreshAhead`. */
+  readonly shouldArmBackgroundRefresh: (secretKey: string) => Effect.Effect<boolean>;
+  /**
+   * Before a non-owner attempts an on-demand refresh, decides whether takeover is allowed
+   * (e.g. token expired and refresher owner unreachable past the grace window) or deferred.
+   */
+  readonly beforeOnDemandRefresh: (input: {
+    readonly secretKey: string;
+    readonly expiredMsAgo: number;
+    readonly refused: boolean;
+  }) => Effect.Effect<"allow" | "defer">;
+  /** Called after this host completes a sign-in or refresh so Profile Sync publishes with updated epoch. */
+  readonly onGrantRefreshed: (secretKey: string, tookOver: boolean) => Effect.Effect<void>;
+  /**
+   * Called when upstream terminally rejects a refresh (`invalid_grant`). Returns `false` for
+   * non-owners so a stale local refresh attempt cannot wipe a grant the owner already rotated.
+   */
+  readonly allowForgetOnRejectedRefresh: (secretKey: string) => Effect.Effect<boolean>;
+}
+
+export class McpOAuthSyncCoordinator extends Context.Service<
+  McpOAuthSyncCoordinator,
+  McpOAuthSyncCoordinatorShape
+>()("onicode/mcp/McpClientOAuth/McpOAuthSyncCoordinator") {}
+
 export class McpClientOAuth extends Context.Service<
   McpClientOAuth,
   {
@@ -355,6 +381,7 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const secretResolverOpt = yield* Effect.serviceOption(SecretResolver.SecretResolver);
+  const syncCoordinatorOpt = yield* Effect.serviceOption(McpOAuthSyncCoordinator);
   const resolveServerClientSecret = Effect.fnUntraced(function* (server: ResolvedMcpServer) {
     if (
       Option.isNone(secretResolverOpt) ||
@@ -861,6 +888,9 @@ const make = Effect.gen(function* () {
         unsaved.delete(key);
         // A newer sign-in may have started while this one saved; leave its attempt alone.
         if (pending.get(key) === attempt) pending.delete(key);
+        if (Option.isSome(syncCoordinatorOpt)) {
+          yield* syncCoordinatorOpt.value.onGrantRefreshed(key, true).pipe(Effect.ignore);
+        }
         yield* keepFreshLocked(key, server, grant, { replace: true, fromBackground: false });
       }),
     );
@@ -933,6 +963,36 @@ const make = Effect.gen(function* () {
               return { _tag: "none", usable: undefined } satisfies TokenResolution;
             }
             const refreshToken = token.refreshToken;
+            let tookOverRefresh = false;
+            if (Option.isSome(syncCoordinatorOpt)) {
+              const isOwner = yield* syncCoordinatorOpt.value
+                .shouldArmBackgroundRefresh(key)
+                .pipe(Effect.orElseSucceed(() => true));
+              if (!isOwner) {
+                const expiredMsAgo =
+                  token.expiresAt !== undefined ? Math.max(0, now - token.expiresAt) : 0;
+                const decision = yield* syncCoordinatorOpt.value
+                  .beforeOnDemandRefresh({
+                    secretKey: key,
+                    expiredMsAgo,
+                    refused: rejected,
+                  })
+                  .pipe(Effect.orElseSucceed(() => "defer" as const));
+                if (decision === "defer") {
+                  const usable =
+                    !rejected && token.expiresAt !== undefined && token.expiresAt > now
+                      ? token
+                      : undefined;
+                  yield* keepFreshLocked(key, server, undefined, { fromBackground });
+                  return {
+                    _tag: "transientFailure",
+                    usable,
+                    grantId: undefined,
+                  } satisfies TokenResolution;
+                }
+                tookOverRefresh = true;
+              }
+            }
             const resolvedServer = yield* resolveServerClientSecret(server);
             // A caller that stops must not abandon a refresh between the issuer rotating the
             // grant and its save. Waiting for the lock or secret resolver stays interruptible,
@@ -958,6 +1018,22 @@ const make = Effect.gen(function* () {
                     : undefined;
                 // Only a refused grant is forgotten; an outage keeps it for the next try.
                 if (refreshed.failure.rejected === true) {
+                  const allowForget = Option.isSome(syncCoordinatorOpt)
+                    ? yield* syncCoordinatorOpt.value
+                        .allowForgetOnRejectedRefresh(key)
+                        .pipe(Effect.orElseSucceed(() => true))
+                    : true;
+                  if (!allowForget) {
+                    yield* FeatureMetrics.count(FeatureMetrics.profileSyncGrantRefreshGuard, {
+                      action: "invalid_grant_deferred",
+                    });
+                    yield* keepFreshLocked(key, server, undefined, { fromBackground });
+                    return {
+                      _tag: "transientFailure",
+                      usable,
+                      grantId: undefined,
+                    } satisfies TokenResolution;
+                  }
                   if (usable === undefined) {
                     yield* forget(server);
                   } else {
@@ -1010,6 +1086,11 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
+              if (Option.isSome(syncCoordinatorOpt)) {
+                yield* syncCoordinatorOpt.value
+                  .onGrantRefreshed(key, tookOverRefresh)
+                  .pipe(Effect.ignore);
+              }
               const grantId = yield* keepFreshLocked(key, server, next, {
                 replace: true,
                 fromBackground,
@@ -1080,6 +1161,93 @@ const make = Effect.gen(function* () {
         return (
           options.fromBackground ? Effect.void : FiberMap.remove(backgroundRefreshes, key)
         ).pipe(Effect.as(undefined));
+      }
+      if (Option.isSome(syncCoordinatorOpt)) {
+        return Effect.gen(function* () {
+          const isOwner = yield* syncCoordinatorOpt.value
+            .shouldArmBackgroundRefresh(key)
+            .pipe(Effect.orElseSucceed(() => true));
+          if (!isOwner) {
+            backgroundGrants.delete(key);
+            if (!options.fromBackground) {
+              yield* FiberMap.remove(backgroundRefreshes, key);
+            }
+            yield* FeatureMetrics.count(FeatureMetrics.profileSyncGrantRefreshGuard, {
+              action: "skipped_non_owner",
+            });
+            return undefined;
+          }
+          if (options.fromBackground) {
+            const retrying = initialFailures > 0;
+            if (
+              existing !== undefined &&
+              existing.expiresAt === token.expiresAt &&
+              !options.replace
+            ) {
+              const refusedAccessToken = retrying
+                ? (options.refusedAccessToken ?? existing.refusedAccessToken)
+                : undefined;
+              backgroundGrants.set(key, {
+                server,
+                expiresAt: existing.expiresAt,
+                grantId: existing.grantId,
+                retrying,
+                ...(refusedAccessToken === undefined ? {} : { refusedAccessToken }),
+              });
+              return existing.grantId;
+            }
+            const grantId = ++nextGrantId;
+            backgroundGrants.set(key, {
+              server,
+              expiresAt: token.expiresAt,
+              grantId,
+              retrying,
+              ...(retrying && options.refusedAccessToken !== undefined
+                ? { refusedAccessToken: options.refusedAccessToken }
+                : {}),
+            });
+            return grantId;
+          }
+          const shouldRearmForRetry =
+            initialFailures > 0 && existing !== undefined && !existing.retrying;
+          if (
+            existing !== undefined &&
+            existing.expiresAt === token.expiresAt &&
+            !options.replace &&
+            !shouldRearmForRetry
+          ) {
+            const refusedAccessToken =
+              options.refusedAccessToken ??
+              (existing.refusedAccessToken === token.accessToken
+                ? existing.refusedAccessToken
+                : undefined);
+            backgroundGrants.set(key, {
+              server,
+              expiresAt: existing.expiresAt,
+              grantId: existing.grantId,
+              retrying: existing.retrying,
+              ...(refusedAccessToken === undefined ? {} : { refusedAccessToken }),
+            });
+            return existing.grantId;
+          }
+          const grantId = ++nextGrantId;
+          const retrying = initialFailures > 0;
+          backgroundGrants.set(key, {
+            server,
+            expiresAt: token.expiresAt,
+            grantId,
+            retrying,
+            ...(retrying && options.refusedAccessToken !== undefined
+              ? { refusedAccessToken: options.refusedAccessToken }
+              : {}),
+          });
+          yield* FiberMap.run(
+            backgroundRefreshes,
+            key,
+            refreshAhead(key, grantId, token.expiresAt, initialFailures),
+          );
+          return grantId;
+        });
       }
       if (options.fromBackground) {
         const retrying = initialFailures > 0;

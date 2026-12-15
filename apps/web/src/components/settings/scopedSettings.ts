@@ -475,6 +475,18 @@ export function planScopedSettingsPatch(
               const targetServerKeys = Array.from(serverSettingsKeysForPatch(serverPatch));
               const effectiveServerKeys =
                 targetServerKeys.length > 0 ? targetServerKeys : serverKeys;
+              const isSharedStorageCleanupPatch = (
+                patchValue: ServerSettingsPatch["storageCleanup"],
+              ): boolean => {
+                if (!patchValue || typeof patchValue !== "object") return false;
+                const keys = Object.keys(patchValue).filter(
+                  (k) => (patchValue as Record<string, unknown>)[k] !== undefined,
+                );
+                return (
+                  keys.length > 0 &&
+                  keys.every((k) => k !== "defaultsGraceUntil" && k !== "defaultsNoticeDismissed")
+                );
+              };
               const allSharedKeys =
                 scope.kind === "all" &&
                 options?.profileIdByEnvironment !== undefined &&
@@ -482,7 +494,9 @@ export function planScopedSettingsPatch(
                 effectiveServerKeys.every(
                   (key) =>
                     Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
-                    SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared",
+                    (SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared" ||
+                      (key === "storageCleanup" &&
+                        isSharedStorageCleanupPatch(serverPatch.storageCleanup))),
                 );
               // Write once per Sync Profile via a writable non-overridden member so server sync propagates.
               // If every connected writable member in a profile overrides the key locally, write to each
