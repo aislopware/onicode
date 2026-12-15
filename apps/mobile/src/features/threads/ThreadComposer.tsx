@@ -348,6 +348,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
+  const acceptedSuggestionRef = useRef<string | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
@@ -1306,6 +1307,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     onChangeDraftMessage(nextText);
                     if (acceptedSuggestion) {
                       const end = offeredPromptSuggestion.length;
+                      // The typed space's caret is reported next and would be paired with the suggestion.
+                      acceptedSuggestionRef.current = offeredPromptSuggestion;
                       // UIKit places its caret after the typed space once this edit returns.
                       requestAnimationFrame(() =>
                         inputRef.current?.setSelection({ start: end, end }),
@@ -1322,7 +1325,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       );
                     }
                   }}
-                  onSelectionChange={composerMenu.onSelectionChange}
+                  onSelectionChange={(selection) => {
+                    const accepted = acceptedSuggestionRef.current;
+                    acceptedSuggestionRef.current = null;
+                    if (accepted === null) {
+                      composerMenu.onSelectionChange(selection);
+                      return;
+                    }
+                    const caret = { start: accepted.length, end: accepted.length };
+                    rememberComposerDraftSelection(composerDraftKey, accepted, caret);
+                    composerMenu.onSelectionChange(caret);
+                  }}
                   onPasteImages={(uris) => {
                     if (isEditorLocked) return;
                     void nativeImageSubmit.pasteImages(uris);
