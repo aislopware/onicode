@@ -264,7 +264,7 @@ effectIt.live("transcribes chunked audio longer than five minutes", () =>
         }),
       );
       expect(response.status).toBe(200);
-      expect(transcribe).toHaveBeenCalledWith(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      expect(transcribe).toHaveBeenCalledWith(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "float32");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, dependencies)));
   }),
 );
@@ -561,6 +561,7 @@ effectIt.effect.each([
         expect(transcribe).toHaveBeenCalledWith(
           new Uint8Array(3),
           DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          "float32",
         );
       }
       expect(response.status).toBe(400);

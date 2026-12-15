@@ -1,10 +1,15 @@
 import { useSyncExternalStore } from "react";
 
+import { isMacPlatform } from "../lib/utils";
+
 const emptyLocales: readonly string[] = [];
 let locales = emptyLocales;
 let settled = false;
 let probe: Promise<void> | undefined;
 const listeners = new Set<() => void>();
+
+// Apple Speech exists only on macOS, so other hosts never ask the desktop app for it.
+const isMacHost = () => isMacPlatform(navigator.platform);
 
 export function readAppleSpeechLocales() {
   return locales;
@@ -25,26 +30,27 @@ export function resolveAppleSpeechLocale(
 }
 
 export function probeAppleSpeechLocales() {
-  if (!settled && !probe && window.desktopBridge?.appleSpeech) {
-    probe = window.desktopBridge.appleSpeech
-      .supportedLocales()
-      .then((value) => {
-        if (value === null) return;
-        settled = true;
-        if (value.length === 0) return;
-        locales = value;
-        listeners.forEach((notify) => notify());
-      })
-      .catch(() => {})
-      .finally(() => {
-        probe = undefined;
-      });
-  }
+  if (!isMacHost() || settled || probe || !window.desktopBridge?.appleSpeech) return probe;
+  probe = window.desktopBridge.appleSpeech
+    .supportedLocales()
+    .then((value) => {
+      if (value === null) return;
+      settled = true;
+      window.removeEventListener("focus", probeAppleSpeechLocales);
+      if (value.length === 0) return;
+      locales = value;
+      listeners.forEach((notify) => notify());
+    })
+    .catch(() => {})
+    .finally(() => {
+      probe = undefined;
+    });
   return probe;
 }
 
 function subscribe(listener: () => void) {
-  if (listeners.size === 0) window.addEventListener("focus", probeAppleSpeechLocales);
+  if (listeners.size === 0 && !settled && isMacHost())
+    window.addEventListener("focus", probeAppleSpeechLocales);
   listeners.add(listener);
   probeAppleSpeechLocales();
   return () => {

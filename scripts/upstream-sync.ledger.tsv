@@ -9687,3 +9687,4 @@ ff03ae0bbe	take	perf(web): skip PDF highlight scans when Find is empty (#55937)
 48e01e82be	skip	Removed apps/mobile-nitro only; classic RN attachment tests do not call vi.resetModules()
 318b6bcd52	take	fix(web): items renumbered to 10 keep their nested items in the composer's sent Markdown (#55966)
 4eb8da9655	take	Resolve cd ~/folder file links preserving Onicode literalDirectories
+082ecd49f7	take	Voice dictation perf optimizations preserving oni-speech-reply, bounded CPU replay, PROBE_RETRY, and omitting mobile-nitro
