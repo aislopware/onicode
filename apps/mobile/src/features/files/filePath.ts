@@ -8,6 +8,8 @@ import {
 import {
   filePreviewKind,
   isWorkspaceAudioPreviewPath,
+  isWorkspaceBrowserPreviewPath,
+  isWorkspaceImagePreviewPath,
   isWorkspaceVideoPreviewPath,
 } from "@onicode/shared/filePreview";
 
@@ -135,6 +137,37 @@ export function isZipPreviewFile(path: string): boolean {
 
 export function isEpubPreviewFile(path: string): boolean {
   return filePreviewKind({ name: path }) === "epub";
+}
+
+export type WorkspaceFileViewMode = "preview" | "source";
+
+export function defaultWorkspaceFileViewMode(input: {
+  readonly relativePath: string | null;
+  readonly targetLine?: number | null;
+  readonly platform?: string;
+}): WorkspaceFileViewMode {
+  const path = input.relativePath;
+  if (path === null) {
+    return "source";
+  }
+  if (
+    input.targetLine !== undefined &&
+    input.targetLine !== null &&
+    (isMarkdownPreviewFile(path) ||
+      filePreviewDelimiter({ name: path }) !== null ||
+      filePreviewKind({ name: path }) === "html")
+  ) {
+    return "source";
+  }
+  return isMarkdownPreviewFile(path) ||
+    isWorkspaceBrowserPreviewPath(path) ||
+    isWorkspaceImagePreviewPath(path) ||
+    isVideoPreviewFile(path) ||
+    isAudioPreviewFile(path, input.platform) ||
+    isEpubPreviewFile(path) ||
+    filePreviewDelimiter({ name: path }) !== null
+    ? "preview"
+    : "source";
 }
 
 export function workspacePreviewUri(
