@@ -2120,7 +2120,7 @@ export const layer: Layer.Layer<
         );
         stoppedTasks = pendingStoppedDelegatedTasks({ ...history, subagents });
       }
-      const restartNote = [
+      const turnContext = [
         previousTurnInterruptedOnFailure({
           run,
           runs: projection.runs,
@@ -2399,7 +2399,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
               attachments: promptAttachments,
               providerThread:
                 usageEstimated && usage != null
@@ -3655,7 +3655,7 @@ export const layer: Layer.Layer<
             turnInput.resume === true &&
             delivery.context === "" &&
             sideChatContext === "" &&
-            restartNote === "" &&
+            turnContext === "" &&
             missedAttachments.length === 0;
           const inheritedInstructions =
             forkInheritedInstructions !== undefined &&
@@ -3689,7 +3689,7 @@ export const layer: Layer.Layer<
                   );
           const instructionsPlan = instructionsDelivery?.plan ?? { type: "none" as const };
           const instructionsBlock = instructionsPlan.type === "send" ? instructionsPlan.block : "";
-          const context = [instructionsBlock, delivery.context, sideChatContext, restartNote]
+          const context = [instructionsBlock, delivery.context, sideChatContext, turnContext]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3983,7 +3983,7 @@ export const layer: Layer.Layer<
         retryHandoff.handoffs.length === 0 &&
         retryHandoff.attachments.length === 0 &&
         sideChatHandoff === undefined &&
-        restartNote === "" &&
+        turnContext === "" &&
         !noteContinuation &&
         !instructionsTurn.mayDeliver
           ? session
