@@ -9778,3 +9778,4 @@ eab2c642e1	take	test(web): keybindings search test resolves messages with mSourc
 95eb69cd04	take	Renumbered WorkflowStepThreadIndex to migration 179 (next_free=180 after origin/main 171-178 merge)
 7093fa2887	skip	Zero-diff revert pair with Wave 129 #4314 (b526409b39); origin/main already post-revert (a154aa7192)
 31bb356553	take	fix(shared): read aloud handles long paragraphs without overflowing the call stack (#56150)
+96c2b8aafe	take	Ported indefinite MCP snooze preserving oni_thread_organize and 6-key agentContextBudget.json
