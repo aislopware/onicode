@@ -9484,3 +9484,4 @@ f5019b8c8a	take	Ported deferred-restart remote update takeover keeping Onicode s
 60bcac9083	take	Ported composer Home/End scroll-to-conversation-ends preserving gapJournal cleanup in threads.ts and try/finally hold release in useTimelineFollow.ts
 440dcb7aec	take	Ported retired-setting copy with Onicode branding and re-hashed 11-locale web i18n key dc82fe53ac351523
 1f7e8bed66	skip	Revert Pair B: bit-for-bit reverted by #3958 (8a6dda0df6c) together with #3763
+54189b6568	take	Ported nested submodule checkpoint fix preserving submodule pin test in CheckpointCaptureService.test.ts
