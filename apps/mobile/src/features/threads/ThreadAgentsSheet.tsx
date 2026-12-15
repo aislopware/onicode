@@ -21,7 +21,7 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 import { deriveSubagentElapsedMs } from "@onicode/shared/orchestrationTiming";
-import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
+import { formatDuration, formatLiveDuration } from "@onicode/shared/orchestrationTimingCopy";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
@@ -51,7 +51,7 @@ import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { SubagentMetadataSegments } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { agentBranchConnectors, resolveSubagentRowPresentation } from "./threadAgentsPresentation";
-import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -544,7 +544,10 @@ function useSubagentElapsed(
   tickSeconds: boolean,
 ): string | null {
   const running = isOrchestrationV2WorkActive(timing.status);
-  const nowMs = useVisibleSecondClock(tickSeconds && running);
+  const nowMs = useVisibleElapsedClock(
+    tickSeconds && running && timing.startedAt ? DateTime.toEpochMillis(timing.startedAt) : null,
+    environmentId,
+  );
   const messages = useMessages();
   const elapsedMs = deriveSubagentElapsedMs(
     {
@@ -555,5 +558,6 @@ function useSubagentElapsed(
     },
     toServerClock(environmentId, nowMs),
   );
-  return elapsedMs === null || elapsedMs === 0 ? null : formatDuration(elapsedMs, messages);
+  if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
+  return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);
 }

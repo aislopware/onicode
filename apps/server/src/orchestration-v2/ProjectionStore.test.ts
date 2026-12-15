@@ -39,14 +39,17 @@ import {
   isLiveSubagentShell,
   isListedThreadLineage,
 } from "@onicode/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -76,6 +79,14 @@ import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
+import {
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "./testkit/PersistenceFixtures.ts";
 
 declare module "node:sqlite" {
   interface StatementSync {
@@ -339,6 +350,105 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
 
   return threadId;
 });
+
+it.effect("loads a shell snapshot while the writer connection is occupied", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "shell-reader-" });
+    const database = SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite"));
+    const projectionLayer = ProjectionStore.layer.pipe(
+      Layer.provide(NodeCrypto.layerDigest),
+      Layer.provideMerge(database),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const writer = yield* sql
+        .withTransaction(
+          sql`SELECT 1`.pipe(
+            Effect.andThen(Deferred.succeed(held, undefined)),
+            Effect.andThen(Deferred.await(release)),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(held);
+      const snapshot = yield* projections.getShellSnapshot();
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(writer);
+      assert.deepEqual(snapshot.threads, []);
+    }).pipe(Effect.provide(projectionLayer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("getRuntimeRecoveryProjection reads live items through active partial indexes", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:recovery-partial-indexes");
+    const firstRunId = RunId.make("run:recovery-partial-indexes:1");
+    const secondRunId = RunId.make("run:recovery-partial-indexes:2");
+    const firstProviderThreadId = ProviderThreadId.make(
+      "provider-thread:recovery-partial-indexes:1",
+    );
+    const secondProviderThreadId = ProviderThreadId.make(
+      "provider-thread:recovery-partial-indexes:2",
+    );
+    const at = DateTime.makeUnsafe("2026-09-28T12:00:00.000Z");
+
+    yield* store.apply(
+      threadCreatedEvent("event:recovery-partial:thread", makeThread(threadId, at)),
+    );
+    yield* store.apply(
+      providerThreadUpdatedEvent(
+        "event:recovery-partial:provider-thread",
+        makeProviderThread(threadId, firstProviderThreadId, at, {
+          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
+        }),
+      ),
+    );
+    yield* store.apply(
+      runEvent(
+        "event:recovery-partial:run-1",
+        "run.created",
+        makeRun(threadId, firstRunId, at, {
+          ordinal: 1,
+          providerThreadId: firstProviderThreadId,
+        }),
+      ),
+    );
+    yield* store.apply(
+      runEvent(
+        "event:recovery-partial:run-2",
+        "run.created",
+        makeRun(threadId, secondRunId, at, {
+          ordinal: 2,
+          providerThreadId: secondProviderThreadId,
+        }),
+      ),
+    );
+
+    const { statements, tracer } = traceSqlStatements();
+    const recovery = yield* store
+      .getRuntimeRecoveryProjection(threadId)
+      .pipe(Effect.withTracer(tracer));
+    assert.deepEqual(
+      recovery.runs.map((run) => run.id),
+      [firstRunId, secondRunId],
+    );
+    assert.lengthOf(statements, 2);
+    for (const statement of statements.filter((query) => query.includes("turn_items"))) {
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${statement}`,
+      )).map((row) => row.detail);
+      for (const detail of plan) {
+        assert.notMatch(detail, /turn_items_(thread_ordinal|thread_run)_idx \(thread_id=\?\)$/);
+      }
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("routes full projection reads to readers and retains uncommitted writer state", () =>
   Effect.gen(function* () {
@@ -2380,6 +2490,7 @@ const restartCancelledWorkSurvivesStaleRunUpdate = Effect.gen(function* () {
 
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
   const now = yield* DateTime.now;
   const create = (id: string, input: { worktreePath: string | null; archived?: boolean }) => {
     const threadId = ThreadId.make(id);
@@ -2428,13 +2539,33 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
     payload: { ...deleted, deletedAt: now },
   });
 
-  assert.deepEqual(yield* store.getThreadWorktreePaths(), [
+  const traced = traceSqlStatements();
+  assert.deepEqual(yield* store.getThreadWorktreePaths().pipe(Effect.withTracer(traced.tracer)), [
     { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
   ]);
-  assert.deepEqual(yield* store.getThreadWorktreePaths({ includeArchived: true }), [
-    { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
-    { threadId: ThreadId.make("thread:archived"), worktreePath: "/worktrees/archived" },
-  ]);
+  assert.deepEqual(
+    yield* store
+      .getThreadWorktreePaths({ includeArchived: true })
+      .pipe(Effect.withTracer(traced.tracer)),
+    [
+      { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
+      { threadId: ThreadId.make("thread:archived"), worktreePath: "/worktrees/archived" },
+    ],
+  );
+  const queries = traced.statements.filter((statement) =>
+    statement.includes("FROM orchestration_v2_projection_threads"),
+  );
+  assert.lengthOf(queries, 2);
+  for (const query of queries) {
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(plan, "orchestration_v2_projection_threads_worktree_lookup_idx");
+    const bytecode = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
+    assert.isFalse(
+      bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.worktreePath")),
+    );
+  }
   assert.deepEqual(
     yield* store.getThreadLinkMetadata([
       deleted.id,
@@ -3234,7 +3365,45 @@ const recordsThreadCreated = (threadId: ThreadId) =>
       lastVisitedAt: null,
       deletedAt: null,
     },
-  }) as never;
+  }) as const;
+
+it.effect("limits PR backfill after filtering and retries only pending settled threads", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const saved = {
+      projectId: ProjectId.make("project:records"),
+      repository: "acme/project",
+      number: 42,
+      url: "https://github.com/acme/project/pull/42",
+    };
+    for (const name of ["active", "b", "a", "new", "linked", "branchless"]) {
+      const event = recordsThreadCreated(ThreadId.make(name));
+      yield* store.apply({
+        ...event,
+        payload: {
+          ...event.payload,
+          updatedAt: recordsAt(name === "a" || name === "b" ? 1 : 2),
+          branch: name === "branchless" ? null : name,
+          branchPullRequest: name === "linked" ? saved : null,
+          settledOverride: name === "new" ? "settled" : null,
+          settledAt: name === "active" || name === "new" ? null : recordsAt(1),
+        },
+      });
+    }
+    const startup = yield* store.getPullRequestSnapshot({ settled: { recent: 2 } });
+    assert.deepEqual(
+      startup.threads.map((thread) => thread.id),
+      ["a", "active", "new"],
+    );
+    const retry = yield* store.getPullRequestSnapshot({
+      settled: { threadIds: [ThreadId.make("b"), ThreadId.make("linked")] },
+    });
+    assert.deepEqual(
+      retry.threads.map((thread) => thread.id),
+      ["b", "active", "linked"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 const snapshotsReadDeletedThreadAsMissing = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -3633,8 +3802,9 @@ const assertProjectScopedShells = Effect.fn("assertProjectScopedShells")(functio
     });
 
   yield* createThread({ threadId: sourceThreadId, projectId: otherProjectId, archived: true });
-  yield* createThread({ threadId: otherThreadId, projectId: otherProjectId });
   yield* createThread({ threadId: activeThreadId, projectId });
+  assert.isNull(yield* projectionStore.findWelcomeThreadId(otherProjectId));
+  yield* createThread({ threadId: otherThreadId, projectId: otherProjectId });
   yield* createThread({ threadId: archivedThreadId, projectId, archived: true });
   yield* createThread({ threadId: forkThreadId, projectId, forkedFromRunOf: sourceThreadId });
   yield* projectionStore.apply({
@@ -3721,8 +3891,36 @@ const assertProjectScopedShells = Effect.fn("assertProjectScopedShells")(functio
       yield* projectionStore.getThreadShell(threadId),
     );
   }
-  return { projectId, activeThreadId, forkThreadId, otherThreadId };
+  return { projectId, activeThreadId, archivedThreadId, forkThreadId, otherThreadId };
 });
+
+it.effect(
+  "checkout candidates keep archived runs and provider subagents working without runs",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const { activeThreadId, archivedThreadId, forkThreadId } =
+        yield* assertProjectScopedShells("checkout");
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json)
+        VALUES ('checkout-run', ${archivedThreadId}, 1, ${driver}, ${providerInstanceId},
+          'waiting', ${DateTime.formatIso(yield* DateTime.now)}, '{}')`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json,
+        '$.creationSource', 'provider', '$.lineage.relationshipToParent', 'subagent',
+        '$.lineage.parentThreadId', ${forkThreadId}, '$.lineage.rootThreadId', ${forkThreadId})
+        WHERE thread_id = ${activeThreadId}`;
+      yield* sql`INSERT INTO orchestration_v2_projection_nodes
+        (node_id, thread_id, root_node_id, kind, status, payload_json)
+        VALUES ('checkout-node', ${activeThreadId}, 'checkout-node', 'root_turn', 'pending', '{}')`;
+
+      const activeThreads = yield* store.listThreadsWithActiveRun();
+      assert.sameMembers(
+        activeThreads.map((t) => t.id),
+        [activeThreadId, archivedThreadId],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("SQL shells read a subagent family and a worktree's threads", () =>
   Effect.gen(function* () {
@@ -3792,6 +3990,9 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     yield* createThread({ name: "nested", worktreePath: `${worktreePath}/nested` });
     yield* createThread({ name: "sibling", worktreePath: `${worktreePath}-2` });
 
+    // All timestamps tie. The first IDs belong to subagents.
+    assert.equal(yield* store.findWelcomeThreadId(projectId), id("cased"));
+
     const family = (threadId: ThreadId) =>
       store
         .getShellSnapshot({ location: "active", familyOf: threadId })
@@ -3805,7 +4006,7 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     const discovery = yield* store.getPullRequestSnapshot({});
     const sweep = yield* store.getPullRequestSnapshot({
       excludeSubagents: true,
-      unsettledOnly: true,
+      settled: "none",
     });
     assert.deepEqual(
       sweep.threads,
@@ -7000,9 +7201,55 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             .prepare(`EXPLAIN QUERY PLAN ${query}`)
             .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
             .map((row) => String(row.detail));
-          assert.isTrue(
-            plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
-            plan.join("\n"),
+          // Both readers of the runs past an ordinal range over the window index alone. Through
+          // the 055 index each row scanned, folded work included, costs a table read.
+          const tailQuery = turnFoldStatements.find(([text]) => text.includes("tail_runs AS"));
+          assert.isDefined(tailQuery);
+          const tailPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${tailQuery![0]}`)
+            .all(...(tailQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          const windowScan =
+            "USING COVERING INDEX orchestration_v2_projection_turn_items_window_ordinal_idx (thread_id=? AND ordinal>";
+          // The tail has two such scans: its nonfolding rows, and the runs past them.
+          for (const [scans, expected] of [
+            [plan, 1],
+            [tailPlan, 2],
+          ] as const) {
+            assert.lengthOf(
+              scans.filter((detail) => detail.includes(windowScan)),
+              expected,
+              scans.join("\n"),
+            );
+            assert.isFalse(
+              scans.some((detail) =>
+                detail.includes("turn_items_thread_ordinal_idx (thread_id=? AND ordinal>"),
+              ),
+              scans.join("\n"),
+            );
+          }
+          // The fold plan reads work rows from its index: no item or node row, and no payload.
+          const foldPlanQuery = turnFoldStatements.find(([text]) =>
+            text.includes("FROM json_each(?) AS wanted"),
+          );
+          assert.isDefined(foldPlanQuery);
+          const foldPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${foldPlanQuery![0]}`)
+            .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail))
+            .join("\n");
+          assert.include(foldPlan, "orchestration_v2_projection_turn_items_fold_run_idx");
+          assert.include(
+            foldPlan,
+            "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx",
+          );
+          const foldBytecode = copy
+            .prepare(`EXPLAIN ${foldPlanQuery![0]}`)
+            .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));
+          assert.isFalse(
+            foldBytecode.some(
+              (op) => typeof op.p4 === "string" && (op.p4 === "$.toolName" || op.p4 === "$.input"),
+            ),
           );
           const boundedRunsQuery = turnFoldStatements.find(([text]) =>
             text.includes("SELECT payload_json FROM orchestration_v2_projection_runs"),
@@ -9456,7 +9703,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       `;
       yield* settledPayload(DateTime.formatIso(now), null);
       assert.isFalse(
-        (yield* projectionStore.getPullRequestSnapshot({ unsettledOnly: true })).threads.some(
+        (yield* projectionStore.getPullRequestSnapshot({ settled: "none" })).threads.some(
           (thread) => thread.id === readThreadId,
         ),
       );
@@ -9540,6 +9787,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         scoped.threads.map((thread) => thread.id),
         [activeThreadId, forkThreadId],
       );
+
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json)
+        VALUES ('list-running', ${activeThreadId}, 1, ${driver}, ${providerInstanceId}, 'running', ${now}, '{}'),
+               ('list-queued', ${otherThreadId}, 1, ${driver}, ${providerInstanceId}, 'queued', ${now}, '{}')`;
+      const candidates = yield* projectionStore.listActiveThreads(undefined, true);
+      assert.includeMembers(
+        candidates.map((thread) => thread.id),
+        [activeThreadId, otherThreadId],
+      );
+      const projectCandidates = yield* projectionStore.listActiveThreads(projectId, true);
+      assert.isTrue(projectCandidates.some((thread) => thread.id === activeThreadId));
+      assert.isTrue(projectCandidates.every((thread) => thread.projectId === projectId));
+      assert.isFalse(projectCandidates.some((thread) => thread.id === forkThreadId));
+      const ordinary = yield* projectionStore.listActiveThreads(projectId);
+      assert.isTrue(ordinary.some((thread) => thread.id === forkThreadId));
     }),
   );
 
@@ -11715,7 +11979,31 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.id === threadId,
         ),
       );
-      assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
+      const wakeTrace = traceSqlStatements();
+      assert.strictEqual(
+        yield* store.getLimitRecoveryWakeAt(now).pipe(Effect.withTracer(wakeTrace.tracer)),
+        DateTime.toEpochMillis(reset),
+      );
+      const wakeQuery = wakeTrace.statements.find((statement) =>
+        statement.includes("FROM orchestration_v2_projection_threads"),
+      );
+      assert.isDefined(wakeQuery);
+      const wakePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${wakeQuery}`,
+        [DateTime.formatIso(now), DateTime.formatIso(now)],
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(wakePlan, "orchestration_v2_projection_threads_limit_recovery_wake_idx");
+      const wakeBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
+        `EXPLAIN ${wakeQuery}`,
+        [DateTime.formatIso(now), DateTime.formatIso(now)],
+      );
+      assert.isFalse(
+        wakeBytecode.some(
+          (op) => typeof op.p4 === "string" && op.p4.includes("$.limitRecovery.resetAt"),
+        ),
+      );
       assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       const due = (yield* store.getLimitRecoveryCandidates({
         ...recoveryOptions,
@@ -12920,6 +13208,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       assert.isAtMost(yield* measureShell(100), initial * 1.1);
 
+      assert.equal(yield* projectionStore.findWelcomeThreadId(projectId), sourceThreadId);
       const sideChatShell = shell.threads.find((thread) => thread.id === sideChatThreadId);
       assert.equal(sideChatShell?.visibleItemCount, 0);
       const sideChatProjection = yield* projectionStore.getThreadProjection(sideChatThreadId);
@@ -19892,6 +20181,55 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           }
         }
         assert.isTrue(checkedShellIndexPlan);
+
+        const awarenessTrace = traceSqlStatements();
+        yield* store.getAgentAwarenessSnapshot().pipe(Effect.withTracer(awarenessTrace.tracer));
+        const awarenessQuery = awarenessTrace.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_threads t"),
+        );
+        assert.isDefined(awarenessQuery);
+        const awarenessPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${awarenessQuery}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(awarenessPlan, "orchestration_v2_projection_threads_active_shell_idx");
+        const awarenessBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
+          `EXPLAIN ${awarenessQuery}`,
+        );
+        assert.isFalse(
+          awarenessBytecode.some(
+            (op) =>
+              typeof op.p4 === "string" &&
+              (op.p4.includes("$.lineage.relationshipToParent") ||
+                op.p4.includes("$.lineage.sideChat")),
+          ),
+        );
+
+        const unsettledTrace = traceSqlStatements();
+        yield* store
+          .getShellSnapshot({ location: "active", unsettledOnly: true })
+          .pipe(Effect.withTracer(unsettledTrace.tracer));
+        const unsettledQuery = unsettledTrace.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_threads t"),
+        );
+        assert.isDefined(unsettledQuery);
+        const unsettledPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${unsettledQuery}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(unsettledPlan, "orchestration_v2_projection_threads_active_shell_idx");
+        const unsettledBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
+          `EXPLAIN ${unsettledQuery}`,
+        );
+        assert.isFalse(
+          unsettledBytecode.some(
+            (op) =>
+              typeof op.p4 === "string" &&
+              (op.p4.includes("$.settledAt") || op.p4.includes("$.settledOverride")),
+          ),
+        );
       }),
   );
 });

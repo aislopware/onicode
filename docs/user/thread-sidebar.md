@@ -199,7 +199,7 @@ Enable **Settings → Labs → Thread groups** for each machine. The setting bel
 - **Threads an agent starts**: When a thread starts another thread, the new thread joins its group. If the first thread has no group, both join a new group named after it. This also applies to a thread started on a linked machine when both machines have the setting on. A fork joins the group of the thread you forked, and a thread with no group joins a new group with its first fork. Subagents, side chats, delegated tasks, and workflow steps do not join groups, and a thread one of them starts gets no new group. A thread you take out of a group stays out. If you take the first thread out, the next thread it starts joins a new group with it.
 - **Ask an agent**: Agents can read each thread's group and add or remove threads, on this machine and on linked machines. Ask one to organize your threads, or schedule a task that keeps them organized.
 - **What each row shows**: On desktop, grouped rows follow your sidebar row settings and show the provider icon without the model name. On mobile, rows show only the details that differ between the group's threads.
-- **Collapse a group**: Click or tap its heading. Groups in **Snoozed** and **Settled** start collapsed. On desktop, a collapsed group shows its most urgent thread status in place of the count. An unread result takes priority over work in progress. Mobile shows a status dot. The thread you have open stays visible. Each device remembers which groups you opened or closed.
+- **Collapse a group**: Click or tap its heading. Groups in **Snoozed** and **Settled** start collapsed. On desktop, a collapsed group shows its most urgent thread status in place of the count. Mobile shows a status dot. Working and waiting threads take priority over unread results. The thread you have open stays visible. Each device remembers which groups you opened or closed.
 - **Act on the group on mobile**: Long press the group's heading or tap its **⋯** to rename the group or ungroup its threads.
 - **Act on the group** (desktop): Right-click the group's heading or open its **⋯** menu. It renames or ungroups the group's threads. Pin, settle, reopen, snooze, and wake act on the threads under that heading. **Unpin group** in **Pinned** unpins every pinned thread in the group, also threads in other projects and snoozed threads. Snoozed threads stay snoozed. A group with threads in more than one section has a heading in each. Each thread still has its own menu and hover controls. **Settled** lists a large group one page at a time: a count such as **10+** means more of the group's settled threads are below **Show more**.
 - **Order**: A group stays in place while its threads run, ask for input, or finish, also with the **Working** section on. The first thread in the group lists first, and new threads join below the others. Snoozed and settled threads stay in their sections.
@@ -257,8 +257,8 @@ The **Un-settle** and **Wake** buttons work the same way in their sections.
 Press `Escape` while dragging to cancel.
 
 By default, environments settle inactive threads after seven days and settle
-threads whose pull request merged. A closed pull request can also settle an idle
-thread. An empty thread's inactivity counts from when it was created.
+threads when [its PR](#link-a-pull-request) merges or closes. An empty thread's inactivity counts
+from when it was created.
 Work in progress, pending questions or approvals, and background work the agent
 is waiting on prevent automatic settlement. An open pull request does not prevent inactivity
 settlement unless you turn on **Keep threads with a PR** in **Settings → Threads**,
@@ -303,7 +303,11 @@ automatic branch links do not appear.
 On desktop, right-click a pull request link in a thread and choose
 **Link to thread** to select a different PR. Use **Unlink from thread** on the
 same link to return to the branch PR, if one exists.
-The linked pull request participates in automatic settlement.
+
+Merging or closing a PR can settle the thread if you opened it there, checked it out there, or
+linked it yourself. This also applies to other PRs in the same stack. If the agent links an
+unrelated PR, you can track its status without its merge or closure settling the thread. While any
+linked PR is open, merging or closing another PR cannot settle the thread.
 
 ## Find and reference work
 

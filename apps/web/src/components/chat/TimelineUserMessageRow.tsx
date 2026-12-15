@@ -4,6 +4,7 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@onicode/shared/filePreview";
 import { markdownMathRanges, type MarkdownExtensions } from "~/markdown/wordsHast";
 import { composerFoldSummary } from "@onicode/shared/composerInlineTokens";
+import { voiceMessageDuration } from "@onicode/shared/speech";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
@@ -628,7 +629,10 @@ function UserTimelineRow({
   const userVideos = userFiles.filter(isVideoAttachment);
   const userAudio = userFiles.filter(
     (file) =>
-      file.downloadable !== false && filePreviewKind(file) === "audio" && browserCanPlayAudio(file),
+      voiceMessageDuration(file) !== null ||
+      (file.downloadable !== false &&
+        filePreviewKind(file) === "audio" &&
+        browserCanPlayAudio(file)),
   );
   const otherUserFiles = userFiles.filter(
     (file) => !isVideoAttachment(file) && !userAudio.includes(file),
@@ -1154,16 +1158,21 @@ function UserTimelineRow({
                   <InlineAudioPreview
                     key={file.id}
                     name={file.name}
+                    voiceDuration={voiceMessageDuration(file)}
                     variant={audioOnly ? "bubble" : "chip"}
                     environmentId={ctx.activeThreadEnvironmentId}
-                    resource={{
-                      _tag: "attachment",
-                      attachmentId: file.id,
-                      fileName: file.name,
-                      mimeType: file.mimeType,
-                      disposition: "inline",
-                    }}
-                    onOpen={() => ctx.onFileOpen(file)}
+                    resource={
+                      file.downloadable === false
+                        ? undefined
+                        : {
+                            _tag: "attachment",
+                            attachmentId: file.id,
+                            fileName: file.name,
+                            mimeType: file.mimeType,
+                            disposition: "inline",
+                          }
+                    }
+                    onOpen={file.downloadable === false ? undefined : () => ctx.onFileOpen(file)}
                   />
                 ))}
               </div>

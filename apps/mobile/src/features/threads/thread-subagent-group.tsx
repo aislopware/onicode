@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import * as DateTime from "effect/DateTime";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { Pressable } from "react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -13,7 +14,7 @@ import { subagentCardElapsed } from "./subagent-card-presentation";
 import { SubagentProviderMark, useSubagentProvider } from "./SubagentRow";
 import { SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
-import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { subagentThreadTarget } from "./threadAgentsPresentation";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { WorkLogBlock, WorkLogIconSlot, WorkLogPressable } from "./work-log-layout";
@@ -33,7 +34,12 @@ function AgentElapsed({
   readonly environmentId: EnvironmentId;
   readonly agent: SubagentItem;
 }) {
-  const nowMs = useVisibleSecondClock(isActiveSubagentStatus(agent.status));
+  const nowMs = useVisibleElapsedClock(
+    isActiveSubagentStatus(agent.status) && agent.startedAt
+      ? DateTime.toEpochMillis(agent.startedAt)
+      : null,
+    environmentId,
+  );
   const elapsed = subagentCardElapsed([agent], toServerClock(environmentId, nowMs), useMessages());
   return elapsed ? (
     <Text className="text-xs tabular-nums text-foreground-muted">{elapsed}</Text>

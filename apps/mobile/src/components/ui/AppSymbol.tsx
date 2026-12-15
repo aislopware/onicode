@@ -7,6 +7,7 @@ import hugeiconsGitPullRequest from "@hugeicons/core-free-icons/GitPullRequestIc
 import hugeiconsGitPullRequestClosed from "@hugeicons/core-free-icons/GitPullRequestClosedIcon";
 import hugeiconsGitPullRequestDraft from "@hugeicons/core-free-icons/GitPullRequestDraftIcon";
 import hugeiconsRobot01 from "@hugeicons/core-free-icons/Robot01Icon";
+import hugeiconsUserWarning01 from "@hugeicons/core-free-icons/UserWarning01Icon";
 import type { SFSymbol } from "expo-symbols";
 import { SymbolView as ExpoSymbolView } from "expo-symbols";
 import { withUniwind } from "uniwind";
@@ -31,6 +32,7 @@ const CUSTOM_ICONS = {
   "git.commit": createIcon(hugeiconsGitCommit),
   "git.issue": createIcon(hugeiconsCircleDot),
   robot: createIcon(hugeiconsRobot01),
+  "user.exclamation": createIcon(hugeiconsUserWarning01),
 };
 
 function AppSymbolView(props: AppSymbolViewProps) {

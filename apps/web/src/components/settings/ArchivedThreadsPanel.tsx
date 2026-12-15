@@ -255,7 +255,7 @@ export function ArchivedThreadsPanel() {
             if (
               matches(thread.project.title) ||
               matches(thread.project.searchPath) ||
-              matches(thread.environmentLabel)
+              (hasMultipleEnvironments && matches(thread.environmentLabel))
             ) {
               strong = true;
               threads.push(thread);
@@ -264,7 +264,11 @@ export function ArchivedThreadsPanel() {
             if (!foldedQuery) continue;
             const match = scoreThreadSearch(
               foldedQuery,
-              threadSearchSubject(thread, group.title, thread.environmentLabel),
+              threadSearchSubject(
+                thread,
+                group.title,
+                hasMultipleEnvironments ? thread.environmentLabel : undefined,
+              ),
               0,
               { typos, picks: false },
             );

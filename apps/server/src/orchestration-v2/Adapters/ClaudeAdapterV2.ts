@@ -13,7 +13,7 @@ import {
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
-import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
+import { repeatsAttachmentPrompt } from "@onicode/provider-core/server/promptSuggestion";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
   dynamicToolTitle,
@@ -29,6 +29,7 @@ import {
 } from "../workflowAgentTranscript.ts";
 import {
   CLAUDE_WORKFLOW_TASK_TYPE,
+  failedClaudeWorkflowAttempts,
   hasClaudeWorkflowSnapshot,
   mergeClaudeWorkflowProgress,
   parseClaudeWorkflowRunHandles,
@@ -610,10 +611,12 @@ const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
 
 // fd 4 gates the launch until the server has recorded the process it is about to become.
 // The shell enters the cwd itself: as a native cwd, a mount that hangs chdir freezes the server.
+// The watcher finds `sleep` in the system directories first: an inherited PATH entry on a hung
+// mount would stall its lookup before the KILL, leaving a CLI that ignores TERM alive.
 const CLAUDE_GROUP_WATCH_SCRIPT = [
   "read -r _ <&4 || exit 1",
   "exec 4<&-",
-  "{ trap '' TERM; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
+  "{ trap '' TERM; PATH=/usr/bin:/bin${PATH:+:$PATH}; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
   'cd -P -- "$1" || exit 125',
   "shift",
   'exec "$@" 3<&-',
@@ -1656,9 +1659,15 @@ export function claudeResumeSessionAt(
   return messages[end - 1]?.uuid;
 }
 
-// Each read widens until it reaches one of this process's messages; one transcript line can
-// exceed 100 KB, and a long terminal exchange can push them out of the narrower tails.
-const CLAUDE_TRANSCRIPT_TAIL_BYTES = [256 * 1024, 2 * 1024 * 1024, 32 * 1024 * 1024] as const;
+// Each read widens until it reaches one of this process's messages; a small first tail avoids
+// reading megabytes on normal turns, while one line can exceed 100 KB and a long terminal exchange
+// can push them out of the narrower tails.
+const CLAUDE_TRANSCRIPT_TAIL_BYTES = [
+  16 * 1024,
+  256 * 1024,
+  2 * 1024 * 1024,
+  32 * 1024 * 1024,
+] as const;
 
 // Slash command rows such as a terminal's /model; a prompt command's reply still counts.
 const CLAUDE_LOCAL_COMMAND_ROW = /^<(?:command-name|command-message|local-command-[a-z]+)>/u;
@@ -1850,7 +1859,16 @@ function withoutClaudeCanUseToolShadowedWarning<A>(run: () => A): A {
   }
 }
 
-export const layerQueryRunner: Layer.Layer<
+export interface ClaudeAgentSdkBindings {
+  readonly query?: typeof query;
+  readonly forkSession?: typeof forkClaudeSession;
+  readonly getSessionMessages?: typeof getSessionMessages;
+  readonly deleteSession?: typeof deleteClaudeSession;
+}
+
+export const makeLayerQueryRunner = (
+  sdk: ClaudeAgentSdkBindings = {},
+): Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   never,
   | ChildProcessSpawner.ChildProcessSpawner
@@ -1859,781 +1877,128 @@ export const layerQueryRunner: Layer.Layer<
   | Path.Path
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
-> = Layer.effect(
-  ClaudeAgentSdkQueryRunner,
-  Effect.gen(function* () {
-    const random = yield* SecureRandom.SecureRandom;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const path = yield* Path.Path;
-    const layerScope = yield* Effect.scope;
-    const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
-    const agentScope = yield* AgentScope;
-    const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
-    const platform = yield* HostProcess.Platform;
-    const runFork = Effect.runForkWith(yield* Effect.context<never>());
-    // On Linux the server's spawner is the process launcher, so the CLI never forks the server.
-    const launchChild = platform === "linux" ? LaunchedChild.makeLaunch(spawner) : undefined;
-    const hostEnvironment = yield* HostProcess.Environment;
-    const portDiscovery = yield* PortScanner.PortDiscovery;
-    const processRunner = yield* ProcessRunner.make();
-    const psProcessTable = processRunner
-      .run({
-        command: "ps",
-        args: [...PROCESS_TABLE_PS_ARGS],
-        env: PROCESS_TABLE_PS_ENV,
-        timeout: "5 seconds",
-      })
-      .pipe(
-        Effect.map((result) => (result.code === 0 ? parseProcessTable(result.stdout) : [])),
-        Effect.orElseSucceed(() => []),
-      );
-    const monitor = Option.getOrUndefined(yield* Effect.serviceOption(NativeTelemetryClient));
-    const nativeTable = platform === "darwin" ? monitor?.processIdentities : undefined;
-    const readProcessTable =
-      nativeTable === undefined
-        ? psProcessTable
-        : readNativeProcessTable(nativeTable, psProcessTable);
-    // Without an agent scope, a job that left the CLI's group escapes the group kill and is
-    // re-parented once the CLI exits. So the CLI's tree is recorded while it runs, and what is
-    // still the same process (pid and start time) is stopped after it exits.
-    const descendantPoll = makeSharedProcessDescendantPoll(readProcessTable, runFork);
-    /** Which rows still carry `marker` (`NAME=value`) in their launch environment. */
-    const withMarker = (rows: ReadonlyArray<ProcessTableRow>, marker: string) => {
-      if (rows.length === 0) return Effect.succeed([]);
-      if (platform === "linux") {
-        return Effect.forEach(
-          rows,
-          (row) =>
-            fileSystem.readFileString(`/proc/${row.pid}/environ`).pipe(
-              Effect.map((environ) => (environ.split("\0").includes(marker) ? [row] : [])),
-              Effect.orElseSucceed(() => []),
-            ),
-          { concurrency: 16 },
-        ).pipe(Effect.map((marked) => marked.flat()));
-      }
-      // macOS `ps -E` appends each process's launch environment to its argv with spaces.
-      return processRunner
+> => {
+  const sdkQuery = sdk.query ?? query;
+  const sdkForkSession = sdk.forkSession ?? forkClaudeSession;
+  const sdkGetSessionMessages = sdk.getSessionMessages ?? getSessionMessages;
+  const sdkDeleteSession = sdk.deleteSession ?? deleteClaudeSession;
+  return Layer.effect(
+    ClaudeAgentSdkQueryRunner,
+    Effect.gen(function* () {
+      const random = yield* SecureRandom.SecureRandom;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const path = yield* Path.Path;
+      const layerScope = yield* Effect.scope;
+      const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
+      const agentScope = yield* AgentScope;
+      const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
+      const platform = yield* HostProcess.Platform;
+      const runFork = Effect.runForkWith(yield* Effect.context<never>());
+      // On Linux the server's spawner is the process launcher, so the CLI never forks the server.
+      const launchChild = platform === "linux" ? LaunchedChild.makeLaunch(spawner) : undefined;
+      const hostEnvironment = yield* HostProcess.Environment;
+      const portDiscovery = yield* PortScanner.PortDiscovery;
+      const processRunner = yield* ProcessRunner.make();
+      const psProcessTable = processRunner
         .run({
           command: "ps",
-          args: ["-E", "-ww", "-o", "pid=,command=", "-p", rows.map((row) => row.pid).join(",")],
+          args: [...PROCESS_TABLE_PS_ARGS],
+          env: PROCESS_TABLE_PS_ENV,
           timeout: "5 seconds",
-          maxOutputBytes: 8 * 1024 * 1024,
         })
         .pipe(
-          Effect.flatMap((result) =>
-            selectMarkedMacOsDescendants(rows, result.stdout, marker, (pids) =>
-              processRunner
-                .run({
-                  command: "ps",
-                  args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-                  timeout: "5 seconds",
-                })
-                // `ps -p` exits 1 when any pid has exited but still lists the rest.
-                .pipe(
-                  Effect.map((comm) => comm.stdout),
-                  Effect.orElseSucceed(() => ""),
-                ),
-            ),
-          ),
+          Effect.map((result) => (result.code === 0 ? parseProcessTable(result.stdout) : [])),
           Effect.orElseSucceed(() => []),
         );
-    };
-    const trackDescendants = (cliPid: number, marker: string) => {
-      // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
-      // shell's group, so what started since the CLI is also checked for the CLI's marker.
-      const tracker = descendantPoll.track(cliPid, undefined, (startedSince) =>
-        withMarker(startedSince, marker),
-      );
-      let turnRunning = false;
-      // Background agents, shells and workflows keep starting jobs after the turn's result.
-      let backgroundRunning = false;
-      const work = () => {
-        turnRunning = true;
-        tracker.work();
-      };
-      work();
-      return {
-        ...tracker,
-        work,
-        settle: Effect.suspend(() => {
-          turnRunning = false;
-          return backgroundRunning
-            ? tracker.refresh.pipe(Effect.andThen(Effect.sync(tracker.watch)))
-            : tracker.settle;
-        }),
-        background: (running: boolean | undefined) =>
-          Effect.suspend(() => {
-            if (running === undefined) return Effect.void;
-            const wasRunning = backgroundRunning;
-            backgroundRunning = running;
-            if (turnRunning) return Effect.void;
-            if (running) return Effect.sync(tracker.watch);
-            return wasRunning ? tracker.settle : Effect.void;
-          }),
-      };
-    };
-
-    // The open span below is the tracing boundary for both attempts.
-    const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
-      const protocolLogger = makeClaudeAgentSdkProtocolLogger({
-        nativeEventLogger,
-        threadId: input.threadId,
-        providerSessionId: input.providerSessionId,
-      });
-      const logProtocolEvent = (event: ClaudeAgentSdkProtocolLogEvent) =>
-        protocolLogger === undefined ? Effect.void : protocolLogger(event);
-      // A failed open shuts down its queue before retrying, so the old CLI cannot take the prompt.
-      const promptQueue = yield* Queue.unbounded<SDKUserMessage>();
-      const prompt = Stream.fromQueue(promptQueue).pipe(
-        Stream.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause) ? Stream.empty : Stream.failCause(cause),
-        ),
-        Stream.toAsyncIterable,
-      );
-      // Send MCP credentials over stdin to keep them out of SDK argv and inherited command environments.
-      const { mcpServers, ...sdkOptions } = input.options;
-      // Jobs the agent starts inherit the thread, so port discovery can attribute their servers.
-      let resumeSessionAt = sdkOptions.resumeSessionAt;
-      if (input.resume && sdkOptions.resume !== undefined) {
-        const workerEnvironment =
-          input.transcriptHome === undefined
-            ? (sdkOptions.env ?? hostEnvironment)
-            : { ...(sdkOptions.env ?? hostEnvironment), CLAUDE_CONFIG_DIR: input.transcriptHome };
-        const messages = yield* runClaudeWorker({
-          method: "getSessionMessages",
-          sessionId: sdkOptions.resume,
-          options: sdkOptions.cwd === undefined ? {} : { dir: sdkOptions.cwd },
-          environment: workerEnvironment,
-        }).pipe(
-          Effect.flatMap(decodeClaudeHistoryMessages),
-          Effect.mapError((cause) => queryRunnerError(cause, "getSessionMessages")),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provideService(Path.Path, path),
-        );
-        const boundary =
-          resumeSessionAt === undefined
-            ? messages.length
-            : messages.findIndex((message) => message.uuid === resumeSessionAt) + 1;
-        resumeSessionAt = claudeResumeSessionAt(messages.slice(0, boundary)) ?? resumeSessionAt;
-      }
-      const queryOptions = {
-        ...sdkOptions,
-        ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
-        env: {
-          ...(sdkOptions.env ?? hostEnvironment),
-          // The empty resume message continues an interrupted turn by itself; a CLI re-run of it
-          // ran first as a turn of its own for most tails (2.1.330). "0" also overrides a value
-          // inherited from the host or instance environment.
-          CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "0",
-          [PortScanner.AGENT_THREAD_ENV]: input.threadId,
-          // Claude keys task lists by session, so /clear would start an empty one.
-          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
-            sdkOptions.env ?? hostEnvironment,
-            input.threadId,
-          ),
-        },
-      };
-      // On Linux the SDK can prepend a scope wrapper only to native binaries (scripts run through
-      // node); on Windows `agentScope.wrap` only allocates a job unit without rewriting the command.
-      const binaryPath = queryOptions.pathToClaudeCodeExecutable;
-      const shouldWrap =
-        platform === "win32" ||
-        (binaryPath !== undefined &&
-          !CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.toLowerCase().endsWith(ext)));
-      const launch = shouldWrap
-        ? yield* agentScope.wrap({
-            command: binaryPath ?? "claude",
-            args: [],
-            name: "claude",
-            threadId: input.untracked ? undefined : input.threadId,
-            env: queryOptions.env,
+      const monitor = Option.getOrUndefined(yield* Effect.serviceOption(NativeTelemetryClient));
+      const nativeTable = platform === "darwin" ? monitor?.processIdentities : undefined;
+      const readProcessTable =
+        nativeTable === undefined
+          ? psProcessTable
+          : readNativeProcessTable(nativeTable, psProcessTable);
+      // Without an agent scope, a job that left the CLI's group escapes the group kill and is
+      // re-parented once the CLI exits. So the CLI's tree is recorded while it runs, and what is
+      // still the same process (pid and start time) is stopped after it exits.
+      const descendantPoll = makeSharedProcessDescendantPoll(readProcessTable, runFork);
+      /** Which rows still carry `marker` (`NAME=value`) in their launch environment. */
+      const withMarker = (rows: ReadonlyArray<ProcessTableRow>, marker: string) => {
+        if (rows.length === 0) return Effect.succeed([]);
+        if (platform === "linux") {
+          return Effect.forEach(
+            rows,
+            (row) =>
+              fileSystem.readFileString(`/proc/${row.pid}/environ`).pipe(
+                Effect.map((environ) => (environ.split("\0").includes(marker) ? [row] : [])),
+                Effect.orElseSucceed(() => []),
+              ),
+            { concurrency: 16 },
+          ).pipe(Effect.map((marked) => marked.flat()));
+        }
+        // macOS `ps -E` appends each process's launch environment to its argv with spaces.
+        return processRunner
+          .run({
+            command: "ps",
+            args: ["-E", "-ww", "-o", "pid=,command=", "-p", rows.map((row) => row.pid).join(",")],
+            timeout: "5 seconds",
+            maxOutputBytes: 8 * 1024 * 1024,
           })
-        : undefined;
-      const options =
-        platform === "win32" || launch === undefined || launch.args.length === 0
-          ? queryOptions
-          : {
-              ...queryOptions,
-              pathToClaudeCodeExecutable: launch.command,
-              executableArgs: [...launch.args, ...(queryOptions.executableArgs ?? [])],
-            };
-      const unit = launch?.unit;
-      const stopScope = unit === undefined ? undefined : () => void runFork(agentScope.stop(unit));
-      // Only a CLI that fails before its first message explains itself on
-      // stderr. The known root refusal becomes a curated failure; any other
-      // stderr can hold private text, so it stays out of turn failures.
-      let stderrTail = "";
-      let stderrClosed: Promise<void> = Promise.resolve();
-      let answered = false;
-      let conversationMissing = false;
-      const appendStderr = (text: string) => {
-        if (answered) return;
-        stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
-      };
-      let descendants: ReturnType<typeof trackDescendants> | undefined;
-      const spawnProcess =
-        options.spawnClaudeCodeProcess ??
-        ((spawnOptions: ClaudeSpawnOptions): ClaudeSpawnedProcess => {
-          if (platform !== "win32") {
-            // Node can report "exit" before it has read the stderr the CLI wrote.
-            let stderrDone = () => {};
-            stderrClosed = new Promise((resolve) => (stderrDone = resolve));
-            const cliId = NodeCrypto.randomUUID();
-            const child = spawnClaudeProcessGroup(
-              unit === undefined
-                ? { ...spawnOptions, env: { ...spawnOptions.env, [CLAUDE_CLI_MARKER_ENV]: cliId } }
-                : spawnOptions,
-              stopScope,
-              appendStderr,
-              stderrDone,
-              providerProcesses.register,
-              launchChild,
-            );
-            if (unit === undefined) {
-              const track = (pid: number) => {
-                const unregister = agentScope.processes?.register(
-                  pid,
-                  "claude",
-                  input.untracked ? undefined : input.threadId,
-                );
-                if (unregister) child.once("exit", unregister);
-                const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
-                child.once("exit", () => runFork(tracker.stop));
-                descendants = tracker;
-              };
-              if (child.pid !== undefined) track(child.pid);
-              else child.once("spawn", () => child.pid !== undefined && track(child.pid));
-            }
-            return child;
-          }
-          const child = SpawnWorker.spawnPiped(spawnOptions.command, spawnOptions.args, {
-            cwd: spawnOptions.cwd,
-            env: spawnOptions.env,
-            signal: spawnOptions.signal,
-            windowsHide: true,
-          });
-          child.setMaxListeners(20);
-          if (unit !== undefined) {
-            // The job holds what the CLI starts, including work whose shell has exited.
-            // Serialize stop behind hold so an exit right after spawn cannot outrun hold.
-            let holdFiber: Fiber.Fiber<void> | undefined;
-            let stopped = false;
-            const hold = (pid: number) => {
-              if (stopped) {
-                runFork(agentScope.hold(unit, pid));
-                return;
-              }
-              holdFiber = runFork(agentScope.hold(unit, pid));
-            };
-            const stop = () => {
-              if (stopped) return;
-              stopped = true;
-              runFork(
-                holdFiber === undefined
-                  ? agentScope.stop(unit)
-                  : Fiber.await(holdFiber).pipe(Effect.andThen(agentScope.stop(unit))),
-              );
-            };
-            if (child.pid !== undefined) hold(child.pid);
-            else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
-            if (child.exitCode !== null || child.signalCode != null) stop();
-            else child.once("exit", stop);
-          }
-          child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
-          return child;
-        });
-      let spawnedProcess: ClaudeSpawnedProcess | undefined;
-      let processExited = false;
-      let processExit: Promise<void> | undefined;
-      const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
-        const child = spawnProcess(spawnOptions);
-        spawnedProcess = child;
-        // A spawn that fails emits only "error".
-        const releaseAgent = portDiscovery.trackAgent();
-        child.on("error", releaseAgent);
-        processExited = child.exitCode !== null || child.signalCode != null;
-        processExit = new Promise<void>((resolve) => {
-          if (processExited) {
-            releaseAgent();
-            resolve();
-          } else
-            child.once("exit", () => {
-              releaseAgent();
-              processExited = true;
-              resolve();
-            });
-        });
-        return child;
-      };
-      const queryRuntime = yield* Effect.uninterruptibleMask((restore) =>
-        Effect.try({
-          try: () =>
-            withoutClaudeCanUseToolShadowedWarning(() =>
-              query({
-                prompt,
-                options: { ...options, spawnClaudeCodeProcess },
-              }),
-            ),
-          catch: (cause) => queryRunnerError(cause, "query"),
-        }).pipe(
-          Effect.tap((queryRuntime) =>
-            restore(
-              Effect.gen(function* () {
-                if (mcpServers !== undefined) {
-                  const timedOut = (phase: ClaudeMcpRegistrationTimeoutError["phase"]) => () =>
-                    Effect.logWarning("orchestration-v2.claude-mcp-registration-timeout", {
-                      threadId: input.threadId,
-                      providerSessionId: input.providerSessionId,
-                      phase,
-                    }).pipe(
-                      Effect.andThen(
-                        Effect.fail(
-                          queryRunnerError(new ClaudeMcpRegistrationTimeoutError({ phase }), phase),
-                        ),
-                      ),
-                    );
-                  // The SDK leaves query() boot unbounded, and it takes about a minute on a host
-                  // with CPUs 12x oversubscribed, so it gets its own, longer deadline.
-                  yield* Effect.promise(() =>
-                    queryRuntime.initializationResult().catch(() => undefined),
-                  ).pipe(
-                    Effect.timeoutOrElse({
-                      duration: CLAUDE_BOOT_TIMEOUT,
-                      orElse: timedOut("initialize"),
-                    }),
-                  );
-                  const onStartupPhase = input.onStartupPhase ?? (() => Effect.void);
-                  yield* onStartupPhase("mcp");
-                  // Errors and mcp_status can echo headers; log only server names.
-                  const failed = yield* Effect.tryPromise({
-                    try: () => queryRuntime.setMcpServers(mcpServers),
-                    catch: (cause) => queryRunnerError(cause, "setMcpServers"),
-                  }).pipe(
-                    Effect.map((result) => Object.keys(result.errors)),
-                    Effect.orElseSucceed(() => Object.keys(mcpServers)),
-                    Effect.timeoutOrElse({
-                      duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
-                      orElse: timedOut("setMcpServers"),
-                    }),
-                    // A timed-out registration reopens the CLI, which boots before it registers again.
-                    Effect.ensuring(Effect.suspend(() => onStartupPhase(undefined))),
-                  );
-                  if (failed.length > 0) {
-                    yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
-                      threadId: input.threadId,
-                      servers: failed,
-                    });
-                  }
-                }
-                yield* logProtocolEvent({
-                  direction: "outgoing",
-                  stage: "decoded",
-                  payload: {
-                    type: "query.open",
-                    options: loggedClaudeQueryOptions(input.options),
-                  },
-                });
-              }),
-            ).pipe(
-              Effect.onError(() =>
-                Queue.shutdown(promptQueue).pipe(
-                  // SDK disposal can return before process exit; await the owned child's exit before retrying.
-                  Effect.andThen(
-                    Effect.tryPromise({
-                      try: async () => {
-                        if (spawnedProcess !== undefined && !processExited) {
-                          spawnedProcess.kill("SIGKILL");
-                        }
-                        await processExit;
-                      },
-                      catch: (cause) => queryRunnerError(cause, "close"),
-                    }).pipe(Effect.timeout("10 seconds")),
+          .pipe(
+            Effect.flatMap((result) =>
+              selectMarkedMacOsDescendants(rows, result.stdout, marker, (pids) =>
+                processRunner
+                  .run({
+                    command: "ps",
+                    args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+                    timeout: "5 seconds",
+                  })
+                  // `ps -p` exits 1 when any pid has exited but still lists the rest.
+                  .pipe(
+                    Effect.map((comm) => comm.stdout),
+                    Effect.orElseSucceed(() => ""),
                   ),
-                  Effect.ensuring(
-                    Effect.tryPromise({
-                      try: () => queryRuntime[Symbol.asyncDispose](),
-                      catch: (cause) => queryRunnerError(cause, "close"),
-                    }).pipe(Effect.orDie),
-                  ),
-                  Effect.orDie,
-                ),
               ),
             ),
-          ),
-        ),
-      );
-
-      return {
-        messages: Stream.fromAsyncIterable(
-          claudeQueryMessages(queryRuntime),
-          (cause) => cause,
-        ).pipe(
-          Stream.catch((cause) =>
-            Stream.fromEffect(
-              Effect.gen(function* () {
-                if (!answered) {
-                  yield* Effect.promise(() => stderrClosed).pipe(
-                    Effect.timeoutOption(CLAUDE_STDERR_DRAIN_TIMEOUT),
-                  );
-                }
-                const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
-                const startupExit = answered ? undefined : claudeProcessExit(cause);
-                if (startupExit !== undefined) {
-                  // The turn failure omits this output, so the log is the only place it is kept.
-                  yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
-                    threadId: input.threadId,
-                    status: startupExit.status,
-                    stderr: stderrTail,
-                  });
-                }
-                return yield* queryRunnerError(
-                  refusedRoot
-                    ? new ClaudeCodeRootRefusalError({ cause })
-                    : conversationMissing ||
-                        (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
-                      ? new ClaudeConversationNotFoundError({ cause })
-                      : startupExit !== undefined
-                        ? new ClaudeCodeStartupExitError({
-                            status: startupExit.status,
-                            guidance: providerProcessExitGuidance(stderrTail),
-                            cause,
-                          })
-                        : cause,
-                  "fromAsyncIterable",
-                );
-              }),
-            ),
-          ),
-          Stream.tap((message) =>
-            Effect.sync(() => {
-              answered = true;
-              if (isClaudeConversationNotFoundResult(message)) {
-                conversationMissing = true;
-              }
-            }),
-          ),
-          // The result waits for the turn's last tree read, so a session closed on it keeps that job.
-          Stream.tap((message) =>
-            descendants === undefined
-              ? Effect.void
-              : message.type === "result"
-                ? descendants.settle
-                : message.type === "assistant"
-                  ? Effect.sync(descendants.work)
-                  : isClaudeBackgroundTasksChangedMessage(message)
-                    ? descendants.background(claudeBackgroundTaskRosterIsLive(message))
-                    : Effect.void,
-          ),
-          Stream.tap((message) =>
-            logProtocolEvent({
-              direction: "incoming",
-              stage: "decoded",
-              payload: message,
-            }),
-          ),
-        ),
-        offer: (message, onQueued) =>
-          Effect.uninterruptibleMask((restore) =>
-            restore(Queue.offer(promptQueue, message)).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  descendants?.work();
-                  onQueued?.();
-                }),
-              ),
-            ),
-          ).pipe(
-            Effect.asVoid,
-            Effect.tap(() =>
-              logProtocolEvent({
-                direction: "outgoing",
-                stage: "decoded",
-                payload: {
-                  type: "prompt.offer",
-                  message,
-                },
-              }),
-            ),
-          ),
-        setModel: (model) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.setModel(model),
-            catch: (cause) => queryRunnerError(cause, "setModel"),
-          }).pipe(
-            Effect.tap(() =>
-              logProtocolEvent({
-                direction: "outgoing",
-                stage: "decoded",
-                payload: {
-                  type: "query.set_model",
-                  model,
-                },
-              }),
-            ),
-          ),
-        applyFlagSettings: (settings) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.applyFlagSettings(settings),
-            catch: (cause) => queryRunnerError(cause, "applyFlagSettings"),
-          }).pipe(
-            Effect.tap(() =>
-              logProtocolEvent({
-                direction: "outgoing",
-                stage: "decoded",
-                payload: {
-                  type: "query.apply_flag_settings",
-                  settings,
-                },
-              }),
-            ),
-          ),
-        setPermissionMode: (mode) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.setPermissionMode(mode),
-            catch: (cause) => queryRunnerError(cause, "setPermissionMode"),
-          }).pipe(
-            Effect.map((response) => response?.mode),
-            Effect.tap(() =>
-              logProtocolEvent({
-                direction: "outgoing",
-                stage: "decoded",
-                payload: {
-                  type: "query.set_permission_mode",
-                  mode,
-                },
-              }),
-            ),
-          ),
-        renameSession: (title) =>
-          Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
-                subtype: "rename_session",
-                title,
-                source: "host",
-              }),
-            catch: (cause) => queryRunnerError(cause, "renameSession"),
-          }).pipe(
-            Effect.asVoid,
-            Effect.tap(() =>
-              logProtocolEvent({
-                direction: "outgoing",
-                stage: "decoded",
-                payload: {
-                  type: "query.rename_session",
-                  title,
-                },
-              }),
-            ),
-          ),
-        draftActivity: Effect.tryPromise({
-          try: () => sendClaudeControlRequest(queryRuntime, { subtype: "prompt_draft_activity" }),
-          catch: (cause) => queryRunnerError(cause, "draftActivity"),
-        }).pipe(Effect.asVoid),
-        stopTask: (taskId) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.stopTask(taskId),
-            catch: (cause) => queryRunnerError(cause, "stopTask"),
-          }).pipe(
-            Effect.tap(() =>
-              logProtocolEvent({
-                direction: "outgoing",
-                stage: "decoded",
-                payload: { type: "query.stop_task", taskId },
-              }),
-            ),
-          ),
-        backgroundTasks: (toolUseId) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.backgroundTasks(toolUseId),
-            catch: (cause) => queryRunnerError(cause, "backgroundTasks"),
-          }).pipe(
-            Effect.tap(() =>
-              logProtocolEvent({
-                direction: "outgoing",
-                stage: "decoded",
-                payload: { type: "query.background_tasks", toolUseId },
-              }),
-            ),
-          ),
-        cancelQueuedMessage: (uuid) =>
-          Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
-                subtype: "cancel_async_message",
-                message_uuid: uuid,
-              }),
-            catch: (cause) => queryRunnerError(cause, "cancelQueuedMessage"),
-          }).pipe(
-            Effect.flatMap((reply) =>
-              Predicate.isObject(reply) && typeof reply.cancelled === "boolean"
-                ? Effect.succeed(reply.cancelled)
-                : Effect.fail(
-                    queryRunnerError(
-                      new Error("Claude answered a queued message cancel without a verdict."),
-                      "cancelQueuedMessage",
-                    ),
-                  ),
-            ),
-            Effect.tap((cancelled) =>
-              logProtocolEvent({
-                direction: "outgoing",
-                stage: "decoded",
-                payload: { type: "query.cancel_queued_message", uuid, cancelled },
-              }),
-            ),
-          ),
-        mcpServerStatus: Effect.tryPromise({
-          try: () => queryRuntime.mcpServerStatus(),
-          catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
-        }),
-        mcpAuthenticate: (server) =>
-          Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
-                subtype: "mcp_authenticate",
-                serverName: server,
-              }),
-            catch: (cause) => queryRunnerError(cause, "mcpAuthenticate"),
-          }).pipe(
-            Effect.flatMap(decodeClaudeMcpAuthenticateReply),
-            Effect.map((reply) =>
-              reply.requiresUserAction === true && reply.authUrl !== undefined
-                ? reply.authUrl
-                : null,
-            ),
-            Effect.mapError((cause) => queryRunnerError(cause, "mcpAuthenticate")),
-          ),
-        mcpSubmitOAuthCallbackUrl: ({ server, callbackUrl }) =>
-          Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
-                subtype: "mcp_oauth_callback_url",
-                serverName: server,
-                callbackUrl,
-              }),
-            catch: (cause) => queryRunnerError(cause, "mcpSubmitOAuthCallbackUrl"),
-          }).pipe(Effect.asVoid),
-        reconnectMcpServer: (server) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.reconnectMcpServer(server),
-            catch: (cause) => queryRunnerError(cause, "reconnectMcpServer"),
-          }),
-        getContextUsage: Effect.tryPromise({
-          try: () => queryRuntime.getContextUsage({ detail: "full" }),
-          catch: (cause) => queryRunnerError(cause, "getContextUsage"),
-        }),
-        sessionDialog: (subtype) =>
-          Effect.tryPromise({
-            try: () => sendClaudeControlRequest(queryRuntime, { subtype }),
-            catch: (cause) => queryRunnerError(cause, subtype),
-          }),
-        initializationResult: Effect.tryPromise({
-          try: () => queryRuntime.initializationResult(),
-          catch: (cause) => queryRunnerError(cause, "initializationResult"),
-        }),
-        reloadOutputStyles: Effect.tryPromise({
-          try: () => queryRuntime.reloadOutputStyles(),
-          catch: (cause) => queryRunnerError(cause, "reloadOutputStyles"),
-        }).pipe(Effect.map((reply) => reply.available_output_styles)),
-        toggleMcpServer: (server, enabled) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.toggleMcpServer(server, enabled),
-            catch: (cause) => queryRunnerError(cause, "toggleMcpServer"),
-          }),
-        clearMcpServerAuth: (server) =>
-          Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
-                subtype: "mcp_clear_auth",
-                serverName: server,
-              }),
-            catch: (cause) => queryRunnerError(cause, "clearMcpServerAuth"),
-          }).pipe(Effect.asVoid),
-        // The summary answers from the last response and local estimates, without API calls.
-        autoCompactThreshold: Effect.tryPromise({
-          try: () => queryRuntime.getContextUsage({ detail: "summary" }),
-          catch: (cause) => queryRunnerError(cause, "getContextUsage"),
-        }).pipe(
-          Effect.map((usage) =>
-            usage.isAutoCompactEnabled ? usage.autoCompactThreshold : undefined,
-          ),
-        ),
-        interrupt: Effect.tryPromise({
-          try: () => queryRuntime.interrupt(),
-          catch: (cause) => queryRunnerError(cause, "interrupt"),
-        }).pipe(
-          Effect.tap(() =>
-            logProtocolEvent({
-              direction: "outgoing",
-              stage: "decoded",
-              payload: {
-                type: "query.interrupt",
-              },
-            }),
-          ),
-        ),
-        // A job started since the last poll is recorded before the CLI is told to exit.
-        close: Effect.suspend(() =>
-          processExited || descendants === undefined ? Effect.void : descendants.refresh,
-        ).pipe(
-          Effect.andThen(Queue.shutdown(promptQueue)),
-          Effect.andThen(closeClaudeQuery(queryRuntime)),
-          Effect.tap(() =>
-            logProtocolEvent({
-              direction: "outgoing",
-              stage: "decoded",
-              payload: {
-                type: "query.close",
-              },
-            }),
-          ),
-        ),
-        forceKill: Effect.try({
-          try: () => {
-            if (spawnedProcess !== undefined && !processExited) {
-              spawnedProcess.kill("SIGKILL");
-            }
-          },
-          catch: (cause) => queryRunnerError(cause, "forceKill"),
-        }).pipe(
-          Effect.tap(() =>
-            logProtocolEvent({
-              direction: "outgoing",
-              stage: "decoded",
-              payload: {
-                type: "query.force_kill",
-              },
-            }),
-          ),
-        ),
-        exited: Effect.promise(() => processExit ?? Promise.resolve()),
-      } satisfies ClaudeAgentSdkQuerySession;
-    });
-
-    return ClaudeAgentSdkQueryRunner.of({
-      allocateSessionId: random.uuidV4(),
-      open: Effect.fn("ClaudeAgentSdkQueryRunner.open")(function* (
-        input: ClaudeAgentSdkQueryOpenInput,
-      ) {
-        // A fresh ID may already have a transcript, so a fresh session retries under a new ID;
-        // the adapter adopts it from the init message, as it does after /clear.
-        return yield* openQuery(input).pipe(
-          Effect.catchIf(
-            (error) => isClaudeMcpRegistrationTimeoutError(error.cause),
-            Effect.fnUntraced(function* () {
-              const { resume, ...options } = input.options;
-              if (resume !== undefined) return yield* openQuery(input);
-              const sessionId = yield* random.uuidV4();
-              return yield* openQuery({ ...input, options: { ...options, sessionId } });
-            }),
-          ),
+            Effect.orElseSucceed(() => []),
+          );
+      };
+      const trackDescendants = (cliPid: number, marker: string) => {
+        // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
+        // shell's group, so what started since the CLI is also checked for the CLI's marker.
+        const tracker = descendantPoll.track(cliPid, undefined, (startedSince) =>
+          withMarker(startedSince, marker),
         );
-      }),
-      forkSession: Effect.fn("ClaudeAgentSdkQueryRunner.forkSession")(function* (
-        input: ClaudeAgentSdkSessionForkInput,
-      ) {
+        let turnRunning = false;
+        // Background agents, shells and workflows keep starting jobs after the turn's result.
+        let backgroundRunning = false;
+        const work = () => {
+          turnRunning = true;
+          tracker.work();
+        };
+        work();
+        return {
+          ...tracker,
+          work,
+          settle: Effect.suspend(() => {
+            turnRunning = false;
+            return backgroundRunning
+              ? tracker.refresh.pipe(Effect.andThen(Effect.sync(tracker.watch)))
+              : tracker.settle;
+          }),
+          background: (running: boolean | undefined) =>
+            Effect.suspend(() => {
+              if (running === undefined) return Effect.void;
+              const wasRunning = backgroundRunning;
+              backgroundRunning = running;
+              if (turnRunning) return Effect.void;
+              if (running) return Effect.sync(tracker.watch);
+              return wasRunning ? tracker.settle : Effect.void;
+            }),
+        };
+      };
+
+      // The open span below is the tracing boundary for both attempts.
+      const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
         const protocolLogger = makeClaudeAgentSdkProtocolLogger({
           nativeEventLogger,
           threadId: input.threadId,
@@ -2641,115 +2006,664 @@ export const layerQueryRunner: Layer.Layer<
         });
         const logProtocolEvent = (event: ClaudeAgentSdkProtocolLogEvent) =>
           protocolLogger === undefined ? Effect.void : protocolLogger(event);
-        yield* logProtocolEvent({
-          direction: "outgoing",
-          stage: "decoded",
-          payload: {
-            type: "session.fork",
-            sessionId: input.sessionId,
-            options: input.options,
-          },
-        });
-        const hostEnvironment = yield* HostProcess.Environment;
-        const homeDirectory = yield* HostProcess.HomeDirectory;
-        const usesHostConfig =
-          claudeConfigDirOf(path, input.environment, homeDirectory) ===
-          claudeConfigDirOf(path, hostEnvironment, homeDirectory);
-        const fork: Effect.Effect<
-          ForkSessionResult & { readonly headMessageId?: string },
-          unknown
-        > = usesHostConfig
-          ? Effect.uninterruptibleMask((restore) => {
-              const forking = forkClaudeSession(input.sessionId, input.options);
-              const deleteLateFork = Effect.tryPromise({
-                try: async () => {
-                  const late = await forking;
-                  await deleteClaudeSession(late.sessionId, claudeSessionLocation(input.options));
-                },
-                catch: (cause) => queryRunnerError(cause, "deleteSession"),
-              }).pipe(
-                Effect.timeout(CLAUDE_LATE_SESSION_FORK_CLEANUP_DEADLINE),
-                Effect.ignore,
-                Effect.forkIn(layerScope),
-              );
-              return restore(
-                Effect.tryPromise({
-                  try: () => forking,
-                  catch: (cause) => queryRunnerError(cause, "forkSession"),
-                }).pipe(
-                  Effect.timeoutOrElse({
-                    duration: CLAUDE_SESSION_FORK_DEADLINE,
-                    orElse: () => Effect.fail(new ClaudeSessionForkTimeoutError()),
-                  }),
-                ),
-              ).pipe(
-                // The SDK's file work cannot be cancelled, so a fork the caller stops waiting
-                // for, past the deadline or interrupted, has its late transcript deleted.
-                Effect.onError(() => deleteLateFork),
-              );
-            })
-          : forkClaudeSessionInWorker(input, layerScope).pipe(
-              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-              Effect.provideService(Path.Path, path),
-            );
-        const location = claudeSessionLocation(input.options);
-        const deleteFork = (sessionId: string) =>
-          (usesHostConfig
-            ? Effect.tryPromise({
-                try: () => deleteClaudeSession(sessionId, location),
-                catch: (cause) => queryRunnerError(cause, "deleteSession"),
-              })
-            : runClaudeWorker({
-                method: "deleteSession",
-                sessionId,
-                options: location,
-                environment: input.environment,
-              }).pipe(
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Effect.provideService(Path.Path, path),
-              )
-          ).pipe(
-            Effect.timeout(CLAUDE_LATE_SESSION_FORK_CLEANUP_DEADLINE),
-            Effect.ignore,
-            Effect.forkIn(layerScope),
+        // A failed open shuts down its queue before retrying, so the old CLI cannot take the prompt.
+        const promptQueue = yield* Queue.unbounded<SDKUserMessage>();
+        const prompt = Stream.fromQueue(promptQueue).pipe(
+          Stream.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Stream.empty : Stream.failCause(cause),
+          ),
+          Stream.toAsyncIterable,
+        );
+        // Send MCP credentials over stdin to keep them out of SDK argv and inherited command environments.
+        const { mcpServers, ...sdkOptions } = input.options;
+        // Jobs the agent starts inherit the thread, so port discovery can attribute their servers.
+        let resumeSessionAt = sdkOptions.resumeSessionAt;
+        if (input.resume && sdkOptions.resume !== undefined) {
+          const workerEnvironment =
+            input.transcriptHome === undefined
+              ? (sdkOptions.env ?? hostEnvironment)
+              : { ...(sdkOptions.env ?? hostEnvironment), CLAUDE_CONFIG_DIR: input.transcriptHome };
+          const messages = yield* runClaudeWorker({
+            method: "getSessionMessages",
+            sessionId: sdkOptions.resume,
+            options: sdkOptions.cwd === undefined ? {} : { dir: sdkOptions.cwd },
+            environment: workerEnvironment,
+          }).pipe(
+            Effect.flatMap(decodeClaudeHistoryMessages),
+            Effect.mapError((cause) => queryRunnerError(cause, "getSessionMessages")),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(Path.Path, path),
           );
-        const finishFork = Effect.fnUntraced(function* (
-          result: ForkSessionResult & { readonly headMessageId?: string },
-        ) {
-          yield* logProtocolEvent({
-            direction: "incoming",
-            stage: "decoded",
-            payload: {
-              type: "session.forked",
-              sessionId: result.sessionId,
-            },
+          const boundary =
+            resumeSessionAt === undefined
+              ? messages.length
+              : messages.findIndex((message) => message.uuid === resumeSessionAt) + 1;
+          resumeSessionAt = claudeResumeSessionAt(messages.slice(0, boundary)) ?? resumeSessionAt;
+        }
+        const queryOptions = {
+          ...sdkOptions,
+          ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
+          env: {
+            ...(sdkOptions.env ?? hostEnvironment),
+            // The empty resume message continues an interrupted turn by itself; a CLI re-run of it
+            // ran first as a turn of its own for most tails (2.1.330). "0" also overrides a value
+            // inherited from the host or instance environment.
+            CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "0",
+            [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+            // Claude keys task lists by session, so /clear would start an empty one.
+            CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
+              sdkOptions.env ?? hostEnvironment,
+              input.threadId,
+            ),
+          },
+        };
+        // On Linux the SDK can prepend a scope wrapper only to native binaries (scripts run through
+        // node); on Windows `agentScope.wrap` only allocates a job unit without rewriting the command.
+        const binaryPath = queryOptions.pathToClaudeCodeExecutable;
+        const shouldWrap =
+          platform === "win32" ||
+          (binaryPath !== undefined &&
+            !CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.toLowerCase().endsWith(ext)));
+        const launch = shouldWrap
+          ? yield* agentScope.wrap({
+              command: binaryPath ?? "claude",
+              args: [],
+              name: "claude",
+              threadId: input.untracked ? undefined : input.threadId,
+              env: queryOptions.env,
+            })
+          : undefined;
+        const options =
+          platform === "win32" || launch === undefined || launch.args.length === 0
+            ? queryOptions
+            : {
+                ...queryOptions,
+                pathToClaudeCodeExecutable: launch.command,
+                executableArgs: [...launch.args, ...(queryOptions.executableArgs ?? [])],
+              };
+        const unit = launch?.unit;
+        const stopScope =
+          unit === undefined ? undefined : () => void runFork(agentScope.stop(unit));
+        // Only a CLI that fails before its first message explains itself on
+        // stderr. The known root refusal becomes a curated failure; any other
+        // stderr can hold private text, so it stays out of turn failures.
+        let stderrTail = "";
+        let stderrClosed: Promise<void> = Promise.resolve();
+        let answered = false;
+        let conversationMissing = false;
+        const appendStderr = (text: string) => {
+          if (answered) return;
+          stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
+        };
+        let descendants: ReturnType<typeof trackDescendants> | undefined;
+        const spawnProcess =
+          options.spawnClaudeCodeProcess ??
+          ((spawnOptions: ClaudeSpawnOptions): ClaudeSpawnedProcess => {
+            if (platform !== "win32") {
+              // Node can report "exit" before it has read the stderr the CLI wrote.
+              let stderrDone = () => {};
+              stderrClosed = new Promise((resolve) => (stderrDone = resolve));
+              const cliId = NodeCrypto.randomUUID();
+              const child = spawnClaudeProcessGroup(
+                unit === undefined
+                  ? {
+                      ...spawnOptions,
+                      env: { ...spawnOptions.env, [CLAUDE_CLI_MARKER_ENV]: cliId },
+                    }
+                  : spawnOptions,
+                stopScope,
+                appendStderr,
+                stderrDone,
+                providerProcesses.register,
+                launchChild,
+              );
+              if (unit === undefined) {
+                const track = (pid: number) => {
+                  const unregister = agentScope.processes?.register(
+                    pid,
+                    "claude",
+                    input.untracked ? undefined : input.threadId,
+                  );
+                  if (unregister) child.once("exit", unregister);
+                  const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
+                  child.once("exit", () => runFork(tracker.stop));
+                  descendants = tracker;
+                };
+                if (child.pid !== undefined) track(child.pid);
+                else child.once("spawn", () => child.pid !== undefined && track(child.pid));
+              }
+              return child;
+            }
+            const child = SpawnWorker.spawnPiped(spawnOptions.command, spawnOptions.args, {
+              cwd: spawnOptions.cwd,
+              env: spawnOptions.env,
+              signal: spawnOptions.signal,
+              windowsHide: true,
+            });
+            child.setMaxListeners(20);
+            if (unit !== undefined) {
+              // The job holds what the CLI starts, including work whose shell has exited.
+              // Serialize stop behind hold so an exit right after spawn cannot outrun hold.
+              let holdFiber: Fiber.Fiber<void> | undefined;
+              let stopped = false;
+              const hold = (pid: number) => {
+                if (stopped) {
+                  runFork(agentScope.hold(unit, pid));
+                  return;
+                }
+                holdFiber = runFork(agentScope.hold(unit, pid));
+              };
+              const stop = () => {
+                if (stopped) return;
+                stopped = true;
+                runFork(
+                  holdFiber === undefined
+                    ? agentScope.stop(unit)
+                    : Fiber.await(holdFiber).pipe(Effect.andThen(agentScope.stop(unit))),
+                );
+              };
+              if (child.pid !== undefined) hold(child.pid);
+              else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
+              if (child.exitCode !== null || child.signalCode != null) stop();
+              else child.once("exit", stop);
+            }
+            child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
+            return child;
           });
-          // The SDK remaps copied UUIDs. Capture the inherited head before the
-          // fork's first run appends messages.
-          const headMessageId = usesHostConfig
-            ? yield* Effect.tryPromise({
-                try: () => getSessionMessages(result.sessionId, location),
-                catch: (cause) => queryRunnerError(cause, "getSessionMessages"),
-              }).pipe(
-                Effect.timeout(CLAUDE_SESSION_FORK_DEADLINE),
-                Effect.map((messages) => messages.at(-1)?.uuid),
-                Effect.orElseSucceed(() => undefined),
-              )
-            : result.headMessageId;
-          return headMessageId === undefined ? result : { ...result, headMessageId };
-        });
-        // A caller that stops waiting once the fork exists never learns its id, so it is deleted.
-        return yield* Effect.uninterruptibleMask((restore) =>
-          restore(fork).pipe(
-            Effect.mapError((cause) => queryRunnerError(cause, "forkSession")),
-            Effect.flatMap((result) =>
-              restore(finishFork(result)).pipe(Effect.onError(() => deleteFork(result.sessionId))),
+        let spawnedProcess: ClaudeSpawnedProcess | undefined;
+        let processExited = false;
+        let processExit: Promise<void> | undefined;
+        const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
+          const child = spawnProcess(spawnOptions);
+          spawnedProcess = child;
+          // A spawn that fails emits only "error".
+          const releaseAgent = portDiscovery.trackAgent();
+          child.on("error", releaseAgent);
+          processExited = child.exitCode !== null || child.signalCode != null;
+          processExit = new Promise<void>((resolve) => {
+            if (processExited) {
+              releaseAgent();
+              resolve();
+            } else
+              child.once("exit", () => {
+                releaseAgent();
+                processExited = true;
+                resolve();
+              });
+          });
+          return child;
+        };
+        const queryRuntime = yield* Effect.uninterruptibleMask((restore) =>
+          Effect.try({
+            try: () =>
+              withoutClaudeCanUseToolShadowedWarning(() =>
+                sdkQuery({
+                  prompt,
+                  options: { ...options, spawnClaudeCodeProcess },
+                }),
+              ),
+            catch: (cause) => queryRunnerError(cause, "query"),
+          }).pipe(
+            Effect.tap((queryRuntime) =>
+              restore(
+                Effect.gen(function* () {
+                  if (mcpServers !== undefined) {
+                    const timedOut = (phase: ClaudeMcpRegistrationTimeoutError["phase"]) => () =>
+                      Effect.logWarning("orchestration-v2.claude-mcp-registration-timeout", {
+                        threadId: input.threadId,
+                        providerSessionId: input.providerSessionId,
+                        phase,
+                      }).pipe(
+                        Effect.andThen(
+                          Effect.fail(
+                            queryRunnerError(
+                              new ClaudeMcpRegistrationTimeoutError({ phase }),
+                              phase,
+                            ),
+                          ),
+                        ),
+                      );
+                    // The SDK leaves query() boot unbounded, and it takes about a minute on a host
+                    // with CPUs 12x oversubscribed, so it gets its own, longer deadline.
+                    yield* Effect.promise(() =>
+                      queryRuntime.initializationResult().catch(() => undefined),
+                    ).pipe(
+                      Effect.timeoutOrElse({
+                        duration: CLAUDE_BOOT_TIMEOUT,
+                        orElse: timedOut("initialize"),
+                      }),
+                    );
+                    const onStartupPhase = input.onStartupPhase ?? (() => Effect.void);
+                    yield* onStartupPhase("mcp");
+                    // Errors and mcp_status can echo headers; log only server names.
+                    const failed = yield* Effect.tryPromise({
+                      try: () => queryRuntime.setMcpServers(mcpServers),
+                      catch: (cause) => queryRunnerError(cause, "setMcpServers"),
+                    }).pipe(
+                      Effect.map((result) => Object.keys(result.errors)),
+                      Effect.orElseSucceed(() => Object.keys(mcpServers)),
+                      Effect.timeoutOrElse({
+                        duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
+                        orElse: timedOut("setMcpServers"),
+                      }),
+                      // A timed-out registration reopens the CLI, which boots before it registers again.
+                      Effect.ensuring(Effect.suspend(() => onStartupPhase(undefined))),
+                    );
+                    if (failed.length > 0) {
+                      yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
+                        threadId: input.threadId,
+                        servers: failed,
+                      });
+                    }
+                  }
+                  yield* logProtocolEvent({
+                    direction: "outgoing",
+                    stage: "decoded",
+                    payload: {
+                      type: "query.open",
+                      options: loggedClaudeQueryOptions(input.options),
+                    },
+                  });
+                }),
+              ).pipe(
+                Effect.onError(() =>
+                  Queue.shutdown(promptQueue).pipe(
+                    // SDK disposal can return before process exit; await the owned child's exit before retrying.
+                    Effect.andThen(
+                      Effect.tryPromise({
+                        try: async () => {
+                          if (spawnedProcess !== undefined && !processExited) {
+                            spawnedProcess.kill("SIGKILL");
+                          }
+                          await processExit;
+                        },
+                        catch: (cause) => queryRunnerError(cause, "close"),
+                      }).pipe(Effect.timeout("10 seconds")),
+                    ),
+                    Effect.ensuring(
+                      Effect.tryPromise({
+                        try: () => queryRuntime[Symbol.asyncDispose](),
+                        catch: (cause) => queryRunnerError(cause, "close"),
+                      }).pipe(Effect.orDie),
+                    ),
+                    Effect.orDie,
+                  ),
+                ),
+              ),
             ),
           ),
         );
-      }),
-      subagentLaunchToolUseId: Effect.fn("ClaudeAgentSdkQueryRunner.subagentLaunchToolUseId")(
-        function* (input: ClaudeAgentSdkSubagentLookupInput) {
+
+        return {
+          messages: Stream.fromAsyncIterable(
+            claudeQueryMessages(queryRuntime),
+            (cause) => cause,
+          ).pipe(
+            Stream.catch((cause) =>
+              Stream.fromEffect(
+                Effect.gen(function* () {
+                  if (!answered) {
+                    yield* Effect.promise(() => stderrClosed).pipe(
+                      Effect.timeoutOption(CLAUDE_STDERR_DRAIN_TIMEOUT),
+                    );
+                  }
+                  const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
+                  const startupExit = answered ? undefined : claudeProcessExit(cause);
+                  if (startupExit !== undefined) {
+                    // The turn failure omits this output, so the log is the only place it is kept.
+                    yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
+                      threadId: input.threadId,
+                      status: startupExit.status,
+                      stderr: stderrTail,
+                    });
+                  }
+                  return yield* queryRunnerError(
+                    refusedRoot
+                      ? new ClaudeCodeRootRefusalError({ cause })
+                      : conversationMissing ||
+                          (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
+                        ? new ClaudeConversationNotFoundError({ cause })
+                        : startupExit !== undefined
+                          ? new ClaudeCodeStartupExitError({
+                              status: startupExit.status,
+                              guidance: providerProcessExitGuidance(stderrTail),
+                              cause,
+                            })
+                          : cause,
+                    "fromAsyncIterable",
+                  );
+                }),
+              ),
+            ),
+            Stream.tap((message) =>
+              Effect.sync(() => {
+                answered = true;
+                if (isClaudeConversationNotFoundResult(message)) {
+                  conversationMissing = true;
+                }
+              }),
+            ),
+            // The result waits for the turn's last tree read, so a session closed on it keeps that job.
+            Stream.tap((message) =>
+              descendants === undefined
+                ? Effect.void
+                : message.type === "result"
+                  ? descendants.settle
+                  : message.type === "assistant"
+                    ? Effect.sync(descendants.work)
+                    : isClaudeBackgroundTasksChangedMessage(message)
+                      ? descendants.background(claudeBackgroundTaskRosterIsLive(message))
+                      : Effect.void,
+            ),
+            Stream.tap((message) =>
+              logProtocolEvent({
+                direction: "incoming",
+                stage: "decoded",
+                payload: message,
+              }),
+            ),
+          ),
+          offer: (message, onQueued) =>
+            Effect.uninterruptibleMask((restore) =>
+              restore(Queue.offer(promptQueue, message)).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    descendants?.work();
+                    onQueued?.();
+                  }),
+                ),
+              ),
+            ).pipe(
+              Effect.asVoid,
+              Effect.tap(() =>
+                logProtocolEvent({
+                  direction: "outgoing",
+                  stage: "decoded",
+                  payload: {
+                    type: "prompt.offer",
+                    message,
+                  },
+                }),
+              ),
+            ),
+          setModel: (model) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.setModel(model),
+              catch: (cause) => queryRunnerError(cause, "setModel"),
+            }).pipe(
+              Effect.tap(() =>
+                logProtocolEvent({
+                  direction: "outgoing",
+                  stage: "decoded",
+                  payload: {
+                    type: "query.set_model",
+                    model,
+                  },
+                }),
+              ),
+            ),
+          applyFlagSettings: (settings) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.applyFlagSettings(settings),
+              catch: (cause) => queryRunnerError(cause, "applyFlagSettings"),
+            }).pipe(
+              Effect.tap(() =>
+                logProtocolEvent({
+                  direction: "outgoing",
+                  stage: "decoded",
+                  payload: {
+                    type: "query.apply_flag_settings",
+                    settings,
+                  },
+                }),
+              ),
+            ),
+          setPermissionMode: (mode) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.setPermissionMode(mode),
+              catch: (cause) => queryRunnerError(cause, "setPermissionMode"),
+            }).pipe(
+              Effect.map((response) => response?.mode),
+              Effect.tap(() =>
+                logProtocolEvent({
+                  direction: "outgoing",
+                  stage: "decoded",
+                  payload: {
+                    type: "query.set_permission_mode",
+                    mode,
+                  },
+                }),
+              ),
+            ),
+          renameSession: (title) =>
+            Effect.tryPromise({
+              try: () =>
+                sendClaudeControlRequest(queryRuntime, {
+                  subtype: "rename_session",
+                  title,
+                  source: "host",
+                }),
+              catch: (cause) => queryRunnerError(cause, "renameSession"),
+            }).pipe(
+              Effect.asVoid,
+              Effect.tap(() =>
+                logProtocolEvent({
+                  direction: "outgoing",
+                  stage: "decoded",
+                  payload: {
+                    type: "query.rename_session",
+                    title,
+                  },
+                }),
+              ),
+            ),
+          draftActivity: Effect.tryPromise({
+            try: () => sendClaudeControlRequest(queryRuntime, { subtype: "prompt_draft_activity" }),
+            catch: (cause) => queryRunnerError(cause, "draftActivity"),
+          }).pipe(Effect.asVoid),
+          stopTask: (taskId) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.stopTask(taskId),
+              catch: (cause) => queryRunnerError(cause, "stopTask"),
+            }).pipe(
+              Effect.tap(() =>
+                logProtocolEvent({
+                  direction: "outgoing",
+                  stage: "decoded",
+                  payload: { type: "query.stop_task", taskId },
+                }),
+              ),
+            ),
+          backgroundTasks: (toolUseId) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.backgroundTasks(toolUseId),
+              catch: (cause) => queryRunnerError(cause, "backgroundTasks"),
+            }).pipe(
+              Effect.tap(() =>
+                logProtocolEvent({
+                  direction: "outgoing",
+                  stage: "decoded",
+                  payload: { type: "query.background_tasks", toolUseId },
+                }),
+              ),
+            ),
+          cancelQueuedMessage: (uuid) =>
+            Effect.tryPromise({
+              try: () =>
+                sendClaudeControlRequest(queryRuntime, {
+                  subtype: "cancel_async_message",
+                  message_uuid: uuid,
+                }),
+              catch: (cause) => queryRunnerError(cause, "cancelQueuedMessage"),
+            }).pipe(
+              Effect.flatMap((reply) =>
+                Predicate.isObject(reply) && typeof reply.cancelled === "boolean"
+                  ? Effect.succeed(reply.cancelled)
+                  : Effect.fail(
+                      queryRunnerError(
+                        new Error("Claude answered a queued message cancel without a verdict."),
+                        "cancelQueuedMessage",
+                      ),
+                    ),
+              ),
+              Effect.tap((cancelled) =>
+                logProtocolEvent({
+                  direction: "outgoing",
+                  stage: "decoded",
+                  payload: { type: "query.cancel_queued_message", uuid, cancelled },
+                }),
+              ),
+            ),
+          mcpServerStatus: Effect.tryPromise({
+            try: () => queryRuntime.mcpServerStatus(),
+            catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
+          }),
+          mcpAuthenticate: (server) =>
+            Effect.tryPromise({
+              try: () =>
+                sendClaudeControlRequest(queryRuntime, {
+                  subtype: "mcp_authenticate",
+                  serverName: server,
+                }),
+              catch: (cause) => queryRunnerError(cause, "mcpAuthenticate"),
+            }).pipe(
+              Effect.flatMap(decodeClaudeMcpAuthenticateReply),
+              Effect.map((reply) =>
+                reply.requiresUserAction === true && reply.authUrl !== undefined
+                  ? reply.authUrl
+                  : null,
+              ),
+              Effect.mapError((cause) => queryRunnerError(cause, "mcpAuthenticate")),
+            ),
+          mcpSubmitOAuthCallbackUrl: ({ server, callbackUrl }) =>
+            Effect.tryPromise({
+              try: () =>
+                sendClaudeControlRequest(queryRuntime, {
+                  subtype: "mcp_oauth_callback_url",
+                  serverName: server,
+                  callbackUrl,
+                }),
+              catch: (cause) => queryRunnerError(cause, "mcpSubmitOAuthCallbackUrl"),
+            }).pipe(Effect.asVoid),
+          reconnectMcpServer: (server) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.reconnectMcpServer(server),
+              catch: (cause) => queryRunnerError(cause, "reconnectMcpServer"),
+            }),
+          getContextUsage: Effect.tryPromise({
+            try: () => queryRuntime.getContextUsage({ detail: "full" }),
+            catch: (cause) => queryRunnerError(cause, "getContextUsage"),
+          }),
+          sessionDialog: (subtype) =>
+            Effect.tryPromise({
+              try: () => sendClaudeControlRequest(queryRuntime, { subtype }),
+              catch: (cause) => queryRunnerError(cause, subtype),
+            }),
+          initializationResult: Effect.tryPromise({
+            try: () => queryRuntime.initializationResult(),
+            catch: (cause) => queryRunnerError(cause, "initializationResult"),
+          }),
+          reloadOutputStyles: Effect.tryPromise({
+            try: () => queryRuntime.reloadOutputStyles(),
+            catch: (cause) => queryRunnerError(cause, "reloadOutputStyles"),
+          }).pipe(Effect.map((reply) => reply.available_output_styles)),
+          toggleMcpServer: (server, enabled) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.toggleMcpServer(server, enabled),
+              catch: (cause) => queryRunnerError(cause, "toggleMcpServer"),
+            }),
+          clearMcpServerAuth: (server) =>
+            Effect.tryPromise({
+              try: () =>
+                sendClaudeControlRequest(queryRuntime, {
+                  subtype: "mcp_clear_auth",
+                  serverName: server,
+                }),
+              catch: (cause) => queryRunnerError(cause, "clearMcpServerAuth"),
+            }).pipe(Effect.asVoid),
+          // The summary answers from the last response and local estimates, without API calls.
+          autoCompactThreshold: Effect.tryPromise({
+            try: () => queryRuntime.getContextUsage({ detail: "summary" }),
+            catch: (cause) => queryRunnerError(cause, "getContextUsage"),
+          }).pipe(
+            Effect.map((usage) =>
+              usage.isAutoCompactEnabled ? usage.autoCompactThreshold : undefined,
+            ),
+          ),
+          interrupt: Effect.tryPromise({
+            try: () => queryRuntime.interrupt(),
+            catch: (cause) => queryRunnerError(cause, "interrupt"),
+          }).pipe(
+            Effect.tap(() =>
+              logProtocolEvent({
+                direction: "outgoing",
+                stage: "decoded",
+                payload: {
+                  type: "query.interrupt",
+                },
+              }),
+            ),
+          ),
+          // A job started since the last poll is recorded before the CLI is told to exit.
+          close: Effect.suspend(() =>
+            processExited || descendants === undefined ? Effect.void : descendants.refresh,
+          ).pipe(
+            Effect.andThen(Queue.shutdown(promptQueue)),
+            Effect.andThen(closeClaudeQuery(queryRuntime)),
+            Effect.tap(() =>
+              logProtocolEvent({
+                direction: "outgoing",
+                stage: "decoded",
+                payload: {
+                  type: "query.close",
+                },
+              }),
+            ),
+          ),
+          forceKill: Effect.try({
+            try: () => {
+              if (spawnedProcess !== undefined && !processExited) {
+                spawnedProcess.kill("SIGKILL");
+              }
+            },
+            catch: (cause) => queryRunnerError(cause, "forceKill"),
+          }).pipe(
+            Effect.tap(() =>
+              logProtocolEvent({
+                direction: "outgoing",
+                stage: "decoded",
+                payload: {
+                  type: "query.force_kill",
+                },
+              }),
+            ),
+          ),
+          exited: Effect.promise(() => processExit ?? Promise.resolve()),
+        } satisfies ClaudeAgentSdkQuerySession;
+      });
+
+      return ClaudeAgentSdkQueryRunner.of({
+        allocateSessionId: random.uuidV4(),
+        open: Effect.fn("ClaudeAgentSdkQueryRunner.open")(function* (
+          input: ClaudeAgentSdkQueryOpenInput,
+        ) {
+          // A fresh ID may already have a transcript, so a fresh session retries under a new ID;
+          // the adapter adopts it from the init message, as it does after /clear.
+          return yield* openQuery(input).pipe(
+            Effect.catchIf(
+              (error) => isClaudeMcpRegistrationTimeoutError(error.cause),
+              Effect.fnUntraced(function* () {
+                const { resume, ...options } = input.options;
+                if (resume !== undefined) return yield* openQuery(input);
+                const sessionId = yield* random.uuidV4();
+                return yield* openQuery({ ...input, options: { ...options, sessionId } });
+              }),
+            ),
+          );
+        }),
+        forkSession: Effect.fn("ClaudeAgentSdkQueryRunner.forkSession")(function* (
+          input: ClaudeAgentSdkSessionForkInput,
+        ) {
           const protocolLogger = makeClaudeAgentSdkProtocolLogger({
             nativeEventLogger,
             threadId: input.threadId,
@@ -2761,53 +2675,177 @@ export const layerQueryRunner: Layer.Layer<
             direction: "outgoing",
             stage: "decoded",
             payload: {
-              type: "subagent.lookup",
+              type: "session.fork",
               sessionId: input.sessionId,
-              agentId: input.agentId,
+              options: input.options,
             },
           });
+          const hostEnvironment = yield* HostProcess.Environment;
+          const homeDirectory = yield* HostProcess.HomeDirectory;
+          const usesHostConfig =
+            claudeConfigDirOf(path, input.environment, homeDirectory) ===
+            claudeConfigDirOf(path, hostEnvironment, homeDirectory);
+          const fork: Effect.Effect<
+            ForkSessionResult & { readonly headMessageId?: string },
+            ClaudeAgentSdkQueryRunnerError
+          > = usesHostConfig
+            ? Effect.uninterruptibleMask((restore) => {
+                const forking = sdkForkSession(input.sessionId, input.options);
+                const deleteLateFork = Effect.tryPromise({
+                  try: async () => {
+                    const late = await forking;
+                    await sdkDeleteSession(late.sessionId, claudeSessionLocation(input.options));
+                  },
+                  catch: (cause) => queryRunnerError(cause, "deleteSession"),
+                }).pipe(
+                  Effect.timeout(CLAUDE_LATE_SESSION_FORK_CLEANUP_DEADLINE),
+                  Effect.ignore,
+                  Effect.forkIn(layerScope),
+                );
+                return restore(
+                  Effect.tryPromise({
+                    try: () => forking,
+                    catch: (cause) => queryRunnerError(cause, "forkSession"),
+                  }).pipe(
+                    Effect.timeoutOrElse({
+                      duration: CLAUDE_SESSION_FORK_DEADLINE,
+                      orElse: () =>
+                        Effect.fail(
+                          queryRunnerError(new ClaudeSessionForkTimeoutError(), "forkSession"),
+                        ),
+                    }),
+                  ),
+                ).pipe(
+                  // The SDK's file work cannot be cancelled, so a fork the caller stops waiting
+                  // for, past the deadline or interrupted, has its late transcript deleted.
+                  Effect.onError(() => deleteLateFork),
+                );
+              })
+            : forkClaudeSessionInWorker(input, layerScope).pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.provideService(Path.Path, path),
+                Effect.mapError((cause) => queryRunnerError(cause, "forkSession")),
+              );
+          const location = claudeSessionLocation(input.options);
+          const deleteFork = (sessionId: string) =>
+            (usesHostConfig
+              ? Effect.tryPromise({
+                  try: () => sdkDeleteSession(sessionId, location),
+                  catch: (cause) => queryRunnerError(cause, "deleteSession"),
+                })
+              : runClaudeWorker({
+                  method: "deleteSession",
+                  sessionId,
+                  options: location,
+                  environment: input.environment,
+                }).pipe(
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  Effect.provideService(Path.Path, path),
+                )
+            ).pipe(
+              Effect.timeout(CLAUDE_LATE_SESSION_FORK_CLEANUP_DEADLINE),
+              Effect.ignore,
+              Effect.forkIn(layerScope),
+            );
+          const finishFork = Effect.fnUntraced(function* (
+            result: ForkSessionResult & { readonly headMessageId?: string },
+          ) {
+            yield* logProtocolEvent({
+              direction: "incoming",
+              stage: "decoded",
+              payload: {
+                type: "session.forked",
+                sessionId: result.sessionId,
+              },
+            });
+            // The SDK remaps copied UUIDs. Capture the inherited head before the
+            // fork's first run appends messages.
+            const headMessageId = usesHostConfig
+              ? yield* Effect.tryPromise({
+                  try: () => sdkGetSessionMessages(result.sessionId, location),
+                  catch: (cause) => queryRunnerError(cause, "getSessionMessages"),
+                }).pipe(
+                  Effect.timeout(CLAUDE_SESSION_FORK_DEADLINE),
+                  Effect.map((messages) => messages.at(-1)?.uuid),
+                  Effect.orElseSucceed(() => undefined),
+                )
+              : result.headMessageId;
+            return headMessageId === undefined ? result : { ...result, headMessageId };
+          });
+          // A caller that stops waiting once the fork exists never learns its id, so it is deleted.
+          return yield* Effect.uninterruptibleMask((restore) =>
+            restore(fork).pipe(
+              Effect.flatMap((result) =>
+                restore(finishFork(result)).pipe(
+                  Effect.onError(() => deleteFork(result.sessionId)),
+                ),
+              ),
+            ),
+          );
+        }),
+        subagentLaunchToolUseId: Effect.fn("ClaudeAgentSdkQueryRunner.subagentLaunchToolUseId")(
+          function* (input: ClaudeAgentSdkSubagentLookupInput) {
+            const protocolLogger = makeClaudeAgentSdkProtocolLogger({
+              nativeEventLogger,
+              threadId: input.threadId,
+              providerSessionId: input.providerSessionId,
+            });
+            const logProtocolEvent = (event: ClaudeAgentSdkProtocolLogEvent) =>
+              protocolLogger === undefined ? Effect.void : protocolLogger(event);
+            yield* logProtocolEvent({
+              direction: "outgoing",
+              stage: "decoded",
+              payload: {
+                type: "subagent.lookup",
+                sessionId: input.sessionId,
+                agentId: input.agentId,
+              },
+            });
+            const messages = yield* Effect.tryPromise({
+              try: () =>
+                getSubagentMessages(input.sessionId, input.agentId, {
+                  ...(input.dir === null ? {} : { dir: input.dir }),
+                  limit: 1,
+                }),
+              catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
+            });
+            const toolUseId = messages[0]?.parent_tool_use_id ?? null;
+            yield* logProtocolEvent({
+              direction: "incoming",
+              stage: "decoded",
+              payload: { type: "subagent.found", toolUseId },
+            });
+            return toolUseId;
+          },
+        ),
+        subagentModel: Effect.fn("ClaudeAgentSdkQueryRunner.subagentModel")(function* (
+          input: ClaudeAgentSdkSubagentLookupInput,
+        ) {
           const messages = yield* Effect.tryPromise({
             try: () =>
-              getSubagentMessages(input.sessionId, input.agentId, {
-                ...(input.dir === null ? {} : { dir: input.dir }),
-                limit: 1,
-              }),
+              getSubagentMessages(
+                input.sessionId,
+                input.agentId,
+                input.dir === null ? {} : { dir: input.dir },
+              ),
             catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
           });
-          const toolUseId = messages[0]?.parent_tool_use_id ?? null;
-          yield* logProtocolEvent({
-            direction: "incoming",
-            stage: "decoded",
-            payload: { type: "subagent.found", toolUseId },
-          });
-          return toolUseId;
-        },
-      ),
-      subagentModel: Effect.fn("ClaudeAgentSdkQueryRunner.subagentModel")(function* (
-        input: ClaudeAgentSdkSubagentLookupInput,
-      ) {
-        const messages = yield* Effect.tryPromise({
-          try: () =>
-            getSubagentMessages(
-              input.sessionId,
-              input.agentId,
-              input.dir === null ? {} : { dir: input.dir },
-            ),
-          catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
-        });
-        return (
-          messages
-            .toReversed()
-            .flatMap((message) =>
-              message.type === "assistant" ? [text(field(message.message, "model"))] : [],
-            )
-            .find((model) => model !== undefined) ?? null
-        );
-      }),
-      assertComplete: Effect.void,
-    });
-  }),
-);
+          return (
+            messages
+              .toReversed()
+              .flatMap((message) =>
+                message.type === "assistant" ? [text(field(message.message, "model"))] : [],
+              )
+              .find((model) => model !== undefined) ?? null
+          );
+        }),
+        assertComplete: Effect.void,
+      });
+    }),
+  );
+};
+
+export const layerQueryRunner = makeLayerQueryRunner();
 
 type ClaudeFlagSettings = Parameters<ClaudeQuery["applyFlagSettings"]>[0];
 
@@ -6962,6 +7000,25 @@ function isClaudeTranscriptConversationLine(
   );
 }
 
+/** Folds transcript lines into the closing reply: the text of the last message, unless other work follows it. */
+function claudeTranscriptReply(
+  reply: { readonly messageId: unknown; readonly text: string } | undefined,
+  line: unknown,
+) {
+  if (!isClaudeTranscriptConversationLine(line)) return reply;
+  const text = line.type === "assistant" ? textFromClaudeContent(line.message.content) : "";
+  if (line.type !== "assistant" || text.length === 0) return undefined;
+  const messageId: unknown = line.message.id;
+  // Claude writes the blocks of one message as separate lines.
+  return {
+    messageId,
+    text:
+      typeof messageId === "string" && messageId === reply?.messageId
+        ? `${reply.text}\n${text}`
+        : text,
+  };
+}
+
 interface PendingClaudeSubagentLaunch {
   readonly model?: string;
   readonly effort?: string;
@@ -7908,6 +7965,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               readonly agentId: string | undefined;
               readonly transcriptCursor: WorkflowAgentTranscriptCursor;
               readonly transcriptMetadata: WorkflowAgentMetadata;
+              // Kept only while more of the transcript can still be read.
+              readonly reusedReply: ReturnType<typeof claudeTranscriptReply>;
               readonly nextItemOrdinal: number;
               readonly toolCalls: Map<string, ActiveClaudeToolCall>;
               readonly textShown: boolean;
@@ -8165,8 +8224,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           string,
           Deferred.Deferred<ProviderAdapter.ProviderAdapterV2SubagentOutcome>
         >();
-        // Claude reports a stopped workflow's members as failed; this is the only evidence it was Stop.
-        const workflowStopRequestedAt = new Map<string, number>();
+        // Older Claude versions report a stopped workflow's members as plain failures; a local Stop is then the only evidence.
+        const workflowStops = new Map<
+          string,
+          {
+            readonly requestedAt: number;
+            readonly failedBefore: ReadonlySet<string>;
+            accepted: boolean;
+          }
+        >();
+        // A rejected Stop ends nothing, so it counts only once Claude took it or the run ended stopped.
+        const failedBeforeWorkflowStop = (taskId: string, endedStopped = false) => {
+          const stop = workflowStops.get(taskId);
+          return stop !== undefined && (stop.accepted || endedStopped)
+            ? stop.failedBefore
+            : undefined;
+        };
         // Buffered idle outcomes must not settle a resumed child again.
         const appliedSubagentOutcomes = new WeakSet<SDKMessage>();
         // A forked skill's frames arrive only after its task_notification; hold that until they are in.
@@ -10122,17 +10195,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return;
             const memberKey = `${input.coordinator.childThreadId}:agent:${member.index}`;
             const previous = seen.get(memberKey);
-            const stopRequestedAt = workflowStopRequestedAt.get(taskId);
+            const stopRequestedAt = workflowStops.get(taskId)?.requestedAt;
             const status =
               (member.state === "queued" || member.state === "running") &&
               input.coordinator.task.status !== "running"
                 ? input.coordinator.task.status
                 : member.state === "queued"
                   ? "pending"
-                  : member.state === "failed" &&
-                      stopRequestedAt !== undefined &&
-                      // lastProgressAt (completedAt) is the last tick, often before Stop for a blocked tool.
-                      previous?.status !== "failed"
+                  : member.stopped === true
                     ? "cancelled"
                     : member.state;
             const settled = status !== "pending" && status !== "running";
@@ -10164,6 +10234,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               previous?.prompt !== prompt ||
               previous?.model !== model;
             const agentId = member.agentId;
+            // A reused answer's transcript is the earlier run's: its lines derive that run's item ids, so only the closing reply is taken.
+            const ownsTranscript = member.cached !== true;
             const readTranscript =
               settled &&
               transcriptDir !== undefined &&
@@ -10172,7 +10244,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ? (restarted ? 0 : (previous?.transcriptReadAttempts ?? 0)) < 3
                 : restarted || previous?.finalTranscriptRead !== true);
             const readLiveTranscript =
-              status === "running" && transcriptDir !== undefined && agentId !== undefined;
+              ownsTranscript &&
+              status === "running" &&
+              transcriptDir !== undefined &&
+              agentId !== undefined;
             if (!changed && !readTranscript && !readLiveTranscript) continue;
 
             const nodeId = idAllocator.derive.nodeFromProviderItem({
@@ -10330,6 +10405,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   (DateTime.toEpochMillis(at) - DateTime.toEpochMillis(completedAt));
             // Drain capped reads; settled replies can lie beyond the cap.
             let transcriptDrained = true;
+            // The reply folds across reads: Claude can write a message's later blocks after the first was shown.
+            const shownReply =
+              previous === undefined || restarted || previous.agentId !== agentId
+                ? undefined
+                : previous.reusedReply;
+            let reusedReply = shownReply;
             if (
               (readTranscript || readLiveTranscript) &&
               transcriptDir !== undefined &&
@@ -10359,6 +10440,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     return false;
                   if (Option.isNone(read)) break;
                   transcriptRead = true;
+                  // A replaced or shortened file is read again from zero, so its reply starts over.
+                  if (read.value.startOffset < transcriptCursor.offset) reusedReply = undefined;
                   const advanced = read.value.cursor.offset !== transcriptCursor.offset;
                   transcriptCursor = read.value.cursor;
                   transcriptMetadata = mergeWorkflowAgentMetadata(
@@ -10366,7 +10449,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     transcriptMetadata,
                   );
                   for (const line of read.value.lines) {
-                    if (yield* projectSubagentTranscriptLine(target, line)) textShown = true;
+                    if (!ownsTranscript) reusedReply = claudeTranscriptReply(reusedReply, line);
+                    else if (yield* projectSubagentTranscriptLine(target, line)) textShown = true;
                     turnEnded = isClaudeTranscriptTurnEnd(line);
                   }
                   // A line longer than the cap can't advance; stop rather than spin.
@@ -10376,11 +10460,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               if (!(yield* drain())) return;
               // The coordinator sends no more frames; wait out the transcript flush before using the excerpt.
+              // A reused reply waits without an excerpt too: only its transcript carries the closing block.
               const waitLeft = flushWindowLeft(lastReadAt);
               if (
                 input.coordinator.task.status !== "running" &&
                 awaitingReply() &&
-                member.result !== undefined &&
+                (member.result !== undefined || !ownsTranscript) &&
                 waitLeft > 0
               ) {
                 yield* Effect.sleep(waitLeft);
@@ -10401,25 +10486,39 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (settled) {
               // Open calls receive no results after their member settles.
               yield* endOpenToolCalls();
+              // A read that adds nothing to the reply leaves the shown message alone.
+              const reply = reusedReply?.text === shownReply?.text ? undefined : reusedReply?.text;
               if (
-                !textShown &&
-                !resultShown &&
-                member.result !== undefined &&
-                (!transcriptRead || flushWindowLeft(lastReadAt) <= 0)
+                reply !== undefined ||
+                (!textShown &&
+                  !resultShown &&
+                  member.result !== undefined &&
+                  (!transcriptRead || flushWindowLeft(lastReadAt) <= 0))
               ) {
+                // This id is the member's own, so a reused reply never takes the earlier thread's message.
                 yield* emitSubagentConversationMessage({
                   nativeItemId: `${memberKey}:result:${attempt}`,
                   threadId: childThreadId,
                   rootNodeId: childRootNodeId,
                   role: "assistant",
-                  text: `Partial answer from workflow progress:\n\n${member.result}`,
+                  text: reply ?? `Partial answer from workflow progress:\n\n${member.result}`,
                   ordinal: target.nextOrdinal(),
                   now,
                 });
-                resultShown = true;
+                if (reply === undefined) resultShown = true;
+                else textShown = true;
               }
             }
 
+            // A reused reply is final only at its turn end, so a block written after this read is still taken.
+            const finalTranscriptRead =
+              (!restarted && previous?.finalTranscriptRead === true) ||
+              (readTranscript &&
+                transcriptRead &&
+                transcriptDrained &&
+                textShown &&
+                (ownsTranscript || turnEnded) &&
+                input.coordinator.task.status !== "running");
             yield* Ref.update(workflowMemberStates, (current) =>
               new Map(current).set(memberKey, {
                 status,
@@ -10432,15 +10531,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 transcriptReadAttempts:
                   (restarted ? 0 : (previous?.transcriptReadAttempts ?? 0)) +
                   (readTranscript ? 1 : 0),
-                finalTranscriptRead:
-                  (!restarted && previous?.finalTranscriptRead === true) ||
-                  (readTranscript &&
-                    transcriptRead &&
-                    transcriptDrained &&
-                    textShown &&
-                    input.coordinator.task.status !== "running"),
+                finalTranscriptRead,
                 transcriptCursor,
                 transcriptMetadata,
+                reusedReply: finalTranscriptRead ? undefined : reusedReply,
                 nextItemOrdinal,
                 toolCalls,
                 textShown,
@@ -10714,6 +10808,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(input.workflowRunHandles === undefined
               ? {}
               : { runHandles: input.workflowRunHandles }),
+            // A Stop is evidence only about the lifecycle it was requested in.
+            failedBeforeStop: isReopen
+              ? undefined
+              : failedBeforeWorkflowStop(input.taskId, input.status === "cancelled"),
             message: input.workflowFrame,
           });
           const workflowWithThreads =
@@ -10851,6 +10949,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return [true, new Map(current).set(input.taskId, subagent)] as const;
           });
           if (!accepted) return;
+          if (isReopen) workflowStops.delete(input.taskId);
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
           if (existingSubagent !== undefined && input.status !== "running") {
             const openCalls = [...subagentToolCalls.values()].filter(
@@ -13146,6 +13245,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           const workflow = mergeClaudeWorkflowProgress({
             previous: registered.task.workflow,
+            failedBeforeStop: failedBeforeWorkflowStop(taskId),
             message,
           });
           if (workflow === undefined) return;
@@ -13234,16 +13334,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             message.subtype === "task_started"
           ) {
             const now = yield* DateTime.now;
-            isResumedSubagentTaskStarted = yield* Ref.modify(
+            const reopenedTerminalSubagent = yield* Ref.modify(
               sessionSubagentsByTaskId,
               (current) => {
                 const registered = current.get(message.task_id);
                 if (registered === undefined || registered.task.status === "running") {
-                  return [false, current] as const;
+                  return [undefined, current] as const;
                 }
                 const { progress: _staleProgress, ...priorTask } = registered.task;
                 return [
-                  registered.runToolUseId === message.tool_use_id,
+                  registered,
                   new Map(current).set(message.task_id, {
                     ...registered,
                     confirmedOutcome: undefined,
@@ -13263,6 +13363,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ] as const;
               },
             );
+            if (reopenedTerminalSubagent !== undefined) {
+              // The replayed task_started finds the task running, so the old lifecycle's Stop goes here.
+              workflowStops.delete(message.task_id);
+              isResumedSubagentTaskStarted =
+                reopenedTerminalSubagent.runToolUseId === message.tool_use_id;
+            }
           }
           const isWakeTurnStart = isClaudeTurnStartMessage(message);
           const isWakeEvidence =
@@ -17021,6 +17127,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   const start = Math.max(0, file.size - maxBytes);
                   yield* handle.seek(BigInt(start), "start");
                   const bytes = yield* handle.readAlloc(file.size - start);
+                  // A short probe can miss a later emitted message. Let the normal scan decide.
+                  if (
+                    start > 0 &&
+                    maxBytes === CLAUDE_TRANSCRIPT_TAIL_BYTES[0] &&
+                    Option.getOrUndefined(bytes)?.length !== maxBytes
+                  ) {
+                    continue;
+                  }
                   const lines = (
                     Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : ""
                   ).split("\n");
@@ -20296,7 +20410,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 detail: "No running workflow task belongs to this provider thread",
               });
             }
-            workflowStopRequestedAt.set(taskId, DateTime.toEpochMillis(yield* DateTime.now));
+            const stop = workflowStops.get(taskId) ?? {
+              requestedAt: DateTime.toEpochMillis(yield* DateTime.now),
+              failedBefore: failedClaudeWorkflowAttempts(task.task.workflow),
+              accepted: false,
+            };
+            workflowStops.set(taskId, stop);
             yield* liveQuery.query.stopTask(taskId).pipe(
               Effect.mapError(
                 (cause) =>
@@ -20306,8 +20425,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     cause,
                   }),
               ),
-              Effect.onError(() => Effect.sync(() => workflowStopRequestedAt.delete(taskId))),
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  // A reopened task may hold a later Stop by now; this rejection is not about that one.
+                  if (!stop.accepted && workflowStops.get(taskId) === stop) {
+                    workflowStops.delete(taskId);
+                  }
+                }),
+              ),
             );
+            stop.accepted = true;
           }),
           awaitBackgroundTasks: Effect.fn("ClaudeAdapterV2.awaitBackgroundTasks")(
             function* ({ providerThread, taskIds, awaited, needsUserAction }) {

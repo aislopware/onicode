@@ -1022,7 +1022,7 @@ function visitLinkTails(
   text: string,
   visit: (href: string, from: number, to: number, start: number, image: boolean) => void,
 ) {
-  if (!text.includes("[")) return;
+  if (!text.includes("](")) return;
   const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, new RegExp(PARAGRAPH_END, "g"));
@@ -1076,8 +1076,8 @@ function visitLinkTails(
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
-  // Runs on every streamed chunk; without a label there is nothing to scan.
-  if (!text.includes("[")) return [];
+  // Runs on every streamed chunk; without `](` no inline destination can start.
+  if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
     if (image) {

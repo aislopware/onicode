@@ -4243,6 +4243,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       schedule: { type: "webhook", signature: null },
       projectId,
       threadId: null,
+      sendMode: "queue",
       workspaceStrategy: { type: "root" },
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       runtimeMode: "approval-required",
@@ -4581,6 +4582,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       schedule: { type: "interval", everyMs: 3_600_000 },
       projectId,
       threadId: null,
+      sendMode: "queue",
       workspaceStrategy: { type: "root" },
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       runtimeMode: "approval-required",
@@ -5594,16 +5596,10 @@ describe("OrchestratorMcpService thread list", () => {
           listProjectThreads: (input) =>
             Effect.succeed(
               shells.filter(
-                (thread) => input.projectId === undefined || thread.projectId === input.projectId,
+                (thread) =>
+                  (input.projectId === undefined || thread.projectId === input.projectId) &&
+                  (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
               ),
-            ),
-          listActiveShellIndex: () =>
-            Effect.succeed(
-              shells.map((thread) => ({
-                ...thread,
-                mayBeLive: isLiveSubagentShell(thread),
-                hasRemoteTasks: false,
-              })),
             ),
           getShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);

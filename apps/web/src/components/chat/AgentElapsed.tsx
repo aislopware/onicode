@@ -1,4 +1,7 @@
-import type { RuntimeSubagent } from "@onicode/client-runtime/state/subagentRuntime";
+import {
+  workflowMemberCachedLabel,
+  type RuntimeSubagent,
+} from "@onicode/client-runtime/state/subagentRuntime";
 import { toServerClock } from "@onicode/client-runtime/clock";
 import { isOrchestrationV2WorkActive, type EnvironmentId } from "@onicode/contracts";
 import { deriveSubagentElapsedMs } from "@onicode/shared/orchestrationTiming";
@@ -69,5 +72,23 @@ export function AgentElapsed({
       }, live)}
       className="tabular-nums"
     />
+  );
+}
+
+/** A workflow member's duration, or that a resumed run reused its answer instead of running it. */
+export function WorkflowMemberElapsed({
+  environmentId,
+  member,
+  compact = false,
+}: {
+  environmentId: EnvironmentId;
+  member: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt" | "cached">;
+  compact?: boolean;
+}) {
+  const m = useMessages();
+  return member.cached ? (
+    <span>{workflowMemberCachedLabel(m)}</span>
+  ) : (
+    <AgentElapsed environmentId={environmentId} agent={member} compact={compact} />
   );
 }

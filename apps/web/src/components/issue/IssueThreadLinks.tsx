@@ -20,8 +20,8 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
+  useQuietThreadShell,
   useServerConfig,
-  useThreadShell,
 } from "~/state/entities";
 import { issueEnvironment } from "~/state/issues";
 import { useEnvironmentQuery } from "~/state/query";
@@ -52,7 +52,7 @@ export function IssueThreadLinks({
   threadRef: ScopedThreadRef | null;
 }) {
   const gt = useGT();
-  const thread = useThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
+  const thread = useQuietThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const listsThreads = useServerConfig(
     environmentId,

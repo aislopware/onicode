@@ -18,7 +18,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../../../config.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
-import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
+import { v2PullRequestThread } from "../../../orchestration-v2/testkit/PullRequestFixtures.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";

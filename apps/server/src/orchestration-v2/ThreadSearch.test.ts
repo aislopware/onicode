@@ -258,6 +258,21 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
+  it.effect("reads unscoped eligible threads through the active shell index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+    }),
+  );
+
   it.effect("returns one finished user or assistant match per active thread", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -2273,12 +2288,12 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make("project:petrel");
+      const project = ProjectId.make("project:message-slots");
       yield* createProject(project);
       const messageOnly = ThreadId.make("thread:petrel-message");
       yield* Effect.forEach(
         [
-          thread(messageOnly, project),
+          thread(messageOnly, project, { title: "Unrelated" }),
           // The oldest message, so a cut taken before titles drop would lose it.
           message(messageOnly, "petrel-old", "user", "a petrel note", { minute: 1 }),
           ...Array.from({ length: 50 }, (_, index) => {

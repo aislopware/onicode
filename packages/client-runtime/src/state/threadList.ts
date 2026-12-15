@@ -643,14 +643,20 @@ export function resolveProjectFolderDot(
   let hasWorking = false;
   for (const thread of threads) {
     const status = resolveThreadListRowStatus(thread);
-    if (status === "input" || status === "approval" || status === "limited") {
+    if (
+      status === "input" ||
+      status === "action" ||
+      status === "approval" ||
+      status === "limited"
+    ) {
       return "attention";
     }
     if (status === "failed") hasFailed = true;
     else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
-    else if (status === "working" || status === "preparing") hasWorking = true;
+    else if (status === "working" || status === "preparing" || status === "waiting")
+      hasWorking = true;
   }
-  return hasFailed ? "failed" : hasUnread ? "unread" : hasWorking ? "working" : null;
+  return hasFailed ? "failed" : hasWorking ? "working" : hasUnread ? "unread" : null;
 }
 
 /** Group active threads into boring-mode project folders and slice each folder's preview. */

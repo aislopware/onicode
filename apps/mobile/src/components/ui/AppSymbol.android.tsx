@@ -18,6 +18,7 @@ import hugeiconsArrowShrink01 from "@hugeicons/core-free-icons/ArrowShrink01Icon
 import hugeiconsArrowUp01 from "@hugeicons/core-free-icons/ArrowUp01Icon";
 import hugeiconsArrowUp02 from "@hugeicons/core-free-icons/ArrowUp02Icon";
 import hugeiconsArrowUpRight02 from "@hugeicons/core-free-icons/ArrowUpRight02Icon";
+import hugeiconsAudioWaveform from "@hugeicons/core-free-icons/AudioWaveformIcon";
 import hugeiconsBox from "@hugeicons/core-free-icons/BoxIcon";
 import hugeiconsBrain from "@hugeicons/core-free-icons/BrainIcon";
 import hugeiconsBug01 from "@hugeicons/core-free-icons/Bug01Icon";
@@ -139,6 +140,7 @@ import hugeiconsUserCircle from "@hugeicons/core-free-icons/UserCircleIcon";
 import hugeiconsUserPlus from "@hugeicons/core-free-icons/UserPlusIcon";
 import hugeiconsUserQuestion01 from "@hugeicons/core-free-icons/UserQuestion01Icon";
 import hugeiconsUserRemove01 from "@hugeicons/core-free-icons/UserRemove01Icon";
+import hugeiconsUserWarning01 from "@hugeicons/core-free-icons/UserWarning01Icon";
 import hugeiconsUsers from "@hugeicons/core-free-icons/UsersIcon";
 import hugeiconsVibrate from "@hugeicons/core-free-icons/VibrateIcon";
 import hugeiconsView from "@hugeicons/core-free-icons/ViewIcon";
@@ -304,9 +306,11 @@ const IconUserCheck = createIcon(hugeiconsUserCheck01);
 const IconUserCircle = createIcon(hugeiconsUserCircle);
 const IconUserPlus = createIcon(hugeiconsUserPlus);
 const IconUserQuestion = createIcon(hugeiconsUserQuestion01);
+const IconUserExclamation = createIcon(hugeiconsUserWarning01);
 const IconUserX = createIcon(hugeiconsUserRemove01);
 const IconUsers = createIcon(hugeiconsUsers);
 const IconVolume = createIcon(hugeiconsVolumeHigh);
+const IconWaveSine = createIcon(hugeiconsAudioWaveform);
 const IconWifi = createIcon(hugeiconsWifi01);
 const IconWifiOff = createIcon(hugeiconsWifiOff01);
 const IconWorld = createIcon(hugeiconsGlobe02);
@@ -461,6 +465,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "sun.max": IconSun,
   "stop.fill": IconPlayerStopFilled,
   "speaker.wave.2": IconVolume,
+  waveform: IconWaveSine,
   target: IconTarget,
   terminal: IconTerminal2,
   "text.alignleft": IconAlignLeft,
@@ -473,6 +478,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "plus.bubble": IconMessagePlus,
   "ellipsis.bubble": IconMessageDots,
   robot: IconRobot,
+  "user.exclamation": IconUserExclamation,
   "text.word.spacing": IconLetterSpacing,
   textformat: IconLetterCase,
   "textformat.size": IconTypography,
@@ -495,7 +501,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "git.commit"
     | "git.issue"
     | "file.diff"
-    | "robot",
+    | "robot"
+    | "user.exclamation",
     IconComponent
   >
 >;
@@ -507,7 +514,8 @@ const SF_ICON_LOOKUP: Partial<
     | "git.commit"
     | "git.issue"
     | "file.diff"
-    | "robot",
+    | "robot"
+    | "user.exclamation",
     IconComponent
   >
 > = ANDROID_ICON_BY_SF_SYMBOL;

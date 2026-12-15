@@ -15,7 +15,7 @@ import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { ChevronDownIcon, SquareIcon } from "~/icons";
 import { useState, type ReactNode } from "react";
 
-import { AgentElapsed } from "./AgentElapsed";
+import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadRelationshipIcon } from "./ThreadRelationshipIcon";
@@ -114,9 +114,9 @@ function WorkflowMemberRow({
             {member.title}
           </span>
           <span className="sr-only">{member.status}</span>
-          {member.startedAt ? (
+          {member.cached || member.startedAt ? (
             <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
-              <AgentElapsed environmentId={environmentId} agent={member} />
+              <WorkflowMemberElapsed environmentId={environmentId} member={member} />
             </span>
           ) : null}
         </TooltipTrigger>
@@ -130,7 +130,7 @@ function WorkflowMemberRow({
             provider={provider}
             providers={providers}
             driver={driver}
-            elapsed={<AgentElapsed environmentId={environmentId} agent={member} />}
+            elapsed={<WorkflowMemberElapsed environmentId={environmentId} member={member} />}
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}

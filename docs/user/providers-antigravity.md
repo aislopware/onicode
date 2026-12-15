@@ -119,6 +119,9 @@ Onicode also gives Antigravity the skills you added to Onicode and those in othe
 without changing anything under `~/.gemini`, and hides the skills you switch off in
 [Settings → Skills](./skills.md). Antigravity matches a switched-off skill by its folder name.
 
+Global rules in `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md`, and `~/.gemini/config/rules` apply
+to every Antigravity thread.
+
 Antigravity threads get MCP servers from Onicode only. Onicode copies the
 servers in `~/.gemini/config/mcp_config.json` into its own list once and leaves
 that file out of the threads' Antigravity, without changing it; see

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -62,13 +63,18 @@ const USAGE_OUTPUT = {
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
+const USER_HOME = "/oni-test-user-home";
+const writeLoginLog = `echo 'I1213 18:43:30.899282       1 server_oauth.go:314] applyAuthResult: email=person@x.com, authMethod=consumer, quotaProject=' > "$2"`;
+
 const makeProbeWith = Effect.fn("makeProbeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly unified?: boolean;
   readonly authMethod?: Parameters<typeof makeAntigravityUsageProbe>[0]["authMethod"];
   readonly environment?: NodeJS.ProcessEnv;
   readonly authStatus?: "authenticated" | "unauthenticated" | "unknown";
+  readonly allowKeyringFallback?: boolean;
   readonly platform?: NodeJS.Platform;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -82,6 +88,11 @@ const makeProbeWith = Effect.fn("makeProbeWith")(function* (input: {
       "instance-token",
     );
   }
+  if (input.unified) {
+    const token = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token-unified");
+    yield* fs.writeFileString(token, JSON.stringify({ id_token_email: "active@example.com" }));
+    yield* fs.writeFileString(`${token}-session`, "");
+  }
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
   yield* fs.chmod(executablePath, 0o755);
@@ -90,14 +101,19 @@ const makeProbeWith = Effect.fn("makeProbeWith")(function* (input: {
     authMethod: input.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", ...input.environment },
     ...(input.authStatus ? { authStatus: Effect.succeed(input.authStatus) } : {}),
+    ...(input.allowKeyringFallback === undefined
+      ? {}
+      : { allowKeyringFallback: input.allowKeyringFallback }),
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return input.platform === undefined
-    ? yield* makeProbe
-    : yield* makeProbe.pipe(Effect.provideService(HostProcess.Platform, input.platform));
+  const usage =
+    input.platform === undefined
+      ? yield* makeProbe
+      : yield* makeProbe.pipe(Effect.provideService(HostProcess.Platform, input.platform));
+  return { ...usage, profileDirectory };
 });
 
 const probeWith = Effect.fn("probeWith")(function* (input: Parameters<typeof makeProbeWith>[0]) {
@@ -106,20 +122,30 @@ const probeWith = Effect.fn("probeWith")(function* (input: Parameters<typeof mak
 
 // The fake agy is a POSIX shell script.
 describe("Antigravity usage limits", () => {
-  it.layer(NodeServices.layer)((it) => {
+  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* makeProbeWith({
           script: [
-            `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
             `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 7`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
+            writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
         const limits = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
+        expect(yield* usage.accountEmail).toBe("person@x.com");
+        // Neither credential includes an email. Replacing it invalidates the CLI's last address.
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.writeFileString(
+          path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "another-token",
+        );
+        expect(yield* usage.accountEmail).toBeUndefined();
         expect(limits.windows).toEqual([
           {
             id: "gemini-5h",
@@ -148,15 +174,35 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("discards an in-flight reading when an email-less token is replaced", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const usage = yield* makeProbeWith({
+          script: [
+            'if grep -q instance-token "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"; then',
+            '  echo replacement > "$(dirname "$0")/profile/antigravity-acp/antigravity-oauth-token"',
+            `  printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            "else",
+            "  echo 'Please sign in' >&2; exit 1",
+            "fi",
+          ].join("\n"),
+        });
+        const result = yield* usage.probe;
+        expect(result.windows).toEqual([]);
+        expect(result.unavailable?.message).toContain("Sign in");
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("reads the CLI's own sign-in from the user's home without a profile token", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* makeProbeWith({
           signedIn: false,
-          environment: { HOME: "/real/user/home" },
+          environment: { HOME: USER_HOME },
           script: [
-            `[ "$HOME" = "/real/user/home" ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
-            `if [ "$1 $2" = "login --status" ]; then echo 'Signed in as person@x.com (Google OAuth).'; exit 0; fi`,
+            `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
+            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+            writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
@@ -166,6 +212,25 @@ describe("Antigravity usage limits", () => {
         expect(yield* usage.accountEmail).toBe("person@x.com");
         yield* usage.clear;
         expect(yield* usage.accountEmail).toBeUndefined();
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("uses the active unified sign-in even when the old account is still on disk", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const usage = yield* makeProbeWith({
+          unified: true,
+          version: "1.5.30",
+          script: [
+            `token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 1`,
+            `[ -f "$token-unified-session" ] && [ ! -e "$token" ] || exit 1`,
+            `grep -q 'active@example.com' "$token-unified" || exit 1`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect((yield* usage.probe).windows).toHaveLength(3);
+        expect(yield* usage.accountEmail).toBe("active@example.com");
       }).pipe(Effect.scoped),
     );
     it.effect("groups Gemini 5-hour and weekly ahead of Claude and GPT windows", () =>
@@ -429,32 +494,36 @@ describe("Antigravity usage limits", () => {
           path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
           "instance-token",
         );
+        const modeReport = path.join(root, "modes.txt");
         const executablePath = path.join(root, "agy");
         yield* fs.writeFileString(
           executablePath,
-          `#!/bin/sh\nprintf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}\n`,
+          [
+            "#!/bin/sh",
+            `node -e 'const fs=require("node:fs"); fs.writeFileSync(${JSON.stringify(modeReport)}, [(fs.statSync(process.env.HOME).mode&0o777).toString(8), (fs.statSync(process.env.HOME+"/.gemini/antigravity-cli/antigravity-oauth-token").mode&0o777).toString(8)].join(","))'`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n") + "\n",
         );
         yield* fs.chmod(executablePath, 0o755);
-        const usageHome = path.join(profileDirectory, "usage-home");
-        // Pre-create with permissive mode to prove the probe tightens usageHome itself to 0700.
-        yield* fs.makeDirectory(usageHome, { recursive: true, mode: 0o755 });
-        yield* fs.chmod(usageHome, 0o755);
-        const usage = yield* makeAntigravityUsageProbe({
+        const legacyUsageToken = path.join(
           profileDirectory,
-          authMethod: "oauth-personal",
-          environment: { PATH: "/usr/bin:/bin" },
-          executable: Effect.succeed({ executablePath, version: "1.5.22" }),
-        });
-        yield* usage.probe;
-
-        const usageTokenPath = path.join(
-          usageHome,
+          "usage-home",
           ".gemini",
           "antigravity-cli",
           "antigravity-oauth-token",
         );
-        expect((yield* fs.stat(usageHome)).mode & 0o777).toBe(0o700);
-        expect((yield* fs.stat(usageTokenPath)).mode & 0o777).toBe(0o600);
+        yield* fs.makeDirectory(path.dirname(legacyUsageToken), { recursive: true });
+        yield* fs.writeFileString(legacyUsageToken, "stale-copy");
+        const usage = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "oauth-personal",
+          environment: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
+          executable: Effect.succeed({ executablePath, version: "1.5.22" }),
+        });
+        const limits = yield* usage.probe;
+        expect(limits.unavailable).toBeUndefined();
+        expect(yield* fs.readFileString(modeReport)).toBe("700,600");
+        expect(yield* fs.exists(legacyUsageToken)).toBe(false);
       }).pipe(Effect.scoped),
     );
 
@@ -539,17 +608,16 @@ describe("Antigravity usage limits", () => {
 
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
-        expect(captured).toEqual([
-          {
-            command: '^"C:\\fake\\bin\\agy.cmd^" ^"usage^" ^"--json^"',
-            args: [],
-            shell: true,
-          },
-        ]);
+        expect(captured).toHaveLength(1);
+        expect(captured[0]?.args).toEqual([]);
+        expect(captured[0]?.shell).toBe(true);
+        expect(captured[0]?.command).toMatch(
+          /^\^"C:\\fake\\bin\\agy\.cmd\^" \^"--log-file\^" \^".+usage\.log\^" \^"usage\^" \^"--json\^"$/,
+        );
       }).pipe(Effect.scoped),
     );
 
-    it.effect("serializes concurrent probe and clear on usageTokenPath", () =>
+    it.effect("serializes concurrent probe and clear on accessGate", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -572,8 +640,7 @@ describe("Antigravity usage limits", () => {
 
         const spawnStarted = yield* Deferred.make<void>();
         const allowExit = yield* Deferred.make<void>();
-        let removedWhileProbeRunning = false;
-        let tokenExistedAtProbeExit = false;
+        let clearRanWhileProbeRunning = false;
 
         const spawner = ChildProcessSpawner.make(() =>
           Deferred.succeed(spawnStarted, undefined).pipe(
@@ -581,12 +648,6 @@ describe("Antigravity usage limits", () => {
               ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(1),
                 exitCode: Deferred.await(allowExit).pipe(
-                  Effect.andThen(fs.exists(usageTokenPath)),
-                  Effect.tap((exists) =>
-                    Effect.sync(() => {
-                      tokenExistedAtProbeExit = exists;
-                    }),
-                  ),
                   Effect.as(ChildProcessSpawner.ExitCode(0)),
                 ),
                 exitStatus: Deferred.await(allowExit).pipe(
@@ -619,8 +680,12 @@ describe("Antigravity usage limits", () => {
             ...fs,
             remove: (target, options) =>
               Effect.gen(function* () {
-                if (target === usageTokenPath && !(yield* Deferred.isDone(allowExit))) {
-                  removedWhileProbeRunning = true;
+                if (
+                  target === usageTokenPath &&
+                  (yield* Deferred.isDone(spawnStarted)) &&
+                  !(yield* Deferred.isDone(allowExit))
+                ) {
+                  clearRanWhileProbeRunning = true;
                 }
                 return yield* fs.remove(target, options);
               }),
@@ -636,10 +701,8 @@ describe("Antigravity usage limits", () => {
         const limits = yield* Fiber.join(probeFiber);
         yield* Fiber.join(clearFiber);
 
-        expect(removedWhileProbeRunning).toBe(false);
-        expect(tokenExistedAtProbeExit).toBe(true);
+        expect(clearRanWhileProbeRunning).toBe(false);
         expect(limits.unavailable).toBeUndefined();
-        expect(yield* fs.exists(usageTokenPath)).toBe(false);
       }).pipe(Effect.scoped),
     );
 
@@ -733,7 +796,7 @@ describe("Antigravity usage limits", () => {
           const executablePath = path.join(root, "agy");
           yield* fs.writeFileString(
             executablePath,
-            `#!/bin/sh\nif [ "$HOME" = ${shellQuote(path.join(profileDirectory, "usage-home"))} ]; then echo "Please sign in" >&2; exit 1; fi\nprintf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}\n`,
+            `#!/bin/sh\nif [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ]; then echo "Please sign in" >&2; exit 1; fi\nprintf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}\n`,
           );
           yield* fs.chmod(executablePath, 0o755);
 

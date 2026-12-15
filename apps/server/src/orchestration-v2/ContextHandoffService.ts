@@ -16,6 +16,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import * as HistoryReads from "../diagnostics/HistoryReads.ts";
+
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -514,6 +516,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
 
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
+    const observe = yield* HistoryReads.HistoryReads;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const configuredTokenCap = yield* handoffTokenCapConfig.pipe(
       Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
@@ -557,6 +560,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           budget: historyBudget,
         });
+        observe?.("handoff", input.items, selected.messages);
         return {
           id: handoffId,
           transferId: null,
@@ -627,6 +631,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           budget: historyBudget,
         });
+        observe?.("handoff", input.deltaItems, selected.messages);
         return {
           id: handoffId,
           transferId: input.transferId,
@@ -745,6 +750,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         ...(skippedCount > 0 ? { omittedItems: skippedCount } : {}),
         budget: effectiveBudget,
       });
+      observe?.("handoff", input.items, selected.messages);
       return {
         id: handoffId,
         transferId: input.transferId,

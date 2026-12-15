@@ -86,7 +86,7 @@ import {
   isBackgroundWorkStopPending,
   threadLimitRecoveryOwnsSnooze,
   compactBackgroundWorkLabels,
-  presentPendingBackgroundWork,
+  splitPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
 } from "@onicode/client-runtime/state/thread-execution";
@@ -232,7 +232,6 @@ import {
 } from "./floating-working-status";
 import { ThreadGoalSheet } from "./ThreadGoalSheet";
 import { ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-divider";
-import { backgroundWorkNeedsUserAction } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import {
   derivePendingUserInputMaxHeight,
   ESTIMATED_KEYBOARD_HEIGHT,
@@ -707,6 +706,8 @@ function ThreadDetailBody(
     useDeadlinePassed(statusRequest?.retryAt ?? null),
   );
   const [lifecycleNow, setLifecycleNow] = useState(() => new Date().toISOString());
+  const [goalCommandPending, setGoalCommandPending] = useState(false);
+  const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
   useFocusEffect(
     useCallback(() => {
       setLifecycleNow(new Date().toISOString());
@@ -781,8 +782,6 @@ function ThreadDetailBody(
       Dialog.alert(gt`Could not update thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
     }
   };
-  const [goalCommandPending, setGoalCommandPending] = useState(false);
-  const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
   const runGoalCommand = async (command: string) => {
     if (goalCommandPending || !props.canOperateThread) return;
     setGoalCommandPending(true);
@@ -799,10 +798,7 @@ function ThreadDetailBody(
   };
   const onCloseBackground = props.onCloseBackground;
   const tasks = props.selectedThread.pendingBackgroundTasks;
-  const pendingBackgroundWork =
-    onCloseBackground || backgroundWorkNeedsUserAction(tasks)
-      ? presentPendingBackgroundWork(tasks, messages)
-      : null;
+  const { userAction, background } = splitPendingBackgroundWork(tasks, messages);
   const extensionStatus = props.extensionStatuses?.length
     ? {
         label: `Pi · ${props.extensionStatuses.map((status) => status.text).join(" · ")}`,
@@ -838,21 +834,24 @@ function ThreadDetailBody(
       );
     }
   };
+  // The background line shows only while its toggle is on; the user's line always shows.
+  // One Stop interrupts the whole run, so only one line offers it.
   const backgroundLine = ((): ThreadStatusLineModel | null => {
-    if (pendingBackgroundWork === null || contentPresentationKind !== "ready") return null;
+    if (!onCloseBackground || background === null || contentPresentationKind !== "ready")
+      return null;
     return {
       key: "background",
-      icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
-      label: pendingBackgroundWork.title,
-      accessibilityLabel: `${pendingBackgroundWork.title}: ${compactBackgroundWorkLabels(
-        pendingBackgroundWork.items,
+      icon: background.waiting ? "person.2" : "terminal",
+      label: background.title,
+      accessibilityLabel: `${background.title}: ${compactBackgroundWorkLabels(
+        background.items,
         messages,
       )
         .map((item) => item.label)
         .join(", ")}`,
       onOpen: () => {
         Keyboard.dismiss();
-        onCloseBackground?.();
+        onCloseBackground();
         navigation.navigate("ThreadBackgroundWork", {
           environmentId: props.environmentId,
           threadId: props.selectedThread.id,
@@ -864,6 +863,33 @@ function ThreadDetailBody(
         disabled: !props.canOperateThread || statusPending,
         onPress: () => void runStatusAction("stop"),
       },
+    };
+  })();
+  const userActionLine = ((): ThreadStatusLineModel | null => {
+    if (userAction === null || contentPresentationKind !== "ready") return null;
+    return {
+      key: "user-action",
+      icon: "user.exclamation",
+      label: userAction.title,
+      // The user's title already names its tasks.
+      accessibilityLabel: userAction.title,
+      onOpen: () => {
+        Keyboard.dismiss();
+        onCloseBackground?.();
+        navigation.navigate("ThreadBackgroundWork", {
+          environmentId: props.environmentId,
+          threadId: props.selectedThread.id,
+        });
+      },
+      action:
+        backgroundLine === null
+          ? {
+              label: statusPending ? gt`Stopping…` : gt({ context: "verb, button" })`Stop`,
+              accessibilityLabel: gt`Stop background work`,
+              disabled: !props.canOperateThread || statusPending,
+              onPress: () => void runStatusAction("stop"),
+            }
+          : undefined,
     };
   })();
   const lifecycleLine = ((): ThreadStatusLineModel | null => {
@@ -907,9 +933,7 @@ function ThreadDetailBody(
       },
     };
   })();
-  const statusLines = [props.onCloseBackground ? null : backgroundLine, lifecycleLine].filter(
-    (line) => line !== null,
-  );
+  const statusLines = [userActionLine, lifecycleLine].filter((line) => line !== null);
   const goalPresentation =
     props.selectedThread.goal !== null && contentPresentationKind === "ready"
       ? presentProviderGoal(props.selectedThread.goal, props.activeThreadBusy, messages)

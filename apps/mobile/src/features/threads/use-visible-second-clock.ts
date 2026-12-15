@@ -1,6 +1,7 @@
 import { useIsFocused } from "@react-navigation/native";
-import { secondTick } from "@onicode/client-runtime/clock";
-import { useSyncExternalStore } from "react";
+import { type ClockStore, durationClock, secondTick } from "@onicode/client-runtime/clock";
+import type { EnvironmentId } from "@onicode/contracts";
+import { useMemo, useSyncExternalStore } from "react";
 
 import { useAppActive } from "../../lib/appState";
 import { usePaneRole } from "../../components/ui/Pane";
@@ -25,17 +26,32 @@ export function useVisibleSecondClockValue<A extends string | number>(
   enabled: boolean,
   read: (nowMs: number) => A,
 ): A {
+  return useVisibleClock(secondTick, enabled, read);
+}
+
+export function useVisibleElapsedClock(
+  startedAtMs: number | null,
+  environmentId?: EnvironmentId,
+): number {
+  const clock = useMemo(
+    () => (startedAtMs === null ? secondTick : durationClock(startedAtMs, environmentId)),
+    [startedAtMs, environmentId],
+  );
+  return useVisibleClock(clock, startedAtMs !== null, currentSecond);
+}
+
+function useVisibleClock<A extends string | number>(
+  clock: ClockStore<number>,
+  enabled: boolean,
+  read: (nowMs: number) => A,
+): A {
   const focused = useIsFocused();
   // The sidebar's route stays unfocused under the page beside it.
   const inSidebar = usePaneRole() === "sidebar";
   const appActive = useAppActive();
   const ticking = enabled && (focused || inSidebar) && appActive;
   // While paused the snapshot still reads the shared tick, so resuming shows
-  // the current second rather than the one the clock stopped on.
-  const getSnapshot = () => read(secondTick.getSnapshot());
-  return useSyncExternalStore(
-    ticking ? secondTick.subscribe : subscribeNever,
-    getSnapshot,
-    getSnapshot,
-  );
+  // the current time rather than the one the clock stopped on.
+  const getSnapshot = () => read(clock.getSnapshot());
+  return useSyncExternalStore(ticking ? clock.subscribe : subscribeNever, getSnapshot, getSnapshot);
 }

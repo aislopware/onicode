@@ -10,6 +10,7 @@ import { AsyncResult } from "effect/reactivity";
 import { isSkillReloadCommand } from "@onicode/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@onicode/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@onicode/client-runtime/text-paste";
@@ -34,10 +35,11 @@ import {
   providerSessionViewForPrompt,
   type ProviderSessionView,
 } from "@onicode/client-runtime/provider-session-views";
+import { voiceMessageDuration } from "@onicode/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { AccessibilityInfo, Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
@@ -118,6 +120,7 @@ import { DraftImageAnnotationEditor } from "./ImageAnnotationEditor";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
   buildModelOptions,
+  findSelectedModel,
   isModelSelectionUnavailable,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
@@ -154,7 +157,11 @@ import {
   ComposerDictationLevelPill,
   VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
+import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
+import { attachVoiceRecording } from "../voice-input/rawAudio";
+import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
@@ -411,16 +418,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       states: uploadStates,
     });
   const currentModelSelection = props.selectedThread.modelSelection;
+  const selectedInstanceId = props.selectedThread.modelSelection.instanceId;
   const modelUnavailable =
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
-      props.serverConfig,
+      serverConfigForCwd(props.serverConfig, props.projectCwd),
       currentModelSelection,
       props.selectedThread.projectId,
     );
-  const selectedInstanceId = props.selectedThread.modelSelection.instanceId;
   const selectedProviderStatus =
-    props.serverConfig?.providers.find((p) => p.instanceId === selectedInstanceId) ?? null;
+    serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers.find(
+      (p) => p.instanceId === selectedInstanceId,
+    ) ?? null;
+  const modelSupportsAudio =
+    findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
+      ?.supportsAudioInput === true;
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -551,8 +563,32 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           },
         }),
   });
+  const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
+  const showingAudioHint = useRef(false);
+  const closeInspectorSheet = use(InspectorSheetContext);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const maxAudioBytes =
+    props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const acceptsAudio =
+    hasEnvironmentVoiceCapture && maxAudioBytes !== undefined && modelSupportsAudio;
+  const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
+    disabled: composerLocked,
     ownerKey: composerDraftKey,
+    recordingHandler:
+      acceptsAudio && rawAudioEnabled
+        ? (uri, { signal }) =>
+            attachVoiceRecording({
+              draftKey: composerDraftKey,
+              uri,
+              signal,
+              maxBytes: maxAudioBytes,
+              existingCount:
+                queuedEdit === null
+                  ? 0
+                  : keptQueuedEditAttachments(queuedEdit.edit, draftContext).length,
+            })
+        : null,
     label: threadTitleText(props.selectedThread.title, messages),
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     selection: composerMenu.selection,
@@ -560,8 +596,40 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
     onChangeSelection: composerMenu.onSelectionChange,
   });
-  const isSubmissionLocked =
-    props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
+  const startVoiceInput = () => {
+    if (showingAudioHint.current) return;
+    if (!acceptsAudio || rawAudioEnabled !== undefined) return voiceInput.start();
+    showingAudioHint.current = true;
+    const dismiss = () => {
+      showingAudioHint.current = false;
+    };
+    void savePreferences({ rawAudioEnabled: false });
+    Dialog.alert(
+      gt`Raw audio`,
+      gt`This model accepts audio. You can turn on raw audio in Voice settings.`,
+      [
+        { text: gt`Cancel`, style: "cancel", onPress: dismiss },
+        {
+          text: gt`Voice settings`,
+          onPress: () => {
+            dismiss();
+            const openVoice = () => navigation.navigate("SettingsVoice");
+            if (closeInspectorSheet) closeInspectorSheet(openVoice);
+            else openVoice();
+          },
+        },
+        {
+          text: gt`Start dictation`,
+          onPress: () => {
+            dismiss();
+            voiceInput.start();
+          },
+        },
+      ],
+      { onDismiss: dismiss },
+    );
+  };
+  const isSubmissionLocked = composerLocked || voiceInput.blocksSubmission;
   const recallPrompt =
     !props.isDraft &&
     queuedEdit === null &&
@@ -588,7 +656,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               ),
           })
       : undefined;
-  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, messages);
+  const voicePresentation = resolveVoiceComposerPresentation(
+    voiceInput.state,
+    messages,
+    voiceInput.rawAudio,
+  );
   const isRecordingDictation = voiceInput.state.phase === "recording";
   const showDictationLevel =
     isRecordingDictation ||
@@ -653,7 +725,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     !modelUnavailable;
   const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
   const canTapSend = isRecordingDictation
-    ? canSendAfterDictation && !voiceInput.sendPending
+    ? canSendAfterDictation && !voiceInput.sendPending && !voiceInput.rawAudio
     : canSend;
 
   // A pending sheet presentation or focus restore has no composer left to act on.
@@ -916,6 +988,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const queuedEditAttachments =
     queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
   const hasEditingAttachments = queuedEditAttachments.length > 0 || attachmentTileCount > 0;
+  const showAttachmentStrip =
+    isExpanded ||
+    stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
+    queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   // Removable attachments: inside the card, or above the focused one-row composer.
   const editingAttachments = hasEditingAttachments ? (
     <>
@@ -1098,7 +1174,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           }}
         >
           {showsCommandMenu ? dictationError : null}
-          {isExpanded ? editingAttachments : null}
+          {showAttachmentStrip ? editingAttachments : null}
           {heldSend !== null ? (
             <ComposerHeldSendBanner images={heldSend.images} onCancel={nativeImageSubmit.cancel} />
           ) : null}
@@ -1347,7 +1423,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   </View>
                 ) : null}
               </Animated.View>
-              {!isExpanded && attachmentTileCount > 0 ? (
+              {!showAttachmentStrip && attachmentTileCount > 0 ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
                   {stripAttachments.slice(0, compactAttachmentLimit).map((attachment) => (
                     <ComposerAttachmentThumbnail
@@ -1408,9 +1484,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}
                   statusLabel={voicePresentation.statusLabel}
+                  rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
                   disabled={isSubmissionLocked}
-                  onStart={voiceInput.start}
+                  onStart={startVoiceInput}
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}
                 />

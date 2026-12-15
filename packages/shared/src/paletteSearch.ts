@@ -155,8 +155,37 @@ function skipAccents(characters: ArrayLike<string>, from: number): number {
   return position;
 }
 
+const isAsciiUpper = (code: number) => code >= 65 && code <= 90;
+const isAsciiLower = (code: number) => code >= 97 && code <= 122;
+const isAsciiDigit = (code: number) => code >= 48 && code <= 57;
+
 function foldSearchField(source: string): SearchField {
   const wordStarts = new Uint8Array(source.length);
+  // ASCII without contractions splits into acronyms, camelCase words and digit runs.
+  if (!/['\u0080-\uffff]/.test(source)) {
+    let previous = 0;
+    for (let index = 0; index < source.length; index++) {
+      const code = source.charCodeAt(index);
+      if (isAsciiUpper(code)) {
+        if (
+          !isAsciiUpper(previous) ||
+          (index + 1 < source.length && isAsciiLower(source.charCodeAt(index + 1)))
+        ) {
+          wordStarts[index] = 1;
+        }
+      } else if (isAsciiLower(code)) {
+        if (!isAsciiLower(previous) && !isAsciiUpper(previous)) {
+          wordStarts[index] = 1;
+        }
+      } else if (isAsciiDigit(code)) {
+        if (!isAsciiDigit(previous)) {
+          wordStarts[index] = 1;
+        }
+      }
+      previous = code;
+    }
+    return { text: source.toLowerCase(), wordStarts, accented: false };
+  }
   const characters = Array.from(source);
   // A decomposed accent takes its letter's place, so "Cafe\u0301Tools" splits as "CaféTools" does.
   let beforePrevious = "";

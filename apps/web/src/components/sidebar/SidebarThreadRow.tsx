@@ -161,6 +161,7 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { UserExclamationIcon } from "../UserExclamationIcon";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -663,6 +664,7 @@ const TOP_STATUS_ICONS = {
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
   input: MessageCircleQuestionIcon,
+  action: UserExclamationIcon,
   approval: ShieldQuestionIcon,
   failed: CircleAlertIcon,
   done: CircleCheckIcon,
@@ -714,31 +716,40 @@ export function resolveThreadStatusPresentation(
               icon: "input" as const,
               className: "text-warning-foreground",
             }
-          : input.status === "limited"
+          : input.status === "action"
             ? {
-                label: gt({ context: "thread status: usage limited" })`Limited`,
-                icon: "failed" as const,
-                className: "text-warning-foreground",
+                label: gt({
+                  context:
+                    "thread status: the agent waits until the user does something outside the thread",
+                })`Needs you`,
+                icon: "action" as const,
+                className: "text-indigo-600 dark:text-indigo-300",
               }
-            : input.status === "failed"
+            : input.status === "limited"
               ? {
-                  label: gt({ context: "thread status" })`Failed`,
+                  label: gt({ context: "thread status: usage limited" })`Limited`,
                   icon: "failed" as const,
-                  className: "text-error-foreground",
+                  className: "text-warning-foreground",
                 }
-              : input.woke
+              : input.status === "failed"
                 ? {
-                    label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                    icon: "woke" as const,
-                    className: "text-warning-foreground",
+                    label: gt({ context: "thread status" })`Failed`,
+                    icon: "failed" as const,
+                    className: "text-error-foreground",
                   }
-                : input.unread
+                : input.woke
                   ? {
-                      label: gt({ context: "thread status" })`Done`,
-                      icon: "done" as const,
-                      className: "text-success-foreground",
+                      label: gt({ context: "thread status: woke from snooze" })`Woke`,
+                      icon: "woke" as const,
+                      className: "text-warning-foreground",
                     }
-                  : null;
+                  : input.unread
+                    ? {
+                        label: gt({ context: "thread status" })`Done`,
+                        icon: "done" as const,
+                        className: "text-success-foreground",
+                      }
+                    : null;
 }
 
 type SidebarThreadRowProps = {
@@ -1303,7 +1314,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
                 shouldRecede
                   ? "text-secondary-label"
-                  : props.isActive || isWoke || status === "input"
+                  : props.isActive || isWoke || status === "input" || status === "action"
                     ? "text-foreground"
                     : isUnread
                       ? "text-muted-foreground"

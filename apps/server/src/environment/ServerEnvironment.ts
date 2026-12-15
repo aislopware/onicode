@@ -317,6 +317,7 @@ export const make = Effect.gen(function* () {
       freshContext: true,
       steersAfterCompaction: true,
       scheduledTaskThreadModes: true,
+      scheduledTaskSendMode: true,
       scheduledTaskGateScripts: true,
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
       cloudVoiceTranscription: true,

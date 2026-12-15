@@ -55,7 +55,7 @@ import {
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
-import { useProjects, useServerConfig, useThreadShell } from "~/state/entities";
+import { useProjects, useQuietThreadShell, useServerConfig } from "~/state/entities";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
@@ -519,7 +519,7 @@ const linkedOpenCountAtom = Atom.family((key: string) => {
 
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const thread = useThreadShell(threadRef);
+  const thread = useQuietThreadShell(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.

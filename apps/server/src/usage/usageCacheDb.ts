@@ -68,6 +68,7 @@ export type MigrationOutcome = "migrated" | "mismatch" | "failed" | "skipped";
 export interface StoredSourceAlias {
   readonly dir: string;
   readonly volumeId: string;
+  readonly transcriptDirs?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface StoredSourceRow {
@@ -123,6 +124,7 @@ export interface UsageCacheCommitBatch {
   readonly nowMs: number;
   readonly sources?: readonly SourceUpsertInput[];
   readonly sourceAliases?: ReadonlyMap<string, StoredSourceAlias>;
+  readonly coveredSinceKeys?: ReadonlyMap<string, number>;
   readonly dirtyFiles?: readonly DirtyFileUpsert[];
   readonly deletedPaths?: ReadonlySet<string>;
   readonly dirtySeqs?: readonly SeqUpdate[];
@@ -808,13 +810,38 @@ export class UsageCacheDb {
       if (typeof parsed !== "object" || parsed === null) return aliases;
       for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
         if (typeof value !== "object" || value === null) continue;
-        const entry = value as { readonly dir?: unknown; readonly volumeId?: unknown };
+        const entry = value as {
+          readonly dir?: unknown;
+          readonly volumeId?: unknown;
+          readonly transcriptDirs?: unknown;
+        };
         if (typeof entry.dir === "string" && typeof entry.volumeId === "string") {
-          aliases.set(key, { dir: entry.dir, volumeId: entry.volumeId });
+          const transcriptDirs = parseStoredTranscriptDirs(entry.transcriptDirs);
+          aliases.set(key, {
+            dir: entry.dir,
+            volumeId: entry.volumeId,
+            ...(transcriptDirs === undefined ? {} : { transcriptDirs }),
+          });
         }
       }
     } catch {}
     return aliases;
+  }
+
+  getCoveredSinceKeys(): Map<string, number> {
+    const keys = new Map<string, number>();
+    const raw = this.getMeta("covered_since_keys");
+    if (raw === null) return keys;
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed !== "object" || parsed === null) return keys;
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof value === "number" && Number.isFinite(value)) {
+          keys.set(key, value);
+        }
+      }
+    } catch {}
+    return keys;
   }
 
   listSources(): readonly StoredSourceRow[] {
@@ -1709,6 +1736,14 @@ export class UsageCacheDb {
         }
       }
 
+      if (batch.coveredSinceKeys !== undefined) {
+        const serialized = JSON.stringify(Object.fromEntries(batch.coveredSinceKeys));
+        if (this.getMeta("covered_since_keys") !== serialized) {
+          this.setMeta("covered_since_keys", serialized);
+          changed = true;
+        }
+      }
+
       if (batch.deletedPaths !== undefined && batch.deletedPaths.size > 0) {
         const findByPath = this.#db.prepare("SELECT file_id FROM file WHERE path = ?");
         const delBlob = this.#db.prepare("DELETE FROM file_blob WHERE file_id = ?");
@@ -2265,6 +2300,16 @@ function computeReconcileParity(
   return computeParityFromCaches(files, agy);
 }
 
+function parseStoredTranscriptDirs(value: unknown): Readonly<Record<string, string>> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const result: Record<string, string> = {};
+  for (const [root, canonical] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof canonical !== "string") return undefined;
+    result[root] = canonical;
+  }
+  return result;
+}
+
 function parseLegacySourcesAndCoverage(document: unknown): {
   readonly sourceAliases: Map<string, StoredSourceAlias>;
   readonly coveredSince: Map<string, number>;
@@ -2281,9 +2326,18 @@ function parseLegacySourcesAndCoverage(document: unknown): {
   if (typeof root.sources === "object" && root.sources !== null) {
     for (const [key, value] of Object.entries(root.sources as Record<string, unknown>)) {
       if (typeof value !== "object" || value === null) continue;
-      const entry = value as { readonly dir?: unknown; readonly volumeId?: unknown };
+      const entry = value as {
+        readonly dir?: unknown;
+        readonly volumeId?: unknown;
+        readonly transcriptDirs?: unknown;
+      };
       if (typeof entry.dir === "string" && typeof entry.volumeId === "string") {
-        sourceAliases.set(key, { dir: entry.dir, volumeId: entry.volumeId });
+        const transcriptDirs = parseStoredTranscriptDirs(entry.transcriptDirs);
+        sourceAliases.set(key, {
+          dir: entry.dir,
+          volumeId: entry.volumeId,
+          ...(transcriptDirs === undefined ? {} : { transcriptDirs }),
+        });
       }
     }
   }
@@ -2871,15 +2925,28 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
           const cov = coveredSince.get(`${provider}\0${alias.dir}`) ?? null;
           ensureSource(provider, alias.dir, alias.volumeId, cov);
         }
+        const multiRootCoveredSince = new Map<string, number>();
         for (const [covKey, since] of coveredSince) {
           const sep = covKey.indexOf("\0");
           if (sep <= 0) continue;
           const provider = covKey.slice(0, sep) as UsageProviderKind;
-          const root = covKey.slice(sep + 1);
-          ensureSource(provider, root, null, since);
+          const rest = covKey.slice(sep + 1);
+          const nextSep = rest.indexOf("\0");
+          if (nextSep !== -1) {
+            multiRootCoveredSince.set(covKey, since);
+            ensureSource(provider, rest.slice(0, nextSep), null, since);
+          } else {
+            ensureSource(provider, rest, null, since);
+          }
         }
         if (sourceAliases.size > 0) {
           db.setMeta("source_aliases", JSON.stringify(Object.fromEntries(sourceAliases)));
+        }
+        if (multiRootCoveredSince.size > 0) {
+          db.setMeta(
+            "covered_since_keys",
+            JSON.stringify(Object.fromEntries(multiRootCoveredSince)),
+          );
         }
 
         const insertFile = rawDb.prepare(

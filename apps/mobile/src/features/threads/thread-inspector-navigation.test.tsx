@@ -28,7 +28,7 @@ vi.mock("@react-navigation/native", async () => {
   };
 });
 
-import { useOpenThreadInspector } from "./thread-inspector-navigation";
+import { fileReturnToThreadAction, useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const requireNavigation = NodeModule.createRequire(
@@ -44,7 +44,16 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const router = StackRouter({});
   const options = {
-    routeNames: ["Home", "Thread", "ThreadAgents", "ThreadInspectorFullscreen", "LinkedThread"],
+    routeNames: [
+      "Home",
+      "Thread",
+      "ThreadFile",
+      "ThreadAgents",
+      "ThreadInspectorFullscreen",
+      "LinkedThread",
+      "ThreadReview",
+      "GitConfirm",
+    ],
     routeParamList: {},
     routeGetIdList: {},
   };
@@ -128,6 +137,53 @@ it("opens a subagent from the Agents sheet without replacing the parent thread",
     params: { ...screen.source, inspector },
   });
 });
+
+it("returns from a delegate file to the original split in one action", () => {
+  using screen = setup(false);
+  const child = { ...screen.source, threadId: "child" };
+  expect(screen.open({ type: "thread", ...child })).toBe(true);
+  const split = screen.state;
+  for (const path of [["docs"], ["docs", "README.md"]]) {
+    screen.dispatch(StackActions.push("ThreadFile", { ...child, path }));
+  }
+  const { action, returnsToSplit } = fileReturnToThreadAction(screen.state, child);
+  // The text-selection guard swallows POP, so Return to chat must not be one.
+  expect(action.type).toBe("POP_TO");
+  expect(returnsToSplit).toBe(true);
+  screen.dispatch(action);
+  expect(screen.state.routes).toEqual(split.routes);
+  expect(screen.state.index).toBe(split.index);
+});
+
+it.each(["parent", "other environment", "maximized delegate"])(
+  "keeps the existing return-to-chat behavior for a file from the %s",
+  (origin) => {
+    using screen = setup(false);
+    const child = { ...screen.source, threadId: "child" };
+    expect(screen.open({ type: "thread", ...child })).toBe(true);
+    if (origin === "maximized delegate") {
+      screen.dispatch(StackActions.push("ThreadInspectorFullscreen", child));
+    }
+    const thread =
+      origin === "parent"
+        ? screen.source
+        : origin === "other environment"
+          ? { ...child, environmentId: "other" }
+          : child;
+    const before = screen.state.routes;
+    screen.dispatch(StackActions.push("ThreadFile", { ...thread, path: ["README.md"] }));
+    const { action, returnsToSplit } = fileReturnToThreadAction(screen.state, thread);
+    expect(returnsToSplit).toBe(false);
+    screen.dispatch(action);
+    if (origin === "parent") {
+      // Onicode's returnToThreadAction pops back to the nearest matching Thread rather than stacking it twice.
+      expect(screen.state.routes).toEqual(before);
+    } else {
+      expect(screen.state.routes.slice(0, -1)).toEqual(before);
+      expect(screen.state.routes.at(-1)).toMatchObject({ name: "Thread", params: thread });
+    }
+  },
+);
 
 it.each([
   { inspectorSupported: true, fromAgents: false },

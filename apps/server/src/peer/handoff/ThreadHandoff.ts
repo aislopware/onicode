@@ -1312,18 +1312,15 @@ const make = Effect.gen(function* () {
           // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
           // Snapshot rows and snapshotSequence share one transaction, so streaming after that
           // sequence catches any turn that finishes while startup settles are still running.
-          const snapshot = yield* projections.getShellSnapshot().pipe(
+          const snapshot = yield* projections.getPendingHandoffSnapshot().pipe(
             Effect.asSome,
             Effect.orElseSucceed(() => Option.none()),
           );
           yield* Deferred.succeed(snapshotReady, undefined);
           if (Option.isSome(snapshot)) {
             yield* Effect.forEach(
-              snapshot.value.threads.filter(
-                (shell) =>
-                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-              ),
-              (shell) => settle(shell.id).pipe(Effect.forkIn(handoffs)),
+              snapshot.value.threadIds,
+              (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
               { discard: true },
             );
           }

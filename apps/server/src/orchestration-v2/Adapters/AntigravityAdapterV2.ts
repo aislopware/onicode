@@ -1312,12 +1312,20 @@ export function makeAntigravityAcpAdapterFlavor(
               sessionId,
               isContinuationTurn,
             }),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
+          subagentsOutlivingPrompt: ({
+            sessionId,
+            nativeTaskIds,
+            childSessionIds,
+            parkedChildrenOnly,
+            parkedTaskIds,
+          }) =>
             readAntigravityChildrenWorkState({
               profileDirectory,
               rootSessionId: sessionId,
               toolCallIds: nativeTaskIds,
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
+              ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
+              ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>

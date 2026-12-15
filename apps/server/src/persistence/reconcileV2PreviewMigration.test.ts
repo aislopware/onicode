@@ -149,6 +149,12 @@ describe("V2 preview upgrade", () => {
         [168, "SecretRequestLeases"],
         [169, "ProviderPoolHealth"],
         [170, "DropLegacyPluginSecretReferences"],
+        [171, "TurnItemFoldPlanningIndexes"],
+        [172, "LimitRecoveryWakeIndex"],
+        [173, "PendingHandoffIndex"],
+        [174, "ThreadWorktreeLookupIndex"],
+        [175, "IssueThreadIndex"],
+        [176, "ScheduledTaskSendMode"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

@@ -43,23 +43,40 @@ function renderHeading(node: Heading, source: string, decodeText: boolean): stri
 type PlanHeading = { index: number; end: number; text: string; title: string };
 
 function parsePlanHeadings(source: string, lines: readonly string[]) {
-  const headings: PlanHeading[] = [];
-  const emptyHeadingEnds = new Map<number, number>();
-  for (const node of planParser.parse(source).children) {
-    if (node.type !== "heading" || !node.position) continue;
-    const index = node.position.start.line - 1;
-    const end = node.position.end.line - 1;
-    const heading =
-      end > index ? renderHeading(node, source, false) : headingText(lines[index] ?? "");
-    const title = heading ? renderHeading(node, source, true) : null;
-    if (heading && title) {
-      headings.push({ index, end, text: heading, title });
-      if (headings.length === 2) break;
-    } else {
-      emptyHeadingEnds.set(index, end);
+  const first = lines[0] ?? "";
+  // Only link references can need later definitions in an ATX title. The body
+  // handles ATX summaries itself, but an underlined Summary needs the parser.
+  const titleOnly =
+    headingText(first) &&
+    !first.includes("[") &&
+    lines
+      .find((line, index) => index > 0 && line.trim())
+      ?.trim()
+      .toLowerCase() !== "summary";
+  const scan = (input: string) => {
+    const headings: PlanHeading[] = [];
+    const emptyHeadingEnds = new Map<number, number>();
+    for (const node of planParser.parse(input).children) {
+      if (node.type !== "heading" || !node.position) continue;
+      const index = node.position.start.line - 1;
+      const end = node.position.end.line - 1;
+      const heading =
+        end > index ? renderHeading(node, input, false) : headingText(lines[index] ?? "");
+      const title = heading ? renderHeading(node, input, true) : null;
+      if (heading && title) {
+        headings.push({ index, end, text: heading, title });
+        if (headings.length === 2) break;
+      } else {
+        emptyHeadingEnds.set(index, end);
+      }
     }
+    return { headings, emptyHeadingEnds };
+  };
+  if (titleOnly) {
+    const firstOnly = scan(first);
+    if (firstOnly.headings.length > 0) return firstOnly;
   }
-  return { headings, emptyHeadingEnds };
+  return scan(source);
 }
 
 export interface DisplayedPlan {

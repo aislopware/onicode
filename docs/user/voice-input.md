@@ -10,7 +10,19 @@ On iPhone and Android, voice input transcribes on the device by default. To opt 
 to a named environment on that phone, open **Settings → Voice → Transcribe on**. See
 [Voice input on mobile](./composer.md#voice-input-on-mobile).
 
+## Send a recording
+
+Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Stop the microphone to add the recording to your draft. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.
+
+Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` file.
+
+- Codex sends audio to models that advertise audio input.
+- [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.
+- [ACP Registry and local ACP agents](./providers-acp.md) that advertise audio prompts receive up to 10 MiB of WAV audio per message. Other files remain available by path.
+
 ## Choose where audio goes
+
+These destinations apply to dictation. With **Raw audio**, the WAV can upload to the thread’s environment as soon as it’s attached. The agent receives it when you send the message.
 
 On desktop, you choose where transcription runs.
 On first microphone press, the desktop app picks your local computer, downloads its speech model
@@ -128,12 +140,13 @@ are down, and **Toggle** always needs a second press. Change the chord itself in
 
 ## Improve recognition
 
-To turn off dictation on this device, open **Settings → Voice**. On desktop, choose **Off** under **Transcribe with**. On mobile, turn off **Enable dictation**. This removes the microphone and disables the dictation shortcut. Read aloud stays available.
+To hide the microphone and disable the shortcut, open **Settings → Voice**. On desktop, set **Transcribe with** to **Off** and turn off **Raw audio**. If you leave **Raw audio** on, you can still record for supported models. On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
 
 **Settings → Voice** shows what most people change: **Transcribe with**, the model in use
-(with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and
-**Clean up transcripts**. Everything else is under **Advanced**: Microphone, Recognition,
-Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
+(with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**,
+**Clean up transcripts**, and **Raw audio** (off by default). Everything else is under **Advanced**:
+Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens
+**Advanced** for you.
 
 - **Language** picks what you speak. **Auto** lets a multilingual model detect
   it. Models that translate offer **Translate to English** under **Advanced → Recognition**.

@@ -35,6 +35,17 @@ own server and signs in to it. Prefer a container? See [Dev container](./01_devc
 - **Stop on settle:** import the **Dev** action from `onicode.json` in Settings > Projects > Actions; its `stopOnSettle` stops the stack when the thread settles. A `vp run dev` started from an agent's own shell is not attached to this.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.onicode/startup-profiles/<timestamp>`.
 
+### Measure history reads locally
+
+Set `ONICODE_DEBUG_HISTORY_READS=1` in the **server process** environment and restart that server. For a managed service, put the line in `service.env` under its Onicode home. Only the exact value `1` enables the probe. Unset it and restart to stop. Existing files remain on disk.
+
+Each minute and on clean shutdown, the server appends one aggregate to `debug/history-reads.ndjson` next to the database, with up to three numbered backups at 4 MiB per file. The probe has no upload path. It keeps source thread IDs in memory for a batched read-only lookup. It writes no IDs, titles, search terms, commands, tool names or content.
+
+- `requests` counts calls by route. `open` counts accepted client open signals and skips receipt replays and plain read marks. Windows, snapshots, history and work pages can load automatically.
+- `groups` counts rows by route, item kind, source thread (root, fork or subagent), item age and thread inactivity. Both ages use last update time. Inherited rows count against their source. Tasks delegated from a linked environment count as subagents. If the thread changed after the first read in a group, inactivity is unknown.
+- `outputs` counts command and tool rows with output present on detail requests, completed command subscriptions and exports. Completed command subscriptions count the text returned. Results can be clipped. Keep exports separate. Agent rows count after response limits, task result lookups count internal reads, and handoffs count selected rows before delivery.
+- Check `droppedRows`, `lostIntervals`, missing time ranges and unknown groups before using a low count. The probe limits each batch to 4,096 distinct counter keys. It cannot see local cache hits, prove a person read an output, or establish that deletion is safe.
+
 ### Driving the dev window
 
 The dev desktop window serves the Chrome DevTools Protocol on the printed `cdpPort`. Attach to the

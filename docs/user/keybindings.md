@@ -43,10 +43,10 @@ workspace, and `mod+shift+g` for the Git branch. The workspace menu includes the
 current checkout, a new worktree, and the previous worktree when available.
 Use `mod+shift+l` to reuse the previous worktree directly.
 
-To change effort one step without opening the picker, bind
-**Composer: Increase Effort** and **Composer: Decrease Effort** in Keybindings.
-Both are unbound by default. Increase wraps from the highest level to the
-lowest, and decrease wraps from the lowest level to the highest.
+Use `ctrl+shift+,` to decrease effort or `ctrl+shift+.` to increase it without opening
+the picker (Control on Mac too). You can rebind **Composer: Increase Effort** and
+**Composer: Decrease Effort** in Keybindings. Increase wraps from the highest level to
+the lowest, and decrease wraps from the lowest level to the highest.
 
 The model picker lists your favorites first, then the models you picked recently on this
 device, then every provider. The column on its left shows one provider's models at a time;

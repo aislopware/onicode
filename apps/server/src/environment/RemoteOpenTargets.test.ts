@@ -14,6 +14,8 @@ import * as RemoteOpenTargets from "./RemoteOpenTargets.ts";
 
 const encoder = new TextEncoder();
 const LAN_ADDRESS = "192.168.10.20";
+// Zscaler Client Connector's tunnel address on macOS.
+const VPN_TUNNEL_ADDRESS = "fc00::6440:1";
 
 const ipv4 = (
   address: string,
@@ -22,7 +24,7 @@ const ipv4 = (
   address,
   netmask: "255.255.255.0",
   family: "IPv4",
-  mac: options?.mac ?? "00:00:00:00:00:00",
+  mac: options?.mac ?? (options?.internal ? "00:00:00:00:00:00" : "aa:bb:cc:dd:ee:ff"),
   internal: options?.internal ?? false,
   cidr: `${address}/24`,
 });
@@ -34,7 +36,7 @@ const ipv6 = (
   address,
   netmask: "ffff:ffff:ffff:ffff::",
   family: "IPv6",
-  mac: options?.mac ?? "00:00:00:00:00:00",
+  mac: options?.mac ?? (options?.internal ? "00:00:00:00:00:00" : "aa:bb:cc:dd:ee:ff"),
   internal: options?.internal ?? false,
   scopeid: 0,
   cidr: `${address}/64`,
@@ -94,13 +96,16 @@ const layerNet = (input: {
     probeListenOnHost: () => Effect.succeed(true),
     isPortAvailableOnLoopback: () => Effect.succeed(true),
     hasListenerOnHost: (_port, host) =>
-      Effect.succeed(
-        input.listeningHosts?.has(host) === true ||
-          (host === "127.0.0.1" && input.ipv4) ||
-          (host === "::1" && input.ipv6) ||
-          ((host === LAN_ADDRESS || host === "bb-1.local") && input.lan === true) ||
-          ((host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") && input.tailnet === true),
-      ),
+      host === VPN_TUNNEL_ADDRESS
+        ? Effect.die(new Error("Dialed SSH on a VPN tunnel address"))
+        : Effect.succeed(
+            input.listeningHosts?.has(host) === true ||
+              (host === "127.0.0.1" && input.ipv4) ||
+              (host === "::1" && input.ipv6) ||
+              ((host === LAN_ADDRESS || host === "bb-1.local") && input.lan === true) ||
+              ((host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") &&
+                input.tailnet === true),
+          ),
     reserveLoopbackPort: () => Effect.succeed(40_000),
     findAvailablePort: (preferred) => Effect.succeed(preferred),
   });
@@ -314,5 +319,22 @@ describe("RemoteOpenTargets", () => {
         });
         expect(ipv6Targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "oni-user" }]);
       }),
+  );
+
+  it.effect("does not dial SSH on a VPN tunnel address", () =>
+    Effect.gen(function* () {
+      const noTailscale = { exitCode: 1, stdout: "" };
+      const targets = yield* resolveTargets({
+        sshd: { ipv4: false, ipv6: false, lan: true },
+        tailscale: { status: noTailscale, prefs: noTailscale },
+        hostname: "bb-1",
+        username: "oni-user",
+        interfaces: {
+          ...DEFAULT_INTERFACES,
+          zscaler0: [ipv6(VPN_TUNNEL_ADDRESS, { mac: "00:00:00:00:00:00" })],
+        },
+      });
+      expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "oni-user" }]);
+    }),
   );
 });

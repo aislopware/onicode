@@ -1,3 +1,4 @@
+import { voiceMessageDuration } from "@onicode/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage, translatableError } from "@onicode/client-runtime/errors";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
@@ -526,7 +527,7 @@ export function AttachmentFilePreview(props: {
       </span>
       <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground" />
       <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
-        {props.name}
+        {voiceMessageDuration(props) === null ? props.name : gt`Audio preview`}
       </span>
       {props.sizeBytes > 0 ? (
         <span className="ml-2 shrink-0 text-muted-foreground">
