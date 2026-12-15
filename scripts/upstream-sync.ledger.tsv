@@ -9929,3 +9929,4 @@ a1f7c539a3	take	fix(web): warning and error text in the transcript is readable i
 b5fa4b4e3a	take	Ported custom model field screen reader naming keeping existing reorder test
 1969a32c21	take	Ported AnchoredToasts NVDA fix preserving Capy shadow-popup/text-pretty
 b1f3cc0c9c	take	Ported UsageLimitsPooled <dl>/<dt>/<dd> preserving Capy border-border and managedPool
+1f12f9eaae	take	Ported CJK wrapped PDF find without pulling unrelated Turkish I test
