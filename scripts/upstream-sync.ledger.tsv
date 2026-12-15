@@ -9646,3 +9646,4 @@ dfd6cd6aee	take	Undoing past a citation comment no longer wipes the composer dra
 f4f33942b0	take	fix(web): largeText worker type-checks under tsc (#55823)
 9516158934	take	fix(shared): formulas joined in brackets after an amount or skill no longer hide file and skill chips (#55801)
 3e9ede2948	take	fix(web): keep the active terminal visible in contrast themes (#55816)
+6094bcd2b5	take	Keep savedPullRequestSummariesAtom stable across non-PR thread shell updates preserving quietEnvironmentThreadsAtom and savedLinkPullRequestKey
