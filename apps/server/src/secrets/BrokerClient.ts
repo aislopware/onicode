@@ -238,9 +238,12 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
     }
     const explicitSocket = env.ONICODE_BROKER_SOCKET?.trim();
     if (explicitSocket) {
-      return (yield* fs.exists(explicitSocket).pipe(Effect.orElseSucceed(() => false)))
-        ? explicitSocket
-        : undefined;
+      if (yield* fs.exists(explicitSocket).pipe(Effect.orElseSucceed(() => false))) {
+        return explicitSocket;
+      }
+      if (env.ONICODE_BROKER_DEV?.trim() !== "1") {
+        return undefined;
+      }
     }
     if (Option.isSome(supervisorOpt)) {
       const supervisedSocket = yield* supervisorOpt.value.preferredSocketPath;
@@ -274,7 +277,7 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
       return yield* new SecretBrokerRpcError({
         code: "broker_unavailable",
         detail:
-          "Onicode Zero-Exposure Secret Broker (_onicode-broker) is not running. Install with `sudo onicode-broker install` or run `onicode-broker serve --dev`.",
+          "Onicode Zero-Exposure Secret Broker (_onicode-broker) is not running. Install with `sudo onicode-broker install` or run `onicode-broker serve --dev` with `ONICODE_BROKER_DEV=1`.",
       });
     }
     return yield* Effect.tryPromise({
@@ -287,6 +290,11 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
               detail: error instanceof Error ? error.message : String(error),
             }),
     }).pipe(
+      Effect.tapError((error) =>
+        error.code === "broker_unavailable" && Option.isSome(supervisorOpt)
+          ? supervisorOpt.value.invalidateCachedEndpoint
+          : Effect.void,
+      ),
       Effect.timeoutOrElse({
         duration: Duration.millis(timeoutMs),
         orElse: () =>

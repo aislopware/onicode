@@ -51,10 +51,15 @@ describe("sign-macos isolated helper entitlements", () => {
     ).toBe(false);
   });
 
-  it("overrides electron-builder entitlements for secret helpers while preserving main app entitlements", () => {
+  it("overrides electron-builder entitlements for secret helpers while preserving base signing options and main app entitlements", () => {
     const baseEntitlements = "/tmp/entitlements.mac.plist";
     const optionsForFile = createIsolatedOptionsForFile(
-      () => ({ hardenedRuntime: true, entitlements: baseEntitlements }),
+      () => ({
+        hardenedRuntime: true,
+        entitlements: baseEntitlements,
+        requirements: "=designated => identifier dev.aislopware.onicode",
+        timestamp: "http://timestamp.apple.com/ts01",
+      }),
       BROKER_MINIMAL_ENTITLEMENTS_PATH,
     );
 
@@ -65,6 +70,8 @@ describe("sign-macos isolated helper entitlements", () => {
     expect(brokerOpts).toEqual({
       hardenedRuntime: true,
       entitlements: BROKER_MINIMAL_ENTITLEMENTS_PATH,
+      requirements: "=designated => identifier dev.aislopware.onicode",
+      timestamp: "http://timestamp.apple.com/ts01",
     });
 
     const approverOpts = optionsForFile(
@@ -74,12 +81,16 @@ describe("sign-macos isolated helper entitlements", () => {
     expect(approverOpts).toEqual({
       hardenedRuntime: true,
       entitlements: BROKER_MINIMAL_ENTITLEMENTS_PATH,
+      requirements: "=designated => identifier dev.aislopware.onicode",
+      timestamp: "http://timestamp.apple.com/ts01",
     });
 
     const mainOpts = optionsForFile("/tmp/Onicode.app", { platform: "darwin" });
     expect(mainOpts).toEqual({
       hardenedRuntime: true,
       entitlements: baseEntitlements,
+      requirements: "=designated => identifier dev.aislopware.onicode",
+      timestamp: "http://timestamp.apple.com/ts01",
     });
   });
 });

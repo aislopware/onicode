@@ -4,14 +4,14 @@ import OniApproverCore
 import SwiftUI
 
 @MainActor
-final class ApprovalSheetController {
+final class ApprovalSheetController: NSObject, NSWindowDelegate {
     private var continuation: CheckedContinuation<ApproveDescriptorResult, Error>?
     private var window: NSWindow?
 
     func runModalApproval(
         engine: ApproverEngine,
         input: ApproveDescriptorInput,
-        verified: VerifyDescriptorResponse,
+        preview: ResolvedApprovalPreview,
         scopeItems: [CatalogItemSummary]
     ) async throws -> ApproveDescriptorResult {
         let app = NSApplication.shared
@@ -20,19 +20,22 @@ final class ApprovalSheetController {
         return try await withCheckedThrowingContinuation { cont in
             self.continuation = cont
             let view = WysiwysApprovalView(
-                verified: verified,
+                preview: preview,
                 scopeItems: scopeItems,
-                initialCipherId: input.selectedCipherId ?? scopeItems.first?.itemId,
+                initialCipherId: preview.hasBoundItems
+                    ? preview.boundItems.first?.itemId
+                    : (input.selectedCipherId ?? scopeItems.first?.itemId),
+                requestedFieldNames: input.selectedFieldNames,
                 keyProtection: engine.signer.probeKeyProtection(),
                 onDecision: { [weak self] verdict, selectedCipherId, acknowledgeChanged in
                     guard let self else { return }
                     Task { @MainActor in
                         do {
                             let resolvedInput = ApproveDescriptorInput(
-                                brokerIdHex: input.brokerIdHex,
+                                brokerIdHex: preview.broker.brokerIdHex,
                                 signedDescriptorB64: input.signedDescriptorB64,
                                 verdict: verdict,
-                                selectedCipherId: selectedCipherId,
+                                selectedCipherId: preview.hasBoundItems ? nil : selectedCipherId,
                                 selectedFieldNames: input.selectedFieldNames,
                                 acknowledgeChanged: acknowledgeChanged,
                                 allowDevTag: input.allowDevTag
@@ -53,6 +56,7 @@ final class ApprovalSheetController {
             win.title = "Onicode Approver"
             win.styleMask = [.titled, .closable]
             win.isReleasedWhenClosed = false
+            win.delegate = self
             win.level = .floating
             win.center()
             self.window = win
@@ -62,13 +66,19 @@ final class ApprovalSheetController {
         }
     }
 
+    func windowWillClose(_ notification: Notification) {
+        finish(with: .failure(ApproverKeychainError.userCancelled))
+    }
+
     private func finish(with result: Result<ApproveDescriptorResult, Error>) {
         guard let cont = continuation else { return }
         continuation = nil
-        window?.close()
-        window = nil
+        if let win = window {
+            win.delegate = nil
+            window = nil
+            win.close()
+        }
         NSApplication.shared.stop(nil)
-        // Post a synthetic event so NSApplication.run() exits promptly.
         let event = NSEvent.otherEvent(
             with: .applicationDefined,
             location: .zero,
@@ -88,34 +98,64 @@ final class ApprovalSheetController {
 }
 
 struct WysiwysApprovalView: View {
-    let verified: VerifyDescriptorResponse
+    let preview: ResolvedApprovalPreview
     let scopeItems: [CatalogItemSummary]
+    let requestedFieldNames: [String]?
     let keyProtection: KeyProtectionLevel
     let onDecision: (UInt8, String?, Bool) -> Void
     let onCancel: () -> Void
 
     @State private var selectedCipherId: String
-    @State private var acknowledgeChanged: Bool = false
+    /// Item-scoped acknowledgment: bound strictly to the active cipher ID (or `"__bound__"` for descriptor-bound requests)
+    /// so acknowledging changed item A can never carry over after switching to changed item B.
+    @State private var acknowledgedTargetKey: String? = nil
     @State private var busy: Bool = false
 
     init(
-        verified: VerifyDescriptorResponse,
+        preview: ResolvedApprovalPreview,
         scopeItems: [CatalogItemSummary],
         initialCipherId: String?,
+        requestedFieldNames: [String]? = nil,
         keyProtection: KeyProtectionLevel,
         onDecision: @escaping (UInt8, String?, Bool) -> Void,
         onCancel: @escaping () -> Void
     ) {
-        self.verified = verified
+        self.preview = preview
         self.scopeItems = scopeItems
+        self.requestedFieldNames = requestedFieldNames
         self.keyProtection = keyProtection
         self.onDecision = onDecision
         self.onCancel = onCancel
         _selectedCipherId = State(initialValue: initialCipherId ?? "")
     }
 
-    private var selectedItem: CatalogItemSummary? {
+    private var verified: VerifyDescriptorResponse { preview.verified }
+
+    private var selectedUnboundItem: CatalogItemSummary? {
         scopeItems.first(where: { $0.itemId == selectedCipherId })
+    }
+
+    private var currentAckTargetKey: String {
+        preview.hasBoundItems ? "__bound__" : selectedCipherId
+    }
+
+    private var isCurrentTargetAcknowledged: Bool {
+        acknowledgedTargetKey == currentAckTargetKey && !currentAckTargetKey.isEmpty
+    }
+
+    private var requiresChangeAck: Bool {
+        preview.hasBoundItems ? preview.anyBoundItemChanged : (selectedUnboundItem?.changedSincePin == true)
+    }
+
+    private var effectiveDisplayedFields: [String] {
+        if let explicit = requestedFieldNames, !explicit.isEmpty {
+            return explicit
+        }
+        let fromDescriptor = verified.descriptor.items.flatMap { $0.fields.map(\.name) }.filter { !$0.isEmpty }
+        if !fromDescriptor.isEmpty {
+            return fromDescriptor
+        }
+        return selectedUnboundItem?.fields.map(\.name) ?? []
     }
 
     var body: some View {
@@ -147,12 +187,15 @@ struct WysiwysApprovalView: View {
                 if !verified.verifiedItems.isEmpty {
                     LabeledRow(label: "Verified Item", value: verified.verifiedItems.joined(separator: ", "))
                 }
+                if !effectiveDisplayedFields.isEmpty {
+                    LabeledRow(label: "Fields", value: effectiveDisplayedFields.joined(separator: ", "))
+                }
             }
             .padding(10)
             .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
 
-            if !scopeItems.isEmpty {
+            if !preview.hasBoundItems && !scopeItems.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Bitwarden Scope Item")
                         .font(.caption.weight(.medium))
@@ -163,11 +206,20 @@ struct WysiwysApprovalView: View {
                         }
                     }
                     .labelsHidden()
+                    .onChange(of: selectedCipherId) { _, _ in
+                        acknowledgedTargetKey = nil
+                    }
                 }
             }
 
-            if selectedItem?.changedSincePin == true {
-                Toggle("Item changed since last pin — I have re-verified it in Bitwarden", isOn: $acknowledgeChanged)
+            if requiresChangeAck {
+                Toggle(
+                    "Item changed since last pin — I have re-verified it in Bitwarden",
+                    isOn: Binding(
+                        get: { isCurrentTargetAcknowledged },
+                        set: { acknowledgedTargetKey = $0 ? currentAckTargetKey : nil }
+                    )
+                )
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
@@ -197,10 +249,14 @@ struct WysiwysApprovalView: View {
                 Spacer()
                 Button("Approve with Touch ID") {
                     busy = true
-                    onDecision(1, selectedCipherId.isEmpty ? nil : selectedCipherId, acknowledgeChanged)
+                    onDecision(
+                        1,
+                        preview.hasBoundItems ? nil : (selectedCipherId.isEmpty ? nil : selectedCipherId),
+                        isCurrentTargetAcknowledged
+                    )
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(busy || (selectedItem?.changedSincePin == true && !acknowledgeChanged))
+                .disabled(busy || (requiresChangeAck && !isCurrentTargetAcknowledged))
             }
         }
         .padding(18)
@@ -246,18 +302,39 @@ struct LabeledRow: View {
     }
 }
 
+@MainActor
+final class ApproverDashboardModel: ObservableObject {
+    @Published var selectedTab: Int = 0
+    @Published var pairUri: String = ""
+    @Published var pendingPairPreview: ParsedPairUri?
+}
+
 struct ApproverDashboardView: View {
     let engine: ApproverEngine
+    @ObservedObject var model: ApproverDashboardModel
     @State private var probe: ApproverProbeResult?
     @State private var items: [CatalogItemSummary] = []
     @State private var serverUrl: String = "https://vault.bitwarden.com"
     @State private var email: String = ""
     @State private var masterPassword: String = ""
+    @State private var twoFactorProvider: UInt8 = 0
+    @State private var availableTwoFactorProviders: [UInt8] = [0, 1, 2, 3, 6]
     @State private var twoFactorToken: String = ""
-    @State private var pairUri: String = ""
     @State private var statusMessage: String = ""
     @State private var errorMessage: String = ""
     @State private var busy: Bool = false
+    @State private var pendingPairingHandoff: PairBrokerResult? = nil
+
+    private func twoFactorProviderLabel(_ provider: UInt8) -> String {
+        switch provider {
+        case 0: return "Authenticator App (0)"
+        case 1: return "Email (1)"
+        case 2: return "Duo (2)"
+        case 3: return "YubiKey OTP (3)"
+        case 6: return "Duo Organization (6)"
+        default: return "Provider \(provider)"
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -277,13 +354,16 @@ struct ApproverDashboardView: View {
                 }
             }
 
-            TabView {
+            TabView(selection: $model.selectedTab) {
                 vaultSyncTab
                     .tabItem { Label("Bitwarden Sync", systemImage: "arrow.triangle.2.circlepath") }
+                    .tag(0)
                 scopeItemsTab
                     .tabItem { Label("Scoped Items (\(items.count))", systemImage: "key.fill") }
+                    .tag(1)
                 brokersTab
                     .tabItem { Label("Paired Brokers (\(probe?.pinnedBrokers.count ?? 0))", systemImage: "link") }
+                    .tag(2)
             }
 
             if !statusMessage.isEmpty {
@@ -298,7 +378,7 @@ struct ApproverDashboardView: View {
             }
         }
         .padding(16)
-        .frame(width: 520, height: 420)
+        .frame(width: 540, height: 440)
         .onAppear { reload() }
     }
 
@@ -307,7 +387,15 @@ struct ApproverDashboardView: View {
             TextField("Bitwarden Server URL (Cloud or Self-Hosted)", text: $serverUrl)
             TextField("Email", text: $email)
             SecureField("Master Password (kept strictly inside Rust memory)", text: $masterPassword)
-            TextField("2FA Code (optional)", text: $twoFactorToken)
+            HStack(spacing: 8) {
+                Picker("2FA Method", selection: $twoFactorProvider) {
+                    ForEach(availableTwoFactorProviders, id: \.self) { provider in
+                        Text(twoFactorProviderLabel(provider)).tag(provider)
+                    }
+                }
+                .frame(width: 210)
+                TextField("2FA Code (optional)", text: $twoFactorToken)
+            }
             HStack {
                 Button("Sync Read-Only Vault") {
                     syncNow()
@@ -347,11 +435,33 @@ struct ApproverDashboardView: View {
     private var brokersTab: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                TextField("onicode://broker-pair?...", text: $pairUri)
+                TextField("onicode://broker-pair?...", text: $model.pairUri)
                 Button("Pair") {
                     pairNow()
                 }
-                .disabled(busy || pairUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(busy || model.pairUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if let handoff = pendingPairingHandoff {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Pending Broker Confirmation · SAS: \(handoff.pairingSas)")
+                        .font(.caption.monospaced().weight(.semibold))
+                    Text("Broker \(handoff.brokerIdHex.prefix(8)) is pinned locally. Copy the signed registration and submit it to Onicode Server, then confirm SAS \(handoff.pairingSas).")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Button("Copy Signed Registration") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(handoff.signedRegistrationB64, forType: .string)
+                            statusMessage = "Copied signed registration for broker \(handoff.brokerIdHex.prefix(8)) (SAS: \(handoff.pairingSas))."
+                        }
+                        Button("Dismiss") {
+                            pendingPairingHandoff = nil
+                        }
+                    }
+                }
+                .padding(8)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             List(probe?.pinnedBrokers ?? [], id: \.brokerIdHex) { broker in
                 VStack(alignment: .leading, spacing: 2) {
@@ -386,6 +496,7 @@ struct ApproverDashboardView: View {
         let pw = masterPassword
         masterPassword = ""
         let token = twoFactorToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let twoFactor = token.isEmpty ? nil : TwoFactorAuthPayload(provider: twoFactorProvider, token: token)
         Task {
             do {
                 let res = try await engine.syncVault(
@@ -394,8 +505,7 @@ struct ApproverDashboardView: View {
                         auth: .password(
                             email: email.trimmingCharacters(in: .whitespacesAndNewlines),
                             masterPassword: pw,
-                            twoFactorProvider: token.isEmpty ? nil : 0,
-                            twoFactorToken: token.isEmpty ? nil : token
+                            twoFactor: twoFactor
                         )
                     )
                 )
@@ -404,6 +514,17 @@ struct ApproverDashboardView: View {
                     items = res.catalogItems
                     statusMessage = "Synced \(res.catalogItems.count) scoped item(s) across \(res.organizations.count) org(s)."
                     reload()
+                }
+            } catch let vaultErr as VaultCoreError {
+                await MainActor.run {
+                    busy = false
+                    if let providers = vaultErr.twoFactorProviders, !providers.isEmpty {
+                        availableTwoFactorProviders = providers
+                        if !providers.contains(twoFactorProvider), let first = providers.first {
+                            twoFactorProvider = first
+                        }
+                    }
+                    errorMessage = vaultErr.localizedDescription
                 }
             } catch {
                 await MainActor.run {
@@ -418,14 +539,15 @@ struct ApproverDashboardView: View {
         busy = true
         statusMessage = ""
         errorMessage = ""
-        let uri = pairUri.trimmingCharacters(in: .whitespacesAndNewlines)
+        let uri = model.pairUri.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             do {
                 let res = try await engine.pair(uri: uri)
                 await MainActor.run {
                     busy = false
-                    pairUri = ""
-                    statusMessage = "Paired broker \(res.brokerIdHex.prefix(8)) · Verification SAS: \(res.pairingSas)"
+                    model.pairUri = ""
+                    pendingPairingHandoff = res
+                    statusMessage = "Broker \(res.brokerIdHex.prefix(8)) pinned locally — copy signed registration & confirm SAS \(res.pairingSas) in Onicode to finish enrollment."
                     reload()
                 }
             } catch {
@@ -441,6 +563,7 @@ struct ApproverDashboardView: View {
 @MainActor
 final class ApproverMenuBarDelegate: NSObject, NSApplicationDelegate {
     private let engine: ApproverEngine
+    private let model = ApproverDashboardModel()
     private var statusItem: NSStatusItem?
     private var dashboardWindow: NSWindow?
 
@@ -465,12 +588,23 @@ final class ApproverMenuBarDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard url.scheme == "onicode-approver" else { continue }
+            if url.host == "pair",
+               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let uriParam = components.queryItems?.first(where: { $0.name == "uri" })?.value,
+               !uriParam.isEmpty
+            {
+                model.pairUri = uriParam
+                model.selectedTab = 2
+            }
+        }
         openDashboard()
     }
 
     @objc func openDashboard() {
         if dashboardWindow == nil {
-            let hosting = NSHostingController(rootView: ApproverDashboardView(engine: engine))
+            let hosting = NSHostingController(rootView: ApproverDashboardView(engine: engine, model: model))
             let win = NSWindow(contentViewController: hosting)
             win.title = "Onicode Approver"
             win.styleMask = [.titled, .closable, .miniaturizable]

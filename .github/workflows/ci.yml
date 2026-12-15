@@ -831,9 +831,11 @@ jobs:
         run: for test in apps/mobile/modules/*/tests/run-ios.sh; do bash "$test"; done
 
       - name: Test macOS Onicode Approver package
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: |
           cargo build --locked -p oni-vault-core --manifest-path native/onicode-broker/Cargo.toml
-          swift test --package-path native/onicode-approver
+          ONI_VAULT_CORE_LIB_DIR="$PWD/native/onicode-broker/target/debug" swift test --manifest-cache none --package-path native/onicode-approver
 
   mobile_native_android:
     name: Mobile Native Android Tests

@@ -4,10 +4,12 @@ import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { assert, describe, expect, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 
@@ -270,6 +272,49 @@ describe("BrokerSupervisor", () => {
           yield* Effect.promise(() =>
             expect.poll(() => isPidAlive(pidToCheck), { timeout: 2_000 }).toBe(false),
           );
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "returns quickly when a managed broker binary exits immediately without blocking for the readiness timeout",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        if (platform === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-broker-fastfail-" });
+        const failingBin = path.join(dir, "onicode-broker");
+        yield* fs.writeFileString(failingBin, "#!/bin/sh\necho 'boom' >&2\nexit 42\n");
+        yield* fs.chmod(failingBin, 0o755);
+
+        const supervisorScope = yield* Scope.make();
+        try {
+          const failLayer = BrokerSupervisor.layerWithOptions({
+            autoStart: false,
+            isolatedSocketCandidates: [path.join(dir, "missing.sock")],
+          }).pipe(
+            Layer.provideMerge(SecretBrokerBinary.layer),
+            Layer.provideMerge(ServerConfig.layerTest(dir, dir)),
+            Layer.provideMerge(
+              Layer.succeed(HostProcess.Environment, { ONICODE_BROKER_PATH: failingBin }),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          );
+          const services = yield* Layer.buildWithScope(failLayer, supervisorScope);
+          const snapOpt = yield* Effect.gen(function* () {
+            const sup = yield* BrokerSupervisor.BrokerSupervisor;
+            return yield* sup.ensureReady;
+          }).pipe(Effect.provide(services), Effect.timeoutOption(Duration.millis(2_500)));
+
+          assert.isTrue(Option.isSome(snapOpt));
+          if (Option.isSome(snapOpt)) {
+            assert.strictEqual(snapOpt.value.mode, "unavailable");
+            assert.isTrue(snapOpt.value.lastError?.includes("boom") ?? false);
+          }
+        } finally {
+          yield* Scope.close(supervisorScope, Exit.void);
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );

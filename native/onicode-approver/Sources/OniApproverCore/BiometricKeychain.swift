@@ -104,8 +104,9 @@ public struct ApproverPublicKeys: Sendable, Equatable, Codable {
     }
 }
 
-/// Abstraction over hardware Keychain signing + symmetric keyring keys (`K_sig`, `K_revoke`, `K_maint`, `K_scope`)
-/// so `ApproverEngine` runs identically in production (Touch ID / Secure Enclave) and automated tests.
+/// Abstraction over hardware Keychain signing + symmetric keyring/integrity keys
+/// (`K_sig`, `K_revoke`, `K_maint`, `K_scope`, `K_state`) so `ApproverEngine` runs
+/// identically in production (Touch ID / Secure Enclave) and automated tests.
 public protocol ApproverSigner: Sendable {
     func probeAvailability() -> BiometricAvailability
     func probeKeyProtection() -> KeyProtectionLevel
@@ -115,6 +116,8 @@ public protocol ApproverSigner: Sendable {
     func signPresenceFreeRevocation(message: Data) throws -> SignedHardwareResult
     func loadOrCreateMaintKey() throws -> Data
     func loadOrCreateScopeKey() throws -> Data
+    /// 32-byte Keychain-held HMAC key used to authenticate `state.json` (pinned brokers, counters, pins).
+    func loadOrCreateStateMacKey() throws -> Data
 }
 
 /// P-256 curve order `n` and `n/2` for strict low-S ECDSA canonicalization (matches `oni-proto`).
@@ -204,17 +207,21 @@ public enum P256LowS {
     }
 }
 
-/// Manages persistent hardware-backed signing keys (`K_sig`, `K_revoke`) and keyring encryption keys
-/// (`K_maint`, `K_scope`) in the macOS Data Protection Keychain.
+/// Manages persistent hardware-backed signing keys (`K_sig`, `K_revoke`), keyring encryption keys
+/// (`K_maint`, `K_scope`), and state integrity key (`K_state`) in the macOS Keychain.
 /// Runs exclusively inside the pure-Swift Onicode Approver process (no Electron, no ELECTRON_RUN_AS_NODE).
 public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
     public static let serviceName = "dev.aislopware.onicode.approver"
+    public static let debugServiceName = "dev.aislopware.onicode.approver.debug"
     public static let sigKeyAccount = "approver.sig.p256"
     public static let sigKeyPublicAccount = "approver.sig.p256.pub"
+    public static let strictSigKeyAccount = "approver.sig.p256.strict"
+    public static let strictSigKeyPublicAccount = "approver.sig.p256.strict.pub"
     public static let revokeKeyAccount = "approver.revoke.p256"
     public static let revokeKeyPublicAccount = "approver.revoke.p256.pub"
     public static let maintKeyAccount = "approver.maint.aes256"
     public static let scopeKeyAccount = "approver.scope.aes256"
+    public static let stateMacKeyAccount = "approver.state.hmac256"
 
     private let strictBiometryOnly: Bool
     private let service: String
@@ -223,6 +230,14 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
     public init(strictBiometryOnly: Bool = false, service: String = BiometricKeychain.serviceName) {
         self.strictBiometryOnly = strictBiometryOnly
         self.service = service
+    }
+
+    private var activeSigKeyAccount: String {
+        strictBiometryOnly ? Self.strictSigKeyAccount : Self.sigKeyAccount
+    }
+
+    private var activeSigKeyPublicAccount: String {
+        strictBiometryOnly ? Self.strictSigKeyPublicAccount : Self.sigKeyPublicAccount
     }
 
     /// Probes local Touch ID / Apple Watch availability so Desktop UI can fall back to iPhone push in clamshell mode.
@@ -353,8 +368,8 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
         defer { lock.unlock() }
         let protection = probeKeyProtection()
         let sigPub = try ensurePublicKey(
-            keyAccount: Self.sigKeyAccount,
-            pubAccount: Self.sigKeyPublicAccount,
+            keyAccount: activeSigKeyAccount,
+            pubAccount: activeSigKeyPublicAccount,
             presenceFree: false,
             protection: protection
         )
@@ -372,22 +387,22 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
         )
     }
 
-    /// Signs `message` with hardware-backed `K_sig`. Requires a `VerifiedPresenceToken` produced by
-    /// `evaluateFreshPresence` so software-fallback hosts still strictly gate signing on Touch ID / Watch.
-    /// Never silently switches from a Secure Enclave key to a software key.
+    /// Signs `message` with `K_sig`. Always requires a fresh `VerifiedPresenceToken` with an
+    /// evaluated `LAContext` on BOTH Secure Enclave and software-key hosts.
+    /// Never silently switches between Secure Enclave and software keys.
     public func signWithSigKey(message: Data, presence: VerifiedPresenceToken) throws -> SignedHardwareResult {
         lock.lock()
         defer { lock.unlock() }
+        guard let authContext = presence.context else {
+            throw ApproverKeychainError.biometryUnavailable(
+                "Fresh Touch ID / Watch authentication context is required for K_sig signing."
+            )
+        }
         let protection = probeKeyProtection()
         if protection.usesHardwareSecureEnclave {
-            guard let authContext = presence.context else {
-                throw ApproverKeychainError.biometryUnavailable(
-                    "Fresh Touch ID / Watch authentication context is required for Secure Enclave signing."
-                )
-            }
             let key = try loadOrCreateSecureEnclaveKey(
-                account: Self.sigKeyAccount,
-                pubAccount: Self.sigKeyPublicAccount,
+                account: activeSigKeyAccount,
+                pubAccount: activeSigKeyPublicAccount,
                 presenceFree: false,
                 useDataProtection: protection.usesDataProtectionKeychain,
                 authContext: authContext
@@ -403,8 +418,8 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
             )
         }
         let key = try loadOrCreateSoftwareKey(
-            account: Self.sigKeyAccount,
-            pubAccount: Self.sigKeyPublicAccount,
+            account: activeSigKeyAccount,
+            pubAccount: activeSigKeyPublicAccount,
             useDataProtection: protection.usesDataProtectionKeychain
         )
         let sig = try key.signature(for: message)
@@ -472,6 +487,13 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
         return try loadOrCreateSymmetricKey(account: Self.scopeKeyAccount, useDataProtection: useDataProtection)
     }
 
+    public func loadOrCreateStateMacKey() throws -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        let useDataProtection = probeKeyProtection().usesDataProtectionKeychain
+        return try loadOrCreateSymmetricKey(account: Self.stateMacKeyAccount, useDataProtection: useDataProtection)
+    }
+
     // MARK: - Internal Keychain Helpers
 
     private func loadOrCreateSymmetricKey(account: String, useDataProtection: Bool) throws -> Data {
@@ -485,7 +507,13 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
         guard status == errSecSuccess else {
             throw ApproverKeychainError.randomGenerationFailed(status)
         }
-        try saveKeychainBlob(bytes, account: account, useDataProtection: useDataProtection)
+        let added = try addKeychainBlobIfAbsent(bytes, account: account, useDataProtection: useDataProtection)
+        if !added,
+           let winner = try loadKeychainBlob(account: account, useDataProtection: useDataProtection),
+           winner.count == 32
+        {
+            return winner
+        }
         return bytes
     }
 
@@ -541,6 +569,29 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
         return data
     }
 
+    /// Atomically inserts a Keychain item only if absent (`errSecDuplicateItem` returns `false`),
+    /// preventing concurrent processes from overwriting an already-created hardware/symmetric key.
+    private func addKeychainBlobIfAbsent(_ data: Data, account: String, useDataProtection: Bool) throws -> Bool {
+        var add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        if useDataProtection {
+            add[kSecUseDataProtectionKeychain as String] = true
+        }
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecSuccess {
+            return true
+        }
+        if status == errSecDuplicateItem {
+            return false
+        }
+        throw ApproverKeychainError.keychainFailure(status)
+    }
+
     private func saveKeychainBlob(_ data: Data, account: String, useDataProtection: Bool) throws {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -572,17 +623,28 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
                 dataRepresentation: blob,
                 authenticationContext: authContext
             )
-            try? saveKeychainBlob(key.publicKey.x963Representation, account: pubAccount, useDataProtection: useDataProtection)
+            _ = try? addKeychainBlobIfAbsent(key.publicKey.x963Representation, account: pubAccount, useDataProtection: useDataProtection)
             return key
         }
         let ac = try makeAccessControl(presenceFree: presenceFree)
-        let key = try SecureEnclave.P256.Signing.PrivateKey(
+        let candidate = try SecureEnclave.P256.Signing.PrivateKey(
             accessControl: ac,
             authenticationContext: authContext
         )
-        try saveKeychainBlob(key.dataRepresentation, account: account, useDataProtection: useDataProtection)
-        try saveKeychainBlob(key.publicKey.x963Representation, account: pubAccount, useDataProtection: useDataProtection)
-        return key
+        let added = try addKeychainBlobIfAbsent(candidate.dataRepresentation, account: account, useDataProtection: useDataProtection)
+        let activeKey: SecureEnclave.P256.Signing.PrivateKey
+        if added {
+            activeKey = candidate
+        } else if let winnerBlob = try loadKeychainBlob(account: account, useDataProtection: useDataProtection) {
+            activeKey = try SecureEnclave.P256.Signing.PrivateKey(
+                dataRepresentation: winnerBlob,
+                authenticationContext: authContext
+            )
+        } else {
+            throw ApproverKeychainError.keychainFailure(errSecItemNotFound)
+        }
+        try saveKeychainBlob(activeKey.publicKey.x963Representation, account: pubAccount, useDataProtection: useDataProtection)
+        return activeKey
     }
 
     private func loadOrCreateSoftwareKey(
@@ -592,13 +654,21 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
     ) throws -> P256.Signing.PrivateKey {
         if let raw = try loadKeychainBlob(account: account, useDataProtection: useDataProtection) {
             let key = try P256.Signing.PrivateKey(rawRepresentation: raw)
-            try? saveKeychainBlob(key.publicKey.x963Representation, account: pubAccount, useDataProtection: useDataProtection)
+            _ = try? addKeychainBlobIfAbsent(key.publicKey.x963Representation, account: pubAccount, useDataProtection: useDataProtection)
             return key
         }
-        let key = P256.Signing.PrivateKey()
-        try saveKeychainBlob(key.rawRepresentation, account: account, useDataProtection: useDataProtection)
-        try saveKeychainBlob(key.publicKey.x963Representation, account: pubAccount, useDataProtection: useDataProtection)
-        return key
+        let candidate = P256.Signing.PrivateKey()
+        let added = try addKeychainBlobIfAbsent(candidate.rawRepresentation, account: account, useDataProtection: useDataProtection)
+        let activeKey: P256.Signing.PrivateKey
+        if added {
+            activeKey = candidate
+        } else if let winnerRaw = try loadKeychainBlob(account: account, useDataProtection: useDataProtection) {
+            activeKey = try P256.Signing.PrivateKey(rawRepresentation: winnerRaw)
+        } else {
+            throw ApproverKeychainError.keychainFailure(errSecItemNotFound)
+        }
+        try saveKeychainBlob(activeKey.publicKey.x963Representation, account: pubAccount, useDataProtection: useDataProtection)
+        return activeKey
     }
 }
 
@@ -608,18 +678,21 @@ public final class EphemeralTestSigner: ApproverSigner, @unchecked Sendable {
     public let revokeKey: P256.Signing.PrivateKey
     public let maintKey: Data
     public let scopeKey: Data
+    public let stateMacKey: Data
     public var lastEvaluatedReason: String?
 
     public init(
         sigKey: P256.Signing.PrivateKey = P256.Signing.PrivateKey(),
         revokeKey: P256.Signing.PrivateKey = P256.Signing.PrivateKey(),
         maintKey: Data = Data((0..<32).map { UInt8($0 &+ 0x41) }),
-        scopeKey: Data = Data((0..<32).map { UInt8($0 &+ 0x61) })
+        scopeKey: Data = Data((0..<32).map { UInt8($0 &+ 0x61) }),
+        stateMacKey: Data = Data((0..<32).map { UInt8($0 &+ 0x81) })
     ) {
         self.sigKey = sigKey
         self.revokeKey = revokeKey
         self.maintKey = maintKey
         self.scopeKey = scopeKey
+        self.stateMacKey = stateMacKey
     }
 
     public func probeAvailability() -> BiometricAvailability { .touchId }
@@ -667,4 +740,5 @@ public final class EphemeralTestSigner: ApproverSigner, @unchecked Sendable {
 
     public func loadOrCreateMaintKey() throws -> Data { maintKey }
     public func loadOrCreateScopeKey() throws -> Data { scopeKey }
+    public func loadOrCreateStateMacKey() throws -> Data { stateMacKey }
 }

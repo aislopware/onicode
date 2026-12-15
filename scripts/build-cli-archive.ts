@@ -479,15 +479,33 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
     return;
   }
   // notarytool requires an archive; bare executables rely on online tickets because they cannot be stapled.
+  // Include all signed Mach-O binaries (CLI, secret-broker, resource-monitor, native addons) so Gatekeeper
+  // verifies every executable shipped inside the CLI tarball on macOS.
+  const notarizeStageDir = yield* fs.makeTempDirectory({ prefix: "oni-cli-notarize-" });
   const notarizeZip = path.join(path.dirname(input.executablePath), ".notarize-onicode.zip");
-  yield* runCommand(
-    ChildProcess.make("ditto", ["-c", "-k", "--keepParent", input.executablePath, notarizeZip]),
-    "ditto (notarization zip)",
+  const submission = yield* Effect.gen(function* () {
+    for (const target of [...libraries, input.executablePath]) {
+      const rel = path.relative(input.contentDir, target);
+      const stagedTarget = path.join(notarizeStageDir, rel);
+      yield* fs.makeDirectory(path.dirname(stagedTarget), { recursive: true });
+      yield* fs.copyFile(target, stagedTarget);
+    }
+    yield* runCommand(
+      ChildProcess.make("ditto", ["-c", "-k", notarizeStageDir, notarizeZip]),
+      "ditto (notarization zip)",
+    );
+    return yield* notarytool(
+      ["submit", notarizeZip, ...(deferred === undefined ? ["--wait"] : [])],
+      credentials.value,
+    );
+  }).pipe(
+    Effect.ensuring(
+      Effect.all([
+        fs.remove(notarizeZip, { force: true }).pipe(Effect.ignore),
+        fs.remove(notarizeStageDir, { recursive: true, force: true }).pipe(Effect.ignore),
+      ]),
+    ),
   );
-  const submission = yield* notarytool(
-    ["submit", notarizeZip, ...(deferred === undefined ? ["--wait"] : [])],
-    credentials.value,
-  ).pipe(Effect.ensuring(fs.remove(notarizeZip, { force: true }).pipe(Effect.ignore)));
   if (deferred === undefined) {
     yield* requireAccepted(submission);
     return;

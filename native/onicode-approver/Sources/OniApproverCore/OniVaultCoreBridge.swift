@@ -30,7 +30,7 @@ private struct FfiEnvelope<T: Decodable>: Decodable {
     let two_factor_providers: [UInt8]?
 }
 
-// MARK: - Protocol & Vault DTOs (exact match to native/onicode-broker/crates/oni-vault-core/src/ffi.rs)
+// MARK: - Protocol & Vault DTOs (1:1 match with oni-vault-core/src/{ffi,client,scope}.rs)
 
 public struct ParsedPairUri: Sendable, Codable, Equatable {
     public let brokerIdHex: String
@@ -102,6 +102,52 @@ public struct AssembleSignedEnvelopeResponse: Sendable, Codable, Equatable {
     }
 }
 
+public struct DescriptorFieldRef: Sendable, Codable, Equatable {
+    public let kind: UInt8
+    public let name: String
+}
+
+public struct DescriptorItemReq: Sendable, Codable, Equatable {
+    public let vault: UInt8
+    public let orgId: [UInt8]?
+    public let cipherId: [UInt8]
+    public let fields: [DescriptorFieldRef]
+
+    enum CodingKeys: String, CodingKey {
+        case vault
+        case orgId = "org_id"
+        case cipherId = "cipher_id"
+        case fields
+    }
+
+    /// Lowercase canonical hyphenated UUID when `cipherId` is a non-zero 16-byte ID; `nil` when unbound (all zeros).
+    public var boundCipherUUID: String? {
+        guard cipherId.count == 16, !cipherId.allSatisfy({ $0 == 0 }) else {
+            return nil
+        }
+        let hex = cipherId.map { String(format: "%02x", $0) }.joined()
+        let i1 = hex.index(hex.startIndex, offsetBy: 8)
+        let i2 = hex.index(i1, offsetBy: 4)
+        let i3 = hex.index(i2, offsetBy: 4)
+        let i4 = hex.index(i3, offsetBy: 4)
+        return "\(hex[..<i1])-\(hex[i1..<i2])-\(hex[i2..<i3])-\(hex[i3..<i4])-\(hex[i4...])"
+    }
+}
+
+public struct VerifiedDescriptorPayload: Sendable, Codable, Equatable {
+    public let brokerId: [UInt8]
+    public let items: [DescriptorItemReq]
+
+    enum CodingKeys: String, CodingKey {
+        case brokerId = "broker_id"
+        case items
+    }
+
+    public var brokerIdHex: String {
+        brokerId.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 public struct VerifyDescriptorResponse: Sendable, Codable, Equatable {
     public let descHashHex: String
     public let brokerMode: String
@@ -114,6 +160,7 @@ public struct VerifyDescriptorResponse: Sendable, Codable, Equatable {
     public let sealToB64: String
     public let createdAt: UInt64
     public let expiresAt: UInt64
+    public let descriptor: VerifiedDescriptorPayload
 
     enum CodingKeys: String, CodingKey {
         case descHashHex = "desc_hash_hex"
@@ -127,15 +174,24 @@ public struct VerifyDescriptorResponse: Sendable, Codable, Equatable {
         case sealToB64 = "seal_to_b64"
         case createdAt = "created_at"
         case expiresAt = "expires_at"
+        case descriptor
     }
 }
 
+/// Matches Rust `client::CatalogFieldSummary` (`#[serde(rename_all = "camelCase")]`).
 public struct CatalogFieldSummary: Sendable, Codable, Equatable {
     public let name: String
     public let secret: Bool
     public let kind: UInt8
+
+    public init(name: String, secret: Bool, kind: UInt8) {
+        self.name = name
+        self.secret = secret
+        self.kind = kind
+    }
 }
 
+/// Matches Rust `client::CatalogItemSummary` (`#[serde(rename_all = "camelCase")]`).
 public struct CatalogItemSummary: Sendable, Codable, Equatable {
     public let itemId: String
     public let name: String
@@ -148,142 +204,258 @@ public struct CatalogItemSummary: Sendable, Codable, Equatable {
     public let pinned: Bool
     public let changedSincePin: Bool
 
-    enum CodingKeys: String, CodingKey {
-        case itemId = "item_id"
-        case name
-        case folderName = "folder_name"
-        case orgId = "org_id"
-        case orgName = "org_name"
-        case tier
-        case hosts
-        case fields
-        case pinned
-        case changedSincePin = "changed_since_pin"
-    }
-}
-
-public struct VaultOrgSummary: Sendable, Codable, Equatable {
-    public let id: String
-    public let name: String
-    public let keyAvailable: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case keyAvailable = "key_available"
-    }
-}
-
-public struct CollectionScopePin: Sendable, Codable, Equatable {
-    public let orgId: String?
-    public let collectionId: String
-    public let tier: String
-    public let defaultHosts: [String]
-
-    public init(orgId: String? = nil, collectionId: String, tier: String = "tier_a", defaultHosts: [String] = []) {
+    public init(
+        itemId: String,
+        name: String,
+        folderName: String? = nil,
+        orgId: String? = nil,
+        orgName: String? = nil,
+        tier: String,
+        hosts: [String],
+        fields: [CatalogFieldSummary],
+        pinned: Bool,
+        changedSincePin: Bool
+    ) {
+        self.itemId = itemId
+        self.name = name
+        self.folderName = folderName
         self.orgId = orgId
-        self.collectionId = collectionId
+        self.orgName = orgName
         self.tier = tier
-        self.defaultHosts = defaultHosts
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case orgId = "org_id"
-        case collectionId = "collection_id"
-        case tier
-        case defaultHosts = "default_hosts"
+        self.hosts = hosts
+        self.fields = fields
+        self.pinned = pinned
+        self.changedSincePin = changedSincePin
     }
 }
 
+/// Matches Rust `client::VaultCollectionSummary` (`#[serde(rename_all = "camelCase")]`).
+public struct VaultCollectionSummary: Sendable, Codable, Equatable {
+    public let collectionId: String
+    public let orgId: String
+    public let name: String
+    public let hidePasswords: Bool
+
+    public init(collectionId: String, orgId: String, name: String, hidePasswords: Bool) {
+        self.collectionId = collectionId
+        self.orgId = orgId
+        self.name = name
+        self.hidePasswords = hidePasswords
+    }
+}
+
+/// Matches Rust `client::VaultOrgSummary` (`#[serde(rename_all = "camelCase")]`).
+public struct VaultOrgSummary: Sendable, Codable, Equatable {
+    public let orgId: String
+    public let name: String
+    public let keyCommitHex: String
+    public let collections: [VaultCollectionSummary]
+
+    public init(
+        orgId: String,
+        name: String,
+        keyCommitHex: String,
+        collections: [VaultCollectionSummary] = []
+    ) {
+        self.orgId = orgId
+        self.name = name
+        self.keyCommitHex = keyCommitHex
+        self.collections = collections
+    }
+}
+
+/// Matches Rust `scope::CollectionScope` (`"Excluded" | "TierA" | "TierB"`).
+public enum CollectionScopePin: String, Sendable, Codable, Equatable {
+    case excluded = "Excluded"
+    case tierA = "TierA"
+    case tierB = "TierB"
+}
+
+/// Matches Rust `oni_proto::types::SecretTier` (`"TierA" | "TierB"`).
+public enum SecretTierPin: String, Sendable, Codable, Equatable {
+    case tierA = "TierA"
+    case tierB = "TierB"
+}
+
+/// Matches Rust `scope::StickyFlags`.
+public struct StickyFlagsPin: Sendable, Codable, Equatable {
+    public let reprompt: Bool
+    public let hidePasswords: Bool
+    public let deleted: Bool
+    public let frozen: Bool
+
+    public init(reprompt: Bool = false, hidePasswords: Bool = false, deleted: Bool = false, frozen: Bool = false) {
+        self.reprompt = reprompt
+        self.hidePasswords = hidePasswords
+        self.deleted = deleted
+        self.frozen = frozen
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case reprompt
+        case hidePasswords = "hide_passwords"
+        case deleted
+        case frozen
+    }
+}
+
+/// Matches Rust `scope::FieldPin`.
+public struct FieldScopePin: Sendable, Codable, Equatable {
+    public let fieldRef: String
+    public let ctHashHex: String
+    public let envName: String?
+
+    public init(fieldRef: String, ctHashHex: String, envName: String? = nil) {
+        self.fieldRef = fieldRef
+        self.ctHashHex = ctHashHex
+        self.envName = envName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case fieldRef = "field_ref"
+        case ctHashHex = "ct_hash_hex"
+        case envName = "env_name"
+    }
+}
+
+/// Matches Rust `scope::ItemPin` 1:1.
 public struct ItemScopePin: Sendable, Codable, Equatable {
     public let cipherId: String
-    public let tier: String
-    public let hosts: [String]
-    public let pinnedFieldHashes: [String: String]
+    public let orgId: String?
+    public let pinnedTier: SecretTierPin
+    public let fieldPins: [FieldScopePin]
+    public let itemKeyCommitHex: String?
+    public let hostPins: [String]
+    public let authTemplate: String?
+    public let flagsSeen: StickyFlagsPin
 
     public init(
         cipherId: String,
-        tier: String = "tier_a",
-        hosts: [String] = [],
-        pinnedFieldHashes: [String: String] = [:]
+        orgId: String? = nil,
+        pinnedTier: SecretTierPin = .tierA,
+        fieldPins: [FieldScopePin] = [],
+        itemKeyCommitHex: String? = nil,
+        hostPins: [String] = [],
+        authTemplate: String? = nil,
+        flagsSeen: StickyFlagsPin = StickyFlagsPin()
     ) {
         self.cipherId = cipherId
-        self.tier = tier
-        self.hosts = hosts
-        self.pinnedFieldHashes = pinnedFieldHashes
+        self.orgId = orgId
+        self.pinnedTier = pinnedTier
+        self.fieldPins = fieldPins
+        self.itemKeyCommitHex = itemKeyCommitHex
+        self.hostPins = hostPins
+        self.authTemplate = authTemplate
+        self.flagsSeen = flagsSeen
     }
 
     enum CodingKeys: String, CodingKey {
         case cipherId = "cipher_id"
-        case tier
-        case hosts
-        case pinnedFieldHashes = "pinned_field_hashes"
+        case orgId = "org_id"
+        case pinnedTier = "pinned_tier"
+        case fieldPins = "field_pins"
+        case itemKeyCommitHex = "item_key_commit_hex"
+        case hostPins = "host_pins"
+        case authTemplate = "auth_template"
+        case flagsSeen = "flags_seen"
     }
 }
 
+/// Matches Rust externally tagged `client::TwoFactorAuth`.
+public struct TwoFactorAuthPayload: Sendable, Codable, Equatable {
+    public let provider: UInt8
+    public let token: String
+
+    public init(provider: UInt8, token: String) {
+        self.provider = provider
+        self.token = token
+    }
+}
+
+/// Matches Rust externally tagged `client::BitwardenAuthMethod` 1:1:
+///   `{"Password":{"email":...,"master_password":...,"two_factor":{"provider":...,"token":...}}}`
+///   `{"ApiKey":{"email":...,"client_id":...,"client_secret":...,"master_password":...}}`
+///   `{"RefreshToken":{"email":...,"refresh_token":...}}`
 public enum BitwardenAuthPayload: Sendable, Codable, Equatable {
-    case password(email: String, masterPassword: String, twoFactorProvider: UInt8?, twoFactorToken: String?)
-    case apiKey(email: String, masterPassword: String, clientId: String, clientSecret: String)
-    case refreshToken(email: String)
+    case password(email: String, masterPassword: String, twoFactor: TwoFactorAuthPayload?)
+    case apiKey(email: String, clientId: String, clientSecret: String, masterPassword: String)
+    case refreshToken(email: String, refreshToken: String)
+
+    private struct PasswordBody: Codable {
+        let email: String
+        let master_password: String
+        let two_factor: TwoFactorAuthPayload?
+    }
+
+    private struct ApiKeyBody: Codable {
+        let email: String
+        let client_id: String
+        let client_secret: String
+        let master_password: String
+    }
+
+    private struct RefreshTokenBody: Codable {
+        let email: String
+        let refresh_token: String
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case type
-        case email
-        case masterPassword = "master_password"
-        case twoFactorProvider = "two_factor_provider"
-        case twoFactorToken = "two_factor_token"
-        case clientId = "client_id"
-        case clientSecret = "client_secret"
+        case Password
+        case ApiKey
+        case RefreshToken
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .password(let email, let masterPassword, let provider, let token):
-            try container.encode("password", forKey: .type)
-            try container.encode(email, forKey: .email)
-            try container.encode(masterPassword, forKey: .masterPassword)
-            try container.encodeIfPresent(provider, forKey: .twoFactorProvider)
-            try container.encodeIfPresent(token, forKey: .twoFactorToken)
-        case .apiKey(let email, let masterPassword, let clientId, let clientSecret):
-            try container.encode("api_key", forKey: .type)
-            try container.encode(email, forKey: .email)
-            try container.encode(masterPassword, forKey: .masterPassword)
-            try container.encode(clientId, forKey: .clientId)
-            try container.encode(clientSecret, forKey: .clientSecret)
-        case .refreshToken(let email):
-            try container.encode("refresh_token", forKey: .type)
-            try container.encode(email, forKey: .email)
+        case .password(let email, let masterPassword, let twoFactor):
+            try container.encode(
+                PasswordBody(email: email, master_password: masterPassword, two_factor: twoFactor),
+                forKey: .Password
+            )
+        case .apiKey(let email, let clientId, let clientSecret, let masterPassword):
+            try container.encode(
+                ApiKeyBody(
+                    email: email,
+                    client_id: clientId,
+                    client_secret: clientSecret,
+                    master_password: masterPassword
+                ),
+                forKey: .ApiKey
+            )
+        case .refreshToken(let email, let refreshToken):
+            try container.encode(
+                RefreshTokenBody(email: email, refresh_token: refreshToken),
+                forKey: .RefreshToken
+            )
         }
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let type = try container.decode(String.self, forKey: .type)
-        switch type {
-        case "password":
-            self = .password(
-                email: try container.decode(String.self, forKey: .email),
-                masterPassword: try container.decode(String.self, forKey: .masterPassword),
-                twoFactorProvider: try container.decodeIfPresent(UInt8.self, forKey: .twoFactorProvider),
-                twoFactorToken: try container.decodeIfPresent(String.self, forKey: .twoFactorToken)
-            )
-        case "api_key":
-            self = .apiKey(
-                email: try container.decode(String.self, forKey: .email),
-                masterPassword: try container.decode(String.self, forKey: .masterPassword),
-                clientId: try container.decode(String.self, forKey: .clientId),
-                clientSecret: try container.decode(String.self, forKey: .clientSecret)
-            )
-        case "refresh_token":
-            self = .refreshToken(email: try container.decode(String.self, forKey: .email))
-        default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .type,
-                in: container,
-                debugDescription: "Unsupported Bitwarden auth type '\(type)'"
-            )
+        if let pw = try container.decodeIfPresent(PasswordBody.self, forKey: .Password) {
+            self = .password(email: pw.email, masterPassword: pw.master_password, twoFactor: pw.two_factor)
+            return
         }
+        if let api = try container.decodeIfPresent(ApiKeyBody.self, forKey: .ApiKey) {
+            self = .apiKey(
+                email: api.email,
+                clientId: api.client_id,
+                clientSecret: api.client_secret,
+                masterPassword: api.master_password
+            )
+            return
+        }
+        if let refresh = try container.decodeIfPresent(RefreshTokenBody.self, forKey: .RefreshToken) {
+            self = .refreshToken(email: refresh.email, refreshToken: refresh.refresh_token)
+            return
+        }
+        throw DecodingError.dataCorrupted(
+            DecodingError.Context(
+                codingPath: decoder.codingPath,
+                debugDescription: "Expected externally tagged BitwardenAuthMethod (Password, ApiKey, or RefreshToken)"
+            )
+        )
     }
 }
 

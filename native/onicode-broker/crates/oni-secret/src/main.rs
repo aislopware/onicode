@@ -70,6 +70,26 @@ fn is_reserved_shim_env(name: &str) -> bool {
         || upper.starts_with("GIT_")
 }
 
+fn read_private_socket_pointer(broker_dir: &std::path::Path) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let pointer_path = broker_dir.join("active.socket");
+    let meta = std::fs::symlink_metadata(&pointer_path).ok()?;
+    if !meta.file_type().is_file() || (meta.mode() & 0o077) != 0 {
+        return None;
+    }
+    let raw = std::fs::read_to_string(&pointer_path).ok()?;
+    let target = raw.trim();
+    if target.is_empty() {
+        return None;
+    }
+    let sock = PathBuf::from(target);
+    if sock.is_absolute() && sock.exists() {
+        Some(sock)
+    } else {
+        None
+    }
+}
+
 fn resolve_socket_path() -> Result<PathBuf, String> {
     if let Ok(sock) = env::var("ONICODE_BROKER_SOCKET")
         && !sock.trim().is_empty()
@@ -93,16 +113,31 @@ fn resolve_socket_path() -> Result<PathBuf, String> {
     }
 
     // 2. Tier A default-on managed broker in private user app userdata (`0700`).
+    let mut managed_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(oni_home) = env::var("ONICODE_HOME")
+        && !oni_home.trim().is_empty()
+    {
+        let home_base = PathBuf::from(oni_home.trim());
+        managed_dirs.push(home_base.join("userdata").join("broker"));
+        managed_dirs.push(home_base.join("broker"));
+    }
     if let Ok(home) = env::var("HOME")
         && !home.trim().is_empty()
     {
-        let managed = PathBuf::from(home)
-            .join(".onicode")
-            .join("userdata")
-            .join("broker")
-            .join("control.sock");
-        if managed.exists() {
-            return Ok(managed);
+        managed_dirs.push(
+            PathBuf::from(home)
+                .join(".onicode")
+                .join("userdata")
+                .join("broker"),
+        );
+    }
+    for dir in &managed_dirs {
+        if let Some(pointed) = read_private_socket_pointer(dir) {
+            return Ok(pointed);
+        }
+        let direct = dir.join("control.sock");
+        if direct.exists() {
+            return Ok(direct);
         }
     }
 
@@ -184,7 +219,12 @@ fn main() -> ExitCode {
             match rpc_call("lease.revoke", json!({ "grantId": grant_id })) {
                 Ok(v) => {
                     println!("{v}");
-                    ExitCode::SUCCESS
+                    if v.get("revoked").and_then(Value::as_bool) == Some(true) {
+                        ExitCode::SUCCESS
+                    } else {
+                        eprintln!("grant '{grant_id}' was not revoked on this broker");
+                        ExitCode::FAILURE
+                    }
                 }
                 Err(e) => {
                     eprintln!("{e}");

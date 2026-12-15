@@ -693,14 +693,15 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     };
 
     const isAppImage = Option.isSome(environment.appImagePath);
-    const shimBinDir = isAppImage
+    const persistentSecretShimPath = isAppImage
       ? Option.isSome(input.cliPath)
-        ? environment.path.dirname(DesktopCliShim.secretShimLauncherPath(environment))
+        ? DesktopCliShim.secretShimLauncherPath(environment)
         : undefined
-      : Option.match(input.secretBrokerBinaries.secretShimPath, {
-          onNone: () => undefined,
-          onSome: (shimPath) => environment.path.dirname(shimPath),
-        });
+      : Option.getOrUndefined(input.secretBrokerBinaries.secretShimPath);
+    const shimBinDir =
+      persistentSecretShimPath !== undefined
+        ? environment.path.dirname(persistentSecretShimPath)
+        : undefined;
     const prependedPath =
       shimBinDir !== undefined && environment.platform !== "win32"
         ? mergePathValues(shimBinDir, hostEnv.ONICODE_PREPEND_PATH, environment.platform)
@@ -723,8 +724,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ELECTRON_RUN_AS_NODE: "1",
         ONICODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         ONICODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
-        ...(Option.isSome(input.secretBrokerBinaries.secretShimPath)
-          ? { ONICODE_SECRET_SHIM: input.secretBrokerBinaries.secretShimPath.value }
+        ...(persistentSecretShimPath !== undefined
+          ? { ONICODE_SECRET_SHIM: persistentSecretShimPath }
           : {}),
         ...(prependedPath !== undefined ? { ONICODE_PREPEND_PATH: prependedPath } : {}),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
@@ -892,9 +893,17 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   // wsl.exe --exec omits the login-shell PATH needed to find provider CLIs and npm.
   const runtime = preflight.runtime;
+  const wslSecretBrokerDirs =
+    runtime.kind === "executable"
+      ? (() => {
+          const lastSlash = runtime.entryPath.lastIndexOf("/");
+          const root = lastSlash > 0 ? runtime.entryPath.slice(0, lastSlash) : "";
+          return `${root}/secret-broker/linux-x64:${root}/secret-broker/linux-arm64:${root}/secret-broker`;
+        })()
+      : undefined;
   const launchPath =
     runtime.kind === "executable"
-      ? `${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
+      ? `${wslSecretBrokerDirs}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
       : `${nodeBinDirOf(runtime.nodePath)}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`;
   const command =
     runtime.kind === "executable"
@@ -911,6 +920,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "--exec",
       "env",
       `PATH=${launchPath}`,
+      ...(wslSecretBrokerDirs !== undefined ? [`ONICODE_PREPEND_PATH=${wslSecretBrokerDirs}`] : []),
       // ONICODE_HOME counts as an explicit home, which keeps --dev off its dev/ state; the
       // bootstrap home below does not. Packaged launches pass it on for agents' onicode CLI.
       ...(preflight.oniHome === null || environment.isDevelopment

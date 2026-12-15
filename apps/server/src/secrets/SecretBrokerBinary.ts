@@ -106,6 +106,9 @@ const make = Effect.fn("secrets.secretBrokerBinary.make")(function* () {
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
+  const executablePath = yield* HostProcess.ExecutablePath;
+  const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const execDir = path.dirname(executablePath);
   const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const platformKey = platformKeyFor(platform, architecture);
   const rustTarget = rustTargetFor(platform, architecture, linuxLibc);
@@ -124,12 +127,28 @@ const make = Effect.fn("secrets.secretBrokerBinary.make")(function* () {
     path.resolve(import.meta.dirname, "../../../native/onicode-broker"),
   ];
 
+  const expandOverrideCandidate = (raw: string): ReadonlyArray<string> => {
+    if (path.isAbsolute(raw)) {
+      return [raw];
+    }
+    if (raw.includes("/") || raw.includes("\\")) {
+      return [path.resolve(workingDirectory, raw)];
+    }
+    const envPath = environment.PATH ?? "";
+    const dirs = envPath
+      .split(path.sep === "\\" ? ";" : ":")
+      .map((d) => d.trim())
+      .filter((d) => d.length > 0);
+    return dirs.map((dir) => path.resolve(dir, raw));
+  };
+
   const resolveFirstExecutable = (
     binary: "onicode-broker" | "oni-secret" | "onicode-approver",
     overrideCandidates: ReadonlyArray<string>,
     bundledCandidates: ReadonlyArray<string>,
   ): Effect.Effect<string, SecretBrokerBinaryError> => {
-    if (overrideCandidates.length === 0 && bundledCandidates.length === 0) {
+    const resolvedOverrides = overrideCandidates.flatMap(expandOverrideCandidate);
+    if (resolvedOverrides.length === 0 && bundledCandidates.length === 0) {
       return Effect.fail(
         new SecretBrokerBinaryUnsupported({
           binary,
@@ -138,21 +157,28 @@ const make = Effect.fn("secrets.secretBrokerBinary.make")(function* () {
         }),
       );
     }
-    const candidates = [...overrideCandidates, ...bundledCandidates];
+    const candidates = [...resolvedOverrides, ...bundledCandidates];
     return Effect.gen(function* () {
       for (const candidate of candidates) {
-        const exists = yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
-        if (!exists) continue;
         const stat = yield* fileSystem.stat(candidate).pipe(Effect.option);
-        if (Option.isSome(stat)) {
-          const unusable = stat.value.type === "Directory" || (stat.value.mode & 0o111) === 0;
-          if (unusable) {
-            return yield* new SecretBrokerBinaryNotExecutable({
-              binary,
-              path: candidate,
-              mode: stat.value.mode,
-            });
-          }
+        if (Option.isNone(stat)) continue;
+        if (stat.value.type !== "File") {
+          return yield* new SecretBrokerBinaryNotExecutable({
+            binary,
+            path: candidate,
+            mode: stat.value.mode,
+          });
+        }
+        const accessible = yield* fileSystem.access(candidate, { ok: true, readable: true }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!accessible || (stat.value.mode & 0o111) === 0) {
+          return yield* new SecretBrokerBinaryNotExecutable({
+            binary,
+            path: candidate,
+            mode: stat.value.mode,
+          });
         }
         return candidate;
       }
@@ -176,6 +202,10 @@ const make = Effect.fn("secrets.secretBrokerBinary.make")(function* () {
       platformKey === undefined || rustTarget === undefined
         ? []
         : [
+            path.join(execDir, "secret-broker", platformKey, binary),
+            path.join(execDir, "secret-broker", binary),
+            path.resolve(execDir, "../Resources/secret-broker", binary),
+            path.resolve(execDir, "resources/secret-broker", binary),
             path.resolve(import.meta.dirname, "secret-broker", platformKey, binary),
             path.resolve(import.meta.dirname, "secret-broker", binary),
             path.resolve(import.meta.dirname, "../secret-broker", platformKey, binary),
@@ -206,6 +236,10 @@ const make = Effect.fn("secrets.secretBrokerBinary.make")(function* () {
     platform !== "darwin"
       ? []
       : [
+          path.resolve(
+            execDir,
+            "../Resources/approver/Onicode Approver.app/Contents/MacOS/Onicode Approver",
+          ),
           path.resolve(
             import.meta.dirname,
             "approver/Onicode Approver.app/Contents/MacOS/Onicode Approver",

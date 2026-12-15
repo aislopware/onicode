@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
@@ -79,9 +80,18 @@ if (
     await launcher.runServiceLauncherCli(launcherOptions);
   } else if (process.argv[2] === "secret") {
     // Fast-path: forward `onicode secret ...` directly to the Rust `oni-secret` shim without loading the Effect CLI.
+    const isExecutableFile = (candidate: string): boolean => {
+      try {
+        if (!NodeFS.statSync(candidate).isFile()) return false;
+        NodeFS.accessSync(candidate, NodeFS.constants.X_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    };
     const resolveSecretShim = (): string => {
       const fromEnv = process.env.ONICODE_SECRET_SHIM?.trim();
-      if (fromEnv) return fromEnv;
+      if (fromEnv && isExecutableFile(fromEnv)) return fromEnv;
       // oxlint-disable-next-line onicode/no-global-process-runtime -- Fast-path runs before the Effect CLI runtime.
       const platformKey = `${process.platform}-${process.arch}`;
       const execDir = NodePath.dirname(process.execPath);
@@ -98,10 +108,7 @@ if (
         NodePath.resolve(moduleDir, "../../../native/onicode-broker/target/debug/oni-secret"),
       ];
       for (const candidate of candidates) {
-        try {
-          NodeFS.accessSync(candidate, NodeFS.constants.X_OK);
-          return candidate;
-        } catch {}
+        if (isExecutableFile(candidate)) return candidate;
       }
       return "oni-secret";
     };
@@ -112,8 +119,13 @@ if (
     if (result.error) {
       process.stderr.write(`onicode secret: failed to run ${shim}: ${result.error.message}\n`);
       process.exitCode = 127;
+    } else if (result.status !== null) {
+      process.exitCode = result.status;
+    } else if (result.signal !== null) {
+      const sigNum = NodeOS.constants.signals[result.signal];
+      process.exitCode = typeof sigNum === "number" ? 128 + sigNum : 1;
     } else {
-      process.exitCode = result.status ?? 1;
+      process.exitCode = 1;
     }
   } else if (process.argv[2] === "acp-mcp-bridge") {
     // ACP agents keep one per session for hours; the CLI graph would multiply its memory.

@@ -20,14 +20,26 @@ const debugLibDir = NodePath.join(REPO_ROOT, "native/onicode-broker/target/debug
 NodeChildProcess.execFileSync(
   "cargo",
   ["build", "--locked", "-p", "oni-vault-core", "--manifest-path", brokerManifest],
-  { cwd: REPO_ROOT, stdio: "inherit" },
+  {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      MACOSX_DEPLOYMENT_TARGET: "14.0",
+    },
+    stdio: "inherit",
+  },
 );
 
-NodeChildProcess.execFileSync("swift", ["test", "--package-path", approverPackage], {
-  cwd: REPO_ROOT,
-  env: {
-    ...process.env,
-    ONI_VAULT_CORE_LIB_DIR: debugLibDir,
+NodeChildProcess.execFileSync(
+  "swift",
+  ["test", "--manifest-cache", "none", "--package-path", approverPackage],
+  {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      MACOSX_DEPLOYMENT_TARGET: "14.0",
+      ONI_VAULT_CORE_LIB_DIR: debugLibDir,
+    },
+    stdio: "inherit",
   },
-  stdio: "inherit",
-});
+);

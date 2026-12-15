@@ -36,13 +36,15 @@ export function createIsolatedOptionsForFile(
   minimalEntitlementsPath: string = BROKER_MINIMAL_ENTITLEMENTS_PATH,
 ): (filePath: string, options: OptionsForFileOptions) => PerFileSignOptions {
   return (filePath: string, context: OptionsForFileOptions): PerFileSignOptions => {
+    const base = baseOptionsForFile ? baseOptionsForFile(filePath, context) : {};
     if (isIsolatedSecretHelperPath(filePath)) {
       return {
+        ...base,
         hardenedRuntime: true,
         entitlements: minimalEntitlementsPath,
       };
     }
-    return baseOptionsForFile ? baseOptionsForFile(filePath, context) : {};
+    return base;
   };
 }
 

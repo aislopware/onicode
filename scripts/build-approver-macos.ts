@@ -134,17 +134,24 @@ function main(): void {
     );
     const libPath = NodePath.join(libDir, "liboni_vault_core.a");
     if (!reuseVaultCore || !NodeFS.existsSync(libPath)) {
-      run("cargo", [
-        "build",
-        "--locked",
-        "--release",
-        "-p",
-        "oni-vault-core",
-        "--manifest-path",
-        brokerManifest,
-        "--target",
-        target.rustTarget,
-      ]);
+      run(
+        "cargo",
+        [
+          "build",
+          "--locked",
+          "--release",
+          "-p",
+          "oni-vault-core",
+          "--manifest-path",
+          brokerManifest,
+          "--target",
+          target.rustTarget,
+        ],
+        {
+          ...process.env,
+          MACOSX_DEPLOYMENT_TARGET: "14.0",
+        },
+      );
     }
     if (!NodeFS.existsSync(libPath)) {
       throw new Error(`Expected static library at ${libPath}`);
@@ -157,6 +164,8 @@ function main(): void {
         "build",
         "-c",
         "release",
+        "--manifest-cache",
+        "none",
         "--arch",
         target.swiftArch,
         "--package-path",
@@ -168,6 +177,7 @@ function main(): void {
       ],
       {
         ...process.env,
+        MACOSX_DEPLOYMENT_TARGET: "14.0",
         ONI_VAULT_CORE_LIB_DIR: libDir,
       },
     );
@@ -178,6 +188,8 @@ function main(): void {
         "build",
         "-c",
         "release",
+        "--manifest-cache",
+        "none",
         "--arch",
         target.swiftArch,
         "--package-path",
@@ -188,7 +200,11 @@ function main(): void {
       ],
       {
         cwd: REPO_ROOT,
-        env: { ...process.env, ONI_VAULT_CORE_LIB_DIR: libDir },
+        env: {
+          ...process.env,
+          MACOSX_DEPLOYMENT_TARGET: "14.0",
+          ONI_VAULT_CORE_LIB_DIR: libDir,
+        },
         encoding: "utf8",
       },
     ).trim();
@@ -223,9 +239,29 @@ function main(): void {
     "utf8",
   );
 
+  // Verify the final binary statically linked liboni_vault_core.a and has ZERO non-system dylib dependencies
+  // (e.g., no absolute build-host liboni_vault_core.dylib path).
+  const otoolOut = NodeChildProcess.execFileSync("otool", ["-L", executablePath], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  });
+  const nonSystemDylibs = otoolOut
+    .split(/\r?\n/)
+    .slice(1)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.endsWith(":"))
+    .map((line) => line.split(" (")[0]!.trim())
+    .filter((dep) => !dep.startsWith("/usr/lib/") && !dep.startsWith("/System/Library/"));
+  if (nonSystemDylibs.length > 0) {
+    throw new Error(
+      `Onicode Approver linked non-system dylib(s) instead of static liboni_vault_core.a: ${nonSystemDylibs.join(", ")}`,
+    );
+  }
+
   // Ad-hoc sign locally so unsigned local/dev builds remain runnable on Apple Silicon;
   // signed release builds re-sign inside scripts/sign-macos.ts with Developer ID + Hardened Runtime.
   run("codesign", ["--force", "--sign", "-", bundleDir]);
+  run("codesign", ["--verify", "--strict", bundleDir]);
   process.stdout.write(`[approver] Built ${bundleDir} (${values.arch}, v${version})\n`);
 }
 

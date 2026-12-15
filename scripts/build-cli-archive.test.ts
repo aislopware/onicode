@@ -21,7 +21,10 @@ const signedEnv = {
 type NotaryReply = { readonly exitCode: number; readonly stdout?: string };
 
 /** Stands in for `xcrun notarytool`, codesign and ditto; records each invocation. */
-function stubSpawner(notary: (subcommand: string) => NotaryReply) {
+function stubSpawner(
+  notary: (subcommand: string) => NotaryReply,
+  onCommand?: (argv: ReadonlyArray<string>) => Effect.Effect<void>,
+) {
   const calls: Array<ReadonlyArray<string>> = [];
   const spawner = ChildProcessSpawner.make((command) => {
     const argv = ChildProcess.isStandardCommand(command)
@@ -29,25 +32,24 @@ function stubSpawner(notary: (subcommand: string) => NotaryReply) {
       : [];
     calls.push(argv);
     const reply = argv[1] === "notarytool" ? notary(argv[2] ?? "") : { exitCode: 0 };
-    return Effect.succeed(
-      ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(reply.exitCode)),
-        exitStatus: Effect.succeed({
-          _tag: "Exited",
-          code: ChildProcessSpawner.ExitCode(reply.exitCode),
-        }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: reply.stdout ? Stream.make(new TextEncoder().encode(reply.stdout)) : Stream.empty,
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
+    const handle = ChildProcessSpawner.makeHandle({
+      pid: ChildProcessSpawner.ProcessId(1),
+      exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(reply.exitCode)),
+      exitStatus: Effect.succeed({
+        _tag: "Exited",
+        code: ChildProcessSpawner.ExitCode(reply.exitCode),
       }),
-    );
+      isRunning: Effect.succeed(false),
+      kill: () => Effect.void,
+      unref: Effect.succeed(Effect.void),
+      stdin: Sink.drain,
+      stdout: reply.stdout ? Stream.make(new TextEncoder().encode(reply.stdout)) : Stream.empty,
+      stderr: Stream.empty,
+      all: Stream.empty,
+      getInputFd: () => Sink.drain,
+      getOutputFd: () => Stream.empty,
+    });
+    return onCommand ? onCommand(argv).pipe(Effect.as(handle)) : Effect.succeed(handle);
   });
   return { calls, spawner };
 }
@@ -232,10 +234,27 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
         yield* fs.writeFileString(brokerBin, "broker");
         yield* fs.writeFileString(shimBin, "shim");
 
-        const stub = stubSpawner(() => ({
-          exitCode: 0,
-          stdout: '{"id":"sub","status":"Accepted"}',
-        }));
+        const stagedForNotarization: string[] = [];
+        const stub = stubSpawner(
+          () => ({
+            exitCode: 0,
+            stdout: '{"id":"sub","status":"Accepted"}',
+          }),
+          (argv) => {
+            if (argv[0] !== "ditto") return Effect.void;
+            const stageDir = argv[3];
+            if (stageDir === undefined) return Effect.void;
+            return fs.readDirectory(stageDir, { recursive: true }).pipe(
+              Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+              Effect.tap((entries) =>
+                Effect.sync(() => {
+                  stagedForNotarization.push(...entries);
+                }),
+              ),
+              Effect.asVoid,
+            );
+          },
+        );
         yield* withStubs(
           signMacArchiveContents({
             repoRoot: content.root,
@@ -261,6 +280,9 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
         assert.include(shimSign!, "runtime");
         assert.notInclude(shimSign!, "--entitlements");
         assert.include(cliSign!, "--entitlements");
+        assert.include(stagedForNotarization, "onicode");
+        assert.include(stagedForNotarization, "secret-broker/onicode-broker");
+        assert.include(stagedForNotarization, "secret-broker/oni-secret");
       }).pipe(Effect.scoped),
   );
 });

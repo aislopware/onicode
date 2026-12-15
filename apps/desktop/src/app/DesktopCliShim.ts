@@ -289,11 +289,10 @@ export const install = Effect.gen(function* () {
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
+    const cliOwnedByOther = Option.isSome(existing) && !existing.value.includes(MARKER);
+    if (cliOwnedByOther) {
       yield* logWarning("leaving a onicode launcher the app did not write", { shimPath });
-      return Option.none<string>();
-    }
-    if (Option.getOrUndefined(existing) !== content) {
+    } else if (Option.getOrUndefined(existing) !== content) {
       yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
       // Unique per call: backend startup and the first-launch command install can race here.
       const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
@@ -301,14 +300,18 @@ export const install = Effect.gen(function* () {
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed onicode launcher", { shimPath });
     }
-    yield* installSecretShim({ cliShimPath: shimPath }).pipe(
-      Effect.catchCause((cause) =>
-        logWarning("could not install oni-secret launcher", {
-          cause: Cause.pretty(cause),
-        }).pipe(Effect.as(Option.none<string>())),
-      ),
-    );
-    return Option.some(shimPath);
+    // Always attempt installing the direct `oni-secret` launcher even when the user manages `onicode`
+    // themselves; on AppImage (`cli` delegation) only install when we own the `onicode` shim.
+    if (!cliOwnedByOther || Option.isNone(environment.appImagePath)) {
+      yield* installSecretShim({ cliShimPath: shimPath }).pipe(
+        Effect.catchCause((cause) =>
+          logWarning("could not install oni-secret launcher", {
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as(Option.none<string>())),
+        ),
+      );
+    }
+    return cliOwnedByOther ? Option.none<string>() : Option.some(shimPath);
   }).pipe(
     Effect.catchCause((cause) =>
       logWarning("could not install onicode launcher", {

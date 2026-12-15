@@ -38,12 +38,25 @@ private func failAndExit(_ error: Error, exitCode: Int32 = 1) -> Never {
         default: code = "keychain_error"
         }
         printJSON(CliError(code: code, error: keychainErr.localizedDescription, two_factor_providers: nil))
+    } else if let stateErr = error as? ApproverStateStoreError {
+        let code: String
+        switch stateErr {
+        case .tamperedState: code = "state_tampered"
+        case .insecureStateDirectory: code = "insecure_state_dir"
+        case .keyProtectionChanged: code = "key_protection_changed"
+        default: code = "state_error"
+        }
+        printJSON(CliError(code: code, error: stateErr.localizedDescription, two_factor_providers: nil))
     } else if let engineErr = error as? ApproverEngineError {
         let code: String
         switch engineErr {
         case .brokerNotPinned: code = "broker_not_pinned"
+        case .brokerIdMismatch: code = "broker_id_mismatch"
+        case .boundCipherMismatch: code = "bound_cipher_mismatch"
+        case .boundItemNotInScope: code = "bound_item_not_in_scope"
         case .missingVaultScope: code = "missing_vault_scope"
         case .missingPairingChallenge: code = "missing_pairing_challenge"
+        case .invalidVerdict: code = "invalid_verdict"
         case .invalidAdminAction: code = "invalid_admin_action"
         case .invalidBase64: code = "invalid_base64"
         }
@@ -75,10 +88,38 @@ struct OnicodeApproverCli {
         let args = rawArgs.filter { !$0.hasPrefix("-psn_") }
         let strict = args.contains("--strict")
         let useUi = args.contains("--ui")
+
         let stateDirOverride = flagValue("--state-dir", in: args)
-        let store = stateDirOverride.map { ApproverStateStore(stateDir: URL(fileURLWithPath: $0, isDirectory: true)) }
-            ?? ApproverStateStore()
-        let keychain = BiometricKeychain(strictBiometryOnly: strict)
+        #if !DEBUG
+        if stateDirOverride != nil {
+            printJSON(
+                CliError(
+                    code: "forbidden_flag",
+                    error: "--state-dir override is disabled in release builds",
+                    two_factor_providers: nil
+                )
+            )
+            exit(2)
+        }
+        let keychainService = BiometricKeychain.serviceName
+        #else
+        let keychainService = stateDirOverride != nil
+            ? BiometricKeychain.debugServiceName
+            : BiometricKeychain.serviceName
+        #endif
+
+        let keychain = BiometricKeychain(strictBiometryOnly: strict, service: keychainService)
+        let store: ApproverStateStore
+        if let stateDirOverride {
+            store = ApproverStateStore(
+                stateDir: URL(fileURLWithPath: stateDirOverride, isDirectory: true),
+                stateMacKeyProvider: { try keychain.loadOrCreateStateMacKey() }
+            )
+        } else {
+            store = ApproverStateStore(
+                stateMacKeyProvider: { try keychain.loadOrCreateStateMacKey() }
+            )
+        }
         let engine = ApproverEngine(signer: keychain, bridge: .shared, store: store, strict: strict)
 
         let isAppBundle = Bundle.main.bundlePath.hasSuffix(".app")
@@ -126,11 +167,14 @@ struct OnicodeApproverCli {
 
         case "unpin-broker":
             do {
-                guard let brokerId = flagValue("--broker-id", in: args), !brokerId.isEmpty else {
+                let normalized = flagValue("--broker-id", in: args)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased() ?? ""
+                guard !normalized.isEmpty else {
                     throw ApproverEngineError.invalidAdminAction("missing --broker-id <hex>")
                 }
-                try store.unpinBroker(brokerIdHex: brokerId)
-                printJSON(CliSuccess(data: ["unpinned": brokerId.lowercased()]))
+                try await engine.unpinBroker(brokerIdHex: normalized, requireBiometric: true)
+                printJSON(CliSuccess(data: ["unpinned": normalized]))
             } catch {
                 failAndExit(error)
             }
@@ -177,9 +221,10 @@ struct OnicodeApproverCli {
                     let item_pins: [String: ItemScopePin]?
                 }
                 let req = try readStdinJSON(SetPinsStdin.self)
-                let updated = try engine.setScopePins(
+                let updated = try await engine.setScopePins(
                     collectionPins: req.collection_pins,
-                    itemPins: req.item_pins
+                    itemPins: req.item_pins,
+                    requireBiometric: true
                 )
                 printJSON(CliSuccess(data: [
                     "collection_pin_count": updated.collectionPins.count,
@@ -193,19 +238,19 @@ struct OnicodeApproverCli {
             do {
                 let req = try readStdinJSON(ApproveDescriptorInput.self)
                 if useUi {
-                    let (_, verified) = try engine.verifyDescriptor(
+                    let preview = try engine.previewDescriptor(
                         brokerIdHex: req.brokerIdHex,
                         signedDescriptorB64: req.signedDescriptorB64,
+                        selectedCipherId: req.selectedCipherId,
                         allowDevTag: req.allowDevTag ?? false
                     )
                     let items = (try? engine.listScopeItems()) ?? []
                     let res = try await MainActor.run {
-                        let controller = ApprovalSheetController()
-                        return controller
+                        ApprovalSheetController()
                     }.runModalApproval(
                         engine: engine,
                         input: req,
-                        verified: verified,
+                        preview: preview,
                         scopeItems: items
                     )
                     printJSON(CliSuccess(data: res))
@@ -247,7 +292,7 @@ struct OnicodeApproverCli {
             fputs(
                 """
                 Usage: onicode-approver <command> [options]
-                  probe [--strict] [--no-keys] [--state-dir <dir>]
+                  probe [--strict] [--no-keys]
                   version
                   ui [--background]
                   pair [--uri <onicode://broker-pair?...>] [--label <name>]

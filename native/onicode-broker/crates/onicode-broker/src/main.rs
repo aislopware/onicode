@@ -100,6 +100,9 @@ enum Commands {
         socket: Option<PathBuf>,
         #[arg(long)]
         client_uid: Option<u32>,
+        /// Exit cleanly when stdin reaches EOF (used by parent server supervision in `--managed` mode).
+        #[arg(long)]
+        exit_on_stdin_eof: bool,
     },
     /// Install & start the separate-UID isolated broker daemon (Tier B; requires sudo).
     Install {
@@ -267,6 +270,7 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
             state_dir,
             socket,
             client_uid,
+            exit_on_stdin_eof,
         } => {
             let mode = if dev {
                 BrokerMode::Dev
@@ -305,6 +309,10 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
             });
             let client_uid = client_uid.unwrap_or_else(sys::current_uid);
 
+            std::fs::create_dir_all(&state_dir)
+                .map_err(|e| BrokerError::Sys(format!("mkdir {}: {e}", state_dir.display())))?;
+            sys::verify_owned_dir(&state_dir, 0o700)?;
+            let _state_lock = sys::acquire_exclusive_lock(&state_dir.join("broker.lock"))?;
             let store = Arc::new(Mutex::new(BrokerStore::open(&state_dir)?));
             let ca = Arc::new(EphemeralCa::generate()?);
 
@@ -314,17 +322,12 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 .unwrap_or_else(|| state_dir.clone());
             std::fs::create_dir_all(&run_dir)
                 .map_err(|e| BrokerError::Sys(format!("mkdir {}: {e}", run_dir.display())))?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let dir_mode = if mode == BrokerMode::Isolated {
-                    0o755
-                } else {
-                    0o700
-                };
-                let _ =
-                    std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(dir_mode));
-            }
+            let dir_mode = if mode == BrokerMode::Isolated {
+                0o755
+            } else {
+                0o700
+            };
+            sys::verify_owned_dir(&run_dir, dir_mode)?;
             let ca_bundle_path = run_dir.join("ca-bundle.pem");
             let ca_tmp_path = run_dir.join(format!(".ca-bundle.pem.tmp.{}", std::process::id()));
             let mut combined_pem = String::new();
@@ -410,6 +413,56 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 }
             });
 
+            let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
+            // Graceful SIGTERM/SIGINT shutdown so leases & ephemeral SSH agent sockets are zeroized
+            // and control.sock is removed cleanly.
+            let sig_tx = shutdown_tx.clone();
+            tokio::spawn(async move {
+                #[cfg(unix)]
+                {
+                    use tokio::signal::unix::{SignalKind, signal};
+                    let mut term = signal(SignalKind::terminate()).ok();
+                    let mut interrupt = signal(SignalKind::interrupt()).ok();
+                    tokio::select! {
+                        _ = async {
+                            if let Some(ref mut s) = term {
+                                s.recv().await;
+                            } else {
+                                std::future::pending::<()>().await;
+                            }
+                        } => {}
+                        _ = async {
+                            if let Some(ref mut s) = interrupt {
+                                s.recv().await;
+                            } else {
+                                std::future::pending::<()>().await;
+                            }
+                        } => {}
+                    }
+                    let _ = sig_tx.send(true);
+                }
+            });
+
+            // Parent-death watchdog: when supervised with `--exit-on-stdin-eof`, kernel closes
+            // stdin pipe immediately on parent crash / SIGKILL so the managed broker never orphans.
+            if exit_on_stdin_eof {
+                let eof_tx = shutdown_tx.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 64];
+                    let mut stdin = std::io::stdin().lock();
+                    loop {
+                        match stdin.read(&mut buf) {
+                            Ok(0) | Err(_) => {
+                                let _ = eof_tx.send(true);
+                                break;
+                            }
+                            Ok(_) => {}
+                        }
+                    }
+                });
+            }
+
             tracing::info!(
                 socket = %socket_path.display(),
                 proxy_port,
@@ -418,7 +471,15 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 reloaded_standing,
                 "onicode-broker listening"
             );
-            run_control_server(&socket_path, runtime).await
+            let res = run_control_server(&socket_path, Arc::clone(&runtime), shutdown_rx).await;
+            // Explicitly clear live leases (dropping ephemeral SSH agent sockets & zeroizing memory).
+            {
+                let mut mgr = runtime.leases.lock().await;
+                mgr.revoke_all();
+            }
+            let _ = std::fs::remove_file(&socket_path);
+            drop(_state_lock);
+            res
         }
 
         Commands::Install {

@@ -2,8 +2,12 @@ import Foundation
 
 public enum ApproverEngineError: Error, LocalizedError, Sendable {
     case brokerNotPinned(String?)
+    case brokerIdMismatch(expected: String, actual: String)
+    case boundCipherMismatch(bound: String, selected: String)
+    case boundItemNotInScope(String)
     case missingPairingChallenge
     case missingVaultScope
+    case invalidVerdict(UInt8)
     case invalidAdminAction(String)
     case invalidBase64(String)
 
@@ -13,11 +17,19 @@ public enum ApproverEngineError: Error, LocalizedError, Sendable {
             if let id, !id.isEmpty {
                 return "Broker '\(id)' is not pinned on this approver. Pair this broker first."
             }
-            return "No pinned broker found on this approver. Pair a broker first."
+            return "No pinned broker found (or multiple brokers are pinned and broker_id_hex was omitted)."
+        case .brokerIdMismatch(let expected, let actual):
+            return "Descriptor broker_id '\(actual)' does not match pinned broker '\(expected)'."
+        case .boundCipherMismatch(let bound, let selected):
+            return "Selected cipher '\(selected)' conflicts with descriptor-bound cipher '\(bound)'."
+        case .boundItemNotInScope(let uuid):
+            return "Descriptor-bound Bitwarden item '\(uuid)' is not present in the local approved scope."
         case .missingPairingChallenge:
             return "Pairing URI is missing required 'challenge' nonce."
         case .missingVaultScope:
             return "No synced Bitwarden vault scope found on this approver. Sync Bitwarden first."
+        case .invalidVerdict(let verdict):
+            return "Invalid verdict \(verdict) (expected 0=Decline or 1=Approve)."
         case .invalidAdminAction(let msg):
             return "Invalid admin action: \(msg)"
         case .invalidBase64(let field):
@@ -131,6 +143,25 @@ public struct SyncVaultResult: Sendable, Codable, Equatable {
     public let organizations: [VaultOrgSummary]
     public let warnings: [String]
     public let signedCatalogPublishB64: String?
+    public let publishStatus: String
+
+    public init(
+        serverUrl: String,
+        syncedAt: UInt64,
+        catalogItems: [CatalogItemSummary],
+        organizations: [VaultOrgSummary],
+        warnings: [String],
+        signedCatalogPublishB64: String?,
+        publishStatus: String = "skipped"
+    ) {
+        self.serverUrl = serverUrl
+        self.syncedAt = syncedAt
+        self.catalogItems = catalogItems
+        self.organizations = organizations
+        self.warnings = warnings
+        self.signedCatalogPublishB64 = signedCatalogPublishB64
+        self.publishStatus = publishStatus
+    }
 
     enum CodingKeys: String, CodingKey {
         case serverUrl = "server_url"
@@ -139,6 +170,7 @@ public struct SyncVaultResult: Sendable, Codable, Equatable {
         case organizations
         case warnings
         case signedCatalogPublishB64 = "signed_catalog_publish_b64"
+        case publishStatus = "publish_status"
     }
 }
 
@@ -203,6 +235,14 @@ public struct ApproveDescriptorResult: Sendable, Codable, Equatable {
     }
 }
 
+public struct ResolvedApprovalPreview: Sendable, Equatable {
+    public let broker: PinnedBroker
+    public let verified: VerifyDescriptorResponse
+    public let hasBoundItems: Bool
+    public let boundItems: [CatalogItemSummary]
+    public let anyBoundItemChanged: Bool
+}
+
 public struct SignAdminActionInput: Sendable, Codable {
     public let brokerIdHex: String?
     public let action: String
@@ -238,8 +278,8 @@ public struct SignedEnvelopeResult: Sendable, Codable, Equatable {
     }
 }
 
-/// Coordinates pinned broker verification, `liboni_vault_core` FFI calls, persistent monotonic
-/// replay counters, and Touch ID / Secure Enclave P-256 signing.
+/// Coordinates Keychain-authenticated broker pinning, `liboni_vault_core` FFI calls, persistent
+/// monotonic replay counters, and Touch ID / Secure Enclave P-256 signing.
 public final class ApproverEngine: Sendable {
     public static let approverVersion = "0.2.0"
     private static let revokeKeyAllowedActions: Set<String> = [
@@ -254,6 +294,7 @@ public final class ApproverEngine: Sendable {
         "clear_unattended_suspension",
         "authorize_pairing",
         "revoke_approver",
+        "add_honey_item",
     ]
 
     public let signer: any ApproverSigner
@@ -264,17 +305,28 @@ public final class ApproverEngine: Sendable {
     public init(
         signer: any ApproverSigner,
         bridge: OniVaultCoreBridge = .shared,
-        store: ApproverStateStore = ApproverStateStore(),
+        store: ApproverStateStore? = nil,
         strict: Bool = false
     ) {
         self.signer = signer
         self.bridge = bridge
-        self.store = store
+        self.store = store ?? ApproverStateStore(stateMacKeyProvider: { try signer.loadOrCreateStateMacKey() })
         self.strict = strict
     }
 
     private func nowUnixSecs() -> UInt64 {
         UInt64(max(0, Int64(Date().timeIntervalSince1970)))
+    }
+
+    private func sanitizePromptFragment(_ input: String, maxChars: Int = 48) -> String {
+        let filtered = input.unicodeScalars.filter { scalar in
+            scalar.value >= 0x20 && scalar.value != 0x7F
+        }
+        let clean = String(String.UnicodeScalarView(filtered)).trimmingCharacters(in: .whitespaces)
+        if clean.count <= maxChars {
+            return clean
+        }
+        return String(clean.prefix(maxChars - 1)) + "…"
     }
 
     public func probe(includePublicKeys: Bool = true) throws -> ApproverProbeResult {
@@ -312,13 +364,14 @@ public final class ApproverEngine: Sendable {
     }
 
     /// Parses and cryptographically verifies `onicode://broker-pair?...`, builds & signs a
-    /// `SignedPairingRegistration`, pins the broker's Ed25519 + X25519 keys locally, and returns
-    /// the 6-digit SAS code for out-of-band confirmation.
+    /// `SignedPairingRegistration`, pins the broker's Ed25519 + X25519 keys in Keychain-HMAC-protected
+    /// state (without silently overwriting an existing active broker), and returns the 6-digit SAS code.
     public func pair(
         uri: String,
         deviceLabel: String? = nil,
         requireBiometric: Bool = true
     ) async throws -> PairBrokerResult {
+        try store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
         let parsed = try bridge.parsePairUri(uri)
         guard let challengeB64 = parsed.challengeB64, !challengeB64.isEmpty else {
             throw ApproverEngineError.missingPairingChallenge
@@ -369,7 +422,7 @@ public final class ApproverEngine: Sendable {
             mode: parsed.mode ?? "managed",
             pairedAt: signedAt
         )
-        try store.pinBroker(pinned)
+        try store.pinBroker(pinned, makeActive: false)
 
         return PairBrokerResult(
             brokerIdHex: pinned.brokerIdHex,
@@ -384,21 +437,105 @@ public final class ApproverEngine: Sendable {
         )
     }
 
-    public func verifyDescriptor(
+    /// Unpins a broker from Keychain-authenticated state; requires fresh biometric presence.
+    public func unpinBroker(brokerIdHex: String, requireBiometric: Bool = true) async throws {
+        let normalized = brokerIdHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let broker = try store.resolvePinnedBroker(brokerIdHex: normalized) else {
+            throw ApproverEngineError.brokerNotPinned(normalized)
+        }
+        if requireBiometric {
+            _ = try await signer.evaluateFreshPresence(
+                localizedReason: "Remove pinned Onicode Broker \(broker.brokerIdHex.prefix(8))"
+            )
+        }
+        try store.unpinBroker(brokerIdHex: broker.brokerIdHex)
+    }
+
+    /// Verifies a broker-signed descriptor and resolves every descriptor-bound `cipher_id` directly
+    /// against `ScopeKeyring` so UI and Touch ID prompts always display true bound item names and
+    /// refuse bait-and-switch `selectedCipherId` spoofing.
+    public func previewDescriptor(
         brokerIdHex: String? = nil,
         signedDescriptorB64: String,
+        selectedCipherId: String? = nil,
         allowDevTag: Bool = false
-    ) throws -> (broker: PinnedBroker, verified: VerifyDescriptorResponse) {
-        guard let broker = try store.resolvePinnedBroker(brokerIdHex: brokerIdHex) else {
+    ) throws -> ResolvedApprovalPreview {
+        guard let broker = try store.resolvePinnedBroker(
+            brokerIdHex: brokerIdHex,
+            requireExplicitWhenMultiple: true
+        ) else {
             throw ApproverEngineError.brokerNotPinned(brokerIdHex)
         }
-        let verified = try bridge.verifyAndSummarize(
+        let initial = try bridge.verifyAndSummarize(
             brokerEd25519PkB64: broker.brokerEd25519PkB64,
             signedDescriptorB64: signedDescriptorB64,
             decryptedItemNames: [],
             allowDevTag: allowDevTag
         )
-        return (broker, verified)
+        if initial.descriptor.brokerIdHex != broker.brokerIdHex {
+            throw ApproverEngineError.brokerIdMismatch(
+                expected: broker.brokerIdHex,
+                actual: initial.descriptor.brokerIdHex
+            )
+        }
+
+        let scopeItems = (try? listScopeItems()) ?? []
+        var decryptedNames: [String] = []
+        var boundItems: [CatalogItemSummary] = []
+        var hasBoundItems = false
+
+        for itemReq in initial.descriptor.items {
+            if let boundUuid = itemReq.boundCipherUUID {
+                hasBoundItems = true
+                if let sel = selectedCipherId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !sel.isEmpty,
+                   sel.caseInsensitiveCompare(boundUuid) != .orderedSame
+                {
+                    throw ApproverEngineError.boundCipherMismatch(bound: boundUuid, selected: sel)
+                }
+                if let matched = scopeItems.first(where: { $0.itemId.caseInsensitiveCompare(boundUuid) == .orderedSame }) {
+                    decryptedNames.append(matched.name)
+                    boundItems.append(matched)
+                } else {
+                    decryptedNames.append("")
+                }
+            } else if let sel = selectedCipherId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !sel.isEmpty,
+                      let matched = scopeItems.first(where: { $0.itemId.caseInsensitiveCompare(sel) == .orderedSame })
+            {
+                decryptedNames.append(matched.name)
+            } else {
+                decryptedNames.append("")
+            }
+        }
+
+        let resolvedSummary = try bridge.verifyAndSummarize(
+            brokerEd25519PkB64: broker.brokerEd25519PkB64,
+            signedDescriptorB64: signedDescriptorB64,
+            decryptedItemNames: decryptedNames,
+            allowDevTag: allowDevTag
+        )
+        return ResolvedApprovalPreview(
+            broker: broker,
+            verified: resolvedSummary,
+            hasBoundItems: hasBoundItems,
+            boundItems: boundItems,
+            anyBoundItemChanged: boundItems.contains(where: { $0.changedSincePin })
+        )
+    }
+
+    public func verifyDescriptor(
+        brokerIdHex: String? = nil,
+        signedDescriptorB64: String,
+        allowDevTag: Bool = false
+    ) throws -> (broker: PinnedBroker, verified: VerifyDescriptorResponse) {
+        let preview = try previewDescriptor(
+            brokerIdHex: brokerIdHex,
+            signedDescriptorB64: signedDescriptorB64,
+            selectedCipherId: nil,
+            allowDevTag: allowDevTag
+        )
+        return (preview.broker, preview.verified)
     }
 
     public func listScopeItems() throws -> [CatalogItemSummary] {
@@ -412,29 +549,53 @@ public final class ApproverEngine: Sendable {
         )
     }
 
+    /// Updates local collection/item scope pins in Keychain-HMAC-protected state; requires fresh biometric presence.
     public func setScopePins(
         collectionPins: [String: CollectionScopePin]? = nil,
-        itemPins: [String: ItemScopePin]? = nil
-    ) throws -> PersistedApproverState {
-        try store.mutateState { state in
+        itemPins: [String: ItemScopePin]? = nil,
+        requireBiometric: Bool = true
+    ) async throws -> PersistedApproverState {
+        if requireBiometric {
+            let colCount = collectionPins?.count ?? 0
+            let itemCount = itemPins?.count ?? 0
+            _ = try await signer.evaluateFreshPresence(
+                localizedReason: "Update Bitwarden scope pins (\(colCount) collections, \(itemCount) items)"
+            )
+        }
+        return try store.mutateState { state in
             if let collectionPins {
                 state.collectionPins = collectionPins
             }
             if let itemPins {
                 state.itemPins = itemPins
             }
+            state.pinsRevision &+= 1
             return state
         }
     }
 
-    /// Runs read-only Bitwarden sync strictly inside Rust (`liboni_vault_core.a`), stores
-    /// AEAD-sealed `MaintVaultKeyring` and `ScopeKeyring`, and optionally signs a
-    /// `SignedCatalogPublish` envelope for the pinned broker.
+    /// Runs read-only Bitwarden sync strictly inside Rust (`liboni_vault_core.a`), atomically commits
+    /// AEAD-sealed `MaintVaultKeyring` + `ScopeKeyring` + metadata as a numbered generation, and
+    /// optionally signs a `SignedCatalogPublish` envelope for a pinned broker.
     public func syncVault(
         _ input: SyncVaultInput,
         requireBiometricForPublish: Bool = true
     ) async throws -> SyncVaultResult {
+        try store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
         let state = try store.loadState()
+        let startPinsRevision = state.pinsRevision
+        let publishBroker: PinnedBroker?
+        if let publishBrokerId = input.publishToBrokerIdHex?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !publishBrokerId.isEmpty
+        {
+            guard let resolved = try store.resolvePinnedBroker(brokerIdHex: publishBrokerId) else {
+                throw ApproverEngineError.brokerNotPinned(publishBrokerId)
+            }
+            publishBroker = resolved
+        } else {
+            publishBroker = nil
+        }
+
         let kMaint = try signer.loadOrCreateMaintKey()
         let kScope = try signer.loadOrCreateScopeKey()
         let existingMaint = try store.loadSealedMaintB64()
@@ -460,56 +621,72 @@ public final class ApproverEngine: Sendable {
             allowLoopbackHttp: input.allowLoopbackHttp ?? false
         )
 
-        try store.saveSealedKeyrings(
-            sealedMaintB64: syncRes.sealedMaintB64,
-            sealedScopeB64: syncRes.sealedScopeB64
-        )
         let syncedAt = nowUnixSecs()
         let vaultEmail: String
         switch input.auth {
-        case .password(let email, _, _, _), .apiKey(let email, _, _, _), .refreshToken(let email):
+        case .password(let email, _, _), .apiKey(let email, _, _, _), .refreshToken(let email, _):
             vaultEmail = email
         }
-        try store.mutateState { s in
+        var warnings = syncRes.warnings
+        try store.commitSyncGeneration(
+            sealedMaintB64: syncRes.sealedMaintB64,
+            sealedScopeB64: syncRes.sealedScopeB64
+        ) { s in
             s.serverUrl = input.serverUrl
             s.vaultEmail = vaultEmail
             s.lastSyncedAt = syncedAt
-            s.collectionPins = mergedCollections
-            s.itemPins = mergedItems
             s.organizations = syncRes.organizations
+            if input.collectionPins != nil || s.pinsRevision == startPinsRevision {
+                s.collectionPins = mergedCollections
+            } else {
+                warnings.append("Scope collection pins changed concurrently during sync; kept newer pins (re-sync to apply).")
+            }
+            if input.itemPins != nil || s.pinsRevision == startPinsRevision {
+                s.itemPins = mergedItems
+            } else {
+                warnings.append("Scope item pins changed concurrently during sync; kept newer pins (re-sync to apply).")
+            }
+            if input.collectionPins != nil || input.itemPins != nil {
+                s.pinsRevision &+= 1
+            }
         }
 
         var signedCatalogB64: String? = nil
-        if let publishBrokerId = input.publishToBrokerIdHex,
-           let broker = try store.resolvePinnedBroker(brokerIdHex: publishBrokerId)
-        {
-            let catalogData = try JSONEncoder().encode(syncRes.catalogItems)
-            let catalogJson = String(data: catalogData, encoding: .utf8) ?? "[]"
-            let keys = try signer.publicKeys()
-            let counter = try store.nextCounter()
-            let prepared = try bridge.prepareCatalogPublish(
-                brokerIdHex: broker.brokerIdHex,
-                apprKeyIdB64: P256LowS.encodeBase64Url(keys.approverKeyId),
-                counter: counter,
-                signedAt: syncedAt,
-                catalogJson: catalogJson
-            )
-            guard let msg = P256LowS.decodeBase64Url(prepared.signingMessageB64) else {
-                throw ApproverEngineError.invalidBase64("signing_message_b64")
-            }
-            let presence: VerifiedPresenceToken
-            if requireBiometricForPublish {
-                presence = try await signer.evaluateFreshPresence(
-                    localizedReason: "Publish \(syncRes.catalogItems.count) Bitwarden item names to Onicode Broker"
+        var publishStatus = "skipped"
+        if let broker = publishBroker {
+            do {
+                let presence: VerifiedPresenceToken
+                if requireBiometricForPublish {
+                    presence = try await signer.evaluateFreshPresence(
+                        localizedReason: "Publish \(syncRes.catalogItems.count) Bitwarden item names to Onicode Broker"
+                    )
+                } else {
+                    presence = VerifiedPresenceToken(context: nil)
+                }
+                let catalogData = try JSONEncoder().encode(syncRes.catalogItems)
+                let catalogJson = String(data: catalogData, encoding: .utf8) ?? "[]"
+                let keys = try signer.publicKeys()
+                let counter = try store.nextCounter()
+                let prepared = try bridge.prepareCatalogPublish(
+                    brokerIdHex: broker.brokerIdHex,
+                    apprKeyIdB64: P256LowS.encodeBase64Url(keys.approverKeyId),
+                    counter: counter,
+                    signedAt: syncedAt,
+                    catalogJson: catalogJson
                 )
-            } else {
-                presence = VerifiedPresenceToken(context: nil)
+                guard let msg = P256LowS.decodeBase64Url(prepared.signingMessageB64) else {
+                    throw ApproverEngineError.invalidBase64("signing_message_b64")
+                }
+                let signed = try signer.signWithSigKey(message: msg, presence: presence)
+                signedCatalogB64 = try bridge.assembleCatalogPublish(
+                    payloadCborB64: prepared.payloadCborB64,
+                    ecdsaSigRawLowSB64: P256LowS.encodeBase64Url(signed.signatureRawLowS)
+                )
+                publishStatus = "published"
+            } catch ApproverKeychainError.userCancelled {
+                publishStatus = "cancelled"
+                warnings.append("Vault sync succeeded locally, but catalog publication to broker \(broker.brokerIdHex.prefix(8)) was cancelled.")
             }
-            let signed = try signer.signWithSigKey(message: msg, presence: presence)
-            signedCatalogB64 = try bridge.assembleCatalogPublish(
-                payloadCborB64: prepared.payloadCborB64,
-                ecdsaSigRawLowSB64: P256LowS.encodeBase64Url(signed.signatureRawLowS)
-            )
         }
 
         return SyncVaultResult(
@@ -517,44 +694,51 @@ public final class ApproverEngine: Sendable {
             syncedAt: syncedAt,
             catalogItems: syncRes.catalogItems,
             organizations: syncRes.organizations,
-            warnings: syncRes.warnings,
-            signedCatalogPublishB64: signedCatalogB64
+            warnings: warnings,
+            signedCatalogPublishB64: signedCatalogB64,
+            publishStatus: publishStatus
         )
     }
 
     /// Full WYSIWYS approval or decline flow:
-    /// 1. Looks up the pinned broker Ed25519 key (refuses unknown brokers).
-    /// 2. Calls Rust `verify_and_summarize` first to derive tamper-proof WYSIWYS facts.
-    /// 3. Evaluates Touch ID / Apple Watch presence with strictly verified `compactReason`.
-    /// 4. Calls Rust `approve_from_scope` to decrypt inside Rust, HPKE-seal to `desc.seal_to`, and build `Decision`.
-    /// 5. Signs `TAG_GRANT || 0x00 || decision_cbor` with hardware `K_sig` (low-S P-256).
-    /// 6. Assembles canonical CBOR `SignedDecision`.
+    /// 1. Validates verdict (`0` or `1`) and Keychain protection tier consistency.
+    /// 2. Looks up pinned broker Ed25519 key (requiring explicit `brokerIdHex` when multiple brokers exist)
+    ///    and verifies `descriptor.broker_id == broker.brokerIdHex`.
+    /// 3. Resolves bound `cipher_id` items strictly from local `ScopeKeyring` (rejecting conflicting
+    ///    `selectedCipherId` spoofing) so Touch ID displays true Bitwarden item names.
+    /// 4. Evaluates Touch ID / Watch presence BEFORE advancing the monotonic replay counter.
+    /// 5. Calls Rust `approve_from_scope` to decrypt inside Rust, HPKE-seal to `desc.seal_to`, and build `Decision`.
+    /// 6. Signs `TAG_GRANT || 0x00 || decision_cbor` with hardware `K_sig` and assembles `SignedDecision`.
     public func approveDescriptor(
         _ input: ApproveDescriptorInput,
         requireBiometric: Bool = true
     ) async throws -> ApproveDescriptorResult {
-        guard let broker = try store.resolvePinnedBroker(brokerIdHex: input.brokerIdHex) else {
-            throw ApproverEngineError.brokerNotPinned(input.brokerIdHex)
+        guard input.verdict == 0 || input.verdict == 1 else {
+            throw ApproverEngineError.invalidVerdict(input.verdict)
         }
-        var decryptedNames: [String] = []
-        if let selectedId = input.selectedCipherId, !selectedId.isEmpty,
-           let items = try? listScopeItems(),
-           let matched = items.first(where: { $0.itemId.caseInsensitiveCompare(selectedId) == .orderedSame })
-        {
-            decryptedNames = [matched.name]
-        }
-        let verified = try bridge.verifyAndSummarize(
-            brokerEd25519PkB64: broker.brokerEd25519PkB64,
+        try store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
+
+        let preview = try previewDescriptor(
+            brokerIdHex: input.brokerIdHex,
             signedDescriptorB64: input.signedDescriptorB64,
-            decryptedItemNames: decryptedNames,
+            selectedCipherId: input.selectedCipherId,
             allowDevTag: input.allowDevTag ?? false
         )
+        let broker = preview.broker
+        let verified = preview.verified
 
         let sealedScope: String
         let kScope: Data
         if input.verdict == 1 {
             guard let scope = try store.loadSealedScopeB64(), !scope.isEmpty else {
                 throw ApproverEngineError.missingVaultScope
+            }
+            for itemReq in verified.descriptor.items {
+                if let boundUuid = itemReq.boundCipherUUID,
+                   !preview.boundItems.contains(where: { $0.itemId.caseInsensitiveCompare(boundUuid) == .orderedSame })
+                {
+                    throw ApproverEngineError.boundItemNotInScope(boundUuid)
+                }
             }
             sealedScope = scope
             kScope = try signer.loadOrCreateScopeKey()
@@ -563,9 +747,8 @@ public final class ApproverEngine: Sendable {
             kScope = Data(repeating: 0, count: 32)
         }
 
-        let needsBiometric = requireBiometric && (input.verdict == 1 || signer.probeKeyProtection().usesHardwareSecureEnclave)
         let presence: VerifiedPresenceToken
-        if needsBiometric {
+        if requireBiometric {
             let reason: String
             if input.verdict == 0 {
                 let hostsText = verified.verifiedHosts.isEmpty ? "broker request" : verified.verifiedHosts.joined(separator: ", ")
@@ -594,7 +777,7 @@ public final class ApproverEngine: Sendable {
             counter: counter,
             signedAt: signedAt,
             verdict: input.verdict,
-            selectedCipherId: input.selectedCipherId,
+            selectedCipherId: preview.hasBoundItems ? nil : input.selectedCipherId,
             selectedFieldNames: input.selectedFieldNames,
             acknowledgeChanged: input.acknowledgeChanged ?? false
         )
@@ -629,11 +812,30 @@ public final class ApproverEngine: Sendable {
         guard Self.allAllowedAdminActions.contains(input.action) else {
             throw ApproverEngineError.invalidAdminAction("unsupported action '\(input.action)'")
         }
-        guard let broker = try store.resolvePinnedBroker(brokerIdHex: input.brokerIdHex) else {
+        try store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
+        guard let broker = try store.resolvePinnedBroker(
+            brokerIdHex: input.brokerIdHex,
+            requireExplicitWhenMultiple: true
+        ) else {
             throw ApproverEngineError.brokerNotPinned(input.brokerIdHex)
         }
         let useRevokeKey = (input.useRevokeKey ?? false) && Self.revokeKeyAllowedActions.contains(input.action)
         let keyRole: UInt8 = useRevokeKey ? 1 : 0
+
+        let presence: VerifiedPresenceToken?
+        if useRevokeKey {
+            presence = nil
+        } else if requireBiometric {
+            let safeTarget = input.targetId.map { sanitizePromptFragment($0) }.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
+            let reason = String(
+                "Authorize Onicode Broker action: \(input.action)\(safeTarget)"
+                    .prefix(WysiwysFormatter.maxLocalizedReasonChars)
+            )
+            presence = try await signer.evaluateFreshPresence(localizedReason: reason)
+        } else {
+            presence = VerifiedPresenceToken(context: nil)
+        }
+
         let keys = try signer.publicKeys()
         let counter = try store.nextCounter()
         let signedAt = nowUnixSecs()
@@ -654,16 +856,7 @@ public final class ApproverEngine: Sendable {
         if useRevokeKey {
             signed = try signer.signPresenceFreeRevocation(message: msg)
         } else {
-            let presence: VerifiedPresenceToken
-            if requireBiometric {
-                let targetText = input.targetId.map { " (\($0))" } ?? ""
-                presence = try await signer.evaluateFreshPresence(
-                    localizedReason: "Authorize Onicode Broker action: \(input.action)\(targetText)"
-                )
-            } else {
-                presence = VerifiedPresenceToken(context: nil)
-            }
-            signed = try signer.signWithSigKey(message: msg, presence: presence)
+            signed = try signer.signWithSigKey(message: msg, presence: presence!)
         }
 
         let envelopeB64 = try bridge.assembleAdminAction(
@@ -679,14 +872,49 @@ public final class ApproverEngine: Sendable {
         )
     }
 
+    private static func formatPassDuration(_ secs: UInt64) -> String {
+        let hours = secs / 3600
+        let mins = (secs % 3600) / 60
+        let remSecs = secs % 60
+        if hours > 0 && mins > 0 {
+            return "\(hours)h \(mins)m"
+        } else if hours > 0 {
+            return "\(hours)h"
+        } else if mins > 0 && remSecs > 0 {
+            return "\(mins)m \(remSecs)s"
+        } else if mins > 0 {
+            return "\(mins)m"
+        }
+        return "\(secs)s"
+    }
+
     public func createOvernightPass(
         brokerIdHex: String? = nil,
         maxSecs: UInt64,
         requireBiometric: Bool = true
     ) async throws -> SignedEnvelopeResult {
-        guard let broker = try store.resolvePinnedBroker(brokerIdHex: brokerIdHex) else {
+        guard maxSecs >= 60 && maxSecs <= 24 * 3600 else {
+            throw ApproverEngineError.invalidAdminAction(
+                "overnight pass duration must be between 60 and 86400 seconds (got \(maxSecs))"
+            )
+        }
+        try store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
+        guard let broker = try store.resolvePinnedBroker(
+            brokerIdHex: brokerIdHex,
+            requireExplicitWhenMultiple: true
+        ) else {
             throw ApproverEngineError.brokerNotPinned(brokerIdHex)
         }
+        let presence: VerifiedPresenceToken
+        if requireBiometric {
+            let label = Self.formatPassDuration(maxSecs)
+            presence = try await signer.evaluateFreshPresence(
+                localizedReason: "Create \(label) Onicode Broker Overnight Pass"
+            )
+        } else {
+            presence = VerifiedPresenceToken(context: nil)
+        }
+
         let keys = try signer.publicKeys()
         let counter = try store.nextCounter()
         let signedAt = nowUnixSecs()
@@ -699,15 +927,6 @@ public final class ApproverEngine: Sendable {
         )
         guard let msg = P256LowS.decodeBase64Url(prepared.signingMessageB64) else {
             throw ApproverEngineError.invalidBase64("signing_message_b64")
-        }
-        let presence: VerifiedPresenceToken
-        if requireBiometric {
-            let hours = max(1, Int((maxSecs + 1800) / 3600))
-            presence = try await signer.evaluateFreshPresence(
-                localizedReason: "Create \(hours)h Onicode Broker Overnight Pass"
-            )
-        } else {
-            presence = VerifiedPresenceToken(context: nil)
         }
         let signed = try signer.signWithSigKey(message: msg, presence: presence)
         let envelopeB64 = try bridge.assembleOvernightPass(

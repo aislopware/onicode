@@ -65,6 +65,7 @@ export class BrokerSupervisor extends Context.Service<
   {
     readonly snapshot: Effect.Effect<BrokerSupervisorSnapshot>;
     readonly preferredSocketPath: Effect.Effect<string | undefined>;
+    readonly invalidateCachedEndpoint: Effect.Effect<void>;
     readonly ensureReady: Effect.Effect<BrokerSupervisorSnapshot>;
   }
 >()("onicode/secrets/BrokerSupervisor") {}
@@ -158,28 +159,46 @@ const probeBrokerSocket = Effect.fn("secrets.brokerSupervisor.probeBrokerSocket"
   return Option.getOrElse(result, () => null);
 });
 
-const resolveManagedSocketPath = Effect.fn("secrets.brokerSupervisor.resolveManagedSocketPath")(
-  function* (path: Path.Path, managedStateDir: string, xdgRuntimeDir?: string) {
+const allocateManagedSocketPath = Effect.fn("secrets.brokerSupervisor.allocateManagedSocketPath")(
+  function* (
+    fs: FileSystem.FileSystem,
+    path: Path.Path,
+    managedStateDir: string,
+    xdgRuntimeDir?: string,
+  ) {
     const inStateDir = path.join(managedStateDir, "control.sock");
     if (Buffer.byteLength(inStateDir, "utf8") <= MAX_UNIX_SOCKET_PATH_BYTES) {
-      return { socketDir: managedStateDir, socketPath: inStateDir } as const;
+      return { socketDir: managedStateDir, socketPath: inStateDir, ownsSocketDir: false } as const;
     }
-    const hash = (yield* Effect.promise(() =>
-      sha256Hex(new TextEncoder().encode(managedStateDir)),
-    )).slice(0, 12);
-    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+    // Use an unpredictable 0700 temp directory (`mkdtemp`) when `managedStateDir` would exceed
+    // macOS's 104-byte `sun_path` limit, preventing local socket-path pre-creation/squatting attacks.
     const bases = [xdgRuntimeDir?.trim(), NodeOS.tmpdir(), "/tmp"].filter(
       (candidate): candidate is string => Boolean(candidate),
     );
     for (const base of bases) {
-      const shortDir = path.join(base, `ob-${uid}-${hash}`);
-      const candidate = path.join(shortDir, "c.sock");
-      if (Buffer.byteLength(candidate, "utf8") <= MAX_UNIX_SOCKET_PATH_BYTES) {
-        return { socketDir: shortDir, socketPath: candidate } as const;
+      // Reserve 18 bytes for `/ob-XXXXXX/c.sock` + safety margin.
+      if (Buffer.byteLength(base, "utf8") + 20 > MAX_UNIX_SOCKET_PATH_BYTES) {
+        continue;
       }
+      const created = yield* fs
+        .makeTempDirectory({ directory: base, prefix: "ob-" })
+        .pipe(Effect.option);
+      if (Option.isNone(created)) continue;
+      const socketDir = created.value;
+      const socketPath = path.join(socketDir, "c.sock");
+      if (Buffer.byteLength(socketPath, "utf8") <= MAX_UNIX_SOCKET_PATH_BYTES) {
+        yield* fs.chmod(socketDir, 0o700).pipe(Effect.ignore);
+        return { socketDir, socketPath, ownsSocketDir: true } as const;
+      }
+      yield* fs.remove(socketDir, { recursive: true, force: true }).pipe(Effect.ignore);
     }
-    const fallbackDir = path.join("/tmp", `ob-${uid}-${hash}`);
-    return { socketDir: fallbackDir, socketPath: path.join(fallbackDir, "c.sock") } as const;
+    const fallbackDir = yield* fs.makeTempDirectory({ directory: "/tmp", prefix: "ob-" });
+    yield* fs.chmod(fallbackDir, 0o700).pipe(Effect.ignore);
+    return {
+      socketDir: fallbackDir,
+      socketPath: path.join(fallbackDir, "c.sock"),
+      ownsSocketDir: true,
+    } as const;
   },
 );
 
@@ -229,6 +248,7 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
     return BrokerSupervisor.of({
       snapshot: Ref.get(stateRef),
       preferredSocketPath: Effect.undefined,
+      invalidateCachedEndpoint: Effect.void,
       ensureReady: Ref.get(stateRef),
     });
   }
@@ -236,8 +256,12 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
   const isolatedCandidates =
     options?.isolatedSocketCandidates ?? defaultIsolatedSocketCandidates(platform);
   const managedStateDir = path.join(config.stateDir, "broker");
-  const { socketDir: managedSocketDir, socketPath: managedSocketPath } =
-    yield* resolveManagedSocketPath(path, managedStateDir, hostEnv.XDG_RUNTIME_DIR);
+  const activeSocketPointerPath = path.join(managedStateDir, "active.socket");
+  const {
+    socketDir: managedSocketDir,
+    socketPath: managedSocketPath,
+    ownsSocketDir,
+  } = yield* allocateManagedSocketPath(fs, path, managedStateDir, hostEnv.XDG_RUNTIME_DIR);
 
   const recordLifecycleMetric = (
     mode: BrokerSupervisionMode,
@@ -246,16 +270,22 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
     FeatureMetrics.count(FeatureMetrics.vaultBrokerLifecycle, { mode, event }).pipe(Effect.ignore);
 
   const resolveBundledMetadata = Effect.gen(function* () {
-    const [brokerOpt, shimOpt, approverOpt] = yield* Effect.all([
-      binaries.resolveBroker.pipe(Effect.option),
+    const [brokerOutcome, shimOpt, approverOpt] = yield* Effect.all([
+      binaries.resolveBroker.pipe(
+        Effect.map((binaryPath) => ({ binaryPath, error: null as string | null })),
+        Effect.catch((error) =>
+          Effect.succeed({ binaryPath: null as string | null, error: error.message }),
+        ),
+      ),
       binaries.resolveShim.pipe(Effect.option),
       binaries.resolveApprover.pipe(Effect.option),
     ]);
-    const bundledBinaryPath = Option.getOrNull(brokerOpt);
+    const bundledBinaryPath = brokerOutcome.binaryPath;
     const bundledBinarySha256 =
       bundledBinaryPath !== null ? yield* computeFileSha256(fs, bundledBinaryPath) : null;
     return {
       bundledBinaryPath,
+      bundledBinaryError: brokerOutcome.error,
       bundledBinarySha256,
       shimBinaryPath: Option.getOrNull(shimOpt),
       approverBinaryPath: Option.getOrNull(approverOpt),
@@ -297,14 +327,21 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
     if (Option.isSome(fiber)) {
       yield* Fiber.interrupt(fiber.value);
       yield* fs.remove(managedSocketPath, { force: true }).pipe(Effect.ignore);
-      if (managedSocketDir !== managedStateDir) {
-        yield* fs.remove(managedSocketDir, { recursive: true, force: true }).pipe(Effect.ignore);
-      }
+      yield* fs.remove(activeSocketPointerPath, { force: true }).pipe(Effect.ignore);
       yield* recordLifecycleMetric("managed", "stopped");
     }
   });
 
-  yield* Scope.addFinalizer(scope, stopManagedSupervisor);
+  yield* Scope.addFinalizer(
+    scope,
+    stopManagedSupervisor.pipe(
+      Effect.ensuring(
+        ownsSocketDir
+          ? fs.remove(managedSocketDir, { recursive: true, force: true }).pipe(Effect.ignore)
+          : Effect.void,
+      ),
+    ),
+  );
 
   const startManagedLoop = Effect.fn("secrets.brokerSupervisor.startManagedLoop")(function* (
     meta: {
@@ -317,8 +354,10 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
   ) {
     const dirResult = yield* Effect.gen(function* () {
       yield* fs.makeDirectory(managedStateDir, { recursive: true, mode: 0o700 });
+      yield* fs.chmod(managedStateDir, 0o700).pipe(Effect.ignore);
       if (managedSocketDir !== managedStateDir) {
         yield* fs.makeDirectory(managedSocketDir, { recursive: true, mode: 0o700 });
+        yield* fs.chmod(managedSocketDir, 0o700).pipe(Effect.ignore);
       }
     }).pipe(
       Effect.as(Option.none<string>()),
@@ -350,9 +389,19 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
           const handle = yield* spawner.spawn(
             ChildProcess.make(
               meta.bundledBinaryPath,
-              ["serve", "--managed", "--state-dir", managedStateDir, "--socket", managedSocketPath],
+              [
+                "serve",
+                "--managed",
+                "--exit-on-stdin-eof",
+                "--state-dir",
+                managedStateDir,
+                "--socket",
+                managedSocketPath,
+              ],
               {
-                stdin: "ignore",
+                // Kept open for the child's lifetime so the kernel delivers EOF to
+                // `--exit-on-stdin-eof` immediately if the server dies abruptly (e.g. SIGKILL).
+                stdin: "pipe",
                 stdout: "ignore",
                 stderr: "pipe",
                 killSignal: "SIGTERM",
@@ -367,15 +416,25 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
             }),
           ).pipe(Effect.ignore, Effect.forkScoped);
           const pid = Number(handle.pid);
-          const ready = yield* waitForManagedSocket;
-          if (Option.isSome(ready)) {
+          const readinessOutcome = yield* Effect.raceFirst(
+            waitForManagedSocket.pipe(
+              Effect.map((status) =>
+                Option.isSome(status)
+                  ? { _tag: "Ready" as const, status: status.value }
+                  : { _tag: "Timeout" as const },
+              ),
+            ),
+            handle.exitCode.pipe(Effect.map((code) => ({ _tag: "Exited" as const, code }))),
+          );
+          if (readinessOutcome._tag === "Ready") {
             backoffMs = INITIAL_RESTART_BACKOFF_MS;
+            const readyStatus = readinessOutcome.status;
             const readySnapshot: BrokerSupervisorSnapshot = {
               mode: "managed",
               socketPath: managedSocketPath,
-              runningVersion: ready.value.version ?? null,
-              runningProtocolVersion: ready.value.protocolVersion ?? null,
-              runningBinarySha256: ready.value.binarySha256 ?? null,
+              runningVersion: readyStatus.version ?? null,
+              runningProtocolVersion: readyStatus.protocolVersion ?? null,
+              runningBinarySha256: readyStatus.binarySha256 ?? null,
               bundledBinaryPath: meta.bundledBinaryPath,
               bundledBinarySha256: meta.bundledBinarySha256,
               shimBinaryPath: meta.shimBinaryPath,
@@ -384,32 +443,45 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
               managedPid: pid,
               lastError: null,
             };
+            yield* fs
+              .writeFileString(activeSocketPointerPath, `${managedSocketPath}\n`, { mode: 0o600 })
+              .pipe(Effect.ignore);
             yield* Ref.set(stateRef, readySnapshot);
             yield* Deferred.succeed(firstReady, readySnapshot).pipe(Effect.ignore);
             yield* recordLifecycleMetric("managed", restartCount === 0 ? "started" : "restarted");
             yield* Effect.logInfo("Managed secret broker is ready.", {
               component: "vault-broker-supervisor",
               pid,
-              version: ready.value.version ?? null,
+              version: readyStatus.version ?? null,
             });
-          } else {
-            const detail = (yield* Ref.get(stderrTail)).trim();
-            const failedSnapshot = yield* Ref.updateAndGet(
-              stateRef,
-              (prev): BrokerSupervisorSnapshot => ({
-                ...prev,
-                mode: "unavailable",
-                socketPath: null,
-                managedPid: null,
-                lastError:
-                  detail.length > 0
-                    ? `Managed secret broker did not become ready: ${detail}`
-                    : "Managed secret broker did not become ready in time.",
-              }),
-            );
-            yield* Deferred.succeed(firstReady, failedSnapshot).pipe(Effect.ignore);
+            return yield* handle.exitCode;
           }
-          return yield* handle.exitCode;
+
+          if (readinessOutcome._tag === "Timeout") {
+            yield* handle
+              .kill({ killSignal: "SIGTERM", forceKillAfter: TERMINATE_GRACE })
+              .pipe(Effect.ignore);
+          }
+          const detail = (yield* Ref.get(stderrTail)).trim();
+          const failedSnapshot = yield* Ref.updateAndGet(
+            stateRef,
+            (prev): BrokerSupervisorSnapshot => ({
+              ...prev,
+              mode: "unavailable",
+              socketPath: null,
+              managedPid: null,
+              lastError:
+                detail.length > 0
+                  ? `Managed secret broker did not become ready: ${detail}`
+                  : readinessOutcome._tag === "Exited"
+                    ? `Managed secret broker exited before becoming ready (code ${String(readinessOutcome.code)}).`
+                    : "Managed secret broker did not become ready in time.",
+            }),
+          );
+          yield* Deferred.succeed(firstReady, failedSnapshot).pipe(Effect.ignore);
+          return readinessOutcome._tag === "Exited"
+            ? readinessOutcome.code
+            : ChildProcessSpawner.ExitCode(1);
         }),
       ).pipe(
         Effect.catchCause((cause) => {
@@ -445,12 +517,16 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
       }
 
       yield* recordLifecycleMetric("managed", "crashed");
+      yield* fs.remove(activeSocketPointerPath, { force: true }).pipe(Effect.ignore);
       yield* Ref.update(stateRef, (prev): BrokerSupervisorSnapshot => ({
         ...prev,
         mode: "unavailable",
         socketPath: null,
         managedPid: null,
-        lastError: `Managed secret broker exited unexpectedly (code ${String(exitCodeResult)}).`,
+        lastError:
+          prev.lastError && prev.lastError.length > 0
+            ? prev.lastError
+            : `Managed secret broker exited unexpectedly (code ${String(exitCodeResult)}).`,
       }));
 
       if (crashTimestamps.length >= MAX_RESTARTS_IN_WINDOW) {
@@ -478,6 +554,7 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
       // 1. Prefer an already-running Tier B separate-UID isolated daemon.
       const isolated = yield* probeIsolated;
       if (Option.isSome(isolated)) {
+        yield* stopManagedSupervisor;
         const { socketPath, status } = isolated.value;
         const runningSha = status.binarySha256 ?? null;
         const upgradeRecommended =
@@ -514,13 +591,16 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
         return next;
       }
 
-      // 2. Reuse an already-running managed broker for this stateDir (e.g., started by us).
+      // 2. Reuse an already-running managed broker for this stateDir; otherwise interrupt any
+      // stale/restarting loop before spawning a new one so two managed brokers never compete.
       const existingManagedFiber = yield* Ref.get(supervisorFiberRef);
       if (Option.isSome(existingManagedFiber)) {
+        const running = existingManagedFiber.value.pollUnsafe() === undefined;
         const current = yield* Ref.get(stateRef);
-        if (current.mode === "managed" && current.socketPath !== null) {
+        if (running && current.mode === "managed" && current.socketPath !== null) {
           return current;
         }
+        yield* stopManagedSupervisor;
       }
 
       if (meta.bundledBinaryPath === null) {
@@ -528,7 +608,7 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
           ...emptySnapshot(),
           shimBinaryPath: meta.shimBinaryPath,
           approverBinaryPath: meta.approverBinaryPath,
-          lastError: "Bundled onicode-broker binary not found.",
+          lastError: meta.bundledBinaryError ?? "Bundled onicode-broker binary not found.",
         };
         yield* Ref.set(stateRef, unavailable);
         return unavailable;
@@ -544,6 +624,13 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
             approverBinaryPath: meta.approverBinaryPath,
           },
           firstReady,
+        ).pipe(
+          Effect.ensuring(
+            Effect.all([
+              fs.remove(managedSocketPath, { force: true }).pipe(Effect.ignore),
+              fs.remove(activeSocketPointerPath, { force: true }).pipe(Effect.ignore),
+            ]),
+          ),
         ),
         scope,
       );
@@ -585,9 +672,21 @@ const make = Effect.fn("secrets.brokerSupervisor.make")(function* (
     },
   );
 
+  const invalidateCachedEndpoint: BrokerSupervisor["Service"]["invalidateCachedEndpoint"] =
+    Ref.update(stateRef, (prev): BrokerSupervisorSnapshot =>
+      prev.mode === "isolated"
+        ? {
+            ...prev,
+            mode: "unavailable",
+            socketPath: null,
+          }
+        : prev,
+    );
+
   return BrokerSupervisor.of({
     snapshot: Ref.get(stateRef),
     preferredSocketPath,
+    invalidateCachedEndpoint,
     ensureReady,
   });
 });

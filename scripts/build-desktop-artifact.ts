@@ -389,6 +389,7 @@ export class LinuxDesktopBuildPrerequisitesMissingError extends Schema.TaggedErr
 
 const MAC_DESKTOP_BUILD_PREREQUISITES = [
   { id: "rust", description: "Rust/Cargo and the requested Rust target" },
+  { id: "swift", description: "Xcode Swift toolchain (swift, for Onicode Approver.app)" },
   { id: "clang", description: "Xcode Command Line Tools (clang)" },
   { id: "make", description: "Xcode Command Line Tools (make)" },
   { id: "sips", description: "macOS image tool (sips)" },
@@ -1013,6 +1014,14 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
   "!apps/desktop/prod-resources/browser-secret/**/*",
+  "!apps/desktop/resources/secret-broker",
+  "!apps/desktop/resources/secret-broker/**/*",
+  "!apps/desktop/prod-resources/secret-broker",
+  "!apps/desktop/prod-resources/secret-broker/**/*",
+  "!apps/desktop/resources/approver",
+  "!apps/desktop/resources/approver/**/*",
+  "!apps/desktop/prod-resources/approver",
+  "!apps/desktop/prod-resources/approver/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/windows-server",
@@ -1897,7 +1906,10 @@ export const preflightLinuxDesktopBuild = Effect.fn("preflightLinuxDesktopBuild"
   const reuseCaptureHelpers = yield* Config.Boolean(
     "ONICODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS",
   ).pipe(Config.withDefault(false));
-  const needsRust = !reuseResourceMonitor || !reuseCaptureHelpers;
+  const reuseSecretBroker = yield* Config.Boolean("ONICODE_DESKTOP_REUSE_SECRET_BROKER").pipe(
+    Config.withDefault(false),
+  );
+  const needsRust = !reuseResourceMonitor || !reuseCaptureHelpers || !reuseSecretBroker;
   const rustTarget = resolveResourceMonitorRustTargets("linux", arch)[0]!;
 
   const checks = yield* Effect.all(
@@ -1935,9 +1947,13 @@ export const preflightMacDesktopBuild = Effect.fn("preflightMacDesktopBuild")(fu
   const reuseResourceMonitor = yield* Config.Boolean("ONICODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
     Config.withDefault(false),
   );
+  const reuseSecretBroker = yield* Config.Boolean("ONICODE_DESKTOP_REUSE_SECRET_BROKER").pipe(
+    Config.withDefault(false),
+  );
+  const needsRust = !reuseResourceMonitor || !reuseSecretBroker;
   const checks = yield* Effect.all(
     {
-      rust: reuseResourceMonitor
+      rust: !needsRust
         ? Effect.succeed(true)
         : Effect.all([
             desktopBuildProbeSucceeds(ChildProcess.make("cargo", ["--version"]), "cargo"),
@@ -1945,6 +1961,7 @@ export const preflightMacDesktopBuild = Effect.fn("preflightMacDesktopBuild")(fu
               Effect.map((results) => results.every(Boolean)),
             ),
           ]).pipe(Effect.map(([cargo, targets]) => cargo && targets)),
+      swift: desktopBuildProbeSucceeds(ChildProcess.make("swift", ["--version"]), "swift"),
       clang: desktopBuildProbeSucceeds(ChildProcess.make("clang", ["--version"]), "clang"),
       make: desktopBuildProbeSucceeds(ChildProcess.make("make", ["--version"]), "make"),
       sips: desktopBuildProbeSucceeds(ChildProcess.make("sips", ["--help"]), "sips"),
@@ -2495,6 +2512,12 @@ export const stageSecretBroker = Effect.fn("stageSecretBroker")(function* (input
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
           cwd: input.repoRoot,
           shell: spawnCommand.shell,
+          ...(input.platform === "mac"
+            ? {
+                extendEnv: true,
+                env: { MACOSX_DEPLOYMENT_TARGET: "14.0" },
+              }
+            : {}),
         }),
         {
           label: `cargo build secret broker (${rustTarget})`,

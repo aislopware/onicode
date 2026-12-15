@@ -15,7 +15,7 @@ import {
 } from "@onicode/contracts";
 import { resolveServerBackgroundActivitySettings } from "@onicode/shared/backgroundActivitySettings";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { applyShellEnvironment } from "@onicode/shared/shell";
+import { applyShellEnvironment, mergePathValues } from "@onicode/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -248,6 +248,20 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
       });
     }
     applyShellEnvironment(environment, message.environment, platform);
+    const prependPath = environment.ONICODE_PREPEND_PATH?.trim();
+    if (prependPath) {
+      const merged = mergePathValues(prependPath, readPath(), platform);
+      if (merged) {
+        if (platform === "win32") {
+          for (const key of Object.keys(environment)) {
+            if (key.toLowerCase() === "path") delete environment[key];
+          }
+          environment.PATH = merged;
+        } else {
+          environment.PATH = merged;
+        }
+      }
+    }
     if (message.environment.NODE_EXTRA_CA_CERTS !== undefined) {
       yield* Effect.gen(function* () {
         const certificates = baseCertificates;

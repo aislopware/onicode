@@ -23,8 +23,13 @@ let vaultCoreLibDir: String = {
     return debugLibDir
 }()
 
+// Link the static archive by exact path (never `-L ... -loni_vault_core`), because `oni-vault-core`
+// builds both `staticlib` and `cdylib` into the same directory and macOS `ld` prefers `.dylib`
+// over `.a`, which would embed an absolute build-host dylib path into the shipped `.app` bundle.
+let vaultCoreStaticLibPath = "\(vaultCoreLibDir)/liboni_vault_core.a"
+
 let vaultCoreLinkerSettings: [LinkerSetting] = [
-    .unsafeFlags(["-L\(vaultCoreLibDir)", "-loni_vault_core"]),
+    .unsafeFlags([vaultCoreStaticLibPath]),
     .linkedFramework("Security"),
     .linkedFramework("CoreFoundation"),
     .linkedFramework("SystemConfiguration"),

@@ -861,6 +861,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }
   });
 
+  it("excludes staged secret-broker and approver bundles from app.asar", () => {
+    const excluded = (file: string) =>
+      DESKTOP_FILE_EXCLUSIONS.some((glob) => NodePath.matchesGlob(file, glob.slice(1)));
+    for (const file of [
+      "apps/desktop/resources/secret-broker/onicode-broker",
+      "apps/desktop/prod-resources/secret-broker/oni-secret",
+      "apps/desktop/resources/approver/Onicode Approver.app/Contents/MacOS/Onicode Approver",
+      "apps/desktop/prod-resources/approver/Onicode Approver.app/Contents/MacOS/Onicode Approver",
+    ]) {
+      assert.isTrue(excluded(file), file);
+    }
+  });
+
   it.effect("unpacks target Windows natives while excluding the other architecture", () =>
     Effect.scoped(
       Effect.gen(function* () {
