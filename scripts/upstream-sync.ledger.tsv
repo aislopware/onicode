@@ -9237,3 +9237,4 @@ b8650b548c	take	Ported reportedByRunId contract & ProviderEventIngestor (with Se
 af958dc882	skip	Already solved in Onicode shared C++ oni_terminal_core.cpp FormatSelection (GHOSTTY_FORMATTER_OPT_UNWRAP = true); upstream VTTerminalViewport.swift does not exist.
 421ccb9021	take	Adapted promptLinks.test.ts: excluded archived projects and kept explicit null archivedAt coverage with aislopware/onicode fixtures
 0b9d4c1d95	take	Preserved Onicode savingIndexes, beginSaveImage, endGallerySave, onDraw, and Pictures/Onicode paths
+3c7cb963a7	skip	ImportProjectsSection does not exist in Onicode ProjectsSettings.tsx
