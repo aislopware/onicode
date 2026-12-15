@@ -9268,3 +9268,4 @@ f044320ed9	take	perf(client-runtime): place history gap seams in one pass (#5506
 2ea79423b0	take	Resolved reviewCommentSelection.ts block loop cleanly with oni-context:// URIs
 59337be061	take	Adopted heading/checks/meta compact focus ring styling cleanly
 d941bc89d7	skip	Removed apps/mobile-nitro surface; classic RN already routes remote audio away from image embeds
+f0378d9fbf	take	Moved Onicode inline ThreadDetailsControl toggle above expanded list
