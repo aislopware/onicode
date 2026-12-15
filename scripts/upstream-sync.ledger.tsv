@@ -9980,3 +9980,4 @@ d935d28541	take	Ported TanStack Router optional param routes in markdownLinks wi
 fad28598f2	take	Ported bare-name dash errors terminal link test
 e043b83016	take	Ported ODT/ODP list prefix/suffix with TestArchive and childListEnds/listIds
 0237b4b901	take	fix(shared): rewind saved notebook output on backtab (#56774)
+456a535d99	take	Ported dot-prefixed git repository discovery in WorkspaceFolders

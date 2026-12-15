@@ -353,8 +353,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const isMixProject = names.includes("mix.exs");
   const children = yield* Effect.forEach(
     names.filter(
-      (name) =>
-        !name.startsWith(".") && name !== "node_modules" && !(isMixProject && name === "deps"),
+      (name) => name !== ".git" && name !== "node_modules" && !(isMixProject && name === "deps"),
     ),
     (name) => {
       const folderPath = path.join(root, name);
@@ -363,7 +362,9 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
         if (yield* ownsHistory(folderPath, root)) {
           return [{ path: folderPath, name: boundedName(name) }];
         }
-        if (yield* existsWithin(path.join(folderPath, ".git"), root)) return [];
+        if (name.startsWith(".") || (yield* existsWithin(path.join(folderPath, ".git"), root))) {
+          return [];
+        }
         const nested = yield* Effect.filter(
           yield* childFolders(folderPath, root),
           (nestedPath) => ownsHistory(nestedPath, root),
