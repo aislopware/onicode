@@ -33,9 +33,13 @@ export function deriveProfileSyncHealth(
   nowMs: number = DateTime.toEpochMillis(DateTime.nowUnsafe()),
 ): ProfileSyncHealthSummary {
   const activeMembers = members.filter((member) => member.status === "active");
+  const selfActive = members.length === 0 || activeMembers.some((member) => member.isSelf);
   const activeMemberCount = Math.max(status.memberCount, activeMembers.length);
   const peers = activeMembers.filter((member) => !member.isSelf);
-  const totalPeerCount = Math.max(0, activeMemberCount - 1);
+  const totalPeerCount = Math.max(
+    peers.length,
+    Math.max(0, activeMemberCount - (selfActive ? 1 : 0)),
+  );
   if (totalPeerCount === 0) {
     return {
       activeMemberCount,
@@ -60,9 +64,9 @@ export function deriveProfileSyncHealth(
       reachablePeerCount += 1;
     }
   }
-  reachablePeerCount = Math.max(
-    reachablePeerCount,
-    Math.min(totalPeerCount, status.connectedPeerCount),
+  reachablePeerCount = Math.min(
+    totalPeerCount,
+    Math.max(reachablePeerCount, Math.min(totalPeerCount, status.connectedPeerCount)),
   );
   return {
     activeMemberCount,

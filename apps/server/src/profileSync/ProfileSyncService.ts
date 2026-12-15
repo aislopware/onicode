@@ -1048,6 +1048,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly deferredLegacy: boolean;
     }>
   >([]);
+  const pendingRetryInstructionPublishesRef = yield* Ref.make<
+    ReadonlyArray<{
+      readonly scope: "shared" | "repo";
+      readonly repoScopeKey?: string;
+      readonly text: string;
+    }>
+  >([]);
   const memoryMutationRevRef = yield* Ref.make(0);
   const lastCoverageEmittedAtMsRef = yield* Ref.make(0);
   const pendingMemberIdRef = yield* Ref.make<ProfileMemberId | null>(null);
@@ -1079,6 +1086,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     cachedMemoryNotesCoverage = null;
     yield* Ref.set(activeProfileRef, null);
     yield* Ref.set(pendingRetrySettingEventsRef, []);
+    yield* Ref.set(pendingRetryInstructionPublishesRef, []);
     yield* Ref.set(lastCoverageEmittedAtMsRef, 0);
   });
   const duplicateReplicaIds = new Set<string>();
@@ -3375,7 +3383,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           return cached.identity;
         }
         const currentMtime = statGitConfigMtimeMs(workspaceRoot);
-        if (currentMtime !== null && currentMtime === cached.gitConfigMtimeMs) {
+        if (
+          cached.identity !== null &&
+          currentMtime !== null &&
+          currentMtime === cached.gitConfigMtimeMs
+        ) {
           cachedRepoIdentities.set(workspaceRoot, {
             ...cached,
             checkedAtMs: nowMs,
@@ -6098,7 +6110,21 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     // Replay transiently failed non-legacy publishes BEFORE projection so a failed live edit made
     // before the first reconcile is not overwritten by an older ledger entry during projection.
-    const replayedLiveFailure = yield* replayPendingSettingEvents((item) => !item.deferredLegacy);
+    let replayedLiveFailure = yield* replayPendingSettingEvents((item) => !item.deferredLegacy);
+    const pendingInstrRetries = yield* Ref.getAndSet(pendingRetryInstructionPublishesRef, []);
+    for (const item of pendingInstrRetries) {
+      const instrRes = yield* Effect.result(
+        publishLocalSharedInstruction({
+          scope: item.scope,
+          ...(item.repoScopeKey !== undefined ? { repoScopeKey: item.repoScopeKey } : {}),
+          text: item.text,
+          fromLocalStore: true,
+        }),
+      );
+      if (instrRes._tag === "Success" && instrRes.success.published) {
+        replayedLiveFailure = true;
+      }
+    }
     const refreshedCtx = (yield* loadActiveContext()) ?? ctx;
     const wasInboundDirty = yield* Ref.getAndSet(inboundDirtyRef, false);
     const hasProjectedOnce = yield* Ref.get(hasProjectedOnceRef);
@@ -7220,6 +7246,20 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             ? `repo/${normalizedRepoKey}`
             : null;
       if (key === null) return { published: false };
+      const retryId = `${input.scope}:${normalizedRepoKey}`;
+      const clearRetry = Ref.update(pendingRetryInstructionPublishesRef, (queued) =>
+        queued.filter((entry) => `${entry.scope}:${entry.repoScopeKey ?? ""}` !== retryId),
+      );
+      const enqueueRetry = Ref.update(pendingRetryInstructionPublishesRef, (queued) =>
+        [
+          ...queued.filter((entry) => `${entry.scope}:${entry.repoScopeKey ?? ""}` !== retryId),
+          {
+            scope: input.scope,
+            ...(normalizedRepoKey.length > 0 ? { repoScopeKey: normalizedRepoKey } : {}),
+            text: input.text,
+          },
+        ].slice(-32),
+      );
       return yield* publishSemaphore.withPermits(1)(
         Effect.gen(function* () {
           let effectiveText = input.text;
@@ -7240,6 +7280,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           const wallNowMs = yield* Clock.currentTimeMillis;
           if (effectiveText.trim().length === 0) {
             if (existing === null || existing.deleted > 0) {
+              yield* clearRetry;
               return { published: false };
             }
             yield* ledger
@@ -7253,6 +7294,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               })
               .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSharedInstruction")));
             yield* countAuthoredItems([{ ns: "instructions" }]);
+            yield* clearRetry;
             return { published: true };
           }
           const nextPayload = { text: effectiveText };
@@ -7262,6 +7304,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             canonicalizeJson(decodeEntryJsonPayload(existing.value)) ===
               canonicalizeJson(nextPayload)
           ) {
+            yield* clearRetry;
             return { published: false };
           }
           yield* ledger
@@ -7274,8 +7317,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             })
             .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSharedInstruction")));
           yield* countAuthoredItems([{ ns: "instructions" }]);
+          yield* clearRetry;
           return { published: true };
-        }),
+        }).pipe(Effect.tapError(() => enqueueRetry)),
       );
     },
   );

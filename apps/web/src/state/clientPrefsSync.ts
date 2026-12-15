@@ -412,11 +412,12 @@ export function startClientPrefsSync(): () => void {
     | {
         readonly status: "ok";
         readonly wroteEntries: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
+        readonly sawTransientFailure: boolean;
       }
     | { readonly status: "rejected_all" }
     | { readonly status: "failed" }
   > => {
-    const writerKey = `${writer.environmentId}@${writer.generation}`;
+    const writerKey = `${writer.environmentId}@${writer.generation}:${writer.profileId}`;
     const knownRejected = rejectedKeysByWriter.get(writerKey);
     const eligible =
       knownRejected !== undefined
@@ -432,7 +433,7 @@ export function startClientPrefsSync(): () => void {
       { reportFailure: false },
     );
     if (AsyncResult.isSuccess(batchResult)) {
-      return { status: "ok", wroteEntries: eligible };
+      return { status: "ok", wroteEntries: eligible, sawTransientFailure: false };
     }
     if (!isInvalidClientPrefError(batchResult)) {
       return { status: "failed" };
@@ -469,7 +470,7 @@ export function startClientPrefsSync(): () => void {
       }
     }
     if (wroteEntries.length > 0) {
-      return { status: "ok", wroteEntries };
+      return { status: "ok", wroteEntries, sawTransientFailure };
     }
     return sawTransientFailure ? { status: "failed" } : { status: "rejected_all" };
   };
@@ -560,6 +561,9 @@ export function startClientPrefsSync(): () => void {
             pushedEntries.push(...outcome.wroteEntries);
             const wroteSet = new Set(outcome.wroteEntries.map((entry) => entry.key));
             remainingToPush = remainingToPush.filter((entry) => !wroteSet.has(entry.key));
+            if (outcome.sawTransientFailure) {
+              sawTransientFailure = true;
+            }
           } else if (outcome.status === "failed") {
             sawTransientFailure = true;
           }
@@ -696,6 +700,9 @@ export function startClientPrefsSync(): () => void {
       pushedByWriter.push({ writer: member, entries: outcome.wroteEntries });
       const wroteSet = new Set(outcome.wroteEntries.map((entry) => entry.key));
       remainingEntries = remainingEntries.filter((entry) => !wroteSet.has(entry.key));
+      if (outcome.sawTransientFailure) {
+        sawTransientFailure = true;
+      }
     }
 
     if (pushedByWriter.length > 0) {

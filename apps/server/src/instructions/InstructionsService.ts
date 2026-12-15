@@ -84,6 +84,7 @@ const storeFailed = (cause: unknown) =>
 export interface SyncedInstructionsWriteExtendedResult extends SyncedInstructionsWriteResult {
   readonly combinedBytes: number;
   readonly antigravityOversized: boolean;
+  readonly repoScopeKey?: string;
 }
 
 export interface ApplySyncedInstructionInput {
@@ -416,6 +417,7 @@ const make = Effect.gen(function* () {
       combinedBytes: combined.combinedBytes,
       antigravityOversized:
         combined.antigravityOversized || saved.bytes > ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES,
+      ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
     } satisfies SyncedInstructionsWriteExtendedResult;
   });
 

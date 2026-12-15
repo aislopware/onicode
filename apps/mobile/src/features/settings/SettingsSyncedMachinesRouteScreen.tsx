@@ -1047,7 +1047,8 @@ function EnvironmentSyncSection(props: {
                           : reachable
                             ? transport === "relay"
                               ? gt`Via relay`
-                              : transport === "pipe"
+                              : transport === "pipe" ||
+                                  connectedEnvironmentIds.has(member.environmentId)
                                 ? gt`Via app`
                                 : gt`Recently synced`
                             : gt`Offline`;

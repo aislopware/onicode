@@ -609,7 +609,9 @@ const computeChangedTopLevelKeys = (
     (key) => patch[key] !== undefined,
   );
   const isMigrateOnlyPatch =
-    definedPatchKeys.length === 1 && definedPatchKeys[0] === "migrateModelPreferences";
+    mutation === undefined &&
+    definedPatchKeys.length === 1 &&
+    definedPatchKeys[0] === "migrateModelPreferences";
   const effectiveOrigin: ServerSettingsWriteOrigin =
     origin === "user" && isMigrateOnlyPatch ? "migration" : origin;
   if (effectiveOrigin !== "migration") {
@@ -720,41 +722,51 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     options?: ServerSettingsWriteOptions,
     mutation?: ProviderInstanceMutation,
   ) {
-    const outcome = yield* writeSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const before = yield* Ref.get(currentSettingsRef);
-        const updated = yield* update(before);
-        const after = yield* normalizeServerSettings(updated);
-        const resolved = toTestEffective(after);
-        return yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            yield* Ref.set(currentSettingsRef, after);
-            const { keys, effectiveOrigin } = computeChangedTopLevelKeys(
-              before,
-              after,
-              patch,
-              options?.origin ?? "user",
-              mutation,
-            );
-            const hookDone = yield* hookDispatcher.enqueue({
-              before,
-              after,
-              materializedAfter: after,
-              effectiveAfter: resolved,
-              patch,
-              origin: effectiveOrigin,
-              ...(options?.clientSupportsProfileSync !== undefined
-                ? { clientSupportsProfileSync: options.clientSupportsProfileSync }
-                : {}),
-              changedTopLevelKeys: keys,
-            });
-            return { resolved, hookDone };
-          }),
-        );
-      }),
-    );
-    yield* Effect.uninterruptible(hookDispatcher.drainAndAwait(outcome.hookDone));
-    return outcome.resolved;
+    let committedHookDone: Deferred.Deferred<void> | null = null;
+    const resolved = yield* writeSemaphore
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const before = yield* Ref.get(currentSettingsRef);
+          const updated = yield* update(before);
+          const after = yield* normalizeServerSettings(updated);
+          const resolvedValue = toTestEffective(after);
+          return yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              yield* Ref.set(currentSettingsRef, after);
+              const { keys, effectiveOrigin } = computeChangedTopLevelKeys(
+                before,
+                after,
+                patch,
+                options?.origin ?? "user",
+                mutation,
+              );
+              committedHookDone = yield* hookDispatcher.enqueue({
+                before,
+                after,
+                materializedAfter: after,
+                effectiveAfter: resolvedValue,
+                patch,
+                origin: effectiveOrigin,
+                ...(options?.clientSupportsProfileSync !== undefined
+                  ? { clientSupportsProfileSync: options.clientSupportsProfileSync }
+                  : {}),
+                changedTopLevelKeys: keys,
+              });
+              return resolvedValue;
+            }),
+          );
+        }),
+      )
+      .pipe(
+        Effect.ensuring(
+          Effect.suspend(() =>
+            committedHookDone !== null
+              ? hookDispatcher.drainAndAwait(committedHookDone)
+              : Effect.void,
+          ),
+        ),
+      );
+    return resolved;
   });
 
   return {
@@ -2047,124 +2059,131 @@ const make = Effect.gen(function* () {
     options?: ServerSettingsWriteOptions,
     mutation?: ProviderInstanceMutation,
   ) {
-    const committed = yield* writeSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const { settings: current, parseFailure } = yield* reloadSettings;
-        if (Option.isSome(parseFailure)) {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "read-file",
-            cause: parseFailure.value,
-          });
-        }
-        const patches =
-          typeof patchFor === "function"
-            ? patchFor(current)
-            : {
-                apply: patchFor,
-                vet: patchAsStoredForVetting(patchFor, current, managed.applyLocks(current)),
-              };
-        // Nothing to change: skip the file write and the change broadcast.
-        if (patches === null) {
-          return {
-            resolved: yield* getMaterializedSettings,
-            hookDone: null as Deferred.Deferred<void> | null,
-          };
-        }
-        const { apply: patch, vet: vetPatch } = patches;
-        // An older client echoes a reference as the redacted marker; restore it before vetting so
-        // a removed provider's reference is cleared below rather than restored by persistence.
-        const updated = withoutRedirectedSecrets(
-          current,
-          withEchoedObservabilityUrls(
+    let committedHookDone: Deferred.Deferred<void> | null = null;
+    const resolved = yield* writeSemaphore
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const { settings: current, parseFailure } = yield* reloadSettings;
+          if (Option.isSome(parseFailure)) {
+            return yield* new ServerSettingsError({
+              settingsPath,
+              operation: "read-file",
+              cause: parseFailure.value,
+            });
+          }
+          const patches =
+            typeof patchFor === "function"
+              ? patchFor(current)
+              : {
+                  apply: patchFor,
+                  vet: patchAsStoredForVetting(patchFor, current, managed.applyLocks(current)),
+                };
+          // Nothing to change: skip the file write and the change broadcast.
+          if (patches === null) {
+            return yield* getMaterializedSettings;
+          }
+          const { apply: patch, vet: vetPatch } = patches;
+          // An older client echoes a reference as the redacted marker; restore it before vetting so
+          // a removed provider's reference is cleared below rather than restored by persistence.
+          const updated = withoutRedirectedSecrets(
             current,
-            withEchoedSecretReferences(current, yield* update(current, patch)),
-          ),
-        );
-        // Vet before secrets: a variable the policy hides from clients is not one they removed.
-        const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), vetPatch);
-        if (vetted._tag === "Locked") {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "write-managed-setting",
-            managedSetting: vetted.path,
-            managedBy: managedPolicy?.organization,
-          });
-        }
-        const vettedProviders = managedProviders.vetWrite(current, vetted.settings);
-        if (vettedProviders._tag === "Locked") {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "write-managed-setting",
-            managedSetting: vettedProviders.path,
-            managedBy: managedPolicy?.organization,
-          });
-        }
-        if (vettedProviders._tag === "Disallowed") {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "use-disallowed-provider",
-            providerInstanceId: vettedProviders.instanceId,
-            providerLabel: vettedProviders.label,
-            managedBy: managedPolicy?.organization,
-          });
-        }
-        // After vetting, which can keep stored variables a policy hides from clients.
-        const persisted = yield* persistSettingsSecrets(
-          current,
-          withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
-        );
-        const next = yield* normalizeServerSettings(persisted.settings);
-        const committedWrite = yield* Effect.uninterruptibleMask(() =>
-          Effect.gen(function* () {
-            yield* bumpSecretWriteGeneration;
-            const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
-            const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
-            if (Exit.isFailure(materializedExit)) {
-              yield* rollbackSecretChanges;
-              return yield* Effect.failCause(materializedExit.cause);
-            }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next, vetPatch));
-            if (Exit.isFailure(writeExit)) {
-              yield* rollbackSecretChanges;
-              return yield* Effect.failCause(writeExit.cause);
-            }
-            yield* Cache.set(settingsCache, cacheKey, {
-              settings: next,
-              parseFailure: Option.none(),
-            });
-            materialized = { source: next, value: toEffective(materializedExit.value) };
-            yield* emitChange(materialized.value);
-            const { keys, effectiveOrigin } = computeChangedTopLevelKeys(
+            withEchoedObservabilityUrls(
               current,
-              next,
-              patch,
-              options?.origin ?? "user",
-              mutation,
-            );
-            const hookDone = yield* hookDispatcher.enqueue({
-              before: current,
-              after: next,
-              materializedAfter: materializedExit.value,
-              effectiveAfter: materialized.value,
-              patch,
-              origin: effectiveOrigin,
-              ...(options?.clientSupportsProfileSync !== undefined
-                ? { clientSupportsProfileSync: options.clientSupportsProfileSync }
-                : {}),
-              changedTopLevelKeys: keys,
+              withEchoedSecretReferences(current, yield* update(current, patch)),
+            ),
+          );
+          // Vet before secrets: a variable the policy hides from clients is not one they removed.
+          const vetted = managed.vetWrite(
+            current,
+            yield* normalizeServerSettings(updated),
+            vetPatch,
+          );
+          if (vetted._tag === "Locked") {
+            return yield* new ServerSettingsError({
+              settingsPath,
+              operation: "write-managed-setting",
+              managedSetting: vetted.path,
+              managedBy: managedPolicy?.organization,
             });
-            return {
-              resolved: materialized.value,
-              hookDone,
-            };
-          }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
-        );
-        return committedWrite;
-      }),
-    );
-    yield* Effect.uninterruptible(hookDispatcher.drainAndAwait(committed.hookDone));
-    return committed.resolved;
+          }
+          const vettedProviders = managedProviders.vetWrite(current, vetted.settings);
+          if (vettedProviders._tag === "Locked") {
+            return yield* new ServerSettingsError({
+              settingsPath,
+              operation: "write-managed-setting",
+              managedSetting: vettedProviders.path,
+              managedBy: managedPolicy?.organization,
+            });
+          }
+          if (vettedProviders._tag === "Disallowed") {
+            return yield* new ServerSettingsError({
+              settingsPath,
+              operation: "use-disallowed-provider",
+              providerInstanceId: vettedProviders.instanceId,
+              providerLabel: vettedProviders.label,
+              managedBy: managedPolicy?.organization,
+            });
+          }
+          // After vetting, which can keep stored variables a policy hides from clients.
+          const persisted = yield* persistSettingsSecrets(
+            current,
+            withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
+          );
+          const next = yield* normalizeServerSettings(persisted.settings);
+          return yield* Effect.uninterruptibleMask(() =>
+            Effect.gen(function* () {
+              yield* bumpSecretWriteGeneration;
+              const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
+              const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
+              if (Exit.isFailure(materializedExit)) {
+                yield* rollbackSecretChanges;
+                return yield* Effect.failCause(materializedExit.cause);
+              }
+              const writeExit = yield* Effect.exit(writeSettingsAtomically(next, vetPatch));
+              if (Exit.isFailure(writeExit)) {
+                yield* rollbackSecretChanges;
+                return yield* Effect.failCause(writeExit.cause);
+              }
+              yield* Cache.set(settingsCache, cacheKey, {
+                settings: next,
+                parseFailure: Option.none(),
+              });
+              materialized = { source: next, value: toEffective(materializedExit.value) };
+              yield* emitChange(materialized.value);
+              const { keys, effectiveOrigin } = computeChangedTopLevelKeys(
+                current,
+                next,
+                patch,
+                options?.origin ?? "user",
+                mutation,
+              );
+              committedHookDone = yield* hookDispatcher.enqueue({
+                before: current,
+                after: next,
+                materializedAfter: materializedExit.value,
+                effectiveAfter: materialized.value,
+                patch,
+                origin: effectiveOrigin,
+                ...(options?.clientSupportsProfileSync !== undefined
+                  ? { clientSupportsProfileSync: options.clientSupportsProfileSync }
+                  : {}),
+                changedTopLevelKeys: keys,
+              });
+              return materialized.value;
+            }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
+          );
+        }),
+      )
+      .pipe(
+        Effect.ensuring(
+          Effect.suspend(() =>
+            committedHookDone !== null
+              ? hookDispatcher.drainAndAwait(committedHookDone)
+              : Effect.void,
+          ),
+        ),
+      );
+    return resolved;
   });
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>

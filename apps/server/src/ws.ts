@@ -4675,19 +4675,10 @@ export const layerWsRpc = (
           Effect.fnUntraced(function* (input) {
             const saved = yield* instructions.writeShared(input);
             if (Option.isSome(profileSyncOpt)) {
-              let repoScopeKey: string | undefined;
-              if (input.scope.type === "repo" && Option.isSome(repoBindingsOpt)) {
-                const binding = yield* repoBindingsOpt.value
-                  .get(input.scope.projectId)
-                  .pipe(Effect.orElseSucceed(() => Option.none<RepoBindings.StoredRepoBinding>()));
-                if (Option.isSome(binding) && binding.value.repoScopeKey !== null) {
-                  repoScopeKey = binding.value.repoScopeKey;
-                }
-              }
               yield* profileSyncOpt.value
                 .publishLocalSharedInstruction({
                   scope: input.scope.type,
-                  ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
+                  ...(saved.repoScopeKey !== undefined ? { repoScopeKey: saved.repoScopeKey } : {}),
                   text: saved.entry.text,
                   fromLocalStore: true,
                 })

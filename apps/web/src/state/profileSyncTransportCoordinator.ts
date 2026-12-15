@@ -589,10 +589,29 @@ export function startProfileSyncTransportCoordinator(): () => void {
 
         // Refresh lightweight `profileSync.status` ONLY for Topology 3 blind-pipe-eligible peers
         // on periodic ticks so remote/non-settings `feedSeq` advances are discovered within 30s
-        // without opening idle pipes or polling solo/direct environments.
+        // without opening idle pipes or polling solo/direct environments. Also recover any
+        // connected profile-sync environment whose status/members query is stuck in Failure.
         if (opts?.refreshPipeStatuses === true) {
           for (const envId of eligiblePipeEnvIds) {
             envsToRefreshStatus.add(envId);
+          }
+          const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+          for (const [envId, presentation] of presentations.entries()) {
+            if (presentation.connection.phase !== "connected") continue;
+            if (!offersProfileSync(presentation.serverConfig)) continue;
+            const statusResult = appAtomRegistry.get(
+              profileSyncEnvironment.status({ environmentId: envId, input: {} }),
+            );
+            const membersResult = appAtomRegistry.get(
+              profileSyncEnvironment.members({ environmentId: envId, input: {} }),
+            );
+            if (AsyncResult.isFailure(statusResult)) {
+              envsToRefreshStatus.add(envId);
+            }
+            if (AsyncResult.isFailure(membersResult)) {
+              envsToRefreshStatus.add(envId);
+              envsToRefreshMembers.add(envId);
+            }
           }
         }
         for (const envId of envsToRefreshStatus) {
