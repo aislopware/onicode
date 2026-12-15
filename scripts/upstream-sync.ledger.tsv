@@ -9983,3 +9983,4 @@ f217caf54d	take	Ported multi-server workflowRunsAboutEverywhere preserving secre
 300d889711	take	Preserved ~/icons XIcon alongside textDirection in GlobalVoiceInputIndicator
 ec38160c7a	take	fix(web): right-to-left pull request titles keep their opening words while details load (#56547)
 0e3f80124b	take	fix(web): show WordPad pntext list bullets in RTF previews (#56558)
+3c670d8c5c	take	fix(web): right-to-left group names keep their opening words in the group icon editor (#56549)
