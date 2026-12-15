@@ -9599,3 +9599,4 @@ cbbafdc59c	take	Opt-in open threads at last message with Cold Payloads hydration
 b4740588a9	take	Filled status icons and blue Woke status; preserved PR #1159 amber input color, Hugeicons Android symbols, and ~/icons
 d199c14627	skip	Adopt-vs-Keep: kept Onicode McpAppModelContext.forThread using migration 131 scheduled_session
 33cd163de0	take	Filter older settled threads from active shell index in ThreadSearch preserving holdsEveryToken/shownInThreadCondition
+241e553367	skip	T3 Connect AgentAwarenessRelay removed in Onicode
