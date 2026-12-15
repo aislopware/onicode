@@ -1451,6 +1451,16 @@ it.effect("a Run Now whose caller goes away mid-launch still binds the launched 
             Effect.uninterruptible,
           ),
       }),
+      decorateThreadManagement: (real) => ({
+        ...real,
+        getThreadShell: (id) =>
+          id === launched
+            ? Effect.succeed({
+                projectId: ProjectId.make("project:test"),
+                deletedAt: null,
+              } as never)
+            : real.getThreadShell(id),
+      }),
     });
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
