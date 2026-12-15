@@ -4227,31 +4227,29 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // A spawned child with no turn yet would stay running. Callers hold
         // turnTerminalizationPermit so a turn/started cannot land between the check and the stop;
         // emitSubagentProviderTurnStarted interrupts a first turn that starts after it.
-        const stopUnstartedSubagents = Effect.fn("CodexAdapter.stopUnstartedSubagents")(
-          function* (
-            belongs: (parent: ActiveCodexTurnContext) => boolean,
-            completedAt: DateTime.Utc,
-          ) {
-            const active = yield* Ref.get(activeTurns);
-            const running = new Set(Array.from(active.values(), (context) => context.subagent));
-            for (const subagent of (yield* Ref.get(subagentThreads)).values()) {
-              if (typeof subagent.nextTurn === "object" && belongs(subagent.nextTurn.reopenBy))
-                subagent.nextTurn = "interrupt";
-              if (!isOrchestrationV2WorkActive(subagent.task.status)) continue;
-              const parent = subagent.parentContext;
-              if (!belongs(parent)) continue;
-              if (running.has(subagent)) continue;
+        const stopUnstartedSubagents = Effect.fn("CodexAdapter.stopUnstartedSubagents")(function* (
+          belongs: (parent: ActiveCodexTurnContext) => boolean,
+          completedAt: DateTime.Utc,
+        ) {
+          const active = yield* Ref.get(activeTurns);
+          const running = new Set(Array.from(active.values(), (context) => context.subagent));
+          for (const subagent of (yield* Ref.get(subagentThreads)).values()) {
+            if (typeof subagent.nextTurn === "object" && belongs(subagent.nextTurn.reopenBy))
               subagent.nextTurn = "interrupt";
-              // A parent still running (its Stop unconfirmed) keeps reporting its children.
-              if (active.get(parent.nativeTurnId) !== parent) {
-                yield* Ref.update(terminalizedNonCompletedNativeTurns, (current) =>
-                  new Set(current).add(parent.nativeTurnId),
-                );
-              }
-              yield* emitSubagentTaskUpdate({ subagent, status: "interrupted", completedAt });
+            if (!isOrchestrationV2WorkActive(subagent.task.status)) continue;
+            const parent = subagent.parentContext;
+            if (!belongs(parent)) continue;
+            if (running.has(subagent)) continue;
+            subagent.nextTurn = "interrupt";
+            // A parent still running (its Stop unconfirmed) keeps reporting its children.
+            if (active.get(parent.nativeTurnId) !== parent) {
+              yield* Ref.update(terminalizedNonCompletedNativeTurns, (current) =>
+                new Set(current).add(parent.nativeTurnId),
+              );
             }
-          },
-        );
+            yield* emitSubagentTaskUpdate({ subagent, status: "interrupted", completedAt });
+          }
+        });
 
         // A native child's running item is the line its parent's subagent row shows.
         const reportSubagentProgress =
@@ -4974,57 +4972,57 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return planId;
           });
 
-        const resolveCodexAttachment = Effect.fn("CodexAdapter.resolveCodexAttachment")(
-          function* (attachment: ChatAttachment) {
-            const attachmentPath = resolveAttachmentPath({
-              attachmentsDir: serverConfig.attachmentsDir,
-              attachment,
-            });
-            if (attachmentPath === null) {
-              return yield* toProtocolError(`Invalid attachment id '${attachment.id}'`);
+        const resolveCodexAttachment = Effect.fn("CodexAdapter.resolveCodexAttachment")(function* (
+          attachment: ChatAttachment,
+        ) {
+          const attachmentPath = resolveAttachmentPath({
+            attachmentsDir: serverConfig.attachmentsDir,
+            attachment,
+          });
+          if (attachmentPath === null) {
+            return yield* toProtocolError(`Invalid attachment id '${attachment.id}'`);
+          }
+          const bytes = yield* fileSystem.readFile(attachmentPath).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail: `Failed to read attachment '${attachment.id}'.`,
+                  reason: "attachment_unreadable",
+                  payload: cause,
+                }),
+            ),
+          );
+          const validated = validateImageBytes(bytes, { declaredMimeType: attachment.mimeType });
+          if (!validated.ok) {
+            if (validated.mimeType !== null) {
+              yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+                stage: "provider_prompt",
+                format: FeatureMetrics.imageFormatLabel(validated.mimeType),
+              });
             }
-            const bytes = yield* fileSystem.readFile(attachmentPath).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CODEX_PROVIDER,
-                    detail: `Failed to read attachment '${attachment.id}'.`,
-                    reason: "attachment_unreadable",
-                    payload: cause,
-                  }),
-              ),
+            yield* Effect.logWarning(
+              "Skipping corrupted inline image attachment for Codex prompt",
+              {
+                bytes: bytes.length,
+                detail: validated.detail,
+              },
             );
-            const validated = validateImageBytes(bytes, { declaredMimeType: attachment.mimeType });
-            if (!validated.ok) {
-              if (validated.mimeType !== null) {
-                yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
-                  stage: "provider_prompt",
-                  format: FeatureMetrics.imageFormatLabel(validated.mimeType),
-                });
-              }
-              yield* Effect.logWarning(
-                "Skipping corrupted inline image attachment for Codex prompt",
-                {
-                  bytes: bytes.length,
-                  detail: validated.detail,
-                },
-              );
-              return {
-                corruptedNote: formatCorruptedImageNote(
-                  attachment.name,
-                  bytes.length,
-                  validated.detail,
-                ),
-              };
-            }
             return {
-              item: {
-                type: "image" as const,
-                url: `data:${validated.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
-              } satisfies CodexSchema.V2TurnStartParams__UserInput,
+              corruptedNote: formatCorruptedImageNote(
+                attachment.name,
+                bytes.length,
+                validated.detail,
+              ),
             };
-          },
-        );
+          }
+          return {
+            item: {
+              type: "image" as const,
+              url: `data:${validated.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
+            } satisfies CodexSchema.V2TurnStartParams__UserInput,
+          };
+        });
 
         // A queued message can outlive the original file size.
         const nativeAudioBytes = Effect.fn("CodexAdapter.nativeAudioBytes")(

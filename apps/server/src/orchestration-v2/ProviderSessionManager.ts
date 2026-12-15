@@ -4246,9 +4246,7 @@ export const layerWithOptions = (
         ProviderAdapter.ProviderAdapterSessionRuntime,
         Map<ThreadId, ThreadId>
       >();
-      const nativeSubagentParentsFor = (
-        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
-      ) => {
+      const nativeSubagentParentsFor = (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) => {
         let parents = nativeSubagentParentsByRuntime.get(runtime);
         if (parents === undefined) {
           parents = new Map<ThreadId, ThreadId>();
