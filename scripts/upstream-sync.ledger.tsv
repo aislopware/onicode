@@ -9920,3 +9920,4 @@ dfb4185363	take	Wired isCodexRejectedAudioInput into Onicode corruptedMedia.ts
 41144cb8fa	take	Ported currency-symbol guard for skill token matching
 4e323609df	take	fix(web): stepping PDF zoom out from a wide Fit lands within the zoom limits (#56632)
 bd65b699cb	take	perf(shared): split plain Markdown table rows without scanning math and escapes (#56635)
+cb2754a23f	take	fix(ssh): stalled launcher input no longer blocks reconnects (#56569)
