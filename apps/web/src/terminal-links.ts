@@ -100,6 +100,12 @@ const DASH_LINE_AFTER_PATH_PATTERN =
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
+// The ` 5:0-30` that webpack and Rspack put after the module in `ERROR in ./src/a.js 5:0-30`; its
+// columns count from 0, so only the line is read.
+const WEBPACK_POSITION_AFTER_PATH_PATTERN = /^ (\d+):\d+(?:-\d+(?::\d+)?)?\s*$/u;
+// The ` 1:19  ` that Sass stack frames put between a bare path and the member, as in
+// `src/_mix.scss 1:19  m()`.
+const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
 // Prose runs an en or em dash into the next word, as in `/src/a.ts—the handler`; only the
 // filesystem can tell that from a name such as `draft—final.md`.
 const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
@@ -316,7 +322,11 @@ function collectMatches(
         ? (quotedPath !== undefined
             ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
             : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
-              (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)))
+              (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
+              (!continues && /^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
+                ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
+                : null) ??
+              POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
           )?.[1]
         : undefined;
     const candidate: TerminalLinkMatch = {

@@ -9946,3 +9946,4 @@ f2cb0959d8	take	fix(shared): preview Handlebars, Liquid, Pug, Twig, EJS and othe
 c663f4cff2	take	fix(web): keep the quote when copying rows of a quoted table (#56683)
 605ef8faf4	take	Ported RTF MACROBUTTON Unicode/brace extraction bumping DocumentText.VERSION 46->47
 a8baf36213	take	Ported ODP numbered list continuity over plain paragraphs
+3b831e89f1	take	Ported webpack/Rspack module error line extraction (with POSITION_BEFORE_MEMBER_PATTERN)
