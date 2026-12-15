@@ -9284,3 +9284,4 @@ d6f205312c	skip	Adopt-vs-Keep: Onicode already uses IDLE_SIDEBAR_SORTING_STRATEG
 cdbe14b522	take	perf(server): commit diffs open with one fewer git spawn (#55095)
 094af77839	take	Kept Onicode up.test.ts cases alongside multiline punctuation key test with ONICODE_LAN
 80eaf356b2	take	Kept IconComponent from ~/icons and showFrom handoff guard
+50f5f49385	take	Adopted upstream single-row AttemptFoldTimelineRow layout and aria-describedby cleanly
