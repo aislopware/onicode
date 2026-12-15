@@ -255,6 +255,8 @@ export const make = Effect.fn("service.server_self_update.make")(function* () {
   if (
     capability === "boot-service" &&
     launcher.protocol !== undefined &&
+    !serverConfig.dev &&
+    (mirror !== undefined || releaseBaseUrl !== undefined) &&
     managedUpdateRefusal(policy.document) === undefined
   ) {
     let staged: string | undefined;

@@ -115,7 +115,6 @@ export const SERVER_SETTINGS_SYNC = {
   providerModelPreferences: "shared",
   responseStreamingMode: "shared",
   enableProviderUpdateChecks: "shared",
-  autoUpdateProviders: "shared",
   continueThreadsAfterServerUpdate: "shared",
   speechModelId: "shared",
   speechProjectCustomWords: "shared",
@@ -184,7 +183,8 @@ export const SERVER_SETTINGS_SYNC = {
   sourceControlHosts: "split",
   observability: "split",
 
-  // Class C — Machine-local (40 fields)
+  // Class C — Machine-local (41 fields)
+  autoUpdateProviders: "local",
   worktreeCleanup: "local",
   storageCleanup: "local",
   worktreesDirectory: "local",

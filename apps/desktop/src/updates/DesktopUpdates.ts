@@ -672,6 +672,7 @@ export const make = Effect.gen(function* () {
               ? lost
               : undefined;
           if (
+            (yield* Ref.get(desktopState.quitting)) ||
             !state.enabled ||
             !(yield* Ref.get(updaterConfiguredRef)) ||
             (state.status !== "available" && retainedLost === undefined)
@@ -1244,8 +1245,11 @@ export const make = Effect.gen(function* () {
   const nowMs = DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
 
   const pollForUpdates = Effect.fn("desktop.updates.poll")(function* (poller: "startup" | "poll") {
-    yield* Ref.set(lastCheckFailedRef, false);
-    yield* checkForUpdates(poller);
+    const checked = yield* checkForUpdates(poller);
+    if (!checked) {
+      yield* Ref.set(nextPollAtRef, (yield* nowMs) + AUTO_UPDATE_RETRY_INTERVAL_MS);
+      return;
+    }
     const failed = yield* Ref.get(lastCheckFailedRef);
     yield* Ref.set(
       nextPollAtRef,

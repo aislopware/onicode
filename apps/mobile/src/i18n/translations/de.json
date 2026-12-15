@@ -13005,7 +13005,7 @@
   "af3b4e84f72a4aa4": "Noch keinem Sync-Profil beigetreten.",
   "4aa0de9665ef4c3d": "Alles ist auf dem neuesten Stand.",
   "d42a7d0c5b1c4412": [
-    "Activates at ",
+    "Wird aktiv um ",
     {
       "i": 1,
       "v": "v"
@@ -13185,7 +13185,7 @@
   "c0cc373effe52208": "Sync durch Richtlinie deaktiviert",
   "acb97b92bf18b75a": "Noch kein anderer verbundener Rechner gehört zu einem Sync-Profil. Erstelle oben eines oder verbinde einen bereits synchronisierten Rechner.",
   "04927aa3f1bac276": [
-    "Last synced ",
+    "Zuletzt synchronisiert ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -13193,7 +13193,7 @@
   ],
   "0767804d4d298a90": "Noch nicht abgeglichen",
   "423b06c27c80dc99": [
-    "Last seen ",
+    "Zuletzt gesehen ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -13202,14 +13202,14 @@
   "2ad6112356ca5163": "Aktueller Host",
   "1f1e039fb20e2faa": "Nie direkt synchronisiert",
   "d463df8214577560": [
-    "Last relay sync ",
+    "Letzter Relay-Sync ",
     {
       "t": "RelativeTime",
       "i": 1
     }
   ],
   "174fc0be5b71bbfe": [
-    "Next ",
+    "Nächster ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -13355,7 +13355,7 @@
   ],
   "67cfa7877cd088c2": ["Künftige Updates von ", ["origin"], " automatisch akzeptieren"],
   "05afc406d3c0da1e": [
-    "From ",
+    "Von ",
     {
       "i": 1,
       "v": "v"

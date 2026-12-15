@@ -137,7 +137,7 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
   // A bare number names a PR in the project's own repository.
   const inputRepository =
     input.repository ??
-    (project?.repositoryIdentity != null
+    (input.host === undefined && project?.repositoryIdentity != null
       ? (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined)
       : undefined);
   if (inputRepository === undefined || input.number === undefined) {

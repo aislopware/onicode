@@ -12922,7 +12922,7 @@
   "af3b4e84f72a4aa4": "Inte ansluten till någon synkprofil ännu.",
   "4aa0de9665ef4c3d": "Allt är uppdaterat.",
   "d42a7d0c5b1c4412": [
-    "Activates at ",
+    "Aktiveras kl. ",
     {
       "i": 1,
       "v": "v"
@@ -13097,7 +13097,7 @@
   "c0cc373effe52208": "Synk inaktiverad av policy",
   "acb97b92bf18b75a": "Ingen annan ansluten dator tillhör någon synkprofil ännu. Skapa en ovan eller anslut en redan synkad dator.",
   "04927aa3f1bac276": [
-    "Last synced ",
+    "Senast synkad ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -13105,7 +13105,7 @@
   ],
   "0767804d4d298a90": "Inte avstämd ännu",
   "423b06c27c80dc99": [
-    "Last seen ",
+    "Senast sedd ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -13114,14 +13114,14 @@
   "2ad6112356ca5163": "Aktuell värd",
   "1f1e039fb20e2faa": "Aldrig direkt synkad",
   "d463df8214577560": [
-    "Last relay sync ",
+    "Senaste reläsynk ",
     {
       "t": "RelativeTime",
       "i": 1
     }
   ],
   "174fc0be5b71bbfe": [
-    "Next ",
+    "Nästa ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -13267,7 +13267,7 @@
   ],
   "67cfa7877cd088c2": ["Acceptera framtida uppdateringar från ", ["origin"], " automatiskt"],
   "05afc406d3c0da1e": [
-    "From ",
+    "Från ",
     {
       "i": 1,
       "v": "v"

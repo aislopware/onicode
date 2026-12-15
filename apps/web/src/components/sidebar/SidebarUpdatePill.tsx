@@ -189,9 +189,9 @@ export async function downloadLocalUpdate(
 ): Promise<string | null> {
   try {
     const result = await bridge.downloadUpdate();
-    const actionError = getDesktopUpdateActionError(result);
-    if (actionError)
-      reportError((await getMessages())(msg("Could not download update")), actionError);
+    const m = await getMessages();
+    const actionError = getDesktopUpdateActionError(result, undefined, m);
+    if (actionError) reportError(m(msg("Could not download update")), actionError);
     return result.completed ? getDesktopUpdateDownloadedVersion(result.state) : null;
   } catch (error) {
     const m = await getMessages();
@@ -222,13 +222,14 @@ async function installLocalUpdate(
       );
       return false;
     }
-    const actionError = getDesktopUpdateActionError(result, expectedVersion);
+    const m = await getMessages();
+    const actionError = getDesktopUpdateActionError(result, expectedVersion, m);
     if (!actionError) {
       markDesktopUpdateRestarting(result.state.downloadedVersion);
       return true;
     }
     markDesktopUpdateRestarting(null);
-    reportError((await getMessages())(msg("Could not install update")), actionError);
+    reportError(m(msg("Could not install update")), actionError);
     return false;
   } catch (error) {
     markDesktopUpdateRestarting(null);

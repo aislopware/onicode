@@ -14275,7 +14275,7 @@
   "af3b4e84f72a4aa4": "Nie dołączono jeszcze do profilu synchronizacji.",
   "4aa0de9665ef4c3d": "Wszystko jest aktualne.",
   "d42a7d0c5b1c4412": [
-    "Activates at ",
+    "Aktywuje się o ",
     {
       "i": 1,
       "v": "v"
@@ -14460,7 +14460,7 @@
   "c0cc373effe52208": "Synchronizacja wyłączona przez politykę",
   "acb97b92bf18b75a": "Żaden inny połączony komputer nie należy jeszcze do profilu synchronizacji. Utwórz go powyżej lub połącz już zsynchronizowany komputer.",
   "04927aa3f1bac276": [
-    "Last synced ",
+    "Ostatnia synchronizacja ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -14468,7 +14468,7 @@
   ],
   "0767804d4d298a90": "Jeszcze nie uzgodniono",
   "423b06c27c80dc99": [
-    "Last seen ",
+    "Ostatnio widziano ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -14477,14 +14477,14 @@
   "2ad6112356ca5163": "Bieżący host",
   "1f1e039fb20e2faa": "Nigdy nie synchronizowano bezpośrednio",
   "d463df8214577560": [
-    "Last relay sync ",
+    "Ostatnia synchronizacja przekaźnika ",
     {
       "t": "RelativeTime",
       "i": 1
     }
   ],
   "174fc0be5b71bbfe": [
-    "Next ",
+    "Następne ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -14630,13 +14630,12 @@
   ],
   "67cfa7877cd088c2": ["Automatycznie akceptuj przyszłe aktualizacje z ", ["origin"]],
   "05afc406d3c0da1e": [
-    "From ",
+    "Z ",
     {
       "i": 1,
       "v": "v"
     },
-    " ·",
-    " ",
+    " · ",
     {
       "t": "RelativeTime",
       "i": 2

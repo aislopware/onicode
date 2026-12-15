@@ -13025,7 +13025,7 @@
   "af3b4e84f72a4aa4": "Todavía no se ha unido a un perfil de sincronización.",
   "4aa0de9665ef4c3d": "Todo está al día.",
   "d42a7d0c5b1c4412": [
-    "Activates at ",
+    "Se activa a las ",
     {
       "i": 1,
       "v": "v"
@@ -13210,7 +13210,7 @@
   "c0cc373effe52208": "Sincronización desactivada por política",
   "acb97b92bf18b75a": "Ninguna otra máquina conectada pertenece todavía a un perfil de sincronización. Crea uno arriba o conecta una máquina ya sincronizada.",
   "04927aa3f1bac276": [
-    "Last synced ",
+    "Última sincronización ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -13218,7 +13218,7 @@
   ],
   "0767804d4d298a90": "Aún no reconciliado",
   "423b06c27c80dc99": [
-    "Last seen ",
+    "Visto por última vez ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -13227,14 +13227,14 @@
   "2ad6112356ca5163": "Host actual",
   "1f1e039fb20e2faa": "Nunca sincronizado directamente",
   "d463df8214577560": [
-    "Last relay sync ",
+    "Última sincronización por relay ",
     {
       "t": "RelativeTime",
       "i": 1
     }
   ],
   "174fc0be5b71bbfe": [
-    "Next ",
+    "Próxima ",
     {
       "t": "RelativeTime",
       "i": 1
@@ -13376,7 +13376,7 @@
   ],
   "67cfa7877cd088c2": ["Aceptar automáticamente futuras actualizaciones de ", ["origin"]],
   "05afc406d3c0da1e": [
-    "From ",
+    "De ",
     {
       "i": 1,
       "v": "v"
