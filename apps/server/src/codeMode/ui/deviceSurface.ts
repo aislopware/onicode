@@ -148,7 +148,7 @@ export const DEVICE_INPUTS = {
       IosDiagOp,
       Opt(
         Schema.Struct({
-          out: Opt(Schema.String),
+          out: Opt(TrimmedNonEmptyString),
           deviceId: Opt(Schema.String),
           hostId: Opt(Schema.String),
         }),
@@ -267,10 +267,10 @@ const KeyboardArgs = Schema.Struct({
   action: Opt(Schema.Literals(["status", "dismiss", "enter", "return"])),
 });
 const DebugSymbolsArgs = Schema.Struct({
-  artifact: Schema.String,
-  dsym: Opt(Schema.String),
-  searchPath: Opt(Schema.String),
-  out: Opt(Schema.String),
+  artifact: TrimmedNonEmptyString,
+  dsym: Opt(TrimmedNonEmptyString),
+  searchPath: Opt(TrimmedNonEmptyString),
+  out: Opt(TrimmedNonEmptyString),
 }).check(
   Schema.makeFilter((args) =>
     args.dsym !== undefined || args.searchPath !== undefined

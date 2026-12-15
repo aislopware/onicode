@@ -9,35 +9,40 @@ All workflows below are headless, scriptable, and emit raw structured data (JSON
 
 ## Weapon Matrix
 
-| Symptom                        | Physical iOS (Farm)                                                                | vphone (Farm)                                                                              | iOS Simulator                                                    | Android (Real / Emu)                                            |
-| ------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | --------------------------------------------------------------- |
-| Live FPS / GPU                 | `device.iosDiag({ op: "fps" \| "graphics" })` or `farm ios fps`                    | `device.iosDiag({ op: "fps" \| "graphics" })` (real 53–60 FPS)                             | `device.command.perf({ area: "frames" })`                        | `device.command.perf({ area: "frames" })` (`gfxinfo`)           |
-| Frame timelines & hitches      | `perf trace --kind xctrace --template "Animation Hitches"`                         | Same + export `display-surface-queue`, `metal-command-buffer-completed`, `potential-hangs` | Same                                                             | `perf trace --kind perfetto` -> `trace_processor` SQL           |
-| Native CPU callstacks          | `perf cpu profile --kind xctrace --template "Time Profiler"`                       | Same                                                                                       | Same                                                             | `perf cpu profile --kind simpleperf`                            |
-| Native memory / leaks          | `device.iosDiag({ op: "memgraph", bundle_id }, { out })` -> `vmmap`/`heap`/`leaks` | Same (`devicectl`/`dvt`)                                                                   | `perf memory snapshot --kind memgraph` -> `vmmap`/`heap`/`leaks` | `perf memory snapshot --kind android-hprof` -> `shark-cli`      |
-| Process CPU/RAM/disk/power     | `device.iosDiag({ op: "sysmon" })` / `vm_regions`                                  | Same                                                                                       | `perf memory sample`                                             | `farm adb -- shell dumpsys meminfo <pkg>`                       |
-| Startup / dynamic loader       | `device.iosDiag({ op: "dyld_metrics", bundle_id })` + `xctrace "App Launch"`       | Same                                                                                       | `xctrace "App Launch"`                                           | `perfetto` + `INCLUDE PERFETTO MODULE android.startup.startups` |
-| Crash reports & symbolication  | `iosDiag crash_list` -> `crash_pull` -> `device.command.debugSymbols`              | Same                                                                                       | `~/Library/Logs/DiagnosticReports` -> `debugSymbols`             | `farm adb -- shell dumpsys dropbox --print` / `logcat -b crash` |
-| App sandbox DB/plist/MMKV      | `iosDiag container_list` -> `container_pull` -> `sqlite3`/`plutil`                 | Same                                                                                       | `simctl get_app_container`                                       | `farm adb -- shell run-as <pkg> ...`                            |
-| HTTPS traffic (zero-MITM)      | `perf trace --kind xctrace --template Network` -> `xctrace export --har`           | Same                                                                                       | `device.command.network()`                                       | `device.command.network()` or `mitmdump`                        |
-| Network / Thermal / OOM stress | `iosDiag condition_list\|set\|clear`, `memory_warning`                             | Same                                                                                       | `simctl` / `settings`                                            | `farm adb -- shell am send-trim-memory`                         |
-| React renders & Hermes heap    | `agent-device react-devtools` + `agent-device cdp` + `device.command.metroReload`  | Same                                                                                       | Same                                                             | Same (`farm adb -- reverse tcp:8081 tcp:8081`)                  |
+| Symptom                        | Physical iOS (Farm)                                                                  | vphone (Farm)                                                                              | iOS Simulator                                                    | Android (Real / Emu)                                              |
+| ------------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Live FPS / GPU                 | `device.iosDiag({ op: "fps" \| "graphics" })` or `farm ios fps`                      | `device.iosDiag({ op: "fps" \| "graphics" })` (real 53–60 FPS)                             | `device.command.perf({ area: "frames" })`                        | `device.command.perf({ area: "frames" })` (`gfxinfo`)             |
+| Frame timelines & hitches      | `perf trace start\|stop --kind xctrace --template "Animation Hitches"`               | Same + export `display-surface-queue`, `metal-command-buffer-completed`, `potential-hangs` | Same                                                             | `perf trace start\|stop --kind perfetto` -> `trace_processor` SQL |
+| Native CPU callstacks          | `perf cpu profile start\|stop\|report --kind xctrace --template "Time Profiler"`     | Same                                                                                       | Same                                                             | `perf cpu profile start\|stop\|report --kind simpleperf`          |
+| Native memory / leaks          | `device.iosDiag({ op: "memgraph", bundle_id }, { out })` -> `vmmap`/`heap`/`leaks`   | Same (`devicectl`/`dvt`)                                                                   | `perf memory snapshot --kind memgraph` -> `vmmap`/`heap`/`leaks` | `perf memory snapshot --kind android-hprof` -> `shark-cli`        |
+| Process CPU/RAM/disk/power     | `device.iosDiag({ op: "sysmon" })` / `vm_regions`                                    | Same                                                                                       | `perf memory sample`                                             | `farm adb -- shell dumpsys meminfo <pkg>`                         |
+| Startup / dynamic loader       | `device.iosDiag({ op: "dyld_metrics", bundle_id })` + `xctrace "App Launch"`         | Same                                                                                       | `xctrace "App Launch"`                                           | `perfetto` + `INCLUDE PERFETTO MODULE android.startup.startups`   |
+| Crash reports & symbolication  | `iosDiag crash_list` -> `crash_pull` -> `device.command.debugSymbols`                | Same                                                                                       | `~/Library/Logs/DiagnosticReports` -> `debugSymbols`             | `farm adb -- shell dumpsys dropbox --print` / `logcat -b crash`   |
+| App sandbox DB/plist/MMKV      | `iosDiag container_list` -> `container_pull` -> `sqlite3`/`plutil`                   | Same                                                                                       | `simctl get_app_container`                                       | `farm adb -- shell run-as <pkg> ...`                              |
+| HTTPS traffic (zero-MITM)      | `perf trace start\|stop --kind xctrace --template Network` -> `xctrace export --har` | Same                                                                                       | `device.command.network()`                                       | `device.command.network()` or `mitmdump`                          |
+| Network / Thermal / OOM stress | `iosDiag condition_list\|set\|clear`, `memory_warning`                               | Same                                                                                       | `simctl` / `settings`                                            | `farm adb -- shell am send-trim-memory`                           |
+| React renders & Hermes heap    | `agent-device react-devtools` + `agent-device cdp` + `device.command.metroReload`    | Same                                                                                       | Same                                                             | Same (`farm adb -- reverse tcp:8081 tcp:8081`)                    |
 
 ## Concurrent Telemetry + Interaction (Code Mode)
 
-Read-only `device.iosDiag` ops (`fps`, `graphics`, `sysmon`, `processes`, `memgraph`, `dyld_metrics`, `vm_regions`, `crash_list`, `container_list`, `condition_list`) do **not** lock the UI gesture lane. Capture telemetry during an interaction in one script:
+`device.iosDiag` runs on Device Farm physical iPhones and `vphone` VMs (not iOS Simulators or local hosts). Read-only ops (`fps`, `graphics`, `sysmon`, `processes`, `memgraph`, `dyld_metrics`, `vm_regions`, `crash_list`, `crash_pull`, `container_list`, `container_pull`, `condition_list`) do **not** lock the UI gesture lane.
+
+`graphics` already includes `CoreAnimationFramesPerSecond` alongside GPU utilization, so prefer running one stream rather than opening `fps` and `graphics` simultaneously. Because DVT needs ~3s to open the userspace RSD tunnel before emitting samples, delay the interaction or drive it across the capture window:
 
 ```ts
-const [fps, gpu] = await Promise.all([
-  device.iosDiag({ op: "fps", duration_secs: 6 }),
-  device.iosDiag({ op: "graphics", duration_secs: 6 }),
-  device.command.scroll({ direction: "down", pixels: 1800, durationMs: 400 }),
+const [gpu] = await Promise.all([
+  device.iosDiag({ op: "graphics", duration_secs: 8 }),
+  (async () => {
+    await Bun.sleep(3500);
+    for (let i = 0; i < 4; i++) {
+      await device.command.scroll({ direction: "down", pixels: 1200, durationMs: 400 });
+    }
+  })(),
 ]);
-// fps.data -> [{ fps: 59, timestamp: "..." }, ...]
 // gpu.data -> [{ "Device Utilization %": ..., "CoreAnimationFramesPerSecond": ... }, ...]
 ```
 
-Mutating `iosDiag` ops (`condition_set`, `condition_clear`, `memory_warning`) hold the device lane and invalidate cached screen snapshots. Induced conditions auto-clear when the lease ends; still call `condition_clear` immediately after the test step.
+Mutating `iosDiag` ops (`condition_set`, `condition_clear`, `memory_warning`) hold the device lane and invalidate cached screen snapshots. Always call `condition_clear` immediately after the test step (the farm agent also clears tracked holders on lease release and shutdown).
 
 ## iOS: `xctrace` Extraction & vphone Rules
 
@@ -65,7 +70,7 @@ Mutating `iosDiag` ops (`condition_set`, `condition_clear`, `memory_warning`) ho
 
 ## iOS: Real-Device Memory Graphs & Crash Symbolication
 
-`agent-device perf memory snapshot --kind memgraph` supports iOS Simulators only. On physical iPhones and vphone, pull `.memgraph` through `iosDiag` and dissect locally with Apple's native tools:
+`agent-device perf memory snapshot --kind memgraph` supports iOS Simulators only. On physical iPhones and vphone, `memgraph`, `dyld_metrics`, and `vm_regions` require a development-signed build (`get-task-allow`), and **`memgraph` suspends the target process while capturing** (do not drive UI interactions concurrently):
 
 ```ts
 await device.iosDiag({ op: "memgraph", bundle_id: "com.example.app" }, { out: "./app.memgraph" });
@@ -158,19 +163,30 @@ agent-device react-devtools profile stop --json
 agent-device react-devtools profile report --json
 agent-device react-devtools errors --json
 
-# Hermes JS heap leak triplet (baseline -> action -> GC -> diff -> retainers)
-agent-device cdp memory snapshot leak-triplet --json
-agent-device cdp memory allocation start --json
-# ... drive interaction ...
-agent-device cdp memory allocation hotspots --json
-agent-device cdp runtime eval "globalThis.__DEV__" --json
+# Hermes JS heap leak triplet (put outer --json before `cdp` when needed)
+agent-device cdp target list --url http://127.0.0.1:8081
+agent-device cdp target select <target-id>
+agent-device cdp memory snapshot capture --name baseline --gc
+# ... drive suspected leaking action ...
+agent-device cdp memory snapshot capture --name after-action --gc
+# ... navigate back / trigger cleanup ...
+agent-device cdp memory snapshot capture --name cleanup --gc
+agent-device cdp memory snapshot leak-triplet --baseline ms_1 --action ms_2 --cleanup ms_3 --limit 10
+agent-device cdp memory snapshot retainers --snapshot ms_3 --id <node-id> --depth 8 --limit 10
+
+# Allocation hotspots & targeted JS eval
+agent-device cdp memory allocation start --name flow --interval 32768 --stack-depth 32
+# ... drive flow ...
+agent-device cdp memory allocation stop
+agent-device cdp memory allocation hotspots --limit 10
+agent-device cdp runtime eval --expr 'globalThis.__DEV__' --await
 ```
 
 Reload JS bundle cleanly mid-session via `await device.command.metroReload()`.
 
 ## Farm CLI Equivalent (`farm ios`)
 
-When scripting outside Code Mode against a leased Farm iOS device (`FARM_LEASE` or active lease):
+When scripting outside Code Mode against a leased Farm iOS device (`FARM_LEASE` or active iOS lease; pass `-o -` to stream binary to stdout):
 
 ```bash
 farm ios fps -d 5

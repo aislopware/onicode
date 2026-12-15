@@ -218,7 +218,9 @@ export const deviceFailure = (
     case "DeviceActionUnavailableError": {
       const hint =
         error.reason === "unsupported"
-          ? "This Device panel action is host-only on this target. Use device.command.* (e.g. device.command.settings, device.command.rotate, or device.command.deepLink) instead."
+          ? error.operation.startsWith("iosDiag:")
+            ? "iOS diagnostics require a physical iOS device or vphone on a Device Farm host. For iOS Simulators, use simctl or device.command.perf."
+            : "This Device panel action is host-only on this target. Use device.command.* (e.g. device.command.settings, device.command.rotate, or device.command.deepLink) instead."
           : "Re-run device support setup in the Device panel to install the missing helper.";
       return oniError("unavailable", error.message, {
         reason: error.reason,

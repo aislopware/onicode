@@ -1,8 +1,10 @@
-import type { IosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
+import { IosDiagOp, isBinaryIosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Stdio from "effect/Stdio";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
@@ -40,12 +42,23 @@ const durationFlag = Flag.Int("duration").pipe(
   Flag.withDescription("Capture duration in seconds (1-60, default 5)"),
 );
 
+const decodeIosDiagOp = Schema.decodeEffect(IosDiagOp);
+
 const requireTarget = (
   pid: Option.Option<number>,
   bundle: Option.Option<string>,
 ): Effect.Effect<{ readonly pid?: number; readonly bundle_id?: string }, FarmCliError> => {
   const p = Option.getOrUndefined(pid);
   const b = Option.getOrUndefined(bundle);
+  if (p !== undefined && b !== undefined) {
+    return Effect.fail(
+      new FarmCliError({
+        code: "INVALID_ARGUMENTS",
+        reason: "pass either --pid or --bundle, not both",
+        exitCode: 2,
+      }),
+    );
+  }
   if (p === undefined && b === undefined) {
     return Effect.fail(
       new FarmCliError({
@@ -63,18 +76,41 @@ const requireTarget = (
 
 const runDiag = Effect.fn("Command.ios.runDiag")(function* (
   leaseOpt: Option.Option<string>,
-  op: IosDiagOp,
+  rawOp: IosDiagOp,
   outOpt?: Option.Option<string>,
 ) {
+  const op = yield* decodeIosDiagOp(rawOp).pipe(
+    Effect.mapError(
+      (error) =>
+        new FarmCliError({
+          code: "INVALID_ARGUMENTS",
+          reason: `invalid iOS diagnostic arguments: ${error.message}`,
+          exitCode: 2,
+        }),
+    ),
+  );
+  const outPath = outOpt === undefined ? undefined : Option.getOrUndefined(outOpt);
+  if (outPath === undefined && isBinaryIosDiagOp(op)) {
+    const stdio = yield* Stdio.Stdio;
+    const stdoutIsTty = yield* stdio.stdoutIsTerminal;
+    if (stdoutIsTty) {
+      return yield* new FarmCliError({
+        code: "INVALID_ARGUMENTS",
+        reason: `refusing to write raw binary (${op.op}) to a terminal; pass -o <path> or -o -`,
+        exitCode: 2,
+      });
+    }
+  }
+
   const flags = yield* GlobalFlags;
   const { client } = yield* makeResolvedClient(flags);
   const lease = yield* resolveActiveLease(client, {
     leaseId: Option.getOrUndefined(leaseOpt),
+    platform: "ios",
   });
   const result = yield* client.leaseIosDiag(lease.id, op);
-  const outPath = outOpt === undefined ? undefined : Option.getOrUndefined(outOpt);
 
-  if (outPath !== undefined) {
+  if (outPath !== undefined && outPath !== "-") {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parent = path.dirname(outPath);

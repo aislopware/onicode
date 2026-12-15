@@ -1107,9 +1107,27 @@ describe("Hub end-to-end flow", () => {
                     return;
                   }
                   if (msg.kind.op.op === "memgraph") {
-                    ws.send(Buffer.from([0x4d, 0x47, 0x01, 0x02]), { binary: true }, () =>
-                      ws.close(1000, ""),
+                    ws.send(Buffer.from([0x4d, 0x47, 0x01, 0x02]), { binary: true }, () => {
+                      ws.send(JSON.stringify({ eof: true, bytes: 4 }), { binary: false }, () =>
+                        ws.close(1000, ""),
+                      );
+                    });
+                    return;
+                  }
+                  if (msg.kind.op.op === "processes") {
+                    // Partial bytes followed by abnormal 1011 close must fail with 502, never 200.
+                    ws.send(Buffer.from('{"partial":', "utf8"), { binary: true }, () =>
+                      ws.close(1011, "mid-stream crash"),
                     );
+                    return;
+                  }
+                  if (msg.kind.op.op === "crash_list") {
+                    // Mismatched EOF byte count must fail with 502 truncation error.
+                    ws.send(Buffer.from("{}", "utf8"), { binary: true }, () => {
+                      ws.send(JSON.stringify({ eof: true, bytes: 999 }), { binary: false }, () =>
+                        ws.close(1000, ""),
+                      );
+                    });
                     return;
                   }
                   ws.close(1011, "device locked");
@@ -1223,6 +1241,44 @@ describe("Hub end-to-end flow", () => {
           };
           expect(failBody.code).toBe("IOS_DIAG_FAILED");
           expect(failBody.error).toContain("device locked");
+
+          // Mid-stream abnormal close after partial bytes returns 502, never truncated 200 OK.
+          const partialFailResp = yield* Effect.promise(() =>
+            fetch(`${base}/v1/leases/${iosLease.id}/ios/diag`, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${adminTok}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ op: "processes" }),
+            }),
+          );
+          expect(partialFailResp.status).toBe(502);
+          const partialBody = (yield* Effect.promise(() => partialFailResp.json())) as {
+            code: string;
+            error: string;
+          };
+          expect(partialBody.code).toBe("IOS_DIAG_FAILED");
+          expect(partialBody.error).toContain("mid-stream crash");
+
+          // Truncated EOF trailer mismatch also returns 502 IOS_DIAG_FAILED.
+          const truncResp = yield* Effect.promise(() =>
+            fetch(`${base}/v1/leases/${iosLease.id}/ios/diag`, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${adminTok}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ op: "crash_list" }),
+            }),
+          );
+          expect(truncResp.status).toBe(502);
+          const truncBody = (yield* Effect.promise(() => truncResp.json())) as {
+            code: string;
+            error: string;
+          };
+          expect(truncBody.code).toBe("IOS_DIAG_FAILED");
+          expect(truncBody.error).toContain("truncated");
 
           // Invalid path traversal op rejected with 400 INVALID_IOS_DIAG_OP.
           const badResp = yield* Effect.promise(() =>

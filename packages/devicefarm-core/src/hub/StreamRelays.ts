@@ -27,6 +27,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { LeaseSignals } from "./LeaseSignals.ts";
@@ -38,7 +39,16 @@ export const MAX_LOGS_BYTES = 1 << 20;
 const SCREENSHOT_TIMEOUT = Duration.seconds(45);
 const LOGS_TIMEOUT = Duration.seconds(30);
 const IOS_DIAG_TIMEOUT = Duration.seconds(120);
+const IOS_DIAG_LARGE_TIMEOUT = Duration.seconds(180);
+const IOS_DIAG_CLOSE_WAIT = Duration.millis(500);
 const VIDEO_QUEUE_CAPACITY = 8;
+
+const decodeIosDiagEof = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ eof: Schema.Literal(true), bytes: Schema.Int })),
+);
+
+const iosDiagTimeout = (op: IosDiagOp): Duration.Duration =>
+  op.op === "memgraph" || op.op === "container_pull" ? IOS_DIAG_LARGE_TIMEOUT : IOS_DIAG_TIMEOUT;
 const MJPEG_QUEUE_CAPACITY = 8;
 const MAX_CONTROL_QUEUE_HARD_CAP = 64;
 
@@ -358,8 +368,14 @@ export class StreamRelays extends Context.Service<
             op,
           })
           .pipe(
-            Effect.mapError(
-              (err) => new FarmBadGateway({ error: err.message, code: "AGENT_OFFLINE" }),
+            Effect.mapError((err) =>
+              err.reason === "timeout"
+                ? new FarmBadGateway({
+                    error:
+                      "agent did not open ios_diag stream in time (upgrade the farm agent to support iOS diagnostics)",
+                    code: "STREAM_UNAVAILABLE",
+                  })
+                : new FarmBadGateway({ error: err.message, code: "AGENT_OFFLINE" }),
             ),
           );
         if (!(yield* signals.isActive(lease.id))) {
@@ -370,10 +386,18 @@ export class StreamRelays extends Context.Service<
         const chunks: Array<Uint8Array> = [];
         let total = 0;
         let overflowed = false;
+        let expectedBytes: number | undefined;
         const collect = Effect.gen(function* () {
           while (true) {
             const msg = yield* Queue.take(ws.messages).pipe(Effect.option);
             if (Option.isNone(msg)) break;
+            if (msg.value._tag === "Text") {
+              const trailer = yield* Effect.option(decodeIosDiagEof(msg.value.text));
+              if (Option.isSome(trailer)) {
+                expectedBytes = trailer.value.bytes;
+                continue;
+              }
+            }
             const bytes =
               msg.value._tag === "Binary" ? msg.value.data : utf8Encoder.encode(msg.value.text);
             if (total + bytes.byteLength > IOS_DIAG_MAX_BYTES) {
@@ -386,7 +410,7 @@ export class StreamRelays extends Context.Service<
         });
         const outcome = yield* signals
           .whileActive(lease.id, collect)
-          .pipe(Effect.timeoutOption(IOS_DIAG_TIMEOUT), Effect.ensuring(ws.close(1000, "")));
+          .pipe(Effect.timeoutOption(iosDiagTimeout(op)), Effect.ensuring(ws.close(1000, "")));
 
         if (Option.isNone(outcome)) {
           return yield* new FarmGatewayTimeout({
@@ -403,18 +427,21 @@ export class StreamRelays extends Context.Service<
             code: "IOS_DIAG_TOO_LARGE",
           });
         }
-        if (total === 0) {
-          const closed = yield* Deferred.poll(ws.closed);
-          if (Option.isSome(closed)) {
-            const info = yield* closed.value;
-            if (info.code !== 1000) {
-              return yield* new FarmBadGateway({
-                error:
-                  info.reason !== "" ? info.reason : `iOS diagnostic stream closed (${info.code})`,
-                code: "IOS_DIAG_FAILED",
-              });
-            }
-          }
+        const closeInfo = yield* Deferred.await(ws.closed).pipe(
+          Effect.timeoutOption(IOS_DIAG_CLOSE_WAIT),
+        );
+        if (Option.isSome(closeInfo) && closeInfo.value.code !== 1000) {
+          const info = closeInfo.value;
+          return yield* new FarmBadGateway({
+            error: info.reason !== "" ? info.reason : `iOS diagnostic stream closed (${info.code})`,
+            code: "IOS_DIAG_FAILED",
+          });
+        }
+        if (expectedBytes !== undefined && expectedBytes !== total) {
+          return yield* new FarmBadGateway({
+            error: `iOS diagnostic '${op.op}' truncated (received ${total} of ${expectedBytes} bytes)`,
+            code: "IOS_DIAG_FAILED",
+          });
         }
         return concatBytes(chunks, total);
       });

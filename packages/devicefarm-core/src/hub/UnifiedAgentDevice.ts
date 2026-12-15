@@ -564,13 +564,15 @@ export class UnifiedAgentDevice extends Context.Service<
           const adAgents = (yield* registry.agentStatuses).filter(
             (agent) => agent.capabilities.agent_device,
           );
-          const capabilities =
-            adAgents.length > 0 &&
-            adAgents.every(
-              (agent) => agentDeviceHealthCapabilities(agent.agent_device_version).length > 1,
-            )
-              ? agentDeviceHealthCapabilities(adAgents[0]?.agent_device_version)
-              : [CHECKED_RPC_CAPABILITY];
+          let capabilities: ReadonlyArray<string> = [CHECKED_RPC_CAPABILITY];
+          if (adAgents.length > 0) {
+            const sets = adAgents.map(
+              (agent) => new Set(agentDeviceHealthCapabilities(agent.agent_device_version)),
+            );
+            const first = agentDeviceHealthCapabilities(adAgents[0]?.agent_device_version);
+            capabilities = first.filter((cap) => sets.every((set) => set.has(cap)));
+            if (capabilities.length === 0) capabilities = [CHECKED_RPC_CAPABILITY];
+          }
           return jsonResponse({
             ok: true,
             service: "agent-device-proxy",

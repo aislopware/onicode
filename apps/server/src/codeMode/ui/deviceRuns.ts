@@ -845,10 +845,10 @@ export const makeRuns = Effect.gen(function* () {
       const session = yield* pick(ctx, on);
       const outPath =
         options?.out === undefined ? undefined : yield* codeModeScriptPath(ctx, options.out);
-      if (op.op === "memgraph" && outPath === undefined) {
+      if ((op.op === "memgraph" || op.op === "container_pull") && outPath === undefined) {
         return yield* oniError(
           "invalid_arguments",
-          "iOS memgraph capture returns binary data; pass { out: './app.memgraph' }.",
+          `iOS '${op.op}' returns raw file/binary data; pass { out: './path' }.`,
           { reason: "missing_out_path" },
         );
       }

@@ -23,6 +23,7 @@ import type {
   DriverKind,
   HostHealth as HostHealthWire,
 } from "@onicode/devicefarm-contracts/domain";
+import { isMutatingIosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
 import { isPng, parseImageDimensions } from "@onicode/devicefarm-contracts/serveSim";
 
 import * as AdbBridge from "../adb/AdbBridge.ts";
@@ -451,7 +452,7 @@ export const runConfig = Effect.fn("Agent.runConfig")(function* (
     resolveDevice,
     driverFor: (kind) => drivers.get(kind),
     agentDevice,
-    onRelease: (device) => iosDiag.clearConditionForDevice(device),
+    onRelease: (deviceId, device) => iosDiag.clearConditionForDeviceId(deviceId, device),
   });
 
   const workFibers = yield* FiberSet.make();
@@ -595,7 +596,23 @@ export const runConfig = Effect.fn("Agent.runConfig")(function* (
         return;
       }
       case "ios_diag": {
-        yield* StreamServer.serveIosDiag(ws, iosDiag.run(device, kind.op));
+        const execDiag = isMutatingIosDiagOp(kind.op)
+          ? leaseManager.deviceLocks.withPermit(
+              device.id,
+              Effect.gen(function* () {
+                if (!leaseManager.isLeaseActive(kind.lease_id, device.id)) {
+                  return yield* driverError(
+                    effectiveDriver(device),
+                    `ios_diag:${kind.op.op}`,
+                    device,
+                    `lease ${kind.lease_id} is no longer active`,
+                  );
+                }
+                return yield* iosDiag.run(device, kind.op);
+              }),
+            )
+          : iosDiag.run(device, kind.op);
+        yield* StreamServer.serveIosDiag(ws, execDiag);
         return;
       }
     }

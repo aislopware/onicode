@@ -399,6 +399,11 @@ const SCROLL_DECODE = Schema.decodeUnknownExit(
     .inputSchema as Schema.Codec<unknown>,
 );
 
+const IOS_DIAG_DECODE = Schema.decodeExit(
+  DEVICE_SURFACE.ops.find((row) => row.op === "device.iosDiag")!
+    .inputSchema as Schema.Codec<unknown>,
+);
+
 const COMMAND_DECODERS = DEVICE_SURFACE.ops
   .filter((row) => row.op.startsWith("device.command."))
   .map((row) => [row.op, Schema.decodeExit(row.inputSchema as Schema.Codec<unknown>)] as const);
@@ -566,6 +571,18 @@ describe("deviceRuns", () => {
         decodeOf("device.command.debugSymbols")({ args: [{ artifact: "./crash.ips" }] }),
       ),
     ).toBe(true);
+    expect(
+      Exit.isFailure(
+        decodeOf("device.command.debugSymbols")({ args: [{ artifact: "   ", dsym: "./a.dSYM" }] }),
+      ),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(
+        IOS_DIAG_DECODE({
+          args: [{ op: "memgraph", bundle_id: "com.onicode.dev" }, { out: "   " }],
+        }),
+      ),
+    ).toBe(true);
   });
 
   it.effect(
@@ -601,12 +618,16 @@ describe("deviceRuns", () => {
           yield* run(runs, "device.iosDiag", [{ op: "condition_clear" }]);
           expect(harness.lanes).toHaveLength(2);
 
-          // Binary memgraph without `out` fails fast before calling DeviceService.
+          // Binary memgraph & container_pull without `out` fail fast before calling DeviceService.
           const beforeCalls = harness.iosDiagCalls.length;
           const memExit = yield* run(runs, "device.iosDiag", [
             { op: "memgraph", bundle_id: "com.onicode.dev" },
           ]).pipe(Effect.exit);
           expect(failure(memExit).code).toBe("invalid_arguments");
+          const containerExit = yield* run(runs, "device.iosDiag", [
+            { op: "container_pull", bundle_id: "com.onicode.dev", path: "Library/a.db" },
+          ]).pipe(Effect.exit);
+          expect(failure(containerExit).code).toBe("invalid_arguments");
           expect(harness.iosDiagCalls).toHaveLength(beforeCalls);
         }),
       ),

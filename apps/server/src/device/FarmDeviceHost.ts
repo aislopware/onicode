@@ -76,7 +76,7 @@ const SSE_CONNECT_TIMEOUT = Duration.seconds(20);
 const OPEN_TIMEOUT = Duration.minutes(8);
 const SCREENSHOT_TIMEOUT = Duration.seconds(50);
 const LOGS_TIMEOUT = Duration.seconds(30);
-const IOS_DIAG_TIMEOUT = Duration.seconds(130);
+const IOS_DIAG_TIMEOUT = Duration.seconds(195);
 const INSTALL_TIMEOUT = Duration.minutes(3);
 const RENEW_INTERVAL = Duration.minutes(2);
 const RENEW_EXTENSION_MINUTES = 15;
@@ -680,7 +680,13 @@ const recoveryHintForLeaseFailure = (
       ? `${hubHint} Retry with farm.wait (e.g. wait: 60) to queue until a device is free.`
       : "All matching devices are currently busy. Retry with farm.wait (e.g. wait: 60) to queue until a device is free, or broaden model/os filters.";
   }
-  if (normalizedCode === "QUEUE_TIMEOUT" || status === 504) {
+  if (
+    normalizedCode === "QUEUE_TIMEOUT" ||
+    (status === 504 &&
+      normalizedCode !== "IOS_DIAG_TIMEOUT" &&
+      normalizedCode !== "SCREENSHOT_TIMEOUT" &&
+      normalizedCode !== "LOGS_TIMEOUT")
+  ) {
     return (
       hubHint ??
       "Timed out waiting in the Device Farm queue. Increase farm.wait or try another model or platform."
@@ -2294,7 +2300,7 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
   });
 
   const iosDiagLease = Effect.fn("FarmDeviceHost.iosDiag")(function* (lease: Lease, op: IosDiagOp) {
-    if (lease.platform !== "ios") {
+    if (lease.platform !== "ios" || lease.driver === "ios-simulator") {
       return yield* new DeviceActionUnavailableError({
         operation: `iosDiag:${op.op}`,
         platform: lease.platform,

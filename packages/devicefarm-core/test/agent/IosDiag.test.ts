@@ -277,6 +277,7 @@ describe("IosDiag", () => {
         pymobiledevice3Bin: "pymobiledevice3",
         isPidAlive: () => true,
         conditionReadyTimeoutMs: 2_000,
+        conditionKillGraceMs: 0,
       }).pipe(
         Effect.provide(
           Layer.mergeAll(Layer.succeed(CommandRunner.CommandRunner, customRunner), envLayer),
@@ -307,13 +308,65 @@ describe("IosDiag", () => {
         "00008101-401E",
       ]);
 
-      // Lease release tears down the holder process and runs `condition clear`.
-      yield* diag.clearConditionForDevice(physicalIos);
+      // Lease release clears by deviceId even when the device vanished from inventory.
+      yield* diag.clearConditionForDeviceId(physicalIos.id, undefined);
       expect(fake.signals()).toEqual([[40_001, "SIGTERM"]]);
       expect(fake.recorded().some((s) => s.args[2] === "condition" && s.args[3] === "clear")).toBe(
         true,
       );
     }).pipe(Effect.scoped, Effect.provide(PlatformLayer)),
+  );
+
+  it.effect("rejects symlinks in pulled files and preserves final Python exception line", () =>
+    Effect.gen(function* () {
+      const fake = CommandRunner.makeFake();
+      const fs = yield* FileSystem.FileSystem;
+      const envLayer = Layer.succeed(HostProcess.Environment, {
+        HOME: "/nonexistent-home",
+        TMPDIR: "/tmp",
+      });
+
+      const baseService = fake.service;
+      const symlinkRunner = CommandRunner.CommandRunner.of({
+        ...baseService,
+        run: (spec) =>
+          Effect.gen(function* () {
+            if (
+              spec.program === "/usr/bin/xcrun" &&
+              spec.args[0] === "devicectl" &&
+              spec.args[2] === "copy"
+            ) {
+              const destIdx = spec.args.indexOf("--destination");
+              const dest = spec.args[destIdx + 1]!;
+              yield* fs.symlink("/etc/hosts", dest).pipe(Effect.orDie);
+              return CommandRunner.ok();
+            }
+            return CommandRunner.fail(
+              1,
+              'Traceback (most recent call last):\n  File "cli.py", line 1\nInvalidServiceError: DeveloperModeDisabled\n',
+            );
+          }),
+      });
+
+      const diag = yield* IosDiag.make(undefined, { pymobiledevice3Bin: "pymobiledevice3" }).pipe(
+        Effect.provide(
+          Layer.mergeAll(Layer.succeed(CommandRunner.CommandRunner, symlinkRunner), envLayer),
+        ),
+      );
+
+      const symErr = yield* Effect.flip(
+        diag.run(physicalIos, {
+          op: "container_pull",
+          bundle_id: "com.onicode.dev",
+          path: "Documents/evil",
+        }),
+      );
+      expect(symErr.message).toContain("symbolic link");
+
+      const pyErr = yield* Effect.flip(diag.run(physicalIos, { op: "sysmon" }));
+      expect(pyErr.message).toContain("InvalidServiceError: DeveloperModeDisabled");
+      expect(pyErr.message).not.toContain("Traceback");
+    }).pipe(Effect.provide(PlatformLayer)),
   );
 
   it.effect("rejects unsupported drivers and unsafe paths", () =>

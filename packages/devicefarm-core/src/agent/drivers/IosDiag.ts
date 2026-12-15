@@ -17,6 +17,7 @@ import {
 
 import { homeDir } from "../AgentConfig.ts";
 import * as CommandRunner from "../CommandRunner.ts";
+import { makeKeyedSemaphore } from "../LeaseManager.ts";
 import { type DriverError, driverError, effectiveDriver, failureText } from "./Driver.ts";
 import type { CoreDeviceSource } from "./IosPhysical.ts";
 
@@ -24,11 +25,16 @@ const XCRUN = "/usr/bin/xcrun";
 const CONDITION_READY_MARKER = "Press Ctrl+C";
 const CONDITION_READY_TIMEOUT_MS = 15_000;
 const CONDITION_POLL_INTERVAL = Duration.millis(100);
+const DEFAULT_KILL_GRACE_MS = 500;
+const KILL_POLL_INTERVAL = Duration.millis(50);
 const utf8Encoder = new TextEncoder();
 
 interface ActiveCondition {
   readonly pid: number;
+  readonly udid: string;
+  readonly deviceId: string | undefined;
   readonly profileId: string;
+  readonly logDir: string;
   readonly logFile: string;
 }
 
@@ -36,6 +42,7 @@ export interface IosDiagOptions {
   readonly pymobiledevice3Bin?: string | undefined;
   readonly isPidAlive?: ((pid: number) => boolean) | undefined;
   readonly conditionReadyTimeoutMs?: number | undefined;
+  readonly conditionKillGraceMs?: number | undefined;
 }
 
 export interface IosDiagService {
@@ -48,6 +55,10 @@ export interface IosDiagService {
   ) => Effect.Effect<Uint8Array, DriverError>;
   readonly clearCondition: (udid: string) => Effect.Effect<void>;
   readonly clearConditionForDevice: (device: DeviceInfo) => Effect.Effect<void>;
+  readonly clearConditionForDeviceId: (
+    deviceId: string,
+    device?: DeviceInfo,
+  ) => Effect.Effect<void>;
   readonly clearAllConditions: Effect.Effect<void>;
 }
 
@@ -61,9 +72,21 @@ const defaultIsPidAlive = (pid: number): boolean => {
   }
 };
 
-const jsonBytes = (value: unknown): Uint8Array => utf8Encoder.encode(JSON.stringify(value));
+const jsonBytes = (value: unknown): Uint8Array => utf8Encoder.encode(`${JSON.stringify(value)}\n`);
 
-const sanitizeUdidForFilename = (udid: string): string => udid.replace(/[^A-Za-z0-9._-]/g, "_");
+/** For Python CLIs (pymobiledevice3), keep the final exception line rather than the Traceback header. */
+const pmdFailureText = (output: CommandRunner.CommandOutput): string => {
+  const stderr = CommandRunner.stderrText(output).trim();
+  if (stderr !== "") {
+    const lines = stderr
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    const tail = lines.at(-1);
+    if (tail !== undefined) return tail;
+  }
+  return failureText(output);
+};
 
 const validateRelPathOrFail = (
   value: string,
@@ -92,7 +115,8 @@ const validateProfileIdOrFail = (
 /**
  * Host-side iOS diagnostics backed by `xcrun devicectl` and `pymobiledevice3 developer dvt`
  * for physical iPhones/iPads and `vphone` VMs. Tracks active `condition set` holders per UDID
- * so conditions are cleaned up on `condition_clear`, lease release, and agent shutdown.
+ * under a keyed semaphore so conditions are serialized and cleaned up on `condition_clear`,
+ * lease release (even if the device vanished from inventory), and agent shutdown.
  */
 export const make = Effect.fn("IosDiag.make")(function* (
   coreDevices?: CoreDeviceSource,
@@ -107,10 +131,11 @@ export const make = Effect.fn("IosDiag.make")(function* (
   >();
 
   const home = homeDir(env);
-  const tmpBase = env.TMPDIR !== undefined && env.TMPDIR.trim() !== "" ? env.TMPDIR.trim() : "/tmp";
   const isPidAlive = options.isPidAlive ?? defaultIsPidAlive;
   const readyTimeoutMs = options.conditionReadyTimeoutMs ?? CONDITION_READY_TIMEOUT_MS;
+  const killGraceMs = options.conditionKillGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const activeConditions = new Map<string, ActiveCondition>();
+  const conditionLocks = makeKeyedSemaphore<string>();
 
   const resolvePymobiledevice3 = Effect.fnUntraced(function* () {
     if (options.pymobiledevice3Bin !== undefined && options.pymobiledevice3Bin.trim() !== "") {
@@ -151,10 +176,26 @@ export const make = Effect.fn("IosDiag.make")(function* (
         if (!CommandRunner.succeeded(out)) {
           return yield* fail(`devicectl failed: ${failureText(out)}`);
         }
-        const written = yield* fs
-          .readFile(jsonPath)
-          .pipe(Effect.orElseSucceed(() => new Uint8Array(0)));
-        if (written.byteLength > 0) return written;
+        const statOpt = yield* Effect.option(fs.stat(jsonPath));
+        if (statOpt._tag === "Some") {
+          const size = Number(statOpt.value.size);
+          if (size > IOS_DIAG_MAX_BYTES) {
+            return yield* fail(
+              `devicectl JSON output exceeds ${IOS_DIAG_MAX_BYTES} byte cap (${size} bytes)`,
+            );
+          }
+          if (size > 0) {
+            const written = yield* fs
+              .readFile(jsonPath)
+              .pipe(Effect.orElseSucceed(() => new Uint8Array(0)));
+            if (written.byteLength > 0) return written;
+          }
+        }
+        if (out.stdout.byteLength > IOS_DIAG_MAX_BYTES) {
+          return yield* fail(
+            `devicectl stdout exceeds ${IOS_DIAG_MAX_BYTES} byte cap (${out.stdout.byteLength} bytes)`,
+          );
+        }
         if (out.stdout.byteLength > 0) return out.stdout;
         return jsonBytes({ ok: true });
       }),
@@ -162,15 +203,28 @@ export const make = Effect.fn("IosDiag.make")(function* (
   });
 
   const readPulledFile = Effect.fnUntraced(function* (
+    dir: string,
     filePath: string,
     label: string,
     fail: (detail: string) => DriverError,
   ) {
+    // Reject symlinks before stat/readFile so a malicious app container symlink cannot read host files.
+    const symlinkTarget = yield* Effect.option(fs.readLink(filePath));
+    if (symlinkTarget._tag === "Some") {
+      return yield* fail(`${label} is a symbolic link; refusing to read`);
+    }
     const info = yield* fs
       .stat(filePath)
       .pipe(Effect.mapError((error) => fail(`${label} missing: ${error.message}`)));
-    if (info.type === "Directory") {
-      return yield* fail(`${label} is a directory; pass a file path`);
+    if (info.type !== "File") {
+      return yield* fail(`${label} is a ${info.type}; pass a regular file path`);
+    }
+    const [realDir, realFile] = yield* Effect.all([fs.realPath(dir), fs.realPath(filePath)]).pipe(
+      Effect.mapError((error) => fail(`resolve ${label}: ${error.message}`)),
+    );
+    const prefix = realDir.endsWith(path.sep) ? realDir : `${realDir}${path.sep}`;
+    if (!realFile.startsWith(prefix)) {
+      return yield* fail(`${label} resolved outside staging directory; refusing to read`);
     }
     const size = Number(info.size);
     if (size > IOS_DIAG_MAX_BYTES) {
@@ -180,7 +234,7 @@ export const make = Effect.fn("IosDiag.make")(function* (
       return yield* fail(`${label} is empty`);
     }
     return yield* fs
-      .readFile(filePath)
+      .readFile(realFile)
       .pipe(Effect.mapError((error) => fail(`read ${label}: ${error.message}`)));
   });
 
@@ -201,7 +255,7 @@ export const make = Effect.fn("IosDiag.make")(function* (
       })
       .pipe(Effect.mapError((error) => fail(`pymobiledevice3 failed: ${error.message}`)));
     if (!CommandRunner.succeeded(out)) {
-      return yield* fail(`pymobiledevice3 failed: ${failureText(out)}`);
+      return yield* fail(`pymobiledevice3 failed: ${pmdFailureText(out)}`);
     }
     return out;
   });
@@ -236,39 +290,70 @@ export const make = Effect.fn("IosDiag.make")(function* (
     return pid;
   });
 
-  const stopConditionHolder = Effect.fnUntraced(function* (udid: string) {
+  const terminateHolder = Effect.fnUntraced(function* (pid: number, logDir: string) {
+    yield* runner.killGroup(pid, "SIGTERM");
+    if (killGraceMs > 0) {
+      const deadline = (yield* Clock.currentTimeMillis) + killGraceMs;
+      while (isPidAlive(pid) && (yield* Clock.currentTimeMillis) < deadline) {
+        yield* Effect.sleep(KILL_POLL_INTERVAL);
+      }
+      if (isPidAlive(pid)) {
+        yield* runner.killGroup(pid, "SIGKILL");
+      }
+    }
+    yield* fs.remove(logDir, { recursive: true, force: true }).pipe(Effect.ignore);
+  });
+
+  /** Caller must hold `conditionLocks.withPermit(udid)`. */
+  const stopConditionHolderUnlocked = Effect.fnUntraced(function* (udid: string) {
     const active = activeConditions.get(udid);
-    if (active === undefined) return;
+    if (active === undefined) return false;
     activeConditions.delete(udid);
-    yield* runner.killGroup(active.pid, "SIGTERM");
-    yield* fs.remove(active.logFile, { force: true }).pipe(Effect.ignore);
+    yield* terminateHolder(active.pid, active.logDir);
+    return true;
   });
 
   const clearCondition = Effect.fn("IosDiag.clearCondition")(function* (udid: string) {
-    const hadHolder = activeConditions.has(udid);
-    yield* stopConditionHolder(udid);
-    if (!hadHolder) return;
-    const pmd = yield* resolvePymobiledevice3();
-    yield* runner
-      .run({
-        program: pmd,
-        args: ["developer", "dvt", "condition", "clear", "--udid", udid],
-        env: { NO_COLOR: "1" },
-        timeout: Duration.seconds(15),
-      })
-      .pipe(Effect.ignore);
+    yield* conditionLocks.withPermit(
+      udid,
+      Effect.gen(function* () {
+        const hadHolder = yield* stopConditionHolderUnlocked(udid);
+        if (!hadHolder) return;
+        const pmd = yield* resolvePymobiledevice3();
+        yield* runner
+          .run({
+            program: pmd,
+            args: ["developer", "dvt", "condition", "clear", "--udid", udid],
+            env: { NO_COLOR: "1" },
+            timeout: Duration.seconds(15),
+          })
+          .pipe(Effect.ignore);
+      }),
+    );
   });
 
   const clearAllConditions = Effect.fn("IosDiag.clearAllConditions")(function* () {
     const udids = [...activeConditions.keys()];
-    for (const udid of udids) {
-      yield* clearCondition(udid);
-    }
+    if (udids.length === 0) return;
+    yield* Effect.forEach(udids, (udid) => clearCondition(udid), { concurrency: "unbounded" });
   });
 
-  const clearConditionForDevice = Effect.fn("IosDiag.clearConditionForDevice")(function* (
-    device: DeviceInfo,
+  const clearConditionForDeviceId = Effect.fn("IosDiag.clearConditionForDeviceId")(function* (
+    deviceId: string,
+    device?: DeviceInfo,
   ) {
+    if (activeConditions.size === 0) return;
+    // First clear any tracked condition keyed by deviceId, even if the device already vanished.
+    const matchedUdids = [...activeConditions.values()]
+      .filter((entry) => entry.deviceId === deviceId)
+      .map((entry) => entry.udid);
+    if (matchedUdids.length > 0) {
+      yield* Effect.forEach(matchedUdids, (udid) => clearCondition(udid), {
+        concurrency: "unbounded",
+      });
+      return;
+    }
+    if (device === undefined) return;
     const kind = effectiveDriver(device);
     if (kind === "ios-physical") {
       yield* clearCondition(device.serial);
@@ -290,6 +375,12 @@ export const make = Effect.fn("IosDiag.make")(function* (
         }
       }
     }
+  });
+
+  const clearConditionForDevice = Effect.fn("IosDiag.clearConditionForDevice")(function* (
+    device: DeviceInfo,
+  ) {
+    yield* clearConditionForDeviceId(device.id, device);
   });
 
   const resolveDeviceUdid = Effect.fnUntraced(function* (device: DeviceInfo) {
@@ -380,7 +471,7 @@ export const make = Effect.fn("IosDiag.make")(function* (
             if (!CommandRunner.succeeded(out)) {
               return yield* fail(`devicectl copy failed: ${failureText(out)}`);
             }
-            return yield* readPulledFile(dest, `crash file '${relPath}'`, fail);
+            return yield* readPulledFile(dir, dest, `crash file '${relPath}'`, fail);
           }),
         );
       }
@@ -448,7 +539,7 @@ export const make = Effect.fn("IosDiag.make")(function* (
             if (!CommandRunner.succeeded(out)) {
               return yield* fail(`devicectl copy failed: ${failureText(out)}`);
             }
-            return yield* readPulledFile(dest, `container file '${relPath}'`, fail);
+            return yield* readPulledFile(dir, dest, `container file '${relPath}'`, fail);
           }),
         );
       }
@@ -477,7 +568,7 @@ export const make = Effect.fn("IosDiag.make")(function* (
           fail,
         );
         if (out.stdout.byteLength === 0) {
-          return yield* fail(`sysmon produced empty output: ${failureText(out)}`);
+          return yield* fail(`sysmon produced empty output: ${pmdFailureText(out)}`);
         }
         return out.stdout;
       }
@@ -494,7 +585,7 @@ export const make = Effect.fn("IosDiag.make")(function* (
         );
         if (out.stdout.byteLength === 0) {
           return yield* fail(
-            `pymobiledevice3 dvt ${op.op} produced no samples: ${failureText(out)}`,
+            `pymobiledevice3 dvt ${op.op} produced no samples: ${pmdFailureText(out)}`,
           );
         }
         return out.stdout;
@@ -513,7 +604,7 @@ export const make = Effect.fn("IosDiag.make")(function* (
               90,
               fail,
             );
-            return yield* readPulledFile(outPath, `memgraph for pid ${pid}`, fail);
+            return yield* readPulledFile(dir, outPath, `memgraph for pid ${pid}`, fail);
           }),
         );
       }
@@ -526,7 +617,7 @@ export const make = Effect.fn("IosDiag.make")(function* (
           fail,
         );
         if (out.stdout.byteLength === 0) {
-          return yield* fail(`dyld-metrics produced empty output: ${failureText(out)}`);
+          return yield* fail(`dyld-metrics produced empty output: ${pmdFailureText(out)}`);
         }
         return out.stdout;
       }
@@ -539,7 +630,7 @@ export const make = Effect.fn("IosDiag.make")(function* (
           fail,
         );
         if (out.stdout.byteLength === 0) {
-          return yield* fail(`vm-regions produced empty output: ${failureText(out)}`);
+          return yield* fail(`vm-regions produced empty output: ${pmdFailureText(out)}`);
         }
         return out.stdout;
       }
@@ -572,64 +663,93 @@ export const make = Effect.fn("IosDiag.make")(function* (
           fail,
         );
         if (out.stdout.byteLength === 0) {
-          return yield* fail(`condition list produced empty output: ${failureText(out)}`);
+          return yield* fail(`condition list produced empty output: ${pmdFailureText(out)}`);
         }
         return out.stdout;
       }
 
       case "condition_set": {
         const profileId = yield* validateProfileIdOrFail(op.profile_id, fail);
-        yield* stopConditionHolder(udid);
-        const pmd = yield* resolvePymobiledevice3();
-        const logFile = path.join(
-          tmpBase,
-          `farm-ios-cond-${sanitizeUdidForFilename(udid)}-${yield* Clock.currentTimeMillis}.log`,
+        return yield* conditionLocks.withPermit(
+          udid,
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              yield* stopConditionHolderUnlocked(udid);
+              const pmd = yield* resolvePymobiledevice3();
+              const logDir = yield* fs
+                .makeTempDirectory({ prefix: "farm-ios-cond-" })
+                .pipe(
+                  Effect.mapError((error) => fail(`create condition temp dir: ${error.message}`)),
+                );
+              const logFile = path.join(logDir, "condition.log");
+              const spawned = yield* Effect.result(
+                runner.spawnDetached({
+                  program: pmd,
+                  args: ["developer", "dvt", "condition", "set", profileId, "--udid", udid],
+                  env: { NO_COLOR: "1", PYTHONUNBUFFERED: "1" },
+                  logFile,
+                }),
+              );
+              if (spawned._tag === "Failure") {
+                yield* fs.remove(logDir, { recursive: true, force: true }).pipe(Effect.ignore);
+                return yield* fail(`spawn condition set failed: ${spawned.failure.message}`);
+              }
+              const pid = spawned.success;
+              activeConditions.set(udid, {
+                pid,
+                udid,
+                deviceId: device?.id,
+                profileId,
+                logDir,
+                logFile,
+              });
+
+              const cleanupThisPid = Effect.gen(function* () {
+                if (activeConditions.get(udid)?.pid === pid) {
+                  activeConditions.delete(udid);
+                }
+                yield* terminateHolder(pid, logDir);
+              });
+
+              return yield* restore(
+                Effect.gen(function* () {
+                  const deadline = (yield* Clock.currentTimeMillis) + readyTimeoutMs;
+                  for (;;) {
+                    const logText = yield* fs
+                      .readFileString(logFile)
+                      .pipe(Effect.orElseSucceed(() => ""));
+                    if (logText.includes(CONDITION_READY_MARKER)) {
+                      return jsonBytes({ ok: true, profile_id: profileId, udid });
+                    }
+                    if (!isPidAlive(pid)) {
+                      yield* cleanupThisPid;
+                      const detail =
+                        logText.trim() || "condition set process exited before activating";
+                      return yield* fail(`condition set '${profileId}' failed: ${detail}`);
+                    }
+                    if ((yield* Clock.currentTimeMillis) >= deadline) {
+                      yield* cleanupThisPid;
+                      const detail = logText.trim() || "timed out waiting for condition activation";
+                      return yield* fail(`condition set '${profileId}' timed out: ${detail}`);
+                    }
+                    yield* Effect.sleep(CONDITION_POLL_INTERVAL);
+                  }
+                }),
+              ).pipe(Effect.onInterrupt(() => cleanupThisPid));
+            }),
+          ),
         );
-        const pid = yield* runner
-          .spawnDetached({
-            program: pmd,
-            args: ["developer", "dvt", "condition", "set", profileId, "--udid", udid],
-            env: { NO_COLOR: "1", PYTHONUNBUFFERED: "1" },
-            logFile,
-          })
-          .pipe(Effect.mapError((error) => fail(`spawn condition set failed: ${error.message}`)));
-
-        activeConditions.set(udid, { pid, profileId, logFile });
-
-        const cleanupThisPid = Effect.gen(function* () {
-          if (activeConditions.get(udid)?.pid === pid) {
-            activeConditions.delete(udid);
-          }
-          yield* runner.killGroup(pid, "SIGTERM");
-          yield* fs.remove(logFile, { force: true }).pipe(Effect.ignore);
-        });
-
-        return yield* Effect.gen(function* () {
-          const deadline = (yield* Clock.currentTimeMillis) + readyTimeoutMs;
-          for (;;) {
-            const logText = yield* fs.readFileString(logFile).pipe(Effect.orElseSucceed(() => ""));
-            if (logText.includes(CONDITION_READY_MARKER)) {
-              return jsonBytes({ ok: true, profile_id: profileId, udid });
-            }
-            if (!isPidAlive(pid)) {
-              yield* cleanupThisPid;
-              const detail = logText.trim() || "condition set process exited before activating";
-              return yield* fail(`condition set '${profileId}' failed: ${detail}`);
-            }
-            if ((yield* Clock.currentTimeMillis) >= deadline) {
-              yield* cleanupThisPid;
-              const detail = logText.trim() || "timed out waiting for condition activation";
-              return yield* fail(`condition set '${profileId}' timed out: ${detail}`);
-            }
-            yield* Effect.sleep(CONDITION_POLL_INTERVAL);
-          }
-        }).pipe(Effect.onInterrupt(() => cleanupThisPid));
       }
 
       case "condition_clear": {
-        yield* stopConditionHolder(udid);
-        yield* runPmd(["developer", "dvt", "condition", "clear", "--udid", udid], 20, fail);
-        return jsonBytes({ ok: true, udid });
+        return yield* conditionLocks.withPermit(
+          udid,
+          Effect.gen(function* () {
+            yield* stopConditionHolderUnlocked(udid);
+            yield* runPmd(["developer", "dvt", "condition", "clear", "--udid", udid], 20, fail);
+            return jsonBytes({ ok: true, udid });
+          }),
+        );
       }
     }
   });
@@ -648,6 +768,8 @@ export const make = Effect.fn("IosDiag.make")(function* (
     clearCondition: (udid) => clearCondition(udid).pipe(Effect.provideContext(services)),
     clearConditionForDevice: (device) =>
       clearConditionForDevice(device).pipe(Effect.provideContext(services)),
+    clearConditionForDeviceId: (deviceId, device) =>
+      clearConditionForDeviceId(deviceId, device).pipe(Effect.provideContext(services)),
     clearAllConditions: clearAllConditions().pipe(Effect.provideContext(services)),
   } satisfies IosDiagService;
 });
