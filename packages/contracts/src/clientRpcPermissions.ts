@@ -23,6 +23,7 @@ import { requiredScopesForServerSettingsUpdate } from "./settings.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.providerSyncManagedClaudePools]: AuthProvidersManageScope,
+  [WS_METHODS.providerMutatePool]: AuthProvidersManageScope,
   // Instructions steer every agent here, as the provider setup those who manage agents own.
   [WS_METHODS.instructionsWrite]: AuthProvidersManageScope,
   [WS_METHODS.instructionsReadShared]: AuthProvidersManageScope,
@@ -63,7 +64,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
-  [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
@@ -166,17 +166,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncImportBackup]: AuthAccessWriteScope,
   // Execution approvals (dynamic per namespace/key) and skill trust / rollback controls.
   [WS_METHODS.profileSyncApprove]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncApproveBatch]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncRejectApproval]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncRejectBatch]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncTrustSkillOrigin]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncRollbackSkill]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncRevertEntry]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncDiscardFutureEntry]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncHistory]: AuthSettingsWriteScope,
-  // Secret provider vault unlock/authentication/search can read credentials for providers.
-  [WS_METHODS.secretProvidersStatus]: AuthProvidersManageScope,
-  [WS_METHODS.secretProvidersAuthenticate]: AuthProvidersManageScope,
-  [WS_METHODS.secretProvidersUnlock]: AuthProvidersManageScope,
-  [WS_METHODS.secretProvidersLock]: AuthProvidersManageScope,
-  [WS_METHODS.secretProvidersSearchItems]: AuthProvidersManageScope,
   [WS_METHODS.secretBrokerStatus]: AuthProvidersManageScope,
   [WS_METHODS.secretBrokerListGrants]: AuthProvidersManageScope,
   [WS_METHODS.secretBrokerListApprovers]: AuthProvidersManageScope,
@@ -284,6 +281,9 @@ const PROFILE_SYNC_ADMIN_METHODS: ReadonlySet<string> = new Set([
 const isProfileSyncApproveTarget = Schema.is(
   Schema.Struct({ ns: Schema.String, key: Schema.String }),
 );
+const isProfileSyncBatchTargets = Schema.is(
+  Schema.Struct({ items: Schema.Array(Schema.Struct({ ns: Schema.String, key: Schema.String })) }),
+);
 const isProfileSyncHistoryKind = Schema.is(Schema.Struct({ kind: Schema.String }));
 
 export function clientRpcRequiredScopes(
@@ -293,10 +293,29 @@ export function clientRpcRequiredScopes(
   if (PROFILE_SYNC_ADMIN_METHODS.has(method)) {
     return PROFILE_SYNC_ADMIN_SCOPES;
   }
-  if (method === WS_METHODS.profileSyncApprove || method === WS_METHODS.profileSyncRejectApproval) {
+  if (
+    method === WS_METHODS.profileSyncApprove ||
+    method === WS_METHODS.profileSyncRejectApproval ||
+    method === WS_METHODS.profileSyncRevertEntry
+  ) {
     return isProfileSyncApproveTarget(input)
       ? requiredScopesForProfileSyncApproval(input.ns, input.key)
       : [AuthProvidersManageScope, AuthSettingsWriteScope];
+  }
+  if (
+    method === WS_METHODS.profileSyncApproveBatch ||
+    method === WS_METHODS.profileSyncRejectBatch
+  ) {
+    if (!isProfileSyncBatchTargets(input) || input.items.length === 0) {
+      return [AuthProvidersManageScope, AuthSettingsWriteScope];
+    }
+    const scopes = new Set<AuthEnvironmentScope>();
+    for (const item of input.items) {
+      for (const scope of requiredScopesForProfileSyncApproval(item.ns, item.key)) {
+        scopes.add(scope);
+      }
+    }
+    return [...scopes];
   }
   if (method === WS_METHODS.profileSyncTrustSkillOrigin) {
     return [AuthProvidersManageScope, AuthSettingsWriteScope];
@@ -334,10 +353,6 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
-  }
-  // Checking a secret source resolves a caller-named reference and applies it to providers.
-  if (method === WS_METHODS.serverCheckSecretSource) {
-    return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
   // Tidying launches an auto-mode consolidation agent thread on the target repository.
   if (method === WS_METHODS.memoryTidy) {

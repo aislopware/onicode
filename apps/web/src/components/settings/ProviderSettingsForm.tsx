@@ -2,15 +2,11 @@ import { useState, type ReactNode } from "react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
-  acceptsSecretReference,
-  isSecretReference,
   isSecretSetting,
-  type EnvironmentId,
   type ProviderSettingsFormAnnotation,
   type ProviderSettingsFormControl,
   type ProviderSettingsFormOption,
   type ProviderSettingsFormSchemaAnnotation,
-  type SecretReference,
 } from "@onicode/contracts";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { PlusIcon, XIcon } from "~/icons";
@@ -21,7 +17,6 @@ import { Button, InlineButton } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { SecretInput } from "./SecretInput";
-import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
@@ -42,8 +37,6 @@ export interface ProviderSettingsFieldModel {
   readonly clearWhenEmpty: "omit" | "persist";
   /** Kept in the server's secret store: a saved value arrives as `SECRET_REDACTED` and never shows. */
   readonly secret?: boolean | undefined;
-  /** Typed `SettingsSecretValue`: may name a secret provider reference instead of a value. */
-  readonly acceptsSecretReference?: boolean | undefined;
   readonly defaultBooleanValue?: boolean | undefined;
   /** Whether the field's schema decodes a typed string; one it rejects is never stored. */
   readonly accepts?: ((value: string) => boolean) | undefined;
@@ -357,7 +350,6 @@ export function deriveProviderSettingsFields(
               }
             : {}),
           ...(isSecretSetting(fieldSchema) ? { secret: true } : {}),
-          ...(acceptsSecretReference(fieldSchema) ? { acceptsSecretReference: true } : {}),
           ...(formAnnotation.control === "switch"
             ? { defaultBooleanValue: readFieldBooleanDefault(fieldSchema) }
             : {}),
@@ -544,15 +536,10 @@ function readProviderConfigBoolean(config: unknown, key: string, defaultValue = 
 export function nextProviderConfigWithFieldValue(
   config: unknown,
   field: ProviderSettingsFieldModel,
-  value: string | boolean | SecretReference,
+  value: string | boolean,
 ): Record<string, unknown> | undefined {
   const base: Record<string, unknown> =
     config !== null && typeof config === "object" ? { ...(config as Record<string, unknown>) } : {};
-
-  if (typeof value === "object") {
-    base[field.key] = value;
-    return base;
-  }
 
   if (typeof value === "boolean") {
     const emptyBooleanValue = field.defaultBooleanValue ?? false;
@@ -581,63 +568,6 @@ interface ProviderSettingsFormProps {
   readonly onChange: (nextConfig: Record<string, unknown> | undefined) => void;
   /** Config keys an administrator's policy pins, shown inert with the reason. */
   readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
-  /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
-  readonly environmentId?: EnvironmentId | undefined;
-}
-
-function SecretSettingsControl({
-  field,
-  value,
-  inputId,
-  descriptionId,
-  environmentId,
-  onChange,
-}: {
-  readonly field: ProviderSettingsFieldModel;
-  readonly value: unknown;
-  readonly inputId: string;
-  readonly descriptionId: string | undefined;
-  readonly environmentId: EnvironmentId;
-  readonly onChange: ProviderSettingsFormProps["onChange"];
-}) {
-  const gt = useGT();
-  const sources = useSecretSources(environmentId);
-  const saved =
-    value !== null && typeof value === "object"
-      ? (value as Record<string, unknown>)[field.key]
-      : undefined;
-  const reference = isSecretReference(saved) ? saved : undefined;
-  const configured = reference !== undefined || (typeof saved === "string" && saved.length > 0);
-  return (
-    <div className="flex w-full min-w-0 items-start gap-2 @min-[32rem]/settings-row:w-80">
-      <SecretSourceInput
-        id={inputId}
-        aria-describedby={descriptionId}
-        aria-label={field.label}
-        size="sm"
-        className="min-w-0 flex-1"
-        value={reference ?? ""}
-        configured={reference === undefined && configured}
-        sources={sources}
-        environmentId={environmentId}
-        onCommit={(next) => onChange(nextProviderConfigWithFieldValue(value, field, next))}
-        onSecretChange={(secret) =>
-          onChange(nextProviderConfigWithFieldValue(value, field, secret ?? ""))
-        }
-      />
-      {configured ? (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost-destructive"
-          onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
-          aria-label={gt`Clear ${{ field: field.label }}`}
-        >
-          <XIcon className="size-3.5" />
-        </Button>
-      ) : null}
-    </div>
-  );
 }
 
 function ProviderSettingsSelect({
@@ -753,7 +683,6 @@ interface ProviderSettingsFieldRowProps {
   readonly variant: ProviderSettingsFormProps["variant"];
   readonly onChange: ProviderSettingsFormProps["onChange"];
   readonly managedReason?: string | undefined;
-  readonly environmentId: EnvironmentId | undefined;
 }
 
 function ProviderSettingsFieldRow({
@@ -763,7 +692,6 @@ function ProviderSettingsFieldRow({
   variant,
   onChange,
   managedReason,
-  environmentId,
 }: ProviderSettingsFieldRowProps) {
   const gt = useGT();
   const inputId = `${idPrefix}-${field.key}`;
@@ -828,15 +756,6 @@ function ProviderSettingsFieldRow({
           }
           placeholder={field.placeholder}
           spellCheck={false}
-        />
-      ) : field.acceptsSecretReference && environmentId !== undefined ? (
-        <SecretSettingsControl
-          field={field}
-          value={value}
-          inputId={inputId}
-          descriptionId={descriptionId}
-          environmentId={environmentId}
-          onChange={onChange}
         />
       ) : field.secret ? (
         <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
@@ -990,7 +909,6 @@ export function ProviderSettingsForm({
   variant,
   onChange,
   managed,
-  environmentId,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
   const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
@@ -1013,7 +931,6 @@ export function ProviderSettingsForm({
           variant={variant}
           onChange={onChange}
           managedReason={managed?.keys.has(field.key) ? managed.reason : undefined}
-          environmentId={environmentId}
         />
       ))}
       {isLocalAcp ? (

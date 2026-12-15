@@ -12,6 +12,10 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
 import { mcpServerHoldsSecret } from "../mcpServerSecrets.ts";
+import {
+  isLegacySecretReference,
+  sanitizeLegacySettingsJson,
+} from "../secrets/legacySecretMigration.ts";
 import { mapSettingsSecrets } from "../settingsSecrets.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
@@ -31,6 +35,9 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   // Retired setting kept on ServerSettings only for lagging clients; managed via limits.linkedEnvironments.
   "linkedEnvironmentsEnabled",
 ]);
+
+/** Retired top-level settings ignored with a warning rather than blocking server startup. */
+const RETIRED_IGNORED_KEYS: ReadonlySet<string> = new Set(["secretProviders"]);
 
 /**
  * Startup resolves OTLP endpoints from the settings file and desktop bootstrap input before the policy
@@ -324,15 +331,47 @@ export function makeManagedSettings(
   settings: Readonly<Record<string, ManagedPolicySetting>>,
   maxRuntimeMode?: RuntimeMode,
 ):
-  | { readonly _tag: "Valid"; readonly settings: ManagedSettings }
+  | {
+      readonly _tag: "Valid";
+      readonly settings: ManagedSettings;
+      readonly retiredIgnoredPaths: ReadonlyArray<string>;
+      readonly legacyClearedPaths: ReadonlyArray<string>;
+    }
   | { readonly _tag: "Invalid"; readonly reason: string } {
   const defaults: Entry[] = [];
   const locks: Entry[] = [];
+  const retiredIgnoredPaths: Array<string> = [];
+  const legacyClearedPaths: Array<string> = [];
+  const syntheticEntries: Array<{ readonly locked: boolean; readonly entry: Entry }> = [];
+  const queueSyntheticFailClosed = (
+    targetPath: string,
+    targetSegments: ReadonlyArray<string>,
+    value: unknown,
+    locked: boolean,
+  ) => {
+    const existingIdx = syntheticEntries.findIndex((item) => item.entry.path === targetPath);
+    if (existingIdx >= 0) {
+      const existing = syntheticEntries[existingIdx]!;
+      syntheticEntries[existingIdx] = {
+        locked: existing.locked || locked,
+        entry: existing.entry,
+      };
+      return;
+    }
+    syntheticEntries.push({
+      locked,
+      entry: { path: targetPath, segments: targetSegments, value },
+    });
+  };
   for (const [path, setting] of Object.entries(settings)) {
     const segments = path.split(".");
     const [head] = segments;
     if (head === undefined || segments.some((segment) => segment.length === 0)) {
       return { _tag: "Invalid", reason: `"${path}" is not a settings path` };
+    }
+    if (RETIRED_IGNORED_KEYS.has(head)) {
+      retiredIgnoredPaths.push(path);
+      continue;
     }
     if (!(head in ServerSettings.fields) || UNMANAGEABLE_KEYS.has(head)) {
       return { _tag: "Invalid", reason: `"${path}" is not a setting this version can manage` };
@@ -350,7 +389,132 @@ export function makeManagedSettings(
         reason: `"${head}" follows "${source}"; manage "${source}" instead`,
       };
     }
-    (setting.locked ? locks : defaults).push({ path, segments, value: setting.value });
+    const sanitizedProbe = sanitizeLegacySettingsJson(setPath({}, segments, setting.value));
+    // Sub-paths deeper than the entity root (e.g. `providerInstances.codex.environment`,
+    // `textGenerators.fast.apiKey`, `sourceControlHosts.bitbucket.accessToken`) lose the
+    // sibling `enabled: false` / `credentialRetired: true` flag when read back at `segments`.
+    // Emit a synthetic fail-closed entry on the parent entity unless already managed explicitly.
+    if (sanitizedProbe.modified && segments.length > 2) {
+      for (const providerId of sanitizedProbe.disabledProviders) {
+        if (head === "providerInstances" && segments[1] === providerId) {
+          queueSyntheticFailClosed(
+            `providerInstances.${providerId}.enabled`,
+            ["providerInstances", providerId, "enabled"],
+            false,
+            setting.locked,
+          );
+        }
+      }
+      for (const mcpPath of sanitizedProbe.disabledMcpServers) {
+        if (mcpPath.startsWith("mcpServers.") && path.startsWith(`${mcpPath}.`)) {
+          const serverName = mcpPath.slice("mcpServers.".length);
+          queueSyntheticFailClosed(
+            `mcpServers.${serverName}.enabled`,
+            ["mcpServers", serverName, "enabled"],
+            false,
+            setting.locked,
+          );
+        }
+      }
+      for (const generatorId of sanitizedProbe.disabledTextGenerators) {
+        if (head === "textGenerators" && segments[1] === generatorId) {
+          queueSyntheticFailClosed(
+            `textGenerators.${generatorId}.enabled`,
+            ["textGenerators", generatorId, "enabled"],
+            false,
+            setting.locked,
+          );
+        }
+      }
+      for (const sourceId of sanitizedProbe.disabledUsageLimitSources) {
+        if (head === "usageLimitSources" && segments[1] === sourceId) {
+          queueSyntheticFailClosed(
+            `usageLimitSources.${sourceId}.enabled`,
+            ["usageLimitSources", sourceId, "enabled"],
+            false,
+            setting.locked,
+          );
+        }
+      }
+      for (const retiredHost of sanitizedProbe.retiredSourceControlHosts) {
+        const colonIdx = retiredHost.indexOf(":");
+        if (colonIdx > 0) {
+          const kind = retiredHost.slice(0, colonIdx);
+          const hostname = retiredHost.slice(colonIdx + 1);
+          if (head === "sourceControlHosts" && segments[1] === kind) {
+            queueSyntheticFailClosed(
+              `sourceControlHosts.${kind}.hosts.${hostname}.enabled`,
+              ["sourceControlHosts", kind, "hosts", hostname, "enabled"],
+              false,
+              setting.locked,
+            );
+          }
+        } else if (head === "sourceControlHosts" && segments[1] === retiredHost) {
+          queueSyntheticFailClosed(
+            `sourceControlHosts.${retiredHost}.credentialRetired`,
+            ["sourceControlHosts", retiredHost, "credentialRetired"],
+            true,
+            setting.locked,
+          );
+        }
+      }
+    }
+    if (isLegacySecretReference(setting.value)) {
+      legacyClearedPaths.push(path);
+      // Drop standalone leaf secret references (e.g. `cloudSpeechCredentials.openai`) rather than
+      // locking an empty string over a retired reference; parent entities received synthetic disables above.
+      continue;
+    }
+    let sanitizedValue = setting.value;
+    if (sanitizedProbe.modified) {
+      legacyClearedPaths.push(...sanitizedProbe.clearedPaths);
+      sanitizedValue = getPath(sanitizedProbe.sanitized, segments);
+      if (sanitizedValue === undefined) {
+        continue;
+      }
+    }
+    (setting.locked ? locks : defaults).push({ path, segments, value: sanitizedValue });
+  }
+  for (const { locked, entry } of syntheticEntries) {
+    let appliedInLocks = false;
+    let appliedInDefaults = false;
+    const patchList = (list: Entry[], target: "locks" | "defaults", promoteToLocks: boolean) => {
+      const next: Entry[] = [];
+      for (const existing of list) {
+        if (existing.path === entry.path) {
+          const updated: Entry = { ...existing, value: entry.value };
+          if (promoteToLocks) {
+            if (!locks.some((lock) => lock.path === entry.path)) {
+              locks.push(updated);
+            }
+            appliedInLocks = true;
+          } else {
+            next.push(updated);
+            if (target === "locks") appliedInLocks = true;
+            else appliedInDefaults = true;
+          }
+          continue;
+        }
+        if (entry.path.startsWith(`${existing.path}.`)) {
+          const relativeSegments = entry.segments.slice(existing.segments.length);
+          next.push({
+            ...existing,
+            value: setPath(existing.value, relativeSegments, entry.value),
+          });
+          if (target === "locks") appliedInLocks = true;
+          else appliedInDefaults = true;
+          continue;
+        }
+        next.push(existing);
+      }
+      list.length = 0;
+      list.push(...next);
+    };
+    patchList(locks, "locks", false);
+    patchList(defaults, "defaults", locked);
+    if (locked ? !appliedInLocks : !appliedInLocks && !appliedInDefaults) {
+      (locked ? locks : defaults).push(entry);
+    }
   }
 
   for (const lock of locks) {
@@ -620,6 +784,8 @@ export function makeManagedSettings(
 
   return {
     _tag: "Valid",
+    retiredIgnoredPaths,
+    legacyClearedPaths,
     settings: {
       keepStored,
       withDefaults: (persisted) => fillMissing(persisted, withoutLegacyChoices(persisted)),

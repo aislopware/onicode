@@ -26,6 +26,7 @@ import {
   historicalMessage,
   limitCommandOutput,
   renderHistory,
+  scaledHandoffByteCap,
   selectHistory,
 } from "@onicode/provider-core/server/handoffBudget";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -99,6 +100,7 @@ export interface ContextHandoffServiceV2Shape {
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
     readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
+    readonly targetModelWindowTokens?: number | undefined;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
@@ -516,9 +518,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
   function* () {
     const observe = yield* HistoryReads.HistoryReads;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const historyBudget = handoffByteCap(
-      yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
+    const configuredTokenCap = yield* handoffTokenCapConfig.pipe(
+      Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
     );
+    const historyBudget = handoffByteCap(configuredTokenCap);
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
       function* (input: {
@@ -672,6 +675,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
       readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
+      readonly targetModelWindowTokens?: number | undefined;
       readonly createdAt: DateTime.Utc;
     }) {
       const handoffId = yield* idAllocator.allocate
@@ -697,8 +701,40 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
       });
+      // U2: When a completed compaction summary exists in `full_thread_summary`, start verbatim
+      // selection from that compaction summary onward so pre-compaction turns do not crowd out
+      // recent work, while keeping the original user request for goal context.
+      let effectiveItems = input.items;
+      let preCompactionOmittedCount = 0;
+      if (input.strategy === "full_thread_summary") {
+        const lastCompactionIdx = input.items.findLastIndex(
+          (item) =>
+            !("skipped" in item) &&
+            item.type === "compaction" &&
+            item.status === "completed" &&
+            typeof item.summary === "string" &&
+            item.summary.trim().length > 0,
+        );
+        if (lastCompactionIdx > 0) {
+          const firstUserIdx = input.items.findIndex(
+            (item) => !("skipped" in item) && item.type === "user_message",
+          );
+          const leadingUser =
+            firstUserIdx >= 0 && firstUserIdx < lastCompactionIdx
+              ? [input.items[firstUserIdx]!]
+              : [];
+          effectiveItems = [...leadingUser, ...input.items.slice(lastCompactionIdx)];
+          preCompactionOmittedCount = lastCompactionIdx - leadingUser.length;
+        }
+      }
+      const skippedCount =
+        preCompactionOmittedCount + effectiveItems.filter((item) => "skipped" in item).length;
+      const effectiveBudget = scaledHandoffByteCap(
+        configuredTokenCap,
+        input.targetModelWindowTokens,
+      );
       const selected = selectHistory({
-        messages: input.items.flatMap((item) => {
+        messages: effectiveItems.flatMap((item) => {
           if ("skipped" in item) return [];
           const message = historicalMessage(limitCommandOutput(withReplySources(item)));
           return message === null
@@ -711,7 +747,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               ];
         }),
         coverage,
-        budget: historyBudget,
+        ...(skippedCount > 0 ? { omittedItems: skippedCount } : {}),
+        budget: effectiveBudget,
       });
       observe?.("handoff", input.items, selected.messages);
       return {

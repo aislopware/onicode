@@ -525,7 +525,6 @@ const PROFILE_SYNC_CLASS_B_NAMESPACES: ReadonlySet<string> = new Set([
   "workflow",
   "text-generator",
   "usage-source",
-  "secret-provider",
   "source-control-exec",
   "device-host",
   "theme-css",
@@ -632,12 +631,6 @@ export const profileSyncMassDeleteNamespace = (ns: string): ProfileSyncMassDelet
   Object.hasOwn(PROFILE_SYNC_MASS_DELETE_NAMESPACE_MAP, ns)
     ? (PROFILE_SYNC_MASS_DELETE_NAMESPACE_MAP[ns] ?? "other")
     : "other";
-
-const VAULT_PROVIDER_KINDS = ["bitwarden", "one_pass", "other"] as const;
-export type VaultProviderKind = (typeof VAULT_PROVIDER_KINDS)[number];
-
-export const vaultProviderKind = (kind: string | undefined): VaultProviderKind =>
-  kind === "bitwarden" ? "bitwarden" : kind === "one_password" ? "one_pass" : "other";
 
 export const profileSyncSessions = counter(
   "profile_sync.session",
@@ -778,12 +771,28 @@ export const profileSyncCoverage = distribution(
   },
 );
 
-export const vaultProviderLockedReads = counter(
-  "vault_provider.locked_reads",
-  "Vault provider reads that failed because the provider was locked, signed out, or errored.",
+export const profileSyncDriftRepaired = counter(
+  "profile_sync.drift_repaired",
+  "Startup or reconcile anti-entropy repairs by namespace and action.",
   {
-    providerKind: VAULT_PROVIDER_KINDS,
-    outcome: ["locked", "signed_out", "failed"],
+    ns: ["settings", "favorites", "model_pref", "provider", "schedule", "other"],
+    action: ["published", "tombstoned", "breaker_blocked"],
+  },
+);
+
+export const profileSyncGrantRefreshGuard = counter(
+  "profile_sync.grant_refresh_guard",
+  "Single-refresher MCP grant coordination decisions across synced machines.",
+  {
+    action: ["skipped_non_owner", "takeover", "epoch_rejected", "invalid_grant_deferred"],
+  },
+);
+
+export const vaultLegacyReferencesCleared = counter(
+  "vault_broker.legacy_references_cleared",
+  "Retired legacy vault references sanitized during settings or managed policy load.",
+  {
+    surface: ["settings", "policy"],
   },
 );
 
@@ -973,9 +982,20 @@ export const providerIdlePool = counter(
 
 export const providerPoolActions = counter(
   "provider_pool.action",
-  "Multi-account provider pool routing, failover, and managed pool sync outcomes.",
+  "Multi-account provider pool routing, failover, snap-back, config mutation, and managed pool sync outcomes.",
   {
-    action: ["route_thread", "route_delegate", "failover", "sync_managed_pools"],
+    action: [
+      "route_thread",
+      "route_next_turn",
+      "route_delegate",
+      "route_utility",
+      "failover",
+      "same_account_resume",
+      "snap_back",
+      "mutate_pool",
+      "sniper_wake",
+      "sync_managed_pools",
+    ],
     provider: PROVIDER_KINDS,
     outcome: ["ok", "unchanged", "blocked_guard", "exhausted", "failed"],
   },
@@ -1153,7 +1173,9 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncRepoBind,
   profileSyncBackfill,
   profileSyncCoverage,
-  vaultProviderLockedReads,
+  profileSyncDriftRepaired,
+  profileSyncGrantRefreshGuard,
+  vaultLegacyReferencesCleared,
   vaultBrokerLifecycle,
   vaultBrokerOperations,
   vaultBrokerApprovals,

@@ -379,9 +379,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   } = useComposerDraft(composerDraftKey);
   const recallingPrompt = useComposerPromptRecallActive(composerDraftKey, draftMessage);
   const queuedEdit = props.queuedEdit ?? null;
-  const queuedEditAttachmentCount =
-    queuedEdit === null ? 0 : keptQueuedEditAttachments(queuedEdit.edit, draftContext).length;
-  const queuedEditHoldsAttachments = queuedEditAttachmentCount > 0;
+  const queuedEditHoldsAttachments =
+    queuedEdit !== null && keptQueuedEditAttachments(queuedEdit.edit, draftContext).length > 0;
   const imagesConverting = useNativeImagesConverting(composerDraftKey);
   const pendingNativeImageCount = useNativeImagesConvertingCount(composerDraftKey);
   const hasContent =
@@ -419,18 +418,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       states: uploadStates,
     });
   const currentModelSelection = props.selectedThread.modelSelection;
-  const workspaceConfig = serverConfigForCwd(props.serverConfig, props.projectCwd);
+  const selectedInstanceId = props.selectedThread.modelSelection.instanceId;
   const modelUnavailable =
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
-      workspaceConfig,
+      serverConfigForCwd(props.serverConfig, props.projectCwd),
       currentModelSelection,
       props.selectedThread.projectId,
     );
   const selectedProviderStatus =
-    workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
-    null;
-  const selectedModelSupportsAudio =
+    serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers.find(
+      (p) => p.instanceId === selectedInstanceId,
+    ) ?? null;
+  const modelSupportsAudio =
     findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
       ?.supportsAudioInput === true;
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
@@ -570,7 +570,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const maxAudioBytes =
     props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const acceptsAudio =
-    hasEnvironmentVoiceCapture && maxAudioBytes !== undefined && selectedModelSupportsAudio;
+    hasEnvironmentVoiceCapture && maxAudioBytes !== undefined && modelSupportsAudio;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
@@ -583,7 +583,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               uri,
               signal,
               maxBytes: maxAudioBytes,
-              existingCount: queuedEditAttachmentCount,
+              existingCount:
+                queuedEdit === null
+                  ? 0
+                  : keptQueuedEditAttachments(queuedEdit.edit, draftContext).length,
             })
         : null,
     label: threadTitleText(props.selectedThread.title, messages),

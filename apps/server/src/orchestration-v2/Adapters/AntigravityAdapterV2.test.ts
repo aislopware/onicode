@@ -390,6 +390,35 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
+  const makePollStateGate = () => {
+    let state: "waiting" | "polling" | "stopped" = "stopped";
+    const waiters: Array<Deferred.Deferred<void>> = [];
+    return {
+      onState: (next: "waiting" | "polling" | "stopped") =>
+        Effect.sync(() => {
+          state = next;
+          if (next === "waiting") {
+            while (waiters.length > 0) {
+              Deferred.doneUnsafe(waiters.shift()!, Exit.void);
+            }
+          }
+        }),
+      awaitWaiting: Effect.suspend(() => {
+        if (state === "waiting") return Effect.void;
+        const waiter = Deferred.makeUnsafe<void>();
+        waiters.push(waiter);
+        return Deferred.await(waiter);
+      }),
+    };
+  };
+  const parkedPollGate = makePollStateGate();
+  const transcriptPollGate = makePollStateGate();
+  const awaitFinalizeDebounce = (expected: Duration.Input = "3000 millis") =>
+    Effect.gen(function* () {
+      while ((yield* Queue.take(scheduledFinalizes)) !== expected) {
+        // Drain earlier open-reply debounces until the requested finalize debounce is armed.
+      }
+    });
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
 
@@ -456,6 +485,8 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
         testHooks: {
           afterPromptCallback: () => Queue.offer(promptCallbacks, undefined),
           onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
+          onParkedSubagentPollState: parkedPollGate.onState,
+          onSubagentTranscriptPollState: transcriptPollGate.onState,
           afterPromptSettledWithBackgroundWork: () =>
             Queue.offer(promptSettledWithBackgroundWork, undefined),
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
@@ -498,6 +529,9 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     offers,
     offered,
     scheduledFinalizes,
+    awaitFinalizeDebounce,
+    awaitParkedPollWaiting: parkedPollGate.awaitWaiting,
+    awaitTranscriptPollWaiting: transcriptPollGate.awaitWaiting,
     promptSettledWithBackgroundWork,
     promptCallbacks,
     inactivityChecks,
@@ -2563,6 +2597,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const turn = yield* agy.thread.startTurn("post");
         yield* TestClock.adjust("3 seconds");
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        yield* agy.awaitParkedPollWaiting;
         const parked = agy.harness.subagents().at(-1);
         assert.deepInclude(parked, { status: "idle", parked: true });
         assert.isString(parked?.childThreadId);
@@ -2576,6 +2611,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.lengthOf(agy.offers, 1);
         assert.isTrue(Option.isSome(yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void)));
         yield* agy.offers[0]!.onRunEndedWithoutStarting!();
+        yield* agy.awaitParkedPollWaiting;
         yield* TestClock.adjust("3 seconds");
         yield* Queue.take(agy.offered);
         assert.lengthOf(agy.offers, 2);
@@ -2594,12 +2630,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             e.turnItem.type === "assistant_message" &&
             e.turnItem.text === "Second.",
         );
+        yield* agy.awaitTranscriptPollWaiting;
         yield* Queue.clear(agy.scheduledFinalizes);
         yield* profile.writeMembers("worker-1", "mentions");
         yield* TestClock.adjust("5 seconds");
         assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
         assert.equal((yield* wake.awaitTerminal()).status, "completed");
+        yield* agy.awaitParkedPollWaiting;
         assert.deepInclude(agy.harness.subagents().at(-1), { status: "idle", parked: true });
         const replies = agy.harness
           .eventsOf("turn_item.updated")
@@ -2622,12 +2660,16 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* profile.writeMembers("worker-1", "mentions");
         // If the offer is cancelled now, the parked worker still needs a turn for its reply.
         yield* agy.offers[2]!.onRunEndedWithoutStarting!();
+        yield* agy.awaitParkedPollWaiting;
         yield* TestClock.adjust("3 seconds");
         yield* Queue.take(agy.offered);
         assert.isTrue(Option.isSome(yield* agy.offers[3]!.dispatchIfCurrent!(Effect.void)));
+        yield* Queue.clear(agy.scheduledFinalizes);
         const quick = yield* agy.thread.startTurn("quick", agy.continuation);
+        yield* agy.awaitFinalizeDebounce("3000 millis");
         yield* TestClock.adjust("3 seconds");
         assert.equal((yield* quick.awaitTerminal()).status, "completed");
+        yield* agy.awaitParkedPollWaiting;
         const third = agy.harness
           .eventsOf("turn_item.updated")
           .filter((e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Third.");
@@ -2662,6 +2704,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const turn1 = yield* agy.thread.startTurn("round 1");
         yield* TestClock.adjust("3 seconds");
         yield* turn1.awaitTerminal();
+        yield* agy.awaitParkedPollWaiting;
         yield* Queue.clear(agy.scheduledFinalizes);
         yield* Queue.clear(agy.promptSettledWithBackgroundWork);
 
@@ -2694,6 +2737,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* agy.send(AGY_USAGE);
         yield* agy.releaseSteer;
         yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        yield* agy.awaitTranscriptPollWaiting;
 
         yield* profile.writeMembers("worker-1", "mentions");
         yield* TestClock.adjust("5 seconds");

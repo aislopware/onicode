@@ -21,9 +21,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { SOURCE_CONTROL_HOST_SECRET_FIELDS } from "../sourceControl/sourceControlHostSecrets.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
+  extractLocalSyncableCredentials,
   isIncomingOAuthNewer,
   materializeSyncedCredentials,
   mcpClientOAuthSecretName,
@@ -452,12 +454,9 @@ describe("ProfileCredentials end-to-end sync", () => {
             refresh_token: "agy-refresh-tok",
           });
 
-          // Codex OAuth token materialized immediately in Node B's ServerSecretStore!
+          // Codex ChatGPT OAuth uses single-use rotating refresh tokens and is strictly excluded from sync!
           const codexBytesB = nodeB.secretMap.get(codexSecretKey);
-          expect(codexBytesB).toBeDefined();
-          expect(UTF8_DECODER.decode(codexBytesB!)).toBe(
-            JSON.stringify({ accessToken: "codex-tok-123" }),
-          );
+          expect(codexBytesB).toBeUndefined();
 
           // Claude provider with custom environment is Class B (provider-exec):
           // ANTHROPIC_API_KEY must NOT materialize until approved!
@@ -1330,6 +1329,251 @@ describe("ProfileCredentials end-to-end sync", () => {
         });
         expect(attackRes.appliedCount).toBe(0);
         expect(attackPatches).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "excludes rotating-RT credentials (github.signIns, codex-chatgpt), preserves local signIns encryption, scaffolds missing sourceControlHosts on fresh receivers, and enforces MCP OAuth refresher epoch monotonicity",
+    () =>
+      Effect.gen(function* () {
+        // Local at-rest encryption MUST still include signIns in SOURCE_CONTROL_HOST_SECRET_FIELDS.
+        expect(SOURCE_CONTROL_HOST_SECRET_FIELDS.get("github" as never)).toContain("signIns");
+
+        const secretStore = makeMemorySecretStore();
+        const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64url");
+        const signInsSecretName = `source-control-${b64("github")}-${b64("signIns")}-${b64("github.com")}`;
+        const patSecretName = `source-control-${b64("github")}-${b64("tokens")}-${b64("github.com")}`;
+        const codexKey = providerAuthStoreSecretName("codex", ProviderInstanceId.make("codex"));
+        yield* secretStore.svc.set(
+          signInsSecretName,
+          UTF8_ENCODER.encode(JSON.stringify({ refreshToken: "ghr_rotating_rt" })),
+        );
+        yield* secretStore.svc.set(patSecretName, UTF8_ENCODER.encode("ghp_static_pat_123"));
+        yield* secretStore.svc.set(
+          codexKey,
+          UTF8_ENCODER.encode(JSON.stringify({ accessToken: "codex-tok", refreshToken: "rt" })),
+        );
+
+        const settingsWithGithub: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          sourceControlHosts: {
+            github: {
+              hosts: {},
+              tokens: { "github.com": "ghp_static_pat_123" },
+              signIns: { "github.com": JSON.stringify({ refreshToken: "ghr_rotating_rt" }) },
+            } as unknown as NonNullable<ServerSettings["sourceControlHosts"]["github"]>,
+          },
+        };
+
+        // Extraction MUST omit both `signIns` and `codex-chatgpt`, while still extracting static PAT.
+        const extracted = yield* extractLocalSyncableCredentials({
+          settings: settingsWithGithub,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+        });
+        expect(
+          extracted.items.some(
+            (item) =>
+              item.payload.kind === "settings-secret" &&
+              item.payload.secretName === signInsSecretName,
+          ),
+        ).toBe(false);
+        expect(
+          extracted.items.some(
+            (item) =>
+              item.payload.kind === "provider-auth-store" &&
+              item.payload.driverKey === "codex-chatgpt",
+          ),
+        ).toBe(false);
+        expect(
+          extracted.items.some(
+            (item) =>
+              item.payload.kind === "settings-secret" && item.payload.secretName === patSecretName,
+          ),
+        ).toBe(true);
+
+        // Fresh receiver with empty sourceControlHosts scaffolds github host and materializes PAT,
+        // while rejecting any legacy/tampered signIns or codex-chatgpt payloads from older peers.
+        const receiverStore = makeMemorySecretStore();
+        const appliedPatches: Array<Record<string, unknown>> = [];
+        const matRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "settings-secret",
+              secretName: patSecretName,
+              value: "ghp_static_pat_123",
+              destination: "source-control:github:tokens:github.com",
+              slot: {
+                kind: "source-control",
+                hostKind: "github",
+                field: "tokens",
+                serverHost: "github.com",
+              },
+            },
+            {
+              kind: "settings-secret",
+              secretName: signInsSecretName,
+              value: JSON.stringify({ refreshToken: "ghr_rotating_rt" }),
+              destination: "source-control:github:signIns:github.com",
+              slot: {
+                kind: "source-control",
+                hostKind: "github",
+                field: "signIns",
+                serverHost: "github.com",
+              },
+            },
+            {
+              kind: "provider-auth-store",
+              driverKey: "codex-chatgpt",
+              instanceId: ProviderInstanceId.make("codex"),
+              destination: "provider-auth:codex:codex",
+              valueB64: Buffer.from(JSON.stringify({ accessToken: "codex-stale" })).toString(
+                "base64",
+              ),
+            },
+          ],
+          currentSettings: DEFAULT_SERVER_SETTINGS,
+          secretStore: receiverStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, patch) => {
+            appliedPatches.push(patch as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+        expect(matRes.appliedCount).toBe(1);
+        expect(appliedPatches).toHaveLength(1);
+        const scPatch = appliedPatches[0]!.sourceControlHosts as Record<
+          string,
+          Record<string, unknown>
+        >;
+        expect(
+          (scPatch.github?.tokens as Record<string, unknown> | undefined)?.["github.com"],
+        ).toBe("ghp_static_pat_123");
+        expect(scPatch.github?.signIns).toBeUndefined();
+        expect(receiverStore.store.get(codexKey)).toBeUndefined();
+
+        // MCP OAuth single-refresher epoch monotonicity: reject lower epoch, accept higher epoch even with lower expiresAt.
+        const mcpKey = mcpClientOAuthSecretName("slack", "https://mcp.slack.com/mcp");
+        const metaUpdates: Array<{ secretKey: string; refresherMemberId: string; epoch: number }> =
+          [];
+        let rejectedEpochs = 0;
+
+        // Seed epoch 2 on receiver with far-future expiry.
+        const epoch2Bytes = UTF8_ENCODER.encode(
+          JSON.stringify({ accessToken: "tok-e2", expiresAt: 5_000_000 }),
+        );
+        yield* receiverStore.svc.set(mcpKey, epoch2Bytes);
+        const currentMeta = new Map([
+          [mcpKey, { refresherMemberId: "member-a", epoch: 2, updatedAtMs: 1_000 }],
+        ]);
+
+        // Incoming epoch 1 (stale owner) with even newer expiry MUST be rejected.
+        const settingsWithSlackMcp: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          mcpServers: {
+            ["slack" as McpServerName]: {
+              enabled: true,
+              transport: { type: "http", url: "https://mcp.slack.com/mcp", headers: [] },
+            },
+          },
+        };
+        const slackDest = "http:https://mcp.slack.com/mcp|issuer:|auth:|token:";
+        const staleRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "mcp-oauth",
+              serverName: "slack" as McpServerName,
+              url: "https://mcp.slack.com/mcp",
+              destination: slackDest,
+              tokenJson: JSON.stringify({ accessToken: "tok-e1-stale", expiresAt: 9_000_000 }),
+              originUpdatedAtMs: 9_000_000,
+              refresherMemberId: "member-old",
+              epoch: 1,
+            },
+          ],
+          currentSettings: settingsWithSlackMcp,
+          secretStore: receiverStore.svc,
+          stateDir: undefined,
+          mcpOAuthMetaBySecretKey: currentMeta,
+          onMcpOAuthMetaUpdate: (secretKey, meta) =>
+            Effect.sync(() => {
+              metaUpdates.push({
+                secretKey,
+                refresherMemberId: meta.refresherMemberId,
+                epoch: meta.epoch,
+              });
+            }),
+          onMcpOAuthEpochRejected: () =>
+            Effect.sync(() => {
+              rejectedEpochs += 1;
+            }),
+          applyServerSettings: () => Effect.void,
+        });
+        expect(staleRes.appliedCount).toBe(0);
+        expect(rejectedEpochs).toBe(1);
+        expect(UTF8_DECODER.decode(receiverStore.store.get(mcpKey)!)).toContain("tok-e2");
+
+        // Incoming epoch 3 (failover takeover) with lower expiry MUST be accepted unconditionally.
+        const takeoverRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "mcp-oauth",
+              serverName: "slack" as McpServerName,
+              url: "https://mcp.slack.com/mcp",
+              destination: slackDest,
+              tokenJson: JSON.stringify({ accessToken: "tok-e3-takeover", expiresAt: 4_000_000 }),
+              originUpdatedAtMs: 4_000_000,
+              refresherMemberId: "member-b",
+              epoch: 3,
+            },
+          ],
+          currentSettings: settingsWithSlackMcp,
+          secretStore: receiverStore.svc,
+          stateDir: undefined,
+          mcpOAuthMetaBySecretKey: currentMeta,
+          onMcpOAuthMetaUpdate: (secretKey, meta) =>
+            Effect.sync(() => {
+              metaUpdates.push({
+                secretKey,
+                refresherMemberId: meta.refresherMemberId,
+                epoch: meta.epoch,
+              });
+            }),
+          applyServerSettings: () => Effect.void,
+        });
+        expect(takeoverRes.appliedCount).toBe(1);
+        expect(UTF8_DECODER.decode(receiverStore.store.get(mcpKey)!)).toContain("tok-e3-takeover");
+        expect(metaUpdates).toEqual([
+          { secretKey: mcpKey, refresherMemberId: "member-b", epoch: 3 },
+        ]);
+
+        // Legacy 0.40.0 peer omitting `epoch` still replicates a newer sign-in via freshness checks.
+        const legacyRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "mcp-oauth",
+              serverName: "slack" as McpServerName,
+              url: "https://mcp.slack.com/mcp",
+              destination: slackDest,
+              tokenJson: JSON.stringify({ accessToken: "tok-legacy-newer", expiresAt: 10_000_000 }),
+              originUpdatedAtMs: 10_000_000,
+            },
+          ],
+          currentSettings: settingsWithSlackMcp,
+          secretStore: receiverStore.svc,
+          stateDir: undefined,
+          mcpOAuthMetaBySecretKey: new Map([
+            [mcpKey, { refresherMemberId: "member-b", epoch: 3, updatedAtMs: 4_000_000 }],
+          ]),
+          onMcpOAuthEpochRejected: () =>
+            Effect.sync(() => {
+              rejectedEpochs += 1;
+            }),
+          applyServerSettings: () => Effect.void,
+        });
+        expect(legacyRes.appliedCount).toBe(1);
+        expect(rejectedEpochs).toBe(1);
+        expect(UTF8_DECODER.decode(receiverStore.store.get(mcpKey)!)).toContain("tok-legacy-newer");
       }),
   );
 });

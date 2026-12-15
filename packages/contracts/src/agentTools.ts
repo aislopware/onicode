@@ -10,7 +10,6 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
-import { SecretReference } from "./secretReference.ts";
 
 /**
  * MCP servers and skill switches that Onicode applies to every provider session.
@@ -54,8 +53,6 @@ export const McpServerVariable = Schema.Struct({
   value: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   sensitive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   valueRedacted: Schema.optionalKey(Schema.Boolean),
-  /** Companion secret reference beside empty value so older clients still decode safely. */
-  secret: Schema.optionalKey(SecretReference),
   storedAs: Schema.optionalKey(
     Schema.Struct({ server: TrimmedNonEmptyString, variable: TrimmedNonEmptyString }),
   ),
@@ -98,7 +95,6 @@ export const McpServerOAuth = Schema.Struct({
       value: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
       sensitive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
       valueRedacted: Schema.optionalKey(Schema.Boolean),
-      secret: Schema.optionalKey(SecretReference),
       /** The server it was saved under, after a rename. */
       storedAs: Schema.optionalKey(Schema.Struct({ server: TrimmedNonEmptyString })),
     }),

@@ -32,9 +32,6 @@ import {
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
   type ScheduledTaskId,
-  SecretProviderConfig,
-  SecretProviderId,
-  SecretReference,
   SERVER_SETTINGS_SYNC,
   ServerSettings,
   type ServerSettingsPatch,
@@ -42,12 +39,13 @@ import {
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
+  globalIdleCompaction,
   isManagedDriverAllowed,
   isManagedSettingPath,
-  isSecretReference,
   managedCapabilityDenial,
   managedSyncMaxPluginBundleBytes,
   requiredScopesForProfileSyncApproval,
+  resolveProviderInstanceEnabled,
   withIdleCompaction,
 } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
@@ -72,6 +70,7 @@ import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import type { PortableIssueTrackerRepoBinding } from "../persistence/IssueTrackerBindings.ts";
 import { unmanagedSettings, type ManagedSettings } from "../policy/managedSettings.ts";
 import type { ScheduleReplica } from "../scheduledTasks/ScheduledTaskService.ts";
+import { sanitizeLegacyProfileSyncPayload } from "../secrets/legacySecretMigration.ts";
 import { isProviderEnvDestinationVariable, SECRET_REDACTED } from "../settingsSecrets.ts";
 import type { SkillManifestFileEntry } from "../skills/skillTree.ts";
 import {
@@ -113,7 +112,6 @@ const CLASS_B_APPROVAL_NAMESPACES: ReadonlySet<string> = new Set([
   "workflow",
   "text-generator",
   "usage-source",
-  "secret-provider",
   "source-control-exec",
   "device-host",
   "theme-css",
@@ -164,9 +162,7 @@ const SOURCE_CONTROL_SHARED_HOST_FIELDS: ReadonlySet<string> = new Set([
   "label",
 ]);
 
-const ONE_PASSWORD_ACCOUNT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
 const isValidPluginId = Schema.is(PluginId);
-const isValidSecretProviderId = Schema.is(SecretProviderId);
 const isValidProviderInstanceId = Schema.is(ProviderInstanceId);
 const isValidProviderDriverKind = Schema.is(ProviderDriverKind);
 const isValidMcpServerName = Schema.is(McpServerName);
@@ -185,13 +181,12 @@ const ProviderModelPreferenceEntry = Schema.Struct({
 const decodeModelPrefEntryOption = Schema.decodeUnknownOption(ProviderModelPreferenceEntry);
 const decodeTextGeneratorOption = Schema.decodeUnknownOption(TextGeneratorConfig);
 const decodeUsageLimitSourceOption = Schema.decodeUnknownOption(UsageLimitSourceConfig);
-const decodeSecretProviderOption = Schema.decodeUnknownOption(SecretProviderConfig);
 const decodeSshDeviceHostOption = Schema.decodeUnknownOption(SshDeviceHostConfig);
 const decodeEasDeviceHostOption = Schema.decodeUnknownOption(EasDeviceHostConfig);
 const decodeFarmDeviceHostOption = Schema.decodeUnknownOption(FarmDeviceHostConfig);
 const SyncedProviderEnvVariable = Schema.Struct({
   name: ProviderInstanceEnvironmentVariableName,
-  value: Schema.Union([Schema.String, SecretReference]),
+  value: Schema.String,
   sensitive: Schema.Boolean,
   valueRedacted: Schema.optionalKey(Schema.Boolean),
 });
@@ -241,7 +236,7 @@ export function encodeEntryJsonPayload(value: unknown): Uint8Array {
 
 /**
  * Canonical SHA-256 over the full applied Class B payload (`args`, `env`, `headers`,
- * `SecretReference` targets, `userConfig`, URLs/endpoints, scripts, CSS) plus sorted `blobHashes`.
+ * `userConfig`, URLs/endpoints, scripts, CSS) plus sorted `blobHashes`.
  */
 export function computeExecHash(
   ns: string,
@@ -283,6 +278,8 @@ export interface EvaluateProjectionInput {
   readonly managedPolicySummary?: ManagedPolicySummary | undefined;
   readonly shadowedNatives?: ReadonlyMap<string, NativeShadowState>;
   readonly approvals?: ReadonlyMap<string, ApprovalRecord>;
+  /** Local per-entry rejected approval hashes (`${ns}/${key}` -> rejected `execHash`, or `"*"` legacy). */
+  readonly rejectedApprovals?: ReadonlyMap<string, string>;
   readonly skillAutoAccepts?: ReadonlySet<string>;
   readonly clockOrEquivocationAlarmMemberIds?: ReadonlySet<string>;
   readonly localClockState?: "ok" | "ahead" | "behind_suspected";
@@ -292,6 +289,8 @@ export interface EvaluateProjectionResult {
   readonly held: ProfileSyncHeldReason | null;
   readonly execHash: string | null;
   readonly autoAcceptedSkillUpdate: boolean;
+  /** True when the current `execHash` was explicitly rejected locally (suppressed from pendingApprovals until changed). */
+  readonly rejectedByUser?: boolean;
 }
 
 function hasBlobAvailable(
@@ -347,8 +346,6 @@ export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<stri
       return [`textGenerators.${key}`, "textGenerators"];
     case "usage-source":
       return [`usageLimitSources.${key}`, "usageLimitSources"];
-    case "secret-provider":
-      return [`secretProviders.${key}`, "secretProviders"];
     case "source-control-exec":
       return [`sourceControlHosts.${key}`, "sourceControlHosts"];
     case "device-host":
@@ -380,8 +377,8 @@ export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<stri
   }
 }
 
-function isEntryPolicyLocked(
-  entry: SignedLedgerEntry,
+export function isEntryPolicyLocked(
+  entry: Pick<SignedLedgerEntry, "ns" | "key">,
   payload: unknown,
   summary: ManagedPolicySummary | undefined,
 ): boolean {
@@ -609,6 +606,18 @@ export function evaluateProjectionDetailed(
       return { held: null, execHash, autoAcceptedSkillUpdate: false };
     }
 
+    const rejectedHash = input.rejectedApprovals?.get(`${entry.ns}/${entry.key}`);
+    const rejectedByUser =
+      rejectedHash !== undefined && (rejectedHash === execHash || rejectedHash === "*");
+    if (rejectedByUser) {
+      return {
+        held: "approval",
+        execHash,
+        autoAcceptedSkillUpdate: false,
+        rejectedByUser: true,
+      };
+    }
+
     if (
       entry.ns === "skill" &&
       existingApproval !== undefined &&
@@ -627,7 +636,11 @@ export function evaluateProjectionDetailed(
       }
     }
 
-    return { held: "approval", execHash, autoAcceptedSkillUpdate: false };
+    return {
+      held: "approval",
+      execHash,
+      autoAcceptedSkillUpdate: false,
+    };
   }
 
   // 12. Ready to materialize.
@@ -664,22 +677,13 @@ function collectUrlsAndSecrets(
     }
     return;
   }
-  if (isSecretReference(value)) {
-    secrets.add(`${value.provider}:${value.reference}`);
-    return;
-  }
   if (Array.isArray(value)) {
     for (const item of value) {
       if (isRecord(item) && typeof item.name === "string") {
         if (item.sensitive === true) {
           secrets.add(item.name);
         }
-        if (isSecretReference(item.secret)) {
-          secrets.add(`${item.secret.provider}:${item.secret.reference}`);
-        }
-        if (isSecretReference(item.value)) {
-          secrets.add(`${item.value.provider}:${item.value.reference}`);
-        } else if (typeof item.value === "string" && isProviderEnvDestinationVariable(item.name)) {
+        if (typeof item.value === "string" && isProviderEnvDestinationVariable(item.name)) {
           const trimmed = item.value.trim();
           if (trimmed.length > 0) urls.add(trimmed);
         }
@@ -734,8 +738,6 @@ function summarizePendingTarget(
       return `${action} text generator "${key}"`;
     case "usage-source":
       return `${action} usage limit source "${key}"`;
-    case "secret-provider":
-      return `${action} secret provider "${key}"`;
     case "source-control-exec":
       return `${action} source control host config "${key}"`;
     case "device-host":
@@ -904,14 +906,6 @@ export function sanitizeOtlpUrlForSync(raw: string): string {
 }
 
 function sanitizeMcpVariableForSync(variable: McpServerVariable): McpServerVariable {
-  if (variable.secret !== undefined) {
-    return {
-      name: variable.name,
-      value: "",
-      sensitive: true,
-      secret: variable.secret,
-    };
-  }
   if (variable.sensitive) {
     return {
       name: variable.name,
@@ -935,12 +929,9 @@ function sanitizeMcpOAuthForSync(oauth: McpServerOAuth): McpServerOAuth {
     ...(oauth.callbackPort !== undefined ? { callbackPort: oauth.callbackPort } : {}),
     ...(clientSecret !== undefined
       ? {
-          clientSecret:
-            clientSecret.secret !== undefined
-              ? { value: "", sensitive: true, secret: clientSecret.secret }
-              : clientSecret.sensitive
-                ? { value: "", sensitive: true }
-                : { value: clientSecret.value, sensitive: false },
+          clientSecret: clientSecret.sensitive
+            ? { value: "", sensitive: true }
+            : { value: clientSecret.value, sensitive: false },
         }
       : {}),
   };
@@ -961,6 +952,29 @@ function sanitizeMcpTransportForSync(transport: McpServerTransport): McpServerTr
     headers: transport.headers.map(sanitizeMcpVariableForSync),
     ...(transport.oauth !== undefined ? { oauth: sanitizeMcpOAuthForSync(transport.oauth) } : {}),
   };
+}
+
+export function sanitizeMcpProjectOverrideForSync(
+  override: McpServerProjectOverride,
+): McpServerProjectOverride | null {
+  if (override.repository !== undefined) return null;
+  if (override.transport === undefined) return null;
+  return {
+    enabled: override.enabled ?? true,
+    transport: sanitizeMcpTransportForSync(override.transport),
+  };
+}
+
+/** Strips strictly machine-local grace/notice fields from `storageCleanup`, keeping portable retention rules. */
+function sanitizeStorageCleanupForSync(
+  cleanup: ServerSettings["storageCleanup"],
+): Omit<ServerSettings["storageCleanup"], "defaultsGraceUntil" | "defaultsNoticeDismissed"> {
+  const {
+    defaultsGraceUntil: _grace,
+    defaultsNoticeDismissed: _notice,
+    ...portableRules
+  } = cleanup;
+  return portableRules;
 }
 
 function splitProviderInstanceForSync(
@@ -999,9 +1013,6 @@ function splitProviderInstanceForSync(
       continue;
     }
     if (SECRET_REF_PROVIDER_KEYS.has(field)) {
-      if (isSecretReference(value)) {
-        execConfig[field] = value;
-      }
       continue;
     }
     if (instance.driver === "acpRegistry" && !isLocalAcpRegistry) {
@@ -1015,8 +1026,13 @@ function splitProviderInstanceForSync(
     }
   }
 
+  const desiredEnabled = resolveProviderInstanceEnabled(instance);
   const shared: Record<string, unknown> = {
     driver: instance.driver,
+    desiredEnabled,
+    ...(instance.usageAccess === "allowed" || instance.usageAccess === "denied"
+      ? { usageAccess: instance.usageAccess }
+      : {}),
     ...(instance.displayName !== undefined ? { displayName: instance.displayName } : {}),
     ...(instance.accentColor !== undefined ? { accentColor: instance.accentColor } : {}),
     ...(Object.keys(sharedConfig).length > 0 ? { config: sharedConfig } : {}),
@@ -1026,7 +1042,7 @@ function splitProviderInstanceForSync(
     instance.environment !== undefined && instance.environment.length > 0
       ? instance.environment.map((entry) => ({
           name: entry.name,
-          value: isSecretReference(entry.value) ? entry.value : entry.sensitive ? "" : entry.value,
+          value: entry.sensitive ? "" : entry.value,
           sensitive: entry.sensitive,
         }))
       : undefined;
@@ -1059,58 +1075,6 @@ function sanitizeSourceControlSharedHostPayload(
     }
   }
   return clean;
-}
-
-function sanitizeSecretProviderForSync(raw: unknown): SecretProviderConfig | null {
-  if (!isRecord(raw)) return null;
-  if (typeof raw.label !== "string") return null;
-  const label = raw.label.trim();
-  if (label.length === 0 || label.length > 64) return null;
-
-  if (raw.kind === "one_password") {
-    if (!isRecord(raw.config) || typeof raw.config.account !== "string") return null;
-    const account = raw.config.account.trim();
-    if (!ONE_PASSWORD_ACCOUNT_PATTERN.test(account)) return null;
-    return {
-      kind: raw.kind as SecretProviderConfig["kind"],
-      label,
-      config: { account },
-    };
-  }
-
-  if (raw.kind === "bitwarden") {
-    const rawConfig = isRecord(raw.config) ? raw.config : {};
-    const cleanConfig: Record<string, string> = {};
-    if (typeof rawConfig.account === "string") {
-      const account = rawConfig.account.trim();
-      if (account.length > 254 || account.startsWith("-") || /\s/.test(account)) return null;
-      if (account.length > 0) cleanConfig.account = account;
-    }
-    if (typeof rawConfig.serverUrl === "string") {
-      const serverUrl = rawConfig.serverUrl.trim();
-      if (serverUrl.length > 512 || serverUrl.startsWith("-")) return null;
-      if (serverUrl.length > 0) {
-        const parsed = URL.parse(serverUrl);
-        if (
-          parsed === null ||
-          (parsed.protocol !== "https:" &&
-            !(parsed.protocol === "http:" && isLocalLoopbackHost(parsed.hostname))) ||
-          parsed.username !== "" ||
-          parsed.password !== ""
-        ) {
-          return null;
-        }
-        cleanConfig.serverUrl = serverUrl;
-      }
-    }
-    return {
-      kind: raw.kind as SecretProviderConfig["kind"],
-      label,
-      ...(Object.keys(cleanConfig).length > 0 ? { config: cleanConfig } : {}),
-    };
-  }
-
-  return null;
 }
 
 /** Filters `repo-settings` overrides strictly to Class A shared keys and applies machine clamping. */
@@ -1214,7 +1178,6 @@ function splitSourceControlHostForSync(
   const exec: Record<string, unknown> = {};
 
   const stripRawSecretsDeep = (val: unknown): unknown => {
-    if (isSecretReference(val)) return val;
     if (typeof val === "string") return val === SECRET_REDACTED ? undefined : val;
     if (Array.isArray(val)) return val.map(stripRawSecretsDeep).filter((v) => v !== undefined);
     if (isRecord(val)) {
@@ -1222,15 +1185,6 @@ function splitSourceControlHostForSync(
       for (const [k, child] of Object.entries(val)) {
         if (k === "signIns") continue;
         if (/(?:token|secret|password|apiKey)/i.test(k)) {
-          if (isSecretReference(child)) {
-            out[k] = child;
-          } else if (isRecord(child)) {
-            const nested: Record<string, unknown> = {};
-            for (const [hostKey, hostVal] of Object.entries(child)) {
-              if (isSecretReference(hostVal)) nested[hostKey] = hostVal;
-            }
-            if (Object.keys(nested).length > 0) out[k] = nested;
-          }
           continue;
         }
         const cleaned = stripRawSecretsDeep(child);
@@ -1242,19 +1196,17 @@ function splitSourceControlHostForSync(
   };
 
   for (const [field, value] of Object.entries(rawHost)) {
-    // OAuth signIns stay strictly local (Class C).
-    if (field === "signIns" || field === "kind" || value === undefined) continue;
+    // OAuth signIns and local migration retirement flags stay strictly local (Class C).
+    if (
+      field === "signIns" ||
+      field === "credentialRetired" ||
+      field === "kind" ||
+      value === undefined
+    ) {
+      continue;
+    }
     if (SOURCE_CONTROL_SHARED_HOST_FIELDS.has(field)) continue;
     if (/(?:token|secret|password|apiKey)/i.test(field)) {
-      if (isSecretReference(value)) {
-        exec[field] = value;
-      } else if (isRecord(value)) {
-        const refs: Record<string, SecretReference> = {};
-        for (const [hostKey, hostVal] of Object.entries(value)) {
-          if (isSecretReference(hostVal)) refs[hostKey] = hostVal;
-        }
-        if (Object.keys(refs).length > 0) exec[field] = refs;
-      }
       continue;
     }
     if (SOURCE_CONTROL_EXEC_KEY_PATTERN.test(field)) {
@@ -1284,7 +1236,7 @@ export function splitServerSettingsForSync(
   const items: Array<SyncableLedgerItem> = [];
 
   for (const [key, rule] of Object.entries(SERVER_SETTINGS_SYNC)) {
-    if (rule === "local") continue;
+    if (rule === "local" || rule === "legacy") continue;
     if (!shouldInclude(key)) continue;
 
     if (key === "favorites") {
@@ -1384,22 +1336,9 @@ export function splitServerSettingsForSync(
             payload: settings.defaultProjectScripts,
           });
           break;
-        case "cloudSpeechCredentials": {
-          const refsOnly: Record<string, SecretReference> = {};
-          for (const [provider, cred] of Object.entries(settings.cloudSpeechCredentials)) {
-            if (isSecretReference(cred)) {
-              refsOnly[provider] = cred;
-            }
-          }
-          if (Object.keys(refsOnly).length > 0) {
-            items.push({
-              ns: "settings-exec",
-              key: "cloudSpeechCredentials",
-              payload: refsOnly,
-            });
-          }
+        case "cloudSpeechCredentials":
+          // Raw voice credentials stay local (Class C) or sync through ProfileCredentials.
           break;
-        }
         case "textGenerators":
           for (const [id, gen] of Object.entries(settings.textGenerators)) {
             items.push({
@@ -1409,7 +1348,7 @@ export function splitServerSettingsForSync(
                 kind: gen.kind,
                 ...(gen.label !== undefined ? { label: gen.label } : {}),
                 baseUrl: gen.baseUrl,
-                apiKey: isSecretReference(gen.apiKey) ? gen.apiKey : "",
+                apiKey: "",
                 enabled: gen.enabled,
               },
             });
@@ -1418,22 +1357,10 @@ export function splitServerSettingsForSync(
         case "usageLimitSources":
           for (const [id, src] of Object.entries(settings.usageLimitSources)) {
             const cleaned: Record<string, unknown> = { ...src };
-            if ("managementKey" in cleaned && !isSecretReference(cleaned.managementKey)) {
+            if ("managementKey" in cleaned) {
               cleaned.managementKey = "";
             }
             items.push({ ns: "usage-source", key: id, payload: cleaned });
-          }
-          break;
-        case "secretProviders":
-          for (const [id, provider] of Object.entries(settings.secretProviders)) {
-            if (!isValidSecretProviderId(id)) continue;
-            const sanitized = sanitizeSecretProviderForSync(provider);
-            if (sanitized === null) continue;
-            items.push({
-              ns: "secret-provider",
-              key: id,
-              payload: sanitized,
-            });
           }
           break;
         case "deviceHosts":
@@ -1461,7 +1388,7 @@ export function splitServerSettingsForSync(
               key: `eas/${host.id}`,
               payload: {
                 ...host,
-                accessToken: isSecretReference(host.accessToken) ? host.accessToken : "",
+                accessToken: "",
               },
             });
           }
@@ -1474,7 +1401,7 @@ export function splitServerSettingsForSync(
               key: `farm/${host.id}`,
               payload: {
                 ...host,
-                token: isSecretReference(host.token) ? host.token : "",
+                token: "",
               },
             });
           }
@@ -1553,6 +1480,15 @@ export function splitServerSettingsForSync(
           payload: { otlpTracesUrl, otlpMetricsUrl, otlpLogsUrl },
         });
       }
+      continue;
+    }
+
+    if (key === "storageCleanup") {
+      items.push({
+        ns: "settings",
+        key: "storageCleanup",
+        payload: sanitizeStorageCleanupForSync(settings.storageCleanup),
+      });
     }
   }
 
@@ -1717,7 +1653,7 @@ export function extractSyncableServerSettings(
   const restrictToExplicit = input.explicitlyChangedKeys !== undefined;
   for (const key of Object.keys(SERVER_SETTINGS_SYNC)) {
     const rule = SERVER_SETTINGS_SYNC[key as keyof ServerSettings];
-    if (rule === "local") continue;
+    if (rule === "local" || rule === "legacy") continue;
     if (lockedSummary !== undefined && isManagedSettingPath(lockedSummary, key)) continue;
 
     if (restrictToExplicit) {
@@ -1782,7 +1718,6 @@ export interface SyncedPluginPayload {
     readonly size: number;
   }>;
   readonly shareableConfig?: Readonly<Record<string, string | number | boolean>>;
-  readonly secretReferences?: Readonly<Record<string, SecretReference>>;
 }
 
 export interface SyncedWorkflowPayload {
@@ -1981,6 +1916,7 @@ export interface ProjectEntriesInput {
   readonly machineOverrideKeys?: ReadonlySet<string>;
   readonly shadowedNatives?: ReadonlyMap<string, NativeShadowState>;
   readonly approvals?: ReadonlyMap<string, ApprovalRecord>;
+  readonly rejectedApprovals?: ReadonlyMap<string, string>;
   readonly skillAutoAccepts?: ReadonlySet<string>;
   readonly clockOrEquivocationAlarmMemberIds?: ReadonlySet<string>;
   readonly localClockState?: "ok" | "ahead" | "behind_suspected";
@@ -2011,6 +1947,7 @@ function mergeProviderInstanceSharedAndExec(
   shared: Record<string, unknown> | undefined,
   exec: Record<string, unknown> | undefined,
   execDeleted = false,
+  forceDisabled = false,
 ): ProviderInstanceConfig | undefined {
   const driver =
     existing?.driver ??
@@ -2044,7 +1981,7 @@ function mergeProviderInstanceSharedAndExec(
                   isRecord(item) &&
                   typeof item.name === "string" &&
                   typeof item.sensitive === "boolean" &&
-                  (typeof item.value === "string" || isSecretReference(item.value)),
+                  typeof item.value === "string",
               )
             : undefined;
           const split = splitProviderInstanceForSync(instanceId, {
@@ -2081,11 +2018,6 @@ function mergeProviderInstanceSharedAndExec(
         delete baseConfig[field];
       }
     }
-    for (const field of SECRET_REF_PROVIDER_KEYS) {
-      if (isSecretReference(baseConfig[field])) {
-        delete baseConfig[field];
-      }
-    }
     if (driver === "acpRegistry" && baseConfig.source !== "local") {
       if (baseConfig.source === "registry") {
         delete baseConfig.source;
@@ -2105,6 +2037,12 @@ function mergeProviderInstanceSharedAndExec(
   if (shared !== undefined) {
     delete baseRecord.displayName;
     delete baseRecord.accentColor;
+    if (typeof shared.desiredEnabled === "boolean") {
+      // Remove any legacy config.enabled conflict and clear stale usageAccess so 0.41+ explicit
+      // desiredEnabled / usageAccess semantics (including revoking usageAccess) propagate cleanly.
+      delete mergedConfig.enabled;
+      delete baseRecord.usageAccess;
+    }
   }
   if (exec !== undefined || execDeleted) {
     delete baseRecord.environment;
@@ -2124,8 +2062,6 @@ function mergeProviderInstanceSharedAndExec(
       if (!isProviderEnvDestinationVariable(item.name)) continue;
       if (typeof item.value === "string" && item.value.trim().length > 0) {
         parts.push(`${item.name.toUpperCase()}=${item.value.trim()}`);
-      } else if (isSecretReference(item.value)) {
-        parts.push(`${item.name.toUpperCase()}=ref:${JSON.stringify(item.value)}`);
       }
     }
     return parts.sort().join("|");
@@ -2152,19 +2088,18 @@ function mergeProviderInstanceSharedAndExec(
   if (mergedEnvironment !== undefined && existing?.environment !== undefined && sameDestination) {
     const existingByName = new Map(existing.environment.map((item) => [item.name, item]));
     mergedEnvironment = mergedEnvironment.map((item) => {
-      if (!item.sensitive || isSecretReference(item.value) || item.value !== "") {
+      if (!item.sensitive || item.value !== "") {
         return item;
       }
       const prev = existingByName.get(item.name);
       if (
         prev !== undefined &&
         prev.sensitive &&
-        !isSecretReference(prev.value) &&
-        (prev.valueRedacted === true || (typeof prev.value === "string" && prev.value.length > 0))
+        (prev.valueRedacted === true || prev.value.length > 0)
       ) {
         return {
           ...item,
-          value: typeof prev.value === "string" && prev.value.length > 0 ? prev.value : "",
+          value: prev.value.length > 0 ? prev.value : "",
           valueRedacted: prev.valueRedacted === true || prev.value === "",
         };
       }
@@ -2175,6 +2110,14 @@ function mergeProviderInstanceSharedAndExec(
   return {
     ...(baseRecord as Partial<ProviderInstanceConfig>),
     driver,
+    ...(forceDisabled
+      ? { enabled: false }
+      : typeof shared?.desiredEnabled === "boolean"
+        ? { enabled: shared.desiredEnabled }
+        : {}),
+    ...(shared?.usageAccess === "allowed" || shared?.usageAccess === "denied"
+      ? { usageAccess: shared.usageAccess }
+      : {}),
     ...(typeof shared?.displayName === "string" ? { displayName: shared.displayName } : {}),
     ...(typeof shared?.accentColor === "string" ? { accentColor: shared.accentColor } : {}),
     ...(mergedEnvironment !== undefined ? { environment: mergedEnvironment } : {}),
@@ -2349,6 +2292,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         managedPolicySummary: input.managedPolicySummary,
         ...(input.shadowedNatives !== undefined ? { shadowedNatives: input.shadowedNatives } : {}),
         ...(input.approvals !== undefined ? { approvals: input.approvals } : {}),
+        ...(input.rejectedApprovals !== undefined
+          ? { rejectedApprovals: input.rejectedApprovals }
+          : {}),
         ...(input.skillAutoAccepts !== undefined
           ? { skillAutoAccepts: input.skillAutoAccepts }
           : {}),
@@ -2362,7 +2308,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         heldEntries.push({ entry, reason: detail.held });
         heldByReason.set(detail.held, (heldByReason.get(detail.held) ?? 0) + 1);
         yield* clearAppliedHashIfPresent(entry.ns, entry.key);
-        if (detail.held === "approval") {
+        if (detail.held === "approval" && detail.rejectedByUser !== true) {
           const existingApproval = input.approvals?.get(`${entry.ns}/${entry.key}`);
           pendingApprovals.push(
             describePendingApproval(entry, roster, existingApproval, { allowSkillAutoAccept }),
@@ -2424,12 +2370,17 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     const providerDeletedIds = new Set<string>();
     const providerExecById = new Map<string, Record<string, unknown>>();
     const providerExecDeletedIds = new Set<string>();
+    const forceDisabledProviderIds = new Set<string>();
     const dirtyProviderIds = new Set<string>();
     const pendingProviderHashes: Array<PendingAppliedHash> = [];
 
     const mcpTransportByName = new Map<string, McpServerTransport | null>();
     const mcpSwitchByName = new Map<string, boolean>();
+    const forceDisabledMcpNames = new Set<string>();
     const dirtyMcpNames = new Set<string>();
+    const deletedMcpNames = new Set<string>();
+    const deletedTextGeneratorIds = new Set<string>();
+    const deletedUsageSourceIds = new Set<string>();
     const pendingMcpHashes: Array<PendingAppliedHash> = [];
 
     const favoritesMap = new Map<string, NonNullable<ServerSettings["favorites"]>[number]>();
@@ -2481,7 +2432,12 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         yield* holdMalformedEntry(entry, "Invalid JSON payload.");
         continue;
       }
-      const payload = decodedPayload.value;
+      const sanitizedLegacy =
+        entry.deleted === 0
+          ? sanitizeLegacyProfileSyncPayload(entry.ns, decodedPayload.value, entry.key)
+          : { value: decodedPayload.value, hadLegacyRef: false };
+      const payload = sanitizedLegacy.value;
+      const hadLegacyRef = sanitizedLegacy.hadLegacyRef;
 
       if (entry.ns === "settings") {
         if (overrides.has(compositeKey)) {
@@ -2522,6 +2478,41 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           continue;
         }
         if (Object.hasOwn(SERVER_SETTINGS_SYNC, entry.key)) {
+          if (entry.key === "storageCleanup" && workingSettings !== null) {
+            const decodedCleanup = decodeSingleServerSetting("storageCleanup", payload);
+            if (Option.isNone(decodedCleanup)) {
+              yield* holdMalformedEntry(
+                entry,
+                'Settings value failed schema validation for "storageCleanup".',
+              );
+              continue;
+            }
+            const portableRules = sanitizeStorageCleanupForSync(
+              decodedCleanup.value as ServerSettings["storageCleanup"],
+            );
+            const currentCleanup =
+              workingSettings.storageCleanup as ServerSettings["storageCleanup"];
+            const mergedCleanup: ServerSettings["storageCleanup"] = {
+              ...portableRules,
+              ...(currentCleanup.defaultsGraceUntil !== undefined
+                ? { defaultsGraceUntil: currentCleanup.defaultsGraceUntil }
+                : {}),
+              ...(currentCleanup.defaultsNoticeDismissed !== undefined
+                ? { defaultsNoticeDismissed: currentCleanup.defaultsNoticeDismissed }
+                : {}),
+            };
+            settingsPatch.storageCleanup = mergedCleanup;
+            workingSettings.storageCleanup = mergedCleanup;
+            // Clear legacy global worktreeCleanup compatibility shim so shared storageCleanup
+            // retention rules take effect via resolveWorktreeCleanup (per-project overrides stay).
+            if (workingSettings.worktreeCleanup != null) {
+              settingsPatch.worktreeCleanup = null;
+              workingSettings.worktreeCleanup = null;
+            }
+            settingsMutated = true;
+            pendingSettingsAppliedHashes.push(hashRecord);
+            continue;
+          }
           if (SERVER_SETTINGS_SYNC[entry.key as keyof ServerSettings] === "shared") {
             const decodedField = decodeSingleServerSetting(
               entry.key as keyof ServerSettings,
@@ -2675,36 +2666,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           settingsMutated = true;
           pendingSettingsAppliedHashes.push(hashRecord);
         } else if (entry.key === "cloudSpeechCredentials" && workingSettings !== null) {
-          if (entry.deleted > 0) {
-            yield* recordAppliedHash(hashRecord);
-            continue;
-          }
-          if (!isRecord(payload)) {
-            yield* holdMalformedEntry(entry, "Invalid cloudSpeechCredentials payload.");
-            continue;
-          }
-          const nextCreds = {
-            ...(workingSettings.cloudSpeechCredentials as ServerSettings["cloudSpeechCredentials"]),
-          };
-          let invalidCred = false;
-          for (const provider of ["openai", "xai", "openrouter", "elevenlabs"] as const) {
-            const candidate = payload[provider];
-            if (candidate === undefined) continue;
-            if (isSecretReference(candidate)) {
-              nextCreds[provider] = candidate;
-            } else if (candidate !== "") {
-              invalidCred = true;
-              break;
-            }
-          }
-          if (invalidCred) {
-            yield* holdMalformedEntry(entry, "Invalid cloudSpeechCredentials secret reference.");
-            continue;
-          }
-          settingsPatch.cloudSpeechCredentials = nextCreds;
-          workingSettings.cloudSpeechCredentials = nextCreds;
-          settingsMutated = true;
-          pendingSettingsAppliedHashes.push(hashRecord);
+          // Historical settings-exec/cloudSpeechCredentials entries only held retired SecretReferences.
+          yield* recordAppliedHash(hashRecord);
+          continue;
         }
         continue;
       }
@@ -2776,6 +2740,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           }
           providerExecById.set(entry.key, payload);
           if (!alreadyApplied) {
+            if (hadLegacyRef) {
+              forceDisabledProviderIds.add(entry.key);
+            }
             dirtyProviderIds.add(entry.key);
             pendingProviderHashes.push(hashRecord);
           }
@@ -2854,6 +2821,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           mcpTransportByName.set(entry.key, decodedTransport.value);
         }
         if (!alreadyApplied) {
+          if (hadLegacyRef) {
+            forceDisabledMcpNames.add(entry.key);
+          }
           dirtyMcpNames.add(entry.key);
           pendingMcpHashes.push(hashRecord);
         }
@@ -2905,6 +2875,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         };
         if (entry.deleted > 0) {
           delete nextMap[entry.key];
+          deletedTextGeneratorIds.add(entry.key);
         } else {
           const decodedGen = decodeTextGeneratorOption(payload);
           if (Option.isNone(decodedGen)) {
@@ -2913,18 +2884,27 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           }
           const prevGen = currentMap[entry.key as ProviderInstanceId];
           const incomingGen = decodedGen.value;
-          nextMap[entry.key] =
+          deletedTextGeneratorIds.delete(entry.key);
+          const keepLocalApiKey =
             prevGen !== undefined &&
             incomingGen.apiKey === "" &&
-            !isSecretReference(prevGen.apiKey) &&
             prevGen.apiKey.length > 0 &&
             prevGen.kind === incomingGen.kind &&
-            (prevGen.baseUrl ?? "") === (incomingGen.baseUrl ?? "")
-              ? { ...incomingGen, apiKey: prevGen.apiKey }
+            (prevGen.baseUrl ?? "") === (incomingGen.baseUrl ?? "");
+          nextMap[entry.key] = keepLocalApiKey
+            ? { ...incomingGen, apiKey: prevGen.apiKey }
+            : hadLegacyRef
+              ? { ...incomingGen, enabled: false }
               : incomingGen;
         }
         const typedMap = nextMap as ServerSettings["textGenerators"];
-        settingsPatch.textGenerators = typedMap;
+        const patchMap: Record<string, unknown> = { ...typedMap };
+        for (const removedId of deletedTextGeneratorIds) {
+          if (!Object.hasOwn(patchMap, removedId)) {
+            patchMap[removedId] = null;
+          }
+        }
+        settingsPatch.textGenerators = patchMap;
         workingSettings.textGenerators = typedMap;
         settingsMutated = true;
         pendingSettingsAppliedHashes.push(hashRecord);
@@ -2949,6 +2929,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         > = { ...currentMap };
         if (entry.deleted > 0) {
           delete nextMap[entry.key];
+          deletedUsageSourceIds.add(entry.key);
         } else {
           const decodedSource = decodeUsageLimitSourceOption(payload);
           if (Option.isNone(decodedSource)) {
@@ -2959,57 +2940,31 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           const incomingSource = decodedSource.value;
           const prevRec = prevSource as Record<string, unknown> | undefined;
           const incRec = incomingSource as Record<string, unknown>;
-          nextMap[entry.key] =
+          deletedUsageSourceIds.delete(entry.key);
+          const keepLocalManagementKey =
             prevRec !== undefined &&
             incRec.managementKey === "" &&
             typeof prevRec.managementKey === "string" &&
             prevRec.managementKey.length > 0 &&
-            (prevRec.baseUrl ?? prevRec.url ?? "") === (incRec.baseUrl ?? incRec.url ?? "")
-              ? ({
-                  ...incomingSource,
-                  managementKey: prevRec.managementKey,
-                } as typeof incomingSource)
+            (prevRec.baseUrl ?? prevRec.url ?? "") === (incRec.baseUrl ?? incRec.url ?? "");
+          nextMap[entry.key] = keepLocalManagementKey
+            ? ({
+                ...incomingSource,
+                managementKey: prevRec.managementKey,
+              } as typeof incomingSource)
+            : hadLegacyRef
+              ? ({ ...incomingSource, enabled: false } as typeof incomingSource)
               : incomingSource;
         }
         const typedMap = nextMap as ServerSettings["usageLimitSources"];
-        settingsPatch.usageLimitSources = typedMap;
-        workingSettings.usageLimitSources = typedMap;
-        settingsMutated = true;
-        pendingSettingsAppliedHashes.push(hashRecord);
-        continue;
-      }
-
-      if (entry.ns === "secret-provider" && workingSettings !== null) {
-        if (overrides.has(compositeKey)) {
-          skippedOverrideCount += 1;
-          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
-          continue;
-        }
-        if (alreadyApplied) continue;
-        if (!isValidSecretProviderId(entry.key)) {
-          yield* holdMalformedEntry(entry, "Invalid secret-provider ID.");
-          continue;
-        }
-        const currentMap = workingSettings.secretProviders as ServerSettings["secretProviders"];
-        const nextMap: Record<
-          string,
-          ServerSettings["secretProviders"][keyof ServerSettings["secretProviders"]]
-        > = { ...currentMap };
-        if (entry.deleted > 0) {
-          delete nextMap[entry.key];
-        } else {
-          const sanitized = sanitizeSecretProviderForSync(payload);
-          const decodedProvider =
-            sanitized !== null ? decodeSecretProviderOption(sanitized) : Option.none();
-          if (Option.isNone(decodedProvider)) {
-            yield* holdMalformedEntry(entry, "Invalid or unsafe secret-provider payload.");
-            continue;
+        const patchMap: Record<string, unknown> = { ...typedMap };
+        for (const removedId of deletedUsageSourceIds) {
+          if (!Object.hasOwn(patchMap, removedId)) {
+            patchMap[removedId] = null;
           }
-          nextMap[entry.key] = decodedProvider.value;
         }
-        const typedMap = nextMap as ServerSettings["secretProviders"];
-        settingsPatch.secretProviders = typedMap;
-        workingSettings.secretProviders = typedMap;
+        settingsPatch.usageLimitSources = patchMap;
+        workingSettings.usageLimitSources = typedMap;
         settingsMutated = true;
         pendingSettingsAppliedHashes.push(hashRecord);
         continue;
@@ -3034,18 +2989,36 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         const rawExisting = hosts[entry.key];
         const existingHost = isRecord(rawExisting) ? rawExisting : {};
         const splitExec = splitSourceControlHostForSync(entry.key, payload).exec;
-        if (splitExec !== null) {
-          const { kind: _omitKind, ...rest } = splitExec;
+        if (splitExec !== null || hadLegacyRef) {
+          const rest = splitExec !== null ? (({ kind: _omitKind, ...r }) => r)(splitExec) : {};
           const mergedHost: Record<string, unknown> = { ...existingHost, ...rest };
-          // Preserve local literal tokens while replacing shared secret references with the new approved set.
+          // Preserve local literal tokens when applying synced host config.
           if (isRecord(existingHost.tokens) && isRecord(rest.tokens)) {
-            const preservedLocalLiterals: Record<string, unknown> = {};
-            for (const [host, tokenValue] of Object.entries(existingHost.tokens)) {
-              if (!isSecretReference(tokenValue)) {
-                preservedLocalLiterals[host] = tokenValue;
-              }
+            mergedHost.tokens = { ...existingHost.tokens, ...rest.tokens };
+          }
+          if (hadLegacyRef) {
+            const hasLocalFlatToken =
+              (typeof existingHost.accessToken === "string" &&
+                existingHost.accessToken.trim().length > 0) ||
+              (typeof existingHost.apiToken === "string" &&
+                existingHost.apiToken.trim().length > 0) ||
+              (typeof existingHost.token === "string" && existingHost.token.trim().length > 0);
+            if (payload.credentialRetired === true && !hasLocalFlatToken) {
+              mergedHost.credentialRetired = true;
             }
-            mergedHost.tokens = { ...preservedLocalLiterals, ...rest.tokens };
+            if (isRecord(payload.hosts)) {
+              const existingTokens = isRecord(existingHost.tokens) ? existingHost.tokens : {};
+              const existingHosts = isRecord(mergedHost.hosts) ? mergedHost.hosts : {};
+              const nextHosts: Record<string, unknown> = { ...existingHosts };
+              for (const [hostname, choice] of Object.entries(payload.hosts)) {
+                if (!isRecord(choice) || choice.enabled !== false) continue;
+                const localToken = existingTokens[hostname];
+                if (typeof localToken === "string" && localToken.trim().length > 0) continue;
+                const prevChoice = isRecord(existingHosts[hostname]) ? existingHosts[hostname] : {};
+                nextHosts[hostname] = { ...prevChoice, enabled: false };
+              }
+              mergedHost.hosts = nextHosts;
+            }
           }
           hosts[entry.key] = mergedHost;
           settingsPatch.sourceControlHosts = hosts;
@@ -3098,13 +3071,21 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }
             const prevEas = currentList.find((h) => h.id === id);
             const incomingEas = decodedHost.value;
-            const mergedEas =
+            const keepLocalEasToken =
               prevEas !== undefined &&
               incomingEas.accessToken === "" &&
               typeof prevEas.accessToken === "string" &&
-              prevEas.accessToken.length > 0
-                ? { ...incomingEas, accessToken: prevEas.accessToken }
-                : incomingEas;
+              prevEas.accessToken.length > 0;
+            if (hadLegacyRef && !keepLocalEasToken) {
+              yield* holdMalformedEntry(
+                entry,
+                "Retired secret reference; reconfigure EAS device host locally.",
+              );
+              continue;
+            }
+            const mergedEas = keepLocalEasToken
+              ? { ...incomingEas, accessToken: prevEas.accessToken }
+              : incomingEas;
             const nextList = [...filtered, mergedEas];
             settingsPatch.easDeviceHosts = nextList;
             workingSettings.easDeviceHosts = nextList;
@@ -3126,14 +3107,22 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }
             const prevFarm = currentList.find((h) => h.id === id);
             const incomingFarm = decodedHost.value;
-            const mergedFarm =
+            const keepLocalFarmToken =
               prevFarm !== undefined &&
               incomingFarm.token === "" &&
               typeof prevFarm.token === "string" &&
               prevFarm.token.length > 0 &&
-              prevFarm.hubUrl === incomingFarm.hubUrl
-                ? { ...incomingFarm, token: prevFarm.token }
-                : incomingFarm;
+              prevFarm.hubUrl === incomingFarm.hubUrl;
+            if (hadLegacyRef && !keepLocalFarmToken) {
+              yield* holdMalformedEntry(
+                entry,
+                "Retired secret reference; reconfigure Device Farm host locally.",
+              );
+              continue;
+            }
+            const mergedFarm = keepLocalFarmToken
+              ? { ...incomingFarm, token: prevFarm.token }
+              : incomingFarm;
             const nextList = [...filtered, mergedFarm];
             settingsPatch.farmDeviceHosts = nextList;
             workingSettings.farmDeviceHosts = nextList;
@@ -3774,6 +3763,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             providerSharedById.get(id),
             providerExecById.get(id),
             providerExecDeletedIds.has(id),
+            forceDisabledProviderIds.has(id),
           );
           if (merged !== undefined) {
             nextInstances[id] = merged;
@@ -3795,10 +3785,14 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             const transport = mcpTransportByName.get(name);
             if (transport === null || transport === undefined) {
               delete nextMcp[name];
+              deletedMcpNames.add(name);
             } else {
               const existing = nextMcp[name];
+              deletedMcpNames.delete(name);
               nextMcp[name] = {
-                enabled: mcpSwitchByName.get(name) ?? existing?.enabled ?? true,
+                enabled: forceDisabledMcpNames.has(name)
+                  ? false
+                  : (mcpSwitchByName.get(name) ?? existing?.enabled ?? true),
                 transport,
               };
             }
@@ -3818,7 +3812,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           currentSettings !== null
             ? preserveLocalMcpSecretsOnSync(currentSettings, candidateSettings)
             : candidateSettings;
-        settingsPatch.mcpServers = nextSettings.mcpServers;
+        const mcpPatchMap: Record<string, unknown> = { ...nextSettings.mcpServers };
+        for (const removedName of deletedMcpNames) {
+          if (!Object.hasOwn(mcpPatchMap, removedName)) {
+            mcpPatchMap[removedName] = null;
+          }
+        }
+        settingsPatch.mcpServers = mcpPatchMap;
         settingsMutated = true;
         pendingSettingsAppliedHashes.push(...pendingMcpHashes);
       }
@@ -3882,7 +3882,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           }
           const typedKey = key as keyof ServerSettings;
           const defaultVal =
-            key === "idleCompaction" ? "beforeCacheExpires" : DEFAULT_SERVER_SETTINGS[typedKey];
+            key === "idleCompaction"
+              ? globalIdleCompaction(DEFAULT_SERVER_SETTINGS)
+              : DEFAULT_SERVER_SETTINGS[typedKey];
           if (!Equal.equals(nextSettings[typedKey], defaultVal)) {
             if (
               (key === "providerPools" ||
@@ -3901,6 +3903,40 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               settingsPatch[typedKey] = defaultVal;
             }
             (nextSettings as Record<string, unknown>)[typedKey] = defaultVal;
+            settingsMutated = true;
+          }
+        }
+
+        // Reset unlisted portable `storageCleanup` retention rules while preserving local grace/notice flags.
+        if (
+          !presentSettingKeys.has("storageCleanup") &&
+          !overrides.has("settings/storageCleanup") &&
+          !(
+            input.managedPolicySummary !== undefined &&
+            isManagedSettingPath(input.managedPolicySummary, "storageCleanup")
+          )
+        ) {
+          const defaultRules = sanitizeStorageCleanupForSync(
+            DEFAULT_SERVER_SETTINGS.storageCleanup,
+          );
+          const currentCleanup = nextSettings.storageCleanup;
+          const currentRules = sanitizeStorageCleanupForSync(currentCleanup);
+          if (!Equal.equals(currentRules, defaultRules)) {
+            const mergedCleanup: ServerSettings["storageCleanup"] = {
+              ...defaultRules,
+              ...(currentCleanup.defaultsGraceUntil !== undefined
+                ? { defaultsGraceUntil: currentCleanup.defaultsGraceUntil }
+                : {}),
+              ...(currentCleanup.defaultsNoticeDismissed !== undefined
+                ? { defaultsNoticeDismissed: currentCleanup.defaultsNoticeDismissed }
+                : {}),
+            };
+            settingsPatch.storageCleanup = mergedCleanup;
+            nextSettings = { ...nextSettings, storageCleanup: mergedCleanup };
+            if (nextSettings.worktreeCleanup != null) {
+              settingsPatch.worktreeCleanup = null;
+              nextSettings = { ...nextSettings, worktreeCleanup: null };
+            }
             settingsMutated = true;
           }
         }

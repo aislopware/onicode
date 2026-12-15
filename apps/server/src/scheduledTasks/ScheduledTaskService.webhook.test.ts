@@ -213,6 +213,7 @@ const withService = <A, E>(
                 const context = yield* Effect.context<R>();
                 options.workers!.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
               }),
+            kick: () => Effect.void,
           }),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         launch: (input) =>

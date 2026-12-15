@@ -1434,6 +1434,12 @@ export interface AcpAdapterV2Options {
   };
   readonly testHooks?: {
     readonly onDeferredFinalizeScheduled?: (debounce: Duration.Input) => Effect.Effect<void>;
+    readonly onParkedSubagentPollState?: (
+      state: "waiting" | "polling" | "stopped",
+    ) => Effect.Effect<void>;
+    readonly onSubagentTranscriptPollState?: (
+      state: "waiting" | "polling" | "stopped",
+    ) => Effect.Effect<void>;
     readonly onPromptInactivityCheck?: (
       outcome: "done" | "rearm" | "retired",
     ) => Effect.Effect<void>;
@@ -7302,6 +7308,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : Math.min(idleStep + 1, ACP_SUBAGENT_TRANSCRIPT_POLL_MS.length - 1);
               if (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) break;
               const pollMs = ACP_SUBAGENT_TRANSCRIPT_POLL_MS[idleStep] ?? 5_000;
+              yield* options.testHooks?.onSubagentTranscriptPollState?.("waiting") ?? Effect.void;
               const stopped = yield* Deferred.await(stop).pipe(
                 Effect.as(true),
                 Effect.timeoutOrElse({
@@ -7309,6 +7316,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   orElse: () => Effect.succeed(false),
                 }),
               );
+              yield* options.testHooks?.onSubagentTranscriptPollState?.("polling") ?? Effect.void;
               if (stopped) break;
             }
           }).pipe(
@@ -7318,7 +7326,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   subagent.transcriptFollowerStop = undefined;
                   subagent.transcriptFollowerStarted = false;
                 }
-              }),
+              }).pipe(
+                Effect.andThen(
+                  options.testHooks?.onSubagentTranscriptPollState?.("stopped") ?? Effect.void,
+                ),
+              ),
             ),
             Effect.ignoreCause,
             Effect.forkIn(sessionScope),
@@ -8600,7 +8612,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           parkedSubagentWatcher = watcher;
           return Effect.gen(function* () {
             while (true) {
+              yield* options.testHooks?.onParkedSubagentPollState?.("waiting") ?? Effect.void;
               yield* Effect.sleep(Duration.millis(ACP_PARKED_SUBAGENT_POLL_MS));
+              yield* options.testHooks?.onParkedSubagentPollState?.("polling") ?? Effect.void;
               const sessions = parkedSubagentsBySession();
               if (sessions.length === 0) return;
               for (const [sessionId, parked] of sessions) {
@@ -8685,10 +8699,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             Effect.ensuring(
               Effect.sync(() => {
                 if (parkedSubagentWatcher === watcher) parkedSubagentWatcher = undefined;
-              }),
+              }).pipe(
+                Effect.andThen(
+                  options.testHooks?.onParkedSubagentPollState?.("stopped") ?? Effect.void,
+                ),
+              ),
             ),
             Effect.ignoreCause,
-            Effect.forkIn(sessionScope),
+            Effect.forkIn(sessionScope, { startImmediately: true }),
             Effect.asVoid,
           );
         });
@@ -14476,7 +14494,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 deferredOutcome.options,
               );
             }
-          }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
+          }).pipe(Effect.forkIn(sessionScope, { startImmediately: true }), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
         });
 

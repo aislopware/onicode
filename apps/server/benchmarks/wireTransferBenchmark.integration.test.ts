@@ -9,7 +9,6 @@ import * as AcpRegistryRuntimeCoordinator from "@onicode/provider-acp-registry/s
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import {
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
@@ -192,7 +191,6 @@ import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttributi
 import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "../src/review/ReviewService.ts";
 import * as ScheduledTasks from "../src/scheduledTasks/ScheduledTaskService.ts";
-import * as SecretCheck from "../src/secrets/SecretCheck.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
 import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "../src/serverRuntimeStartup.ts";
@@ -1334,7 +1332,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           alertsOnInput: Effect.succeed(false),
         }),
         Layer.mock(ServerSecretStore.ServerSecretStore)({}),
-        Layer.mock(SecretCheck.SecretCheck)({}),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
         Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
         Layer.mock(TriageService.TriageService)({}),
@@ -1411,7 +1408,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Workflows.layerDisabled,
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(SecretResolver.SecretResolver)({}),
         Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
           enqueueCommand: (effect) => effect,
         }),

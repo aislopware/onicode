@@ -11,10 +11,6 @@ import {
   offersProfilePipe,
   offersProfileSync,
 } from "@onicode/client-runtime/state/profile-sync";
-import {
-  createSecretProvidersEnvironmentAtoms,
-  offersSecretProviderLifecycle,
-} from "@onicode/client-runtime/state/secret-providers";
 import { createEnvironmentCommand, runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -34,11 +30,9 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironments } from "./environments";
 import { environmentSession } from "./session";
 
-export { offersProfilePipe, offersProfileSync, offersSecretProviderLifecycle };
+export { offersProfilePipe, offersProfileSync };
 
 export const profileSyncEnvironment = createProfileSyncEnvironmentAtoms(connectionAtomRuntime);
-export const secretProvidersEnvironment =
-  createSecretProvidersEnvironmentAtoms(connectionAtomRuntime);
 
 export const profileSyncStatusesAtom = environmentAtomList(
   "web-profile-sync:statuses",

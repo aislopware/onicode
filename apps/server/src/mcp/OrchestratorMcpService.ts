@@ -184,7 +184,7 @@ import {
   classifyVaultItemTier,
   deriveAllowedHosts,
   validateSecretEnvName,
-} from "@onicode/secret-provider-bitwarden/shared/zeroExposure";
+} from "@onicode/shared/zeroExposure";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -4073,13 +4073,13 @@ const make = Effect.gen(function* () {
                           ),
                     ),
                   );
-                yield* releasePoolReservation;
                 const taskEvent = result.storedEvents.find(
                   (stored) =>
                     stored.event.type === "subagent.updated" &&
                     stored.event.payload.origin === "app_owned",
                 );
                 if (taskEvent?.event.type !== "subagent.updated") {
+                  yield* releasePoolReservation;
                   return yield* failure(
                     "orchestration_error",
                     "Delegated task command did not produce a task projection.",
@@ -4091,6 +4091,20 @@ const make = Effect.gen(function* () {
                   (stored) =>
                     stored.event.type === "run.created" && stored.event.threadId === childThreadId,
                 );
+                if (
+                  poolSelection !== null &&
+                  Option.isSome(poolRouterOption) &&
+                  childRunEvent?.event.type === "run.created"
+                ) {
+                  yield* poolRouterOption.value
+                    .bindReservationToRun(
+                      poolSelection.reservationId,
+                      childRunEvent.event.payload.id,
+                    )
+                    .pipe(Effect.ignore);
+                } else {
+                  yield* releasePoolReservation;
+                }
                 if (
                   childThreadId !== null &&
                   childRunEvent?.event.type === "run.created" &&

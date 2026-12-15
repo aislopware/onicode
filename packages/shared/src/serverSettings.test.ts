@@ -4,8 +4,6 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  SecretProviderId,
-  SecretProviderKind,
   ServerSettings,
   ServerSettingsPatch,
   type ServerProvider,
@@ -530,28 +528,6 @@ describe("serverSettings helpers", () => {
     ).toBeUndefined();
   });
 
-  it("upserts and removes secretProviders per entry so concurrent edits cannot clobber", () => {
-    const personal = SecretProviderId.make("personal");
-    const work = SecretProviderId.make("work");
-    const onePassword = (label: string, account: string) => ({
-      kind: SecretProviderKind.make("one_password"),
-      label,
-      config: { account },
-    });
-    const current = {
-      ...DEFAULT_SERVER_SETTINGS,
-      secretProviders: { [personal]: onePassword("Personal", "my.1password.com") },
-    };
-
-    const added = applyServerSettingsPatch(current, {
-      secretProviders: { [work]: onePassword("Work", "team.1password.com") },
-    });
-    expect(Object.keys(added.secretProviders)).toEqual([personal, work]);
-
-    const removed = applyServerSettingsPatch(added, { secretProviders: { [personal]: null } });
-    expect(Object.keys(removed.secretProviders)).toEqual([work]);
-  });
-
   it("applies a text generator update only while the generator exists", () => {
     const id = ProviderInstanceId.make("openrouter");
     const generator = {
@@ -874,6 +850,35 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+
+  it("clears sourceControlHosts credentialRetired when a flat credential is saved or explicitly cleared", () => {
+    const retired = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlHosts: {
+        bitbucket: { accessToken: "", email: "dev@acme.test", credentialRetired: true },
+        gitcafe: { token: "", credentialRetired: true },
+      },
+    };
+    // Updating an unrelated field keeps credentialRetired intact.
+    const emailOnly = applyServerSettingsPatch(retired, {
+      sourceControlHosts: { bitbucket: { email: "new@acme.test" } },
+    });
+    expect(emailOnly.sourceControlHosts.bitbucket?.credentialRetired).toBe(true);
+
+    // Saving a new literal token clears credentialRetired.
+    const saved = applyServerSettingsPatch(retired, {
+      sourceControlHosts: { bitbucket: { accessToken: "bb-literal" } },
+    });
+    expect(saved.sourceControlHosts.bitbucket?.accessToken).toBe("bb-literal");
+    expect(saved.sourceControlHosts.bitbucket?.credentialRetired).toBeUndefined();
+
+    // Explicitly clearing the token field also clears credentialRetired so env/CLI auth can be re-enabled.
+    const cleared = applyServerSettingsPatch(retired, {
+      sourceControlHosts: { gitcafe: { token: "" } },
+    });
+    expect(cleared.sourceControlHosts.gitcafe?.token).toBe("");
+    expect(cleared.sourceControlHosts.gitcafe?.credentialRetired).toBeUndefined();
   });
 });
 

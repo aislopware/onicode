@@ -261,7 +261,6 @@ export const make = Effect.gen(function* () {
       otlpEndpointCheck: true,
       textGeneratorUpdates: true,
       agentMcpServerUpdates: true,
-      secretSourceCheck: true,
       ...(secretBrokerSupported ? { secretLeases: true, secretBroker: true } : {}),
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
@@ -356,10 +355,6 @@ export const make = Effect.gen(function* () {
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
       profileSync: true,
       profilePipe: true,
-      mcpSecretReferences: true,
-      pluginSecretReferences: true,
-      issueTrackerSecretReferences: true,
-      secretProviderLifecycle: true,
     },
   };
 

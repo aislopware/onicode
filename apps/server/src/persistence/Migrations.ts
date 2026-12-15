@@ -184,14 +184,16 @@ import Migration0165 from "./Migrations/165_RestoreScheduledSessionRuns.ts";
 import Migration0166 from "./Migrations/166_CodeModeCallsThreadBlobsIndex.ts";
 import Migration0167 from "./Migrations/167_EffectClaimIndex.ts";
 import Migration0168 from "./Migrations/168_SecretRequestLeases.ts";
-import Migration0169 from "./Migrations/169_TurnItemFoldPlanningIndexes.ts";
-import Migration0170 from "./Migrations/170_LimitRecoveryWakeIndex.ts";
-import Migration0171 from "./Migrations/171_PendingHandoffIndex.ts";
-import Migration0172 from "./Migrations/172_ThreadWorktreeLookupIndex.ts";
-import Migration0173 from "./Migrations/173_IssueThreadIndex.ts";
-import Migration0174 from "./Migrations/174_ScheduledTaskSendMode.ts";
-import Migration0175 from "./Migrations/175_SubagentResultTransferIndex.ts";
-import Migration0176 from "./Migrations/176_EffectOutboxPruneIndex.ts";
+import Migration0169 from "./Migrations/169_ProviderPoolHealth.ts";
+import Migration0170 from "./Migrations/170_DropLegacyPluginSecretReferences.ts";
+import Migration0171 from "./Migrations/171_TurnItemFoldPlanningIndexes.ts";
+import Migration0172 from "./Migrations/172_LimitRecoveryWakeIndex.ts";
+import Migration0173 from "./Migrations/173_PendingHandoffIndex.ts";
+import Migration0174 from "./Migrations/174_ThreadWorktreeLookupIndex.ts";
+import Migration0175 from "./Migrations/175_IssueThreadIndex.ts";
+import Migration0176 from "./Migrations/176_ScheduledTaskSendMode.ts";
+import Migration0177 from "./Migrations/177_SubagentResultTransferIndex.ts";
+import Migration0178 from "./Migrations/178_EffectOutboxPruneIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -363,23 +365,25 @@ const migrationEntries = [
   [166, "CodeModeCallsThreadBlobsIndex", Migration0166],
   [167, "EffectClaimIndex", Migration0167],
   [168, "SecretRequestLeases", Migration0168],
-  [169, "TurnItemFoldPlanningIndexes", Migration0169],
-  [170, "LimitRecoveryWakeIndex", Migration0170],
-  [171, "PendingHandoffIndex", Migration0171],
-  [172, "ThreadWorktreeLookupIndex", Migration0172],
-  [173, "IssueThreadIndex", Migration0173],
-  [174, "ScheduledTaskSendMode", Migration0174],
-  [175, "SubagentResultTransferIndex", Migration0175],
-  [176, "EffectOutboxPruneIndex", Migration0176],
+  [169, "ProviderPoolHealth", Migration0169],
+  [170, "DropLegacyPluginSecretReferences", Migration0170],
+  [171, "TurnItemFoldPlanningIndexes", Migration0171],
+  [172, "LimitRecoveryWakeIndex", Migration0172],
+  [173, "PendingHandoffIndex", Migration0173],
+  [174, "ThreadWorktreeLookupIndex", Migration0174],
+  [175, "IssueThreadIndex", Migration0175],
+  [176, "ScheduledTaskSendMode", Migration0176],
+  [177, "SubagentResultTransferIndex", Migration0177],
+  [178, "EffectOutboxPruneIndex", Migration0178],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
-// Each of these scans or rewrites every turn item, event, or message: 169 took 38s on a 10 GB
+// Each of these scans or rewrites every turn item, event, or message: 171 took 38s on a 10 GB
 // database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 86, 87, 91, 92, 94, 97, 99, 100, 104, 120, 129, 133, 142, 151,
-  155, 161, 162, 165, 169,
+  155, 161, 162, 165, 171,
 ]);
 
 const makeMigrationLoader = (throughId?: number) =>

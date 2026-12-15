@@ -17,7 +17,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   retainedTerminalHistory,
-  SecretProviderId,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
   TerminalProviderInstanceNotFoundError,
@@ -3779,49 +3778,6 @@ it.layer(
       expect(snapshot).not.toHaveProperty("env");
       expect(snapshot).not.toHaveProperty("providerInstanceId");
     }),
-  );
-
-  it.effect("keeps an inherited value out of a provider secret that did not resolve", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const { manager, ptyAdapter } = yield* createManager(5, {
-        env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
-        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
-          TerminalManager.resolveProviderInstanceTerminalEnvironment({
-            deriveProviderInstanceConfigMap,
-            serverSettings,
-            path,
-            rawProviderInstanceId,
-            env,
-          }),
-      });
-
-      yield* manager.open(openInput({ providerInstanceId: ProviderInstanceId.make("codex_work") }));
-
-      expect(ptyAdapter.spawnInputs[0]?.env).not.toHaveProperty("OPENAI_API_KEY");
-      expect(ptyAdapter.spawnInputs[0]?.env.TEST_TERMINAL_KEEP).toBe("keep-me");
-    }).pipe(
-      Effect.provide(
-        ServerSettings.layerTest({
-          providerInstances: {
-            [ProviderInstanceId.make("codex_work")]: {
-              driver: ProviderDriverKind.make("codex"),
-              environment: [
-                {
-                  name: "OPENAI_API_KEY",
-                  value: {
-                    provider: SecretProviderId.make("personal"),
-                    reference: "op://Private/OpenAI/credential",
-                  },
-                  sensitive: true,
-                },
-              ],
-            },
-          },
-        }),
-      ),
-    ),
   );
 
   it.effect("expands a provider home named in any case on Windows", () =>

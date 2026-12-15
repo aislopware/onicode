@@ -68,10 +68,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    socket URLs (outside short-lived tickets), the access read model,
    or error messages. A token sent to an address that has not answered as the
    expected environment, a token paired over HTTPS sent over plain HTTP, or a
-   remote Bitwarden API key sign-in (`authenticate`) or master-password unlock
-   (`unlock`) accepted over plaintext non-loopback `ws://` or `http://` (anything
-   other than localhost, real TLS, an SSH tunnel, or verified Tailscale; raw
-   CGNAT ranges and spoofed proxy headers are never trusted).
+   Bitwarden vault sync (`secretBrokerApproverSync`) accepted over plaintext
+   non-loopback `ws://` or `http://` (anything other than localhost, real TLS,
+   an SSH tunnel, or verified Tailscale; raw CGNAT ranges and spoofed proxy
+   headers are never trusted).
 6. **Impersonation and egress.** Another process impersonating an environment;
    endpoint discovery, previews, or S3 profile sync relays used to reach
    arbitrary or link-local/metadata hosts (SSRF).
@@ -99,7 +99,8 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   what its shell can already do crosses no boundary, though it can still be an
   ordinary bug. That stops at what a shell as the server's OS user cannot reach:
   another client's device, what another scope guards by name (as
-  `providers:manage` does for secret references), a managed-policy ceiling or
+  `providers:manage` does for provider configuration and secret broker
+  operations), a managed-policy ceiling or
   lock, and access that outlives the session's revocation. Where the session
   can obtain that shell, file contents are within its reach, so reading a file
   via a route that does not check `filesystem:read` crosses no boundary.
@@ -155,15 +156,6 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   memory, or shared instructions) propagate to the other members of the
   profile. Class B executable or credential-routing changes still stop at local
   human approval on each receiver.
-- **Unlocked Bitwarden vaults in host memory.** While a Bitwarden secret
-  provider is unlocked in server memory on a host, any full-access agent or
-  local process running as that OS user on that host can trigger reads through
-  the server or exercise the unlocked provider's capabilities. Both remote API
-  key sign-in (`authenticate`) and master-password unlock (`unlock`) refuse
-  plaintext non-loopback `ws://`/`http://` connections (localhost, real
-  HTTPS/WSS, an SSH tunnel, or verified Tailscale is required; raw CGNAT
-  ranges and spoofed proxy headers are never trusted); bypassing that transport
-  check is in scope (see 5).
 - **Zero-Exposure Bitwarden Broker boundaries.** The zero-exposure broker ships
   enabled by default in Managed mode (same OS user, protecting against agent
   exfiltration and credential leakage across threads) and optionally upgrades to
@@ -171,10 +163,12 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   approvers, Bitwarden vault sync executes directly on-device via native
   `liboni_vault_core` and credentials never traverse `onicode-server`. On macOS
   Desktop, the local Settings UI (`secretBrokerApproverSync`, gated to local
-  environments) forwards the user's Bitwarden credentials over localhost to the
-  local `onicode-server` solely to pipe them on stdin into the local signed
-  `Onicode Approver.app` binary; `onicode-server` never writes them to disk or
-  retains them after spawning the approver. Pairing confirmation in Isolated mode
+  environments and enforcing the localhost/TLS/SSH/verified Tailscale transport
+  check; raw CGNAT ranges and spoofed proxy headers are never trusted) forwards
+  the user's Bitwarden credentials over localhost to the local `onicode-server`
+  solely to pipe them on stdin into the local signed `Onicode Approver.app`
+  binary; `onicode-server` never writes them to disk or retains them after
+  spawning the approver. Pairing confirmation in Isolated mode
   requires reading the 6-digit SAS directly from the approver's native prompt and
   confirming via `sudo` (or biometric authorization from an already-enrolled
   approver); hardening the SAS derivation against an actively compromised server
@@ -199,8 +193,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Browser panel & code mode: [`browserUse/PanelCdpHost.ts`](apps/desktop/src/preview/PanelCdpHost.ts) (tab isolation, CDP allowlist, `fromSurface`); [`codeMode/CodeModeRunner.ts`](apps/server/src/codeMode/CodeModeRunner.ts) (whole-script approval, no always-allow, `--no-env-file`, `--no-orphans`)
 - Push gateway: [`infra/push-gateway/cloudflare.config.ts`](infra/push-gateway/cloudflare.config.ts) & [`infra/push-gateway/src/payloads.ts`](infra/push-gateway/src/payloads.ts) (stateless worker, App Attest / Play Integrity device attestation, grant revocation, session-owned devices, closed `PushMessage` schema)
 - Cross-environment profile sync: [`profileSync/ProfileCrypto.ts`](apps/server/src/profileSync/ProfileCrypto.ts), [`profileSync/ProfileMembership.ts`](apps/server/src/profileSync/ProfileMembership.ts), [`profileSync/ProfileTransport.ts`](apps/server/src/profileSync/ProfileTransport.ts), [`profileSync/ProfileRelay.ts`](apps/server/src/profileSync/ProfileRelay.ts), [`profileSync/ProfileProjector.ts`](apps/server/src/profileSync/ProfileProjector.ts), [`profileSync/ProfileSyncService.ts`](apps/server/src/profileSync/ProfileSyncService.ts), [`profileSync/DesktopProfilePipe.ts`](apps/desktop/src/profileSync/DesktopProfilePipe.ts)
-- Bitwarden secret provider transport gate: [`packages/secret-provider-bitwarden/src/server/driver.ts`](packages/secret-provider-bitwarden/src/server/driver.ts)
-- Zero-exposure Bitwarden broker & hardware approvers: [`native/onicode-broker`](native/onicode-broker), [`native/onicode-approver`](native/onicode-approver), [`apps/server/src/secrets/BrokerSupervisor.ts`](apps/server/src/secrets/BrokerSupervisor.ts), [`apps/server/src/secrets/BrokerClient.ts`](apps/server/src/secrets/BrokerClient.ts), [`apps/server/src/secrets/ApproverClient.ts`](apps/server/src/secrets/ApproverClient.ts), [`apps/mobile/modules/oni-biometric-vault`](apps/mobile/modules/oni-biometric-vault)
+- Zero-exposure Bitwarden broker transport gate & hardware approvers: [`apps/server/src/secrets/brokerTransport.ts`](apps/server/src/secrets/brokerTransport.ts), [`native/onicode-broker`](native/onicode-broker), [`native/onicode-approver`](native/onicode-approver), [`apps/server/src/secrets/BrokerSupervisor.ts`](apps/server/src/secrets/BrokerSupervisor.ts), [`apps/server/src/secrets/BrokerClient.ts`](apps/server/src/secrets/BrokerClient.ts), [`apps/server/src/secrets/ApproverClient.ts`](apps/server/src/secrets/ApproverClient.ts), [`apps/mobile/modules/oni-biometric-vault`](apps/mobile/modules/oni-biometric-vault)
 
 ## How to audit and triage
 

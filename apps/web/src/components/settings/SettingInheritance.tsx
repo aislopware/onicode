@@ -278,7 +278,7 @@ export function resolveMachineOverrideTarget(
   boundRepoKey: string | null,
 ): MachineOverrideTarget | null {
   if (projectId === null) {
-    if (SERVER_SETTINGS_SYNC[key] === "shared") {
+    if (SERVER_SETTINGS_SYNC[key] === "shared" || key === "storageCleanup") {
       return { ns: "settings", key: String(key), scope: "machine" };
     }
     if (SETTINGS_EXEC_OVERRIDE_KEYS.has(key)) {
@@ -324,7 +324,9 @@ export function settingInheritanceLayers(
   const managedLocked = syncContext?.managedLocked === true;
   const profileActive =
     syncContext?.profileActive === true &&
-    (SERVER_SETTINGS_SYNC[key] === "shared" || SETTINGS_EXEC_OVERRIDE_KEYS.has(key));
+    (SERVER_SETTINGS_SYNC[key] === "shared" ||
+      key === "storageCleanup" ||
+      SETTINGS_EXEC_OVERRIDE_KEYS.has(key));
   const machineOverridden = syncContext?.machineOverridden === true;
   const sharedRepoActive =
     syncContext?.sharedRepoActive === true &&

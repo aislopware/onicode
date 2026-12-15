@@ -1,15 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type EasDeviceHostConfig, SecretProviderId, ThreadId } from "@onicode/contracts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
+import { type EasDeviceHostConfig, ThreadId } from "@onicode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import * as HostProcess from "@onicode/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -237,25 +235,9 @@ const fakeExpo = (
   return { http, named, stopped, allowPreview, allowCreate, releases, previews };
 };
 
-const makeSecretResolver = (values: Record<string, string> = {}) =>
-  Layer.succeed(SecretResolver.SecretResolver, {
-    label: (provider) => Effect.succeed(provider),
-    read: (references) =>
-      Effect.succeed(references.map((reference) => values[reference.reference])),
-    invalidate: () => Effect.void,
-  });
-
-const layerWith = (secrets: Layer.Layer<SecretResolver.SecretResolver>) =>
-  Layer.mergeAll(
-    ProcessRunner.layer,
-    ServerConfig.layerTest(process.cwd(), { prefix: "oni-eas-host-" }),
-    secrets,
-  ).pipe(Layer.provideMerge(NodeServices.layer));
-
 const layer = Layer.mergeAll(
   ProcessRunner.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "oni-eas-host-" }),
-  makeSecretResolver(),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
 const makeHost = (
@@ -322,35 +304,6 @@ describe("Expo Simulators host", () => {
       expect(expo.named("OniStopEasSimulatorSession").map((call) => call.variables.id)).toEqual([
         "session-1",
       ]);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("reads its token from the secret provider the setting names", () =>
-    Effect.gen(function* () {
-      const expo = fakeExpo();
-      const source = { provider: SecretProviderId.make("homelab"), reference: "expo#token" };
-      const host = yield* makeHost(expo, config({ accessToken: source }), yield* Scope.make());
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [catalogDevice] = (yield* ready.devices.list).devices;
-      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-1");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(layerWith(makeSecretResolver({ "expo#token": "expo-token" }))),
-    ),
-  );
-
-  it.effect("fails instead of using another Expo login when its secret cannot be read", () =>
-    Effect.gen(function* () {
-      const expo = fakeExpo();
-      const source = { provider: SecretProviderId.make("homelab"), reference: "expo#token" };
-      const host = yield* makeHost(expo, config({ accessToken: source }), yield* Scope.make()).pipe(
-        Effect.provideService(HostProcess.Environment, { EXPO_TOKEN: "expo-token" }),
-      );
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [catalogDevice] = (yield* ready.devices.list).devices;
-      const failure = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
-      expect(failure.message).toContain('secret provider "homelab"');
-      expect(expo.named("OniCreateEasSimulatorSession")).toHaveLength(0);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 

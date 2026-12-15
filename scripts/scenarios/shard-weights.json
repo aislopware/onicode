@@ -111,7 +111,6 @@
   "scenarios/sandbox-file-link-opens-preview.e2e.ts": 13,
   "scenarios/scheduled-task-edit-keeps-a-pause-made-elsewhere.e2e.ts": 15,
   "scenarios/scratch-folder-follows-language.e2e.ts": 17,
-  "scenarios/secret-check-keeps-new-attempt-pending.e2e.ts": 12,
   "scenarios/semicolon-csv-after-blank-line.e2e.ts": 14,
   "scenarios/sent-message-keeps-leading-spaces.e2e.ts": 16,
   "scenarios/server-preview-app-link-stops-loading.e2e.ts": 15,

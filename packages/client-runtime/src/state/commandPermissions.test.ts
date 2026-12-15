@@ -135,8 +135,8 @@ describe("command permissions", () => {
   it.effect.each([
     { method: WS_METHODS.serverCheckOtlpEndpoint, scopes: [AuthSettingsWriteScope] },
     {
-      method: WS_METHODS.serverCheckSecretSource,
-      scopes: [AuthSettingsWriteScope, AuthProvidersManageScope],
+      method: WS_METHODS.memoryTidy,
+      scopes: [AuthProvidersManageScope, AuthOrchestrationOperateScope],
     },
   ])("requires every destination grant in $scopes for $method", ({ method, scopes }) =>
     Effect.gen(function* () {
@@ -144,10 +144,10 @@ describe("command permissions", () => {
       const check = createCommandPermissions(runtime, method);
       registry.set(sessions(env), AsyncResult.success(grant(true)));
       expect(registry.get(check.permissionAtom(env))).toBe(false);
-      const hold = (held: typeof scopes) =>
+      const hold = (held: ReadonlyArray<AuthEnvironmentScope>) =>
         registry.set(
           sessions(env),
-          AsyncResult.success({ ...grant(false), scopes: held, permissions: held }),
+          AsyncResult.success({ ...grant(false), scopes: [...held], permissions: [...held] }),
         );
       for (const missing of scopes) {
         hold(scopes.filter((scope) => scope !== missing));

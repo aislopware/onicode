@@ -4,6 +4,10 @@
   "type": "module",
   "exports": {
     "./read-aloud": "./src/readAloud.ts",
+    "./zeroExposure": {
+      "types": "./src/zeroExposure.ts",
+      "import": "./src/zeroExposure.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

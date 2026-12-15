@@ -200,14 +200,12 @@ describe("FeatureMetrics", () => {
     assert.ok(typed && named);
   });
 
-  it("forbids Sentry-scrubbed words in profile_sync.*, vault_provider.*, and vault_broker.* names, attributes, and enum values", () => {
+  it("forbids Sentry-scrubbed words in profile_sync.* and vault_broker.* names, attributes, and enum values", () => {
     // Sentry scrubs any substring matching `auth`, `secret`, `token`, `key`, or `password` (including `"authored"`).
     const forbidden = /auth|secret|token|key|password/i;
     const syncAndVault = FeatureMetrics.FEATURE_METRICS.filter(
       (metric) =>
-        metric.name.startsWith("profile_sync.") ||
-        metric.name.startsWith("vault_provider.") ||
-        metric.name.startsWith("vault_broker."),
+        metric.name.startsWith("profile_sync.") || metric.name.startsWith("vault_broker."),
     );
     assert.sameMembers(
       syncAndVault.map((metric) => metric.name),
@@ -223,7 +221,9 @@ describe("FeatureMetrics", () => {
         "profile_sync.repo_bind",
         "profile_sync.backfill",
         "profile_sync.coverage",
-        "vault_provider.locked_reads",
+        "profile_sync.drift_repaired",
+        "profile_sync.grant_refresh_guard",
+        "vault_broker.legacy_references_cleared",
         "vault_broker.lifecycle",
         "vault_broker.operation",
         "vault_broker.approval",
@@ -252,12 +252,7 @@ describe("FeatureMetrics", () => {
     assert.deepStrictEqual(violations, []);
   });
 
-  it("maps profile sync and vault provider categories into low-cardinality scrubber-safe enums", () => {
-    assert.strictEqual(FeatureMetrics.vaultProviderKind("bitwarden"), "bitwarden");
-    assert.strictEqual(FeatureMetrics.vaultProviderKind("one_password"), "one_pass");
-    assert.strictEqual(FeatureMetrics.vaultProviderKind("custom"), "other");
-    assert.strictEqual(FeatureMetrics.vaultProviderKind(undefined), "other");
-
+  it("maps profile sync categories into low-cardinality scrubber-safe enums", () => {
     assert.strictEqual(FeatureMetrics.profileSyncMassDeleteNamespace("keybinding"), "shortcuts");
     assert.strictEqual(FeatureMetrics.profileSyncMassDeleteNamespace("skill"), "skill");
     assert.strictEqual(FeatureMetrics.profileSyncMassDeleteNamespace("future-ns"), "other");

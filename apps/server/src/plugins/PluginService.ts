@@ -18,11 +18,9 @@ import {
   type PluginUserConfigValue,
   PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
   type ResolvedMcpServer,
-  type SecretReference,
   pluginIdFromName,
 } from "@onicode/contracts";
 import type { SessionPlugin } from "@onicode/provider-core/server/mcpSession";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { graphemeFloor } from "@onicode/shared/String";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -88,56 +86,6 @@ const GIT_COMMIT_SHA40 = /^[0-9a-f]{40}$/i;
 const isLocalOnlyPluginConfigField = (type: string): boolean =>
   type === "directory" || type === "file";
 
-/** Redacts `secret` references from plugin `userConfig` for clients without `pluginSecretReferences`. */
-export function redactPluginSummaryForClient(
-  summary: PluginSummary,
-  supportsSecretReferences: boolean,
-): PluginSummary {
-  if (supportsSecretReferences) return summary;
-  let changed = false;
-  const userConfig: Record<string, PluginUserConfigValue> = {};
-  for (const [key, value] of Object.entries(summary.userConfig)) {
-    if (typeof value === "object" && value.secret !== undefined) {
-      userConfig[key] = { stored: value.stored };
-      changed = true;
-    } else {
-      userConfig[key] = value;
-    }
-  }
-  return changed ? { ...summary, userConfig } : summary;
-}
-
-export function redactPluginListForClient(
-  list: PluginList,
-  supportsSecretReferences: boolean,
-): PluginList {
-  if (supportsSecretReferences) return list;
-  return {
-    ...list,
-    plugins: list.plugins.map((summary) => redactPluginSummaryForClient(summary, false)),
-  };
-}
-
-/** Strips secret references pointing to removed secret providers from a persisted plugin record. */
-function withoutRemovedPluginSecretProviderReferences(
-  record: Plugins.PluginRecord,
-  activeProviderIds: ReadonlySet<string>,
-): Plugins.PluginRecord {
-  if (record.secretReferences === undefined) return record;
-  let changed = false;
-  const kept: Record<string, SecretReference> = {};
-  for (const [key, ref] of Object.entries(record.secretReferences)) {
-    if (activeProviderIds.has(ref.provider)) {
-      kept[key] = ref;
-    } else {
-      changed = true;
-    }
-  }
-  if (!changed) return record;
-  const { secretReferences: _dropped, ...rest } = record;
-  return Object.keys(kept).length === 0 ? rest : { ...rest, secretReferences: kept };
-}
-
 export interface ExportedSyncedPluginFile {
   readonly path: string;
   readonly executable: boolean;
@@ -170,7 +118,6 @@ export type ExportSyncablePluginResult =
       readonly files: ReadonlyArray<ExportedSyncedPluginFile>;
       /** Non-sensitive portable config (excludes `directory` and `file` Class C local-only fields). */
       readonly shareableConfig: Readonly<Record<string, string | number | boolean>>;
-      readonly secretReferences: Readonly<Record<string, SecretReference>>;
       readonly localOnlyConfigKeys: ReadonlyArray<string>;
     };
 
@@ -192,7 +139,6 @@ export interface ApplyApprovedSyncedPluginInput {
   }>;
   readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array, PluginError>;
   readonly shareableConfig?: Readonly<Record<string, string | number | boolean>>;
-  readonly secretReferences?: Readonly<Record<string, SecretReference>>;
   readonly maxBundleBytes?: number;
   readonly resolveShadowedNative?: "use_shared" | "keep_local";
 }
@@ -309,10 +255,6 @@ export class PluginService extends Context.Service<
       readonly id: PluginId;
       readonly share: boolean;
     }) => Effect.Effect<PluginSummary, PluginError>;
-    /** Removes `userConfig` secret references targeting deleted secret providers. */
-    readonly clearRemovedSecretProviderReferences: (
-      activeProviderIds: ReadonlySet<string>,
-    ) => Effect.Effect<number, PluginError>;
     /** Exports one installed plugin for Profile Sync (`git` 40-hex commit or `<= 25 MiB` bundle). */
     readonly exportSyncablePlugin: (
       id: PluginId,
@@ -452,7 +394,6 @@ const make = Effect.gen(function* () {
   const oauthTarget = yield* Effect.serviceOption(PluginMcpOAuthTarget);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   const git = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
-  const initialSecretResolver = yield* Effect.serviceOption(SecretResolver.SecretResolver);
   const dirs = pluginDirectories(config.stateDir, path);
   const writes = yield* Semaphore.make(1);
   const withPlatform = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
@@ -579,39 +520,16 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => Option.none<string>()),
     );
 
-  const secretReferenceOf = (
-    refs: Plugins.PluginRecord["secretReferences"],
-    key: string,
-  ): SecretReference | undefined =>
-    refs !== undefined && Object.hasOwn(refs, key) ? refs[key] : undefined;
-
-  const resolveSecretRef = Effect.fnUntraced(function* (reference: SecretReference) {
-    const resolver = Option.isSome(initialSecretResolver)
-      ? initialSecretResolver
-      : yield* Effect.serviceOption(SecretResolver.SecretResolver);
-    if (Option.isNone(resolver)) return Option.none<string>();
-    const [resolved] = yield* resolver.value
-      .read([reference])
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string | undefined> => []));
-    return resolved !== undefined && resolved.length > 0
-      ? Option.some(resolved)
-      : Option.none<string>();
-  });
-
   const materializedConfig = Effect.fnUntraced(function* (record: Plugins.PluginRecord) {
     const values: Record<string, string> = {};
     for (const field of record.userConfigFields) {
       const plain = configValue(record.config, field.key);
       if (plain !== undefined) values[field.key] = String(plain);
-      else {
-        const ref = secretReferenceOf(record.secretReferences, field.key);
-        if (ref !== undefined) {
-          const resolved = yield* resolveSecretRef(ref);
-          if (Option.isSome(resolved)) values[field.key] = resolved.value;
-        } else if (record.storedSecrets.includes(field.key)) {
-          const secret = yield* readSecret(record.id, field.key);
-          if (Option.isSome(secret)) values[field.key] = secret.value;
-        } else if (field.default !== undefined) values[field.key] = String(field.default);
+      else if (record.storedSecrets.includes(field.key)) {
+        const secret = yield* readSecret(record.id, field.key);
+        if (Option.isSome(secret)) values[field.key] = secret.value;
+      } else if (!field.sensitive && field.default !== undefined) {
+        values[field.key] = String(field.default);
       }
     }
     return values;
@@ -656,12 +574,11 @@ const make = Effect.gen(function* () {
     for (const field of record.userConfigFields) {
       const plain = configValue(record.config, field.key);
       if (plain !== undefined) present[field.key] = String(plain);
-      else if (
-        secretReferenceOf(record.secretReferences, field.key) !== undefined ||
-        record.storedSecrets.includes(field.key)
-      ) {
+      else if (record.storedSecrets.includes(field.key)) {
         present[field.key] = "stored";
-      } else if (field.default !== undefined) present[field.key] = String(field.default);
+      } else if (!field.sensitive && field.default !== undefined) {
+        present[field.key] = String(field.default);
+      }
     }
     const mapping = mapPluginMcpServers(
       record.id,
@@ -676,10 +593,7 @@ const make = Effect.gen(function* () {
     const userConfig: Record<string, PluginUserConfigValue> = {};
     for (const field of record.userConfigFields) {
       if (field.sensitive) {
-        const ref = secretReferenceOf(record.secretReferences, field.key);
-        const storedFlag = ref !== undefined || record.storedSecrets.includes(field.key);
-        userConfig[field.key] =
-          ref !== undefined ? { stored: true, secret: ref } : { stored: storedFlag };
+        userConfig[field.key] = { stored: record.storedSecrets.includes(field.key) };
       } else {
         const plain = configValue(record.config, field.key);
         if (plain !== undefined) userConfig[field.key] = plain;
@@ -1049,18 +963,15 @@ const make = Effect.gen(function* () {
 
   // ── Settings values ───────────────────────────────────────────────
 
-  /** Splits values into plain ones, raw secrets, and SecretReferences, checking each field. */
+  /** Splits values into plain ones and raw secrets, checking each field. */
   const prepareConfig = Effect.fnUntraced(function* (
     fields: Plugins.PluginRecord["userConfigFields"],
-    previous:
-      | Pick<Plugins.PluginRecord, "config" | "storedSecrets" | "secretReferences">
-      | undefined,
+    previous: Pick<Plugins.PluginRecord, "config" | "storedSecrets"> | undefined,
     input: Readonly<Record<string, PluginUserConfigInput>>,
   ) {
     const plain: Record<string, ConfigLiteral> = {};
     const secretsToSet: Record<string, string> = {};
     const stored = new Set<string>();
-    const secretRefs: Record<string, SecretReference> = {};
     for (const key of Object.keys(input)) {
       if (!fields.some((field) => field.key === key)) {
         return yield* new PluginError({
@@ -1073,13 +984,7 @@ const make = Effect.gen(function* () {
       const value = Object.hasOwn(input, field.key) ? input[field.key] : { stored: true as const };
       if (typeof value === "object") {
         if (field.sensitive) {
-          if (value.secret !== undefined) {
-            secretRefs[field.key] = value.secret;
-          } else {
-            const prevRef = secretReferenceOf(previous?.secretReferences, field.key);
-            if (prevRef !== undefined) secretRefs[field.key] = prevRef;
-            else if (previous?.storedSecrets.includes(field.key)) stored.add(field.key);
-          }
+          if (previous?.storedSecrets.includes(field.key)) stored.add(field.key);
         } else if (previous !== undefined) {
           const kept = configValue(previous.config, field.key);
           if (kept !== undefined) plain[field.key] = kept;
@@ -1108,7 +1013,7 @@ const make = Effect.gen(function* () {
         stored.add(field.key);
       } else plain[field.key] = typed;
     }
-    return { plain, secretsToSet, stored: [...stored].toSorted(), secretRefs };
+    return { plain, secretsToSet, stored: [...stored].toSorted() };
   });
 
   const writeSecrets = Effect.fnUntraced(function* (
@@ -1137,7 +1042,6 @@ const make = Effect.gen(function* () {
           | "enabled"
           | "config"
           | "storedSecrets"
-          | "secretReferences"
           | "syncedFrom"
           | "shareWithMachines"
           | "syncOwned"
@@ -1147,13 +1051,10 @@ const make = Effect.gen(function* () {
     configured: {
       readonly plain: Plugins.PluginRecord["config"];
       readonly stored: ReadonlyArray<string>;
-      readonly secretRefs?: Readonly<Record<string, SecretReference>>;
     },
   ) {
     const now = toIso(yield* Clock.currentTimeMillis);
     const { analysis } = entry;
-    const refs = configured.secretRefs;
-    const hasRefs = refs !== undefined && Object.keys(refs).length > 0;
     return {
       id: entry.id,
       name: analysis.name,
@@ -1170,7 +1071,6 @@ const make = Effect.gen(function* () {
       userConfigFields: analysis.userConfigFields,
       config: configured.plain,
       storedSecrets: configured.stored,
-      ...(hasRefs ? { secretReferences: refs } : {}),
       ...(base?.syncedFrom === undefined ? {} : { syncedFrom: base.syncedFrom }),
       ...(base?.shareWithMachines === undefined
         ? {}
@@ -1318,11 +1218,6 @@ const make = Effect.gen(function* () {
         stored: record.storedSecrets.filter((key) =>
           fields.some((field) => field.key === key && field.sensitive),
         ),
-        secretRefs: Object.fromEntries(
-          Object.entries(record.secretReferences ?? {}).filter(([key]) =>
-            fields.some((field) => field.key === key && field.sensitive),
-          ),
-        ),
       };
       const previousHttpServers = yield* httpMcpServersOf(record);
       const next = yield* recordFrom(entry, record, kept);
@@ -1386,14 +1281,10 @@ const make = Effect.gen(function* () {
       const previousHttpServers = yield* httpMcpServersOf(record);
       const configured = yield* prepareConfig(record.userConfigFields, record, input.userConfig);
       yield* writeSecrets(record.id, configured.secretsToSet);
-      const { secretReferences: _oldRefs, ...recordWithoutRefs } = record;
       const next: Plugins.PluginRecord = {
-        ...recordWithoutRefs,
+        ...record,
         config: configured.plain,
         storedSecrets: configured.stored,
-        ...(Object.keys(configured.secretRefs).length > 0
-          ? { secretReferences: configured.secretRefs }
-          : {}),
         updatedAt: toIso(yield* Clock.currentTimeMillis),
       };
       yield* commit(
@@ -1486,23 +1377,6 @@ const make = Effect.gen(function* () {
     return summarize(next, yield* Ref.get(discovered));
   });
 
-  const clearRemovedSecretProviderReferences = Effect.fn(
-    "PluginService.clearRemovedSecretProviderReferences",
-  )(function* (activeProviderIds: ReadonlySet<string>) {
-    const current = yield* SubscriptionRef.get(records);
-    let updatedCount = 0;
-    for (const record of current) {
-      const cleaned = withoutRemovedPluginSecretProviderReferences(record, activeProviderIds);
-      if (cleaned === record) continue;
-      yield* commit({
-        ...cleaned,
-        updatedAt: toIso(yield* Clock.currentTimeMillis),
-      });
-      updatedCount += 1;
-    }
-    return updatedCount;
-  });
-
   const exportSyncablePlugin = Effect.fn("PluginService.exportSyncablePlugin")(function* (
     id: PluginId,
     options?: { readonly maxBundleBytes?: number },
@@ -1568,9 +1442,6 @@ const make = Effect.gen(function* () {
       const val = configValue(record.config, field.key);
       if (val !== undefined) shareableConfig[field.key] = val;
     }
-    const secretReferences: Record<string, SecretReference> = {
-      ...record.secretReferences,
-    };
 
     return {
       status: "ok",
@@ -1590,7 +1461,6 @@ const make = Effect.gen(function* () {
         : {}),
       files,
       shareableConfig,
-      secretReferences,
       localOnlyConfigKeys,
     } satisfies ExportSyncablePluginResult;
   });
@@ -1780,7 +1650,6 @@ const make = Effect.gen(function* () {
         : { type: "local", path: managedPath };
 
     const plainConfig: Record<string, ConfigLiteral> = {};
-    const secretRefs: Record<string, SecretReference> = {};
     const storedSecrets: Array<string> = [];
     for (const field of built.analysis.userConfigFields) {
       if (isLocalOnlyPluginConfigField(field.type)) {
@@ -1790,13 +1659,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       if (field.sensitive) {
-        const syncedRef =
-          input.secretReferences !== undefined && Object.hasOwn(input.secretReferences, field.key)
-            ? input.secretReferences[field.key]
-            : undefined;
-        if (syncedRef !== undefined) {
-          secretRefs[field.key] = syncedRef;
-        } else if (existing?.storedSecrets.includes(field.key)) {
+        if (existing?.storedSecrets.includes(field.key)) {
           storedSecrets.push(field.key);
         }
         continue;
@@ -1832,12 +1695,11 @@ const make = Effect.gen(function* () {
         enabled: existing?.enabled ?? true,
         config: plainConfig,
         storedSecrets,
-        ...(Object.keys(secretRefs).length > 0 ? { secretReferences: secretRefs } : {}),
         syncedFrom: input.syncedFrom,
         syncOwned: true,
         installedAt: existing?.installedAt ?? toIso(yield* Clock.currentTimeMillis),
       },
-      { plain: plainConfig, stored: storedSecrets, secretRefs },
+      { plain: plainConfig, stored: storedSecrets },
     );
 
     const placed =
@@ -2239,11 +2101,6 @@ const make = Effect.gen(function* () {
         return yield* serialized(setShareWithMachines(input));
       },
     ),
-    clearRemovedSecretProviderReferences: Effect.fn(
-      "PluginService.clearRemovedSecretProviderReferences.serialized",
-    )(function* (activeProviderIds) {
-      return yield* serialized(clearRemovedSecretProviderReferences(activeProviderIds));
-    }),
     exportSyncablePlugin: Effect.fn("PluginService.exportSyncablePlugin.serialized")(
       function* (id, options) {
         return yield* serialized(exportSyncablePlugin(id, options));

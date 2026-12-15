@@ -5,24 +5,16 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   ProjectId,
   type OrchestrationV2ServerCommand,
-  SecretProviderId,
-  SecretProviderKind,
   ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
-import { defineSecretProviderDriver } from "@onicode/secret-provider-core/server/driver";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
-import { defineSecretProvider } from "@onicode/secret-provider-core/shared/definition";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Tracer from "effect/Tracer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -36,37 +28,6 @@ import * as SecretRequests from "./SecretRequests.ts";
 const threadId = ThreadId.make("thread-orchestrator");
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
 const projectId = ProjectId.make("project-1");
-
-const FAKE_KIND = SecretProviderKind.make("fake");
-const vault = SecretProviderId.make("vault");
-/** Reads `fake://` references from `values` while unlocked, as a password manager would. */
-const fakeVault = (gate: Effect.Effect<void> = Effect.void) => {
-  const state = { unlocked: true, values: new Map([["fake://github/token", "ghp_from_vault"]]) };
-  const driver = defineSecretProviderDriver({
-    kind: FAKE_KIND,
-    definition: defineSecretProvider({
-      kind: FAKE_KIND,
-      label: "Fake",
-      configSchema: Schema.Struct({}),
-      isReference: (reference) => reference.startsWith("fake://"),
-      referencePlaceholder: "fake://item",
-      invalidReferenceMessage: "Use fake://item.",
-    }),
-    read: (_config, references) =>
-      gate.pipe(
-        Effect.map(() =>
-          references.map((reference) => (state.unlocked ? state.values.get(reference) : undefined)),
-        ),
-      ),
-  });
-  return {
-    state,
-    layer: SecretResolver.layer({
-      drivers: [driver],
-      secretProviders: Effect.succeed({ [vault]: { kind: FAKE_KIND, label: "Vault", config: {} } }),
-    }).pipe(Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
-  };
-};
 
 const withService = <A, E>(
   body: (input: {
@@ -94,7 +55,6 @@ const withService = <A, E>(
     readonly failedRecords?: number;
     /** The first read of the thread after the card is saved fails. */
     readonly failedReadAfterSave?: boolean;
-    readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
     readonly brokerLayer?: Layer.Layer<BrokerClient.BrokerClient>;
     readonly deferredLayer?: Layer.Layer<DeferredSecretRequests.DeferredSecretRequests>;
     readonly sqlLayer?: Layer.Layer<never, never, never> | Layer.Layer<any>;
@@ -147,7 +107,6 @@ const withService = <A, E>(
     const baseLayer = Layer.mergeAll(
       NodeCrypto.layer,
       NodeServices.layer,
-      options.resolver ?? fakeVault().layer,
       Layer.succeed(
         ServerSecretStore.ServerSecretStore,
         ServerSecretStore.ServerSecretStore.of({
@@ -295,52 +254,6 @@ it.effect("a saved answer reaches the agent once, and the thread only learns it 
       assert.include(again.message, "already used");
     }),
   ),
-);
-
-it.effect("a secret provider reference is read once and saved like a typed value", () =>
-  withFiles(({ service, dispatched, fs }) =>
-    Effect.gen(function* () {
-      yield* service.answer({
-        threadId,
-        turnItemId,
-        answer: {
-          type: "reference",
-          reference: { provider: vault, reference: "fake://github/token" },
-        },
-      });
-      assert.include(dispatched[0] as object, { secretStatus: "saved" });
-      assert.notInclude(JSON.stringify(dispatched), "fake://");
-      const file = singleFile(yield* service.saveToFile({ threadId, turnItemId }));
-      assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
-    }),
-  ),
-);
-
-it.effect(
-  "an unreadable reference leaves the request pending, and a retry after unlocking works",
-  () => {
-    const { state, layer } = fakeVault();
-    state.unlocked = false;
-    return withFiles(
-      ({ service, stored, dispatched, fs }) =>
-        Effect.gen(function* () {
-          const reference = { provider: vault, reference: "fake://github/token" };
-          const locked = yield* service
-            .answer({ threadId, turnItemId, answer: { type: "reference", reference } })
-            .pipe(Effect.flip);
-          assert.equal(locked.reason, "reference_unreadable");
-          assert.include(locked.message, '"Vault"');
-          assert.deepEqual(dispatched, []);
-          assert.deepEqual(valuesOf(stored), []);
-
-          state.unlocked = true;
-          yield* service.answer({ threadId, turnItemId, answer: { type: "reference", reference } });
-          const file = singleFile(yield* service.saveToFile({ threadId, turnItemId }));
-          assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
-        }),
-      { resolver: layer },
-    );
-  },
 );
 
 it.effect("two concurrent deliveries of one answer both get the one file it was written to", () =>
@@ -617,20 +530,11 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
         Effect.gen(function* () {
           const answer = (values: Record<string, string>) =>
             service.answer({ threadId, turnItemId, answer: { type: "save", values } });
-          // An older client answers with one secret or a reference, and cannot decode
-          // fields_mismatch, so it gets a reason it knows.
-          for (const legacy of [
-            { type: "save", secret: "pw" } as const,
-            {
-              type: "reference",
-              reference: { provider: vault, reference: "fake://github/token" },
-            } as const,
-          ]) {
-            const refused = yield* service
-              .answer({ threadId, turnItemId, answer: legacy })
-              .pipe(Effect.flip);
-            assert.equal(refused.reason, "store_failed");
-          }
+          // A single-secret answer cannot fill a multi-field card.
+          const refused = yield* service
+            .answer({ threadId, turnItemId, answer: { type: "save", secret: "pw" } })
+            .pipe(Effect.flip);
+          assert.equal(refused.reason, "store_failed");
           // A partial answer, or one with an extra value, is wrong too.
           for (const wrong of [
             answer({ email: "qa@acme.dev" }),
@@ -676,41 +580,6 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
       },
     );
   }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("a card waiting on a locked secret provider does not hold up another thread's card", () =>
-  Effect.gen(function* () {
-    const readStarted = yield* Deferred.make<void>();
-    const unlocked = yield* Deferred.make<void>();
-    const { layer } = fakeVault(
-      Deferred.succeed(readStarted, undefined).pipe(Effect.andThen(Deferred.await(unlocked))),
-    );
-    yield* withService(
-      ({ service, dispatched }) =>
-        Effect.gen(function* () {
-          const waiting = yield* service
-            .answer({
-              threadId,
-              turnItemId,
-              answer: {
-                type: "reference",
-                reference: { provider: vault, reference: "fake://github/token" },
-              },
-            })
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(readStarted);
-          yield* service.answer({
-            threadId: ThreadId.make("thread-other"),
-            turnItemId,
-            answer: { type: "decline" },
-          });
-          assert.include(dispatched[0] as object, { secretStatus: "declined" });
-          yield* Deferred.succeed(unlocked, undefined);
-          yield* Fiber.join(waiting).pipe(Effect.ignore);
-        }),
-      { resolver: layer },
-    );
-  }),
 );
 
 it.effect("a pasted secret goes straight to an owner-only file, with no card", () =>
@@ -795,7 +664,7 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
 );
 
 it.effect(
-  "rejects legacy save/reference answers on lease cards and accepts sealed_lease without touching ServerSecretStore",
+  "rejects plaintext save answers on lease cards and accepts sealed_lease without touching ServerSecretStore",
   () =>
     Effect.gen(function* () {
       const pushedDecisions: Array<BrokerClient.BrokerPushDecisionInput> = [];
