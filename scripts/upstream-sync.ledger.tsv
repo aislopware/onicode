@@ -9507,3 +9507,4 @@ ccf6d99fde	take	Applied only missing 1-line quietThreadShellAtom fix in mobile e
 88eddab0f9	take	Filtered zero-MAC VPN tunnel interfaces directly via Onicode HostProcess.NetworkInterfaces in RemoteOpenTargets (omitting redundant HostProcess.TunnelAddresses)
 df03d0a45b	take	Ported findWelcomeThreadId using project_updated_idx + payloadField (Migration 162 safe) and kept getAgentAwarenessSnapshot untouched
 13ae4da0cb	take	Kept Onicode SharedCheckoutGuard + listThreadsWithActiveRun; adopted only runless provider-native subagent union in ProjectionStore
+3ab777e183	take	fix(web): block characters fill the terminal cell, so block art has no seams (#55544)
