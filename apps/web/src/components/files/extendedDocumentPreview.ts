@@ -361,15 +361,21 @@ async function odfHtml(
   const numberingLevel = numberStyle?.attrs["style:num-format"] ? numberStyle : undefined;
   // A list split by a paragraph continues the one it names, or the last one in its style and level.
   // Read before the children so a list nested inside this one cannot stand in for the one before it.
+  const odpRun = "\nodp";
   const styleKey = `${nextList[0]}\n${nextList[1]}`;
+  const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
+  const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
   const continueList = node.attrs["text:continue-list"];
+  const continueNumbering = node.attrs["text:continue-numbering"];
   const continuedFrom = !numberingLevel
     ? undefined
     : continueList !== undefined
       ? listIds.get(continueList)
-      : node.attrs["text:continue-numbering"] === "true"
+      : continueNumbering === "true"
         ? listEnds.get(styleKey)
-        : undefined;
+        : odpList && continueNumbering === undefined
+          ? listEnds.get(odpKey)
+          : undefined;
   // A list in a table or shape can continue one before it, but its own numbering stays inside,
   // shared by the table's cells. A list named by its xml:id continues from anywhere.
   const childListEnds =
@@ -393,6 +399,15 @@ async function odfHtml(
       )
     : inherited;
   const inline = paragraph || node.name === "text:span";
+  // Impress counts a shape's or table cell's numbered lists as one run until a paragraph, a bullet list or
+  // another number format or start value breaks it.
+  const endOdpRun = () =>
+    listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
+  if (
+    odfSlide &&
+    (node.name.startsWith("draw:") || node.name === "table:table-cell" || (paragraph && !list[1]))
+  )
+    endOdpRun();
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
@@ -480,8 +495,13 @@ async function odfHtml(
       seen = true;
     }
     listEnds.set(styleKey, last);
+    if (odpList) {
+      endOdpRun();
+      listEnds.set(odpKey, last);
+    }
     if (node.attrs["xml:id"]) listIds.set(node.attrs["xml:id"], last);
   }
+  if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
   if (normalStyle) attributes += " data-odf-normal-style";
