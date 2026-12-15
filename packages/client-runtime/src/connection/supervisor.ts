@@ -65,7 +65,7 @@ const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 // the host answers while the socket stays silent, the socket is dead.
 const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 // A socket that died while the app was suspended gives no close event, and
-// waiting for its probe to time out costs seconds. A mobile resume whose probe
+// waiting for its probe to time out costs seconds. A resume whose probe
 // is still unanswered this long connects a replacement beside the socket, and
 // whichever answers first wins. A healthy LAN or tailnet socket answers sooner.
 const RESUME_REPLACEMENT_AFTER = "150 millis";
@@ -946,7 +946,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const isLongResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" && signal.reason === "application-active-long";
 
-  const isMobileResume = (signal: ConnectedLeaseSignal) =>
+  const isResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" &&
     (signal.reason === "application-active-probe" || signal.reason === "application-active-long");
 
@@ -1100,7 +1100,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // the socket, needs a fresh check only if the running one sees a frame.
       let recheck = false;
       let longResume = isLongResume(next);
-      let mobileResume = isMobileResume(next);
+      let resuming = isResume(next);
       // A busy host can hold the probe's reply behind the request that went
       // unanswered, so even a nearby socket must stay silent as long as a remote
       // one. The latest signal decides, as it names why the socket is suspect.
@@ -1129,7 +1129,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let replacementDue: Fiber.Fiber<void> | undefined;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;
-        if (!isMobileResume(signal)) return;
+        if (!isResume(signal)) return;
         replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
       });
       yield* armReplacement(next);
@@ -1224,7 +1224,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* Ref.set(probeUnanswered, null);
             yield* cancelLosingReplacement;
-            if (mobileResume) yield* confirmResume;
+            if (resuming) yield* confirmResume;
           }
           yield* probeEvent.exit;
           break;
@@ -1236,7 +1236,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* stopSilentSocketCheck;
           return endDuringProbe === "reset";
         }
-        mobileResume ||= isMobileResume(probeEvent.signal);
+        resuming ||= isResume(probeEvent.signal);
         const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
         if (signalTimeout !== undefined) {
           yield* recordProbeTrigger(probeEvent.signal);
@@ -1712,7 +1712,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }).pipe(Effect.scoped),
   );
   const applyWakeup = (reason: ConnectionWakeups.ConnectionWakeup) =>
-    // A mobile app switch can hide a network change even after a brief suspension.
+    // A suspended app can miss a network change.
     (reason === "network-changed" ||
     reason === "application-active-probe" ||
     reason === "application-active-long"
