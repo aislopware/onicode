@@ -136,11 +136,51 @@ const mixColor = (from: SkyColor, to: SkyColor, amount: number): SkyColor => [
   from[2] + (to[2] - from[2]) * amount,
 ];
 
-const wrapHour = (hour: number) => ((hour % 24) + 24) % 24;
+const wrapHour = (hour: number) => (hour >= 0 && hour < 24 ? hour : ((hour % 24) + 24) % 24);
+
+const SUNRISE_HOUR = 6;
+const SUNSET_HOUR = 18.5;
+
+export interface SolarHours {
+  readonly sunriseHour: number | null;
+  readonly sunsetHour: number | null;
+}
+
+function normalizedSolarBounds(solar?: SolarHours): readonly [sunrise: number, sunset: number] {
+  const sunrise = solar?.sunriseHour;
+  const sunset = solar?.sunsetHour;
+  if (
+    sunrise === null ||
+    sunrise === undefined ||
+    sunset === null ||
+    sunset === undefined ||
+    !Number.isFinite(sunrise) ||
+    !Number.isFinite(sunset)
+  ) {
+    return [SUNRISE_HOUR, SUNSET_HOUR];
+  }
+  const clampedRise = Math.max(3.5, Math.min(9.5, sunrise));
+  const clampedSet = Math.max(clampedRise + 5, Math.min(22.5, sunset));
+  return [clampedRise, clampedSet];
+}
+
+/** Maps a local hour onto the canonical 6:00–18:30 solar cycle for real sunrise/sunset times. */
+function solarPhaseHour(hour: number, solar?: SolarHours): number {
+  const wrapped = wrapHour(hour);
+  const [sunrise, sunset] = normalizedSolarBounds(solar);
+  if (sunrise === SUNRISE_HOUR && sunset === SUNSET_HOUR) return wrapped;
+  const dayLength = sunset - sunrise;
+  const nightLength = 24 - dayLength;
+  if (wrapped >= sunrise && wrapped <= sunset) {
+    return SUNRISE_HOUR + ((wrapped - sunrise) / dayLength) * (SUNSET_HOUR - SUNRISE_HOUR);
+  }
+  const sinceSunset = (wrapped - sunset + 24) % 24;
+  return wrapHour(SUNSET_HOUR + (sinceSunset / nightLength) * (24 - (SUNSET_HOUR - SUNRISE_HOUR)));
+}
 
 /** The sky's colours at a local hour, eased between the keys around it. */
-export function skyPaletteAt(hour: number): SkyPalette {
-  const wrapped = wrapHour(hour);
+export function skyPaletteAt(hour: number, solar?: SolarHours): SkyPalette {
+  const wrapped = solarPhaseHour(hour, solar);
   const next = SKY_KEYS.findIndex((key) => key.hour > wrapped);
   const from = SKY_KEYS[next - 1] ?? NIGHT_KEY_AT_MIDNIGHT;
   const to = SKY_KEYS[next] ?? NIGHT_KEY_AT_MIDNIGHT;
@@ -153,17 +193,18 @@ export function skyPaletteAt(hour: number): SkyPalette {
   };
 }
 
-const SUNRISE_HOUR = 6;
-const SUNSET_HOUR = 18.5;
-
 /** Which body is up, and how far along its crossing it is, from 0 at rising to 1 at setting. */
-export function skyBodyAt(hour: number): { readonly sun: boolean; readonly progress: number } {
+export function skyBodyAt(
+  hour: number,
+  solar?: SolarHours,
+): { readonly sun: boolean; readonly progress: number } {
   const wrapped = wrapHour(hour);
-  if (wrapped >= SUNRISE_HOUR && wrapped <= SUNSET_HOUR) {
-    return { sun: true, progress: (wrapped - SUNRISE_HOUR) / (SUNSET_HOUR - SUNRISE_HOUR) };
+  const [sunrise, sunset] = normalizedSolarBounds(solar);
+  if (wrapped >= sunrise && wrapped <= sunset) {
+    return { sun: true, progress: (wrapped - sunrise) / (sunset - sunrise) };
   }
-  const sinceSunset = (wrapped - SUNSET_HOUR + 24) % 24;
-  return { sun: false, progress: sinceSunset / (24 - SUNSET_HOUR + SUNRISE_HOUR) };
+  const sinceSunset = (wrapped - sunset + 24) % 24;
+  return { sun: false, progress: sinceSunset / (24 - sunset + sunrise) };
 }
 
 const SYNODIC_MONTH_DAYS = 29.530588;
@@ -270,7 +311,21 @@ function lunarDateOf(date: Date): { readonly month: number; readonly day: number
   return value;
 }
 
-interface SkyMoment {
+export interface SkyEventWeatherContext {
+  readonly live: boolean;
+  readonly cloudCover: number;
+  readonly fog: number;
+  readonly rain: number;
+  readonly snow: number;
+  readonly thunder: boolean;
+  readonly chill: number;
+  readonly wind: number;
+  readonly windSpeedKmh: number;
+  readonly sunriseHour: number | null;
+  readonly sunsetHour: number | null;
+}
+
+interface BaseSkyMoment {
   readonly hour: number;
   readonly month: number;
   readonly night: number;
@@ -280,34 +335,56 @@ interface SkyMoment {
   readonly auroraNight: boolean;
 }
 
-const skyMomentCache = new Map<string, SkyMoment>();
+interface SkyMoment extends BaseSkyMoment {
+  readonly weather?: SkyEventWeatherContext | undefined;
+}
+
+const skyMomentCache = new Map<string, BaseSkyMoment>();
 const MAX_SKY_MOMENT_CACHE = 32;
 
-function skyMomentAt(epochSeconds: number): SkyMoment {
+function skyMomentAt(epochSeconds: number, weather?: SkyEventWeatherContext): SkyMoment {
   const date = new Date(epochSeconds * 1000);
-  const cacheKey = `${epochSeconds}|${date.getTimezoneOffset()}`;
-  const cached = skyMomentCache.get(cacheKey);
-  if (cached !== undefined) return cached;
-  const hour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
-  const lunar = lunarDateOf(date);
-  const firstOfYear =
-    (date.getMonth() === 0 && date.getDate() === 1) || (lunar?.month === 1 && lunar.day === 1);
-  // One night runs past midnight, so it is named after the day it began on.
-  const nightNumber = localDayNumber(new Date(date.getTime() - 12 * 3_600_000));
-  const moment: SkyMoment = {
-    hour,
-    month: date.getMonth(),
-    night: skyPaletteAt(hour).night,
-    wind: skyWeatherAt(date).wind,
-    newYear: firstOfYear && hour < 0.25,
-    lanternNight:
-      lunar?.day === 15 && (lunar.month === 1 || lunar.month === 8) && hour >= 19 && hour < 23,
-    auroraNight: (hour >= 22 || hour < 3) && seededRandom(nightNumber * 31 + 7)() < 0.25,
-  };
-  if (skyMomentCache.size >= MAX_SKY_MOMENT_CACHE) skyMomentCache.clear();
-  skyMomentCache.set(cacheKey, moment);
-  return moment;
+  const solar = weather
+    ? { sunriseHour: weather.sunriseHour, sunsetHour: weather.sunsetHour }
+    : undefined;
+  const [sunrise, sunset] = normalizedSolarBounds(solar);
+  const cacheKey = `${epochSeconds}|${date.getTimezoneOffset()}|${Math.round(sunrise * 10)}|${Math.round(sunset * 10)}`;
+  let base = skyMomentCache.get(cacheKey);
+  if (base === undefined) {
+    const hour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+    const lunar = lunarDateOf(date);
+    const firstOfYear =
+      (date.getMonth() === 0 && date.getDate() === 1) || (lunar?.month === 1 && lunar.day === 1);
+    // One night runs past midnight, so it is named after the day it began on.
+    const nightNumber = localDayNumber(new Date(date.getTime() - 12 * 3_600_000));
+    base = {
+      hour,
+      month: date.getMonth(),
+      night: skyPaletteAt(hour, solar).night,
+      wind: skyWeatherAt(date).wind,
+      newYear: firstOfYear && hour < 0.25,
+      lanternNight:
+        lunar?.day === 15 && (lunar.month === 1 || lunar.month === 8) && hour >= 19 && hour < 23,
+      auroraNight: (hour >= 22 || hour < 3) && seededRandom(nightNumber * 31 + 7)() < 0.25,
+    };
+    if (skyMomentCache.size >= MAX_SKY_MOMENT_CACHE) skyMomentCache.clear();
+    skyMomentCache.set(cacheKey, base);
+  }
+  return weather ? { ...base, wind: weather.wind, weather } : base;
 }
+
+const isWetWeather = (moment: SkyMoment) =>
+  Boolean(moment.weather?.live && (moment.weather.rain > 0.08 || moment.weather.thunder));
+const isSkyObscured = (moment: SkyMoment) =>
+  Boolean(
+    moment.weather?.live &&
+    (moment.weather.cloudCover > 0.72 ||
+      moment.weather.fog > 0.5 ||
+      moment.weather.rain > 0.08 ||
+      moment.weather.thunder),
+  );
+const isColdWeather = (moment: SkyMoment) =>
+  Boolean(moment.weather?.live && (moment.weather.snow > 0.08 || moment.weather.chill > 0.45));
 
 const inMonths = (moment: SkyMoment, first: number, last: number) =>
   moment.month >= first && moment.month <= last;
@@ -324,19 +401,41 @@ const SKY_EVENT_RULES: Record<SkyEventKind, SkyEventRule> = {
   flock: {
     every: 180,
     lasts: 16,
-    chance: (moment) => (moment.night < 0.05 ? 0.4 : moment.night < 0.9 ? 0.9 : 0),
+    chance: (moment) => {
+      if (isWetWeather(moment) || (moment.weather?.live && moment.weather.fog > 0.65)) return 0;
+      return moment.night < 0.05 ? 0.4 : moment.night < 0.9 ? 0.9 : 0;
+    },
   },
   wind: {
     every: 150,
     lasts: 2.8,
-    chance: (moment) => Math.abs(moment.wind) * (moment.night < 0.5 ? 0.25 : 0.08),
+    chance: (moment) => {
+      const strength = moment.weather?.live
+        ? Math.min(3.4, moment.weather.windSpeedKmh / 11)
+        : Math.abs(moment.wind);
+      return strength * (moment.night < 0.5 ? 0.25 : 0.08);
+    },
   },
-  balloon: { every: 14_400, lasts: 90, chance: (moment) => (moment.night < 0.05 ? 0.5 : 0) },
-  meteor: { every: 600, lasts: 0.9, chance: (moment) => (moment.night > 0.9 ? 0.7 : 0) },
+  balloon: {
+    every: 14_400,
+    lasts: 90,
+    chance: (moment) => {
+      if (isSkyObscured(moment) || (moment.weather?.live && moment.weather.windSpeedKmh > 20)) {
+        return 0;
+      }
+      return moment.night < 0.05 ? 0.5 : 0;
+    },
+  },
+  meteor: {
+    every: 600,
+    lasts: 0.9,
+    chance: (moment) => (isSkyObscured(moment) ? 0 : moment.night > 0.9 ? 0.7 : 0),
+  },
   satellite: {
     every: 3600,
     lasts: 26,
     chance: (moment) =>
+      !isSkyObscured(moment) &&
       moment.night > 0.5 &&
       ((moment.hour >= 19.5 && moment.hour < 21.5) || (moment.hour >= 4 && moment.hour < 5.5))
         ? 0.7
@@ -346,26 +445,60 @@ const SKY_EVENT_RULES: Record<SkyEventKind, SkyEventRule> = {
     every: 900,
     lasts: 40,
     chance: (moment) =>
-      inMonths(moment, 4, 7) && moment.hour >= 18.5 && moment.hour < 22.5 ? 0.7 : 0,
+      !isWetWeather(moment) &&
+      !isColdWeather(moment) &&
+      inMonths(moment, 4, 7) &&
+      moment.hour >= 18.5 &&
+      moment.hour < 22.5
+        ? 0.7
+        : 0,
   },
   petals: {
     every: 240,
     lasts: 16,
-    chance: (moment) => (inMonths(moment, 2, 3) && moment.night < 0.5 ? 0.6 : 0),
+    chance: (moment) =>
+      !isWetWeather(moment) &&
+      !isColdWeather(moment) &&
+      inMonths(moment, 2, 3) &&
+      moment.night < 0.5
+        ? 0.6
+        : 0,
   },
   leaves: {
     every: 240,
     lasts: 16,
-    chance: (moment) => (inMonths(moment, 8, 10) && moment.night < 0.5 ? 0.6 : 0),
+    chance: (moment) =>
+      !isWetWeather(moment) && inMonths(moment, 8, 10) && moment.night < 0.5 ? 0.6 : 0,
   },
   snow: {
     every: 900,
     lasts: 40,
-    chance: (moment) => (moment.month === 11 || moment.month <= 1 ? 0.5 : 0),
+    // When live weather is active, continuous meteorological & climate-relative snowfall handles snow.
+    chance: (moment) => {
+      if (moment.weather?.live) return 0;
+      return moment.month === 11 || moment.month <= 1 ? 0.5 : 0;
+    },
   },
-  aurora: { every: 1800, lasts: 60, chance: (moment) => (moment.auroraNight ? 0.6 : 0) },
-  lanterns: { every: 75, lasts: 60, chance: (moment) => (moment.lanternNight ? 1 : 0) },
-  fireworks: { every: 12, lasts: 9, chance: (moment) => (moment.newYear ? 1 : 0) },
+  aurora: {
+    every: 1800,
+    lasts: 60,
+    chance: (moment) => (!isSkyObscured(moment) && moment.auroraNight ? 0.6 : 0),
+  },
+  lanterns: {
+    every: 75,
+    lasts: 60,
+    chance: (moment) =>
+      !(moment.weather?.live && (moment.weather.rain > 0.45 || moment.weather.thunder)) &&
+      moment.lanternNight
+        ? 1
+        : 0,
+  },
+  fireworks: {
+    every: 12,
+    lasts: 9,
+    chance: (moment) =>
+      !(moment.weather?.live && moment.weather.thunder) && moment.newYear ? 1 : 0,
+  },
 };
 
 export const skyEventSeconds = (kind: SkyEventKind) => SKY_EVENT_RULES[kind].lasts;
@@ -374,7 +507,7 @@ export const skyEventSeconds = (kind: SkyEventKind) => SKY_EVENT_RULES[kind].las
  * The events in the air at a time. Each kind's timeline is cut into slots, and a slot's number
  * alone decides whether it holds an event and when it starts, so nothing has to be remembered.
  */
-export function skyEventsAt(epochSeconds: number): SkyEvent[] {
+export function skyEventsAt(epochSeconds: number, weather?: SkyEventWeatherContext): SkyEvent[] {
   const events: SkyEvent[] = [];
   SKY_EVENT_KINDS.forEach((kind, kindIndex) => {
     const rule = SKY_EVENT_RULES[kind];
@@ -383,7 +516,7 @@ export function skyEventsAt(epochSeconds: number): SkyEvent[] {
     const startedAt = slot * rule.every + random() * (rule.every - rule.lasts);
     const roll = random();
     if (epochSeconds < startedAt || epochSeconds > startedAt + rule.lasts) return;
-    if (roll >= rule.chance(skyMomentAt(startedAt))) return;
+    if (roll >= rule.chance(skyMomentAt(startedAt, weather))) return;
     events.push({ kind, startedAt, seed: Math.floor(random() * 1_000_000) });
   });
   return events;

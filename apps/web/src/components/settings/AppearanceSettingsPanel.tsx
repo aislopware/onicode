@@ -35,6 +35,8 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+import { SidebarSkyWeatherSettings } from "./SidebarSkyWeatherSettings";
+import { showsSidebarStageBackdrop } from "../SidebarStageBackdrop";
 import type { MessageResolver } from "~/i18n/messages";
 
 // The version pill names the build's stage, so it is only offered on builds that have one.
@@ -364,6 +366,8 @@ export function AppearanceSettingsPanel() {
           targetIds={[
             searchableSetting("panel-animations").id,
             searchableSetting("environment-identification").id,
+            searchableSetting("sidebar-sky-weather").id,
+            searchableSetting("sidebar-sky-weather-location").id,
             searchableSetting("composer-context").id,
           ]}
         >
@@ -420,7 +424,7 @@ export function AppearanceSettingsPanel() {
           />
           <SettingsRow
             {...searchableSetting("environment-identification")}
-            description={gt`A landscape behind the sidebar header that follows the time of day.`}
+            description={gt`A landscape behind the sidebar header that follows the time of day and weather.`}
             resetAction={
               currentEnvironmentIdentificationMode(settings.environmentIdentificationMode) !==
               DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE ? (
@@ -459,6 +463,13 @@ export function AppearanceSettingsPanel() {
               </Select>
             }
           />
+          {showsSidebarStageBackdrop(settings.environmentIdentificationMode) ? (
+            <SidebarSkyWeatherSettings
+              enabled={settings.sidebarSkyWeatherEnabled}
+              location={settings.sidebarSkyWeatherLocation}
+              onUpdate={(patch) => updateSettings(patch)}
+            />
+          ) : null}
           <SettingsRow
             {...searchableSetting("composer-context")}
             description={gt`Keep branch and worktree controls below the composer after a thread starts.`}

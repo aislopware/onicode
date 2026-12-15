@@ -4,6 +4,12 @@ import type * as Electron from "electron";
 
 // `*://` matches only http and https, so WebSocket schemes are listed separately.
 const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"];
+// Public HTTPS APIs whose CORS middleware emits Access-Control-Allow-Origin only when Origin is sent.
+const ORIGIN_REQUIRED_CORS_HOSTS = new Set([
+  "api.open-meteo.com",
+  "archive-api.open-meteo.com",
+  "geocoding-api.open-meteo.com",
+]);
 
 export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
@@ -69,6 +75,12 @@ function hasExactDesktopOriginHeader(
 }
 
 function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
+  if (
+    url.protocol === "https:" &&
+    ORIGIN_REQUIRED_CORS_HOSTS.has(normalizeHostname(url.hostname))
+  ) {
+    return true;
+  }
   if (!policy.isDevelopment) return false;
   if (policy.devServerOrigin !== undefined && toHttpOrigin(url) === policy.devServerOrigin) {
     return true;

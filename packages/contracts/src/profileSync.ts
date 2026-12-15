@@ -286,6 +286,7 @@ export const CLIENT_SETTINGS_SYNC = {
   confirmThreadDelete: "shared",
   confirmThreadUnpin: "shared",
   environmentIdentificationMode: "shared",
+  sidebarSkyWeatherEnabled: "shared",
   persistComposerContextStrip: "shared",
   pullRequestLinksOpenInApp: "shared",
   composerRichTextEnabled: "shared",
@@ -321,7 +322,8 @@ export const CLIENT_SETTINGS_SYNC = {
   wordWrap: "shared",
   mathRenderingEnabled: "shared",
 
-  // Device-local (never synced — 32 fields)
+  // Device-local (never synced — 33 fields)
+  sidebarSkyWeatherLocation: "local",
   notificationMode: "local",
   inAppNotificationsEnabled: "local",
   panelAnimationDurationMs: "local",

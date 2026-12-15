@@ -75,4 +75,56 @@ describe("sky", () => {
     };
     expect(kindsBetween(new Date(2026, 8, 25, 19, 30), 1)).toContain("lanterns");
   });
+
+  it("remaps sunrise and sunset to real local solar hours", () => {
+    const winterHanoi = { sunriseHour: 6.4, sunsetHour: 17.3 };
+    expect(skyBodyAt(6.4, winterHanoi)).toEqual({ sun: true, progress: 0 });
+    expect(skyBodyAt(17.3, winterHanoi)).toEqual({ sun: true, progress: 1 });
+    expect(skyBodyAt(11.85, winterHanoi).sun).toBe(true);
+    expect(skyBodyAt(11.85, winterHanoi).progress).toBeCloseTo(0.5, 5);
+    expect(skyBodyAt(18, winterHanoi).sun).toBe(false);
+    // At real sunset (17.3), palette matches canonical 18:30 sunset transition.
+    expect(skyPaletteAt(17.3, winterHanoi)).toEqual(skyPaletteAt(18.5));
+  });
+
+  it("adapts ambient sky events to live weather conditions", () => {
+    const liveRain = {
+      live: true,
+      cloudCover: 0.95,
+      fog: 0.2,
+      rain: 0.7,
+      snow: 0,
+      thunder: false,
+      chill: 0,
+      wind: 2,
+      windSpeedKmh: 24,
+      sunriseHour: 6,
+      sunsetHour: 18.5,
+    };
+    const start = new Date(2026, 0, 20, 9, 0).getTime() / 1000;
+    const rainyKinds = new Set<SkyEventKind>();
+    for (let seconds = 0; seconds < 6 * 3600; seconds += 4) {
+      for (const event of skyEventsAt(start + seconds, liveRain)) rainyKinds.add(event.kind);
+    }
+    expect(rainyKinds).not.toContain("flock");
+    expect(rainyKinds).not.toContain("balloon");
+    expect(rainyKinds).not.toContain("snow");
+
+    // Live warm clear winter day disables legacy calendar-only random snow.
+    const liveClearWarm = {
+      ...liveRain,
+      cloudCover: 0.1,
+      fog: 0,
+      rain: 0,
+      windSpeedKmh: 8,
+    };
+    const warmWinterKinds = new Set<SkyEventKind>();
+    for (let seconds = 0; seconds < 6 * 3600; seconds += 4) {
+      for (const event of skyEventsAt(start + seconds, liveClearWarm)) {
+        warmWinterKinds.add(event.kind);
+      }
+    }
+    expect(warmWinterKinds).not.toContain("snow");
+    expect(warmWinterKinds).toContain("flock");
+  });
 });

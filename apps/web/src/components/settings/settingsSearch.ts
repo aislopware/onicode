@@ -457,6 +457,18 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "sidebar-sky-weather",
+    title: msg("Sync scenery with weather"),
+    to: "/settings/appearance",
+    searchTerms: [msg("weather rain snow storm clouds fog climate sidebar scenery sky")],
+  },
+  {
+    id: "sidebar-sky-weather-location",
+    title: msg("Weather location"),
+    to: "/settings/appearance",
+    searchTerms: [msg("city location weather forecast vpn sidebar scenery")],
+  },
+  {
     id: "interface-font",
     title: msg("Interface font"),
     to: "/settings/appearance",

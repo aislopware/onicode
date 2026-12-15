@@ -4,7 +4,9 @@ import {
 } from "@onicode/contracts/settings";
 import { useEffect, useRef } from "react";
 
+import { useClientSettings } from "../hooks/useSettings";
 import { runSky } from "./sidebarSky/skyLoop";
+import { sidebarSkyWeatherController } from "./sidebarSky/skyWeatherService";
 
 /** Whether the sidebar header shows its scenery. "dev-artwork" is the name older settings saved. */
 export function showsSidebarStageBackdrop(mode: EnvironmentIdentificationMode): boolean {
@@ -12,11 +14,21 @@ export function showsSidebarStageBackdrop(mode: EnvironmentIdentificationMode): 
 }
 
 /**
- * A landscape behind the sidebar header that follows the local time of day. Its nearest ridge is
- * cut out of the picture, so the sidebar's own surface is the ground.
+ * A landscape behind the sidebar header that follows the local time of day and weather. Its
+ * nearest ridge is cut out of the picture, so the sidebar's own surface is the ground.
  */
 export function SidebarStageBackdrop() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const weatherEnabled = useClientSettings((settings) => settings.sidebarSkyWeatherEnabled);
+  const weatherLocation = useClientSettings((settings) => settings.sidebarSkyWeatherLocation);
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- forwards weather preferences to the shared weather controller
+  useEffect(() => {
+    sidebarSkyWeatherController.configure({
+      enabled: weatherEnabled,
+      manualLocation: weatherLocation,
+    });
+  }, [weatherEnabled, weatherLocation]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- paints a canvas on a timer and stops while it is hidden
   useEffect(() => {

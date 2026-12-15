@@ -367,6 +367,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode
       ? [gt`Sidebar header`]
       : []),
+    ...(settings.sidebarSkyWeatherEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarSkyWeatherEnabled
+      ? [gt`Sync scenery with weather`]
+      : []),
+    ...(settings.sidebarSkyWeatherLocation !== null ? [gt`Weather location`] : []),
     ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt`Language`] : []),
     ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
@@ -595,6 +599,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
+      sidebarSkyWeatherEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarSkyWeatherEnabled,
+      sidebarSkyWeatherLocation: DEFAULT_UNIFIED_SETTINGS.sidebarSkyWeatherLocation,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,

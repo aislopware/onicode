@@ -329,6 +329,7 @@ describe("profileSync contracts", () => {
       "sidebarProjectGroupingOverrides",
       "sidebarProjectSortOrder",
       "sidebarRowLayout",
+      "sidebarSkyWeatherEnabled",
       "sidebarThreadSortOrder",
       "sidebarWorkingShelfEnabled",
       "speechCorrectionWord",

@@ -1,24 +1,34 @@
 import { observeResize } from "~/lib/observeResize";
 
-import { skyEventsAt, skyWeatherAt } from "./sky";
+import { skyEventsAt } from "./sky";
 import {
   paintSkyBackdrop,
   paintSkyBehindBody,
   paintSkyLife,
   SKY_HEIGHT,
+  skyAtmosphereBackdropKey,
   skyControlColors,
   type SkyScene,
 } from "./skyPaint";
+import type { SkyAtmosphere } from "./skyWeatherModel";
+import { sidebarSkyWeatherController } from "./skyWeatherService";
 
 const hourOf = (date: Date) => date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
 
+export interface SkyAtmosphereSource {
+  readonly getAtmosphere: (now: Date) => SkyAtmosphere;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
 /**
- * Keeps a canvas painted with the sky for the current time. The backdrop is repainted once a
- * minute; the moving layer runs at two frames a second and faster only while an event needs it.
- * Nothing is painted while the canvas is hidden, and reduced motion leaves one frame a minute.
- * `controlsHost` receives the colours for the controls drawn over the scene.
+ * Paints the sky canvas for the current time and weather, stopping while hidden and keeping
+ * unfocused windows or reduced motion at one static frame a minute.
  */
-export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): () => void {
+export function runSky(
+  canvas: HTMLCanvasElement,
+  controlsHost: HTMLElement,
+  atmosphereSource: SkyAtmosphereSource = sidebarSkyWeatherController,
+): () => void {
   const painter = canvas.getContext("2d");
   const backdrop = document.createElement("canvas");
   const backdropPainter = backdrop.getContext("2d", { willReadFrequently: true });
@@ -46,16 +56,18 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
     const still = reducedMotion.matches || !focused;
     const minute = Math.floor(now.getTime() / 60_000);
     const scale = view.devicePixelRatio || 1;
+    const atmosphere = atmosphereSource.getAtmosphere(now);
     const scene: SkyScene = {
       width,
       dark: root.classList.contains("dark"),
       hour: hourOf(now),
       epochMs: still ? minute * 60_000 : now.getTime(),
-      weather: skyWeatherAt(now),
+      atmosphere,
+      still,
     };
 
-    const key = `${width}|${scale}|${scene.dark}|${minute}`;
-    const events = still ? [] : skyEventsAt(scene.epochMs / 1000);
+    const key = `${width}|${scale}|${scene.dark}|${minute}|${skyAtmosphereBackdropKey(atmosphere)}`;
+    const events = still ? [] : skyEventsAt(scene.epochMs / 1000, atmosphere);
     // A picture with nothing moving is looked at once a second and painted when something starts.
     if (!still && holdingStill && key === backdropKey && events.length === 0) {
       timer = view.setTimeout(paint, 1000);
@@ -103,6 +115,7 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
   };
 
   const stopObservingSize = observeResize(canvas, repaint);
+  const stopObservingWeather = atmosphereSource.subscribe(repaint);
   const themeObserver = new MutationObserver(repaint);
   themeObserver.observe(root, { attributes: true, attributeFilter: ["class"] });
   const screenObserver = new IntersectionObserver((entries) => {
@@ -140,6 +153,7 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
   return () => {
     view.clearTimeout(timer);
     stopObservingSize();
+    stopObservingWeather();
     themeObserver.disconnect();
     screenObserver.disconnect();
     canvas.ownerDocument.removeEventListener("visibilitychange", resume);
