@@ -9248,3 +9248,4 @@ fc9d1b57cf	take	Adapted mobile-nitro voice model delete to classic RN VoiceModel
 00c700e8b9	take	Dropped mobile-nitro files; preserved workspaceMutationIdAtom, urlRevision, projectFaviconResource, and assetFileRevisionKey
 b0b9458794	take	Kept single-channel resolveMirrorVersion (no nightly) and onicode mirror URL in update.test.ts
 e206941f45	take	fix(web): a right-to-left machine name reads in order in provider setup (#55027)
+7fe1398614	take	fix(shared): preview Git config files and CODEOWNERS attachments as text (#55041)
