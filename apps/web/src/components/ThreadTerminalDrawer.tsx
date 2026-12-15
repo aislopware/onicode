@@ -1696,7 +1696,7 @@ function TerminalSidebarGroup({
               className={cn(
                 "group/tab relative flex h-6 w-full cursor-pointer items-center gap-1 rounded-md pl-1.5 text-xs",
                 isActive
-                  ? "bg-accent text-foreground"
+                  ? "bg-accent text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
             >
