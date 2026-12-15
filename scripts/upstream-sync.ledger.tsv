@@ -9606,3 +9606,4 @@ b5c451ad4f	skip	Upstream mobile version 2.6.0 bump; Onicode derives version from
 1b75051079	take	perf(server): checkpoint restore checks read scope folders in one query (#55697)
 8798218f50	take	fix(server): HTTP quota refresh follows a background profile change right away (#55738)
 e4db44d014	take	fix(server): keep attachment placeholders out of prompt suggestions (#55704)
+ae2ecf44dc	take	Preserve filenames in chat review diff excerpts (classic RN kept, mobile-nitro omitted)
