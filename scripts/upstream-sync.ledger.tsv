@@ -9989,3 +9989,4 @@ b05d39e242	take	fix(mobile): underline plain inline links in chat markdown (#543
 63de9aa5a4	take	fix(web): closing Settings dialogs returns focus to the button that opened them (#53236)
 9a3ffa633c	skip	Removed apps/mobile-nitro surface
 78d4da89f1	take	fix(web): show the full thread group name on hover when it's cut off (#56474)
+d35f69820a	take	Ported second Codex websocket interruption recovery preserving collabAgentToolCall and appContextDelivered
