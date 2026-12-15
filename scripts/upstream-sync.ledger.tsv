@@ -9273,3 +9273,4 @@ f16f82a2cf	take	perf(client-runtime): skip interleaving history pages that share
 8f36f38c16	skip	Removed apps/mobile-nitro surface; classic RN ThreadFeed uses recycleItems=false with stable keys
 f1fd93f684	take	Applied cleanly; preserved SidebarChromeHeader without isElectron and verified React Compiler sidebar render isolation test
 bff7bcd14b	take	Preserved Onicode combining-mark \p{M}* lookbehind alongside (?:TS|CS)\d+:
+4d50ab0779	take	fix(shared): keep AltGr ASCII input from firing unmodified shortcuts (#47435)
