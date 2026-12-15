@@ -9291,3 +9291,4 @@ e990a8e8df	take	Adopt-vs-Keep: kept Onicode @onicode/shared/String graphemeFloor
 92bb752412	take	perf(server): skip loading results when workflows call runs() (#55099)
 a64476e714	take	Kept Onicode agy CLI tests alongside upstream idea.sh test with oni-idea-sh- prefix
 e6169f05a8	take	Dropped mobile-nitro hunk and remapped t3-review-diff to oni-review-diff/ios/OniReviewDiffView.swift
+fc42d986a7	take	perf(client-runtime): unchanged threads keep their inbox sort keys (#55104)
