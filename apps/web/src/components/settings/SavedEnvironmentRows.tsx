@@ -42,10 +42,21 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import {
+  formatVersionMismatchPair,
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
+  versionMismatchHeadline,
 } from "~/versionSkew";
+import { useDesktopUpdateState } from "~/state/desktopUpdate";
+import {
+  canCheckForUpdate,
+  getDesktopUpdateDownloadedVersion,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateReleaseUrl,
+  resolveDesktopUpdateButtonAction,
+} from "../desktopUpdate.logic";
+import { downloadLocalUpdate, installLocalUpdateWithNotice } from "../sidebar/SidebarUpdatePill";
 import { environmentCatalog } from "~/connection/catalog";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 import { type EnvironmentPresentation, usePrimaryEnvironmentId } from "~/state/environments";
@@ -96,7 +107,10 @@ export function savedBackendStatus(
         tone: "error",
       };
     case "unsupported":
-      return { text: resolve(msg("Client not supported")), tone: "muted" };
+      return {
+        text: versionMismatchHeadline(connection.versionMismatch, resolve),
+        tone: "error",
+      };
     case "error":
       return {
         text: error
@@ -181,6 +195,9 @@ export function SavedBackendListRow({
   };
   const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
   const versionMismatch = resolveServerConfigVersionMismatch(environment.serverConfig, messages);
+  const blockedVersionMismatch = unsupported ? environment.connection.versionMismatch : undefined;
+  const desktopUpdateState = useDesktopUpdateState();
+  const [updatingApp, setUpdatingApp] = useState(false);
   const serverUpdateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
   const resumingServerUpdate =
     serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
@@ -208,10 +225,54 @@ export function SavedBackendListRow({
     environmentTransportLabel(environment, connectedTarget, messages),
     // The headline below names the failure in full.
     diagnosis ? null : resumingServerUpdate ? gt`Restarting` : status.text,
-    enabled && versionMismatch ? serverVersion : null,
+    blockedVersionMismatch
+      ? formatVersionMismatchPair(blockedVersionMismatch, messages)
+      : enabled && versionMismatch
+        ? serverVersion
+        : null,
   ]
     .filter((value): value is string => value !== null)
     .join(" · ");
+
+  const clientUpdateRequired =
+    blockedVersionMismatch !== undefined &&
+    (blockedVersionMismatch.outdatedSide === "client" ||
+      blockedVersionMismatch.outdatedSide === "both");
+  const handleUpdateApp = async () => {
+    const bridge = window.desktopBridge;
+    const targetVersion =
+      blockedVersionMismatch?.minClientVersion ?? blockedVersionMismatch?.serverVersion ?? null;
+    const action = desktopUpdateState
+      ? resolveDesktopUpdateButtonAction(desktopUpdateState)
+      : "none";
+    if (
+      !bridge ||
+      !desktopUpdateState?.enabled ||
+      desktopUpdateState.status === "manual" ||
+      (action === "none" && !canCheckForUpdate(desktopUpdateState))
+    ) {
+      const url = getDesktopUpdateReleaseUrl(targetVersion) ?? getDesktopUpdateReleaseHistoryUrl();
+      if (bridge) {
+        void bridge.openExternal(url);
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+      return;
+    }
+    setUpdatingApp(true);
+    const work =
+      action === "install"
+        ? installLocalUpdateWithNotice(
+            bridge,
+            getDesktopUpdateDownloadedVersion(desktopUpdateState),
+          )
+        : action === "download"
+          ? downloadLocalUpdate(bridge)
+          : bridge.checkForUpdate();
+    await work.finally(() => {
+      setUpdatingApp(false);
+    });
+  };
 
   const showUpdateAction =
     enabled &&
@@ -348,11 +409,35 @@ export function SavedBackendListRow({
           serverLabel={gt({
             context: "names an Onicode server inside sentences such as {serverLabel} updated",
           })`${{ label: environment.label }} server`}
-          fromVersion={serverVersion ?? undefined}
+          fromVersion={blockedVersionMismatch?.serverVersion ?? serverVersion ?? undefined}
           targetVersion={APP_VERSION}
           switchedOn={environment.entry.enabled}
-          label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
+          label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update server`}
         />
+      ) : null}
+      {unsupported &&
+      environment.entry.serverUpdateRequired !== true &&
+      !clientUpdateRequired &&
+      enabled ? (
+        <Button size="xs" variant="outline" onClick={() => void retryNow(environmentId)}>
+          <T>Retry</T>
+        </Button>
+      ) : null}
+      {clientUpdateRequired ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={updatingApp || desktopUpdateState?.status === "downloading"}
+          onClick={() => void handleUpdateApp()}
+        >
+          {desktopUpdateState?.status === "downloading"
+            ? gt`Downloading…`
+            : (desktopUpdateState
+                  ? resolveDesktopUpdateButtonAction(desktopUpdateState)
+                  : "none") === "install"
+              ? gt`Restart to update`
+              : gt`Update app`}
+        </Button>
       ) : null}
       {showUpdateAction ? (
         <ServerUpdateAction
@@ -437,7 +522,13 @@ export function SavedBackendListRow({
             onCheckedChange={(checked) => onSetEnabled(environmentId, checked)}
           />
         }
-        label={blocked ? gt`Client not supported` : enabled ? gt`Switch off` : gt`Switch on`}
+        label={
+          blocked
+            ? versionMismatchHeadline(blockedVersionMismatch, messages)
+            : enabled
+              ? gt`Switch off`
+              : gt`Switch on`
+        }
       />
       <Menu>
         <MenuTrigger

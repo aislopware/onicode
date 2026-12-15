@@ -135,11 +135,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
-import {
-  offersProfileSync,
-  profileSyncEnvironment,
-  useProfileSyncAttentionSummary,
-} from "../state/profileSync";
+import { profileSyncEnvironment, useProfileSyncAttentionSummary } from "../state/profileSync";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
@@ -600,8 +596,7 @@ function OpenCommandPaletteDialog(props: {
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const issuesPanelEnvironmentId =
-    environments.find((environment) => environment.serverConfig?.environment.capabilities.issues)
-      ?.environmentId ?? null;
+    environments.find((environment) => environment.serverConfig !== null)?.environmentId ?? null;
   const referencePanelRef =
     pathname === "/pull-requests"
       ? environments.some((environment) => environment.serverConfig !== null)
@@ -794,7 +789,7 @@ function OpenCommandPaletteDialog(props: {
     reportFailure: false,
   });
   const syncEnvironments = environments.filter(
-    (entry) => entry.connection.phase === "connected" && offersProfileSync(entry.serverConfig),
+    (entry) => entry.connection.phase === "connected" && entry.serverConfig !== null,
   );
   const cloneLookupGeneration = useRef(0);
   const [isRemoteProjectLookingUp, setIsRemoteProjectLookingUp] = useState(false);
@@ -970,16 +965,17 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadPreviewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
   );
-  const supportsThreadFind =
-    environments.find((environment) => environment.environmentId === activeThread?.environmentId)
-      ?.serverConfig?.threadFind === true;
+  const supportsThreadFind = environments.some(
+    (environment) =>
+      environment.environmentId === activeThread?.environmentId && environment.serverConfig != null,
+  );
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
-      ?.environment.capabilities.triage === true;
+    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig !=
+    null;
   const triageEnvironmentId = pickTriageEnvironment({
     onScreen: currentProjectEnvironmentId,
     primary: primaryEnvironmentId,
@@ -2103,11 +2099,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (
-    environments.some(
-      (environment) => environment.serverConfig?.environment.capabilities.issues === true,
-    )
-  ) {
+  if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({
       kind: "action",
       value: "action:issues",

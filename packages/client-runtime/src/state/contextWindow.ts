@@ -369,10 +369,7 @@ export function compactBeforeSendTokens(input: {
   readonly visibleTurnItems: ReadonlyArray<{ readonly item: ThreadStructureTurnItem }>;
   readonly selection: ModelSelection;
   readonly providers: ReadonlyArray<ServerProvider>;
-  readonly settings: Pick<
-    ServerSettings,
-    "providerInstances" | "compactIdleThreads" | "idleCompaction"
-  >;
+  readonly settings: Pick<ServerSettings, "providerInstances" | "idleCompaction">;
   readonly text: string;
   readonly threadIdle: boolean;
   readonly now: string;

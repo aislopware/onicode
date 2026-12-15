@@ -146,7 +146,7 @@ const policies = (): ReadonlyArray<Policy> => [
   {
     id: "Updates",
     title: "Updates",
-    help: "Off stops Onicode from checking for updates, for machines that receive Onicode through device management.\n\nA feed URL makes the desktop app update from your own mirror of the release feed; it must be https.\n\nDisabled or Not Configured: no restriction.",
+    help: "Off stops Onicode from checking for updates, for machines that receive Onicode through device management.\n\nA feed URL makes the desktop app update from your own mirror of the release feed; it must be https. A minimum client version blocks older Onicode clients from connecting until they update.\n\nDisabled or Not Configured: no restriction.",
     elements: [
       {
         kind: "enum",
@@ -159,6 +159,11 @@ const policies = (): ReadonlyArray<Policy> => [
         defaultItem: 0,
       },
       { kind: "text", name: "UpdatesFeedUrl", label: "Feed URL (optional)" },
+      {
+        kind: "text",
+        name: "UpdatesMinClientVersion",
+        label: "Minimum client version (optional)",
+      },
     ],
   },
   {

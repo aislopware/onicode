@@ -324,13 +324,12 @@ export function CommandPalette(props: {
     // The route names the machine even before the thread shell loads.
     onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
     connected: searchEnvironmentIds,
-    supportsTriage: (environmentId) =>
-      serverConfigs.get(environmentId)?.environment.capabilities.triage === true,
+    supportsTriage: (environmentId) => serverConfigs.has(environmentId),
   });
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     triageEnvironmentId !== null &&
-    serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
+    serverConfigs.has(triageEnvironmentId);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(

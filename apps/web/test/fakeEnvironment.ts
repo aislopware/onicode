@@ -141,18 +141,11 @@ const makeServerConfig = (
       otlpMetricsEnabled: false,
     },
     settings,
-    threadSnapshotPagination: true,
-    threadResumeCompletionMarker: true,
-    shellResumeCompletionMarker: true,
   }),
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
 });
 let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
-// A server only leaves threads out of the shell when it serves their families.
-const serverConfig = (): ServerConfig =>
-  threads.some((thread) => thread.olderSettled)
-    ? { ...baseServerConfig, shellThreadFamilies: true }
-    : baseServerConfig;
+const serverConfig = (): ServerConfig => baseServerConfig;
 
 const project: OrchestrationProjectShell = {
   id: PROJECT_ID,
@@ -781,11 +774,13 @@ export function answerRpc(
 /** The family read's answer for `threadId`, for a test that holds the read and answers it later. */
 export function threadFamily(threadId: ThreadId) {
   const rootOf = (thread: FakeThread) => parentOf(thread) ?? thread.id;
-  const requested = threads.find((candidate) => candidate.id === threadId);
+  const requested = threads.find((candidate) => candidate.id === threadId && !candidate.deleted);
   return {
     snapshotSequence: sequence,
     threads: requested
-      ? threads.filter((thread) => rootOf(thread) === rootOf(requested)).map(shellOf)
+      ? threads
+          .filter((thread) => !thread.deleted && rootOf(thread) === rootOf(requested))
+          .map(shellOf)
       : [],
   };
 }

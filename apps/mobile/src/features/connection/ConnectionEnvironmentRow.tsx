@@ -42,6 +42,9 @@ function connectionStatusLabel(
       ...(environment.i18nConnectionError === undefined
         ? {}
         : { i18nError: environment.i18nConnectionError }),
+      ...(environment.versionMismatch === undefined
+        ? {}
+        : { versionMismatch: environment.versionMismatch }),
       traceId: environment.connectionErrorTraceId,
     },
     resolve,

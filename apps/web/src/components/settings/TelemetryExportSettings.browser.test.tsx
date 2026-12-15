@@ -7,7 +7,7 @@ const { state, updateSettings, checkOtlpEndpoint, checkOtlpEndpointCommand } = v
   state: {
     observability: {} as typeof DEFAULT_SERVER_SETTINGS.observability,
     serverConfig: { environment: { capabilities: {} } } as {
-      environment: { capabilities: { otlpEndpointCheck?: boolean } };
+      environment: { capabilities: Record<string, never> };
       observability?: ServerObservability;
     },
   },

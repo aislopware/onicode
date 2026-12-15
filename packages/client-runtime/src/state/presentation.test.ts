@@ -1,10 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  CALM_HOST_PRESSURE,
-  EnvironmentId,
-  type HostHardwareSnapshot,
-  type ServerConfig,
-} from "@onicode/contracts";
+import { CALM_HOST_PRESSURE, EnvironmentId, type ServerConfig } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
@@ -181,35 +176,21 @@ describe("presentations with providers", () => {
 
 describe("host pressures", () => {
   const GiB = 1024 ** 3;
-  // Memory nearly full: 1.5 GB available of 48 GB.
-  const strainedHardware = {
-    cpu: { model: null, logicalCores: 8, physicalCores: 8, coreGroups: [] },
-    volumes: [],
-    usage: { availableMemoryBytes: 1.5 * GiB, totalMemoryBytes: 48 * GiB },
-  } as unknown as HostHardwareSnapshot;
   const withCapabilities = (
     capabilities: Partial<ServerConfig["environment"]["capabilities"]>,
   ): ServerConfig => ({
     ...config(),
     environment: {
       ...config().environment,
-      capabilities: { repositoryIdentity: false, ...capabilities },
+      capabilities: { ...capabilities },
     },
   });
 
-  it("reads a server's report, and grades a hardware reading from servers without one", () => {
+  it("reads a server's report and clears disconnected environments", () => {
     const h = harness();
-    const polled: Array<EnvironmentId> = [];
-    const hardware = Atom.family((_id: EnvironmentId) =>
-      Atom.make(AsyncResult.success(strainedHardware)),
-    );
     const atom = createHostPressuresAtom({
       serverConfigsAtom: h.full.serverConfigsAtom,
       presentationAtom: h.full.presentationAtom,
-      hostHardwareAtom: ({ environmentId }) => {
-        polled.push(environmentId);
-        return hardware(environmentId);
-      },
     });
     const stop = h.registry.subscribe(atom, () => {});
     try {
@@ -217,42 +198,38 @@ describe("host pressures", () => {
         h.state,
         AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
       );
-      h.registry.set(
-        h.configs(FIRST),
-        withCapabilities({ hostPressure: true, hostHardware: true }),
-      );
-      h.registry.set(h.configs(SECOND), withCapabilities({ hostHardware: true }));
+      h.registry.set(h.configs(FIRST), withCapabilities({}));
       expect(h.registry.get(atom)).toEqual(
         new Map([
           [FIRST, CALM_HOST_PRESSURE],
-          [SECOND, { ...CALM_HOST_PRESSURE, memory: "severe" }],
+          [SECOND, CALM_HOST_PRESSURE],
         ]),
       );
-      // Only the older server is polled.
-      expect(new Set(polled)).toEqual(new Set([SECOND]));
 
       const reported = { ...CALM_HOST_PRESSURE, disk: "severe" as const, diskFreeBytes: GiB };
       h.registry.set(h.configs(FIRST), {
-        ...withCapabilities({ hostPressure: true }),
+        ...withCapabilities({}),
         hostPressure: reported,
       });
-      h.registry.set(h.configs(SECOND), withCapabilities({}));
-      expect(h.registry.get(atom)).toEqual(new Map([[FIRST, reported]]));
+      expect(h.registry.get(atom)).toEqual(
+        new Map([
+          [FIRST, reported],
+          [SECOND, CALM_HOST_PRESSURE],
+        ]),
+      );
 
       // A new episode of the same problem is news: hiding it "until it clears" keys on its time.
       const returned = { ...reported, severeSince: { disk: 90_000 } };
       h.registry.set(h.configs(FIRST), {
-        ...withCapabilities({ hostPressure: true }),
+        ...withCapabilities({}),
         hostPressure: returned,
       });
       expect(h.registry.get(atom).get(FIRST)?.severeSince).toEqual({ disk: 90_000 });
 
       // A disconnected machine's last reading is stale, not a current warning.
       h.registry.set(h.state, AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE }));
-      polled.length = 0;
-      h.registry.set(h.configs(SECOND), withCapabilities({ hostHardware: true }));
+      h.registry.set(h.configs(SECOND), withCapabilities({}));
       expect(h.registry.get(atom).size).toBe(0);
-      expect(polled).toEqual([]);
     } finally {
       stop();
       h.registry.dispose();

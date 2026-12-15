@@ -5,6 +5,8 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  CLIENT_VERSION_HEADER,
+  CLIENT_VERSION_QUERY_PARAM,
   PROFILE_SYNC_CAPABILITY_PERSISTENT_V1,
   type EnvironmentId,
   type IsoDateTime,
@@ -12,6 +14,7 @@ import {
   type ProfileMemberId,
   type ProfileReplicaId,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -861,7 +864,7 @@ describe("ProfileTransport", () => {
         );
         const server = Context.get(services, HttpServer.HttpServer);
         const baseUrl = HttpServer.formatAddress(server.address);
-        const wsUrl = `${baseUrl.replace(/^http:/, "ws:")}${PROFILE_SYNC_PATH}`;
+        const wsUrl = `${baseUrl.replace(/^http:/, "ws:")}${PROFILE_SYNC_PATH}?${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(packageJson.version)}`;
 
         const openIdleSocket = () =>
           Effect.promise(
@@ -890,9 +893,22 @@ describe("ProfileTransport", () => {
             connection: "Upgrade",
             "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
             "sec-websocket-version": "13",
+            [CLIENT_VERSION_HEADER]: packageJson.version,
           }),
         );
         assert.equal(cappedStatus, 429);
+
+        // Missing or mismatched client version is rejected with 426 before consuming a pre-auth slot.
+        const versionMismatchStatus = yield* Effect.promise(() =>
+          rawHttpStatus(`${baseUrl}${PROFILE_SYNC_PATH}`, {
+            upgrade: "websocket",
+            connection: "Upgrade",
+            "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "sec-websocket-version": "13",
+            [CLIENT_VERSION_HEADER]: "0.0.1",
+          }),
+        );
+        assert.equal(versionMismatchStatus, 426);
 
         // Oversized pre-auth frame (> 1 MiB) is rejected before JSON.parse.
         const keysR = generateMemberKeys();
@@ -1013,7 +1029,7 @@ describe("ProfileTransport", () => {
         );
         const server = Context.get(services, HttpServer.HttpServer);
         const baseUrl = HttpServer.formatAddress(server.address);
-        const wsUrl = `${baseUrl.replace(/^http:/, "ws:")}${PROFILE_SYNC_PATH}`;
+        const wsUrl = `${baseUrl.replace(/^http:/, "ws:")}${PROFILE_SYNC_PATH}?${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(packageJson.version)}`;
 
         const openIdleSocket = () =>
           Effect.promise(
@@ -1042,6 +1058,7 @@ describe("ProfileTransport", () => {
             connection: "Upgrade",
             "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
             "sec-websocket-version": "13",
+            [CLIENT_VERSION_HEADER]: packageJson.version,
           }),
         );
         assert.equal(perIpCappedStatus, 429);

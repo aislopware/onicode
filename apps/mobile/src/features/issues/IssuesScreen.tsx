@@ -160,15 +160,14 @@ export function IssuesScreen(
     ...(assignee === null ? {} : { assignee: assignee.login }),
     ...(sort === "updated" ? {} : { sort }),
   };
-  const capable = environments.filter(
+  const connected = environments.filter(
     (environment) =>
-      configs.get(environment.environmentId)?.environment.capabilities.issues === true,
+      environment.connectionState === "connected" && configs.has(environment.environmentId),
   );
-  const connected = capable.filter((environment) => environment.connectionState === "connected");
-  const scopedCapable =
+  const scopedEnvironments =
     project === null
-      ? capable
-      : capable.filter((environment) => environment.environmentId === project.environmentId);
+      ? environments
+      : environments.filter((environment) => environment.environmentId === project.environmentId);
   const scopedConnected =
     project === null
       ? connected
@@ -237,7 +236,7 @@ export function IssuesScreen(
           environment.environmentLabel,
         ]),
       ),
-      servesIssues: (id) => configs.get(id)?.environment.capabilities.issues === true,
+      servesIssues: (id) => configs.has(id),
       selected: project,
     }),
   );
@@ -605,29 +604,25 @@ export function IssuesScreen(
                       ? query
                         ? gt`No results`
                         : gt`No matching issues`
-                      : scopedCapable.length > 0
+                      : scopedEnvironments.length > 0
                         ? gt`Environment offline`
                         : project !== null && connected.length > 0
                           ? gt`No matching issues`
-                          : capable.length > 0
+                          : environments.length > 0
                             ? gt`Environment offline`
-                            : environments.length > 0
-                              ? gt`Issues unavailable`
-                              : gt`Connect an environment`
+                            : gt`Connect an environment`
                 }
                 detail={
                   list.error ??
                   (scopedConnected.length > 0
                     ? gt`Issues from your environments' projects appear here.`
-                    : scopedCapable.length > 0
+                    : scopedEnvironments.length > 0
                       ? gt`Reconnect to load issues.`
                       : project !== null && connected.length > 0
                         ? gt`Issues from your environments' projects appear here.`
-                        : capable.length > 0
+                        : environments.length > 0
                           ? gt`Reconnect to load issues.`
-                          : environments.length > 0
-                            ? gt`Update the environment's Onicode server to browse issues.`
-                            : gt`Add an environment in Settings to browse its issues.`)
+                          : gt`Add an environment in Settings to browse its issues.`)
                 }
                 variant="plain"
               />

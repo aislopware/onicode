@@ -481,9 +481,7 @@ type MarkdownServerConfigFields = ReturnType<typeof markdownServerConfigFields>;
 function markdownServerConfigFields(config: ServerConfig | null, serverBrowser: boolean) {
   return {
     pullRequestsEnabled: config !== null,
-    issuePreviewsEnabled:
-      config?.environment.capabilities.issues === true &&
-      config.environment.capabilities.issueSummaries === true,
+    issuePreviewsEnabled: config !== null,
     serverBrowser,
     isMacOS: config?.environment.platform.os === "darwin",
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
@@ -514,9 +512,7 @@ const markdownServerConfigFieldsAtom = Atom.family((environmentId: EnvironmentId
   Atom.make((get) => {
     const next = markdownServerConfigFields(
       get(serverEnvironment.configValueAtom(environmentId)),
-      environmentId !== null &&
-        get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-          .serverBrowser === true,
+      environmentId !== null && get(environmentServerConfigsAtom).has(environmentId),
     );
     const previous = Option.getOrNull(get.self<MarkdownServerConfigFields>());
     return previous !== null && markdownServerConfigFieldsEqual(previous, next) ? previous : next;

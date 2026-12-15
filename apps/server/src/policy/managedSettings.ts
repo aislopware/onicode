@@ -5,7 +5,6 @@ import {
   ProjectSettingsOverrides,
   type RuntimeMode,
   ServerSettings,
-  withIdleCompaction,
 } from "@onicode/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -27,14 +26,7 @@ const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
 /** Per-project stores; admins lock the top-level key and the lock reaches every project. */
-const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
-  "projectSettingsOverrides",
-  "projectAgentBrowserAccessOverrides",
-  "projectAutoPullOverrides",
-  "projectScriptOverrides",
-  // Retired setting kept on ServerSettings only for lagging clients; managed via limits.linkedEnvironments.
-  "linkedEnvironmentsEnabled",
-]);
+const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set(["projectSettingsOverrides"]);
 
 /** Retired top-level settings ignored with a warning rather than blocking server startup. */
 const RETIRED_IGNORED_KEYS: ReadonlySet<string> = new Set(["secretProviders"]);
@@ -61,15 +53,6 @@ const OVERRIDDEN_BY: ReadonlyArray<readonly [overridden: string, by: string]> = 
 ];
 
 type Segments = ReadonlyArray<string>;
-
-/**
- * The server derives the legacy switch from `idleCompaction` on every write, and shipped clients
- * still read it, so values the policy sets carry the matching switch.
- */
-const syncIdleCompaction = (settings: ServerSettings): ServerSettings =>
-  settings.idleCompaction === undefined
-    ? settings
-    : withIdleCompaction(settings, settings.idleCompaction);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -373,6 +356,13 @@ export function makeManagedSettings(
       retiredIgnoredPaths.push(path);
       continue;
     }
+    const source = DERIVED_FROM.get(head);
+    if (source !== undefined) {
+      return {
+        _tag: "Invalid",
+        reason: `"${head}" follows "${source}"; manage "${source}" instead`,
+      };
+    }
     if (!(head in ServerSettings.fields) || UNMANAGEABLE_KEYS.has(head)) {
       return { _tag: "Invalid", reason: `"${path}" is not a setting this version can manage` };
     }
@@ -380,13 +370,6 @@ export function makeManagedSettings(
       return {
         _tag: "Invalid",
         reason: `"${path}" is resolved at startup from each user's environment, settings file and desktop bootstrap input, which a policy cannot override`,
-      };
-    }
-    const source = DERIVED_FROM.get(head);
-    if (source !== undefined) {
-      return {
-        _tag: "Invalid",
-        reason: `"${head}" follows "${source}"; manage "${source}" instead`,
       };
     }
     const sanitizedProbe = sanitizeLegacySettingsJson(setPath({}, segments, setting.value));
@@ -631,7 +614,6 @@ export function makeManagedSettings(
     decodedValue: getPath(decoded.value, entry.segments),
   }));
   const lockedPaths = locks.map((entry) => entry.path);
-  const idleCompactionLocked = lockedPaths.includes("idleCompaction");
   const lockCache = new WeakMap<ServerSettings, ServerSettings>();
 
   const applyLocks = (current: ServerSettings): ServerSettings => {
@@ -657,9 +639,8 @@ export function makeManagedSettings(
               encodeSettings(current),
             ),
           );
-    const derived = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
     const result =
-      maxRuntimeMode === undefined ? derived : clampDefaultRuntimeModes(derived, maxRuntimeMode);
+      maxRuntimeMode === undefined ? locked : clampDefaultRuntimeModes(locked, maxRuntimeMode);
     lockCache.set(current, result);
     return result;
   };
@@ -789,12 +770,10 @@ export function makeManagedSettings(
     settings: {
       keepStored,
       withDefaults: (persisted) => fillMissing(persisted, withoutLegacyChoices(persisted)),
-      defaults: syncIdleCompaction(
-        decodeSettings(
-          defaults.reduce<unknown>(
-            (tree, entry) => setPath(tree, entry.segments, entry.value),
-            builtIn,
-          ),
+      defaults: decodeSettings(
+        defaults.reduce<unknown>(
+          (tree, entry) => setPath(tree, entry.segments, entry.value),
+          builtIn,
         ),
       ),
       applyLocks,

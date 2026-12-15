@@ -109,13 +109,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         expect(descriptor.capabilities.serverSelfUpdate).toBe(
           mode === "standalone" ? undefined : "desktop-managed",
         );
-        expect(descriptor.capabilities).toMatchObject({
-          settledWorktreeCleanup: true,
-          storageCleanupRun: true,
-          projectWorktreeCleanup: true,
-          worktreesDirectory: true,
-          threadAutoSettlementScope: true,
-        });
       }
     }),
   );
@@ -293,20 +286,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
 
       expect(first.environmentId).toBe(second.environmentId);
       expect(first.orchestrationProtocolVersion).toBe(ORCHESTRATION_PROTOCOL_VERSION);
-      expect(second.capabilities.repositoryIdentity).toBe(true);
-      expect(second.capabilities.connectionProbe).toBe(true);
-      expect(second.capabilities.attachmentUploads).toBe(true);
       expect(second.capabilities.fileAttachments).toEqual({ maxUploadBytes: 50 * 1024 * 1024 });
-      expect(second.capabilities.pullRequests).toBe(true);
-      expect(second.capabilities.requiredWorktreeBootstrap).toBe(true);
-      expect(second.capabilities.usagePriceOverrides).toBe(true);
-      expect(second.capabilities.threadActiveReorder).toBe(true);
-      expect(second.capabilities.threadTitleRegeneration).toBe(true);
-      expect(second.capabilities.threadPullRequests).toBe(true);
-      expect(second.capabilities.threadPullRequestLinking).toBe(true);
-      expect(second.capabilities.serverResolvedCommandContext).toBe(true);
-      expect(second.capabilities.projectProviderInstanceOverrides).toBe(true);
-      expect(second.capabilities.environmentName).toBe(true);
       expect(second.capabilities.wsAckWindow).toBe(4);
     }),
   );

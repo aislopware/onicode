@@ -21,7 +21,7 @@ import {
 } from "../threadDetailsExpandedStore";
 
 const state = vi.hoisted(() => ({
-  serverConfig: { shellThreadFamilies: false },
+  serverConfig: {},
   familyLookupFails: false,
   scopes: new Map<string, Set<string>>(),
   threads: [] as {
@@ -119,7 +119,6 @@ vi.mock("../state/use-atom-query-runner", () => ({
             : AsyncResult.success({
                 authenticated: true,
                 scopes: [...(state.scopes.get(environmentId) ?? [])],
-                auth: { serverUpdateScope: "environment:maintain" },
               }),
 }));
 vi.mock("../state/orchestration", () => ({
@@ -333,7 +332,6 @@ function archivedShell(
 }
 
 beforeEach(() => {
-  state.serverConfig.shellThreadFamilies = false;
   state.familyLookupFails = false;
   state.familyThreads = [];
   state.worktreeThreadIds = [];
@@ -405,7 +403,6 @@ describe("thread action permissions", () => {
   });
 
   it("deletes an archived thread only with its own environment's grant", async () => {
-    state.serverConfig.shellThreadFamilies = true;
     state.familyThreads = [
       {
         id: ThreadId.make("side-chat"),
@@ -533,7 +530,6 @@ describe("thread action permissions", () => {
   });
 
   it("offers to delete the worktree when idle subagents are omitted from the shell, and keeps it if family lookup fails", async () => {
-    state.serverConfig.shellThreadFamilies = true;
     seedWorktreeThread();
     const subagentId = ThreadId.make("idle-subagent");
     const nestedId = ThreadId.make("idle-nested-subagent");
@@ -608,33 +604,9 @@ describe("thread action permissions", () => {
     state.projects = [nestedProject];
     await expectWorktreeDelete("kept", "archived");
 
-    // Without shellThreadFamilies, a failed fresh archived snapshot lookup keeps the worktree.
-    state.projects = [];
-    state.archivedSnapshotFails = true;
-    await expectWorktreeDelete("kept", "archived");
-    state.archivedSnapshotFails = false;
-
-    // Without shellThreadFamilies, a thread unarchived while the post-delete archived snapshot
-    // is in flight still keeps the worktree.
-    state.requests = [];
-    let archiveReads = 0;
-    state.onArchivedSnapshotRead = () => {
-      archiveReads += 1;
-      if (archiveReads === 2) {
-        state.threads = [
-          archivedShell(ThreadId.make("unarchived-occupant"), "/worktrees/archived-shared"),
-        ];
-      }
-    };
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).toHaveBeenCalledOnce();
-    expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
-    state.onArchivedSnapshotRead = undefined;
-    state.threads = [];
-
-    // With shellThreadFamilies, an archived side chat cascades so the worktree can be deleted,
+    // An archived side chat cascades so the worktree can be deleted,
     // while another occupant from the server keeps it.
-    state.serverConfig.shellThreadFamilies = true;
+    state.projects = [];
     const archivedSideChatId = ThreadId.make("archived-side-chat");
     state.archivedThreads = [
       archivedTarget,
@@ -651,7 +623,7 @@ describe("thread action permissions", () => {
     state.worktreeThreadIds = [target.threadId, ThreadId.make("other-occupant")];
     await expectWorktreeDelete("kept", "archived");
 
-    // With shellThreadFamilies, a project that only exists in the archived snapshot keeps it.
+    // A project that only exists in the archived snapshot keeps the worktree.
     state.worktreeThreadIds = [target.threadId, archivedSideChatId];
     state.archivedProjects = [nestedProject];
     await expectWorktreeDelete("kept", "archived");

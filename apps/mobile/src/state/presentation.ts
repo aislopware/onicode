@@ -27,7 +27,6 @@ export const { connectedEnvironmentIdsAtom, identitiesAtom: environmentIdentitie
 export const hostPressuresAtom = createHostPressuresAtom({
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
   presentationAtom: environmentPresentations.presentationAtom,
-  hostHardwareAtom: serverEnvironment.hostHardwareWatch,
 });
 
 export const threadListEnvironmentsAtom = createThreadListEnvironmentsAtom(

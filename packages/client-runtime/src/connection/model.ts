@@ -1,4 +1,8 @@
-import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  VersionMismatchDetails,
+  type ExecutionEnvironmentDescriptor,
+} from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";
@@ -108,6 +112,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    /** Structured version mismatch metadata when `reason === "unsupported"`. */
+    versionMismatch: Schema.optionalKey(VersionMismatchDetails),
     /** A different Onicode than the saved environment answered. */
     environmentMismatch: Schema.optionalKey(Schema.Boolean),
   },

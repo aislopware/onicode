@@ -4941,7 +4941,7 @@ export const make = Effect.gen(function* () {
         });
       }
     }
-    return input.replyWithSummary === true ? summary : undefined;
+    return summary;
   });
 
   const credentialCached =

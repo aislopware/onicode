@@ -47,9 +47,6 @@ const orchestratorFailure = (tool: string, failure: OrchestratorMcpFailure): Oni
   if (code === "provider_unavailable" || code === "model_unavailable") {
     return oniError("unavailable", message, { tool });
   }
-  if (code === "peer_too_old") {
-    return oniError("unavailable", message, { tool, reason: "peer_too_old" });
-  }
   return oniError("upstream_error", message, { tool });
 };
 

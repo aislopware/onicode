@@ -81,7 +81,7 @@ function makeBridge(
   options?: {
     readonly failDescriptor?: boolean;
     readonly savedTokenRejected?: boolean;
-    readonly savedTokenPermissions?: ReadonlyArray<string>;
+    readonly savedTokenScopes?: ReadonlyArray<string>;
   },
 ): DesktopBridge {
   return {
@@ -110,7 +110,7 @@ function makeBridge(
       calls.push("session");
       return {
         authenticated: options?.savedTokenRejected !== true,
-        permissions: options?.savedTokenPermissions ?? AuthStandardClientScopes,
+        scopes: options?.savedTokenScopes ?? AuthStandardClientScopes,
       };
     },
     fetchSshEnvironmentDescriptor: async () => {
@@ -126,9 +126,7 @@ function makeBridge(
           arch: "x64",
         },
         serverVersion: "0.0.0-test",
-        capabilities: {
-          repositoryIdentity: true,
-        },
+        capabilities: {},
       };
     },
     bootstrapSshBearerSession: async () => {
@@ -322,7 +320,7 @@ describe("desktop SSH pairing", () => {
 
       const prepared = yield* prepareDesktopSshEnvironment(
         makeBridge(calls, {
-          savedTokenPermissions: ["orchestration:read", "orchestration:operate"],
+          savedTokenScopes: ["orchestration:read", "orchestration:operate"],
         }),
         {
           target: TARGET,

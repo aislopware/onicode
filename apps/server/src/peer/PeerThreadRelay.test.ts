@@ -1,5 +1,6 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
+  CLIENT_VERSION_HEADER,
   EnvironmentId,
   EventId,
   type OrchestrationV2StoredEvent,
@@ -11,6 +12,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 import { expect, it } from "@effect/vitest";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -43,7 +45,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./Peer
 import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", { linkThreadStream: true });
+const box = descriptorOf("environment-box", "Box");
 const boxThread = ThreadId.make("thread:box");
 const boxItem = TurnItemId.make("item:box");
 const input = { environmentId: box.environmentId, threadId: boxThread };
@@ -190,7 +192,12 @@ it.effect("serves a thread only to a link's own session", () =>
           .execute(
             HttpClientRequest.get(
               `${b.url}${PEER_LINK_THREAD_STREAM_ROUTE}?thread=${encodeURIComponent(boxThread)}`,
-            ).pipe(HttpClientRequest.setHeaders(headers)),
+            ).pipe(
+              HttpClientRequest.setHeaders({
+                [CLIENT_VERSION_HEADER]: packageJson.version,
+                ...headers,
+              }),
+            ),
           )
           .pipe(Effect.map((response) => response.status));
 
@@ -228,11 +235,6 @@ it.effect("tells a client why a linked environment's thread cannot be read", () 
       expect(
         yield* reasonOf({ environmentId: EnvironmentId.make("environment-elsewhere") }),
       ).toEqual({ reason: "unknown_link", label: null });
-      // A box from before it served threads to links is never asked for one.
-      yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box"));
-      expect(yield* reasonOf()).toEqual({ reason: "incompatible", label: "Box" });
-      expect(yield* Ref.get(b.bearers)).toEqual([]);
-      yield* Ref.set(b.descriptor, box);
 
       yield* b.auth.revokeSession(session);
       expect(yield* reasonOf()).toEqual({ reason: "rejected", label: "Box" });

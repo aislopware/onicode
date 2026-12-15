@@ -1,4 +1,8 @@
-import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@onicode/contracts";
+import {
+  DesktopSshEnvironmentTargetSchema,
+  EnvironmentId,
+  type VersionMismatchDetails,
+} from "@onicode/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -54,6 +58,7 @@ export interface ConnectionCatalogEntry {
   readonly pinned?: boolean;
   readonly unsupportedReason?: string;
   readonly serverUpdateRequired?: boolean;
+  readonly versionMismatch?: VersionMismatchDetails;
 }
 
 export class BearerConnectionCredential extends Schema.TaggedClass<BearerConnectionCredential>()(

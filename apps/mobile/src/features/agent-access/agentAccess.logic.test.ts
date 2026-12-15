@@ -18,7 +18,7 @@ import {
 
 const session = (levels: ReadonlyArray<AuthMcpClientAccess>) => ({
   authenticated: true,
-  permissions: [AuthAccessWriteScope, ...levels.flatMap((level) => mcpClientScopes(level))],
+  scopes: [AuthAccessWriteScope, ...levels.flatMap((level) => mcpClientScopes(level))],
 });
 
 describe("agentAccessDenials", () => {

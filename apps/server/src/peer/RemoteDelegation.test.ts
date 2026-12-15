@@ -86,9 +86,7 @@ import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts
 // would for a local child.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", { runScopedThreadWait: true });
-/** The box on a version whose thread waits name the thread's latest answer, whoever sent it. */
-const olderBox = descriptorOf("environment-box", "Box");
+const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
 const instanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
@@ -2836,161 +2834,6 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.live(
-  "cancelling a restarted remote follow-up beyond the recent runs page stops its continuation on an older peer while protecting unrelated runs",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { thread, a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
-        const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
-        const originalId = parent.subagents.find((task) => task.id === started)?.remoteChild?.runId;
-        expect(originalId).toBeDefined();
-
-        // Simulate an older receiving peer whose run-scoped interrupt ignores followRestart,
-        // and hold long follower waits during setup so the task stays open until cancel.
-        const releaseFollower = yield* Deferred.make<void>();
-        yield* Ref.set(thread.real, {
-          ...a.threads,
-          waitForThread: (input) =>
-            input.timeoutMs > 100
-              ? Deferred.await(releaseFollower).pipe(Effect.andThen(a.threads.waitForThread(input)))
-              : a.threads.waitForThread(input),
-          interruptThread: (input) => a.threads.interruptThread({ ...input, followRestart: false }),
-        });
-
-        // Cut original run R (like a server/provider restart) and start its continuation C.
-        const initial = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs.find(
-          (run) => run.id === originalId,
-        )!;
-        const now = yield* DateTime.now;
-        yield* a.sink.write({
-          commandId: CommandId.make("command:cut-original-for-restart"),
-          events: [
-            {
-              id: EventId.make("event:cut-original-for-restart"),
-              type: "run.updated",
-              threadId: remoteThreadId,
-              runId: originalId!,
-              occurredAt: now,
-              payload: { ...initial, status: "cancelled", startedAt: now, completedAt: now },
-            },
-          ],
-        });
-        yield* a.orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("command:restart-continuation"),
-          messageId: MessageId.make("message:restart-continuation"),
-          createdBy: "agent",
-          creationSource: "server",
-          threadId: remoteThreadId,
-          text: "Restarted work",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          restartContinuationOfRunId: originalId!,
-        });
-        for (let i = 0; i < 50; i++) {
-          yield* a.orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make(`command:older-peer-newer:${i}`),
-            messageId: MessageId.make(`message:older-peer-newer:${i}`),
-            createdBy: "user",
-            creationSource: "web",
-            threadId: remoteThreadId,
-            text: "Newer work",
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-          });
-        }
-        const before = yield* a.orchestrator.getThreadProjection(remoteThreadId);
-        const original = before.runs.find((run) => run.id === originalId)!;
-        const continuation = before.runs.find(
-          (run) => run.restartContinuationOfRunId === originalId,
-        )!;
-        expect(original.status).toBe("cancelled");
-        expect(continuation.status).toBe("starting");
-        expect(before.runs.filter((run) => run.ordinal > original.ordinal)).toHaveLength(51);
-
-        yield* a.call("task_cancel", { taskId: started });
-        yield* Deferred.succeed(releaseFollower, undefined);
-
-        const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
-        expect({
-          continuation: runs.find((run) => run.id === continuation.id)?.status,
-          newerHeld: runs.filter((run) => run.ordinal > continuation.ordinal && run.queueHeld)
-            .length,
-        }).toEqual({ continuation: "interrupted", newerHeld: 50 });
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.live(
-  "cancelling a finished remote follow-up beyond the recent runs page does not stop an unrelated active run on an older peer",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { thread, a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
-        const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
-        const originalId = parent.subagents.find((task) => task.id === started)?.remoteChild?.runId;
-        expect(originalId).toBeDefined();
-
-        // Hold the long follower wait so the parent still sees the task open when cancel arrives.
-        const releaseFollower = yield* Deferred.make<void>();
-        yield* Ref.set(thread.real, {
-          ...a.threads,
-          waitForThread: (input) =>
-            input.timeoutMs > 100
-              ? Deferred.await(releaseFollower).pipe(Effect.andThen(a.threads.waitForThread(input)))
-              : a.threads.waitForThread(input),
-          interruptThread: (input) => a.threads.interruptThread({ ...input, followRestart: false }),
-        });
-
-        // End original run R without a continuation, then start an unrelated active run U.
-        yield* a.orchestrator.dispatch({
-          type: "run.interrupt",
-          commandId: CommandId.make("command:interrupt-original-terminal"),
-          threadId: remoteThreadId,
-          runId: originalId!,
-        });
-        yield* a.orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("command:unrelated-active"),
-          messageId: MessageId.make("message:unrelated-active"),
-          createdBy: "user",
-          creationSource: "web",
-          threadId: remoteThreadId,
-          text: "Unrelated work",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        for (let i = 0; i < 50; i++) {
-          yield* a.orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make(`command:unrelated-newer:${i}`),
-            messageId: MessageId.make(`message:unrelated-newer:${i}`),
-            createdBy: "user",
-            creationSource: "web",
-            threadId: remoteThreadId,
-            text: "Newer work",
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-          });
-        }
-        const before = yield* a.orchestrator.getThreadProjection(remoteThreadId);
-        const unrelated = before.runs.find((run) => run.status === "starting")!;
-        expect(unrelated.id).not.toBe(originalId);
-
-        yield* a.call("task_cancel", { taskId: started });
-        yield* Deferred.succeed(releaseFollower, undefined);
-
-        const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
-        expect({
-          unrelated: runs.find((run) => run.id === unrelated.id)?.status,
-          newerHeld: runs.filter((run) => run.ordinal > unrelated.ordinal && run.queueHeld).length,
-        }).toEqual({ unrelated: "starting", newerHeld: 0 });
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
 it.effect("a follow-up queued there is pending here until its run starts there", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3067,29 +2910,6 @@ it.effect("a follow-up whose run there waits on its own task ends with the answe
       expect(yield* taskResult(a, started)).toMatchObject({
         status: "completed",
         result: "The review found nothing.",
-      });
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("a follow-up keeps its own answer when an older box names another's restarted run", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { thread, a, b, started, send } = yield* followUpsBehindEachOther(false);
-      yield* Ref.set(b.descriptor, olderBox);
-      yield* Ref.set(thread.nested, true);
-      yield* Ref.set(thread.laterReply, "The slow suite passes too.");
-      yield* Deferred.succeed(thread.laterFinished, undefined);
-      yield* Deferred.await(thread.nestedWaiting);
-
-      // The send queued behind it runs and restarts there, and the box names that as the answer.
-      yield* send("Then the e2e suite.", "queue");
-      yield* Ref.set(thread.nestedRunId, continuationOf(boxQueuedRunId));
-      yield* Ref.set(thread.nestedReply, "The e2e suite passes.");
-      yield* Deferred.succeed(thread.nestedSettled, undefined);
-      expect(yield* taskResult(a, started)).toMatchObject({
-        status: "completed",
-        result: "The slow suite passes too.",
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

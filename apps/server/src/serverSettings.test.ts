@@ -3,7 +3,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
-  globalIdleCompaction,
   type ManagedPolicyDocument,
   ModelSelection,
   ProjectId,
@@ -13,7 +12,6 @@ import {
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   ServerSettings,
-  UsageLimitSourceConfig,
   UsageLimitSourceId,
   type SettingsSecretValue,
   type FarmDeviceHostConfig,
@@ -42,15 +40,6 @@ import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { resolveProviderInstanceTerminalEnvironment } from "./terminal/Manager.ts";
-
-const encodeServerSettings = Schema.encodeSync(ServerSettings);
-// Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
-const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
-  Schema.Record(
-    UsageLimitSourceId,
-    Schema.Struct({ ...UsageLimitSourceConfig.fields, kind: Schema.Literal("cliproxy") }),
-  ),
-);
 
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
@@ -386,14 +375,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       yield* fs.writeFileString(config.settingsPath, `{ "compactIdleThreads": "off" }`);
 
       const settings = yield* service.getSettings;
-      // Shipped clients decode the switch as a boolean and drop the config otherwise.
-      assert.strictEqual(settings.compactIdleThreads, false);
       assert.equal(settings.idleCompaction, "off");
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect(
-    "reads the old Labs code-mode, MCP gateway, and linked-environments switches as on, saved off or set off",
+    "ignores retired Labs code-mode, MCP gateway, and linked-environments keys in settings.json",
     () =>
       Effect.gen(function* () {
         const config = yield* ServerConfig.ServerConfig;
@@ -401,49 +388,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const service = yield* ServerSettingsModule.ServerSettingsService;
         yield* fs.writeFileString(
           config.settingsPath,
-          `{ "codeMode": false, "mcpGatewayEnabled": false, "linkedEnvironmentsEnabled": false }`,
+          `{ "codeMode": false, "mcpGatewayEnabled": false, "linkedEnvironmentsEnabled": false, "defaultAutoPull": true }`,
         );
         const saved = yield* service.getSettings;
-        assert.isTrue(saved.codeMode);
-        assert.isTrue(saved.mcpGatewayEnabled);
-        assert.isTrue(saved.linkedEnvironmentsEnabled);
-        const updated = yield* service.updateSettings({
-          codeMode: false,
-          mcpGatewayEnabled: false,
-          linkedEnvironmentsEnabled: false,
-        });
-        assert.isTrue(updated.codeMode);
-        assert.isTrue(updated.mcpGatewayEnabled);
-        assert.isTrue(updated.linkedEnvironmentsEnabled);
+        assert.isTrue(saved.defaultAutoPull);
       }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect(
-    "serves linkedEnvironmentsEnabled as false for lagging clients when policy disables links",
-    () =>
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        assert.isFalse((yield* service.getSettings).linkedEnvironmentsEnabled);
-      }).pipe(
-        Effect.provide(
-          ServerSettingsModule.layerTest(
-            {},
-            {
-              organization: "Example Corp",
-              lockedSettings: [],
-              limits: { linkedEnvironments: false },
-            },
-          ),
-        ),
-      ),
-  );
-
-  it.effect("tells clients it reads idle compaction modes before any settings are saved", () =>
+  it.effect("defaults idle compaction to onReturn before any settings are saved", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const settings = yield* service.getSettings;
       assert.equal(settings.idleCompaction, "onReturn");
-      assert.strictEqual(settings.compactIdleThreads, false);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
@@ -2209,23 +2165,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             },
           ],
         });
-        const legacy = ServerSettingsModule.redactServerSettingsForClient(withUsage);
-        assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
-        assert.deepEqual(
-          Object.keys(
-            decodePreHttpUsageLimitSources(encodeServerSettings(legacy).usageLimitSources),
-          ),
-          [hub],
-        );
-        assert.equal(
-          ServerSettingsModule.redactServerSettingsForClient(withUsage, {
-            httpUsageLimitSources: true,
-          }).usageLimitSources[quota]?.kind,
-          "http",
-        );
-        assert.equal(legacy.farmDeviceHosts[0]?.token, SECRET_REDACTED);
+        const redactedWithUsage = ServerSettingsModule.redactServerSettingsForClient(withUsage);
+        assert.equal(redactedWithUsage.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
+        assert.equal(redactedWithUsage.usageLimitSources[quota]?.kind, "http");
+        assert.equal(redactedWithUsage.farmDeviceHosts[0]?.token, SECRET_REDACTED);
         const echoed = yield* serverSettings.updateSettings({
-          farmDeviceHosts: legacy.farmDeviceHosts,
+          farmDeviceHosts: redactedWithUsage.farmDeviceHosts,
         });
         assert.equal(echoed.farmDeviceHosts[0]?.token, "farm-secret");
         // A saved token goes only to the hub it was saved for, however it is echoed.
@@ -3503,17 +3448,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
       );
 
-      assert.deepEqual<ServerSettings["projectAutoPullOverrides"]>(
-        settings.projectAutoPullOverrides,
-        {
-          [legacyProject]: true,
-          [scriptedProject]: true,
-        },
-      );
-      assert.deepEqual<ServerSettings["projectScriptOverrides"]>(settings.projectScriptOverrides, {
-        [scriptedProject]: [script],
-      });
-
       yield* serverSettings.updateSettings({
         projectSettingsOverrides: { [legacyProject]: null },
       });
@@ -3712,7 +3646,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             yield* service.updateSettings({ defaultAutoPull: true });
             // What applies once the policy is gone is still the user's choice.
             const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
-            assert.equal(globalIdleCompaction(stored), chosen);
+            assert.equal(stored.idleCompaction, chosen);
           }).pipe(
             Effect.provide(
               layerServerSettings({

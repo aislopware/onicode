@@ -328,12 +328,7 @@ function merged<A>(
   return [...fresh.values(), ...kept];
 }
 
-export const WorkflowRunsSubscribeInput = Schema.Struct({
-  /** Legacy v0.25/v0.26 delta flag; kept optional so older clients receive whole lists cleanly. */
-  changes: Schema.optionalKey(Schema.Boolean),
-  /** Send tagged `changed` diffs after the first list instead of whole lists. Older servers ignore it. */
-  diff: Schema.optionalKey(Schema.Boolean),
-});
+export const WorkflowRunsSubscribeInput = Schema.Struct({});
 
 export const WorkflowRunGetInput = Schema.Struct({ runId: Schema.String });
 

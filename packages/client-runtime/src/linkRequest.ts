@@ -28,26 +28,20 @@ type LinkedEnvironmentConfig =
   | null
   | undefined;
 
-/** Whether an environment offers links: it supports them, policy allows them, and older servers did not turn them off. */
+/** Whether an environment offers links (permitted by policy). */
 export const offersLinkedEnvironments = (config: LinkedEnvironmentConfig): boolean =>
-  config?.environment.capabilities.peerLinks === true &&
-  config.managedPolicy?.limits?.linkedEnvironments !== false &&
-  config.settings?.linkedEnvironmentsEnabled !== false;
+  config != null && config.managedPolicy?.limits?.linkedEnvironments !== false;
 
-/** Whether an environment offers links and can move its threads over one; older servers cannot. */
+/** Whether an environment offers links and can move its threads over one. */
 export const offersThreadHandoff = (config: LinkedEnvironmentConfig): boolean =>
-  offersLinkedEnvironments(config) && config?.environment.capabilities.threadHandoff === true;
+  offersLinkedEnvironments(config);
 
 /**
- * Which RPC names an environment's links: `names`, with thread read access, or the full `list` on
- * servers from before it, which answer only that. Null while it offers no links.
+ * Which RPC names an environment's links (`names` with thread read access), or null while it
+ * offers no links.
  */
-export const linkNamesQuery = (config: LinkedEnvironmentConfig): "names" | "list" | null =>
-  !offersLinkedEnvironments(config)
-    ? null
-    : config?.environment.capabilities.linkThreadStream === true
-      ? "names"
-      : "list";
+export const linkNamesQuery = (config: LinkedEnvironmentConfig): "names" | null =>
+  offersLinkedEnvironments(config) ? "names" : null;
 
 /**
  * The machines an environment's agents can work on, by name: its unexpired links, named as this

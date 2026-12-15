@@ -50,9 +50,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
     if (!destination) {
       // An issue link from the same text opens the issue; anything else leaves for the browser.
       const environmentId = context && EnvironmentId.make(context.environmentId);
-      const issuesEnabled =
-        environmentId !== null &&
-        serverConfigs.get(environmentId)?.environment.capabilities.issues === true;
+      const issuesEnabled = environmentId !== null && serverConfigs.has(environmentId);
       // Only a standalone tracker's link needs the bindings, whose read probes the tracker.
       const connections =
         issuesEnabled && isStandaloneIssueLink(url)

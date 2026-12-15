@@ -1,7 +1,4 @@
-import {
-  createInstructionsEnvironmentAtoms,
-  offersInstructions,
-} from "@onicode/client-runtime/state/instructions";
+import { createInstructionsEnvironmentAtoms } from "@onicode/client-runtime/state/instructions";
 import type { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -17,7 +14,6 @@ export const instructionsAvailabilityAtom = Atom.family((environmentId: Environm
   Atom.make((get): InstructionsAvailability => {
     const config = get(environmentPresentations.serverConfigsAtom).get(environmentId);
     if (!config) return "connecting";
-    if (!offersInstructions(config)) return "unsupported";
     return get(instructionsEnvironment.write.permissionAtom(environmentId))
       ? "available"
       : "forbidden";

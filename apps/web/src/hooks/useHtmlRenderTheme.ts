@@ -55,9 +55,6 @@ export function useHtmlRenderTheme() {
 
 export function useThreadHtmlPreviewTheme(threadRef: ScopedThreadRef) {
   const theme = useHtmlRenderTheme();
-  const supported = useServerConfig(
-    threadRef.environmentId,
-    (config) => config?.environment.capabilities.htmlPreviewTheme === true,
-  );
+  const supported = useServerConfig(threadRef.environmentId, (config) => config != null);
   useAtomMount(previewEnvironment.htmlPreviewTheme(supported ? threadRef : null, theme));
 }

@@ -17,7 +17,6 @@ function makeConfig(
       readonly checkedAt?: string;
     }>;
     readonly machine?: "laptop" | "desktop" | "server";
-    readonly threadAutoSettleOptOut?: boolean;
     readonly snoozePresets?: ReadonlyArray<SnoozePresetSetting> | undefined;
   } = {},
 ): ServerConfig {
@@ -26,10 +25,7 @@ function makeConfig(
       options.providers ?? [{ instanceId: "codex", driver: "codex", displayName: "Codex" }]
     ).map((provider) => ({ enabled: true, ...provider })),
     environment: {
-      capabilities:
-        options.threadAutoSettleOptOut === undefined
-          ? {}
-          : { threadAutoSettleOptOut: options.threadAutoSettleOptOut },
+      capabilities: {},
       platform: { machine: options.machine ?? "laptop" },
     },
     settings:
@@ -54,7 +50,6 @@ describe("createThreadListEnvironmentsAtom", () => {
           },
         ],
         machine: index % 3 === 0 ? "desktop" : "laptop",
-        threadAutoSettleOptOut: index % 2 === 0,
         snoozePresets: [{ kind: "after", minutes: 60 }],
       });
 
@@ -117,20 +112,18 @@ describe("createThreadListEnvironmentsAtom", () => {
     }
   });
 
-  it("propagates real provider, machine, capability, settings, and membership changes without churning unaffected collections", () => {
+  it("propagates real provider, machine, settings, and membership changes without churning unaffected collections", () => {
     const hostA = EnvironmentId.make("host-a");
     const hostB = EnvironmentId.make("host-b");
     const hostC = EnvironmentId.make("host-c");
     const configA = makeConfig({
       providers: [{ instanceId: "codex", driver: "codex", displayName: "Work" }],
       machine: "laptop",
-      threadAutoSettleOptOut: false,
       snoozePresets: undefined,
     });
     const configB = makeConfig({
       providers: [{ instanceId: "claude", driver: "claudeAgent", displayName: "Personal" }],
       machine: "server",
-      threadAutoSettleOptOut: true,
       snoozePresets: [{ kind: "after", minutes: 60 }],
     });
 
@@ -158,7 +151,6 @@ describe("createThreadListEnvironmentsAtom", () => {
           },
         ],
         machine: "laptop",
-        threadAutoSettleOptOut: false,
         snoozePresets: undefined,
       });
       registry.set(
@@ -195,7 +187,6 @@ describe("createThreadListEnvironmentsAtom", () => {
           },
         ],
         machine: "desktop",
-        threadAutoSettleOptOut: false,
         snoozePresets: undefined,
       });
       registry.set(
@@ -218,41 +209,7 @@ describe("createThreadListEnvironmentsAtom", () => {
         afterProvider.snoozePresetsByEnvironmentId,
       );
 
-      // 3. Capability change updates only autoSettleOptOutEnvironmentIds.
-      const configACapability = makeConfig({
-        providers: [
-          {
-            instanceId: "codex",
-            driver: "codex",
-            displayName: "Work Renamed",
-            accentColor: "#ef4444",
-          },
-        ],
-        machine: "desktop",
-        threadAutoSettleOptOut: true,
-        snoozePresets: undefined,
-      });
-      registry.set(
-        configsAtom,
-        new Map([
-          [hostA, configACapability],
-          [hostB, configB],
-        ]),
-      );
-      const afterCapability = registry.get(environmentsAtom);
-      expect(afterCapability.autoSettleOptOutEnvironmentIds).not.toBe(
-        afterMachine.autoSettleOptOutEnvironmentIds,
-      );
-      expect(afterCapability.autoSettleOptOutEnvironmentIds.has(hostA)).toBe(true);
-      expect(afterCapability.providersByEnvironmentId).toBe(afterMachine.providersByEnvironmentId);
-      expect(afterCapability.machineByEnvironmentId).toBe(afterMachine.machineByEnvironmentId);
-      expect(afterCapability.settlementEnvironmentIds).toBe(afterMachine.settlementEnvironmentIds);
-      expect(afterCapability.pinReorderEnvironmentIds).toBe(afterMachine.pinReorderEnvironmentIds);
-      expect(afterCapability.snoozePresetsByEnvironmentId).toBe(
-        afterMachine.snoozePresetsByEnvironmentId,
-      );
-
-      // 4. Snooze preset change (including undefined -> explicit array -> empty array) updates only snoozePresetsByEnvironmentId.
+      // 3. Snooze preset change (including undefined -> explicit array -> empty array) updates only snoozePresetsByEnvironmentId.
       const configASnooze = makeConfig({
         providers: [
           {
@@ -263,7 +220,6 @@ describe("createThreadListEnvironmentsAtom", () => {
           },
         ],
         machine: "desktop",
-        threadAutoSettleOptOut: true,
         snoozePresets: [{ kind: "at", day: "tomorrow", time: "09:00" }],
       });
       registry.set(
@@ -275,20 +231,20 @@ describe("createThreadListEnvironmentsAtom", () => {
       );
       const afterSnooze = registry.get(environmentsAtom);
       expect(afterSnooze.snoozePresetsByEnvironmentId).not.toBe(
-        afterCapability.snoozePresetsByEnvironmentId,
+        afterMachine.snoozePresetsByEnvironmentId,
       );
       expect(afterSnooze.snoozePresetsByEnvironmentId.get(hostA)).toEqual([
         { kind: "at", day: "tomorrow", time: "09:00" },
       ]);
       expect(afterSnooze.snoozePresetsByEnvironmentId.get(hostB)).toBe(
-        afterCapability.snoozePresetsByEnvironmentId.get(hostB),
+        afterMachine.snoozePresetsByEnvironmentId.get(hostB),
       );
-      expect(afterSnooze.providersByEnvironmentId).toBe(afterCapability.providersByEnvironmentId);
-      expect(afterSnooze.settlementEnvironmentIds).toBe(afterCapability.settlementEnvironmentIds);
+      expect(afterSnooze.providersByEnvironmentId).toBe(afterMachine.providersByEnvironmentId);
+      expect(afterSnooze.settlementEnvironmentIds).toBe(afterMachine.settlementEnvironmentIds);
       expect(afterSnooze.autoSettleOptOutEnvironmentIds).toBe(
-        afterCapability.autoSettleOptOutEnvironmentIds,
+        afterMachine.autoSettleOptOutEnvironmentIds,
       );
-      expect(afterSnooze.pinReorderEnvironmentIds).toBe(afterCapability.pinReorderEnvironmentIds);
+      expect(afterSnooze.pinReorderEnvironmentIds).toBe(afterMachine.pinReorderEnvironmentIds);
 
       const configASnoozeEmpty = makeConfig({
         providers: [
@@ -300,7 +256,6 @@ describe("createThreadListEnvironmentsAtom", () => {
           },
         ],
         machine: "desktop",
-        threadAutoSettleOptOut: true,
         snoozePresets: [],
       });
       registry.set(
@@ -313,8 +268,8 @@ describe("createThreadListEnvironmentsAtom", () => {
       const afterSnoozeEmpty = registry.get(environmentsAtom);
       expect(afterSnoozeEmpty.snoozePresetsByEnvironmentId.get(hostA)).toEqual([]);
 
-      // 5. Adding a disconnected host without auto-settle opt-out keeps opt-out and reorder sets stable.
-      const configC = makeConfig({ machine: "server", threadAutoSettleOptOut: false });
+      // 4. Adding a disconnected host updates loaded sets while keeping reorder sets stable.
+      const configC = makeConfig({ machine: "server" });
       registry.set(
         configsAtom,
         new Map([
@@ -328,15 +283,13 @@ describe("createThreadListEnvironmentsAtom", () => {
       expect(afterAdd.snoozeEnvironmentIds.has(hostC)).toBe(true);
       expect(afterAdd.pinningEnvironmentIds.has(hostC)).toBe(true);
       expect(afterAdd.titleRegenerationEnvironmentIds.has(hostC)).toBe(true);
-      expect(afterAdd.autoSettleOptOutEnvironmentIds).toBe(
-        afterSnoozeEmpty.autoSettleOptOutEnvironmentIds,
-      );
+      expect(afterAdd.autoSettleOptOutEnvironmentIds.has(hostC)).toBe(true);
       expect(afterAdd.pinReorderEnvironmentIds).toBe(afterSnoozeEmpty.pinReorderEnvironmentIds);
       expect(afterAdd.activeReorderEnvironmentIds).toBe(
         afterSnoozeEmpty.activeReorderEnvironmentIds,
       );
 
-      // 6. Removing a connected host with auto-settle opt-out updates every affected collection.
+      // 5. Removing a connected host updates every affected collection.
       registry.set(
         configsAtom,
         new Map([

@@ -115,9 +115,7 @@ function environment() {
     label: "Laptop",
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
-    serverConfig: state.connected
-      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
-      : null,
+    serverConfig: state.connected ? { environment: { platform: "linux", capabilities: {} } } : null,
   };
 }
 

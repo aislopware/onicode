@@ -1,6 +1,7 @@
 import { MarkedText, markedTextEnglish, translatableMessage } from "../errors/translatable.ts";
 import { msg } from "gt-i18n";
 import {
+  CLIENT_VERSION_HEADER,
   EnvironmentHttpApi,
   EnvironmentHttpCommonError,
   type EnvironmentAuthInvalidError,
@@ -9,6 +10,7 @@ import {
   type EnvironmentRequestInvalidError,
   type EnvironmentResourceNotFoundError,
   type EnvironmentScopeRequiredError,
+  type EnvironmentVersionIncompatibleError,
 } from "@onicode/contracts";
 import * as HttpObservability from "@onicode/shared/httpObservability";
 import * as Duration from "effect/Duration";
@@ -17,8 +19,9 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import { ClientAppVersion } from "../platform/capabilities.ts";
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 
@@ -84,6 +87,7 @@ export type RemoteEnvironmentRequestError =
   | EnvironmentScopeRequiredError
   | EnvironmentOperationForbiddenError
   | EnvironmentResourceNotFoundError
+  | EnvironmentVersionIncompatibleError
   | EnvironmentInternalError
   | RemoteEnvironmentAuthFetchError
   | RemoteEnvironmentAuthInvalidJsonError
@@ -107,9 +111,14 @@ const remoteApiBaseUrl = (httpBaseUrl: string): string => {
 };
 
 export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>
-  HttpApiClient.make(EnvironmentHttpApi, {
-    baseUrl: remoteApiBaseUrl(httpBaseUrl),
-  });
+  Effect.flatMap(ClientAppVersion, (clientVersion) =>
+    HttpApiClient.make(EnvironmentHttpApi, {
+      baseUrl: remoteApiBaseUrl(httpBaseUrl),
+      transformClient: HttpClient.mapRequest(
+        HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, clientVersion),
+      ),
+    }),
+  );
 
 type EnvironmentHttpApiGroup = keyof typeof EnvironmentHttpApi.groups;
 
@@ -117,21 +126,28 @@ const buildGroupClient = <Group extends EnvironmentHttpApiGroup>(
   httpClient: HttpClient.HttpClient,
   group: Group,
   baseUrl: string,
-) => HttpApiClient.group(EnvironmentHttpApi, { httpClient, group, baseUrl });
+  clientVersion: string,
+) =>
+  HttpApiClient.group(EnvironmentHttpApi, {
+    httpClient: httpClient.pipe(
+      HttpClient.mapRequest(HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, clientVersion)),
+    ),
+    group,
+    baseUrl,
+  });
 
 // Building either compiles a codec per endpoint, which on a phone costs more than the request.
-// Both are reused per origin: the API registers no client middleware, so the context a group
-// client captures when built is never read.
+// Both are reused per (origin, clientVersion): the API registers no client middleware, so the
+// context a group client captures when built is never read.
 const groupClients = new WeakMap<HttpClient.HttpClient, Map<string, unknown>>();
 const urlBuilders = new Map<string, HttpApiClient.UrlBuilder<typeof EnvironmentHttpApi>>();
 
-export const makeEnvironmentHttpApiGroupClient = <Group extends EnvironmentHttpApiGroup>(
-  httpBaseUrl: string,
-  group: Group,
-) =>
-  Effect.flatMap(HttpClient.HttpClient, (httpClient) => {
+export const makeEnvironmentHttpApiGroupClient = Effect.fn("makeEnvironmentHttpApiGroupClient")(
+  function* <Group extends EnvironmentHttpApiGroup>(httpBaseUrl: string, group: Group) {
+    const httpClient = yield* HttpClient.HttpClient;
+    const clientVersion = yield* ClientAppVersion;
     const baseUrl = remoteApiBaseUrl(httpBaseUrl);
-    const key = `${group} ${baseUrl}`;
+    const key = `${group} ${baseUrl} ${clientVersion}`;
     let clients = groupClients.get(httpClient);
     if (clients === undefined) {
       clients = new Map();
@@ -140,14 +156,12 @@ export const makeEnvironmentHttpApiGroupClient = <Group extends EnvironmentHttpA
     const cached = clients.get(key) as
       | Effect.Success<ReturnType<typeof buildGroupClient<Group>>>
       | undefined;
-    if (cached !== undefined) return Effect.succeed(cached);
-    return buildGroupClient(httpClient, group, baseUrl).pipe(
-      Effect.map((client) => {
-        clients.set(key, client);
-        return client;
-      }),
-    );
-  });
+    if (cached !== undefined) return cached;
+    const client = yield* buildGroupClient(httpClient, group, baseUrl, clientVersion);
+    clients.set(key, client);
+    return client;
+  },
+);
 
 export const makeEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) => {
   const baseUrl = remoteApiBaseUrl(httpBaseUrl);

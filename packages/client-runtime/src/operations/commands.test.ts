@@ -15,7 +15,6 @@ import {
   ProviderSessionId,
   RunId,
   ThreadId,
-  TurnItemId,
   WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
@@ -900,104 +899,36 @@ describe("V2 environment commands", () => {
 
       expect(commands).toEqual([
         {
-          type: "thread.pull-request.watch",
+          type: "thread.stop",
           commandId: expect.any(String),
           threadId: v2ThreadId,
-          host: "github.com",
-          repository: "aislopware/onicode",
-          number: 7,
-          watching: false,
         },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect.each(["waiting", "completed", "rolled_back"] as const)(
-    "dispatches Stop for %s runs with background commands and a queued follow-up except rollback",
-    (status) =>
-      Effect.gen(function* () {
-        const waitingRunId = RunId.make("run-waiting");
-        const projection: OrchestrationV2ThreadProjection = {
-          ...v2Projection,
-          runs: [
-            {
-              id: waitingRunId,
-              threadId: v2ThreadId,
-              ordinal: 1,
-              providerInstanceId: v2Projection.thread.providerInstanceId,
-              modelSelection: v2Projection.thread.modelSelection,
-              providerThreadId: null,
-              userMessageId: MessageId.make("message-waiting"),
-              rootNodeId: null,
-              activeAttemptId: null,
-              status,
-              requestedAt: v2Now,
-              startedAt: v2Now,
-              completedAt: null,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-            {
-              id: RunId.make("run-queued"),
-              threadId: v2ThreadId,
-              ordinal: 2,
-              providerInstanceId: v2Projection.thread.providerInstanceId,
-              modelSelection: v2Projection.thread.modelSelection,
-              providerThreadId: null,
-              userMessageId: MessageId.make("message-queued"),
-              rootNodeId: null,
-              activeAttemptId: null,
-              status: "queued",
-              requestedAt: v2Now,
-              startedAt: null,
-              completedAt: null,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          ],
-          turnItems: [
-            {
-              id: TurnItemId.make("background-command"),
-              threadId: v2ThreadId,
-              runId: waitingRunId,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              status: "running",
-              title: null,
-              startedAt: v2Now,
-              completedAt: null,
-              updatedAt: v2Now,
-              type: "command_execution",
-              input: "vp run dev",
-            },
-          ],
-        };
-        const commands: OrchestrationV2Command[] = [];
-        const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
+  it.effect("dispatches thread.stop directly when interrupting a thread", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({
+        commands,
+        projects: [],
+        projection: v2Projection,
+      });
 
-        const result = yield* interruptThreadTurn({ threadId: v2ThreadId }).pipe(
-          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        );
+      const result = yield* interruptThreadTurn({ threadId: v2ThreadId }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
 
-        expect(result).toEqual({ sequence: status === "rolled_back" ? 0 : 1 });
-        expect(commands).toEqual(
-          status === "rolled_back"
-            ? []
-            : [
-                {
-                  type: "run.interrupt",
-                  commandId: expect.any(String),
-                  threadId: v2ThreadId,
-                  runId: waitingRunId,
-                  holdQueue: true,
-                },
-              ],
-        );
-      }).pipe(Effect.provide(layerTestRandom)),
+      expect(result).toEqual({ sequence: 1 });
+      expect(commands).toEqual([
+        {
+          type: "thread.stop",
+          commandId: expect.any(String),
+          threadId: v2ThreadId,
+        },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect(
@@ -1376,7 +1307,6 @@ describe("V2 environment commands", () => {
           [
             { fields: ["providerSessions"] },
             { fields: ["subagents"], subagentId },
-            { fields: ["runs", "providerThreads", "turnItems"] },
             { fields: ["checkpoints", "checkpointScopes"], omitCheckpointFiles: true },
             { fields: [] },
           ].map((options) => ({

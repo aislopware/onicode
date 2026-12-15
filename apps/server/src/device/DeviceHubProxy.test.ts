@@ -3,9 +3,11 @@ import {
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSessionId,
+  CLIENT_VERSION_HEADER,
   LOCAL_DEVICE_HOST_ID,
   type AuthEnvironmentScope,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
@@ -123,8 +125,15 @@ const fixture = (
     { disableLogger: true },
   );
   disposers.push(dispose);
+  const versionedHandler = (request: Request) => {
+    if (request.headers.has(CLIENT_VERSION_HEADER)) return handler(request);
+    const nextHeaders = new Headers(request.headers);
+    nextHeaders.set(CLIENT_VERSION_HEADER, packageJson.version);
+    return handler(new Request(request, { headers: nextHeaders }));
+  };
   return {
-    handler,
+    handler: versionedHandler,
+    rawHandler: handler,
     requests,
     screenshots,
     reconciliations,
@@ -148,6 +157,21 @@ describe("device hub proxy", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(requests).toEqual(["http://hub.test/api/devices"]);
     expect(finalized()).toBe(1);
+  });
+
+  it("rejects Bearer-authenticated media requests missing or mismatching client version with 426", async () => {
+    const { rawHandler, requests } = fixture([AuthOrchestrationReadScope]);
+    const missingVersion = await rawHandler(
+      new Request("http://onicode.test/api/device-hub/api/devices"),
+    );
+    expect(missingVersion.status).toBe(426);
+    const outdatedVersion = await rawHandler(
+      new Request("http://onicode.test/api/device-hub/api/devices", {
+        headers: { [CLIENT_VERSION_HEADER]: "0.0.1" },
+      }),
+    );
+    expect(outdatedVersion.status).toBe(426);
+    expect(requests).toEqual([]);
   });
 
   it("stops an open HTTP stream and releases its upstream on session invalidation", async () => {

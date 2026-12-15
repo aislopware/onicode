@@ -15,7 +15,6 @@ import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "~/icons";
 import { useState } from "react";
 
-import { useEnvironment } from "../../state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -83,54 +82,19 @@ export function SkillsSettingsPanel() {
           ...(members.length > 1 ? { label: settingsScopeCheckoutLabel(member, members) } : {}),
         }));
   return (
-    <SkillsGate
+    <SettingsPageContainer
       key={`${activeEnvironment.environmentId}:${members.map((member) => member.id).join(",")}`}
-      environmentId={activeEnvironment.environmentId}
-      onSelectRuntimeEnvironment={setRuntimeEnvId}
-      targets={targets}
-    />
-  );
-}
-
-function SkillsGate({
-  environmentId,
-  onSelectRuntimeEnvironment,
-  targets,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly onSelectRuntimeEnvironment: (environmentId: EnvironmentId) => void;
-  readonly targets: ReadonlyArray<{ readonly projectId?: ProjectId; readonly label?: string }>;
-}) {
-  const gt = useGT();
-  const serverConfig = useEnvironment(environmentId)?.serverConfig;
-  if (
-    serverConfig !== undefined &&
-    serverConfig !== null &&
-    serverConfig.environment.capabilities.skills !== true
-  ) {
-    return (
-      <SettingsPageContainer>
-        <SettingsSection id="skills" title={gt`Skills`}>
-          <SettingsRow
-            title={<T>This environment's server is older than skills</T>}
-            description={<T>Update it to manage skills here.</T>}
-          />
-        </SettingsSection>
-      </SettingsPageContainer>
-    );
-  }
-  return (
-    <SettingsPageContainer>
+    >
       <SyncedProfileStatusBar
-        selectedEnvironmentId={environmentId}
-        onSelectEnvironmentId={onSelectRuntimeEnvironment}
+        selectedEnvironmentId={activeEnvironment.environmentId}
+        onSelectEnvironmentId={setRuntimeEnvId}
         approvalNamespaces={["skill"]}
         runtimeSelectorLabel={gt`Machine status:`}
       />
       {targets.map((target, index) => (
         <SkillsSections
           key={target.projectId ?? ""}
-          environmentId={environmentId}
+          environmentId={activeEnvironment.environmentId}
           projectId={target.projectId}
           label={target.label}
           first={index === 0}

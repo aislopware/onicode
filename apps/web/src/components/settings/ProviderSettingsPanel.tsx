@@ -134,7 +134,6 @@ import {
   classifyProviderEnvironmentAccess,
   compareProviderEnvironmentBaseOrder,
   isProviderSettingsEnvironmentAvailable,
-  providerInstanceFieldsDropped,
   type ProviderEnvironmentAccess,
   type ProviderOperateAccess,
   resolveRemoteOperateAccess,
@@ -588,25 +587,18 @@ export function EnvironmentProviderSettings({
   const toggleModelFavorite = useToggleEnvironmentModelFavorite(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const serverProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
-  // Hide overrides on older servers that silently ignore providerInstances patches.
-  const supportsProjectProviderOverrides = useAtomValue(
+  const hasServerConfig = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.projectProviderInstanceOverrides === true,
+    (config) => config !== null,
   );
-  const supportsPerKeyOverrides = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.projectSettingsOverrideKeys === true,
-  );
+  const supportsProjectProviderOverrides = hasServerConfig;
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
-  const supportsUpdateCancel = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.providerUpdateCancel === true,
-  );
+  const supportsUpdateCancel = hasServerConfig;
   const cancelProviderUpdateCommand = useAtomCommand(serverEnvironment.cancelProviderUpdate, {
     reportFailure: false,
   });
@@ -885,17 +877,6 @@ export function EnvironmentProviderSettings({
       });
       return false;
     }
-    if (
-      result._tag === "Success" &&
-      providerInstanceFieldsDropped(next, result.value.providerInstances?.[instanceId])
-    ) {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not update provider instance`,
-        description: gt`This environment does not support this setting. Update Onicode on it.`,
-      });
-      return false;
-    }
     return result._tag !== "Failure";
   };
 
@@ -997,15 +978,7 @@ export function EnvironmentProviderSettings({
 
   const writeProjectOverride = useStableCallback(
     (instanceId: ProviderInstanceId, next: boolean | undefined) => {
-      updateSettings(
-        buildProviderInstanceOverridePatch(
-          settings,
-          projectIds,
-          instanceId,
-          next,
-          supportsPerKeyOverrides,
-        ),
-      );
+      updateSettings(buildProviderInstanceOverridePatch(settings, projectIds, instanceId, next));
     },
   );
 

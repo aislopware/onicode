@@ -58,7 +58,6 @@ const sessionWithScopes = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSes
     bootstrapMethods: [],
   },
   scopes: [...scopes],
-  permissions: [...scopes],
 });
 
 const statusFor = (profileId: ProfileId | null, pendingApprovalCount = 0): ProfileSyncStatus => ({

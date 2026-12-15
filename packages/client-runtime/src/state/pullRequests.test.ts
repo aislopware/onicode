@@ -12,7 +12,7 @@ import {
   type AuthSessionState,
   type PullRequestListInput,
   type PullRequestListEntry,
-  type PullRequestRefreshSignal,
+  type PullRequestRefreshEvent,
 } from "@onicode/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
@@ -1113,7 +1113,7 @@ it.effect("shares one refresh stream between independently created pull request 
         Stream.unwrap(
           Effect.sync(() => {
             subscriptions++;
-            return SubscriptionRef.changes(revision);
+            return SubscriptionRef.changes(revision).pipe(Stream.map((rev) => ({ revision: rev })));
           }),
         ),
       [WS_METHODS.pullRequestsSummary]: () => Effect.sync(() => ({ title, state: "open" })),
@@ -1230,7 +1230,8 @@ it.effect("shares close, reopen, and merge with an untouched client's mounted PR
     const revision = yield* SubscriptionRef.make(0);
     let state: "open" | "closed" | "merged" = "open";
     const client = {
-      [WS_METHODS.pullRequestsSubscribeRefreshes]: () => SubscriptionRef.changes(revision),
+      [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
+        SubscriptionRef.changes(revision).pipe(Stream.map((rev) => ({ revision: rev }))),
       [WS_METHODS.pullRequestsSummary]: () => Effect.sync(() => ({ state })),
       [WS_METHODS.pullRequestsDetail]: () => Effect.sync(() => ({ state })),
       [WS_METHODS.pullRequestsList]: () => Effect.sync(() => ({ entries: [{ number: 1, state }] })),
@@ -2353,7 +2354,7 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
 });
 
 const makeRefreshStreamDriver = (
-  signals: PubSub.PubSub<PullRequestRefreshSignal>,
+  signals: PubSub.PubSub<PullRequestRefreshEvent>,
   registry: AtomRegistry.AtomRegistry,
   refreshesAtom: Atom.Atom<AsyncResult.AsyncResult<number, unknown>>,
 ) => {
@@ -2390,7 +2391,7 @@ const makeRefreshStreamDriver = (
       return Effect.sync(cancel);
     });
   return (
-    signal: PullRequestRefreshSignal,
+    signal: PullRequestRefreshEvent,
     expectedRevision: number,
     mountedAtoms: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>>,
   ) =>
@@ -2409,7 +2410,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const signals = yield* PubSub.unbounded<PullRequestRefreshEvent>();
         const subscribed = yield* Deferred.make<void>();
         const subscribedInputs: unknown[] = [];
         const counts = {
@@ -2515,7 +2516,7 @@ it.effect(
           registry,
           atoms.refreshes({ environmentId: TARGET.environmentId, input: {} }),
         );
-        expect(subscribedInputs).toEqual([{ scoped: true }]);
+        expect(subscribedInputs).toEqual([{}]);
         expect(counts).toEqual({
           detail1: 1,
           detail2: 1,
@@ -2583,8 +2584,8 @@ it.effect(
           listStats: 3,
         });
 
-        // Legacy bare number revision refreshes every mounted PR query.
-        yield* publishRefresh(4, 4, mounted);
+        // Unscoped refresh event refreshes every mounted PR query.
+        yield* publishRefresh({ revision: 4, streamId: "stream-1" }, 4, mounted);
         expect(counts).toEqual({
           detail1: 4,
           detail2: 3,
@@ -2602,7 +2603,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const signals = yield* PubSub.unbounded<PullRequestRefreshEvent>();
         const subscribed = yield* Deferred.make<void>();
         const p1 = ProjectId.make("project-1");
         const p2 = ProjectId.make("project-2");
@@ -2774,7 +2775,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const signals = yield* PubSub.unbounded<PullRequestRefreshEvent>();
         const subscribed = yield* Deferred.make<void>();
         const p1 = ProjectId.make("project-1");
         const p2 = ProjectId.make("project-2");
@@ -3133,7 +3134,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const signals = yield* PubSub.unbounded<PullRequestRefreshEvent>();
         const subscribed = yield* Deferred.make<void>();
         const p1 = ProjectId.make("project-1");
         const p2 = ProjectId.make("project-2");
@@ -3284,7 +3285,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const signals = yield* PubSub.unbounded<PullRequestRefreshEvent>();
         const subscribed = yield* Deferred.make<void>();
         const p1 = ProjectId.make("project-1");
         const p2 = ProjectId.make("project-2");
@@ -3491,7 +3492,7 @@ it.effect(
         const issueReads = yield* Queue.unbounded<void>();
         const linkSignals = yield* Queue.unbounded<number>();
         const linkSignalsConsumed = yield* Queue.unbounded<number>();
-        const prSignals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const prSignals = yield* PubSub.unbounded<PullRequestRefreshEvent>();
         const client = {
           [WS_METHODS.serverGetConfig]: () =>
             Effect.succeed({

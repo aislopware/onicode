@@ -5,10 +5,12 @@ import {
   AuthOrchestrationReadScope,
   AuthSessionId,
   AuthTerminalOperateScope,
+  CLIENT_VERSION_HEADER,
   DEFAULT_SERVER_SETTINGS,
   type ManagedPolicySummary,
   type ServerSettings,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A server with production's WebSocket options.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
@@ -127,9 +129,17 @@ const serveTunnel = (
     return { origin: `ws://${origin.host}`, port: Number(origin.port) };
   });
 
-const openTunnel = (url: string) =>
+const openTunnel = (url: string, clientVersion: string | null = packageJson.version) =>
   Effect.acquireRelease(
-    Effect.sync(() => new NodeWS.WebSocket(url)),
+    Effect.sync(
+      () =>
+        new NodeWS.WebSocket(
+          url,
+          clientVersion === null
+            ? undefined
+            : { headers: { [CLIENT_VERSION_HEADER]: clientVersion } },
+        ),
+    ),
     (socket) => Effect.sync(() => socket.terminate()),
   );
 

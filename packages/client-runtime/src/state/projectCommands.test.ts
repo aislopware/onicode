@@ -136,7 +136,6 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
         bootstrapMethods: [],
       },
       scopes: [AuthFilesystemWriteScope],
-      permissions: [AuthFilesystemWriteScope],
     }),
   );
   const openScratch = Effect.exit(

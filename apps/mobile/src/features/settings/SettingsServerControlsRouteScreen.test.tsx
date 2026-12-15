@@ -62,7 +62,6 @@ vi.mock("../../state/session", () => ({
 }));
 vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
 vi.mock("../../state/profileSync", () => ({
-  offersProfileSync: () => false,
   profileSyncMachineOverridesListAtom: () => ({}),
   profileSyncEnvironment: {
     environmentProfileIdMapAtom: () => ({}),
@@ -168,7 +167,7 @@ function environment(environmentId: string, label: string) {
         sidebarAutoSettleOnMerge: false,
       },
       environment: {
-        capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
+        capabilities: {},
       },
     },
   };
@@ -216,8 +215,6 @@ describe("SettingsServerControlsRouteScreen", () => {
 
   it("disables auto-settle when a selected environment cannot save settings", () => {
     const remote = environment("remote", "Remote");
-    // Auto-settle rows skip a server without auto-settlement, but the page still saves to it.
-    remote.serverConfig.environment.capabilities.threadAutoSettlement = false;
     mocks.targets = [environment("local", "Local"), remote];
     mocks.readOnly = new Set(["remote"]);
     act(() => root.render(<SettingsThreadsRouteScreen />));

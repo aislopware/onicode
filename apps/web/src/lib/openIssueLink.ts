@@ -63,7 +63,7 @@ export function useOpenIssueLink(
     if (resolvedPanelRef === undefined || environmentId === undefined) return false;
     // Read at click time: every message renders this hook, and both change with any environment.
     const configs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
-    if (configs.get(environmentId)?.environment.capabilities.issues !== true) return false;
+    if (!configs.has(environmentId)) return false;
     const target = resolveIssueLinkTarget({
       url: targetUrl,
       projects: readProjects().filter((project) => project.environmentId === environmentId),

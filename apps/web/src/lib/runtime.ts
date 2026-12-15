@@ -4,7 +4,9 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import { ClientCapabilities } from "@onicode/client-runtime/platform";
 import { layerRemoteHttpClient } from "@onicode/client-runtime/rpc";
+import { APP_VERSION } from "../branding";
 import * as PrimaryEnvironmentHttpClient from "../environments/primary/httpClient";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 
@@ -12,8 +14,11 @@ import * as ClientTracer from "../observability/clientTracer";
 
 const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init));
 
+const layerClientAppVersion = Layer.succeed(ClientCapabilities.ClientAppVersion, APP_VERSION);
+
 type RuntimeLayerSource =
   | typeof layerHttpClient
+  | typeof layerClientAppVersion
   | typeof SecureRandom.layerWebCrypto
   | typeof Socket.layerWebSocketConstructorGlobal
   | typeof ClientTracer.layer;
@@ -41,6 +46,7 @@ export function __setPrimaryHttpRunnerForTests(runner?: PrimaryHttpEffectRunner)
 
 const layerRuntime = Layer.mergeAll(
   layerHttpClient,
+  layerClientAppVersion,
   SecureRandom.layerWebCrypto,
   Socket.layerWebSocketConstructorGlobal,
   ClientTracer.layer,

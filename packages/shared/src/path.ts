@@ -168,7 +168,16 @@ export function isPosixAbsolutePath(path: string): boolean {
 
 export function fileBasename(path: string): string {
   const isPosix = isPosixAbsolutePath(path);
-  const trimmed = path.replace(isPosix ? /\/+$/ : /[/\\]+$/, "");
+  let end = path.length;
+  while (end > 0) {
+    const ch = path[end - 1];
+    if (ch === "/" || (!isPosix && ch === "\\")) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  const trimmed = end === path.length ? path : path.slice(0, end);
   if (trimmed.length === 0) return path;
   const separatorIndex = isPosix
     ? trimmed.lastIndexOf("/")

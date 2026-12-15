@@ -161,7 +161,14 @@ describe("useProjectScriptSettings", () => {
         input: {
           patch:
             scope === "project"
-              ? { projectSettingsOverrides: { project: { defaultProjectScripts: scripts } } }
+              ? {
+                  projectSettingsOverrideKeys: {
+                    project: {
+                      set: { defaultProjectScripts: scripts },
+                      unset: [],
+                    },
+                  },
+                }
               : { defaultProjectScripts: scripts },
         },
       });

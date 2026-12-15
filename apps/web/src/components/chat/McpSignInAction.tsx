@@ -13,7 +13,6 @@ import { isAgentMcpServerOff, isOniMcpServer } from "@onicode/shared/agentTools"
 import { T, useGT } from "gt-react";
 import { useState, type KeyboardEvent } from "react";
 
-import { useEnvironment } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -53,10 +52,6 @@ export function McpSignInAction({
   );
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const policy = useManagedPolicy(environmentId);
-  const capabilities = useEnvironment(environmentId)?.serverConfig?.environment.capabilities;
-  const supportsAtomicDismissals = capabilities?.mcpSignInDismissalChanges === true;
-  const supportsAtomicDisabledAgentMcpServers =
-    capabilities?.disabledAgentMcpServerChanges === true;
   const canDismiss = canWriteSettings && !isManagedSettingPath(policy, "dismissedMcpSignIns");
   const canTurnOff = canWriteSettings && !isManagedSettingPath(policy, "disabledAgentMcpServers");
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
@@ -98,7 +93,6 @@ export function McpSignInAction({
                   settings.disabledAgentMcpServers,
                   { server, off: true },
                   (patch) => updateSettings({ environmentId, input: { patch } }),
-                  { supportsAtomicChanges: supportsAtomicDisabledAgentMcpServers },
                 );
               }}
               onKeyDown={stopRowToggle}
@@ -116,12 +110,7 @@ export function McpSignInAction({
                 void updateSettings({
                   environmentId,
                   input: {
-                    patch: mcpSignInDismissalPatch({
-                      server,
-                      dismissed: true,
-                      currentDismissed: dismissedServers,
-                      supportsAtomicChanges: supportsAtomicDismissals,
-                    }),
+                    patch: mcpSignInDismissalPatch({ server, dismissed: true }),
                   },
                 }).finally(() => setDismissing(false));
               }}

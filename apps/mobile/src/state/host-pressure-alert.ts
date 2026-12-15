@@ -58,7 +58,7 @@ export function nextHostPressureAlert(
               label: config.environment.label,
               pressure,
               kinds,
-              canForceStop: config.environment.capabilities.threadForceStop === true,
+              canForceStop: true,
             },
           ]
         : [];

@@ -57,20 +57,16 @@ describe("mobile usage-limit settings across environments", () => {
   );
 });
 
-function environment(
-  environmentId: EnvironmentId,
-  settings: ServerSettings,
-  projectSettingsOverrideKeys = false,
-): SettingsTarget {
+function environment(environmentId: EnvironmentId, settings: ServerSettings): SettingsTarget {
   return {
     environmentId,
     serverConfig: {
       settings,
       environment: {
-        capabilities: { projectSettingsOverrides: true, projectSettingsOverrideKeys },
+        capabilities: {},
       },
     },
-  } as SettingsTarget;
+  } as unknown as SettingsTarget;
 }
 
 describe("mobile project settings scope", () => {
@@ -100,16 +96,25 @@ describe("mobile project settings scope", () => {
       {
         environmentId: firstId,
         patch: {
-          projectSettingsOverrides: {
-            [firstProject]: { defaultAutoPull: true, responseStreamingMode: "turn" },
+          projectSettingsOverrideKeys: {
+            [firstProject]: { set: { responseStreamingMode: "turn" }, unset: [] },
           },
         },
       },
       {
         environmentId: secondId,
-        patch: { projectSettingsOverrides: { [secondProject]: { responseStreamingMode: "turn" } } },
+        patch: {
+          projectSettingsOverrideKeys: {
+            [secondProject]: { set: { responseStreamingMode: "turn" }, unset: [] },
+          },
+        },
       },
     ]);
+    expect(
+      applyServerSettingsPatch(firstSettings, writes[0]!.patch).projectSettingsOverrides[
+        firstProject
+      ],
+    ).toEqual({ defaultAutoPull: true, responseStreamingMode: "turn" });
     expect(firstSettings.responseStreamingMode).toBe("paragraph");
     expect(secondSettings.responseStreamingMode).toBe("turn");
   });
@@ -120,7 +125,7 @@ describe("mobile project settings scope", () => {
       projectSettingsOverrides: { [firstProject]: { defaultThreadEnvMode: "worktree" } },
     };
     const targets = resolveMobileSettingsTargets(
-      [environment(firstId, copy, true)],
+      [environment(firstId, copy)],
       [{ environmentId: firstId, id: firstProject }],
     );
     const stored: ServerSettings = {
@@ -150,7 +155,11 @@ describe("mobile project settings scope", () => {
     expect(planMobileScopedSettingsClear(targets, ["responseStreamingMode"])).toEqual([
       {
         environmentId: firstId,
-        patch: { projectSettingsOverrides: { [firstProject]: { defaultAutoPull: true } } },
+        patch: {
+          projectSettingsOverrideKeys: {
+            [firstProject]: { set: {}, unset: ["responseStreamingMode"] },
+          },
+        },
       },
     ]);
     expect(

@@ -17,22 +17,6 @@ export interface EnvironmentProfileInfo {
   readonly syncCredentials: boolean;
 }
 
-/** Whether an environment supports cross-environment Profile Sync. */
-export const offersProfileSync = (
-  config:
-    | { readonly environment: { readonly capabilities: { readonly profileSync?: boolean } } }
-    | null
-    | undefined,
-): boolean => config?.environment.capabilities.profileSync === true;
-
-/** Whether an environment serves the authenticated `/profile-sync/pipe` relay endpoint. */
-export const offersProfilePipe = (
-  config:
-    | { readonly environment: { readonly capabilities: { readonly profilePipe?: boolean } } }
-    | null
-    | undefined,
-): boolean => config?.environment.capabilities.profilePipe === true;
-
 /**
  * Profile Sync, sticky repo bindings, workflow local trigger controls, and remote schedule
  * replicas per environment. Every mutating RPC is wrapped with `createEnvironmentRpcCommand`

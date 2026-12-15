@@ -544,14 +544,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
-  const capabilities = useServerConfig(
-    threadRef.environmentId,
-    (config) => config?.environment.capabilities,
-  );
+  const hasConfig = useServerConfig(threadRef.environmentId, (config) => config !== undefined);
   const references = new Map(
     links.map((link) => [
       link,
-      capabilities === undefined
+      !hasConfig
         ? null
         : linkedThreadPullRequestReference(
             projects,
@@ -601,7 +598,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           },
     );
   };
-  const supportsWatch = capabilities?.threadPullRequestWatch === true;
+  const supportsWatch = hasConfig;
   const canStartWatch = thread !== null && canStartThreadPullRequestWatch(thread);
   const handleUnlink = (link: ThreadPullRequestLink) => {
     void unlink({

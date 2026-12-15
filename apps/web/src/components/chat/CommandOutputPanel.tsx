@@ -13,10 +13,7 @@ import type { TurnItemSource } from "./timelineRowContext";
 const FOLLOW_SLACK_PX = 8;
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
-  return useServerConfig(
-    environmentId,
-    (config) => config?.environment.capabilities.commandOutputStreaming === true,
-  );
+  return useServerConfig(environmentId, (config) => config != null);
 }
 
 /**

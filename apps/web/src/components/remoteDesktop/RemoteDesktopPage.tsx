@@ -46,7 +46,7 @@ export function RemoteDesktopPage({ environmentId }: { readonly environmentId: E
   const subscribe =
     canConnect === true &&
     environment?.connection.phase === "connected" &&
-    environment.serverConfig?.remoteDesktop === true;
+    environment.serverConfig !== null;
   const query = useEnvironmentQuery(
     subscribe ? remoteDesktopEnvironment.state({ environmentId, input: {} }) : null,
     useMessages(),
@@ -210,13 +210,6 @@ export function RemoteDesktopPage({ environmentId }: { readonly environmentId: E
                   <EmptyTitle>{label} is not connected</EmptyTitle>
                   <EmptyDescription>
                     {environment ? connectionStatusText(environment.connection) : null}
-                  </EmptyDescription>
-                </>
-              ) : page.kind === "unsupported" ? (
-                <>
-                  <EmptyTitle>Update Onicode on {label}</EmptyTitle>
-                  <EmptyDescription>
-                    That machine runs a version of Onicode without remote desktop.
                   </EmptyDescription>
                 </>
               ) : page.kind === "forbidden" ? (

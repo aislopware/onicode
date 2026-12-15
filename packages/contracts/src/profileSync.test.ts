@@ -193,7 +193,6 @@ describe("profileSync contracts", () => {
       "branchNameInstructions",
       "branchNamePrefix",
       "branchNamingMode",
-      "compactIdleThreads",
       "continueThreadsAfterServerUpdate",
       "defaultAppearance",
       "defaultAppearanceSetAt",
@@ -385,9 +384,6 @@ describe("profileSync contracts", () => {
     expect(SERVER_SETTINGS_SYNC.storageCleanup).toBe("split");
     for (const legacyKey of [
       "worktreeCleanup",
-      "codeMode",
-      "linkedEnvironmentsEnabled",
-      "mcpGatewayEnabled",
       "automaticGitFetchInterval",
       "providerHealthRefreshInterval",
       "backgroundActivityProfile",
