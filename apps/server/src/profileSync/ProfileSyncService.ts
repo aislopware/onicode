@@ -6005,6 +6005,79 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       yield* ledger.setClockState(clockEval.clockState).pipe(Effect.ignore);
     }
 
+    // Helper to replay queued settings mutations whose keys still match current effective settings.
+    const replayPendingSettingEvents = Effect.fn("ProfileSync.replayPendingSettingEvents")(
+      function* (
+        predicate: (item: {
+          readonly event: ServerSettingsService.ServerSettingsMutationEvent;
+          readonly keys: ReadonlySet<string>;
+          readonly deferredLegacy: boolean;
+        }) => boolean,
+      ) {
+        const toReplay = yield* Ref.modify(pendingRetrySettingEventsRef, (queued) => {
+          const matching: Array<(typeof queued)[number]> = [];
+          const kept: Array<(typeof queued)[number]> = [];
+          for (const item of queued) {
+            if (predicate(item)) matching.push(item);
+            else kept.push(item);
+          }
+          return [matching, kept] as const;
+        });
+        if (toReplay.length === 0) return false;
+        const remaining: Array<(typeof toReplay)[number]> = [];
+        const currentEffectiveSettings = Option.isSome(serverSettingsOpt)
+          ? yield* serverSettingsOpt.value.getSettings.pipe(Effect.orElseSucceed(() => null))
+          : null;
+        let publishedAny = false;
+        for (let i = 0; i < toReplay.length; i += 1) {
+          const item = toReplay[i]!;
+          let effectiveKeys = item.keys;
+          if (currentEffectiveSettings !== null) {
+            const eventBaseline = item.event.effectiveAfter ?? item.event.after;
+            const surviving = new Set<string>();
+            for (const key of item.keys) {
+              const typedKey = key as keyof ServerSettings;
+              if (
+                canonicalizeJson(currentEffectiveSettings[typedKey]) ===
+                canonicalizeJson(eventBaseline[typedKey])
+              ) {
+                surviving.add(key);
+              }
+            }
+            effectiveKeys = surviving;
+          }
+          if (effectiveKeys.size === 0) continue;
+          const replayRes = yield* Effect.result(
+            publishLocalSettingsChange({
+              userSettings: item.event.after,
+              previousUserSettings: item.event.before,
+              ...(item.event.materializedAfter !== undefined
+                ? { credentialUserSettings: item.event.materializedAfter }
+                : {}),
+              explicitlyChangedKeys: effectiveKeys,
+              ...(item.event.origin === "migration" ? { absentOnly: true } : {}),
+            }),
+          );
+          if (replayRes._tag === "Failure") {
+            remaining.push(...toReplay.slice(i));
+            break;
+          }
+          if (replayRes.success.publishedCount > 0) {
+            publishedAny = true;
+          }
+        }
+        if (remaining.length > 0) {
+          yield* Ref.update(pendingRetrySettingEventsRef, (queued) =>
+            [...remaining, ...queued].slice(-64),
+          );
+        }
+        return publishedAny;
+      },
+    );
+
+    // Replay transiently failed non-legacy publishes BEFORE projection so a failed live edit made
+    // before the first reconcile is not overwritten by an older ledger entry during projection.
+    const replayedLiveFailure = yield* replayPendingSettingEvents((item) => !item.deferredLegacy);
     const refreshedCtx = (yield* loadActiveContext()) ?? ctx;
     const wasInboundDirty = yield* Ref.getAndSet(inboundDirtyRef, false);
     const hasProjectedOnce = yield* Ref.get(hasProjectedOnceRef);
@@ -6017,6 +6090,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       wasInboundDirty ||
       clockStateChanged ||
       ledgerFeedAdvanced ||
+      replayedLiveFailure ||
       reconcileOpts?.force === true ||
       !hasProjectedOnce ||
       !remoteSchedulesHydrated;
@@ -6152,55 +6226,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(firstReconcileRef, true);
     yield* Deferred.succeed(firstReconcileDeferred, undefined);
 
-    // Replay any settings mutation events that were deferred (legacy client pre-first-reconcile)
-    // or transiently failed during live publishing. Always filter against current effective
-    // settings so superseded local writes or newly projected remote values are never clobbered.
-    const pendingRetryEvents = yield* Ref.getAndSet(pendingRetrySettingEventsRef, []);
-    if (pendingRetryEvents.length > 0) {
-      const remaining: Array<(typeof pendingRetryEvents)[number]> = [];
-      const currentEffectiveSettings = Option.isSome(serverSettingsOpt)
-        ? yield* serverSettingsOpt.value.getSettings.pipe(Effect.orElseSucceed(() => null))
-        : null;
-      for (let i = 0; i < pendingRetryEvents.length; i += 1) {
-        const item = pendingRetryEvents[i]!;
-        let effectiveKeys = item.keys;
-        if (currentEffectiveSettings !== null) {
-          const eventBaseline = item.event.effectiveAfter ?? item.event.after;
-          const surviving = new Set<string>();
-          for (const key of item.keys) {
-            const typedKey = key as keyof ServerSettings;
-            if (
-              canonicalizeJson(currentEffectiveSettings[typedKey]) ===
-              canonicalizeJson(eventBaseline[typedKey])
-            ) {
-              surviving.add(key);
-            }
-          }
-          effectiveKeys = surviving;
-        }
-        if (effectiveKeys.size === 0) continue;
-        const replayRes = yield* Effect.result(
-          publishLocalSettingsChange({
-            userSettings: item.event.after,
-            previousUserSettings: item.event.before,
-            ...(item.event.materializedAfter !== undefined
-              ? { credentialUserSettings: item.event.materializedAfter }
-              : {}),
-            explicitlyChangedKeys: effectiveKeys,
-            ...(item.event.origin === "migration" ? { absentOnly: true } : {}),
-          }),
-        );
-        if (replayRes._tag === "Failure") {
-          remaining.push(...pendingRetryEvents.slice(i));
-          break;
-        }
-      }
-      if (remaining.length > 0) {
-        yield* Ref.update(pendingRetrySettingEventsRef, (queued) =>
-          [...remaining, ...queued].slice(-64),
-        );
-      }
-    }
+    // Replay deferred legacy-client publishes AFTER first-reconcile projection so fleet state
+    // takes precedence while edits that survived projection still publish.
+    yield* replayPendingSettingEvents((item) => item.deferredLegacy);
 
     return {
       syncedPeers,

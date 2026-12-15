@@ -3266,4 +3266,107 @@ describe("ProfileSyncService", () => {
         expect((yield* sync.status()).feedSeq).toBe(feedBeforeLocalWrite);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "replays transiently failed live settings publish before first-reconcile projection without losing the edit",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const settingsCtx = yield* Layer.build(ServerSettingsModule.layerTest());
+        const settingsService = Context.get(
+          settingsCtx,
+          ServerSettingsModule.ServerSettingsService,
+        );
+
+        // Bootstrap a profile with an older ledger value for branchNamePrefix, then close its scope
+        // so its mutation hook unregisters before the simulated restart.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const initialSync = yield* makeWithOptions({
+              environmentId: EnvironmentId.make("env-retry-pre-proj"),
+              label: "Retry Host",
+              platform: { os: "darwin", arch: "arm64" },
+            }).pipe(
+              Effect.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ProfileLedger, ledger),
+                  Layer.succeed(ProfileCrypto, crypto),
+                  Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+                  Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+                ),
+              ),
+            );
+            yield* initialSync.createProfile({ profileName: "Retry Fleet" });
+            yield* settingsService.updateSettings({ branchNamePrefix: "old-prefix" });
+          }),
+        );
+        const initialEntry = yield* ledger.getEntry("settings", "branchNamePrefix");
+        expect(decodeEntryJsonPayload(initialEntry!.value)).toBe("old-prefix");
+
+        // Restart service (firstReconcileRef = false, hasProjectedOnceRef = false) with a ledger
+        // whose first live authorBatch fails transiently.
+        let failOnce = true;
+        const flakyLedger: typeof ledger = {
+          ...ledger,
+          authorBatch: (input) => {
+            if (
+              failOnce &&
+              input.items.some((item) => item.ns === "settings" && item.key === "branchNamePrefix")
+            ) {
+              failOnce = false;
+              return Effect.fail(
+                new ProfileLedgerError({ operation: "authorBatch", detail: "SQLITE_BUSY" }),
+              );
+            }
+            return ledger.authorBatch(input);
+          },
+        };
+
+        const restartedSync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-retry-pre-proj"),
+          label: "Retry Host",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, flakyLedger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+            ),
+          ),
+        );
+
+        // Live edit commits locally before first reconcile, while publication transiently fails.
+        yield* settingsService.updateSettings({ branchNamePrefix: "new-prefix" });
+        expect(failOnce).toBe(false);
+        expect((yield* settingsService.getSettings).branchNamePrefix).toBe("new-prefix");
+        expect(
+          decodeEntryJsonPayload((yield* ledger.getEntry("settings", "branchNamePrefix"))!.value),
+        ).toBe("old-prefix");
+
+        // First reconcile replays the failed live publish BEFORE projection so "old-prefix"
+        // cannot overwrite local "new-prefix" and discard the queued retry.
+        yield* restartedSync.reconcileNow({ force: true });
+        expect((yield* settingsService.getSettings).branchNamePrefix).toBe("new-prefix");
+        expect(
+          decodeEntryJsonPayload((yield* ledger.getEntry("settings", "branchNamePrefix"))!.value),
+        ).toBe("new-prefix");
+
+        // Superseding local write after a transient failure must not be overwritten by replay.
+        failOnce = true;
+        yield* settingsService.updateSettings({ branchNamePrefix: "failed-middle" });
+        yield* settingsService.updateSettings({ branchNamePrefix: "final-winner" });
+        yield* restartedSync.reconcileNow({ force: true });
+        expect((yield* settingsService.getSettings).branchNamePrefix).toBe("final-winner");
+        expect(
+          decodeEntryJsonPayload((yield* ledger.getEntry("settings", "branchNamePrefix"))!.value),
+        ).toBe("final-winner");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
