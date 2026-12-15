@@ -9313,3 +9313,4 @@ effb07eab1	take	take-adapted: migrated ClaudeAdapterV2.test.ts to AdapterHarness
 fa77c500bf	take	Migrated ACP/Registry/Antigravity test suites to AdapterHarness+FakeAcpRuntime; preserved Onicode-only tests in *.onicode.test.ts; fixed FakeAcpRuntime.start resumeSessionId and cleared acpDelivered on rollbackThread
 6160dfcb4b	skip	Removed T3 feedback surface (FeedbackRequestCard.tsx absent)
 da95c8bb2e	skip	Kept Onicode remoteHeadTargets parser in GitVcsDriverCore.ts
+b0382829b7	take	Kept Onicode test harness fields pickedEnvironmentId and orchestrationCalls
