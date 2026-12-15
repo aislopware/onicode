@@ -2253,6 +2253,7 @@ export interface ProjectEntriesResult {
   readonly pendingApprovals: ReadonlyArray<ProfileSyncPendingApproval>;
   readonly autoAcceptedSkills: ReadonlyArray<string>;
   readonly scheduleReplicasHydrated?: boolean;
+  readonly retryableFailureCount?: number;
 }
 
 function mergeProviderInstanceSharedAndExec(
@@ -2537,6 +2538,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     const autoAcceptedSkills: Array<string> = [];
     let appliedCount = 0;
     let skippedOverrideCount = 0;
+    let retryableFailureCount = 0;
+    const logRetryableFailure = (message: string, details: Record<string, unknown>) => {
+      retryableFailureCount += 1;
+      return Effect.logWarning(message, details);
+    };
 
     if (input.belowMinProtocol === true) {
       return {
@@ -2587,7 +2593,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }),
           );
           if (bookRes._tag === "Failure") {
-            yield* Effect.logWarning(
+            yield* logRetryableFailure(
               "Failed to persist member-exec auto-apply bookkeeping; will retry",
               { ns: record.ns, key: record.key, error: bookRes.failure },
             );
@@ -3557,7 +3563,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               yield* recordAppliedHash(hashRecord);
             }
           } else {
-            yield* Effect.logWarning("Failed to apply projected repo-settings; will retry", {
+            yield* logRetryableFailure("Failed to apply projected repo-settings; will retry", {
               key: entry.key,
               error: applyRes.failure,
             });
@@ -3607,7 +3613,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 yield* recordAppliedHash(hashRecord);
               }
             } else {
-              yield* Effect.logWarning("Failed to apply projected repo-exec; will retry", {
+              yield* logRetryableFailure("Failed to apply projected repo-exec; will retry", {
                 key: entry.key,
                 error: applyRes.failure,
               });
@@ -3660,7 +3666,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               markApplied(entry.ns);
               yield* recordAppliedHash(hashRecord);
             } else {
-              yield* Effect.logWarning("Failed to apply projected instructions; will retry", {
+              yield* logRetryableFailure("Failed to apply projected instructions; will retry", {
                 key: entry.key,
                 error: applyRes.failure,
               });
@@ -3710,7 +3716,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               markApplied(entry.ns);
               yield* recordAppliedHash(hashRecord);
             } else {
-              yield* Effect.logWarning("Failed to remove projected skill; will retry", {
+              yield* logRetryableFailure("Failed to remove projected skill; will retry", {
                 slug: entry.key,
                 error: removeRes.failure,
               });
@@ -3747,7 +3753,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                   );
                   if (bookRes._tag === "Failure") {
                     skillBookkeepingOk = false;
-                    yield* Effect.logWarning(
+                    yield* logRetryableFailure(
                       "Failed to persist skill auto-accept bookkeeping; will retry",
                       { slug: entry.key, error: bookRes.failure },
                     );
@@ -3759,7 +3765,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 yield* recordAppliedHash(hashRecord);
               }
             } else {
-              yield* Effect.logWarning("Failed to apply projected skill; will retry", {
+              yield* logRetryableFailure("Failed to apply projected skill; will retry", {
                 slug: entry.key,
                 error: applyRes.failure,
               });
@@ -3779,7 +3785,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               markApplied(entry.ns);
               yield* recordAppliedHash(hashRecord);
             } else {
-              yield* Effect.logWarning("Failed to remove projected plugin; will retry", {
+              yield* logRetryableFailure("Failed to remove projected plugin; will retry", {
                 id: entry.key,
                 error: removeRes.failure,
               });
@@ -3811,7 +3817,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             markApplied(entry.ns);
             yield* recordAppliedHash(hashRecord);
           } else {
-            yield* Effect.logWarning("Failed to apply projected plugin; will retry", {
+            yield* logRetryableFailure("Failed to apply projected plugin; will retry", {
               id: entry.key,
               error: applyRes.failure,
             });
@@ -3830,7 +3836,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               markApplied(entry.ns);
               yield* recordAppliedHash(hashRecord);
             } else {
-              yield* Effect.logWarning("Failed to remove projected workflow; will retry", {
+              yield* logRetryableFailure("Failed to remove projected workflow; will retry", {
                 workflowKey: entry.key,
                 error: removeRes.failure,
               });
@@ -3863,7 +3869,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             markApplied(entry.ns);
             yield* recordAppliedHash(hashRecord);
           } else {
-            yield* Effect.logWarning("Failed to apply projected workflow; will retry", {
+            yield* logRetryableFailure("Failed to apply projected workflow; will retry", {
               workflowKey: entry.key,
               error: applyRes.failure,
             });
@@ -3895,7 +3901,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 markApplied(entry.ns);
                 yield* recordAppliedHash(hashRecord);
               } else {
-                yield* Effect.logWarning(
+                yield* logRetryableFailure(
                   "Failed to remove projected schedule replica; will retry",
                   {
                     key: entry.key,
@@ -3923,7 +3929,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               markApplied(entry.ns);
               yield* recordAppliedHash(hashRecord);
             } else {
-              yield* Effect.logWarning("Failed to remove projected theme; will retry", {
+              yield* logRetryableFailure("Failed to remove projected theme; will retry", {
                 themeId: entry.key,
                 error: removeRes.failure,
               });
@@ -3958,7 +3964,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             markApplied(entry.ns);
             yield* recordAppliedHash(hashRecord);
           } else {
-            yield* Effect.logWarning("Failed to apply projected theme; will retry", {
+            yield* logRetryableFailure("Failed to apply projected theme; will retry", {
               themeId: entry.key,
               error: applyRes.failure,
             });
@@ -3983,7 +3989,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             markApplied(entry.ns);
             yield* recordAppliedHash(hashRecord);
           } else {
-            yield* Effect.logWarning("Failed to apply projected theme CSS; will retry", {
+            yield* logRetryableFailure("Failed to apply projected theme CSS; will retry", {
               themeId: entry.key,
               error: applyRes.failure,
             });
@@ -4022,7 +4028,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               markApplied(entry.ns);
               yield* recordAppliedHash(hashRecord);
             } else {
-              yield* Effect.logWarning("Failed to apply projected theme default; will retry", {
+              yield* logRetryableFailure("Failed to apply projected theme default; will retry", {
                 key: entry.key,
                 error: applyRes.failure,
               });
@@ -4045,10 +4051,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               markApplied(entry.ns);
               yield* recordAppliedHash(hashRecord);
             } else {
-              yield* Effect.logWarning("Failed to apply projected appearance default; will retry", {
-                key: entry.key,
-                error: applyRes.failure,
-              });
+              yield* logRetryableFailure(
+                "Failed to apply projected appearance default; will retry",
+                {
+                  key: entry.key,
+                  error: applyRes.failure,
+                },
+              );
             }
           } else if (
             entry.key === "sidebarRowLayout" &&
@@ -4069,7 +4078,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               markApplied(entry.ns);
               yield* recordAppliedHash(hashRecord);
             } else {
-              yield* Effect.logWarning(
+              yield* logRetryableFailure(
                 "Failed to apply projected sidebar row layout default; will retry",
                 {
                   key: entry.key,
@@ -4128,7 +4137,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             markApplied(entry.ns);
             yield* recordAppliedHash(hashRecord);
           } else {
-            yield* Effect.logWarning(
+            yield* logRetryableFailure(
               "Failed to apply projected issue-tracker account; will retry",
               { key: entry.key, error: applyRes.failure },
             );
@@ -4401,7 +4410,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             yield* recordAppliedHash(record);
           }
         } else {
-          yield* Effect.logWarning(
+          yield* logRetryableFailure(
             "Failed to apply projected server settings; affected entries will retry",
             {
               keys: pendingSettingsAppliedHashes.map((item) => `${item.ns}/${item.key}`),
@@ -4420,7 +4429,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           yield* recordAppliedHash(record);
         }
       } else {
-        yield* Effect.logWarning("Failed to apply projected memory batch; will retry", {
+        yield* logRetryableFailure("Failed to apply projected memory batch; will retry", {
           count: memoryBatch.length,
           error: applyRes.failure,
         });
@@ -4439,7 +4448,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         }
       } else {
         scheduleReplicasHydrated = false;
-        yield* Effect.logWarning("Failed to apply projected schedule replicas; will retry", {
+        yield* logRetryableFailure("Failed to apply projected schedule replicas; will retry", {
           count: scheduleReplicas.length,
           error: applyRes.failure,
         });
@@ -4457,7 +4466,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             yield* recordAppliedHash(record);
           }
         } else {
-          yield* Effect.logWarning("Failed to apply projected keybinding deltas; will retry", {
+          yield* logRetryableFailure("Failed to apply projected keybinding deltas; will retry", {
             platform,
             count: group.entries.length,
             error: applyRes.failure,
@@ -4485,6 +4494,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       pendingApprovals,
       autoAcceptedSkills,
       scheduleReplicasHydrated,
+      retryableFailureCount,
     } satisfies ProjectEntriesResult;
   },
 );

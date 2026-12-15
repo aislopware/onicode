@@ -1127,6 +1127,7 @@ export interface ProfileSyncServiceShape {
   }) => Effect.Effect<{ readonly published: boolean }, ProfileSyncError>;
   readonly publishLocalProjectMetadataForProject: (
     projectId: ProjectId,
+    changed?: { readonly projectIcon?: boolean; readonly trackedFolders?: boolean },
   ) => Effect.Effect<{ readonly published: boolean }, ProfileSyncError>;
   readonly publishLocalPluginChange: (input: {
     readonly plugins: ReadonlyArray<{
@@ -3150,7 +3151,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             if (result.scheduleReplicasHydrated !== false) {
               yield* Ref.set(remoteSchedulesHydratedRef, true);
             }
-            yield* Ref.set(lastProjectedFeedSeqRef, ctx.profile.nextFeedSeq);
+            // Keep feed seq unadvanced whenever a projection hook failed so idle `force: false`
+            // reconciles retry automatically once storage recovers.
+            yield* Ref.set(
+              lastProjectedFeedSeqRef,
+              (result.retryableFailureCount ?? 0) === 0 ? ctx.profile.nextFeedSeq : -1,
+            );
             yield* Ref.set(lastPendingApprovalCountRef, result.pendingApprovals.length);
             return result;
           }),
@@ -4911,9 +4917,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     });
                   }
                 } else {
-                  const nextPayload = isRecord(existingRepoPayload)
+                  const nextPayload: Record<string, unknown> = isRecord(existingRepoPayload)
                     ? { ...existingRepoPayload, overrides: promoted.promotedShared }
                     : { overrides: promoted.promotedShared };
+                  delete nextPayload.overridesAuthoritative;
                   const sameContent =
                     existingRepoSettings !== null &&
                     existingRepoSettings.deleted === 0 &&
@@ -4943,16 +4950,25 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 if (!hasDivergentSharedOverride) {
                   const hasOtherRepoFields =
                     isRecord(existingRepoPayload) &&
-                    Object.keys(existingRepoPayload).some((field) => field !== "overrides");
+                    Object.keys(existingRepoPayload).some(
+                      (field) => field !== "overrides" && field !== "overridesAuthoritative",
+                    );
                   if (hasOtherRepoFields) {
                     const existingOverrides = existingRepoPayload.overrides;
                     const alreadyEmpty =
-                      isRecord(existingOverrides) && Object.keys(existingOverrides).length === 0;
+                      isRecord(existingOverrides) &&
+                      Object.keys(existingOverrides).length === 0 &&
+                      existingRepoPayload.overridesAuthoritative !== false;
                     if (!alreadyEmpty) {
+                      const nextEmptyPayload: Record<string, unknown> = {
+                        ...existingRepoPayload,
+                        overrides: {},
+                      };
+                      delete nextEmptyPayload.overridesAuthoritative;
                       batch.push({
                         ns: "repo-settings",
                         key: repoScopeKey,
-                        value: encodeEntryJsonPayload({ ...existingRepoPayload, overrides: {} }),
+                        value: encodeEntryJsonPayload(nextEmptyPayload),
                       });
                     }
                   } else {
@@ -13712,7 +13728,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
   const publishLocalProjectMetadataForProject = Effect.fn(
     "ProfileSync.publishLocalProjectMetadataForProject",
-  )(function* (projectId: ProjectId) {
+  )(function* (
+    projectId: ProjectId,
+    changed?: { readonly projectIcon?: boolean; readonly trackedFolders?: boolean },
+  ) {
     if (
       isSyncDisabledByPolicy() ||
       Option.isNone(repoBindingsOpt) ||
@@ -13745,11 +13764,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isNone(projectOpt)) return { published: false };
     const project = projectOpt.value;
-    const sanitizedIcon = sanitizeProjectIconForSync(project.projectIcon);
-    const sanitizedFolders = sanitizeTrackedFoldersForSync(
-      project.trackedFolders,
-      project.workspaceRoot,
-    );
+    const updateIcon = changed?.projectIcon !== false;
+    const updateFolders = changed?.trackedFolders !== false;
+    const sanitizedIcon = updateIcon ? sanitizeProjectIconForSync(project.projectIcon) : undefined;
+    const sanitizedFolders = updateFolders
+      ? sanitizeTrackedFoldersForSync(project.trackedFolders, project.workspaceRoot)
+      : undefined;
 
     return yield* publishSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -13770,16 +13790,26 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           isRecord(existingPayload) && existingPayload.issueTrackerBinding !== undefined
             ? (existingPayload.issueTrackerBinding as SyncedRepoSettingsPayload["issueTrackerBinding"])
             : undefined;
+        const existingIcon =
+          isRecord(existingPayload) && existingPayload.projectIcon !== undefined
+            ? sanitizeProjectIconForSync(existingPayload.projectIcon)
+            : undefined;
+        const existingFolders =
+          isRecord(existingPayload) && Array.isArray(existingPayload.trackedFolders)
+            ? (existingPayload.trackedFolders as SyncedRepoSettingsPayload["trackedFolders"])
+            : undefined;
         // Preserve metadata-only semantics when no authoritative overrides snapshot exists yet so
         // icon/folder-only edits never wipe non-promoted shared overrides on receivers.
         const preserveNonAuthoritative =
           existingPayload === null ||
           (isRecord(existingPayload) && existingPayload.overridesAuthoritative === false);
+        const nextIcon = updateIcon ? (sanitizedIcon ?? null) : existingIcon;
+        const nextFolders = updateFolders ? sanitizedFolders : existingFolders;
         const nextPayload: SyncedRepoSettingsPayload = {
           overrides: baseOverrides,
           ...(preserveNonAuthoritative ? { overridesAuthoritative: false } : {}),
-          projectIcon: sanitizedIcon ?? null,
-          trackedFolders: sanitizedFolders,
+          ...(nextIcon !== undefined ? { projectIcon: nextIcon } : {}),
+          ...(nextFolders !== undefined ? { trackedFolders: nextFolders } : {}),
           ...(existingIssueBinding !== undefined
             ? { issueTrackerBinding: existingIssueBinding }
             : {}),

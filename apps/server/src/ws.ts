@@ -5570,14 +5570,22 @@ export const layerWsRpc = (
               mutation.trackFolders !== undefined ||
               mutation.untrackFolders !== undefined)
           ) {
-            yield* profileSyncOpt.value.publishLocalProjectMetadataForProject(result.id).pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("Failed to publish synced project metadata (icon/folders)", {
-                  projectId: result.id,
-                  error,
-                }),
-              ),
-            );
+            yield* profileSyncOpt.value
+              .publishLocalProjectMetadataForProject(result.id, {
+                projectIcon: mutation.projectIcon !== undefined,
+                trackedFolders:
+                  mutation.trackedFolders !== undefined ||
+                  mutation.trackFolders !== undefined ||
+                  mutation.untrackFolders !== undefined,
+              })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Failed to publish synced project metadata (icon/folders)", {
+                    projectId: result.id,
+                    error,
+                  }),
+                ),
+              );
           }
           return result;
         }),
