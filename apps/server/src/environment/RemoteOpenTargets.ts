@@ -54,7 +54,7 @@ export const make = Effect.gen(function* () {
     const magicDnsName =
       tailscaleStatus?.running === false ? null : (tailscaleStatus?.magicDnsName ?? null);
     const platform = yield* HostProcess.Platform;
-    const networkInterfaces = yield* yield* HostProcess.NetworkInterfaces;
+    const networkInterfaces = (yield* HostProcess.NetworkInterfaces)();
     const interfaceEntries = Object.entries(networkInterfaces).flatMap(([name, entries]) => {
       const tailscale = isTailscaleInterface(name, entries);
       return (entries ?? []).map((entry) => ({

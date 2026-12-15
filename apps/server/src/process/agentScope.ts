@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- unit names and RAM size come from the host.
 import * as NodeCrypto from "node:crypto";
-import * as NodeOS from "node:os";
 
 import {
   type AgentControlGroups,
@@ -37,11 +36,6 @@ export function ownedAgentSlice(stateDir: string): string {
   const hash = NodeCrypto.createHash("sha256").update(stateDir).digest("hex").slice(0, 12);
   return `app-onicode-agents-${hash}.slice`;
 }
-
-export const TotalMemoryBytes = Context.Reference<() => number>(
-  "onicode/process/agentScope/TotalMemoryBytes",
-  { defaultValue: () => NodeOS.totalmem },
-);
 
 export const WindowsKillJobProvider = Context.Reference<
   (pid: number) => WindowsKillJob | undefined
@@ -190,7 +184,7 @@ export const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const { hasOtherLiveOwner } = yield* ProviderProcesses.ProviderProcesses;
-  const totalMemoryBytes = yield* TotalMemoryBytes;
+  const totalMemoryBytes = yield* HostProcess.TotalMemoryBytes;
   const ownedSlice = ownedAgentSlice(stateDir);
   const layerScope = yield* Effect.scope;
 

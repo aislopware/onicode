@@ -139,13 +139,6 @@ export class HostnameLookupError extends Schema.TaggedError<HostnameLookupError>
   }
 }
 
-/** Live snapshot of host network interfaces keyed by interface name. */
-export const NetworkInterfaces = Context.Reference<
-  Effect.Effect<NodeJS.Dict<NodeOS.NetworkInterfaceInfo[]>>
->("@onicode/shared/HostProcess/NetworkInterfaces", {
-  defaultValue: () => Effect.sync(() => NodeOS.networkInterfaces()),
-});
-
 /** Includes hostname-resolved addresses absent from interfaces, such as Debian's 127.0.1.1 used by Firefox locks. */
 export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
   "@onicode/shared/HostProcess/Addresses",
@@ -168,6 +161,39 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
   },
 );
 
+/**
+ * Addresses on interfaces with no link-layer address: VPN and other tunnels
+ * (macOS utun, WireGuard, tun), which no LAN peer reaches.
+ */
+export const TunnelAddresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
+  "@onicode/shared/HostProcess/TunnelAddresses",
+  {
+    defaultValue: () =>
+      Effect.sync(
+        () =>
+          new Set(
+            Object.values(NodeOS.networkInterfaces())
+              .flat()
+              .flatMap((entry) =>
+                entry && entry.mac === "00:00:00:00:00:00" ? [entry.address] : [],
+              ),
+          ),
+      ),
+  },
+);
+
+export const NetworkInterfaces = Context.Reference<
+  () => ReturnType<typeof NodeOS.networkInterfaces>
+>("@onicode/shared/HostProcess/NetworkInterfaces", {
+  defaultValue: () => NodeOS.networkInterfaces,
+});
+
+export const TotalMemoryBytes = Context.Reference<() => number>(
+  "@onicode/shared/HostProcess/TotalMemoryBytes",
+  {
+    defaultValue: () => NodeOS.totalmem,
+  },
+);
 export const UserId = Context.Reference<number | undefined>("@onicode/shared/HostProcess/UserId", {
   defaultValue: () => process.getuid?.(),
 });

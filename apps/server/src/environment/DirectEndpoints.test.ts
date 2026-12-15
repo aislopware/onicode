@@ -373,7 +373,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
             Layer.mergeAll(
               layerServeConfig("0.0.0.0"),
               Layer.succeed(HostProcess.Platform, "linux"),
-              Layer.succeed(DirectEndpoints.NetworkInterfaces, () => currentInterfaces),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => currentInterfaces),
               Layer.succeed(
                 FileSystem.FileSystem,
                 FileSystem.makeNoop({
@@ -497,7 +497,7 @@ describe("DirectEndpoints Linux sysfs pre-filtering", () => {
               ),
             );
             const service = yield* DirectEndpoints.make.pipe(
-              Effect.provideService(DirectEndpoints.NetworkInterfaces, () => interfaces),
+              Effect.provideService(HostProcess.NetworkInterfaces, () => interfaces),
               Effect.provideService(DirectEndpoints.CloudMetadataProbe, () => Effect.succeed(true)),
               Effect.provide(
                 Layer.mergeAll(
