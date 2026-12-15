@@ -9600,3 +9600,4 @@ b4740588a9	take	Filled status icons and blue Woke status; preserved PR #1159 amb
 d199c14627	skip	Adopt-vs-Keep: kept Onicode McpAppModelContext.forThread using migration 131 scheduled_session
 33cd163de0	take	Filter older settled threads from active shell index in ThreadSearch preserving holdsEveryToken/shownInThreadCondition
 241e553367	skip	T3 Connect AgentAwarenessRelay removed in Onicode
+9bfa86e7d8	take	Forward shortcuts from HTML render cards in popped-out chats preserving keyboardLayout
