@@ -37,11 +37,6 @@ vi.mock(import("~/environments/primary/target"), async (original) => {
   };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 it("navigates across threads and renders live streamed assistant turn-item events", async () => {
   const alpha = threadWithHistory("harness-alpha", 1);
   const beta = threadWithHistory("harness-beta", 1);

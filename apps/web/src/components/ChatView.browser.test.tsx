@@ -169,11 +169,6 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // A server from before `issues.summary` serves rows the detail, which carries the same fields.
 it.each([{ issueSummaries: false }, { issueSummaries: true }])(
   "opens a linked Linear issue from an inactive thread's sidebar badge (summaries: $issueSummaries)",
