@@ -6910,6 +6910,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             }
             if (exportedRes.success.status !== "ok") continue;
             const exp = exportedRes.success;
+            // Skip incomplete oversized git exports (`files: []` with non-zero tree bytes).
+            if (exp.totalBytes > 0 && exp.files.length === 0) continue;
             const blobs = new Map<string, Uint8Array>();
             for (const file of exp.files) {
               blobs.set(file.sha256, file.bytes);
@@ -13766,9 +13768,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           isRecord(existingPayload) && existingPayload.issueTrackerBinding !== undefined
             ? (existingPayload.issueTrackerBinding as SyncedRepoSettingsPayload["issueTrackerBinding"])
             : undefined;
-        // Explicitly emit `projectIcon: null` when cleared so peers drop a previously synced icon.
+        // Preserve metadata-only semantics when no authoritative overrides snapshot exists yet so
+        // icon/folder-only edits never wipe non-promoted shared overrides on receivers.
+        const preserveNonAuthoritative =
+          existingPayload === null ||
+          (isRecord(existingPayload) && existingPayload.overridesAuthoritative === false);
         const nextPayload: SyncedRepoSettingsPayload = {
           overrides: baseOverrides,
+          ...(preserveNonAuthoritative ? { overridesAuthoritative: false } : {}),
           projectIcon: sanitizedIcon ?? null,
           trackedFolders: sanitizedFolders,
           ...(existingIssueBinding !== undefined

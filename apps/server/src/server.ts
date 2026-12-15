@@ -972,6 +972,8 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
             .pipe(Effect.result);
           if (res._tag !== "Success" || res.success.status !== "ok") continue;
           const exp = res.success;
+          // Skip incomplete oversized git exports (`files: []` with non-zero tree bytes).
+          if (exp.totalBytes > 0 && exp.files.length === 0) continue;
           const blobs = new Map<string, Uint8Array>();
           for (const file of exp.files) {
             blobs.set(file.sha256, file.bytes);
