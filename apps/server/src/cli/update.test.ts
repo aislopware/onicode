@@ -81,7 +81,7 @@ it.effect("authenticates each release page until a release is found", () =>
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
-      pages.push(page);
+      pages.push(`${page}/${url.searchParams.get("per_page")}`);
       const tag_name = page === "1" ? "v1.2.4-beta.1" : "v1.2.3";
       return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
     });
@@ -90,7 +90,7 @@ it.effect("authenticates each release page until a release is found", () =>
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
     assert.equal(version, "1.2.3");
-    assert.deepStrictEqual(pages, ["1", "2"]);
+    assert.deepStrictEqual(pages, ["1/20", "1/100", "2/100"]);
   }),
 );
 
@@ -1053,7 +1053,6 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
         logsDir: baseDir,
         databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
         serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
-        channel: undefined,
         requestedVersion: "99.0.0",
         allowDowngrade: false,
         assumeYes: true,

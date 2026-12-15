@@ -81,8 +81,27 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
 const checkForUpdatesFromMenu = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
-  const result = yield* updates.checkAndDownload("menu");
-  const updateState = result.state;
+  let updateState = (yield* updates.checkAndDownload("menu")).state;
+  while (updateState.status === "downloaded") {
+    const version = updateState.downloadedVersion ?? updateState.availableVersion;
+    const { response } = yield* electronDialog.showMessageBox({
+      type: "info",
+      title: m(msg("Update ready")),
+      message:
+        version === null
+          ? m(msg("A new version of Onicode is ready to install."))
+          : m(msg`Onicode ${{ version }} is ready to install.`),
+      detail: m(msg("Onicode restarts to install it. Your threads and drafts are saved.")),
+      buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response !== 0) return;
+    if (version === null) return yield* updates.install.pipe(Effect.asVoid);
+    const result = yield* updates.installPrepared(version);
+    if (result.accepted || result.state.downloadedVersion === version) return;
+    updateState = result.state;
+  }
 
   if (updateState.status === "up-to-date") {
     yield* electronDialog.showMessageBox({
@@ -122,21 +141,6 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       detail: m(msg("Onicode asks you to restart when it is ready.")),
       buttons: [m(msg("OK"))],
     });
-  } else if (updateState.status === "downloaded") {
-    const version = updateState.downloadedVersion ?? updateState.availableVersion;
-    const { response } = yield* electronDialog.showMessageBox({
-      type: "info",
-      title: m(msg("Update ready")),
-      message:
-        version === null
-          ? m(msg("A new version of Onicode is ready to install."))
-          : m(msg`Onicode ${{ version }} is ready to install.`),
-      detail: m(msg("Onicode restarts to install it. Your threads and drafts are saved.")),
-      buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (response === 0) yield* updates.install;
   } else if (updateState.status === "error") {
     yield* electronDialog.showMessageBox({
       type: "warning",

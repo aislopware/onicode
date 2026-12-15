@@ -12,18 +12,6 @@
     " är tillgänglig. Den kan innehålla en korrigering."
   ],
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],
-  "970177486355d2bb": [
-    "Laddar ner ",
-    ["version"],
-    ". Onicode startar om när nedladdningen är klar."
-  ],
-  "f3d14c5d0a733228": [
-    "Laddar ner ",
-    ["version"],
-    " (",
-    ["percent"],
-    " %). Onicode startar om när nedladdningen är klar."
-  ],
   "542df728e6d87def": "Sök efter uppdateringar på versionssidan.",
   "c53bda742e62e95f": "Öppna versioner",
   "c81302b093142747": "Din organisations hanterade policy hindrade Onicode från att starta. Skicka informationen nedan till din IT-administratör.",
@@ -205,5 +193,7 @@
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "48a865d025f0e2fe": ["Onicode ", ["version"], " är tillgänglig."],
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
-  "9836bb67559ddebc": "Öppna nedladdningssidan"
+  "9836bb67559ddebc": "Öppna nedladdningssidan",
+  "6c20f0e321c37953": ["Laddar ner ", ["version"], "."],
+  "c94fd55a1205c79a": ["Laddar ner ", ["version"], " (", ["percent"], " %)."]
 }

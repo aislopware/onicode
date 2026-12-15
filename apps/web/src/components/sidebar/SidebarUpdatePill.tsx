@@ -44,7 +44,6 @@ import {
   manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
-  shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
 import { showDesktopUpdatePrompt } from "../desktopUpdate.toast";
 import { providerUpdateCheckFailedAtom, useCheckProviderUpdates } from "../ProviderUpdatesAction";
@@ -187,30 +186,27 @@ const PromptSnooze = Schema.NullOr(Schema.Struct({ version: Schema.String, until
 export async function downloadLocalUpdate(
   bridge: DesktopBridge,
   reportError: ReportLocalUpdateError = toastUpdateError,
-): Promise<boolean> {
+): Promise<string | null> {
   try {
     const result = await bridge.downloadUpdate();
-
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
+    const actionError = getDesktopUpdateActionError(result);
     if (actionError)
       reportError((await getMessages())(msg("Could not download update")), actionError);
-    return result.completed;
+    return result.completed ? getDesktopUpdateDownloadedVersion(result.state) : null;
   } catch (error) {
     const m = await getMessages();
     reportError(
       m(msg("Could not start update download")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
     );
-    return false;
+    return null;
   }
 }
 
 async function installLocalUpdate(
   bridge: DesktopBridge,
-  reportError: ReportLocalUpdateError = toastUpdateError,
   expectedVersion?: string,
+  reportError: ReportLocalUpdateError = toastUpdateError,
 ): Promise<boolean> {
   try {
     // The app quits on success; mark it restarting once the desktop accepts the install.
@@ -219,15 +215,14 @@ async function installLocalUpdate(
     );
     if (!result.accepted) {
       const m = await getMessages();
+      const actionError = getDesktopUpdateActionError(result, expectedVersion, m);
       reportError(
         m(msg("Could not install update")),
-        m(msg("Onicode is busy with another update step. Try again in a moment.")),
+        actionError ?? m(msg("Onicode is busy with another update step. Try again in a moment.")),
       );
       return false;
     }
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
+    const actionError = getDesktopUpdateActionError(result, expectedVersion);
     if (!actionError) {
       markDesktopUpdateRestarting(result.state.downloadedVersion);
       return true;
@@ -236,6 +231,7 @@ async function installLocalUpdate(
     reportError((await getMessages())(msg("Could not install update")), actionError);
     return false;
   } catch (error) {
+    markDesktopUpdateRestarting(null);
     const m = await getMessages();
     reportError(
       m(msg("Could not install update")),
@@ -257,7 +253,7 @@ export async function installLocalUpdateWithNotice(
     failures: [],
     restarting: [],
   });
-  const installed = await installLocalUpdate(bridge);
+  const installed = await installLocalUpdate(bridge, version ?? undefined);
   if (!installed) clearSavedUpdateEverythingResult();
   return installed;
 }
@@ -516,7 +512,10 @@ function SidebarUpdateControl() {
             }
           : {}),
         ...(bridge && action !== "none"
-          ? { installLocal: (reportError) => installLocalUpdate(bridge, reportError) }
+          ? {
+              installLocal: (reportError, version) =>
+                installLocalUpdate(bridge, version, reportError),
+            }
           : {}),
       }),
     );
@@ -690,7 +689,10 @@ function SidebarUpdateControl() {
             run={run}
             current={everything.machines}
             local={local}
-            {...(run.localVersion === null && action === "install" && window.desktopBridge
+            {...(run.localVersion === null &&
+            action === "install" &&
+            localUpdateVersion !== null &&
+            window.desktopBridge
               ? {
                   onRestart: async () => {
                     await installLocalUpdateWithNotice(window.desktopBridge!, localUpdateVersion);

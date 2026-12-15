@@ -12,18 +12,6 @@
     " está disponible. Puede incluir una corrección."
   ],
   "72dea87608e4858d": ["Actualizar a ", ["version"]],
-  "970177486355d2bb": [
-    "Descargando ",
-    ["version"],
-    ". Onicode se reiniciará cuando termine la descarga."
-  ],
-  "f3d14c5d0a733228": [
-    "Descargando ",
-    ["version"],
-    " (",
-    ["percent"],
-    " %). Onicode se reiniciará cuando termine la descarga."
-  ],
   "542df728e6d87def": "Busca actualizaciones en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
   "c81302b093142747": "La política gestionada de tu organización impidió que Onicode se iniciara. Envía los detalles de abajo a tu administrador de TI.",
@@ -205,5 +193,7 @@
   "c38ec1ad5100c82e": "Se requiere una actualización manual",
   "48a865d025f0e2fe": ["Onicode ", ["version"], " está disponible."],
   "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
-  "9836bb67559ddebc": "Abrir descargas"
+  "9836bb67559ddebc": "Abrir descargas",
+  "6c20f0e321c37953": ["Descargando ", ["version"], "."],
+  "c94fd55a1205c79a": ["Descargando ", ["version"], " (", ["percent"], " %)."]
 }

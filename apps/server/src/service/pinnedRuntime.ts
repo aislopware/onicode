@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -28,6 +29,7 @@ import * as HttpObservability from "@onicode/shared/httpObservability";
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath } from "@onicode/shared/windowsSystem";
 import {
+  compareExactServiceVersions,
   isExactServiceVersion,
   parseServiceState,
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -446,6 +448,16 @@ const installPinnedRuntime = Effect.fn("service.pinned_runtime.ensure_installed"
     }
     input.onProgress?.({ stage: "cached" });
     yield* input.validate(paths);
+    // A cached runtime can be older than the prune grace period. Renew it under the install
+    // lock so a queued prune cannot remove it before the launcher records the handoff.
+    const now = DateTime.toDateUtc(yield* DateTime.now);
+    yield* fs
+      .utimes(paths.sentinelPath, now, now)
+      .pipe(
+        Effect.mapError(
+          (cause) => new PinnedRuntimeInstallError({ step: "reserving the cached runtime", cause }),
+        ),
+      );
     return paths;
   }
   if (versionDirExists) {
@@ -942,6 +954,7 @@ const runningExecutables = Effect.fn("service.pinned_runtime.running_executables
 const selectUnusedRuntimes = Effect.fn("service.pinned_runtime.select_unused")(function* (input: {
   readonly baseDir: string;
   readonly keep: ReadonlyArray<string>;
+  readonly preserveUpdateFor?: string;
   readonly references: ReadonlyArray<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -960,6 +973,8 @@ const selectUnusedRuntimes = Effect.fn("service.pinned_runtime.select_unused")(f
   const settledBefore =
     (yield* Clock.currentTimeMillis) - Duration.toMillis(PINNED_RUNTIME_PRUNE_GRACE);
   const completed: Array<string> = [];
+  // A staged update has no launcher record until the user requests installation.
+  let newest = input.preserveUpdateFor;
   for (const version of entries) {
     const entryPath = path.join(versionsDir, version);
     // An interrupted prune has already renamed its runtime out of the way.
@@ -986,15 +1001,18 @@ const selectUnusedRuntimes = Effect.fn("service.pinned_runtime.select_unused")(f
       !isLink &&
       Option.isSome(sentinel) &&
       sentinel.value.trim() === version &&
-      completedAt !== undefined &&
-      completedAt < settledBefore
+      completedAt !== undefined
     ) {
-      completed.push(version);
+      if (completedAt < settledBefore) completed.push(version);
+      if (newest !== undefined && compareExactServiceVersions(version, newest) > 0) {
+        newest = version;
+      }
     }
   }
   if (completed.length === 0) return pruned;
 
   const keep = new Set(input.keep);
+  if (newest !== undefined) keep.add(newest);
   const stateText = yield* fs
     .readFileString(path.join(input.baseDir, PINNED_RUNTIME_DIR, SERVICE_STATE_FILE))
     .pipe(
@@ -1070,6 +1088,7 @@ const selectUnusedRuntimes = Effect.fn("service.pinned_runtime.select_unused")(f
 export const prunePinnedRuntimes = Effect.fn("service.pinned_runtime.prune")(function* (input: {
   readonly baseDir: string;
   readonly keep: ReadonlyArray<string>;
+  readonly preserveUpdateFor?: string;
   readonly references?: ReadonlyArray<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;

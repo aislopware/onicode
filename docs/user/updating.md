@@ -11,6 +11,9 @@ wakes or unlocks, and downloads it in the background. When it is ready, a prompt
 update**. **Later** hides the prompt for four hours, or one hour once the update has waited a day; the
 update button at the bottom of the sidebar installs it any time before then.
 
+Servers running as an Onicode background service also download new versions in advance. Preparing an
+update leaves the app and server running so restarting stays quick when you choose to update.
+
 You rarely need to click. On macOS, quitting Onicode installs the waiting update. When your screen is
 locked or nobody has used the computer for 15 minutes, Onicode restarts into the update by itself, as
 long as no thread on this computer is running or waiting for your answer. Coming back before the

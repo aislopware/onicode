@@ -8,18 +8,6 @@
   "0d4569fb5cff90e0": "Sprawdzanie, czy jest nowsza wersja…",
   "be924a534cb8ecc5": ["Wersja ", ["version"], " jest dostępna. Może zawierać poprawkę."],
   "72dea87608e4858d": ["Zaktualizuj do wersji ", ["version"]],
-  "970177486355d2bb": [
-    "Pobieranie wersji ",
-    ["version"],
-    ". Onicode uruchomi się ponownie po zakończeniu pobierania."
-  ],
-  "f3d14c5d0a733228": [
-    "Pobieranie wersji ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). Onicode uruchomi się ponownie po zakończeniu pobierania."
-  ],
   "542df728e6d87def": "Sprawdź dostępne aktualizacje na stronie wydań.",
   "c53bda742e62e95f": "Otwórz stronę wydań",
   "c81302b093142747": "Zarządzana zasada Twojej organizacji zablokowała uruchomienie Onicode. Przekaż poniższe szczegóły administratorowi IT.",
@@ -201,5 +189,7 @@
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "48a865d025f0e2fe": ["Dostępny jest Onicode ", ["version"], "."],
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
-  "9836bb67559ddebc": "Otwórz stronę pobierania"
+  "9836bb67559ddebc": "Otwórz stronę pobierania",
+  "6c20f0e321c37953": ["Pobieranie wersji ", ["version"], "."],
+  "c94fd55a1205c79a": ["Pobieranie wersji ", ["version"], " (", ["percent"], "%)."]
 }

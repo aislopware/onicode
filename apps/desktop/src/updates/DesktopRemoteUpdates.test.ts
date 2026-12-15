@@ -141,6 +141,33 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("refreshes a cached download behind a 1.2.5 fleet target", () => {
+    const current = "1.2.3";
+    const cached = "1.2.4";
+    const published = "1.2.5";
+    const harness = makeHarness({
+      appVersion: current,
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: published })),
+    });
+    return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const { changes } = yield* updates.subscribe;
+          harness.emit("update-downloaded", { version: cached });
+          yield* Stream.runHead(changes);
+          yield* Queue.offer(requests, { ...request("newer"), targetVersion: "1.2.5" });
+          yield* TestClock.adjust("1 second");
+          const prepared = yield* takeTerminalReport;
+          assert.equal(prepared.outcome, "ready-to-install");
+          assert.equal(prepared.state.downloadedVersion, published);
+          assert.equal(harness.downloadCount(), 1);
+        }),
+      ),
+    );
+  });
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 

@@ -3,6 +3,7 @@ import type {
   DesktopUpdateRemoteOutcome,
   DesktopUpdateState,
 } from "@onicode/contracts";
+import { compareSemverVersions } from "@onicode/shared/semver";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -215,18 +216,38 @@ export const listen: Effect.Effect<
         const disabledReason = Option.getOrNull(yield* updates.disabledReason);
         let attempts: RemoteDesktopUpdateAttempts = { checks: 0, downloads: 0 };
         // State events can precede reservation release; re-enqueue refused actions so they retry after release.
-        const retries = yield* Queue.unbounded<DesktopUpdateState>();
-        const retryLater = (state: DesktopUpdateState) =>
+        const retries = yield* Queue.unbounded<void>();
+        const retryLater = () =>
           Effect.sleep(ACTION_RETRY_DELAY).pipe(
-            Effect.andThen(Queue.offer(retries, state)),
+            Effect.andThen(Queue.offer(retries, undefined)),
             Effect.asVoid,
             Effect.forkScoped,
           );
 
+        const behindTarget = (version: string | null) => {
+          const target = request.targetVersion;
+          if (target === undefined || version === null) return false;
+          return compareSemverVersions(version, target) < 0;
+        };
         const step = Effect.fn("DesktopRemoteUpdates.step")(function* (
           state: DesktopUpdateState,
         ): Effect.fn.Return<boolean, never, Scope.Scope> {
-          const next = nextRemoteDesktopUpdateStep(state, attempts, disabledReason);
+          let next = nextRemoteDesktopUpdateStep(state, attempts, disabledReason);
+          // A retry can run during a feed check, or before the download releases its reservation.
+          if (next.action === "install" && (yield* updates.isActionActive)) {
+            yield* retryLater();
+            return false;
+          }
+          if (next.action === "install" && behindTarget(state.downloadedVersion)) {
+            next =
+              attempts.checks === 0
+                ? { action: "check" }
+                : {
+                    action: "done",
+                    outcome: "failed",
+                    reason: `The desktop app found no build of ${request.targetVersion}.`,
+                  };
+          }
           switch (next.action) {
             case "wait":
               return false;
@@ -237,12 +258,13 @@ export const listen: Effect.Effect<
                   // A feed still offering the failed or pending version emits no state change to step on.
                   if (result.checked) {
                     return offersNotAppliedVersion(result.state) ||
-                      offersPendingInstallVersion(result.state)
-                      ? Queue.offer(retries, result.state).pipe(Effect.asVoid)
+                      offersPendingInstallVersion(result.state) ||
+                      behindTarget(result.state.downloadedVersion)
+                      ? Queue.offer(retries, undefined).pipe(Effect.asVoid)
                       : Effect.void;
                   }
                   attempts = { ...attempts, checks: attempts.checks - 1 };
-                  return retryLater(state);
+                  return retryLater();
                 }),
                 Effect.forkScoped,
               );
@@ -253,19 +275,12 @@ export const listen: Effect.Effect<
                 Effect.flatMap((result) => {
                   if (result.accepted) return Effect.void;
                   attempts = { ...attempts, downloads: attempts.downloads - 1 };
-                  return retryLater(state);
+                  return retryLater();
                 }),
                 Effect.forkScoped,
               );
               return false;
             case "install": {
-              // The download event fires before its action releases the
-              // updater reservation. Wait until the prepared install can
-              // be committed by the client in a separate RPC.
-              if (yield* updates.isActionActive) {
-                yield* retryLater(state);
-                return false;
-              }
               // A cache cleaner may have deleted the archive; its "available" state change downloads it again.
               if (yield* updates.forgetLostDownload) return false;
               if (state.downloadedVersion === null) {
@@ -294,18 +309,27 @@ export const listen: Effect.Effect<
               return true;
             }
             case "done": {
+              const done =
+                request.targetVersion !== undefined &&
+                next.outcome === "up-to-date" &&
+                behindTarget(state.currentVersion)
+                  ? {
+                      outcome: "failed" as const,
+                      reason: `The desktop app found no build of ${request.targetVersion}.`,
+                    }
+                  : next;
               yield* publishReport(
                 state,
                 {
-                  outcome: next.outcome,
-                  ...(next.reason === undefined ? {} : { reason: next.reason }),
+                  outcome: done.outcome,
+                  ...(done.reason === undefined ? {} : { reason: done.reason }),
                 },
                 request.requestId,
               );
               yield* logInfo("remote update finished", {
                 requestId: request.requestId,
-                outcome: next.outcome,
-                reason: next.reason ?? null,
+                outcome: done.outcome,
+                reason: done.reason ?? null,
               });
               return true;
             }
@@ -316,7 +340,7 @@ export const listen: Effect.Effect<
           Effect.gen(function* () {
             if (yield* step(latest)) return;
             yield* Stream.merge(changes, Stream.fromQueue(retries)).pipe(
-              Stream.mapEffect(step),
+              Stream.mapEffect(() => updates.getState.pipe(Effect.flatMap(step))),
               Stream.takeUntil((done) => done),
               Stream.runDrain,
             );
