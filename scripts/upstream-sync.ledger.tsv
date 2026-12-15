@@ -9908,3 +9908,4 @@ ab590d076e	take	fix(web): an open file the agent renamed or deleted no longer co
 a8448eff49	take	Adapted Codex project approvals to CODEX_ONI_MCP_SERVER, re-hashed Onicode tools across 11 locales, omitted 2 mobile-nitro files
 b80749a640	take	Ported thread.toggleRead shortcut preserving Onicode keybindings doc style
 b9289ff0af	take	Ported NativeTelemetryClient live ring cache (resourceTelemetry grep hits benign)
+d80877f41b	take	fix(shared): preview version pin dotfiles as text (#56411)
