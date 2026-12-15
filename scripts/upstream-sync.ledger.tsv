@@ -9367,3 +9367,4 @@ dd972e6322	take	omitted removed guest request status; preserved Onicode text-war
 b74d298a26	take	migrated Pi suites to AdapterHarness + FakePi testkit; adapted Onicode MCP server/extension names and valid PNG bytes; preserved 4 Onicode-only Pi tests (truncated PNG, missing/empty imported session, post-compaction/held-prompt memory notes); 131/131 PASS
 899aaf08c9	take	fix(web): rasterize Word SVG shape fills and cropped SVG pictures at their drawn size (#55212)
 14b7f4a922	take	fix(web): keep unrelated PR status and counts off branch search matches (#55228)
+df13402b99	take	migrated OpenCode and OpenCode2 suites to AdapterHarness; adapted Onicode MCP server hash constants, Code Mode/htmlRender setMcpSession ordering, zero-context-limit test, and oni_* tool presentation; 154/154 PASS
