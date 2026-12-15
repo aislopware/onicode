@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -836,6 +837,11 @@ it.effect(
       assert.isUndefined(yield* oauth.accessToken(server, "timeless"));
       yield* expectBackgroundSleepMs(60_000);
 
+      // An unrefused status()/accessToken() read before the retry wakes must keep the retry armed.
+      assert.strictEqual(yield* oauth.status(server), "signedIn");
+      assert.strictEqual(yield* oauth.accessToken(server), "timeless");
+      yield* expectBackgroundSleepMs(60_000);
+
       // Background retry recovers with another token omitting expires_in, then stops cleanly.
       const recovered = Promise.withResolvers<void>();
       mock.refresh = { status: 200, body: { access_token: "timeless-recovered" } };
@@ -859,6 +865,95 @@ it.effect(
       yield* TestClock.adjust("2 minutes");
       assert.isFalse(yield* oauth.holdsToken(server));
       assert.isUndefined(yield* oauth.accessToken(server));
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "adopts out-of-band store updates in background refresh and clears stale refusedAccessToken",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const server: ResolvedMcpServer = {
+        name: "external-store-update",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const digest = yield* Digest.Digest;
+      const oauth = yield* signedIn(server);
+      const hash = yield* digest.digestHex(
+        Digest.sha256,
+        new TextEncoder().encode(`${server.name}\u0000${mock.url}`),
+      );
+      const key = `mcp-client-oauth-${hash.slice(0, 32)}`;
+      const expectBackgroundSleepMs = (expectedMs: number) =>
+        TestClock.testClockWith((clock) =>
+          Effect.promise(async () => {
+            await expect
+              .poll(
+                () => {
+                  const state = clock.stateUnsafe();
+                  if (state.sleeps.length !== 1) return undefined;
+                  const remaining = state.sleeps[0]![0] - state.timestamp;
+                  return remaining >= 60_000 ? remaining : undefined;
+                },
+                { timeout: 5_000 },
+              )
+              .toBe(expectedMs);
+          }),
+        );
+
+      // Initial sign-in expires in 60s -> armed at 60s. Another process replaces it with a 60m grant.
+      yield* expectBackgroundSleepMs(60_000);
+      const now = yield* Clock.currentTimeMillis;
+      const externalExpiresAt = now + 61 * 60_000;
+      yield* store.set(
+        key,
+        new TextEncoder().encode(
+          JSON.stringify({
+            accessToken: "external-fresh",
+            refreshToken: "r-ext-1",
+            expiresAt: externalExpiresAt,
+            tokenEndpoint: `${mock.base}/token`,
+            clientId: "registered",
+            issuer: mock.base,
+            resource: mock.url,
+            url: mock.url,
+          }),
+        ),
+      );
+
+      // Background fiber wakes at 1m, sees the out-of-band fresh grant, and adopts its 55m schedule
+      // instead of exiting and leaving backgroundGrants orphaned.
+      yield* TestClock.adjust("1 minute");
+      yield* expectBackgroundSleepMs(55 * 60_000);
+
+      // Refuse "external-fresh" during an outage -> arms 60s retry with refusedAccessToken.
+      mock.refresh = { status: 503, body: {} };
+      assert.isUndefined(yield* oauth.accessToken(server, "external-fresh"));
+      yield* expectBackgroundSleepMs(60_000);
+
+      // Out-of-band replacement with the SAME expiresAt but a new access token clears retrying +
+      // refusedAccessToken cleanly on background wake without re-refusing the new token.
+      yield* store.set(
+        key,
+        new TextEncoder().encode(
+          JSON.stringify({
+            accessToken: "external-same-expiry",
+            refreshToken: "r-ext-2",
+            expiresAt: externalExpiresAt,
+            tokenEndpoint: `${mock.base}/token`,
+            clientId: "registered",
+            issuer: mock.base,
+            resource: mock.url,
+            url: mock.url,
+          }),
+        ),
+      );
+      const grantsBeforeWake = mock.grants.length;
+      yield* TestClock.adjust("1 minute");
+      yield* expectBackgroundSleepMs(54 * 60_000);
+      assert.strictEqual(mock.grants.length, grantsBeforeWake);
+      assert.strictEqual(yield* oauth.accessToken(server), "external-same-expiry");
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
