@@ -9918,3 +9918,4 @@ d7097c3000	take	fix(web): grep matches without a line number become terminal lin
 fa3b1f6edc	take	fix(web): copy large tables without exceeding the argument limit (#56434)
 f8d2c1c586	take	Ported SvelteKit param matcher terminal links preserving combining-mark apostrophe guard
 d92852d9e0	take	Adapted ghostty row decoder optimization to libghostty-vt 1.0.3 dynamic layout
+ba20e03593	take	perf(oxlint): batch rule fixtures by test file (#56436)
