@@ -9776,3 +9776,4 @@ aa63ac3d70	take	Consolidated server integration tests preserving PR #966 taskSta
 93b0187137	take	Preserved Onicode $ lookahead on </?br and block tags in markdownDocument.ts
 eab2c642e1	take	test(web): keybindings search test resolves messages with mSource (#56196)
 95eb69cd04	take	Renumbered WorkflowStepThreadIndex to migration 179 (next_free=180 after origin/main 171-178 merge)
+7093fa2887	skip	Zero-diff revert pair with Wave 129 #4314 (b526409b39); origin/main already post-revert (a154aa7192)
