@@ -9277,3 +9277,4 @@ bff7bcd14b	take	Preserved Onicode combining-mark \p{M}* lookbehind alongside (?:
 9f99c263ec	take	Placed interval restart-retry branch inside Onicode skipMissedCatchUp guard
 247b72b71b	take	Adapted ZoomableImage mounted guard and test props to Onicode refactored ZoomableImage API
 d18fcd3e25	take	fix(web): repeated emphasis openers in the composer pair with the nearest closer (#55089)
+7ef192bbd7	take	feat(web): show the machine and workspace on separate rows in thread details (#55046)
