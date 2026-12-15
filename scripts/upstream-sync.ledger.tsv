@@ -9340,3 +9340,4 @@ a4abc054a5	take	perf(server): local git status reads the branch remote and its U
 4395299265	take	fix(metrics): fake GitHub answers the Enterprise detail query so the pull request panel renders (#55159)
 ca3911d095	take	perf(web): thread pop-outs no longer split the main bundle into extra chunks (#54936)
 cbacaf9f69	take	Merged cleanly; verified PR #1012 bucket.disabled and keyring isolation preserved
+824692b4bc	take	test(web): pass the chat loader in the pop-out copy test (#55211)
