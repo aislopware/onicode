@@ -9453,3 +9453,4 @@ b018f2e2db	take	fix(tanstack-source): exclude merged PRs from closed lists and k
 30519f1ecd	take	Ported readPromptHistoryStable omitting removed guestShare effect in ChatView.tsx
 0b0a8dec7c	take	Used active_shell_idx in getSettlementCandidates preserving payloadField and adapting sweep TEMP B-TREE assertion for Migration 162
 a07109b451	skip	Removed mobile-nitro only; classic RN crash-log-model.ts does not duplicate error line
+ef54fc1eb7	take	Switched PR and issue panels to useQuietThreadShell preserving Onicode singular useServerConfig
