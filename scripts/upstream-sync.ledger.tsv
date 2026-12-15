@@ -9250,3 +9250,4 @@ b0b9458794	take	Kept single-channel resolveMirrorVersion (no nightly) and onicod
 e206941f45	take	fix(web): a right-to-left machine name reads in order in provider setup (#55027)
 7fe1398614	take	fix(shared): preview Git config files and CODEOWNERS attachments as text (#55041)
 172f92bb1c	skip	Removed apps/mobile-nitro surface; classic RN ComposerCamera.tsx already renders overlay CameraPanel
+b065fd8c25	take	fix(shared): count go.work.sum, MODULE.bazel.lock and pixi.lock as generated in diffs (#55031)
