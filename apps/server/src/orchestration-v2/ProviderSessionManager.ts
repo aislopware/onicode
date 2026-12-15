@@ -343,8 +343,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
-   * Acquires a scoped turn-start hold on the live session so idle timeout, idle pool cap,
-   * memory pressure, and thread unload cannot evict it while pre-turn setup and startTurn run.
+   * Acquires a scoped turn-start hold on the live session so idle timeout, memory pressure,
+   * and thread unload cannot evict it while pre-turn setup and startTurn run.
    */
   readonly acquireTurnStartHold: (input: {
     readonly providerSessionId: ProviderSessionId;
@@ -3445,7 +3445,8 @@ export const layerWithOptions = (
                   if (
                     latest?.runtime !== entry.runtime ||
                     latest.idleThreadUnloads.get(input.providerThreadId)?.generation !==
-                      input.generation
+                      input.generation ||
+                    hasBusyTurn(latest, input.providerThreadId)
                   ) {
                     return [null, current];
                   }
@@ -4919,7 +4920,7 @@ export const layerWithOptions = (
                           ),
                     ),
                   );
-            const { entry, exposedRuntime, runtime } = yield* Effect.gen(function* () {
+            return yield* Effect.gen(function* () {
               const openedScope = yield* Scope.fork(sessionScopes);
               sessionScope = openedScope;
               // Keep port discovery scanning while any provider session is open, including ACP/Muse.
@@ -5027,14 +5028,8 @@ export const layerWithOptions = (
                   Effect.andThen(dropReservation),
                 ),
               );
-              return { entry: nextEntry, exposedRuntime: decoratedRuntime, runtime };
-            }).pipe(
-              // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
-              Effect.onError(cleanupUnpublishedOpen),
-            );
-            // Deletion plans and commits under this lock: it either sees this attachment and
-            // detaches it, or committed first and this open must not outlive the thread.
-            yield* Effect.gen(function* () {
+              // Deletion plans and commits under this lock: it either sees this attachment and
+              // detaches it, or committed first and this open must not outlive the thread.
               yield* withActivityError(
                 input.providerSessionId,
                 threadCommands.withLock(
@@ -5057,30 +5052,33 @@ export const layerWithOptions = (
                   }),
                 ),
               );
-              yield* startEventPump(entry);
+              yield* startEventPump(nextEntry);
               if (adapter.retired !== undefined) {
-                yield* releaseWhenRetired(entry, adapter.retired);
+                yield* releaseWhenRetired(nextEntry, adapter.retired);
               }
               yield* scheduleIdleRelease(input.providerSessionId, { deferPressure: true });
+              return decoratedRuntime;
             }).pipe(
-              // Release on interruption too so no published session can be left without an idle fiber.
+              // Single guard across pre-publish and post-publish setup so no interruption
+              // can land between setting `published = true` and attaching release cleanup.
               Effect.onError((cause) =>
-                releaseEntry(
-                  Cause.hasInterruptsOnly(cause)
-                    ? {
-                        providerSessionId: input.providerSessionId,
-                        reason: "manual_shutdown",
-                        detail: "The provider session start was interrupted.",
-                      }
-                    : {
-                        providerSessionId: input.providerSessionId,
-                        reason: "runtime_error",
-                        detail: "Failed to persist the provider-session attachment.",
-                      },
-                ).pipe(logReleaseFailure(input.providerSessionId)),
+                published
+                  ? releaseEntry(
+                      Cause.hasInterruptsOnly(cause)
+                        ? {
+                            providerSessionId: input.providerSessionId,
+                            reason: "manual_shutdown",
+                            detail: "The provider session start was interrupted.",
+                          }
+                        : {
+                            providerSessionId: input.providerSessionId,
+                            reason: "runtime_error",
+                            detail: "Failed to initialize the opened provider session.",
+                          },
+                    ).pipe(logReleaseFailure(input.providerSessionId))
+                  : cleanupUnpublishedOpen(),
               ),
             );
-            return exposedRuntime;
           }),
         );
 
