@@ -9759,3 +9759,4 @@ b5d79cfb35	take	Anchor timeline at last user message as images load (mediaSizes 
 acdc69d7a0	take	Migrate remaining server domain and benchmark tests off allowlist preserving 55 Onicode tests and Onicode allowlist entries
 f8a05dd285	take	Guard waiting settle scripts with PendingSettleScripts.isPersisted preserving service tag
 db9506a781	take	Format compaction token counts in app locale (wired into classic RN threadActivity)
+d0e96085c3	skip	Removed apps/mobile-nitro only; classic RN threadGroupActions.ts already received icon preservation in #4015
