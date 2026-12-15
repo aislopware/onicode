@@ -5,6 +5,12 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  type AuthAccessTokenResult,
+  type AuthClientMetadata,
+  type AuthEnvironmentScope,
+  AuthStandardClientScopes,
   CLIENT_SETTINGS_SYNC,
   EnvironmentId,
   type ExecutionEnvironmentPlatform,
@@ -13,6 +19,15 @@ import {
   McpServerProjectOverride,
   type MemoryScopeId,
   PluginError,
+  PROFILE_SYNC_CAPABILITY_PERSISTENT_V1,
+  PROFILE_SYNC_CLIENT_INSTALL_ID_PATTERN,
+  PROFILE_SYNC_CLIENT_PREF_KEY_PATTERN,
+  PROFILE_SYNC_CLIENT_PREF_MAX_KEYS,
+  PROFILE_SYNC_CLIENT_PREF_MAX_TOTAL_BYTES,
+  PROFILE_SYNC_CLIENT_PREF_MAX_VALUE_BYTES,
+  PROFILE_SYNC_CLIENT_PREF_SECURITY_DENYLIST,
+  PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
+  PROFILE_SYNC_SESSION_VOUCHER_TTL_MS,
   ProfileId,
   type ProfileJoinAdmitInput,
   type ProfileJoinBundle,
@@ -22,11 +37,25 @@ import {
   ProfileReplicaId,
   type ProfileSyncAttentionItem,
   type ProfileSyncAttentionKind,
+  type ProfileSyncClientPrefV2Entry,
+  type ProfileSyncClientPrefsEvent,
   type ProfileSyncCoverage,
   ProfileSyncError,
+  type ProfileSyncListMemberDigestsResult,
+  ProfileSyncMemberDigest,
+  type ProfileSyncMemberProviderReadiness,
   type ProfileSyncMemberSummary,
   type ProfileSyncPendingApproval,
+  type ProfileSyncReadClientPrefsV2Input,
+  type ProfileSyncReadClientPrefsV2Result,
+  type ProfileSyncSessionVoucher,
   type ProfileSyncStatus,
+  type ProfileSyncSubscribeClientPrefsInput,
+  type ProfileSyncVouchClientSessionInput,
+  type ProfileSyncVouchClientSessionResult,
+  type ProfileSyncVouchExchangeInput,
+  type ProfileSyncWriteClientPrefsV2Input,
+  type ProfileSyncWriteClientPrefsV2Result,
   type ProjectId,
   PROJECT_SCOPED_SYNC_RULES,
   ProjectScript,
@@ -35,14 +64,15 @@ import {
   type RepositoryIdentity,
   type ScheduledTaskId,
   SERVER_SETTINGS_SYNC,
+  type ServerDirectEndpoint,
   type ServerSettings,
   SkillsError,
   isManagedSettingPath,
   managedCapabilityDenial,
   managedSyncMaxPluginBundleBytes,
-  PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { isTailnetHost } from "@onicode/shared/hostClassification";
 import { extractPromotableRepoOverrides } from "@onicode/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -56,14 +86,17 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../environmentTheme.ts";
 import * as InstructionsService from "../instructions/InstructionsService.ts";
@@ -78,6 +111,7 @@ import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as RepoBindings from "../persistence/RepoBindings.ts";
 import * as PluginService from "../plugins/PluginService.ts";
+import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { unmanagedSettings } from "../policy/managedSettings.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -85,6 +119,7 @@ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.t
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as SkillStore from "../skills/SkillStore.ts";
+import { isLoopbackHost, isPrivateNetworkAddress } from "../startupAccess.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as WorkflowTriggerControl from "../workflows/workflowTriggerControl.ts";
 import {
@@ -110,6 +145,10 @@ import {
   parseRaw32PublicKey,
   ProfileCrypto,
   ProfileCryptoError,
+  sha256Hex,
+  signSessionVoucher,
+  tryBase64ToBytes,
+  verifySessionVoucher,
   type MemberKeyPair,
 } from "./ProfileCrypto.ts";
 import {
@@ -241,6 +280,154 @@ const REPO_IDENTITY_CACHE_TTL_MS = 60_000;
 const REPO_IDENTITY_CACHE_MAX_ENTRIES = 256;
 const COVERAGE_MEMORY_CACHE_TTL_MS = 60_000;
 const IDLE_COVERAGE_EMIT_INTERVAL_MS = 5 * 60_000;
+const CLIENT_PREF_NAMESPACE = "client-pref";
+const CLIENT_DEVICE_NAMESPACE = "client-device";
+const MEMBER_DIGEST_NAMESPACE = "member-digest";
+const CLIENT_PREF_STREAM_NAMESPACES: ReadonlySet<string> = new Set([
+  "client",
+  CLIENT_PREF_NAMESPACE,
+  CLIENT_DEVICE_NAMESPACE,
+  "theme",
+  "keybinding",
+]);
+const CLIENT_PREF_VALUE_NAMESPACES: ReadonlySet<string> = new Set([
+  "client",
+  CLIENT_PREF_NAMESPACE,
+  CLIENT_DEVICE_NAMESPACE,
+]);
+const EXPLICIT_ORIGINS_DECISION_KIND = "explicit_origins";
+const decodeExplicitOriginsJson = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+const CLIENT_PREF_DENYLIST_LOWER_SET: ReadonlySet<string> = new Set<string>(
+  PROFILE_SYNC_CLIENT_PREF_SECURITY_DENYLIST.map((entry) => entry.toLowerCase()),
+);
+const FORBIDDEN_CLIENT_PREF_SEGMENTS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+const PROFILE_SYNC_CLIENT_PREF_MAX_BATCH = 256;
+const PROFILE_SYNC_VOUCHABLE_SCOPES: ReadonlyArray<AuthEnvironmentScope> =
+  AuthStandardClientScopes.filter(
+    (scope) => scope !== AuthAccessWriteScope && scope !== AuthAccessReadScope,
+  );
+const DIRECT_NUDGE_COALESCE_MS = 50;
+const RELAY_PUSH_DEBOUNCE_MS = 2_000;
+const PROFILE_VOUCH_SESSION_SUBJECT_PREFIX = EnvironmentAuth.PROFILE_VOUCH_SESSION_SUBJECT_PREFIX;
+const VOUCH_NONCE_DECISION_KIND = "vouch_nonce";
+const VOUCH_MAX_CLOCK_SKEW_MS = 60_000;
+const VOUCH_CLIENT_LABEL_MAX_LENGTH = 80;
+const MAX_CONVERGENCE_SAMPLE_MS = 60_000;
+
+function normalizePeerLinkHttpOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return null;
+  }
+}
+
+function isUnspecifiedAddress(host: string): boolean {
+  return host === "0.0.0.0" || host.startsWith("0.") || host === "::" || host === "0:0:0:0:0:0:0:0";
+}
+
+function normalizeAdvertisableOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    if (parsed.username !== "" || parsed.password !== "") {
+      return null;
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname.length === 0 || isLoopbackHost(hostname)) {
+      return null;
+    }
+    const strippedHost =
+      hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+    if (isUnspecifiedAddress(strippedHost)) {
+      return null;
+    }
+    // Check `.ts.net` before `isTailnetHost` so MagicDNS hostnames strictly require HTTPS.
+    if (strippedHost.endsWith(".ts.net")) {
+      return parsed.protocol === "https:" ? `${parsed.protocol}//${parsed.host}` : null;
+    }
+    if (!isTailnetHost(strippedHost) && !isPrivateNetworkAddress(strippedHost)) {
+      return null;
+    }
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return null;
+  }
+}
+
+function rankOriginUrl(origin: string): number {
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    const stripped = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+    const isHttps = parsed.protocol === "https:";
+    if (isHttps && stripped.endsWith(".ts.net")) return 0;
+    if (isHttps) return 1;
+    if (isTailnetHost(stripped)) return 2;
+    if (isPrivateNetworkAddress(stripped)) return 3;
+    return 4;
+  } catch {
+    return 5;
+  }
+}
+
+function isDeniedClientPrefKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (CLIENT_PREF_DENYLIST_LOWER_SET.has(lower) || FORBIDDEN_CLIENT_PREF_SEGMENTS.has(lower)) {
+    return true;
+  }
+  const segments = lower.split(/[/:.]/);
+  for (const segment of segments) {
+    if (
+      CLIENT_PREF_DENYLIST_LOWER_SET.has(segment) ||
+      FORBIDDEN_CLIENT_PREF_SEGMENTS.has(segment)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function setOwnRecordProperty<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
+function validateClientPrefKey(key: string): string | null {
+  if (!PROFILE_SYNC_CLIENT_PREF_KEY_PATTERN.test(key)) {
+    return `Invalid client preference key "${key}".`;
+  }
+  if (key.startsWith("/") || key.endsWith("/") || key.includes("..")) {
+    return `Invalid client preference key "${key}".`;
+  }
+  if (isDeniedClientPrefKey(key)) {
+    return `Client preference "${key}" is security-restricted and cannot be synced.`;
+  }
+  return null;
+}
+
+function comparePrefHlc(
+  left: { readonly hlcWall: number; readonly hlcCnt: number; readonly originMemberId: string },
+  right: { readonly hlcWall: number; readonly hlcCnt: number; readonly originMemberId: string },
+): number {
+  if (left.hlcWall !== right.hlcWall) return left.hlcWall - right.hlcWall;
+  if (left.hlcCnt !== right.hlcCnt) return left.hlcCnt - right.hlcCnt;
+  return compareLex(left.originMemberId, right.originMemberId);
+}
 
 // Tight tally helper sharing the enclosing ProfileSync authoring span.
 const countAuthoredItems = Effect.fnUntraced(function* (
@@ -511,6 +698,17 @@ export interface ProfileSyncServiceOptions {
   readonly label?: string;
   readonly platform?: ExecutionEnvironmentPlatform;
   readonly dialStream?: (url: string) => Effect.Effect<SyncByteStream, ProfileTransportError>;
+  readonly dialPersistentStream?: (
+    url: string,
+  ) => Effect.Effect<SyncByteStream, ProfileTransportError>;
+  readonly persistentEnabled?: boolean;
+  readonly plannedReconnectMs?: number;
+  readonly keepaliveIntervalMs?: number;
+  readonly higherIdDialGraceMs?: number;
+  readonly resolveDirectOrigins?: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+  readonly resolveProviderReadiness?: (
+    settings: ServerSettings,
+  ) => Effect.Effect<ReadonlyArray<ProfileSyncMemberProviderReadiness>>;
   readonly hooks?: ProjectorStoreHooks;
   readonly shadowedNatives?: () => Effect.Effect<ReadonlyMap<string, NativeShadowState>>;
   readonly readRawUserSettings?: () => Effect.Effect<Readonly<Record<string, unknown>> | undefined>;
@@ -756,6 +954,33 @@ export interface ProfileSyncServiceShape {
   readonly writeClientPrefs: (input: {
     readonly entries: Readonly<Record<string, unknown>>;
   }) => Effect.Effect<{ readonly writtenKeys: ReadonlyArray<string> }, ProfileSyncError>;
+  readonly readClientPrefsV2: (
+    input?: ProfileSyncReadClientPrefsV2Input,
+  ) => Effect.Effect<ProfileSyncReadClientPrefsV2Result, ProfileSyncError>;
+  readonly writeClientPrefsV2: (
+    input: ProfileSyncWriteClientPrefsV2Input,
+  ) => Effect.Effect<ProfileSyncWriteClientPrefsV2Result, ProfileSyncError>;
+  readonly subscribeClientPrefs: (
+    input?: ProfileSyncSubscribeClientPrefsInput,
+  ) => Stream.Stream<ProfileSyncClientPrefsEvent, ProfileSyncError>;
+  readonly listMemberDigests: () => Effect.Effect<
+    ProfileSyncListMemberDigestsResult,
+    ProfileSyncError
+  >;
+  readonly refreshSelfOrigins: (options?: {
+    readonly fullResolve?: boolean;
+  }) => Effect.Effect<{ readonly updated: boolean; readonly origins: ReadonlyArray<string> }>;
+  readonly vouchClientSession: (
+    input: ProfileSyncVouchClientSessionInput,
+    caller: {
+      readonly sessionId?: string;
+      readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+    },
+  ) => Effect.Effect<ProfileSyncVouchClientSessionResult, ProfileSyncError>;
+  readonly redeemSessionVoucher: (
+    input: ProfileSyncVouchExchangeInput,
+    options?: { readonly derivedClient?: AuthClientMetadata },
+  ) => Effect.Effect<AuthAccessTokenResult, ProfileSyncError>;
 
   readonly exportBackup: (input: {
     readonly passphrase: string;
@@ -1040,7 +1265,7 @@ function clearFileSqliteRelayTables(dbPath: string): void {
 export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function* (
   options: ProfileSyncServiceOptions = {},
 ) {
-  const ledger = yield* ProfileLedger;
+  const rawLedger = yield* ProfileLedger;
   const crypto = yield* ProfileCrypto;
 
   const managedPolicyOpt = yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy);
@@ -1049,6 +1274,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     ServerSettingsService.ServerSettingsService,
   );
   const serverEnvOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const directEndpointsOpt = yield* Effect.serviceOption(DirectEndpoints.DirectEndpoints);
   const secretStoreOpt = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
   const envAuthOpt = yield* Effect.serviceOption(EnvironmentAuth.EnvironmentAuth);
   const peerLinksOpt = yield* Effect.serviceOption(PeerLinks.PeerLinks);
@@ -1104,6 +1330,24 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const applyingProjectionRef = yield* Ref.make(false);
   const projectionSemaphore = yield* Semaphore.make(1);
   const publishSemaphore = yield* Semaphore.make(1);
+  const vouchNonceSemaphore = yield* Semaphore.make(1);
+  const relayPushSemaphore = yield* Semaphore.make(1);
+  const clientPrefsPubSub = yield* PubSub.sliding<{
+    readonly namespaces: ReadonlyArray<string>;
+    readonly feedSeq: number;
+  }>(64);
+  const directNudgeStateRef = yield* Ref.make<{
+    readonly activeToken: symbol | null;
+    readonly dirty: boolean;
+  }>({ activeToken: null, dirty: false });
+  const directNudgeFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
+  const relayPushStateRef = yield* Ref.make<{
+    readonly activeToken: symbol | null;
+    readonly dirty: boolean;
+  }>({ activeToken: null, dirty: false });
+  const relayPushFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
+  const explicitOriginsRef = yield* Ref.make<ReadonlyArray<string>>([]);
+  const explicitOriginsLoadedProfileIdRef = yield* Ref.make<ProfileId | null>(null);
   const inboundDirtyRef = yield* Ref.make(false);
   const inboundSyncCompletedSinceJoinRef = yield* Ref.make(false);
   const coalescedProjectionScheduledRef = yield* Ref.make(false);
@@ -1182,6 +1426,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const duplicateReplicaIds = new Set<string>();
   const duplicateMemberIds = new Set<string>();
   const clockOrEquivocationAlarmMemberIds = new Set<string>();
+  const revokedVouchedMembers = new Set<ProfileMemberId>();
   let cachedDialer: { readonly profileId: ProfileId; readonly dialer: ProfileDialer } | null = null;
   let cachedRelay: {
     readonly profileId: ProfileId;
@@ -1190,16 +1435,284 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     readonly sync: ProfileRelaySync;
   } | null = null;
 
+  const emitClientPrefsChanged = Effect.fnUntraced(function* (namespaces: ReadonlyArray<string>) {
+    const filtered = [...new Set(namespaces)].filter((ns) => CLIENT_PREF_STREAM_NAMESPACES.has(ns));
+    if (filtered.length === 0) return;
+    const profile = yield* rawLedger.getProfile().pipe(Effect.orElseSucceed(() => null));
+    const feedSeq = profile !== null ? Math.max(0, profile.nextFeedSeq - 1) : 0;
+    yield* PubSub.publish(clientPrefsPubSub, { namespaces: filtered, feedSeq }).pipe(Effect.ignore);
+  });
+
+  const closeMemberSessions = Effect.fnUntraced(function* (
+    memberId: ProfileMemberId,
+    code: number,
+    reason: string,
+  ) {
+    for (const session of sessionRegistry.getMemberSessions(memberId)) {
+      sessionRegistry.unregister(session.sessionId);
+      if (session.close !== undefined) {
+        yield* session.close(code, reason).pipe(Effect.ignore);
+      }
+    }
+  });
+
+  const closeAllRegistrySessions = Effect.fnUntraced(function* (code: number, reason: string) {
+    for (const session of sessionRegistry.listActive()) {
+      sessionRegistry.unregister(session.sessionId);
+      if (session.close !== undefined) {
+        yield* session.close(code, reason).pipe(Effect.ignore);
+      }
+    }
+  });
+
+  const scheduleDirectNudge = Effect.fnUntraced(function* () {
+    const activeSessions = sessionRegistry.listActive();
+    if (
+      !activeSessions.some(
+        (session) => session.mode === "persistent" && session.sendNudge !== undefined,
+      )
+    ) {
+      return;
+    }
+    const token = yield* Ref.modify(directNudgeStateRef, (state) => {
+      if (state.activeToken !== null) {
+        return [null, { activeToken: state.activeToken, dirty: true }] as const;
+      }
+      const nextToken = Symbol("directNudge");
+      return [nextToken, { activeToken: nextToken, dirty: true }] as const;
+    });
+    if (token === null) return;
+
+    const flushLoop = Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(Duration.millis(DIRECT_NUDGE_COALESCE_MS));
+        const shouldRun = yield* Ref.modify(directNudgeStateRef, (state) =>
+          state.activeToken === token && state.dirty
+            ? ([true, { activeToken: token, dirty: false }] as const)
+            : ([
+                false,
+                state.activeToken === token ? { activeToken: null, dirty: false } : state,
+              ] as const),
+        );
+        if (!shouldRun) return;
+        const profile = yield* rawLedger.getProfile().pipe(Effect.orElseSucceed(() => null));
+        if (profile !== null) {
+          const memberEntries = yield* rawLedger
+            .listEntries(MEMBER_NAMESPACE)
+            .pipe(Effect.orElseSucceed(() => []));
+          const localDecisions = yield* rawLedger
+            .listLocalDecisions()
+            .pipe(Effect.orElseSucceed(() => []));
+          const roster = resolveRoster(memberEntries, profile.founderMemberId, localDecisions);
+          const feedSeq = Math.max(0, profile.nextFeedSeq - 1);
+          for (const session of sessionRegistry.listActive()) {
+            if (!roster.activeMembers.has(session.memberId)) {
+              sessionRegistry.unregister(session.sessionId);
+              if (session.close !== undefined) {
+                yield* session.close(4003, "member_removed").pipe(Effect.ignore);
+              }
+              continue;
+            }
+            if (session.mode === "persistent" && session.sendNudge !== undefined) {
+              yield* session.sendNudge(feedSeq).pipe(Effect.ignore);
+            }
+          }
+        }
+        const continueLoop = yield* Ref.modify(directNudgeStateRef, (state) => {
+          if (state.activeToken !== token) return [false, state] as const;
+          if (state.dirty) return [true, { activeToken: token, dirty: true }] as const;
+          return [false, { activeToken: null, dirty: false }] as const;
+        });
+        if (!continueLoop) return;
+      }
+    });
+
+    const task = flushLoop.pipe(
+      Effect.ensuring(
+        Ref.modify(directNudgeStateRef, (state) =>
+          state.activeToken === token
+            ? ([true, { activeToken: null, dirty: false }] as const)
+            : ([false, state] as const),
+        ).pipe(
+          Effect.flatMap((owned) => (owned ? Ref.set(directNudgeFiberRef, null) : Effect.void)),
+        ),
+      ),
+      Effect.ignore,
+    );
+
+    const fiber = Option.isSome(scopeOpt)
+      ? yield* task.pipe(Effect.forkIn(scopeOpt.value))
+      : yield* Effect.forkDetach(task);
+    yield* Ref.set(directNudgeFiberRef, fiber);
+  });
+
+  const scheduleDebouncedRelayPush = Effect.fnUntraced(function* () {
+    if (cachedRelay === null) return;
+    const token = yield* Ref.modify(relayPushStateRef, (state) => {
+      if (state.activeToken !== null) {
+        return [null, { activeToken: state.activeToken, dirty: true }] as const;
+      }
+      const nextToken = Symbol("relayPush");
+      return [nextToken, { activeToken: nextToken, dirty: true }] as const;
+    });
+    if (token === null) return;
+
+    const flushLoop = Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(Duration.millis(RELAY_PUSH_DEBOUNCE_MS));
+        const shouldRun = yield* Ref.modify(relayPushStateRef, (state) =>
+          state.activeToken === token && state.dirty
+            ? ([true, { activeToken: token, dirty: false }] as const)
+            : ([
+                false,
+                state.activeToken === token ? { activeToken: null, dirty: false } : state,
+              ] as const),
+        );
+        if (!shouldRun) return;
+        const active = cachedRelay;
+        if (active !== null) {
+          const profile = yield* rawLedger.getProfile().pipe(Effect.orElseSucceed(() => null));
+          if (profile !== null && profile.profileId === active.profileId) {
+            const selfEntry = yield* rawLedger
+              .getEntry(MEMBER_NAMESPACE, memberSelfKey(profile.memberId))
+              .pipe(Effect.orElseSucceed(() => null));
+            const selfPayload = selfEntry !== null ? decodeEntryJsonPayload(selfEntry.value) : null;
+            const alwaysOn = isRecord(selfPayload) && selfPayload.alwaysOn === true;
+            yield* relayPushSemaphore
+              .withPermits(1)(
+                Effect.gen(function* () {
+                  const nowMs = yield* Clock.currentTimeMillis;
+                  yield* active.sync.pushToRelay({ nowMs, alwaysOn });
+                }),
+              )
+              .pipe(Effect.ignore);
+          }
+        }
+        const continueLoop = yield* Ref.modify(relayPushStateRef, (state) => {
+          if (state.activeToken !== token) return [false, state] as const;
+          if (state.dirty) return [true, { activeToken: token, dirty: true }] as const;
+          return [false, { activeToken: null, dirty: false }] as const;
+        });
+        if (!continueLoop) return;
+      }
+    });
+
+    const task = flushLoop.pipe(
+      Effect.ensuring(
+        Ref.modify(relayPushStateRef, (state) =>
+          state.activeToken === token
+            ? ([true, { activeToken: null, dirty: false }] as const)
+            : ([false, state] as const),
+        ).pipe(Effect.flatMap((owned) => (owned ? Ref.set(relayPushFiberRef, null) : Effect.void))),
+      ),
+      Effect.ignore,
+    );
+    const fiber = Option.isSome(scopeOpt)
+      ? yield* task.pipe(Effect.forkIn(scopeOpt.value))
+      : yield* Effect.forkDetach(task);
+    yield* Ref.set(relayPushFiberRef, fiber);
+  });
+
+  const ledger: ProfileLedger["Service"] = {
+    ...rawLedger,
+    authorEntry: (input) =>
+      rawLedger
+        .authorEntry(input)
+        .pipe(
+          Effect.tap(() =>
+            Effect.all([
+              scheduleDirectNudge(),
+              scheduleDebouncedRelayPush(),
+              emitClientPrefsChanged([input.ns]),
+            ]).pipe(Effect.asVoid),
+          ),
+        ),
+    authorBatch: (input) =>
+      rawLedger
+        .authorBatch(input)
+        .pipe(
+          Effect.tap((entries) =>
+            entries.length === 0
+              ? Effect.void
+              : Effect.all([
+                  scheduleDirectNudge(),
+                  scheduleDebouncedRelayPush(),
+                  emitClientPrefsChanged(entries.map((entry) => entry.ns)),
+                ]).pipe(Effect.asVoid),
+          ),
+        ),
+    removeMemberAtomic: (input) =>
+      rawLedger
+        .removeMemberAtomic(input)
+        .pipe(
+          Effect.tap(() =>
+            Effect.all([scheduleDirectNudge(), scheduleDebouncedRelayPush()]).pipe(Effect.asVoid),
+          ),
+        ),
+    mergeEntry: (entry, mergeOpts) =>
+      rawLedger
+        .mergeEntry(entry, mergeOpts)
+        .pipe(
+          Effect.tap((outcome) =>
+            outcome.outcome === "applied" ? emitClientPrefsChanged([entry.ns]) : Effect.void,
+          ),
+        ),
+    mergeBatch: (entries, mergeOpts) =>
+      rawLedger.mergeBatch(entries, mergeOpts).pipe(
+        Effect.tap((outcomes) => {
+          const appliedNamespaces: Array<string> = [];
+          for (let index = 0; index < outcomes.length; index += 1) {
+            if (outcomes[index]?.outcome === "applied") {
+              const entry = entries[index];
+              if (entry !== undefined) appliedNamespaces.push(entry.ns);
+            }
+          }
+          return appliedNamespaces.length > 0
+            ? emitClientPrefsChanged(appliedNamespaces)
+            : Effect.void;
+        }),
+      ),
+    applyWithdrawWithReplacements: (withdrawal, withdrawOpts) =>
+      rawLedger
+        .applyWithdrawWithReplacements(withdrawal, withdrawOpts)
+        .pipe(
+          Effect.tap((result) =>
+            result.applied && result.appliedReplacements.length > 0
+              ? emitClientPrefsChanged(result.appliedReplacements.map((entry) => entry.ns))
+              : Effect.void,
+          ),
+        ),
+  };
+
   const stopCoalescedProjectionFiber = Effect.fnUntraced(function* () {
     const fiber = yield* Ref.getAndSet(coalescedProjectionFiberRef, null);
     yield* Ref.set(coalescedProjectionScheduledRef, false);
     if (fiber !== null) {
       yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
     }
+    const nudgeFiber = yield* Ref.getAndSet(directNudgeFiberRef, null);
+    yield* Ref.set(directNudgeStateRef, { activeToken: null, dirty: false });
+    if (nudgeFiber !== null) {
+      yield* Fiber.interrupt(nudgeFiber).pipe(Effect.ignore);
+    }
+    const relayFiber = yield* Ref.getAndSet(relayPushFiberRef, null);
+    yield* Ref.set(relayPushStateRef, { activeToken: null, dirty: false });
+    if (relayFiber !== null) {
+      yield* Fiber.interrupt(relayFiber).pipe(Effect.ignore);
+    }
+    if (cachedDialer !== null) {
+      yield* cachedDialer.dialer.stopPersistentSessions().pipe(Effect.ignore);
+    }
+    yield* closeAllRegistrySessions(1000, "service_shutdown");
   });
 
   if (Option.isSome(scopeOpt)) {
-    yield* Scope.addFinalizer(scopeOpt.value, stopCoalescedProjectionFiber());
+    yield* Scope.addFinalizer(
+      scopeOpt.value,
+      stopCoalescedProjectionFiber().pipe(
+        Effect.andThen(PubSub.shutdown(clientPrefsPubSub).pipe(Effect.ignore)),
+      ),
+    );
   }
 
   const isSyncDisabledByPolicy = () =>
@@ -1244,16 +1757,16 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     let environmentId = options.environmentId;
     let label = options.label;
     let platform = options.platform;
+    let alwaysOn: boolean | undefined;
 
     if (Option.isSome(serverEnvOpt)) {
       if (environmentId === undefined) {
         environmentId = yield* serverEnvOpt.value.getEnvironmentId;
       }
-      if (label === undefined || platform === undefined) {
-        const descriptor = yield* serverEnvOpt.value.getDescriptor;
-        label = label ?? descriptor.label;
-        platform = platform ?? descriptor.platform;
-      }
+      const descriptor = yield* serverEnvOpt.value.getDescriptor;
+      label = label ?? descriptor.label;
+      platform = platform ?? descriptor.platform;
+      alwaysOn = descriptor.alwaysOn;
     }
 
     return {
@@ -1263,7 +1776,80 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         os: mapPlatformOs(hostPlatform),
         arch: mapPlatformArch(hostArch),
       },
+      ...(alwaysOn !== undefined ? { alwaysOn } : {}),
     };
+  });
+
+  const resolveAdvertisableOrigins = Effect.fn("ProfileSync.resolveAdvertisableOrigins")(function* (
+    useFullResolve = false,
+  ) {
+    let endpoints: ReadonlyArray<ServerDirectEndpoint> = [];
+    let hasSource = false;
+    if (options.resolveDirectOrigins !== undefined) {
+      hasSource = true;
+      endpoints = yield* options
+        .resolveDirectOrigins()
+        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ServerDirectEndpoint>));
+    } else if (Option.isSome(directEndpointsOpt)) {
+      hasSource = true;
+      endpoints = yield* (
+        useFullResolve
+          ? directEndpointsOpt.value.resolve()
+          : directEndpointsOpt.value.resolveAvailable()
+      ).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ServerDirectEndpoint>));
+    }
+
+    const ranked: Array<{ readonly rank: number; readonly origin: string }> = [];
+    const seen = new Set<string>();
+    for (const endpoint of endpoints) {
+      const normalized = normalizeAdvertisableOrigin(endpoint.httpBaseUrl);
+      if (normalized === null || seen.has(normalized)) continue;
+      seen.add(normalized);
+      const isHttps = normalized.startsWith("https://");
+      const rank = endpoint.kind === "tailnet" && isHttps ? 0 : endpoint.kind === "tailnet" ? 1 : 2;
+      ranked.push({ rank, origin: normalized });
+    }
+    ranked.sort((left, right) => left.rank - right.rank || compareLex(left.origin, right.origin));
+    return {
+      hasSource,
+      origins: ranked.map((item) => item.origin),
+    };
+  });
+
+  const revokeVouchedSessionsForMember = Effect.fn("ProfileSync.revokeVouchedSessionsForMember")(
+    function* (memberId: ProfileMemberId) {
+      if (Option.isNone(envAuthOpt)) return { revokedCount: 0, ok: true };
+      const listRes = yield* Effect.result(envAuthOpt.value.listSessions());
+      if (listRes._tag === "Failure") return { revokedCount: 0, ok: false };
+      const prefix = `${PROFILE_VOUCH_SESSION_SUBJECT_PREFIX}${memberId}`;
+      let revokedCount = 0;
+      let allOk = true;
+      for (const session of listRes.success) {
+        if (session.subject === prefix || session.subject.startsWith(`${prefix}:`)) {
+          const revokeRes = yield* Effect.result(envAuthOpt.value.revokeSession(session.sessionId));
+          if (revokeRes._tag === "Failure") {
+            allOk = false;
+          } else if (revokeRes.success) {
+            revokedCount += 1;
+          }
+        }
+      }
+      return { revokedCount, ok: allOk };
+    },
+  );
+
+  const pruneExpiredVouchNonces = Effect.fnUntraced(function* (nowMs: number) {
+    const decisions = yield* ledger
+      .listLocalDecisions(VOUCH_NONCE_DECISION_KIND)
+      .pipe(Effect.orElseSucceed(() => []));
+    for (const row of decisions) {
+      const expiresAtMs = Number(row.decision);
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs + VOUCH_MAX_CLOCK_SKEW_MS < nowMs) {
+        yield* ledger
+          .deleteLocalDecision(VOUCH_NONCE_DECISION_KIND, row.targetId)
+          .pipe(Effect.ignore);
+      }
+    }
   });
 
   const readRawUserSettings = Effect.fn("ProfileSync.readRawUserSettings")(function* () {
@@ -2721,17 +3307,43 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return appliedCount;
   });
 
+  const enforceRosterRemovals = Effect.fnUntraced(function* (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+    enforceOpts?: { readonly skipPurge?: boolean },
+  ) {
+    for (const excludedId of [
+      ...ctx.roster.removedMembers,
+      ...ctx.roster.unkeptChildren,
+      ...ctx.roster.disputedMembers,
+    ]) {
+      yield* closeMemberSessions(excludedId, 4003, "member_removed");
+    }
+    for (const excludedId of [...ctx.roster.removedMembers, ...ctx.roster.unkeptChildren]) {
+      if (enforceOpts?.skipPurge !== true) {
+        yield* ledger.purgeRemovedOriginEntries(excludedId).pipe(Effect.ignore);
+      }
+      if (!revokedVouchedMembers.has(excludedId)) {
+        const res = yield* revokeVouchedSessionsForMember(excludedId).pipe(
+          Effect.orElseSucceed(() => ({ revokedCount: 0, ok: false })),
+        );
+        if (res.ok) {
+          revokedVouchedMembers.add(excludedId);
+        }
+      }
+    }
+  });
+
   const projectAfterInboundMerge = Effect.fn("ProfileSync.projectAfterInboundMerge")(function* () {
     const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
     if (ctx === null) return;
-    for (const excludedId of [...ctx.roster.removedMembers, ...ctx.roster.unkeptChildren]) {
-      yield* ledger.purgeRemovedOriginEntries(excludedId).pipe(Effect.ignore);
-    }
+    yield* enforceRosterRemovals(ctx);
     yield* runProjection(ctx).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Failed to project inbound profile sync entries", { error }),
       ),
     );
+    yield* publishLocalMemberDigest(ctx).pipe(Effect.ignore);
+    yield* ensurePersistentPeersIfActive(ctx).pipe(Effect.ignore);
     const nowIso = isoFromMs(yield* Clock.currentTimeMillis);
     yield* Ref.set(lastReconciledAtRef, nowIso);
   });
@@ -2775,6 +3387,34 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(coalescedProjectionFiberRef, fiber);
   });
 
+  const handleLiveSyncUpdate = Effect.fn("ProfileSync.onLiveSyncUpdate")(function* (event: {
+    readonly peerMemberId: ProfileMemberId;
+    readonly maxEntryHlcWallMs: number | null;
+  }) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    lastSyncedAtByMember.set(event.peerMemberId, isoFromMs(nowMs));
+    if (!lastTransportByMember.has(event.peerMemberId)) {
+      lastTransportByMember.set(event.peerMemberId, "direct");
+    }
+    yield* Ref.set(inboundSyncCompletedSinceJoinRef, true);
+    if (event.maxEntryHlcWallMs !== null) {
+      const profile = yield* rawLedger.getProfile().pipe(Effect.orElseSucceed(() => null));
+      const deltaMs = nowMs - event.maxEntryHlcWallMs;
+      if (profile?.clockState === "ok" && deltaMs >= 0 && deltaMs <= MAX_CONVERGENCE_SAMPLE_MS) {
+        const transport =
+          lastTransportByMember.get(event.peerMemberId) === "ssh"
+            ? "ssh_offer"
+            : lastTransportByMember.get(event.peerMemberId) === "pipe"
+              ? "blind_pipe"
+              : "direct";
+        yield* FeatureMetrics.sample(FeatureMetrics.profileSyncConvergenceMs, deltaMs, {
+          transport,
+        });
+      }
+    }
+    yield* scheduleCoalescedInboundProjection();
+  });
+
   const buildSessionOptions = (): SyncSessionOptions => ({
     clockTracker,
     sessionRegistry,
@@ -2786,10 +3426,297 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     onClockReport: (report) => {
       clockTracker.recordReport(report);
     },
+    onLiveSyncUpdate: handleLiveSyncUpdate,
     maxBlobBytes: managedSyncMaxPluginBundleBytes(
       policySummary,
       PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
     ),
+  });
+
+  const resolvePeerLinkExtraUrls = Effect.fn("ProfileSync.resolvePeerLinkExtraUrls")(function* (
+    _memberId: ProfileMemberId,
+    environmentId: EnvironmentId,
+  ) {
+    if (Option.isNone(peerLinksOpt)) return [] as ReadonlyArray<string>;
+    const linkOpt = yield* peerLinksOpt.value
+      .get(environmentId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(linkOpt)) return [] as ReadonlyArray<string>;
+    const urls: Array<string> = [];
+    for (const rawUrl of linkOpt.value.urls) {
+      const normalized = normalizePeerLinkHttpOrigin(rawUrl);
+      if (normalized !== null && !urls.includes(normalized)) {
+        urls.push(normalized);
+      }
+    }
+    return urls as ReadonlyArray<string>;
+  });
+
+  const handlePersistentConnected = Effect.fn("ProfileSync.onPersistentConnected")(function* ({
+    memberId,
+    url,
+    result,
+  }: {
+    readonly memberId: ProfileMemberId;
+    readonly url: string;
+    readonly result: {
+      readonly mergedEntries: number;
+      readonly appliedWithdrawals: number;
+      readonly syncedBlobs: number;
+    };
+  }) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const offeredUrls = new Set((yield* offerRoutes.listRoutes(nowMs)).map((route) => route.url));
+    const isSshOffer = offeredUrls.has(url);
+    lastSyncedAtByMember.set(memberId, isoFromMs(nowMs));
+    lastTransportByMember.set(memberId, isSshOffer ? "ssh" : "direct");
+    yield* Ref.set(inboundSyncCompletedSinceJoinRef, true);
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+      transport: isSshOffer ? "ssh_offer" : "direct",
+      outcome: "ok",
+    });
+    if (result.mergedEntries > 0 || result.appliedWithdrawals > 0 || result.syncedBlobs > 0) {
+      yield* scheduleCoalescedInboundProjection();
+    }
+  });
+
+  const ensureDialer: (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+  ) => Effect.Effect<ProfileDialer> = Effect.fnUntraced(function* (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+  ) {
+    if (cachedDialer === null || cachedDialer.profileId !== ctx.profile.profileId) {
+      if (cachedDialer !== null) {
+        yield* cachedDialer.dialer.stopPersistentSessions().pipe(Effect.ignore);
+        yield* closeAllRegistrySessions(1000, "profile_changed");
+      }
+      const persistentEnabled =
+        options.persistentEnabled ??
+        (options.dialStream === undefined || options.dialPersistentStream !== undefined);
+      cachedDialer = {
+        profileId: ctx.profile.profileId,
+        dialer: createProfileDialer({
+          ledger,
+          keys: ctx.keys,
+          offerRoutes,
+          sessionOptions: buildSessionOptions(),
+          ...(options.dialStream !== undefined ? { dialStream: options.dialStream } : {}),
+          ...(options.dialPersistentStream !== undefined
+            ? { dialPersistentStream: options.dialPersistentStream }
+            : {}),
+          persistentEnabled,
+          ...(options.plannedReconnectMs !== undefined
+            ? { plannedReconnectMs: options.plannedReconnectMs }
+            : {}),
+          ...(options.keepaliveIntervalMs !== undefined
+            ? { keepaliveIntervalMs: options.keepaliveIntervalMs }
+            : {}),
+          ...(options.higherIdDialGraceMs !== undefined
+            ? { higherIdDialGraceMs: options.higherIdDialGraceMs }
+            : {}),
+          resolveExtraPeerUrls: resolvePeerLinkExtraUrls,
+          onPersistentConnected: handlePersistentConnected,
+        }),
+      };
+    }
+    return cachedDialer.dialer;
+  });
+
+  const ensurePersistentPeersIfActive = Effect.fn("ProfileSync.ensurePersistentPeersIfActive")(
+    function* (
+      ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+      opts?: { readonly memberId?: ProfileMemberId; readonly resetBackoff?: boolean },
+    ) {
+      if (isSyncDisabledByPolicy() || Option.isNone(scopeOpt)) return;
+      const dialer = yield* ensureDialer(ctx);
+      yield* Scope.provide(scopeOpt.value)(dialer.ensurePersistentSessions(opts)).pipe(
+        Effect.ignore,
+      );
+    },
+  );
+
+  const persistExplicitOrigins = Effect.fnUntraced(function* (
+    profileId: ProfileId,
+    origins: ReadonlyArray<string>,
+    wallNowMs: number,
+  ) {
+    const deduped = [...new Set(origins)];
+    yield* Ref.set(explicitOriginsRef, deduped);
+    yield* Ref.set(explicitOriginsLoadedProfileIdRef, profileId);
+    if (deduped.length > 0) {
+      yield* ledger
+        .setLocalDecision({
+          kind: EXPLICIT_ORIGINS_DECISION_KIND,
+          targetId: profileId,
+          decision: encodeUnknownJsonSync(deduped),
+          decidedAt: isoFromMs(wallNowMs),
+        })
+        .pipe(Effect.ignore);
+    } else {
+      yield* ledger
+        .deleteLocalDecision(EXPLICIT_ORIGINS_DECISION_KIND, profileId)
+        .pipe(Effect.ignore);
+    }
+  });
+
+  const loadExplicitOrigins = Effect.fnUntraced(function* (profileId: ProfileId) {
+    const loadedFor = yield* Ref.get(explicitOriginsLoadedProfileIdRef);
+    if (loadedFor === profileId) {
+      return yield* Ref.get(explicitOriginsRef);
+    }
+    const stored = yield* ledger
+      .getLocalDecision(EXPLICIT_ORIGINS_DECISION_KIND, profileId)
+      .pipe(Effect.orElseSucceed(() => null));
+    const parsed =
+      stored !== null ? Option.getOrElse(decodeExplicitOriginsJson(stored.decision), () => []) : [];
+    const deduped = [...new Set(parsed)];
+    yield* Ref.set(explicitOriginsRef, deduped);
+    yield* Ref.set(explicitOriginsLoadedProfileIdRef, profileId);
+    return deduped;
+  });
+
+  const syncSelfRecord = Effect.fn("ProfileSync.syncSelfRecord")(function* (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+    opts?: { readonly fullResolve?: boolean },
+  ) {
+    if (isSyncDisabledByPolicy()) {
+      const existing = ctx.roster.selfRecords.get(ctx.profile.memberId);
+      return { updated: false, origins: [...(existing?.origins ?? [])] };
+    }
+    const identity = yield* resolveLocalIdentity();
+    const discovered = yield* resolveAdvertisableOrigins(opts?.fullResolve === true);
+    const existing = ctx.roster.selfRecords.get(ctx.profile.memberId);
+    const explicitOrigins = yield* loadExplicitOrigins(ctx.profile.profileId);
+    const preservedTsNetOrigins =
+      opts?.fullResolve === true
+        ? []
+        : (existing?.origins ?? []).filter((origin) => {
+            const normalized = normalizeAdvertisableOrigin(origin);
+            return (
+              normalized !== null &&
+              normalized.startsWith("https://") &&
+              normalized.includes(".ts.net")
+            );
+          });
+    const combinedOrigins = discovered.hasSource
+      ? [...new Set([...explicitOrigins, ...discovered.origins, ...preservedTsNetOrigins])]
+      : [...new Set([...explicitOrigins, ...(existing?.origins ?? [])])];
+    const nextOrigins = combinedOrigins.sort(
+      (left, right) => rankOriginUrl(left) - rankOriginUrl(right) || compareLex(left, right),
+    );
+    const nextAlwaysOn = identity.alwaysOn ?? existing?.alwaysOn ?? false;
+    const nextCapabilities = [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1];
+    const nextSelf = {
+      label: identity.label,
+      platform: identity.platform,
+      alwaysOn: nextAlwaysOn,
+      origins: nextOrigins,
+      capabilities: nextCapabilities,
+    };
+    const unchanged =
+      existing !== undefined &&
+      canonicalizeJson({
+        label: existing.label,
+        platform: existing.platform,
+        alwaysOn: existing.alwaysOn,
+        origins: existing.origins,
+        capabilities: existing.capabilities ?? [],
+      }) === canonicalizeJson(nextSelf);
+    if (unchanged) {
+      return { updated: false, origins: nextOrigins };
+    }
+    const wallNowMs = yield* Clock.currentTimeMillis;
+    yield* ledger
+      .authorEntry({
+        ns: MEMBER_NAMESPACE,
+        key: memberSelfKey(ctx.profile.memberId),
+        value: encodeMemberSelfValue(nextSelf),
+        wallNowMs,
+        signPrivDer: ctx.keys.signPrivDer,
+      })
+      .pipe(Effect.ignore);
+    return { updated: true, origins: nextOrigins };
+  });
+
+  const publishLocalMemberDigest = Effect.fn("ProfileSync.publishLocalMemberDigest")(function* (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+  ) {
+    if (isSyncDisabledByPolicy() || hooks.getServerSettings === undefined) return false;
+    const userSettings = yield* hooks.getServerSettings().pipe(Effect.orElseSucceed(() => null));
+    if (userSettings === null) return false;
+    const identity = yield* resolveLocalIdentity();
+    const overrides = yield* ledger.listMachineOverrideKeys().pipe(Effect.orElseSucceed(() => []));
+    const syncableItems = extractSyncableServerSettings({
+      userSettings,
+      rawStoredSettings: undefined,
+      explicitlyChangedKeys: ALL_SYNCABLE_SERVER_SETTING_KEYS,
+    });
+    const settingsHashes: Record<string, string> = {};
+    for (const item of syncableItems) {
+      if (item.ns === "settings" || item.ns === "settings-exec") {
+        const canonical = canonicalizeJson(item.payload);
+        settingsHashes[item.key] = sha256Hex(UTF8_ENCODER.encode(canonical)).slice(0, 16);
+      }
+    }
+    const providers: ReadonlyArray<ProfileSyncMemberProviderReadiness> =
+      options.resolveProviderReadiness !== undefined
+        ? yield* options
+            .resolveProviderReadiness(userSettings)
+            .pipe(
+              Effect.orElseSucceed(() => [] as ReadonlyArray<ProfileSyncMemberProviderReadiness>),
+            )
+        : Object.entries(userSettings.providerInstances ?? {})
+            .sort(([left], [right]) => compareLex(left, right))
+            .map(([instanceId, instance]) => {
+              const desiredEnabled = instance?.enabled !== false;
+              return {
+                instanceId,
+                desiredEnabled,
+                availability: desiredEnabled ? ("ready" as const) : ("disabled" as const),
+              };
+            });
+    const sortedOverrides = [...overrides]
+      .map((item) => ({ ns: item.ns, key: item.key }))
+      .sort((left, right) => compareLex(left.ns, right.ns) || compareLex(left.key, right.key));
+    const comparableDigest = {
+      memberId: ctx.profile.memberId,
+      environmentId: identity.environmentId,
+      label: identity.label,
+      settingsHashes,
+      machineOverrides: sortedOverrides,
+      providers,
+    };
+    const existing = yield* ledger
+      .getEntry(MEMBER_DIGEST_NAMESPACE, ctx.profile.memberId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (
+      existing !== null &&
+      existing.deleted === 0 &&
+      existing.originMemberId === ctx.profile.memberId
+    ) {
+      const existingPayload = decodeEntryJsonPayload(existing.value);
+      if (isRecord(existingPayload)) {
+        const { updatedAt: _ignored, ...existingComparable } = existingPayload;
+        if (canonicalizeJson(existingComparable) === canonicalizeJson(comparableDigest)) {
+          return false;
+        }
+      }
+    }
+    const wallNowMs = yield* Clock.currentTimeMillis;
+    const digest: ProfileSyncMemberDigest = {
+      ...comparableDigest,
+      updatedAt: isoFromMs(wallNowMs),
+    };
+    yield* ledger
+      .authorEntry({
+        ns: MEMBER_DIGEST_NAMESPACE,
+        key: ctx.profile.memberId,
+        value: encodeEntryJsonPayload(digest),
+        wallNowMs,
+        signPrivDer: ctx.keys.signPrivDer,
+      })
+      .pipe(Effect.ignore);
+    return true;
   });
 
   const resolveActiveRelay = Effect.fn("ProfileSync.resolveActiveRelay")(function* (
@@ -2935,7 +3862,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
   const resetRelaySyncState = Effect.fn("ProfileSync.resetRelaySyncState")(function* () {
     yield* ledger
-      .setCursor(RELAY_SELF_CURSOR_KEY, 0)
+      .setCursor(RELAY_SELF_CURSOR_KEY, 0, { allowDecrease: true })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("resetRelaySelfCursor")));
     if (dbPath !== undefined) {
       clearFileSqliteRelayTables(dbPath);
@@ -5893,7 +6820,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       replicaId: ctx.profile.replicaId,
       clockState: ctx.profile.clockState,
       memberCount: ctx.roster.activeMembers.size,
-      connectedPeerCount: sessionRegistry.listActive().length,
+      connectedPeerCount: sessionRegistry.connectedMemberIds().length,
       pendingApprovalCount: pending.length,
       attentionCount: attention.length,
       tombstoneCount,
@@ -5942,6 +6869,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .ensureMemberKeys()
       .pipe(Effect.mapError(mapCauseToProfileSyncError("ensureMemberKeys")));
     const identity = yield* resolveLocalIdentity();
+    const discoveredOrigins = yield* resolveAdvertisableOrigins(false);
+    const initialOrigins = [...new Set([...(input.origins ?? []), ...discoveredOrigins.origins])];
     const wallNowMs = yield* Clock.currentTimeMillis;
     const nowIso = isoFromMs(wallNowMs);
 
@@ -5982,8 +6911,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         value: encodeMemberSelfValue({
           label: identity.label,
           platform: identity.platform,
-          alwaysOn: input.alwaysOn ?? false,
-          origins: [...(input.origins ?? [])],
+          alwaysOn: input.alwaysOn ?? identity.alwaysOn ?? false,
+          origins: initialOrigins,
+          capabilities: [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
         }),
       },
       {
@@ -6042,6 +6972,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(lastProjectedFeedSeqRef, -1);
 
     const ctx = yield* requireActiveContext();
+    yield* persistExplicitOrigins(ctx.profile.profileId, input.origins ?? [], wallNowMs);
     yield* grandfatherProjectsOnCreateOrJoin(ctx).pipe(Effect.ignore);
     if (hooks.getServerSettings !== undefined) {
       const userSettings = yield* hooks.getServerSettings();
@@ -6057,6 +6988,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         Effect.logWarning("Failed to backfill local data on createProfile", { error }),
       ),
     );
+    yield* publishLocalMemberDigest(ctx).pipe(Effect.ignore);
 
     return yield* status();
   });
@@ -6298,6 +7230,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         .pipe(Effect.mapError(mapCauseToProfileSyncError("mergeJoinDataEntries")));
     }
 
+    const discoveredJoinOrigins = yield* resolveAdvertisableOrigins(false);
+    const joinOrigins = [...new Set([...(opts?.origins ?? []), ...discoveredJoinOrigins.origins])];
+
     yield* ledger
       .authorBatch({
         items: [
@@ -6307,8 +7242,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             value: encodeMemberSelfValue({
               label: identity.label,
               platform: identity.platform,
-              alwaysOn: opts?.alwaysOn ?? false,
-              origins: [...(opts?.origins ?? [])],
+              alwaysOn: opts?.alwaysOn ?? identity.alwaysOn ?? false,
+              origins: joinOrigins,
+              capabilities: [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
             }),
           },
           {
@@ -6336,6 +7272,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* removeSecret(SECRET_PENDING_MEMBER_ID);
 
     const ctx = yield* requireActiveContext();
+    yield* persistExplicitOrigins(ctx.profile.profileId, opts?.origins ?? [], wallNowMs);
 
     // Wire-compat: explicit keepLocalOverrides === false drops standalone local overrides cleanly
     // (default for updated desktop/mobile clients); omitted or true preserves legacy adopt behavior
@@ -6376,6 +7313,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
       yield* runProjection(ctx).pipe(Effect.ignore);
     }
+    yield* publishLocalMemberDigest(ctx).pipe(Effect.ignore);
+    yield* ensurePersistentPeersIfActive(ctx, { resetBackoff: true }).pipe(Effect.ignore);
     return yield* status();
   });
 
@@ -6482,8 +7421,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       );
       const activeRelay = yield* resolveActiveRelay(updatedCtx);
       if (activeRelay !== null) {
-        const pushRes = yield* activeRelay.sync
-          .pushToRelay({ nowMs: wallNowMs, forceRotateKey: true, forceSnapshot: true })
+        const pushRes = yield* relayPushSemaphore
+          .withPermits(1)(
+            activeRelay.sync.pushToRelay({
+              nowMs: wallNowMs,
+              forceRotateKey: true,
+              forceSnapshot: true,
+            }),
+          )
           .pipe(Effect.orElseSucceed(() => null));
         rotatedRelayKey = pushRes?.rotatedKey === true;
       }
@@ -6492,6 +7437,16 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     let revokedPeerLink = false;
     let revokedSessionCount = 0;
     const removedEnvId = ctx.roster.identities.get(input.memberId)?.environmentId;
+
+    for (const excludedId of excludedAfterRemoval) {
+      revokedVouchedMembers.add(excludedId);
+      for (const session of sessionRegistry.getMemberSessions(excludedId)) {
+        sessionRegistry.unregister(session.sessionId);
+        if (session.close !== undefined) {
+          yield* session.close(4003, "member_removed").pipe(Effect.ignore);
+        }
+      }
+    }
 
     if (input.revokeSessions !== false) {
       if (Option.isSome(peerLinksOpt) && removedEnvId !== undefined) {
@@ -6511,8 +7466,19 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             (session.subject.includes(removedEnvId) ||
               label.includes(removedEnvId) ||
               session.sessionId.includes(removedEnvId));
-          const matchesMember =
+          let matchesMember =
             session.subject.includes(input.memberId) || label.includes(input.memberId);
+          if (!matchesMember) {
+            for (const excludedId of excludedAfterRemoval) {
+              if (
+                session.subject === `${PROFILE_VOUCH_SESSION_SUBJECT_PREFIX}${excludedId}` ||
+                session.subject.includes(excludedId)
+              ) {
+                matchesMember = true;
+                break;
+              }
+            }
+          }
           if (matchesEnv || matchesMember) {
             const revoked = yield* envAuthOpt.value
               .revokeSession(session.sessionId)
@@ -6530,7 +7496,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     if (updatedCtx !== null) {
+      yield* enforceRosterRemovals(updatedCtx, { skipPurge: true });
       yield* runProjection(updatedCtx);
+    } else {
+      yield* closeMemberSessions(input.memberId, 4003, "member_removed");
     }
 
     return {
@@ -6576,7 +7545,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     // Best-effort relay push so offline peers see voluntary departure before local teardown.
     const activeRelay = yield* resolveActiveRelay(ctx).pipe(Effect.orElseSucceed(() => null));
     if (activeRelay !== null) {
-      yield* activeRelay.sync.pushToRelay({ nowMs: wallNowMs }).pipe(Effect.ignore);
+      yield* relayPushSemaphore
+        .withPermits(1)(activeRelay.sync.pushToRelay({ nowMs: wallNowMs }))
+        .pipe(Effect.ignore);
     }
 
     // Clear local tables and secrets.
@@ -6604,6 +7575,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     yield* stopCoalescedProjectionFiber();
+    yield* Ref.set(explicitOriginsRef, []);
+    yield* Ref.set(explicitOriginsLoadedProfileIdRef, null);
     yield* ledger.clearAppliedProjectionHashes().pipe(Effect.ignore);
 
     if (dbPath !== undefined) {
@@ -6623,6 +7596,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     recentlyProjectedSkills.clear();
     recentlyProjectedThemes.clear();
     mcpOAuthFirstDeferralByKey.clear();
+    revokedVouchedMembers.clear();
     cachedDialer = null;
     cachedRelay = null;
     yield* resetVolatileProfileCaches;
@@ -6665,6 +7639,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     const updated = yield* loadActiveContext();
     if (updated !== null) {
+      yield* enforceRosterRemovals(updated);
       yield* runProjection(updated);
     }
 
@@ -6708,6 +7683,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           platform: selfRec?.platform ?? identity.platform,
           alwaysOn: selfRec?.alwaysOn ?? false,
           origins: [...(selfRec?.origins ?? [])],
+          capabilities: [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
         }),
       },
       {
@@ -6803,6 +7779,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
     }
 
+    const carriedExplicitOrigins = yield* loadExplicitOrigins(ctx.profile.profileId);
     const result = yield* ledger
       .startCleanEpoch({
         newProfileId,
@@ -6814,6 +7791,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         activeMemberEntries,
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("startCleanEpoch")));
+
+    yield* persistExplicitOrigins(newProfileId, carriedExplicitOrigins, wallNowMs);
 
     // Author profile/meta after startCleanEpoch so the new profileName overrides any carried row.
     yield* ledger
@@ -6827,6 +7806,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .pipe(Effect.mapError(mapCauseToProfileSyncError("updateCleanEpochMeta")));
 
     yield* ledger.clearAppliedProjectionHashes().pipe(Effect.ignore);
+    if (cachedDialer !== null) {
+      yield* cachedDialer.dialer.stopPersistentSessions().pipe(Effect.ignore);
+    }
+    yield* closeAllRegistrySessions(1000, "clean_epoch");
     cachedDialer = null;
     cachedRelay = null;
     yield* resetVolatileProfileCaches;
@@ -6904,6 +7887,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         ...(selfRec?.platform !== undefined ? { platform: selfRec.platform } : {}),
         alwaysOn: selfRec?.alwaysOn ?? false,
         origins: [...(selfRec?.origins ?? [])],
+        ...(selfRec?.capabilities !== undefined ? { capabilities: [...selfRec.capabilities] } : {}),
         status: memberStatus,
         isSelf,
         admittedBy: [...identity.admittedBy],
@@ -7008,20 +7992,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       (yield* offerRoutes.listRoutes(nowMs)).map((route) => route.url),
     );
 
-    if (cachedDialer === null || cachedDialer.profileId !== ctx.profile.profileId) {
-      cachedDialer = {
-        profileId: ctx.profile.profileId,
-        dialer: createProfileDialer({
-          ledger,
-          keys: ctx.keys,
-          offerRoutes,
-          sessionOptions: buildSessionOptions(),
-          ...(options.dialStream !== undefined ? { dialStream: options.dialStream } : {}),
-        }),
-      };
-    }
+    yield* syncSelfRecord(ctx, { fullResolve: reconcileOpts?.force === true }).pipe(Effect.ignore);
+    const dialer = yield* ensureDialer(ctx);
+    yield* ensurePersistentPeersIfActive(ctx, {
+      ...(reconcileOpts?.memberId !== undefined ? { memberId: reconcileOpts.memberId } : {}),
+      resetBackoff: reconcileOpts?.force === true,
+    }).pipe(Effect.ignore);
 
-    const outcomes = yield* cachedDialer.dialer
+    const outcomes = yield* dialer
       .reconcileNow({
         ...(reconcileOpts?.memberId !== undefined ? { memberId: reconcileOpts.memberId } : {}),
         force: reconcileOpts?.force ?? true,
@@ -7099,6 +8077,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       // BEFORE pushing to relay so new secrets are never encrypted to a stale pre-removal roster.
       const postPullCtx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
       if (postPullCtx !== null) {
+        yield* enforceRosterRemovals(postPullCtx);
         const rosterHashAfterPull = buildCredentialRecipients(postPullCtx.roster).rosterHash;
         if (rosterHashAfterPull !== rosterHashBeforeReconcile) {
           yield* rewrapAllCredentialsForCurrentRoster(postPullCtx).pipe(Effect.ignore);
@@ -7107,8 +8086,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
       const localAlwaysOn =
         postPullCtx?.roster.selfRecords.get(postPullCtx.profile.memberId)?.alwaysOn === true;
-      const pushRes = yield* activeRelay.sync
-        .pushToRelay({ nowMs, alwaysOn: localAlwaysOn })
+      const pushRes = yield* relayPushSemaphore
+        .withPermits(1)(activeRelay.sync.pushToRelay({ nowMs, alwaysOn: localAlwaysOn }))
         .pipe(Effect.orElseSucceed(() => null));
       if (pushRes !== null) {
         relayPushed = pushRes.pushed;
@@ -7123,6 +8102,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     } else {
       const postDialCtx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
       if (postDialCtx !== null) {
+        yield* enforceRosterRemovals(postDialCtx);
         const rosterHashAfterDial = buildCredentialRecipients(postDialCtx.roster).rosterHash;
         if (rosterHashAfterDial !== rosterHashBeforeReconcile) {
           yield* rewrapAllCredentialsForCurrentRoster(postDialCtx).pipe(Effect.ignore);
@@ -7130,6 +8110,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         yield* publishLocalCredentials(postDialCtx).pipe(Effect.ignore);
       }
     }
+    yield* vouchNonceSemaphore.withPermits(1)(pruneExpiredVouchNonces(nowMs)).pipe(Effect.ignore);
 
     // Sync evaluated clock state to profile metadata when peer/relay sources update it.
     const futureEntries = yield* ledger
@@ -7506,6 +8487,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     // Replay deferred legacy-client publishes AFTER first-reconcile projection so fleet state
     // takes precedence while edits that survived projection still publish.
     yield* replayPendingSettingEvents((item) => item.deferredLegacy);
+    yield* publishLocalMemberDigest(refreshedCtx).pipe(Effect.ignore);
+    yield* ensurePersistentPeersIfActive(refreshedCtx).pipe(Effect.ignore);
 
     return {
       syncedPeers,
@@ -7556,6 +8539,20 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         lastSyncedAtByMember.set(record.memberId, isoFromMs(record.connectedAtMs));
         return result;
       },
+      registerWithChallenge: (record, challengeOpts) =>
+        sessionRegistry.registerWithChallenge(record, challengeOpts).pipe(
+          Effect.tap((result) =>
+            result.superseded
+              ? Effect.void
+              : Effect.sync(() => {
+                  lastTransportByMember.set(
+                    record.memberId,
+                    activePipePeers.has(record.memberId) ? "pipe" : "direct",
+                  );
+                  lastSyncedAtByMember.set(record.memberId, isoFromMs(record.connectedAtMs));
+                }),
+          ),
+        ),
     };
     let sawInboundPull = false;
     let sawInboundDigestReconcile = false;
@@ -8543,6 +9540,710 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return { writtenKeys };
   });
 
+  const readClientPrefsV2 = Effect.fn("ProfileSync.readClientPrefsV2")(function* (
+    input?: ProfileSyncReadClientPrefsV2Input,
+  ) {
+    const ctx = yield* loadActiveContext();
+    if (ctx === null) {
+      return {
+        entries: {},
+        deviceOverrides: {},
+        feedSeq: 0,
+      } satisfies ProfileSyncReadClientPrefsV2Result;
+    }
+    const clientInstallId = input?.clientInstallId?.trim();
+    if (
+      clientInstallId !== undefined &&
+      clientInstallId.length > 0 &&
+      !PROFILE_SYNC_CLIENT_INSTALL_ID_PATTERN.test(clientInstallId)
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Invalid clientInstallId.",
+      });
+    }
+
+    const wallNowMs = yield* Clock.currentTimeMillis;
+    const [legacyEntries, v2Entries, deviceEntries] = yield* Effect.all([
+      ledger
+        .listEntries("client")
+        .pipe(Effect.mapError(mapCauseToProfileSyncError("listLegacyClientPrefs"))),
+      ledger
+        .listEntries(CLIENT_PREF_NAMESPACE)
+        .pipe(Effect.mapError(mapCauseToProfileSyncError("listClientPrefsV2"))),
+      clientInstallId !== undefined && clientInstallId.length > 0
+        ? ledger
+            .listEntries(CLIENT_DEVICE_NAMESPACE)
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("listClientDevicePrefs")))
+        : Effect.succeed([] as ReadonlyArray<SignedLedgerEntry>),
+    ]);
+
+    const mergedByKey = new Map<
+      string,
+      {
+        readonly value: unknown;
+        readonly deleted: boolean;
+        readonly hlcWall: number;
+        readonly hlcCnt: number;
+        readonly originMemberId: ProfileMemberId;
+      }
+    >();
+
+    const absorbProfileEntry = (entry: SignedLedgerEntry, requireLegacyShared: boolean) => {
+      if (validateClientPrefKey(entry.key) !== null) return;
+      if (requireLegacyShared) {
+        if (
+          !Object.hasOwn(CLIENT_SETTINGS_SYNC, entry.key) ||
+          CLIENT_SETTINGS_SYNC[entry.key as keyof typeof CLIENT_SETTINGS_SYNC] !== "shared"
+        ) {
+          return;
+        }
+      }
+      const evaluated = evaluateProjectionDetailed({
+        entry,
+        wallNowMs,
+        roster: ctx.roster,
+        duplicateReplicaIds,
+        duplicateMemberIds,
+        managedPolicySummary: policySummary,
+        localClockState: ctx.profile.clockState,
+      });
+      if (evaluated.held !== null) return;
+      const candidate = {
+        value: entry.deleted > 0 ? null : decodeEntryJsonPayload(entry.value),
+        deleted: entry.deleted > 0,
+        hlcWall: entry.hlcWall,
+        hlcCnt: entry.hlcCnt,
+        originMemberId: entry.originMemberId,
+      };
+      const existing = mergedByKey.get(entry.key);
+      if (existing === undefined || comparePrefHlc(candidate, existing) > 0) {
+        mergedByKey.set(entry.key, candidate);
+      }
+    };
+
+    for (const entry of legacyEntries) {
+      absorbProfileEntry(entry, true);
+    }
+    for (const entry of v2Entries) {
+      absorbProfileEntry(entry, false);
+    }
+
+    const entries: Record<string, ProfileSyncClientPrefV2Entry> = {};
+    for (const [key, item] of mergedByKey) {
+      setOwnRecordProperty(entries, key, {
+        value: item.value,
+        ...(item.deleted ? { deleted: true } : {}),
+        hlcWall: item.hlcWall,
+        hlcCnt: item.hlcCnt,
+        originMemberId: item.originMemberId,
+      });
+    }
+
+    const deviceOverrides: Record<string, ProfileSyncClientPrefV2Entry> = {};
+    if (clientInstallId !== undefined && clientInstallId.length > 0) {
+      const prefix = `${clientInstallId}/`;
+      for (const entry of deviceEntries) {
+        if (!entry.key.startsWith(prefix)) continue;
+        const prefKey = entry.key.slice(prefix.length);
+        if (prefKey.length === 0 || validateClientPrefKey(prefKey) !== null) continue;
+        const evaluated = evaluateProjectionDetailed({
+          entry,
+          wallNowMs,
+          roster: ctx.roster,
+          duplicateReplicaIds,
+          duplicateMemberIds,
+          managedPolicySummary: policySummary,
+          localClockState: ctx.profile.clockState,
+        });
+        if (evaluated.held !== null) continue;
+        setOwnRecordProperty(deviceOverrides, prefKey, {
+          value: entry.deleted > 0 ? null : decodeEntryJsonPayload(entry.value),
+          ...(entry.deleted > 0 ? { deleted: true } : {}),
+          hlcWall: entry.hlcWall,
+          hlcCnt: entry.hlcCnt,
+          originMemberId: entry.originMemberId,
+        });
+      }
+    }
+
+    return {
+      entries,
+      deviceOverrides,
+      feedSeq: Math.max(0, ctx.profile.nextFeedSeq - 1),
+    } satisfies ProfileSyncReadClientPrefsV2Result;
+  });
+
+  const writeClientPrefsV2 = Effect.fn("ProfileSync.writeClientPrefsV2")(function* (
+    input: ProfileSyncWriteClientPrefsV2Input,
+  ) {
+    yield* assertPolicyAllows("profileSync");
+    if (input.entries.length > PROFILE_SYNC_CLIENT_PREF_MAX_BATCH) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: `Client preferences write batch exceeds the limit of ${PROFILE_SYNC_CLIENT_PREF_MAX_BATCH} items.`,
+      });
+    }
+    const clientInstallId = input.clientInstallId?.trim();
+    if (
+      clientInstallId !== undefined &&
+      clientInstallId.length > 0 &&
+      !PROFILE_SYNC_CLIENT_INSTALL_ID_PATTERN.test(clientInstallId)
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Invalid clientInstallId.",
+      });
+    }
+
+    return yield* publishSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const ctx = yield* requireActiveContext();
+        const [existingLegacy, existingV2, existingDevice] = yield* Effect.all([
+          ledger
+            .listEntries("client")
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingLegacyClientPrefs"))),
+          ledger
+            .listEntries(CLIENT_PREF_NAMESPACE)
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingClientPrefsV2"))),
+          ledger
+            .listEntries(CLIENT_DEVICE_NAMESPACE)
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingClientDevicePrefs"))),
+        ]);
+
+        const projectedSizes = new Map<string, number>();
+        const existingLiveKeys = new Set<string>();
+        for (const entry of existingLegacy) {
+          if (entry.deleted === 0) {
+            existingLiveKeys.add(`client/${entry.key}`);
+          }
+        }
+        for (const entry of existingV2) {
+          if (entry.deleted === 0) {
+            const composite = `${CLIENT_PREF_NAMESPACE}/${entry.key}`;
+            projectedSizes.set(composite, entry.value?.byteLength ?? 0);
+            existingLiveKeys.add(composite);
+          }
+        }
+        for (const entry of existingDevice) {
+          if (entry.deleted === 0) {
+            const composite = `${CLIENT_DEVICE_NAMESPACE}/${entry.key}`;
+            projectedSizes.set(composite, entry.value?.byteLength ?? 0);
+            existingLiveKeys.add(composite);
+          }
+        }
+
+        const batch: Array<AuthorBatchItem> = [];
+        const writtenKeys: Array<string> = [];
+        let hasLiveWrite = false;
+
+        for (const item of input.entries) {
+          const keyError = validateClientPrefKey(item.key);
+          if (keyError !== null) {
+            return yield* new ProfileSyncError({
+              reason: "invalid_input",
+              detail: keyError,
+            });
+          }
+          const scope = item.scope ?? "profile";
+          if (
+            scope === "device" &&
+            (clientInstallId === undefined || clientInstallId.length === 0)
+          ) {
+            return yield* new ProfileSyncError({
+              reason: "invalid_input",
+              detail: `clientInstallId is required to write device-scoped preference "${item.key}".`,
+            });
+          }
+          const targetNs = scope === "device" ? CLIENT_DEVICE_NAMESPACE : CLIENT_PREF_NAMESPACE;
+          const targetKey = scope === "device" ? `${clientInstallId}/${item.key}` : item.key;
+          const compositeKey = `${targetNs}/${targetKey}`;
+
+          if (item.deleted === true) {
+            projectedSizes.delete(compositeKey);
+            let authoredDelete = false;
+            if (existingLiveKeys.has(compositeKey)) {
+              existingLiveKeys.delete(compositeKey);
+              batch.push({
+                ns: targetNs,
+                key: targetKey,
+                value: null,
+                deleted: 1,
+              });
+              authoredDelete = true;
+            }
+            if (
+              scope === "profile" &&
+              Object.hasOwn(CLIENT_SETTINGS_SYNC, item.key) &&
+              CLIENT_SETTINGS_SYNC[item.key as keyof typeof CLIENT_SETTINGS_SYNC] === "shared" &&
+              existingLiveKeys.has(`client/${item.key}`)
+            ) {
+              existingLiveKeys.delete(`client/${item.key}`);
+              batch.push({
+                ns: "client",
+                key: item.key,
+                value: null,
+                deleted: 1,
+              });
+              authoredDelete = true;
+            }
+            if (authoredDelete) {
+              writtenKeys.push(item.key);
+            }
+          } else {
+            const encoded = encodeEntryJsonPayload(item.value ?? null);
+            if (encoded.byteLength > PROFILE_SYNC_CLIENT_PREF_MAX_VALUE_BYTES) {
+              return yield* new ProfileSyncError({
+                reason: "invalid_input",
+                detail: `Client preference "${item.key}" exceeds ${PROFILE_SYNC_CLIENT_PREF_MAX_VALUE_BYTES} bytes.`,
+              });
+            }
+            hasLiveWrite = true;
+            projectedSizes.set(compositeKey, encoded.byteLength);
+            existingLiveKeys.add(compositeKey);
+            batch.push({
+              ns: targetNs,
+              key: targetKey,
+              value: encoded,
+              deleted: 0,
+            });
+            // Dual-write legacy shared ClientSettings keys so 0.40.0 peers stay in sync.
+            if (
+              scope === "profile" &&
+              Object.hasOwn(CLIENT_SETTINGS_SYNC, item.key) &&
+              CLIENT_SETTINGS_SYNC[item.key as keyof typeof CLIENT_SETTINGS_SYNC] === "shared"
+            ) {
+              existingLiveKeys.add(`client/${item.key}`);
+              batch.push({
+                ns: "client",
+                key: item.key,
+                value: encoded,
+                deleted: 0,
+              });
+            }
+            writtenKeys.push(item.key);
+          }
+        }
+
+        if (hasLiveWrite) {
+          if (projectedSizes.size > PROFILE_SYNC_CLIENT_PREF_MAX_KEYS) {
+            return yield* new ProfileSyncError({
+              reason: "invalid_input",
+              detail: `Client preferences exceed the limit of ${PROFILE_SYNC_CLIENT_PREF_MAX_KEYS} keys per profile.`,
+            });
+          }
+          let totalBytes = 0;
+          for (const size of projectedSizes.values()) {
+            totalBytes += size;
+          }
+          if (totalBytes > PROFILE_SYNC_CLIENT_PREF_MAX_TOTAL_BYTES) {
+            return yield* new ProfileSyncError({
+              reason: "invalid_input",
+              detail: `Client preferences exceed the total profile budget of ${PROFILE_SYNC_CLIENT_PREF_MAX_TOTAL_BYTES} bytes.`,
+            });
+          }
+        }
+
+        if (batch.length > 0) {
+          const wallNowMs = yield* Clock.currentTimeMillis;
+          yield* ledger
+            .authorBatch({
+              items: batch,
+              wallNowMs,
+              signPrivDer: ctx.keys.signPrivDer,
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("writeClientPrefsV2")));
+          yield* countAuthoredItems(batch);
+        }
+
+        const updatedProfile = yield* rawLedger.getProfile().pipe(Effect.orElseSucceed(() => null));
+        return {
+          writtenKeys,
+          feedSeq: updatedProfile !== null ? Math.max(0, updatedProfile.nextFeedSeq - 1) : 0,
+        } satisfies ProfileSyncWriteClientPrefsV2Result;
+      }),
+    );
+  });
+
+  const subscribeClientPrefs = (
+    input?: ProfileSyncSubscribeClientPrefsInput,
+  ): Stream.Stream<ProfileSyncClientPrefsEvent, ProfileSyncError> =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(clientPrefsPubSub);
+        const initial = yield* readClientPrefsV2(input);
+        const lastFeedSeqByNs = new Map<string, number>();
+        for (const ns of CLIENT_PREF_STREAM_NAMESPACES) {
+          lastFeedSeqByNs.set(ns, initial.feedSeq);
+        }
+        const snapshotEvent: ProfileSyncClientPrefsEvent = {
+          kind: "snapshot",
+          namespaces: [...CLIENT_PREF_STREAM_NAMESPACES],
+          feedSeq: initial.feedSeq,
+          entries: initial.entries,
+          deviceOverrides: initial.deviceOverrides,
+        };
+        const updates = Stream.fromSubscription(subscription).pipe(
+          Stream.mapEffect(
+            (signal): Effect.Effect<ProfileSyncClientPrefsEvent | null, ProfileSyncError> =>
+              Effect.gen(function* () {
+                const freshNamespaces = signal.namespaces.filter(
+                  (ns) => signal.feedSeq > (lastFeedSeqByNs.get(ns) ?? 0),
+                );
+                if (freshNamespaces.length === 0) {
+                  return null;
+                }
+                const includesPrefs = freshNamespaces.some((ns) =>
+                  CLIENT_PREF_VALUE_NAMESPACES.has(ns),
+                );
+                if (!includesPrefs) {
+                  for (const ns of freshNamespaces) {
+                    lastFeedSeqByNs.set(ns, Math.max(lastFeedSeqByNs.get(ns) ?? 0, signal.feedSeq));
+                  }
+                  return {
+                    kind: "changed",
+                    namespaces: freshNamespaces,
+                    feedSeq: signal.feedSeq,
+                  } satisfies ProfileSyncClientPrefsEvent;
+                }
+                const fresh = yield* readClientPrefsV2(input);
+                const prefFeedSeq = Math.max(signal.feedSeq, fresh.feedSeq);
+                for (const ns of CLIENT_PREF_VALUE_NAMESPACES) {
+                  lastFeedSeqByNs.set(ns, Math.max(lastFeedSeqByNs.get(ns) ?? 0, prefFeedSeq));
+                }
+                for (const ns of freshNamespaces) {
+                  if (!CLIENT_PREF_VALUE_NAMESPACES.has(ns)) {
+                    lastFeedSeqByNs.set(ns, Math.max(lastFeedSeqByNs.get(ns) ?? 0, signal.feedSeq));
+                  }
+                }
+                return {
+                  kind: "changed",
+                  namespaces: freshNamespaces,
+                  feedSeq: prefFeedSeq,
+                  entries: fresh.entries,
+                  deviceOverrides: fresh.deviceOverrides,
+                } satisfies ProfileSyncClientPrefsEvent;
+              }),
+          ),
+          Stream.filter((event): event is ProfileSyncClientPrefsEvent => event !== null),
+        );
+        return Stream.concat(Stream.make(snapshotEvent), updates);
+      }),
+    );
+
+  const listMemberDigests = Effect.fn("ProfileSync.listMemberDigests")(function* () {
+    const ctx = yield* loadActiveContext();
+    if (ctx === null) {
+      return { digests: [] } satisfies ProfileSyncListMemberDigestsResult;
+    }
+    const entries = yield* ledger
+      .listEntries(MEMBER_DIGEST_NAMESPACE)
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("listMemberDigests")));
+    const wallNowMs = yield* Clock.currentTimeMillis;
+    const decodeDigest = Schema.decodeUnknownOption(ProfileSyncMemberDigest);
+    const digests: Array<ProfileSyncMemberDigest> = [];
+    for (const entry of entries) {
+      if (entry.deleted > 0) continue;
+      if (!ctx.roster.activeMembers.has(entry.originMemberId)) continue;
+      const evaluated = evaluateProjectionDetailed({
+        entry,
+        wallNowMs,
+        roster: ctx.roster,
+        duplicateReplicaIds,
+        duplicateMemberIds,
+        managedPolicySummary: policySummary,
+        localClockState: ctx.profile.clockState,
+      });
+      if (evaluated.held !== null) continue;
+      const decoded = decodeDigest(decodeEntryJsonPayload(entry.value));
+      if (Option.isSome(decoded) && decoded.value.memberId === entry.originMemberId) {
+        digests.push(decoded.value);
+      }
+    }
+    digests.sort((left, right) => compareLex(left.memberId, right.memberId));
+    return { digests } satisfies ProfileSyncListMemberDigestsResult;
+  });
+
+  const refreshSelfOrigins = Effect.fn("ProfileSync.refreshSelfOrigins")(function* (opts?: {
+    readonly fullResolve?: boolean;
+  }) {
+    const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
+    if (ctx === null) {
+      return { updated: false, origins: [] as ReadonlyArray<string> };
+    }
+    return yield* syncSelfRecord(ctx, opts);
+  });
+
+  const vouchClientSession = Effect.fn("ProfileSync.vouchClientSession")(function* (
+    input: ProfileSyncVouchClientSessionInput,
+    caller: {
+      readonly sessionId?: string;
+      readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+    },
+  ) {
+    yield* assertPolicyAllows("profileSync");
+    const linkedDenied = managedCapabilityDenial(policySummary, "linkedEnvironments");
+    if (linkedDenied !== undefined) {
+      return yield* new ProfileSyncError({ reason: "policy_denied", detail: linkedDenied });
+    }
+    if (
+      Option.isSome(managedPolicyOpt) &&
+      !ManagedLimits.allowsRemoteClients(managedPolicyOpt.value)
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "policy_denied",
+        detail: "Managed policy prohibits remote client sessions.",
+      });
+    }
+    const ctx = yield* requireActiveContext();
+    if (input.targetMemberId === ctx.profile.memberId) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Cannot vouch a session for the local member itself.",
+      });
+    }
+    if (!ctx.roster.activeMembers.has(input.targetMemberId)) {
+      return yield* new ProfileSyncError({
+        reason: "member_not_found",
+        detail: `Target member ${input.targetMemberId} is not an active member of this profile.`,
+      });
+    }
+    const targetIdentity = ctx.roster.identities.get(input.targetMemberId);
+    if (targetIdentity === undefined) {
+      return yield* new ProfileSyncError({
+        reason: "member_not_found",
+        detail: `Target member ${input.targetMemberId} has no identity record.`,
+      });
+    }
+
+    const allowedCallerScopes = PROFILE_SYNC_VOUCHABLE_SCOPES.filter((scope) =>
+      caller.scopes.includes(scope),
+    );
+    const requestedScopes =
+      input.scopes !== undefined
+        ? allowedCallerScopes.filter((scope) => input.scopes!.includes(scope))
+        : allowedCallerScopes;
+    if (requestedScopes.length === 0) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Caller holds no standard scopes eligible for a vouched session.",
+      });
+    }
+
+    let rawLabel = input.clientLabel?.trim() ?? "";
+    if (rawLabel.length === 0 && caller.sessionId !== undefined && Option.isSome(envAuthOpt)) {
+      const sessions = yield* envAuthOpt.value.listSessions().pipe(Effect.orElseSucceed(() => []));
+      const found = sessions.find((s) => s.sessionId === caller.sessionId);
+      rawLabel = EnvironmentAuth.clientSessionLabel(found?.client);
+    }
+    const clientLabel =
+      Array.from(rawLabel || "Onicode client")
+        .slice(0, VOUCH_CLIENT_LABEL_MAX_LENGTH)
+        .join("") || "Onicode client";
+
+    const trimmedSourceSessionId = caller.sessionId?.trim();
+    const nowMs = yield* Clock.currentTimeMillis;
+    const voucher: ProfileSyncSessionVoucher = {
+      v: 1,
+      profileId: ctx.profile.profileId,
+      voucherMemberId: ctx.profile.memberId,
+      targetMemberId: input.targetMemberId,
+      targetEnvironmentId: targetIdentity.environmentId,
+      nonce: randomId("vch", 16),
+      clientLabel,
+      ...(trimmedSourceSessionId !== undefined && trimmedSourceSessionId.length > 0
+        ? { sourceSessionId: trimmedSourceSessionId }
+        : {}),
+      scopes: requestedScopes,
+      issuedAtMs: nowMs,
+      expiresAtMs: nowMs + PROFILE_SYNC_SESSION_VOUCHER_TTL_MS,
+    };
+    const sig = signSessionVoucher(voucher, ctx.keys.signPrivDer);
+    const selfOrigins = ctx.roster.selfRecords.get(input.targetMemberId)?.origins ?? [];
+    const peerLinkOrigins = yield* resolvePeerLinkExtraUrls(
+      input.targetMemberId,
+      targetIdentity.environmentId,
+    );
+    const targetOrigins = [...new Set([...selfOrigins, ...peerLinkOrigins])].sort(
+      (left, right) => rankOriginUrl(left) - rankOriginUrl(right) || compareLex(left, right),
+    );
+
+    return {
+      voucher,
+      signatureB64: bytesToBase64(sig),
+      targetOrigins,
+    } satisfies ProfileSyncVouchClientSessionResult;
+  });
+
+  const redeemSessionVoucher = Effect.fn("ProfileSync.redeemSessionVoucher")(function* (
+    input: ProfileSyncVouchExchangeInput,
+    exchangeOptions?: { readonly derivedClient?: AuthClientMetadata },
+  ) {
+    yield* assertPolicyAllows("profileSync");
+    const linkedDenied = managedCapabilityDenial(policySummary, "linkedEnvironments");
+    if (linkedDenied !== undefined) {
+      return yield* new ProfileSyncError({ reason: "policy_denied", detail: linkedDenied });
+    }
+    if (
+      Option.isSome(managedPolicyOpt) &&
+      !ManagedLimits.allowsRemoteClients(managedPolicyOpt.value)
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "policy_denied",
+        detail: "Managed policy prohibits remote client sessions.",
+      });
+    }
+    const maxRuntimeMode = policySummary?.limits?.maxRuntimeMode;
+    if (maxRuntimeMode !== undefined && maxRuntimeMode !== "full-access") {
+      return yield* new ProfileSyncError({
+        reason: "policy_denied",
+        detail: "Managed policy restricts vouched client sessions.",
+      });
+    }
+    if (Option.isNone(envAuthOpt)) {
+      return yield* new ProfileSyncError({
+        reason: "storage_error",
+        detail: "Environment authentication service is unavailable.",
+      });
+    }
+    const envAuth = envAuthOpt.value;
+    const approvedAtRevocationCount = yield* envAuth.otherSessionRevocationCount;
+
+    const ctx = yield* requireActiveContext();
+    const localIdentity = yield* resolveLocalIdentity();
+    const { voucher } = input;
+
+    if (
+      voucher.profileId !== ctx.profile.profileId ||
+      voucher.targetMemberId !== ctx.profile.memberId ||
+      voucher.targetEnvironmentId !== localIdentity.environmentId
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Session voucher does not match this environment or profile.",
+      });
+    }
+    if (voucher.voucherMemberId === ctx.profile.memberId) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Self-vouched session grants are not accepted.",
+      });
+    }
+    if (!ctx.roster.activeMembers.has(voucher.voucherMemberId)) {
+      return yield* new ProfileSyncError({
+        reason: "member_not_found",
+        detail: "Voucher member is not an active member of this profile.",
+      });
+    }
+    if (
+      duplicateMemberIds.has(voucher.voucherMemberId) ||
+      clockOrEquivocationAlarmMemberIds.has(voucher.voucherMemberId)
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "policy_denied",
+        detail: "Voucher member has an active sync security alarm.",
+      });
+    }
+    const voucherIdentity = ctx.roster.identities.get(voucher.voucherMemberId);
+    if (voucherIdentity === undefined) {
+      return yield* new ProfileSyncError({
+        reason: "member_not_found",
+        detail: "Voucher member public key is missing.",
+      });
+    }
+
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (
+      voucher.expiresAtMs <= voucher.issuedAtMs ||
+      voucher.expiresAtMs - voucher.issuedAtMs > PROFILE_SYNC_SESSION_VOUCHER_TTL_MS ||
+      voucher.issuedAtMs > nowMs + VOUCH_MAX_CLOCK_SKEW_MS ||
+      nowMs > voucher.expiresAtMs
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Session voucher is expired or outside its validity window.",
+      });
+    }
+
+    const sigBytes = tryBase64ToBytes(input.signatureB64);
+    if (
+      sigBytes === null ||
+      !verifySessionVoucher(voucher, sigBytes, voucherIdentity.signPubKeyB64)
+    ) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Session voucher signature verification failed.",
+      });
+    }
+
+    const grantedScopes = PROFILE_SYNC_VOUCHABLE_SCOPES.filter((scope) =>
+      voucher.scopes.includes(scope),
+    );
+    if (grantedScopes.length === 0) {
+      return yield* new ProfileSyncError({
+        reason: "invalid_input",
+        detail: "Session voucher carries no valid client scopes.",
+      });
+    }
+
+    // Enforce single-use nonce durably in local_decisions so restarts cannot allow replays.
+    yield* vouchNonceSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        yield* pruneExpiredVouchNonces(nowMs);
+        const existingNonce = yield* ledger
+          .getLocalDecision(VOUCH_NONCE_DECISION_KIND, voucher.nonce)
+          .pipe(Effect.mapError(mapCauseToProfileSyncError("checkVouchNonce")));
+        if (existingNonce !== null) {
+          return yield* new ProfileSyncError({
+            reason: "invalid_input",
+            detail: "Session voucher has already been redeemed.",
+          });
+        }
+        yield* ledger
+          .setLocalDecision({
+            kind: VOUCH_NONCE_DECISION_KIND,
+            targetId: voucher.nonce,
+            decision: String(voucher.expiresAtMs),
+            decidedAt: isoFromMs(nowMs),
+          })
+          .pipe(Effect.mapError(mapCauseToProfileSyncError("recordVouchNonce")));
+      }),
+    );
+
+    const voucherLabel =
+      ctx.roster.selfRecords.get(voucher.voucherMemberId)?.label ?? voucher.voucherMemberId;
+    const baseClient: AuthClientMetadata = exchangeOptions?.derivedClient ?? {
+      ...(input.client?.os !== undefined ? { os: input.client.os } : {}),
+      deviceType: input.client?.deviceType ?? "unknown",
+    };
+    const clientMeta: AuthClientMetadata = {
+      ...baseClient,
+      label: `${voucher.clientLabel} · vouched by ${voucherLabel}`,
+    };
+    const subject =
+      voucher.sourceSessionId !== undefined && voucher.sourceSessionId.length > 0
+        ? `${PROFILE_VOUCH_SESSION_SUBJECT_PREFIX}${voucher.voucherMemberId}:${voucher.sourceSessionId}`
+        : `${PROFILE_VOUCH_SESSION_SUBJECT_PREFIX}${voucher.voucherMemberId}`;
+
+    return yield* envAuth
+      .issueAccessToken({
+        subject,
+        scopes: grantedScopes,
+        client: clientMeta,
+        approvedAtRevocationCount,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProfileSyncError({
+              reason: "policy_denied",
+              detail: "Failed to issue vouched client session.",
+              cause,
+            }),
+        ),
+      );
+  });
+
   const exportBackup = Effect.fn("ProfileSync.exportBackup")(function* (input: {
     readonly passphrase: string;
   }) {
@@ -8624,6 +10325,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     const ctx = yield* requireActiveContext();
+    yield* persistExplicitOrigins(ctx.profile.profileId, input.origins ?? [], nowMs);
     // Imported Class B entries have zero local approvals, so projection holds them for approval.
     yield* runProjection(ctx);
 
@@ -9615,6 +11317,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     listMachineOverrides,
     readClientPrefs,
     writeClientPrefs,
+    readClientPrefsV2,
+    writeClientPrefsV2,
+    subscribeClientPrefs,
+    listMemberDigests,
+    refreshSelfOrigins,
+    vouchClientSession,
+    redeemSessionVoucher,
     exportBackup,
     importBackup,
     shouldDeferLegacySettingsPublish,

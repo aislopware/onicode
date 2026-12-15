@@ -4,16 +4,21 @@ import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { assert, describe, expect, it } from "@effect/vitest";
-import type {
-  EnvironmentId,
-  IsoDateTime,
-  ProfileId,
-  ProfileMemberId,
-  ProfileReplicaId,
+import {
+  PROFILE_SYNC_CAPABILITY_PERSISTENT_V1,
+  type EnvironmentId,
+  type IsoDateTime,
+  type ProfileId,
+  type ProfileMemberId,
+  type ProfileReplicaId,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { HttpRouter, HttpServer } from "effect/http";
 
@@ -35,6 +40,7 @@ import {
 import {
   PROFILE_SYNC_MAX_PRE_AUTH_PER_IP,
   PROFILE_SYNC_PATH,
+  PROFILE_SYNC_PERSISTENT_PATH,
   PROFILE_SYNC_PIPE_PATH,
   type SyncByteStream,
   createBlindBinaryPipe,
@@ -1106,6 +1112,9 @@ describe("ProfileTransport", () => {
           `http://127.0.0.1:8080/PROFILE-SYNC/`,
           PROFILE_SYNC_PIPE_PATH,
           `${PROFILE_SYNC_PIPE_PATH}/`,
+          PROFILE_SYNC_PERSISTENT_PATH,
+          `${PROFILE_SYNC_PERSISTENT_PATH}/`,
+          `/PROFILE-SYNC/PERSISTENT/`,
           `//profile-sync//pipe?wsTicket=abc&peerMemberId=m1`,
           `/PROFILE-SYNC/PIPE/`,
           `/profile%2Dsync/pipe`,
@@ -1150,6 +1159,361 @@ describe("ProfileTransport", () => {
           const status = yield* Effect.promise(() => rawHttpStatus(`${baseUrl}${variant}`, {}));
           assert.equal(status, 426, `expected 426 for ${variant}`);
         }
+      }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "Wave 2: 5s registry liveness challenge silently replaces dead half-open socket without duplicate_replica alarm, while alive clone still raises duplicate_replica",
+    () =>
+      Effect.gen(function* () {
+        const registry = createSessionRegistry();
+        let closedStale = false;
+
+        // Register an existing session whose socket is dead (ping never resolves -> times out).
+        const first = yield* registry.registerWithChallenge({
+          sessionId: "sess-stale",
+          memberId: mid("mem-a"),
+          replicaId: rid("rep-a"),
+          connectedAtMs: T0,
+          localMemberId: mid("mem-b"),
+          role: "responder",
+          mode: "persistent",
+          ping: () => Effect.never,
+          close: () =>
+            Effect.sync(() => {
+              closedStale = true;
+            }),
+        });
+        assert.isFalse(first.duplicateReplicaDetected);
+        assert.isFalse(first.superseded);
+
+        // Second session for same replicaId challenges the stale session with a 60ms timeout.
+        const second = yield* registry.registerWithChallenge(
+          {
+            sessionId: "sess-fresh",
+            memberId: mid("mem-a"),
+            replicaId: rid("rep-a"),
+            connectedAtMs: T0 + 100,
+            localMemberId: mid("mem-b"),
+            role: "responder",
+            mode: "persistent",
+            ping: () => Effect.succeed(true),
+          },
+          { challengeTimeoutMs: 60 },
+        );
+        assert.isFalse(second.duplicateReplicaDetected);
+        assert.isFalse(second.superseded);
+        assert.equal(second.replacedStaleCount, 1);
+        assert.isTrue(closedStale);
+        assert.deepEqual(
+          registry.listActive().map((s) => s.sessionId),
+          ["sess-fresh"],
+        );
+
+        // Now a THIRD session arrives while sess-fresh IS alive -> genuine cloned replica alarm!
+        const third = yield* registry.registerWithChallenge(
+          {
+            sessionId: "sess-clone",
+            memberId: mid("mem-a"),
+            replicaId: rid("rep-a"),
+            connectedAtMs: T0 + 200,
+            localMemberId: mid("mem-b"),
+            role: "responder",
+            mode: "persistent",
+            ping: () => Effect.succeed(true),
+          },
+          { challengeTimeoutMs: 60 },
+        );
+        assert.isTrue(third.duplicateReplicaDetected);
+        assert.isFalse(third.superseded);
+        assert.deepEqual(third.conflictingSessionIds, ["sess-fresh"]);
+      }),
+  );
+
+  it.live(
+    "Wave 2: bidirectional persistent tie-break keeps lower-memberId-initiated session and supersedes redundant direction with zero duplicate_replica alarm",
+    () =>
+      Effect.gen(function* () {
+        // Local is mem-a (< mem-b), so canonical role is "initiator".
+        const regA = createSessionRegistry();
+        let closedResponder = false;
+        const r1 = yield* regA.registerWithChallenge({
+          sessionId: "sess-responder",
+          memberId: mid("mem-b"),
+          replicaId: rid("rep-b"),
+          connectedAtMs: T0,
+          localMemberId: mid("mem-a"),
+          role: "responder",
+          mode: "persistent",
+          ping: () => Effect.succeed(true),
+          close: (_code, reason) =>
+            Effect.sync(() => {
+              if (reason === "superseded") closedResponder = true;
+            }),
+        });
+        assert.isFalse(r1.duplicateReplicaDetected);
+        assert.isFalse(r1.superseded);
+
+        // Canonical initiator registers -> wins tie-break and supersedes the responder cleanly.
+        const r2 = yield* regA.registerWithChallenge({
+          sessionId: "sess-initiator",
+          memberId: mid("mem-b"),
+          replicaId: rid("rep-b"),
+          connectedAtMs: T0 + 10,
+          localMemberId: mid("mem-a"),
+          role: "initiator",
+          mode: "persistent",
+          ping: () => Effect.succeed(true),
+        });
+        assert.isFalse(r2.duplicateReplicaDetected);
+        assert.isFalse(r2.superseded);
+        assert.isTrue(closedResponder);
+        assert.deepEqual(
+          regA.listActive().map((s) => s.sessionId),
+          ["sess-initiator"],
+        );
+
+        // Reverse arrival order: a new responder arrives while canonical initiator is alive -> superseded.
+        const r3 = yield* regA.registerWithChallenge({
+          sessionId: "sess-responder-2",
+          memberId: mid("mem-b"),
+          replicaId: rid("rep-b"),
+          connectedAtMs: T0 + 20,
+          localMemberId: mid("mem-a"),
+          role: "responder",
+          mode: "persistent",
+          ping: () => Effect.succeed(true),
+        });
+        assert.isFalse(r3.duplicateReplicaDetected);
+        assert.isTrue(r3.superseded);
+        assert.deepEqual(
+          regA.listActive().map((s) => s.sessionId),
+          ["sess-initiator"],
+        );
+      }),
+  );
+
+  it.live(
+    "Wave 2: /profile-sync/persistent delivers live nudge updates, planned reconnect closes with planned_rekey, and dialer dials non-alwaysOn peers + falls back cleanly on 404",
+    () =>
+      Effect.gen(function* () {
+        const [peerA, peerB] = yield* createPairedPeers({ profileId: pid("prof-persistent-w2") });
+        const regB = createSessionRegistry();
+        const regA = createSessionRegistry();
+
+        const liveUpdateReceived = yield* Deferred.make<{
+          readonly mergedEntries: number;
+          readonly changedNamespaces: ReadonlyArray<string>;
+        }>();
+
+        const persistentRouteLayer = makeProfileSyncRouteLayer(
+          () =>
+            Effect.succeed({
+              ledger: peerB.ledger,
+              keys: peerB.keys,
+              sessionOptions: {
+                wallNowMs: () => T0 + 100,
+                sessionRegistry: regB,
+                plannedReconnectMs: 0,
+                keepaliveIntervalMs: 0,
+              },
+            }),
+          "persistent",
+        );
+        const oneshotRouteLayer = makeProfileSyncRouteLayer(
+          () =>
+            Effect.succeed({
+              ledger: peerB.ledger,
+              keys: peerB.keys,
+              sessionOptions: {
+                wallNowMs: () => T0 + 100,
+                sessionRegistry: regB,
+              },
+            }),
+          "oneshot",
+        );
+        const services = yield* Layer.build(
+          HttpRouter.serve(Layer.merge(persistentRouteLayer, oneshotRouteLayer), {
+            disableListenLog: true,
+          }).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+        );
+        const server = Context.get(services, HttpServer.HttpServer);
+        const baseUrl = HttpServer.formatAddress(server.address).replace("localhost", "127.0.0.1");
+
+        // Publish Peer B self record with alwaysOn: false, non-empty origin, and persistent-v1 capability.
+        const selfB = yield* peerB.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberSelfKey(peerB.memberId),
+          value: encodeMemberSelfValue({
+            label: "Laptop B",
+            platform: { os: "darwin", arch: "arm64" },
+            alwaysOn: false,
+            origins: [baseUrl],
+            capabilities: [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
+          }),
+          wallNowMs: T0 + 10,
+          signPrivDer: peerB.keys.signPrivDer,
+        });
+        yield* peerA.ledger.mergeEntry(selfB, { wallNowMs: T0 + 10 });
+
+        // Connect over /profile-sync/persistent and verify live nudge delivers entries without redialing.
+        const stream = yield* dialProfileSyncWebSocket(baseUrl, {
+          path: PROFILE_SYNC_PERSISTENT_PATH,
+        });
+        const handle = yield* startPersistentSyncSession(
+          stream,
+          "initiator",
+          peerA.ledger,
+          peerA.keys,
+          {
+            mode: "persistent",
+            expectedPeerMemberId: peerB.memberId,
+            sessionRegistry: regA,
+            wallNowMs: () => T0 + 100,
+            plannedReconnectMs: 250,
+            keepaliveIntervalMs: 0,
+            onLiveSyncUpdate: (event) =>
+              Deferred.succeed(liveUpdateReceived, {
+                mergedEntries: event.mergedEntries,
+                changedNamespaces: event.changedNamespaces,
+              }).pipe(Effect.asVoid),
+          },
+        );
+        assert.isTrue(regA.isMemberConnected(peerB.memberId));
+
+        // Peer B authors a new setting and nudges Peer A over the live persistent session.
+        yield* peerB.ledger.authorEntry({
+          ns: "settings",
+          key: "branchNamePrefix",
+          value: ENCODER.encode('"live/"'),
+          wallNowMs: T0 + 120,
+          signPrivDer: peerB.keys.signPrivDer,
+        });
+        const serverSessions = regB.getMemberSessions(peerA.memberId);
+        assert.equal(serverSessions.length, 1);
+        yield* serverSessions[0]!.sendNudge!(10);
+
+        const updateOpt = yield* Deferred.await(liveUpdateReceived).pipe(
+          Effect.timeoutOption(Duration.seconds(3)),
+        );
+        if (Option.isNone(updateOpt)) {
+          assert.fail("Expected live nudge update on persistent session");
+        }
+        assert.isAbove(updateOpt.value.mergedEntries, 0);
+        assert.isTrue(updateOpt.value.changedNamespaces.includes("settings"));
+        const synced = yield* peerA.ledger.getEntry("settings", "branchNamePrefix");
+        assert.equal(DECODER.decode(synced!.value!), '"live/"');
+
+        // Wait for plannedReconnectMs (250ms) to trigger clean planned_rekey close.
+        const closeInfoOpt = yield* handle.awaitClosedInfo!.pipe(
+          Effect.timeoutOption(Duration.seconds(3)),
+        );
+        if (Option.isNone(closeInfoOpt)) {
+          assert.fail("Expected planned_rekey close info on persistent session");
+        }
+        assert.equal(closeInfoOpt.value.reason, "planned_rekey");
+
+        // Dialer dials non-alwaysOn peer B using its origin and handles 0.40.0 404 upgrade_rejected cleanly.
+        const legacyServerServices = yield* Layer.build(
+          HttpRouter.serve(oneshotRouteLayer, { disableListenLog: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const legacyBaseUrl = HttpServer.formatAddress(
+          Context.get(legacyServerServices, HttpServer.HttpServer).address,
+        ).replace("localhost", "127.0.0.1");
+        const rejectedAttempt = yield* Effect.result(
+          dialProfileSyncWebSocket(legacyBaseUrl, { path: PROFILE_SYNC_PERSISTENT_PATH }),
+        );
+        assert.equal(rejectedAttempt._tag, "Failure");
+        if (rejectedAttempt._tag === "Failure") {
+          assert.equal(rejectedAttempt.failure.reason, "upgrade_rejected");
+        }
+
+        // Dialer reconcileNow dials peer B even though alwaysOn is false!
+        const dialer = createProfileDialer({
+          ledger: peerA.ledger,
+          keys: peerA.keys,
+          offerRoutes: createOfferRouteRegistry(),
+          sessionOptions: { wallNowMs: () => T0 + 200, sessionRegistry: regA },
+        });
+        const dialOutcomes = yield* dialer.reconcileNow({ nowMs: T0 + 200 });
+        assert.equal(dialOutcomes.length, 1);
+        assert.isTrue(dialOutcomes[0]?.ok);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Wave 2 R1: persistent + oneshot overlap avoids false duplicate_replica and session reconcileDigests fetches live peer digests",
+    () =>
+      Effect.gen(function* () {
+        // 1. Coexistence of persistent and oneshot sessions for the same member/replica must not alarm.
+        const registry = createSessionRegistry();
+        const rPersistent = yield* registry.registerWithChallenge({
+          sessionId: "sess-persist-1",
+          memberId: "mem-peer" as ProfileMemberId,
+          replicaId: "rep-peer" as ProfileReplicaId,
+          connectedAtMs: 1_000,
+          localMemberId: "mem-local" as ProfileMemberId,
+          role: "initiator",
+          mode: "persistent",
+          ping: () => Effect.succeed(true),
+        });
+        assert.isFalse(rPersistent.duplicateReplicaDetected);
+        const rOneshot = yield* registry.registerWithChallenge({
+          sessionId: "sess-oneshot-1",
+          memberId: "mem-peer" as ProfileMemberId,
+          replicaId: "rep-peer" as ProfileReplicaId,
+          connectedAtMs: 1_050,
+          localMemberId: "mem-local" as ProfileMemberId,
+          role: "initiator",
+          mode: "oneshot",
+          ping: () => Effect.succeed(true),
+        });
+        assert.isFalse(rOneshot.duplicateReplicaDetected);
+        assert.isFalse(rOneshot.superseded);
+
+        // 2. Live reconcileDigests on an open persistent session fetches fresh digests (not frozen hello_meta).
+        const [peerA, peerB] = yield* createPairedPeers({ profileId: pid("prof-w2-r1-digests") });
+        const [streamA, streamB] = createMemoryByteStreamPair();
+        const responderFiber = yield* Effect.forkScoped(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const handleB = yield* startPersistentSyncSession(
+                streamB,
+                "responder",
+                peerB.ledger,
+                peerB.keys,
+                { wallNowMs: () => T0 + 50, mode: "persistent" },
+              );
+              yield* handleB.awaitClosed;
+            }),
+          ).pipe(Effect.ignore),
+        );
+        const handleA = yield* startPersistentSyncSession(
+          streamA,
+          "initiator",
+          peerA.ledger,
+          peerA.keys,
+          { wallNowMs: () => T0 + 50, mode: "persistent" },
+        );
+
+        // Author a new entry on peerB AFTER handshake (without nudging peerA).
+        yield* peerB.ledger.authorEntry({
+          ns: "settings",
+          key: "postHandshakeKey",
+          value: ENCODER.encode('"live-digest-synced"'),
+          wallNowMs: T0 + 120,
+          signPrivDer: peerB.keys.signPrivDer,
+        });
+
+        const recRes = yield* handleA.reconcileDigests();
+        assert.equal(recRes.mergedEntries, 1);
+        const fetched = yield* peerA.ledger.getEntry("settings", "postHandshakeKey");
+        assert.equal(DECODER.decode(fetched!.value!), '"live-digest-synced"');
+
+        yield* handleA.close(1000, "done");
+        yield* Fiber.interrupt(responderFiber);
       }).pipe(Effect.scoped),
   );
 });

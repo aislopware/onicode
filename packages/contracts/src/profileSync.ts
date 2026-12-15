@@ -3,11 +3,12 @@ import * as Schema from "effect/Schema";
 
 import {
   AuthAccessWriteScope,
+  AuthClientPresentationMetadata,
+  AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthTerminalOperateScope,
-  type AuthEnvironmentScope,
 } from "./auth.ts";
 import {
   EnvironmentId,
@@ -35,14 +36,31 @@ import type {
 export const PROFILE_SYNC_PROTOCOL_VERSION = 1;
 export const PROFILE_SYNC_ENVELOPE_VERSION = 1;
 
-/** Five domain-separated signature preimage tags (every signature binds `profileId`). */
+/** Domain-separated signature preimage tags (every signature binds `profileId`). */
 export const PROFILE_SYNC_SIGNATURE_DOMAINS = {
   entry: "onicode-profile-entry-v1",
   withdraw: "onicode-profile-withdraw-v1",
   sigmaHandshake: "onicode-profile-sync-sigma-v1",
   relayWrap: "onicode-profile-wrap-v1",
   relayHead: "onicode-profile-head-v1",
+  sessionVoucher: "onicode-profile-vouch-v1",
 } as const;
+
+export const PROFILE_SYNC_CAPABILITY_PERSISTENT_V1 = "persistent-v1" as const;
+
+export const PROFILE_SYNC_CLIENT_PREF_KEY_PATTERN = /^[a-zA-Z0-9._:/-]{1,128}$/;
+export const PROFILE_SYNC_CLIENT_INSTALL_ID_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
+export const PROFILE_SYNC_CLIENT_PREF_MAX_VALUE_BYTES = 64 * 1024;
+export const PROFILE_SYNC_CLIENT_PREF_MAX_KEYS = 512;
+export const PROFILE_SYNC_CLIENT_PREF_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+/** Device-only Tier C security preferences that servers refuse to store in profile sync. */
+export const PROFILE_SYNC_CLIENT_PREF_SECURITY_DENYLIST = [
+  "remoteDesktopHostEnabled",
+  "voiceMicrophone",
+  "voiceMicrophones",
+  "snapShotEnabled",
+] as const;
+export const PROFILE_SYNC_SESSION_VOUCHER_TTL_MS = 10 * 60 * 1000;
 
 export const PROFILE_SYNC_CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 export const PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES = 25 * 1024 * 1024;
@@ -77,6 +95,9 @@ export const KNOWN_PROFILE_NAMESPACES = [
   "instructions",
   "memory",
   "client",
+  "client-pref",
+  "client-device",
+  "member-digest",
   "keybinding",
   "theme",
   "theme-css",
@@ -562,6 +583,7 @@ export const ProfileSyncMemberSelf = Schema.Struct({
   platform: ExecutionEnvironmentPlatform,
   alwaysOn: Schema.Boolean,
   origins: Schema.Array(TrimmedNonEmptyString),
+  capabilities: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type ProfileSyncMemberSelf = typeof ProfileSyncMemberSelf.Type;
 
@@ -588,6 +610,7 @@ export const ProfileSyncMemberSummary = Schema.Struct({
   platform: Schema.optionalKey(ExecutionEnvironmentPlatform),
   alwaysOn: Schema.Boolean,
   origins: Schema.Array(TrimmedNonEmptyString),
+  capabilities: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   status: Schema.Literals(["active", "removed", "disputed", "unendorsed"]),
   isSelf: Schema.Boolean,
   admittedBy: Schema.Array(ProfileMemberId),
@@ -1171,6 +1194,131 @@ export const ProfileSyncWriteClientPrefsResult = Schema.Struct({
   writtenKeys: Schema.Array(Schema.String),
 });
 export type ProfileSyncWriteClientPrefsResult = typeof ProfileSyncWriteClientPrefsResult.Type;
+
+export const ProfileSyncClientPrefV2Entry = Schema.Struct({
+  value: Schema.Unknown,
+  deleted: Schema.optionalKey(Schema.Boolean),
+  hlcWall: NonNegativeInt,
+  hlcCnt: NonNegativeInt,
+  originMemberId: Schema.optionalKey(ProfileMemberId),
+});
+export type ProfileSyncClientPrefV2Entry = typeof ProfileSyncClientPrefV2Entry.Type;
+
+export const ProfileSyncReadClientPrefsV2Input = Schema.Struct({
+  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ProfileSyncReadClientPrefsV2Input = typeof ProfileSyncReadClientPrefsV2Input.Type;
+
+export const ProfileSyncReadClientPrefsV2Result = Schema.Struct({
+  entries: Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry),
+  deviceOverrides: Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry),
+  feedSeq: NonNegativeInt,
+});
+export type ProfileSyncReadClientPrefsV2Result = typeof ProfileSyncReadClientPrefsV2Result.Type;
+
+export const ProfileSyncWriteClientPrefV2Item = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  value: Schema.optionalKey(Schema.Unknown),
+  deleted: Schema.optionalKey(Schema.Boolean),
+  scope: Schema.optionalKey(Schema.Literals(["profile", "device"])),
+});
+export type ProfileSyncWriteClientPrefV2Item = typeof ProfileSyncWriteClientPrefV2Item.Type;
+
+export const ProfileSyncWriteClientPrefsV2Input = Schema.Struct({
+  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
+  entries: Schema.Array(ProfileSyncWriteClientPrefV2Item),
+});
+export type ProfileSyncWriteClientPrefsV2Input = typeof ProfileSyncWriteClientPrefsV2Input.Type;
+
+export const ProfileSyncWriteClientPrefsV2Result = Schema.Struct({
+  writtenKeys: Schema.Array(Schema.String),
+  feedSeq: NonNegativeInt,
+});
+export type ProfileSyncWriteClientPrefsV2Result = typeof ProfileSyncWriteClientPrefsV2Result.Type;
+
+export const ProfileSyncSubscribeClientPrefsInput = Schema.Struct({
+  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ProfileSyncSubscribeClientPrefsInput = typeof ProfileSyncSubscribeClientPrefsInput.Type;
+
+export const ProfileSyncClientPrefsEvent = Schema.Struct({
+  kind: Schema.Literals(["snapshot", "changed"]),
+  namespaces: Schema.Array(Schema.String),
+  feedSeq: NonNegativeInt,
+  entries: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry)),
+  deviceOverrides: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry)),
+});
+export type ProfileSyncClientPrefsEvent = typeof ProfileSyncClientPrefsEvent.Type;
+
+export const ProfileSyncMemberProviderReadiness = Schema.Struct({
+  instanceId: TrimmedNonEmptyString,
+  desiredEnabled: Schema.Boolean,
+  availability: Schema.Literals([
+    "ready",
+    "missing_binary",
+    "needs_sign_in",
+    "policy_denied",
+    "disabled",
+  ]),
+});
+export type ProfileSyncMemberProviderReadiness = typeof ProfileSyncMemberProviderReadiness.Type;
+
+export const ProfileSyncMemberDigest = Schema.Struct({
+  memberId: ProfileMemberId,
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  updatedAt: IsoDateTime,
+  settingsHashes: Schema.Record(Schema.String, Schema.String),
+  machineOverrides: Schema.Array(
+    Schema.Struct({
+      ns: Schema.String,
+      key: Schema.String,
+    }),
+  ),
+  providers: Schema.Array(ProfileSyncMemberProviderReadiness),
+});
+export type ProfileSyncMemberDigest = typeof ProfileSyncMemberDigest.Type;
+
+export const ProfileSyncListMemberDigestsResult = Schema.Struct({
+  digests: Schema.Array(ProfileSyncMemberDigest),
+});
+export type ProfileSyncListMemberDigestsResult = typeof ProfileSyncListMemberDigestsResult.Type;
+
+export const ProfileSyncSessionVoucher = Schema.Struct({
+  v: Schema.Literal(1),
+  profileId: ProfileId,
+  voucherMemberId: ProfileMemberId,
+  targetMemberId: ProfileMemberId,
+  targetEnvironmentId: EnvironmentId,
+  nonce: TrimmedNonEmptyString,
+  clientLabel: TrimmedNonEmptyString,
+  sourceSessionId: Schema.optionalKey(TrimmedNonEmptyString),
+  scopes: Schema.Array(AuthEnvironmentScope),
+  issuedAtMs: NonNegativeInt,
+  expiresAtMs: NonNegativeInt,
+});
+export type ProfileSyncSessionVoucher = typeof ProfileSyncSessionVoucher.Type;
+
+export const ProfileSyncVouchClientSessionInput = Schema.Struct({
+  targetMemberId: ProfileMemberId,
+  clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
+  scopes: Schema.optionalKey(Schema.Array(AuthEnvironmentScope)),
+});
+export type ProfileSyncVouchClientSessionInput = typeof ProfileSyncVouchClientSessionInput.Type;
+
+export const ProfileSyncVouchClientSessionResult = Schema.Struct({
+  voucher: ProfileSyncSessionVoucher,
+  signatureB64: TrimmedNonEmptyString,
+  targetOrigins: Schema.Array(TrimmedNonEmptyString),
+});
+export type ProfileSyncVouchClientSessionResult = typeof ProfileSyncVouchClientSessionResult.Type;
+
+export const ProfileSyncVouchExchangeInput = Schema.Struct({
+  voucher: ProfileSyncSessionVoucher,
+  signatureB64: TrimmedNonEmptyString,
+  client: Schema.optionalKey(AuthClientPresentationMetadata),
+});
+export type ProfileSyncVouchExchangeInput = typeof ProfileSyncVouchExchangeInput.Type;
 
 export const ProfileSyncRelayS3Credentials = Schema.Struct({
   accessKeyId: TrimmedNonEmptyString,

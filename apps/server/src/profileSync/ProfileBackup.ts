@@ -187,14 +187,15 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
     ),
   );
 
-  // Exclude system namespaces, encrypted credentials, and tombstones; confirm each entry is not withdrawn via listManifest.
+  // Exclude system namespaces, ephemeral member digests, encrypted credentials, and tombstones; confirm each entry is not withdrawn via listManifest.
   const candidateNamespaces = new Set<string>();
   for (const entry of allEntries) {
     if (
       entry.deleted === 0 &&
       entry.ns !== MEMBER_NAMESPACE &&
       entry.ns !== PROFILE_NAMESPACE &&
-      entry.ns !== "credential"
+      entry.ns !== "credential" &&
+      entry.ns !== "member-digest"
     ) {
       candidateNamespaces.add(entry.ns);
     }
@@ -224,6 +225,7 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
         entry.ns !== MEMBER_NAMESPACE &&
         entry.ns !== PROFILE_NAMESPACE &&
         entry.ns !== "credential" &&
+        entry.ns !== "member-digest" &&
         activeEntryIds.has(entry.entryId),
     )
     .sort((left, right) => compareLex(left.ns, right.ns) || compareLex(left.key, right.key));
@@ -385,6 +387,9 @@ export const importProfileBackup = Effect.fn("ProfileSync.importProfileBackup")(
     readonly blobHashes: ReadonlyArray<string>;
   }> = [];
   for (const entry of document.entries) {
+    if (entry.ns === "member-digest") {
+      continue;
+    }
     if (
       entry.ns === MEMBER_NAMESPACE ||
       entry.ns === PROFILE_NAMESPACE ||

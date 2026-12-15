@@ -262,17 +262,26 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         ["action"],
         "bar",
       ),
+      widget("Profile sync convergence latency", FeatureMetrics.profileSyncConvergenceMs, [
+        "transport",
+      ]),
       widget(
-        "Vault legacy references cleared",
-        FeatureMetrics.vaultLegacyReferencesCleared,
-        ["surface"],
-        "bar",
+        "Profile sync session lifecycle",
+        FeatureMetrics.profileSyncSessionFallback,
+        ["reason"],
+        "categorical_bar",
       ),
     ],
   },
   {
     title: `${DASHBOARD_TITLE}: Providers, Browser & Storage`,
     widgets: [
+      widget(
+        "Vault legacy references cleared",
+        FeatureMetrics.vaultLegacyReferencesCleared,
+        ["surface"],
+        "bar",
+      ),
       widget(
         "Vault broker lifecycle",
         FeatureMetrics.vaultBrokerLifecycle,
@@ -371,6 +380,11 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         ["outcome"],
         "bar",
       ),
+    ],
+  },
+  {
+    title: `${DASHBOARD_TITLE}: Usage & Storage`,
+    widgets: [
       widget(
         "Usage cache SQLite migrations",
         FeatureMetrics.usageCacheMigration,

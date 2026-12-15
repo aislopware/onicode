@@ -936,6 +936,7 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
     for (const method of [
       WS_METHODS.profileSyncStatus,
       WS_METHODS.profileSyncMembers,
+      WS_METHODS.profileSyncListMemberDigests,
       WS_METHODS.profileSyncPendingApprovals,
       WS_METHODS.profileSyncAttention,
       WS_METHODS.profileSyncListMachineOverrides,
@@ -951,6 +952,9 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncOfferRoute,
       WS_METHODS.profileSyncReadClientPrefs,
       WS_METHODS.profileSyncWriteClientPrefs,
+      WS_METHODS.profileSyncReadClientPrefsV2,
+      WS_METHODS.profileSyncWriteClientPrefsV2,
+      WS_METHODS.profileSyncSubscribeClientPrefs,
       WS_METHODS.profileSyncSetMachineOverride,
       WS_METHODS.profileSyncResetToShared,
       WS_METHODS.profileSyncResetAllToShared,
@@ -981,6 +985,12 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
         AuthProvidersManageScope,
       ]);
     }
+    expect(requiredScopeForRpcMethod(WS_METHODS.profileSyncVouchClientSession)).toBe(
+      AuthAccessWriteScope,
+    );
+    expect(clientRpcRequiredScopes(WS_METHODS.profileSyncVouchClientSession, {})).toEqual([
+      AuthAccessWriteScope,
+    ]);
 
     for (const method of [
       WS_METHODS.profileSyncRejectApproval,

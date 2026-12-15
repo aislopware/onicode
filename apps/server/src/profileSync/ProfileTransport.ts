@@ -5,6 +5,8 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   AuthAccessWriteScope,
+  type EnvironmentId,
+  PROFILE_SYNC_CAPABILITY_PERSISTENT_V1,
   PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
   PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES,
   PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES,
@@ -19,13 +21,14 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import type * as Fiber from "effect/Fiber";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import {
   HttpRouter,
   HttpServerRequest,
@@ -74,9 +77,10 @@ import {
 } from "./ProfileMembership.ts";
 
 export const PROFILE_SYNC_PATH = "/profile-sync";
+export const PROFILE_SYNC_PERSISTENT_PATH = "/profile-sync/persistent";
 export const PROFILE_SYNC_PIPE_PATH = "/profile-sync/pipe";
 
-/** Matches `/profile-sync` and `/profile-sync/pipe` after FindMyWay-equivalent path normalization. */
+/** Matches `/profile-sync`, `/profile-sync/persistent`, and `/profile-sync/pipe` after path normalization. */
 export function isProfileSyncUpgradePath(rawUrl: string | undefined): boolean {
   if (rawUrl === undefined || rawUrl.length === 0) return false;
   let path = rawUrl;
@@ -102,7 +106,29 @@ export function isProfileSyncUpgradePath(rawUrl: string | undefined): boolean {
     path = path.slice(0, -1);
   }
   const normalized = path.toLowerCase();
-  return normalized === PROFILE_SYNC_PATH || normalized === PROFILE_SYNC_PIPE_PATH;
+  return (
+    normalized === PROFILE_SYNC_PATH ||
+    normalized === PROFILE_SYNC_PERSISTENT_PATH ||
+    normalized === PROFILE_SYNC_PIPE_PATH
+  );
+}
+
+const PROFILE_SYNC_REGISTRY_CHALLENGE_TIMEOUT_MS = 5_000;
+const PROFILE_SYNC_PLANNED_RECONNECT_BASE_MS = 50 * 60 * 1000;
+const PROFILE_SYNC_PLANNED_RECONNECT_JITTER_MS = 5 * 60 * 1000;
+const PROFILE_SYNC_KEEPALIVE_INTERVAL_MS = 30_000;
+const PROFILE_SYNC_HIGHER_ID_DIAL_GRACE_MS = 2_000;
+const PROFILE_SYNC_PERSISTENT_FALLBACK_TTL_MS = 5 * 60 * 1000;
+const PROFILE_SYNC_RATE_LIMIT_MIN_BACKOFF_MS = 15_000;
+
+function computePlannedReconnectMs(
+  baseMs = PROFILE_SYNC_PLANNED_RECONNECT_BASE_MS,
+  jitterMs = PROFILE_SYNC_PLANNED_RECONNECT_JITTER_MS,
+): number {
+  if (jitterMs <= 0) return Math.max(1, baseMs);
+  const randBytes = NodeCrypto.randomBytes(4).readUInt32BE(0) / 0xffffffff;
+  const offset = Math.round((randBytes * 2 - 1) * jitterMs);
+  return Math.max(1_000, baseMs + offset);
 }
 
 const PROFILE_SYNC_PIPE_MAX_ACTIVE = 2;
@@ -138,6 +164,9 @@ export class ProfileTransportError extends Schema.TaggedError<ProfileTransportEr
       "invalid_signature",
       "protocol_error",
       "stream_closed",
+      "superseded",
+      "upgrade_rejected",
+      "rate_limited",
       "timeout",
       "connect_failed",
       "invalid_route",
@@ -283,6 +312,12 @@ export type SyncWireMessage =
       readonly totalBytes: number;
       readonly dataBase64: string;
     }
+  | { readonly type: "digests_req"; readonly reqId?: string }
+  | {
+      readonly type: "digests_resp";
+      readonly reqId?: string;
+      readonly digests: Readonly<Record<string, string>>;
+    }
   | { readonly type: "ping"; readonly reqId?: string; readonly wallMs: number }
   | { readonly type: "pong"; readonly reqId?: string; readonly wallMs: number }
   | { readonly type: "sync_done" };
@@ -347,6 +382,24 @@ export interface ActiveSessionRecord {
   readonly memberId: ProfileMemberId;
   readonly replicaId: ProfileReplicaId;
   readonly connectedAtMs: number;
+  readonly localMemberId?: ProfileMemberId;
+  readonly role?: "initiator" | "responder";
+  readonly mode?: "oneshot" | "persistent";
+  readonly ping?: () => Effect.Effect<boolean>;
+  readonly close?: (code?: number, reason?: string) => Effect.Effect<void>;
+  readonly sendNudge?: (feedSeq: number) => Effect.Effect<void>;
+  readonly pullFromPeer?: () => Effect.Effect<number, ProfileTransportError>;
+  readonly reconcileDigests?: () => Effect.Effect<
+    { readonly mergedEntries: number; readonly syncedBlobs: number },
+    ProfileTransportError
+  >;
+}
+
+export interface SessionRegistrationResult {
+  readonly duplicateReplicaDetected: boolean;
+  readonly conflictingSessionIds: ReadonlyArray<string>;
+  readonly superseded: boolean;
+  readonly replacedStaleCount: number;
 }
 
 export interface ProfileSessionRegistry {
@@ -354,13 +407,30 @@ export interface ProfileSessionRegistry {
     readonly duplicateReplicaDetected: boolean;
     readonly conflictingSessionIds: ReadonlyArray<string>;
   };
+  readonly registerWithChallenge: (
+    record: ActiveSessionRecord,
+    options?: { readonly challengeTimeoutMs?: number },
+  ) => Effect.Effect<SessionRegistrationResult>;
   readonly unregister: (sessionId: string) => void;
   readonly isMemberConnected: (memberId: ProfileMemberId) => boolean;
+  readonly getMemberSessions: (memberId: ProfileMemberId) => ReadonlyArray<ActiveSessionRecord>;
+  readonly connectedMemberIds: () => ReadonlyArray<ProfileMemberId>;
   readonly listActive: () => ReadonlyArray<ActiveSessionRecord>;
+}
+
+export interface LiveSyncUpdateEvent {
+  readonly peerMemberId: ProfileMemberId;
+  readonly peerReplicaId: ProfileReplicaId;
+  readonly mergedEntries: number;
+  readonly appliedWithdrawals: number;
+  readonly syncedBlobs: number;
+  readonly changedNamespaces: ReadonlyArray<string>;
+  readonly maxEntryHlcWallMs: number | null;
 }
 
 export interface SyncSessionOptions {
   readonly expectedPeerMemberId?: ProfileMemberId;
+  readonly mode?: "oneshot" | "persistent";
   readonly clockTracker?: ClockStateTracker;
   readonly onClockReport?: (report: AuthenticatedClockReport) => void;
   readonly sessionRegistry?: ProfileSessionRegistry;
@@ -369,9 +439,13 @@ export interface SyncSessionOptions {
     readonly replicaId: ProfileReplicaId;
     readonly conflictingSessionIds: ReadonlyArray<string>;
   }) => void;
+  readonly onLiveSyncUpdate?: (event: LiveSyncUpdateEvent) => Effect.Effect<void>;
   readonly wallNowMs?: () => number;
   readonly handshakeTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
+  readonly challengeTimeoutMs?: number;
+  readonly plannedReconnectMs?: number;
+  readonly keepaliveIntervalMs?: number;
   readonly maxBlobBytes?: number;
   readonly maxChunkBytes?: number;
   readonly onAuthenticated?: () => void;
@@ -403,6 +477,7 @@ export interface PersistentSyncSessionHandle {
   readonly ping: () => Effect.Effect<{ readonly remoteWallMs: number }, ProfileTransportError>;
   readonly close: (code?: number, reason?: string) => Effect.Effect<void>;
   readonly awaitClosed: Effect.Effect<void>;
+  readonly awaitClosedInfo?: Effect.Effect<SyncByteStreamCloseInfo>;
 }
 
 export interface OfferedRouteRecord {
@@ -468,6 +543,12 @@ export interface ProfileDialer {
     readonly nowMs?: number;
   }) => Effect.Effect<ReadonlyArray<ProfileDialerPeerOutcome>, ProfileTransportError>;
   readonly start: () => Effect.Effect<Fiber.Fiber<void, never>, never, Scope.Scope>;
+  readonly ensurePersistentSessions: (options?: {
+    readonly memberId?: ProfileMemberId;
+    readonly resetBackoff?: boolean;
+  }) => Effect.Effect<void, ProfileTransportError, Scope.Scope>;
+  readonly stopPersistentSessions: () => Effect.Effect<void>;
+  readonly resetBackoff: (memberId?: ProfileMemberId) => void;
   readonly getBackoffState: (memberId: ProfileMemberId) => {
     readonly failures: number;
     readonly nextRetryAtMs: number;
@@ -703,6 +784,135 @@ export function pipeRoleFor(
 
 export function createSessionRegistry(): ProfileSessionRegistry {
   const active = new Map<string, ActiveSessionRecord>();
+  const replicaLocks = new Map<string, Semaphore.Semaphore>();
+
+  const lockForReplica = (replicaId: string): Semaphore.Semaphore => {
+    let lock = replicaLocks.get(replicaId);
+    if (lock === undefined) {
+      lock = Semaphore.makeUnsafe(1);
+      replicaLocks.set(replicaId, lock);
+    }
+    return lock;
+  };
+
+  const registerWithChallenge = Effect.fn("ProfileSync.sessionRegistryRegisterWithChallenge")(
+    function* (
+      record: ActiveSessionRecord,
+      options?: { readonly challengeTimeoutMs?: number },
+    ): Effect.fn.Return<SessionRegistrationResult> {
+      const challengeTimeoutMs =
+        options?.challengeTimeoutMs ?? PROFILE_SYNC_REGISTRY_CHALLENGE_TIMEOUT_MS;
+      const lock = lockForReplica(record.replicaId);
+      return yield* lock.withPermits(1)(
+        Effect.gen(function* () {
+          const conflictingSessionIds: Array<string> = [];
+          let replacedStaleCount = 0;
+
+          const existingForReplica = [...active.values()].filter(
+            (existing) =>
+              existing.replicaId === record.replicaId && existing.sessionId !== record.sessionId,
+          );
+
+          for (const existing of existingForReplica) {
+            // Transient oneshot reconcile or blind-pipe session alongside an active persistent
+            // session for the same member is normal overlap, not a cloned replica.
+            if (
+              existing.memberId === record.memberId &&
+              existing.mode !== undefined &&
+              record.mode !== undefined &&
+              existing.mode !== record.mode
+            ) {
+              continue;
+            }
+
+            const isBidirectionalTieBreak =
+              existing.memberId === record.memberId &&
+              existing.role !== undefined &&
+              record.role !== undefined &&
+              existing.role !== record.role &&
+              existing.mode === "persistent" &&
+              record.mode === "persistent" &&
+              (record.localMemberId ?? existing.localMemberId) !== undefined;
+
+            if (isBidirectionalTieBreak) {
+              const localId = (record.localMemberId ?? existing.localMemberId)!;
+              const canonicalRole: "initiator" | "responder" =
+                localId < record.memberId ? "initiator" : "responder";
+              if (record.role === canonicalRole) {
+                active.delete(existing.sessionId);
+                if (existing.close !== undefined) {
+                  yield* existing.close(1000, "superseded").pipe(Effect.ignore);
+                }
+                yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessionFallback, {
+                  reason: "superseded",
+                });
+                continue;
+              }
+              // New session loses tie-break; verify the canonical existing session is actually alive before deferring.
+              let existingAlive = true;
+              if (existing.ping !== undefined) {
+                const probe = yield* existing.ping().pipe(
+                  Effect.timeoutOption(Duration.millis(challengeTimeoutMs)),
+                  Effect.orElseSucceed(() => Option.none<boolean>()),
+                );
+                existingAlive = Option.isSome(probe) && probe.value === true;
+              }
+              if (existingAlive) {
+                yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessionFallback, {
+                  reason: "superseded",
+                });
+                return {
+                  duplicateReplicaDetected: false,
+                  conflictingSessionIds: [],
+                  superseded: true,
+                  replacedStaleCount,
+                } satisfies SessionRegistrationResult;
+              }
+              active.delete(existing.sessionId);
+              replacedStaleCount += 1;
+              if (existing.close !== undefined) {
+                yield* existing.close(1001, "replaced_stale_session").pipe(Effect.ignore);
+              }
+              yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessionFallback, {
+                reason: "stale_replaced",
+              });
+              continue;
+            }
+
+            // Same-direction duplicate replica: challenge existing session for up to 5s before raising duplicate_replica.
+            if (existing.ping !== undefined) {
+              const probe = yield* existing.ping().pipe(
+                Effect.timeoutOption(Duration.millis(challengeTimeoutMs)),
+                Effect.orElseSucceed(() => Option.none<boolean>()),
+              );
+              const existingAlive = Option.isSome(probe) && probe.value === true;
+              if (!existingAlive) {
+                active.delete(existing.sessionId);
+                replacedStaleCount += 1;
+                if (existing.close !== undefined) {
+                  yield* existing.close(1001, "replaced_stale_session").pipe(Effect.ignore);
+                }
+                yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessionFallback, {
+                  reason: "stale_replaced",
+                });
+                continue;
+              }
+            }
+            conflictingSessionIds.push(existing.sessionId);
+          }
+
+          active.set(record.sessionId, record);
+          return {
+            duplicateReplicaDetected: conflictingSessionIds.length > 0,
+            conflictingSessionIds,
+            superseded: false,
+            replacedStaleCount,
+          } satisfies SessionRegistrationResult;
+        }),
+      );
+    },
+  );
+
   return {
     register: (record) => {
       const conflictingSessionIds: Array<string> = [];
@@ -717,6 +927,7 @@ export function createSessionRegistry(): ProfileSessionRegistry {
         conflictingSessionIds,
       };
     },
+    registerWithChallenge,
     unregister: (sessionId) => {
       active.delete(sessionId);
     },
@@ -725,6 +936,20 @@ export function createSessionRegistry(): ProfileSessionRegistry {
         if (existing.memberId === memberId) return true;
       }
       return false;
+    },
+    getMemberSessions: (memberId) => {
+      const matches: Array<ActiveSessionRecord> = [];
+      for (const existing of active.values()) {
+        if (existing.memberId === memberId) matches.push(existing);
+      }
+      return matches;
+    },
+    connectedMemberIds: () => {
+      const ids = new Set<ProfileMemberId>();
+      for (const existing of active.values()) {
+        ids.add(existing.memberId);
+      }
+      return [...ids];
     },
     listActive: () => [...active.values()],
   };
@@ -1070,6 +1295,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
       | Socket.CloseEvent
       | { readonly _tag: "Flush"; readonly done: Deferred.Deferred<void> };
     const outbound = yield* Queue.unbounded<OutboundItem>();
+    const closeFlushed = yield* Deferred.make<void>();
 
     let closed = false;
     let closing = false;
@@ -1122,6 +1348,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
         }
         const result = yield* Effect.result(writer.write(item));
         if (result._tag === "Failure" || item instanceof Socket.CloseEvent) {
+          yield* Deferred.succeed(closeFlushed, undefined);
           emitClose(
             item instanceof Socket.CloseEvent
               ? {
@@ -1140,6 +1367,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
       while (true) {
         const pulled = yield* Effect.result(reader.pull);
         if (pulled._tag === "Failure") {
+          yield* Deferred.succeed(closeFlushed, undefined);
           const reason = pulled.failure.reason;
           emitClose(
             reason._tag === "SocketCloseError"
@@ -1156,6 +1384,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
             typeof chunk === "string" ? Buffer.byteLength(chunk, "utf8") : chunk.byteLength;
           if (chunkLen > maxFrameBytes) {
             Queue.offerUnsafe(outbound, new Socket.CloseEvent(1009, "frame_too_large"));
+            yield* Deferred.succeed(closeFlushed, undefined);
             emitClose({ code: 1009, reason: "frame_too_large" });
             return;
           }
@@ -1163,6 +1392,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
             typeof chunk === "string" ? UTF8_ENCODER.encode(chunk) : Uint8Array.from(chunk);
           if (!emitMessage(bytes)) {
             Queue.offerUnsafe(outbound, new Socket.CloseEvent(1008, "inbound_queue_overflow"));
+            yield* Deferred.succeed(closeFlushed, undefined);
             emitClose({ code: 1008, reason: "inbound_queue_overflow" });
             return;
           }
@@ -1173,9 +1403,13 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
     yield* Effect.forkScoped(pumpOutbound());
     yield* Effect.forkScoped(pumpInbound());
     yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        emitClose({ code: 1000, reason: "scope_closed" });
-      }),
+      Deferred.succeed(closeFlushed, undefined).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            emitClose({ code: 1000, reason: "scope_closed" });
+          }),
+        ),
+      ),
     );
 
     const stream: SyncByteStream = {
@@ -1221,19 +1455,29 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
       },
       // Per-socket flush helper; session span already wraps callers.
       flush: Effect.fnUntraced(function* () {
-        if (closed || closing) return;
+        if (closed) return;
+        if (closing) {
+          yield* Deferred.await(closeFlushed).pipe(
+            Effect.timeoutOption(Duration.millis(500)),
+            Effect.asVoid,
+          );
+          return;
+        }
         const done = yield* Deferred.make<void>();
         Queue.offerUnsafe(outbound, { _tag: "Flush", done });
         yield* Deferred.await(done).pipe(Effect.timeoutOption(Duration.millis(500)), Effect.asVoid);
       }),
-      isClosed: () => closed,
+      isClosed: () => closed || closing,
       bufferedAmount: () => 0,
     };
     return stream;
   },
 );
 
-function buildProfileSyncWsUrl(baseUrl: string): Result.Result<string, ProfileTransportError> {
+function buildProfileSyncWsUrl(
+  baseUrl: string,
+  pathOverride?: string,
+): Result.Result<string, ProfileTransportError> {
   try {
     const parsed = new URL(baseUrl);
     if (parsed.protocol === "http:") {
@@ -1248,7 +1492,15 @@ function buildProfileSyncWsUrl(baseUrl: string): Result.Result<string, ProfileTr
         }),
       );
     }
-    if (parsed.pathname === "" || parsed.pathname === "/") {
+    if (pathOverride !== undefined) {
+      if (
+        parsed.pathname === "" ||
+        parsed.pathname === "/" ||
+        parsed.pathname === PROFILE_SYNC_PATH
+      ) {
+        parsed.pathname = pathOverride;
+      }
+    } else if (parsed.pathname === "" || parsed.pathname === "/") {
       parsed.pathname = PROFILE_SYNC_PATH;
     }
     parsed.search = "";
@@ -1268,9 +1520,13 @@ function buildProfileSyncWsUrl(baseUrl: string): Result.Result<string, ProfileTr
 export const dialProfileSyncWebSocket = Effect.fn("ProfileSync.dialProfileSyncWebSocket")(
   function* (
     baseUrl: string,
-    options?: { readonly connectTimeoutMs?: number; readonly maxFrameBytes?: number },
+    options?: {
+      readonly connectTimeoutMs?: number;
+      readonly maxFrameBytes?: number;
+      readonly path?: string;
+    },
   ) {
-    const wsUrl = yield* Effect.fromResult(buildProfileSyncWsUrl(baseUrl));
+    const wsUrl = yield* Effect.fromResult(buildProfileSyncWsUrl(baseUrl, options?.path));
     const timeoutMs = options?.connectTimeoutMs ?? PROFILE_SYNC_DEFAULT_HANDSHAKE_TIMEOUT_MS;
     const maxFrameBytes = options?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES;
     const maybeStream = yield* Effect.callback<SyncByteStream, ProfileTransportError>((resume) => {
@@ -1284,6 +1540,7 @@ export const dialProfileSyncWebSocket = Effect.fn("ProfileSync.dialProfileSyncWe
         ws.removeEventListener("open", onOpen);
         ws.removeEventListener("error", onError);
         ws.removeEventListener("close", onClose);
+        ws.off("unexpected-response", onUnexpectedResponse);
       };
       const onOpen = () => {
         if (settled) return;
@@ -1293,6 +1550,40 @@ export const dialProfileSyncWebSocket = Effect.fn("ProfileSync.dialProfileSyncWe
         });
         cleanupHandshakeListeners();
         resume(Effect.succeed(stream));
+      };
+      const onUnexpectedResponse = (
+        _req: unknown,
+        res: { readonly statusCode?: number; resume?: () => void },
+      ) => {
+        if (settled) return;
+        settled = true;
+        cleanupHandshakeListeners();
+        ws.on("error", () => undefined);
+        try {
+          res.resume?.();
+        } catch {
+          // Ignore response drain errors on rejected upgrade.
+        }
+        const statusCode = res.statusCode ?? 0;
+        const reason =
+          statusCode === 429
+            ? "rate_limited"
+            : statusCode === 404 || statusCode === 405 || statusCode === 426
+              ? "upgrade_rejected"
+              : "connect_failed";
+        try {
+          ws.terminate();
+        } catch {
+          // Ignore terminate errors on rejected upgrade.
+        }
+        resume(
+          Effect.fail(
+            new ProfileTransportError({
+              reason,
+              detail: `Profile sync WebSocket upgrade rejected with HTTP ${statusCode || "error"}.`,
+            }),
+          ),
+        );
       };
       const onError = () => {
         if (settled) return;
@@ -1323,11 +1614,17 @@ export const dialProfileSyncWebSocket = Effect.fn("ProfileSync.dialProfileSyncWe
       ws.addEventListener("open", onOpen);
       ws.addEventListener("error", onError);
       ws.addEventListener("close", onClose);
+      ws.on("unexpected-response", onUnexpectedResponse);
       return Effect.sync(() => {
         cleanupHandshakeListeners();
         if (!settled && (ws.readyState === 0 || ws.readyState === 1)) {
+          ws.on("error", () => undefined);
           try {
-            ws.close(1000, "cancelled");
+            if (ws.readyState === 0) {
+              ws.terminate();
+            } else {
+              ws.close(1000, "cancelled");
+            }
           } catch {
             // Ignore close failures during cancellation.
           }
@@ -2013,6 +2310,17 @@ function parseSyncWireMessage(bytes: Uint8Array): SyncWireMessage | null {
         typeof obj.dataBase64 === "string"
         ? (obj as unknown as SyncWireMessage)
         : null;
+    case "digests_req":
+      return typeof obj.reqId === "string"
+        ? { type: "digests_req", reqId: obj.reqId }
+        : { type: "digests_req" };
+    case "digests_resp":
+      return typeof obj.digests === "object" &&
+        obj.digests !== null &&
+        !Array.isArray(obj.digests) &&
+        Object.values(obj.digests).every((value) => typeof value === "string")
+        ? (obj as unknown as SyncWireMessage)
+        : null;
     case "ping":
     case "pong":
       return typeof obj.wallMs === "number" ? (obj as unknown as SyncWireMessage) : null;
@@ -2041,6 +2349,13 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
   ) {
     const inbox = yield* attachStreamInbox(stream);
     yield* Effect.addFinalizer(() => Effect.sync(() => inbox.detach()));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (stream.isClosed?.() !== true) {
+          stream.close(1000, "scope_closed");
+        }
+      }),
+    );
 
     // Session helpers below share the enclosing startPersistentSyncSession span.
     const getWallNowMs = Effect.fnUntraced(function* () {
@@ -2052,6 +2367,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
     const initialLoaded = yield* loadRosterFromLedger(ledger);
     const localProfile = initialLoaded.profile;
     let currentRoster = initialLoaded.roster;
+    let lastRosterFeedSeq = localProfile.nextFeedSeq;
 
     const handshakeNowMs = yield* getWallNowMs();
     const handshakeOptions: SigmaHandshakeOptions = {
@@ -2095,6 +2411,15 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
     };
 
     const sendEncrypted = Effect.fnUntraced(function* (message: SyncWireMessage) {
+      if (sessionClosed || stream.isClosed?.() === true) {
+        return yield* (
+          sessionCloseError ??
+          new ProfileTransportError({
+            reason: "stream_closed",
+            detail: "SIGMA-I session is closed.",
+          })
+        );
+      }
       const nowMs = yield* getWallNowMs();
       const encrypted = handshake.framer.encryptFrame(encodeJsonBytes(message), nowMs);
       if (Result.isFailure(encrypted)) {
@@ -2141,6 +2466,11 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
     >();
     const peerSyncDoneDeferred = yield* Deferred.make<void, ProfileTransportError>();
     const closedDeferred = yield* Deferred.make<void>();
+    const closedInfoDeferred = yield* Deferred.make<SyncByteStreamCloseInfo>();
+    let latestCloseInfo: SyncByteStreamCloseInfo = {};
+    let sessionClosed = false;
+    let sessionCloseError: ProfileTransportError | null = null;
+    const pullSemaphore = yield* Semaphore.make(1);
 
     const pendingResponses = new Map<
       string,
@@ -2156,7 +2486,16 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
       }
     >();
 
-    const failAllPending = Effect.fnUntraced(function* (error: ProfileTransportError) {
+    const failAllPending = Effect.fnUntraced(function* (
+      error: ProfileTransportError,
+      closeInfo?: SyncByteStreamCloseInfo,
+    ) {
+      sessionClosed = true;
+      sessionCloseError ??= error;
+      if (closeInfo !== undefined) {
+        latestCloseInfo = closeInfo;
+      }
+      options?.sessionRegistry?.unregister(sessionId);
       yield* Deferred.fail(peerHelloDeferred, error);
       yield* Deferred.fail(peerSeqAckDeferred, error);
       yield* Deferred.fail(peerSyncDoneDeferred, error);
@@ -2168,6 +2507,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         yield* Deferred.fail(state.deferred, error);
       }
       pendingBlobChunks.clear();
+      yield* Deferred.succeed(closedInfoDeferred, latestCloseInfo);
       yield* Deferred.succeed(closedDeferred, undefined);
     });
 
@@ -2175,6 +2515,15 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
       buildRequest: (reqId: string) => SyncWireMessage,
       expectedType: TType,
     ) {
+      if (sessionClosed || stream.isClosed?.() === true) {
+        return yield* (
+          sessionCloseError ??
+          new ProfileTransportError({
+            reason: "stream_closed",
+            detail: "SIGMA-I session is closed.",
+          })
+        );
+      }
       const reqId = nextReqId();
       const deferred = yield* Deferred.make<SyncWireMessage, ProfileTransportError>();
       pendingResponses.set(reqId, deferred);
@@ -2211,13 +2560,52 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
     const refreshRoster = Effect.fnUntraced(function* () {
       const reloaded = yield* loadRosterFromLedger(ledger);
       currentRoster = reloaded.roster;
+      lastRosterFeedSeq = reloaded.profile.nextFeedSeq;
       return reloaded;
+    });
+
+    const assertPeerStillActive = Effect.fnUntraced(function* () {
+      const profile = yield* ledger.getProfile().pipe(Effect.orElseSucceed(() => null));
+      if (profile === null) {
+        const err = new ProfileTransportError({
+          reason: "unauthorized_member",
+          detail: "Local sync profile is no longer active.",
+        });
+        stream.close(4003, "member_removed");
+        if (stream.flush !== undefined) {
+          yield* stream.flush().pipe(Effect.ignore);
+        }
+        yield* failAllPending(err, { code: 4003, reason: "member_removed" });
+        return false;
+      }
+      if (profile.nextFeedSeq !== lastRosterFeedSeq) {
+        yield* refreshRoster().pipe(Effect.ignore);
+      }
+      if (!currentRoster.activeMembers.has(handshake.peerMemberId)) {
+        const err = new ProfileTransportError({
+          reason: "unauthorized_member",
+          detail: `Peer member ${handshake.peerMemberId} is no longer active in the profile roster.`,
+        });
+        stream.close(4003, "member_removed");
+        if (stream.flush !== undefined) {
+          yield* stream.flush().pipe(Effect.ignore);
+        }
+        yield* failAllPending(err, { code: 4003, reason: "member_removed" });
+        return false;
+      }
+      return true;
     });
 
     const mergeEntriesBatch = Effect.fnUntraced(function* (
       entries: ReadonlyArray<SignedLedgerEntry>,
     ) {
-      if (entries.length === 0) return 0;
+      if (entries.length === 0) {
+        return {
+          mergedCount: 0,
+          changedNamespaces: new Set<string>(),
+          maxEntryHlcWallMs: null as number | null,
+        };
+      }
       const ordered = [...entries].sort(
         (left, right) =>
           memberEntryMergePriority(left) - memberEntryMergePriority(right) ||
@@ -2226,6 +2614,8 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
       let remaining: Array<SignedLedgerEntry> = ordered;
       let mergedCount = 0;
       let sawMemberChange = false;
+      const changedNamespaces = new Set<string>();
+      let maxEntryHlcWallMs: number | null = null;
       const mergedByClass = new Map<FeatureMetrics.ProfileSyncEntryClass, number>();
       const nowMs = yield* getWallNowMs();
 
@@ -2246,6 +2636,10 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           if (mergeRes._tag === "Success") {
             if (mergeRes.success.outcome === "applied") {
               mergedCount += 1;
+              changedNamespaces.add(entry.ns);
+              if (maxEntryHlcWallMs === null || entry.hlcWall > maxEntryHlcWallMs) {
+                maxEntryHlcWallMs = entry.hlcWall;
+              }
               const entryClass = FeatureMetrics.profileSyncEntryClass(entry.ns);
               mergedByClass.set(entryClass, (mergedByClass.get(entryClass) ?? 0) + 1);
               progress = true;
@@ -2279,94 +2673,138 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         for (const unkeptMemberId of currentRoster.unkeptChildren) {
           yield* ledger.purgeRemovedOriginEntries(unkeptMemberId).pipe(Effect.ignore);
         }
+        if (!currentRoster.activeMembers.has(handshake.peerMemberId)) {
+          const err = new ProfileTransportError({
+            reason: "unauthorized_member",
+            detail: `Peer member ${handshake.peerMemberId} was removed from the profile roster.`,
+          });
+          stream.close(4003, "member_removed");
+          if (stream.flush !== undefined) {
+            yield* stream.flush().pipe(Effect.ignore);
+          }
+          yield* failAllPending(err, { code: 4003, reason: "member_removed" });
+          return yield* err;
+        }
       }
-      return mergedCount;
+      return { mergedCount, changedNamespaces, maxEntryHlcWallMs };
     });
 
     const pullFromPeer = Effect.fn("ProfileSync.sessionPullFromPeer")(function* () {
-      let cursor = yield* ledger.getCursor(handshake.peerMemberId).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProfileTransportError({
-              reason: "ledger_failed",
-              detail: "Failed to read peer sync cursor.",
-              cause,
-            }),
-        ),
-      );
-      let totalMerged = 0;
-      let totalWithdrawals = 0;
-      let hasMore = true;
-
-      while (hasMore) {
-        const resp = yield* requestMessage(
-          (reqId) => ({ type: "pull", reqId, afterFeedSeq: cursor, limit: 200 }),
-          "pull_resp",
-        );
-        const batchEntries: Array<SignedLedgerEntry> = [];
-        const batchWithdrawals: Array<SignedWithdrawal> = [];
-
-        for (const item of resp.items) {
-          if (item.kind === "entry") {
-            const decoded = tryWireToEntry(item.entry);
-            if (decoded === null) {
-              stream.close(4002, "invalid_wire_payload");
-              return yield* new ProfileTransportError({
-                reason: "protocol_error",
-                detail: "Received malformed entry payload in pull_resp.",
-              });
-            }
-            batchEntries.push(decoded);
-          } else {
-            const decoded = tryWireToWithdrawal(item.withdrawal);
-            if (decoded === null) {
-              stream.close(4002, "invalid_wire_payload");
-              return yield* new ProfileTransportError({
-                reason: "protocol_error",
-                detail: "Received malformed withdrawal payload in pull_resp.",
-              });
-            }
-            batchWithdrawals.push(decoded);
-          }
-        }
-
-        // Merge member entries before withdrawals so new member keys exist for verification.
-        const memberEntries = batchEntries.filter((entry) => entry.ns === MEMBER_NAMESPACE);
-        const nonMemberEntries = batchEntries.filter((entry) => entry.ns !== MEMBER_NAMESPACE);
-        totalMerged += yield* mergeEntriesBatch(memberEntries);
-
-        const nowMs = yield* getWallNowMs();
-        const excludedOrigins = excludedOriginsFromRoster(currentRoster);
-        for (const withdrawal of batchWithdrawals) {
-          const applyRes = yield* Effect.result(
-            ledger.applyWithdrawWithReplacements(withdrawal, {
-              wallNowMs: nowMs,
-              removedMembers: excludedOrigins,
-            }),
+      return yield* pullSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          let cursor = yield* ledger.getCursor(handshake.peerMemberId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProfileTransportError({
+                  reason: "ledger_failed",
+                  detail: "Failed to read peer sync cursor.",
+                  cause,
+                }),
+            ),
           );
-          if (applyRes._tag === "Success" && applyRes.success.applied) {
-            totalWithdrawals += 1;
-            totalMerged += applyRes.success.appliedReplacements.length;
+          let totalMerged = 0;
+          let totalWithdrawals = 0;
+          const changedNamespaces = new Set<string>();
+          let maxEntryHlcWallMs: number | null = null;
+          let hasMore = true;
+
+          const absorbMerge = (res: {
+            readonly mergedCount: number;
+            readonly changedNamespaces: ReadonlySet<string>;
+            readonly maxEntryHlcWallMs: number | null;
+          }) => {
+            totalMerged += res.mergedCount;
+            for (const ns of res.changedNamespaces) changedNamespaces.add(ns);
+            if (
+              res.maxEntryHlcWallMs !== null &&
+              (maxEntryHlcWallMs === null || res.maxEntryHlcWallMs > maxEntryHlcWallMs)
+            ) {
+              maxEntryHlcWallMs = res.maxEntryHlcWallMs;
+            }
+          };
+
+          while (hasMore) {
+            const resp = yield* requestMessage(
+              (reqId) => ({ type: "pull", reqId, afterFeedSeq: cursor, limit: 200 }),
+              "pull_resp",
+            );
+            const batchEntries: Array<SignedLedgerEntry> = [];
+            const batchWithdrawals: Array<SignedWithdrawal> = [];
+
+            for (const item of resp.items) {
+              if (item.kind === "entry") {
+                const decoded = tryWireToEntry(item.entry);
+                if (decoded === null) {
+                  stream.close(4002, "invalid_wire_payload");
+                  return yield* new ProfileTransportError({
+                    reason: "protocol_error",
+                    detail: "Received malformed entry payload in pull_resp.",
+                  });
+                }
+                batchEntries.push(decoded);
+              } else {
+                const decoded = tryWireToWithdrawal(item.withdrawal);
+                if (decoded === null) {
+                  stream.close(4002, "invalid_wire_payload");
+                  return yield* new ProfileTransportError({
+                    reason: "protocol_error",
+                    detail: "Received malformed withdrawal payload in pull_resp.",
+                  });
+                }
+                batchWithdrawals.push(decoded);
+              }
+            }
+
+            // Merge member entries before withdrawals so new member keys exist for verification.
+            const memberEntries = batchEntries.filter((entry) => entry.ns === MEMBER_NAMESPACE);
+            const nonMemberEntries = batchEntries.filter((entry) => entry.ns !== MEMBER_NAMESPACE);
+            absorbMerge(yield* mergeEntriesBatch(memberEntries));
+
+            const nowMs = yield* getWallNowMs();
+            const excludedOrigins = excludedOriginsFromRoster(currentRoster);
+            for (const withdrawal of batchWithdrawals) {
+              const applyRes = yield* Effect.result(
+                ledger.applyWithdrawWithReplacements(withdrawal, {
+                  wallNowMs: nowMs,
+                  removedMembers: excludedOrigins,
+                }),
+              );
+              if (applyRes._tag === "Success" && applyRes.success.applied) {
+                totalWithdrawals += 1;
+                totalMerged += applyRes.success.appliedReplacements.length;
+                for (const replacement of applyRes.success.appliedReplacements) {
+                  changedNamespaces.add(replacement.ns);
+                  if (maxEntryHlcWallMs === null || replacement.hlcWall > maxEntryHlcWallMs) {
+                    maxEntryHlcWallMs = replacement.hlcWall;
+                  }
+                }
+              }
+            }
+
+            absorbMerge(yield* mergeEntriesBatch(nonMemberEntries));
+
+            cursor = Math.max(cursor, resp.nextFeedSeq);
+            yield* ledger.setCursor(handshake.peerMemberId, cursor).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProfileTransportError({
+                    reason: "ledger_failed",
+                    detail: "Failed to update peer sync cursor.",
+                    cause,
+                  }),
+              ),
+            );
+            hasMore = resp.hasMore && resp.items.length > 0;
           }
-        }
 
-        totalMerged += yield* mergeEntriesBatch(nonMemberEntries);
-
-        cursor = Math.max(cursor, resp.nextFeedSeq);
-        yield* ledger.setCursor(handshake.peerMemberId, cursor).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProfileTransportError({
-                reason: "ledger_failed",
-                detail: "Failed to update peer sync cursor.",
-                cause,
-              }),
-          ),
-        );
-        hasMore = resp.hasMore && resp.items.length > 0;
-      }
-
-      return { mergedEntries: totalMerged, appliedWithdrawals: totalWithdrawals };
+          return {
+            mergedEntries: totalMerged,
+            appliedWithdrawals: totalWithdrawals,
+            changedNamespaces: [...changedNamespaces],
+            maxEntryHlcWallMs,
+          };
+        }),
+      );
     });
 
     const syncMissingBlobs = Effect.fn("ProfileSync.sessionSyncMissingBlobs")(function* () {
@@ -2575,7 +3013,8 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
             }
             decodedEntries.push(decoded);
           }
-          mergedEntries += yield* mergeEntriesBatch(decodedEntries);
+          const batchRes = yield* mergeEntriesBatch(decodedEntries);
+          mergedEntries += batchRes.mergedCount;
         }
       }
 
@@ -2585,6 +3024,45 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         syncedBlobs: blobOutcome.syncedBlobs,
         rejectedBlobs: blobOutcome.rejectedBlobs,
       };
+    });
+
+    let resolvedPeerReplicaId: ProfileReplicaId | null = null;
+    let initialSyncFinished = false;
+    let nudgePullRunning = false;
+    let nudgePullQueued = false;
+    const drainNudgePulls = Effect.fnUntraced(function* () {
+      while (true) {
+        nudgePullQueued = false;
+        const pulled = yield* Effect.result(pullFromPeer());
+        if (pulled._tag === "Success") {
+          const blobs = yield* syncMissingBlobs().pipe(
+            Effect.orElseSucceed(() => ({ syncedBlobs: 0, rejectedBlobs: [] })),
+          );
+          if (
+            options?.onLiveSyncUpdate !== undefined &&
+            resolvedPeerReplicaId !== null &&
+            (pulled.success.mergedEntries > 0 ||
+              pulled.success.appliedWithdrawals > 0 ||
+              blobs.syncedBlobs > 0)
+          ) {
+            yield* options
+              .onLiveSyncUpdate({
+                peerMemberId: handshake.peerMemberId,
+                peerReplicaId: resolvedPeerReplicaId,
+                mergedEntries: pulled.success.mergedEntries,
+                appliedWithdrawals: pulled.success.appliedWithdrawals,
+                syncedBlobs: blobs.syncedBlobs,
+                changedNamespaces: pulled.success.changedNamespaces,
+                maxEntryHlcWallMs: pulled.success.maxEntryHlcWallMs,
+              })
+              .pipe(Effect.ignore);
+          }
+        }
+        if (!nudgePullQueued) {
+          nudgePullRunning = false;
+          return;
+        }
+      }
     });
 
     // Inbound dispatcher runs per encrypted frame for the session lifetime.
@@ -2611,12 +3089,26 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           return;
         }
         case "nudge": {
+          if (!(yield* assertPeerStillActive())) return;
+          if (!initialSyncFinished || nudgePullRunning) {
+            nudgePullQueued = true;
+            return;
+          }
+          nudgePullRunning = true;
           yield* Effect.forkScoped(
-            pullFromPeer().pipe(Effect.andThen(syncMissingBlobs()), Effect.ignore),
+            drainNudgePulls().pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  nudgePullRunning = false;
+                }),
+              ),
+              Effect.ignore,
+            ),
           );
           return;
         }
         case "pull": {
+          if (!(yield* assertPeerStillActive())) return;
           const pulled = yield* ledger.pullFeed(msg.afterFeedSeq, msg.limit).pipe(
             Effect.orElseSucceed(() => ({
               items: [] as ReadonlyArray<FeedItem>,
@@ -2634,6 +3126,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           return;
         }
         case "manifest_req": {
+          if (!(yield* assertPeerStillActive())) return;
           const items = yield* ledger
             .listManifest(msg.ns)
             .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ManifestEntry>));
@@ -2646,6 +3139,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           return;
         }
         case "entries_req": {
+          if (!(yield* assertPeerStillActive())) return;
           const found: Array<WireSignedEntry> = [];
           for (const entryId of msg.entryIds) {
             const entry = yield* ledger
@@ -2663,6 +3157,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           return;
         }
         case "blobs_req": {
+          if (!(yield* assertPeerStillActive())) return;
           const inlineBlobs: Array<{ readonly hash: string; readonly bytesBase64: string }> = [];
           const chunkedPayloads: Array<{ readonly hash: string; readonly bytes: Uint8Array }> = [];
           const rejected: Array<{ readonly hash: string; readonly reason: string }> = [];
@@ -2756,6 +3251,18 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           }
           return;
         }
+        case "digests_req": {
+          if (!(yield* assertPeerStillActive())) return;
+          const digests = yield* ledger
+            .computeNamespaceDigests()
+            .pipe(Effect.orElseSucceed(() => ({}) as Readonly<Record<string, string>>));
+          yield* sendEncrypted({
+            type: "digests_resp",
+            ...(msg.reqId !== undefined ? { reqId: msg.reqId } : {}),
+            digests,
+          }).pipe(Effect.ignore);
+          return;
+        }
         case "ping": {
           const nowMs = yield* getWallNowMs();
           yield* sendEncrypted({
@@ -2769,6 +3276,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         case "manifest_resp":
         case "entries_resp":
         case "blobs_resp":
+        case "digests_resp":
         case "pong": {
           if (msg.reqId !== undefined) {
             const waiter = pendingResponses.get(msg.reqId);
@@ -2786,11 +3294,15 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
       while (true) {
         const event = yield* inbox.takeEvent;
         if (event.kind === "close") {
+          const isSuperseded = event.info.reason === "superseded";
           yield* failAllPending(
             new ProfileTransportError({
-              reason: "stream_closed",
-              detail: "Peer closed encrypted SIGMA-I session.",
+              reason: isSuperseded ? "superseded" : "stream_closed",
+              detail: isSuperseded
+                ? "Peer closed redundant SIGMA-I session as superseded."
+                : "Peer closed encrypted SIGMA-I session.",
             }),
+            event.info,
           );
           return;
         }
@@ -2873,15 +3385,72 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
     }
     const peerHello = peerHelloOpt.value;
     const peerReplicaId = peerHello.replicaId as ProfileReplicaId;
+    resolvedPeerReplicaId = peerReplicaId;
+
+    const sessionPing = Effect.fn("ProfileSync.sessionPing")(function* () {
+      const nowMs = yield* getWallNowMs();
+      const pong = yield* requestMessage(
+        (reqId) => ({ type: "ping", reqId, wallMs: nowMs }),
+        "pong",
+      );
+      return { remoteWallMs: pong.wallMs };
+    });
+    const sessionSendNudge = Effect.fn("ProfileSync.sessionSendNudge")(function* (feedSeq: number) {
+      yield* sendEncrypted({ type: "nudge", feedSeq });
+    });
+    const sessionPullNow = Effect.fn("ProfileSync.sessionPullNow")(function* () {
+      const res = yield* pullFromPeer();
+      yield* syncMissingBlobs();
+      return res.mergedEntries;
+    });
+    const sessionReconcileNow = Effect.fn("ProfileSync.sessionReconcileNow")(function* () {
+      const resp = yield* requestMessage(
+        (reqId) => ({ type: "digests_req", reqId }),
+        "digests_resp",
+      );
+      const res = yield* reconcileDigestsAgainst(resp.digests);
+      return { mergedEntries: res.mergedEntries, syncedBlobs: res.syncedBlobs };
+    });
+    const sessionClose = (code = 1000, reason = "done") =>
+      Effect.sync(() => {
+        stream.close(code, reason);
+      });
 
     let duplicateReplicaDetected = false;
     if (options?.sessionRegistry !== undefined) {
-      const reg = options.sessionRegistry.register({
-        sessionId,
-        memberId: handshake.peerMemberId,
-        replicaId: peerReplicaId,
-        connectedAtMs: helloWallMs,
-      });
+      const reg = yield* options.sessionRegistry.registerWithChallenge(
+        {
+          sessionId,
+          memberId: handshake.peerMemberId,
+          replicaId: peerReplicaId,
+          connectedAtMs: helloWallMs,
+          localMemberId: localProfile.memberId,
+          role,
+          mode: options.mode ?? "oneshot",
+          ping: () =>
+            sessionPing().pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
+          close: sessionClose,
+          sendNudge: (feedSeq) => sessionSendNudge(feedSeq).pipe(Effect.ignore),
+          pullFromPeer: sessionPullNow,
+          reconcileDigests: sessionReconcileNow,
+        },
+        options.challengeTimeoutMs !== undefined
+          ? { challengeTimeoutMs: options.challengeTimeoutMs }
+          : undefined,
+      );
+      if (reg.superseded) {
+        stream.close(1000, "superseded");
+        if (stream.flush !== undefined) {
+          yield* stream.flush().pipe(Effect.ignore);
+        }
+        return yield* new ProfileTransportError({
+          reason: "superseded",
+          detail: "Redundant bidirectional persistent session superseded by canonical initiator.",
+        });
+      }
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           options.sessionRegistry?.unregister(sessionId);
@@ -2922,6 +3491,26 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
     const pulled = yield* pullFromPeer();
     const reconciled = yield* reconcileDigestsAgainst(peerHello.digests);
 
+    if (
+      options?.onLiveSyncUpdate !== undefined &&
+      (pulled.mergedEntries > 0 ||
+        reconciled.mergedEntries > 0 ||
+        pulled.appliedWithdrawals > 0 ||
+        reconciled.syncedBlobs > 0)
+    ) {
+      yield* options
+        .onLiveSyncUpdate({
+          peerMemberId: handshake.peerMemberId,
+          peerReplicaId,
+          mergedEntries: pulled.mergedEntries + reconciled.mergedEntries,
+          appliedWithdrawals: pulled.appliedWithdrawals,
+          syncedBlobs: reconciled.syncedBlobs,
+          changedNamespaces: pulled.changedNamespaces,
+          maxEntryHlcWallMs: pulled.maxEntryHlcWallMs,
+        })
+        .pipe(Effect.ignore);
+    }
+
     yield* sendEncrypted({ type: "sync_done" });
     if (stream.flush !== undefined) {
       yield* stream.flush();
@@ -2934,6 +3523,59 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         reason: "timeout",
         detail: "Timed out waiting for peer initial sync completion.",
       });
+    }
+
+    initialSyncFinished = true;
+    if (nudgePullQueued && !nudgePullRunning) {
+      nudgePullRunning = true;
+      yield* Effect.forkScoped(
+        drainNudgePulls().pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              nudgePullRunning = false;
+            }),
+          ),
+          Effect.ignore,
+        ),
+      );
+    }
+
+    if (options?.plannedReconnectMs !== undefined && options.plannedReconnectMs > 0) {
+      yield* Effect.forkScoped(
+        Effect.sleep(Duration.millis(options.plannedReconnectMs)).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (stream.isClosed?.() === true) return Effect.void;
+              return FeatureMetrics.count(FeatureMetrics.profileSyncSessionFallback, {
+                reason: "planned_reconnect",
+              }).pipe(Effect.andThen(sessionClose(1000, "planned_rekey")));
+            }),
+          ),
+          Effect.ignore,
+        ),
+      );
+    }
+
+    if (options?.keepaliveIntervalMs !== undefined && options.keepaliveIntervalMs > 0) {
+      const keepaliveIntervalMs = options.keepaliveIntervalMs;
+      yield* Effect.forkScoped(
+        Effect.sleep(Duration.millis(keepaliveIntervalMs)).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (stream.isClosed?.() === true) return Effect.void;
+              return sessionPing().pipe(
+                Effect.timeoutOption(Duration.millis(Math.min(requestTimeoutMs, 10_000))),
+                Effect.flatMap((pongOpt) =>
+                  Option.isNone(pongOpt) ? sessionClose(1001, "keepalive_timeout") : Effect.void,
+                ),
+                Effect.catch(() => sessionClose(1001, "keepalive_failed")),
+              );
+            }),
+          ),
+          Effect.repeat(Schedule.forever),
+          Effect.ignore,
+        ),
+      );
     }
 
     const initialSync: SyncSessionResult = {
@@ -2953,31 +3595,13 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
     const handle: PersistentSyncSessionHandle = {
       sessionId,
       initialSync,
-      sendNudge: Effect.fn("ProfileSync.sessionSendNudge")(function* (feedSeq: number) {
-        yield* sendEncrypted({ type: "nudge", feedSeq });
-      }),
-      pullFromPeer: Effect.fn("ProfileSync.sessionPullNow")(function* () {
-        const res = yield* pullFromPeer();
-        yield* syncMissingBlobs();
-        return res.mergedEntries;
-      }),
-      reconcileDigests: Effect.fn("ProfileSync.sessionReconcileNow")(function* () {
-        const res = yield* reconcileDigestsAgainst(peerHello.digests);
-        return { mergedEntries: res.mergedEntries, syncedBlobs: res.syncedBlobs };
-      }),
-      ping: Effect.fn("ProfileSync.sessionPing")(function* () {
-        const nowMs = yield* getWallNowMs();
-        const pong = yield* requestMessage(
-          (reqId) => ({ type: "ping", reqId, wallMs: nowMs }),
-          "pong",
-        );
-        return { remoteWallMs: pong.wallMs };
-      }),
-      close: (code = 1000, reason = "done") =>
-        Effect.sync(() => {
-          stream.close(code, reason);
-        }),
+      sendNudge: sessionSendNudge,
+      pullFromPeer: sessionPullNow,
+      reconcileDigests: sessionReconcileNow,
+      ping: sessionPing,
+      close: sessionClose,
       awaitClosed: Deferred.await(closedDeferred),
+      awaitClosedInfo: Deferred.await(closedInfoDeferred),
     };
     return handle;
   },
@@ -3489,20 +4113,351 @@ export function createProfileDialer(input: {
   readonly offerRoutes: ProfileOfferRouteRegistry;
   readonly sessionOptions?: SyncSessionOptions;
   readonly dialStream?: (url: string) => Effect.Effect<SyncByteStream, ProfileTransportError>;
+  readonly dialPersistentStream?: (
+    url: string,
+  ) => Effect.Effect<SyncByteStream, ProfileTransportError>;
+  readonly resolveExtraPeerUrls?: (
+    memberId: ProfileMemberId,
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<ReadonlyArray<string>>;
+  readonly persistentEnabled?: boolean;
+  readonly plannedReconnectMs?: number;
+  readonly keepaliveIntervalMs?: number;
+  readonly higherIdDialGraceMs?: number;
   readonly reconcileIntervalMs?: number;
   readonly baseBackoffMs?: number;
   readonly maxBackoffMs?: number;
+  readonly onPersistentConnected?: (event: {
+    readonly memberId: ProfileMemberId;
+    readonly url: string;
+    readonly result: SyncSessionResult;
+  }) => Effect.Effect<void>;
 }): ProfileDialer {
   const dialStream = input.dialStream ?? dialProfileSyncWebSocket;
+  const dialPersistentStream =
+    input.dialPersistentStream ??
+    ((url: string) => dialProfileSyncWebSocket(url, { path: PROFILE_SYNC_PERSISTENT_PATH }));
+  const persistentEnabled = input.persistentEnabled ?? input.dialPersistentStream !== undefined;
   const reconcileIntervalMs =
     input.reconcileIntervalMs ?? PROFILE_SYNC_DEFAULT_RECONCILE_INTERVAL_MS;
   const baseBackoffMs = input.baseBackoffMs ?? 2_000;
   const maxBackoffMs = input.maxBackoffMs ?? 5 * 60 * 1000;
+  const higherIdDialGraceMs = input.higherIdDialGraceMs ?? PROFILE_SYNC_HIGHER_ID_DIAL_GRACE_MS;
+  const keepaliveIntervalMs = input.keepaliveIntervalMs ?? PROFILE_SYNC_KEEPALIVE_INTERVAL_MS;
 
   const backoffByMember = new Map<
     ProfileMemberId,
     { failures: number; nextRetryAtMs: number; lastSyncedAtMs: number | null }
   >();
+  const persistentFallbackUntilByMember = new Map<ProfileMemberId, number>();
+  const persistentFibers = new Map<ProfileMemberId, Fiber.Fiber<void, never>>();
+  const persistentConnectWaiters = new Map<ProfileMemberId, Deferred.Deferred<boolean>>();
+
+  const resolvePeerUrls = Effect.fnUntraced(function* (
+    memberId: ProfileMemberId,
+    roster: ResolvedRoster,
+    offeredByMember: ReadonlyMap<ProfileMemberId, string>,
+  ) {
+    const urls: Array<string> = [];
+    const offeredUrl = offeredByMember.get(memberId);
+    if (offeredUrl !== undefined) {
+      urls.push(offeredUrl);
+    }
+    const selfRecord = roster.selfRecords.get(memberId);
+    if (selfRecord !== undefined) {
+      for (const origin of selfRecord.origins) {
+        if (!urls.includes(origin)) urls.push(origin);
+      }
+    }
+    const identity = roster.identities.get(memberId);
+    if (identity !== undefined && input.resolveExtraPeerUrls !== undefined) {
+      const extraUrls = yield* input
+        .resolveExtraPeerUrls(memberId, identity.environmentId)
+        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+      for (const extraUrl of extraUrls) {
+        if (!urls.includes(extraUrl)) urls.push(extraUrl);
+      }
+    }
+    return urls;
+  });
+
+  const recordFailureBackoff = (
+    memberId: ProfileMemberId,
+    nowMs: number,
+    error: ProfileTransportError | undefined,
+  ) => {
+    const prev = backoffByMember.get(memberId);
+    const failures = (prev?.failures ?? 0) + 1;
+    const rawDelay = Math.min(maxBackoffMs, baseBackoffMs * 2 ** Math.min(failures - 1, 10));
+    const delayMs =
+      error?.reason === "rate_limited"
+        ? Math.max(PROFILE_SYNC_RATE_LIMIT_MIN_BACKOFF_MS, rawDelay)
+        : rawDelay;
+    backoffByMember.set(memberId, {
+      failures,
+      nextRetryAtMs: nowMs + delayMs,
+      lastSyncedAtMs: prev?.lastSyncedAtMs ?? null,
+    });
+    return delayMs;
+  };
+
+  const resetBackoff = (memberId?: ProfileMemberId): void => {
+    if (memberId !== undefined) {
+      const prev = backoffByMember.get(memberId);
+      if (prev !== undefined) {
+        backoffByMember.set(memberId, {
+          failures: 0,
+          nextRetryAtMs: 0,
+          lastSyncedAtMs: prev.lastSyncedAtMs,
+        });
+      }
+      return;
+    }
+    for (const [id, prev] of backoffByMember) {
+      backoffByMember.set(id, {
+        failures: 0,
+        nextRetryAtMs: 0,
+        lastSyncedAtMs: prev.lastSyncedAtMs,
+      });
+    }
+  };
+
+  const runPersistentPeerLoop = Effect.fn("ProfileSync.dialerPersistentPeerLoop")(function* (
+    targetMemberId: ProfileMemberId,
+  ) {
+    let waitedHigherIdGrace = false;
+    while (true) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const loaded = yield* loadRosterFromLedger(input.ledger).pipe(Effect.option);
+      if (Option.isNone(loaded)) return;
+      const { profile, roster } = loaded.value;
+      if (!roster.activeMembers.has(targetMemberId) || targetMemberId === profile.memberId) {
+        return;
+      }
+      const selfRecord = roster.selfRecords.get(targetMemberId);
+      const supportsPersistent =
+        selfRecord?.capabilities?.includes(PROFILE_SYNC_CAPABILITY_PERSISTENT_V1) === true;
+      if (!supportsPersistent) {
+        return;
+      }
+      const fallbackUntil = persistentFallbackUntilByMember.get(targetMemberId) ?? 0;
+      if (nowMs < fallbackUntil) {
+        return;
+      }
+
+      const offeredRoutes = yield* input.offerRoutes.listRoutes(nowMs);
+      const offeredByMember = new Map<ProfileMemberId, string>();
+      for (const route of offeredRoutes) {
+        offeredByMember.set(route.memberId, route.url);
+      }
+      const urls = yield* resolvePeerUrls(targetMemberId, roster, offeredByMember);
+      if (urls.length === 0) {
+        return;
+      }
+
+      const registry = input.sessionOptions?.sessionRegistry;
+      if (registry?.isMemberConnected(targetMemberId) === true) {
+        waitedHigherIdGrace = false;
+        yield* Effect.sleep(Duration.millis(Math.min(3_000, Math.max(250, baseBackoffMs))));
+        continue;
+      }
+
+      // Deterministic single-initiator preference: higher-ID waits briefly so lower-ID connects first
+      // on symmetric networks, while still initiating if the lower-ID peer cannot reach us (NAT).
+      if (profile.memberId > targetMemberId && !waitedHigherIdGrace && higherIdDialGraceMs > 0) {
+        waitedHigherIdGrace = true;
+        yield* Effect.sleep(Duration.millis(higherIdDialGraceMs));
+        if (registry?.isMemberConnected(targetMemberId) === true) {
+          continue;
+        }
+      }
+
+      const backoff = backoffByMember.get(targetMemberId);
+      if (backoff !== undefined && nowMs < backoff.nextRetryAtMs) {
+        yield* Effect.sleep(Duration.millis(Math.max(50, backoff.nextRetryAtMs - nowMs)));
+        continue;
+      }
+
+      let lastError: ProfileTransportError | undefined;
+      let established = false;
+      let closedReason: string | undefined;
+      let shouldStopFallback = false;
+
+      const connectWaiter = yield* Deferred.make<boolean>();
+      persistentConnectWaiters.set(targetMemberId, connectWaiter);
+
+      for (const url of urls) {
+        const sessionAttempt = yield* Effect.result(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const stream = yield* Effect.acquireRelease(dialPersistentStream(url), (acquired) =>
+                Effect.sync(() => {
+                  if (acquired.isClosed?.() !== true) {
+                    acquired.close(1000, "scope_closed");
+                  }
+                }),
+              );
+              const handle = yield* startPersistentSyncSession(
+                stream,
+                "initiator",
+                input.ledger,
+                input.keys,
+                {
+                  ...input.sessionOptions,
+                  mode: "persistent",
+                  expectedPeerMemberId: targetMemberId,
+                  plannedReconnectMs: input.plannedReconnectMs ?? computePlannedReconnectMs(),
+                  keepaliveIntervalMs,
+                },
+              );
+              const connectedAtMs = yield* Clock.currentTimeMillis;
+              backoffByMember.set(targetMemberId, {
+                failures: 0,
+                nextRetryAtMs: 0,
+                lastSyncedAtMs: connectedAtMs,
+              });
+              if (input.onPersistentConnected !== undefined) {
+                yield* input
+                  .onPersistentConnected({
+                    memberId: targetMemberId,
+                    url,
+                    result: handle.initialSync,
+                  })
+                  .pipe(Effect.ignore);
+              }
+              yield* Deferred.succeed(connectWaiter, true);
+              if (persistentConnectWaiters.get(targetMemberId) === connectWaiter) {
+                persistentConnectWaiters.delete(targetMemberId);
+              }
+              const closeInfo =
+                handle.awaitClosedInfo !== undefined
+                  ? yield* handle.awaitClosedInfo
+                  : yield* handle.awaitClosed.pipe(Effect.as({} as SyncByteStreamCloseInfo));
+              return closeInfo;
+            }),
+          ),
+        );
+
+        if (sessionAttempt._tag === "Success") {
+          established = true;
+          closedReason = sessionAttempt.success.reason;
+          break;
+        }
+        lastError = sessionAttempt.failure;
+        if (lastError.reason === "superseded") {
+          established = true;
+          closedReason = "superseded";
+          break;
+        }
+        if (lastError.reason === "upgrade_rejected") {
+          shouldStopFallback = true;
+          break;
+        }
+      }
+
+      yield* Deferred.succeed(connectWaiter, established);
+      if (persistentConnectWaiters.get(targetMemberId) === connectWaiter) {
+        persistentConnectWaiters.delete(targetMemberId);
+      }
+
+      if (shouldStopFallback || closedReason === "sync_complete") {
+        const failNow = yield* Clock.currentTimeMillis;
+        persistentFallbackUntilByMember.set(
+          targetMemberId,
+          failNow + PROFILE_SYNC_PERSISTENT_FALLBACK_TTL_MS,
+        );
+        yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessionFallback, {
+          reason: "upgrade_rejected",
+        });
+        return;
+      }
+
+      if (established) {
+        waitedHigherIdGrace = false;
+        if (closedReason === "planned_rekey") {
+          // Planned proactive reconnect before 60m SIGMA cliff: reconnect immediately with fresh keys.
+          continue;
+        }
+        if (closedReason === "superseded") {
+          yield* Effect.sleep(Duration.millis(Math.min(3_000, Math.max(250, baseBackoffMs))));
+          continue;
+        }
+        // Unexpected disconnect after an active session: brief backoff before redialing.
+        yield* Effect.sleep(Duration.millis(Math.min(baseBackoffMs, 2_000)));
+        continue;
+      }
+
+      const failNow = yield* Clock.currentTimeMillis;
+      const delayMs = recordFailureBackoff(targetMemberId, failNow, lastError);
+      yield* Effect.sleep(Duration.millis(delayMs));
+    }
+  });
+
+  const ensurePersistentSessions = Effect.fn("ProfileSync.dialerEnsurePersistentSessions")(
+    function* (options?: { readonly memberId?: ProfileMemberId; readonly resetBackoff?: boolean }) {
+      if (!persistentEnabled) return;
+      if (options?.resetBackoff === true) {
+        resetBackoff(options.memberId);
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      const { profile, roster } = yield* loadRosterFromLedger(input.ledger);
+      const offeredRoutes = yield* input.offerRoutes.listRoutes(nowMs);
+      const offeredByMember = new Map<ProfileMemberId, string>();
+      for (const route of offeredRoutes) {
+        offeredByMember.set(route.memberId, route.url);
+      }
+
+      // Stop fibers for members that are no longer active.
+      for (const [memberId, fiber] of persistentFibers) {
+        if (!roster.activeMembers.has(memberId)) {
+          persistentFibers.delete(memberId);
+          yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+        }
+      }
+
+      for (const memberId of [...roster.activeMembers].sort(compareLex)) {
+        if (memberId === profile.memberId) continue;
+        if (options?.memberId !== undefined && memberId !== options.memberId) continue;
+        if (persistentFibers.has(memberId)) continue;
+
+        const selfRecord = roster.selfRecords.get(memberId);
+        const supportsPersistent =
+          selfRecord?.capabilities?.includes(PROFILE_SYNC_CAPABILITY_PERSISTENT_V1) === true;
+        if (!supportsPersistent) {
+          continue;
+        }
+        const fallbackUntil = persistentFallbackUntilByMember.get(memberId) ?? 0;
+        if (nowMs < fallbackUntil) continue;
+
+        const urls = yield* resolvePeerUrls(memberId, roster, offeredByMember);
+        if (urls.length === 0) continue;
+
+        const fiber = yield* Effect.forkScoped(
+          runPersistentPeerLoop(memberId).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (persistentFibers.get(memberId) === fiber) {
+                  persistentFibers.delete(memberId);
+                }
+              }),
+            ),
+            Effect.ignore,
+          ),
+        );
+        persistentFibers.set(memberId, fiber);
+      }
+    },
+  );
+
+  const stopPersistentSessions = Effect.fn("ProfileSync.dialerStopPersistentSessions")(
+    function* () {
+      const running = [...persistentFibers.values()];
+      persistentFibers.clear();
+      for (const fiber of running) {
+        yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+      }
+    },
+  );
 
   const reconcileNow = Effect.fn("ProfileSync.dialerReconcileNow")(function* (options?: {
     readonly memberId?: ProfileMemberId;
@@ -3520,33 +4475,115 @@ export function createProfileDialer(input: {
     const targets: Array<{
       readonly memberId: ProfileMemberId;
       readonly urls: ReadonlyArray<string>;
+      readonly supportsPersistent: boolean;
     }> = [];
     for (const memberId of [...roster.activeMembers].sort(compareLex)) {
       if (memberId === profile.memberId) continue;
       if (options?.memberId !== undefined && memberId !== options.memberId) continue;
 
-      const urls: Array<string> = [];
-      const offeredUrl = offeredByMember.get(memberId);
-      if (offeredUrl !== undefined) {
-        urls.push(offeredUrl);
-      }
-      const selfRecord = roster.selfRecords.get(memberId);
-      if (selfRecord !== undefined && selfRecord.alwaysOn) {
-        for (const origin of selfRecord.origins) {
-          if (!urls.includes(origin)) urls.push(origin);
-        }
-      }
+      const urls = yield* resolvePeerUrls(memberId, roster, offeredByMember);
       if (urls.length === 0) continue;
 
       const backoff = backoffByMember.get(memberId);
       if (!options?.force && backoff !== undefined && nowMs < backoff.nextRetryAtMs) {
         continue;
       }
-      targets.push({ memberId, urls });
+      const selfRecord = roster.selfRecords.get(memberId);
+      const supportsPersistent =
+        selfRecord?.capabilities?.includes(PROFILE_SYNC_CAPABILITY_PERSISTENT_V1) === true;
+      targets.push({ memberId, urls, supportsPersistent });
     }
 
     const outcomes: Array<ProfileDialerPeerOutcome> = [];
+    const registry = input.sessionOptions?.sessionRegistry;
     for (const target of targets) {
+      // If persistent supervisor is actively connecting right now, wait briefly before deciding whether to fall back.
+      let activePersistent = registry
+        ?.getMemberSessions(target.memberId)
+        .find((session) => session.mode === "persistent" && session.pullFromPeer !== undefined);
+      if (
+        activePersistent === undefined &&
+        persistentEnabled &&
+        target.supportsPersistent &&
+        persistentFibers.has(target.memberId)
+      ) {
+        const waiter = persistentConnectWaiters.get(target.memberId);
+        if (waiter !== undefined) {
+          yield* Deferred.await(waiter).pipe(Effect.timeoutOption(Duration.millis(500)));
+        } else {
+          yield* Effect.sleep(Duration.millis(40));
+        }
+        activePersistent = registry
+          ?.getMemberSessions(target.memberId)
+          .find((session) => session.mode === "persistent" && session.pullFromPeer !== undefined);
+        if (
+          activePersistent === undefined &&
+          options?.force !== true &&
+          persistentFibers.has(target.memberId)
+        ) {
+          continue;
+        }
+      }
+      // Reuse an already-open persistent session instead of dialing a redundant socket.
+      if (activePersistent?.pullFromPeer !== undefined) {
+        const pullAttempt = yield* Effect.result(
+          Effect.gen(function* () {
+            const pulledEntries = yield* activePersistent.pullFromPeer!();
+            const reconciled =
+              activePersistent.reconcileDigests !== undefined
+                ? yield* activePersistent.reconcileDigests()
+                : { mergedEntries: 0, syncedBlobs: 0 };
+            return {
+              mergedEntries: pulledEntries + reconciled.mergedEntries,
+              syncedBlobs: reconciled.syncedBlobs,
+            };
+          }),
+        );
+        if (pullAttempt._tag === "Success") {
+          backoffByMember.set(target.memberId, {
+            failures: 0,
+            nextRetryAtMs: 0,
+            lastSyncedAtMs: nowMs,
+          });
+          outcomes.push({
+            memberId: target.memberId,
+            url: target.urls[0]!,
+            ok: true,
+            result: {
+              role: activePersistent.role ?? "initiator",
+              peerMemberId: target.memberId,
+              peerReplicaId: activePersistent.replicaId,
+              peerLocalMaxSeq: 0,
+              peerObservedOurMaxSeq: 0,
+              clockReport: {
+                sourceId: `peer:${target.memberId}`,
+                sourceKind: "sigma_peer",
+                reportedRemoteWallMs: nowMs,
+                observedLocalWallMs: nowMs,
+                observedAtMs: nowMs,
+              },
+              mergedEntries: pullAttempt.success.mergedEntries,
+              appliedWithdrawals: 0,
+              syncedBlobs: pullAttempt.success.syncedBlobs,
+              rejectedBlobs: [],
+              duplicateReplicaDetected: false,
+            },
+          });
+          continue;
+        }
+        // Persistent pull failed (e.g. broken half-open socket): tear it down before falling back to oneshot.
+        if (activePersistent.close !== undefined) {
+          yield* activePersistent.close(1001, "pull_failed").pipe(Effect.ignore);
+        }
+        registry?.unregister(activePersistent.sessionId);
+      }
+
+      if (persistentEnabled && !target.supportsPersistent) {
+        yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessionFallback, {
+          reason: "peer_legacy",
+        });
+      }
+
       let lastError: ProfileTransportError | undefined;
       let dialedUrl = target.urls[0]!;
       let succeeded = false;
@@ -3554,13 +4591,20 @@ export function createProfileDialer(input: {
       for (const url of target.urls) {
         dialedUrl = url;
         const attempt = yield* Effect.result(
-          dialStream(url).pipe(
-            Effect.flatMap((stream) =>
+          Effect.acquireUseRelease(
+            dialStream(url),
+            (stream) =>
               syncSession(stream, "initiator", input.ledger, input.keys, {
                 ...input.sessionOptions,
+                mode: "oneshot",
                 expectedPeerMemberId: target.memberId,
               }),
-            ),
+            (stream) =>
+              Effect.sync(() => {
+                if (stream.isClosed?.() !== true) {
+                  stream.close(1000, "oneshot_done");
+                }
+              }),
           ),
         );
         if (attempt._tag === "Success") {
@@ -3582,14 +4626,7 @@ export function createProfileDialer(input: {
       }
 
       if (!succeeded) {
-        const prev = backoffByMember.get(target.memberId);
-        const failures = (prev?.failures ?? 0) + 1;
-        const delayMs = Math.min(maxBackoffMs, baseBackoffMs * 2 ** Math.min(failures - 1, 10));
-        backoffByMember.set(target.memberId, {
-          failures,
-          nextRetryAtMs: nowMs + delayMs,
-          lastSyncedAtMs: prev?.lastSyncedAtMs ?? null,
-        });
+        recordFailureBackoff(target.memberId, nowMs, lastError);
         outcomes.push({
           memberId: target.memberId,
           url: dialedUrl,
@@ -3603,18 +4640,25 @@ export function createProfileDialer(input: {
   });
 
   const start = Effect.fn("ProfileSync.dialerStart")(function* () {
+    if (persistentEnabled) {
+      yield* ensurePersistentSessions().pipe(Effect.ignore);
+    }
     return yield* Effect.forkScoped(
-      reconcileNow().pipe(
-        Effect.ignore,
-        Effect.repeat(Schedule.spaced(Duration.millis(reconcileIntervalMs))),
-        Effect.asVoid,
-      ),
+      Effect.gen(function* () {
+        if (persistentEnabled) {
+          yield* ensurePersistentSessions().pipe(Effect.ignore);
+        }
+        yield* reconcileNow().pipe(Effect.ignore);
+      }).pipe(Effect.repeat(Schedule.spaced(Duration.millis(reconcileIntervalMs))), Effect.asVoid),
     );
   });
 
   return {
     reconcileNow,
     start,
+    ensurePersistentSessions,
+    stopPersistentSessions,
+    resetBackoff,
     getBackoffState: (memberId) => {
       const state = backoffByMember.get(memberId);
       return state !== undefined ? { ...state } : null;
@@ -3658,21 +4702,38 @@ function sessionOutcomeForTransportError(
     case "unauthorized_member":
     case "invalid_signature":
     case "pipe_limit_exceeded":
+    case "upgrade_rejected":
+    case "rate_limited":
       return "rejected";
     case "stream_closed":
     case "pipe_closed":
+    case "superseded":
       return "disconnected";
     default:
       return "failed";
   }
 }
 
-interface PreAuthConnectionLimiter {
+export interface PreAuthConnectionLimiter {
   active: number;
   readonly limit: number;
   readonly perIpLimit: number;
   readonly activeByIp: Map<string, number>;
   readonly maxFrameBytes: number;
+}
+
+export function createPreAuthConnectionLimiter(options?: {
+  readonly maxPreAuthConnections?: number;
+  readonly maxPreAuthConnectionsPerIp?: number;
+  readonly maxFrameBytes?: number;
+}): PreAuthConnectionLimiter {
+  return {
+    active: 0,
+    limit: options?.maxPreAuthConnections ?? PROFILE_SYNC_MAX_PRE_AUTH_CONNECTIONS,
+    perIpLimit: options?.maxPreAuthConnectionsPerIp ?? PROFILE_SYNC_MAX_PRE_AUTH_PER_IP,
+    activeByIp: new Map<string, number>(),
+    maxFrameBytes: options?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES,
+  };
 }
 
 function extractPreAuthRemoteIp(request: HttpServerRequest.HttpServerRequest): string {
@@ -3789,11 +4850,20 @@ const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade
             "responder",
             context.ledger,
             context.keys,
-            sessionOptions,
+            {
+              ...sessionOptions,
+              mode: "persistent",
+              plannedReconnectMs: sessionOptions.plannedReconnectMs ?? computePlannedReconnectMs(),
+              keepaliveIntervalMs:
+                sessionOptions.keepaliveIntervalMs ?? PROFILE_SYNC_KEEPALIVE_INTERVAL_MS,
+            },
           );
           yield* handle.awaitClosed;
         } else {
-          yield* syncSession(stream, "responder", context.ledger, context.keys, sessionOptions);
+          yield* syncSession(stream, "responder", context.ledger, context.keys, {
+            ...sessionOptions,
+            mode: "oneshot",
+          });
         }
       }),
     ).pipe(
@@ -3804,10 +4874,12 @@ const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade
         }),
       ),
       Effect.tapError((error) =>
-        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-          transport: "direct",
-          outcome: sessionOutcomeForTransportError(error),
-        }),
+        error.reason === "superseded"
+          ? Effect.void
+          : FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+              transport: "direct",
+              outcome: sessionOutcomeForTransportError(error),
+            }),
       ),
       Effect.ignore,
     );
@@ -3820,21 +4892,21 @@ export function makeProfileSyncRouteLayer(
   resolveContext: () => Effect.Effect<ProfileSyncUpgradeContext | null>,
   mode: "oneshot" | "persistent" = "oneshot",
   routeOptions?: {
+    readonly path?: string;
     readonly maxPreAuthConnections?: number;
     readonly maxPreAuthConnectionsPerIp?: number;
     readonly maxFrameBytes?: number;
+    readonly preAuthLimiter?: PreAuthConnectionLimiter;
   },
 ) {
-  const preAuthLimiter: PreAuthConnectionLimiter = {
-    active: 0,
-    limit: routeOptions?.maxPreAuthConnections ?? PROFILE_SYNC_MAX_PRE_AUTH_CONNECTIONS,
-    perIpLimit: routeOptions?.maxPreAuthConnectionsPerIp ?? PROFILE_SYNC_MAX_PRE_AUTH_PER_IP,
-    activeByIp: new Map<string, number>(),
-    maxFrameBytes: routeOptions?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES,
-  };
+  const preAuthLimiter: PreAuthConnectionLimiter =
+    routeOptions?.preAuthLimiter ?? createPreAuthConnectionLimiter(routeOptions);
+  const routePath =
+    routeOptions?.path ??
+    (mode === "persistent" ? PROFILE_SYNC_PERSISTENT_PATH : PROFILE_SYNC_PATH);
   return HttpRouter.add(
     "GET",
-    PROFILE_SYNC_PATH,
+    routePath as `/${string}`,
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const context = yield* resolveContext();

@@ -1176,6 +1176,8 @@ export const make = Effect.gen(function* () {
 const LINK_PAIRED_SUBJECT = "one-time-token";
 /** Followed by the Tailscale node ID of the device a tailnet sign-in session belongs to. */
 export const TAILNET_SESSION_SUBJECT_PREFIX = "tailnet:";
+/** Followed by `<voucherMemberId>[:<sourceSessionId>]` for profile-sync vouched client sessions. */
+export const PROFILE_VOUCH_SESSION_SUBJECT_PREFIX = "profile-vouch:";
 
 /**
  * Revokes sessions and unused links from pairing the policy no longer allows, so a policy rolled
@@ -1196,6 +1198,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
       session.subject === LINK_PAIRED_SUBJECT ||
       session.subject === OUTSIDE_AGENT_SUBJECT ||
       session.subject.startsWith(TAILNET_SESSION_SUBJECT_PREFIX) ||
+      session.subject.startsWith(PROFILE_VOUCH_SESSION_SUBJECT_PREFIX) ||
       // The startup link also pairs clients on this machine; only a device elsewhere goes.
       (session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
         session.client.ipAddress !== undefined &&

@@ -78,6 +78,9 @@ export const KNOWN_MAX_SCHEMA_VER = {
   instructions: 1,
   memory: 1,
   client: 1,
+  "client-pref": 1,
+  "client-device": 1,
+  "member-digest": 1,
   keybinding: 1,
   theme: 1,
   "theme-css": 1,
@@ -1080,6 +1083,7 @@ export class ProfileLedger extends Context.Service<
     readonly setCursor: (
       peerMemberId: ProfileMemberId,
       feedSeq: number,
+      options?: { readonly allowDecrease?: boolean },
     ) => Effect.Effect<void, ProfileLedgerError>;
     readonly appendInstructionHistory: (
       record: InstructionHistoryRecord,
@@ -1305,7 +1309,11 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
         );
       }
     }
-    const decisionRows = db.prepare("SELECT kind, target_id, decision FROM local_decisions").all();
+    const decisionRows = db
+      .prepare(
+        "SELECT kind, target_id, decision FROM local_decisions WHERE kind IN ('mutual_removal', 'disputed_removal')",
+      )
+      .all();
     const decisions = decisionRows.map((row) => ({
       kind: String(row.kind),
       targetId: String(row.target_id),
@@ -1472,6 +1480,12 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       return new InvalidEnvelopeError({
         reason: "tombstone_has_value",
         detail: "Tombstone entries must have null value.",
+      });
+    }
+    if (entry.ns === "member-digest" && entry.key !== entry.originMemberId) {
+      return new InvalidEnvelopeError({
+        reason: "invalid_member_entry",
+        detail: "member-digest entry key must match its originMemberId.",
       });
     }
     if (!Number.isSafeInteger(entry.originSeq) || entry.originSeq < 1) {
@@ -1939,6 +1953,12 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     }
 
     const valueBytes = deleted > 0 ? null : item.value;
+    if (item.ns === "member-digest" && item.key !== profile.memberId) {
+      throw new InvalidEnvelopeError({
+        reason: "invalid_member_entry",
+        detail: "member-digest entry key must match the local memberId.",
+      });
+    }
     const rosterState = cachedRosterState ?? readRosterStateSync(profile);
 
     // Idempotent local no-op for write-once member admit/removed edges matching canonical fields.
@@ -2839,10 +2859,11 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     readonly nextProfile: ProfileStateRow;
   } => {
     // Preserve exact (purgeGen, hlcWall, hlcCnt) including tombstones so partitioned peers cannot clobber newer edits.
+    // Skip ephemeral member-digest rows (single-writer key=originMemberId) so Step 4 purges the removed member's digest cleanly.
     const rows = db
       .prepare(
         `SELECT * FROM entries
-         WHERE ns != ? AND ns != 'credential' AND origin_member_id = ?
+         WHERE ns != ? AND ns != 'credential' AND ns != 'member-digest' AND origin_member_id = ?
          ORDER BY ns ASC, key ASC`,
       )
       .all(MEMBER_NAMESPACE, targetMemberId);
@@ -3636,13 +3657,21 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
   );
 
   const setCursor = Effect.fn("ProfileSync.setCursor")(
-    (peerMemberId: ProfileMemberId, feedSeq: number) =>
+    (
+      peerMemberId: ProfileMemberId,
+      feedSeq: number,
+      options?: { readonly allowDecrease?: boolean },
+    ) =>
       Effect.try({
         try: () => {
           db.prepare(
-            `INSERT INTO cursors (peer_member_id, feed_seq)
-             VALUES (?, ?)
-             ON CONFLICT(peer_member_id) DO UPDATE SET feed_seq = excluded.feed_seq`,
+            options?.allowDecrease === true
+              ? `INSERT INTO cursors (peer_member_id, feed_seq)
+                 VALUES (?, ?)
+                 ON CONFLICT(peer_member_id) DO UPDATE SET feed_seq = excluded.feed_seq`
+              : `INSERT INTO cursors (peer_member_id, feed_seq)
+                 VALUES (?, ?)
+                 ON CONFLICT(peer_member_id) DO UPDATE SET feed_seq = MAX(feed_seq, excluded.feed_seq)`,
           ).run(peerMemberId, feedSeq);
         },
         catch: wrapLedgerError("setCursor"),
@@ -4105,9 +4134,9 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           }
           const liveRows = db
             .prepare(
-              "SELECT * FROM entries WHERE ns != ? AND ns != 'credential' AND ns != 'secret-provider' AND deleted = 0 ORDER BY ns ASC, key ASC",
+              "SELECT * FROM entries WHERE ns != ? AND ns != 'credential' AND ns != 'secret-provider' AND NOT (ns = 'member-digest' AND key != ?) AND deleted = 0 ORDER BY ns ASC, key ASC",
             )
-            .all(MEMBER_NAMESPACE)
+            .all(MEMBER_NAMESPACE, input.memberId)
             .map((row) => decodeEntryRow(row, oldProfile.profileId));
 
           db.exec(`

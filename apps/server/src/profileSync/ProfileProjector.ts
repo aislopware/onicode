@@ -572,6 +572,11 @@ export function evaluateProjectionDetailed(
     return { held: "unsupported_schema", execHash: null, autoAcceptedSkillUpdate: false };
   }
 
+  // Member digest entries are strictly single-writer by their own member ID.
+  if (entry.ns === "member-digest" && entry.key !== entry.originMemberId) {
+    return { held: "unsupported_schema", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
   // Tombstones skip content-only gates (shadowed_native, too_large, approval).
   if (entry.deleted > 0) {
     return { held: null, execHash: null, autoAcceptedSkillUpdate: false };

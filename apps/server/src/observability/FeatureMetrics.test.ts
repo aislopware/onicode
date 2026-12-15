@@ -223,6 +223,8 @@ describe("FeatureMetrics", () => {
         "profile_sync.coverage",
         "profile_sync.drift_repaired",
         "profile_sync.grant_refresh_guard",
+        "profile_sync.convergence_ms",
+        "profile_sync.session_fallback",
         "vault_broker.legacy_references_cleared",
         "vault_broker.lifecycle",
         "vault_broker.operation",
