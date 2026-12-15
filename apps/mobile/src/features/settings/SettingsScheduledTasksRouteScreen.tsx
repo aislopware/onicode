@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
+import { weekdayShortLabel } from "@onicode/client-runtime/weekday-label";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
@@ -132,13 +133,6 @@ type ScheduledTaskRoutes = {
 
 const DAYS = [1, 2, 3, 4, 5, 6, 0].map((index) => ({ index }));
 
-// 2024-01-07 was a Sunday, so day index 0 to 6 maps onto Sunday to Saturday.
-function weekdayLabel(index: number, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
-    Date.UTC(2024, 0, 7 + index),
-  );
-}
-
 const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   new_thread: msg("New thread each run"),
   continue: msg("One thread, same conversation"),
@@ -202,7 +196,7 @@ function repeatLabel(
   if (isWeekdays(weekdays)) return resolve(msg("Weekdays"));
   return (
     DAYS.filter((day) => days.has(day.index))
-      .map((day) => weekdayLabel(day.index, locale))
+      .map((day) => weekdayShortLabel(day.index, locale))
       .join(", ") || resolve(msg("Choose days"))
   );
 }
@@ -1326,7 +1320,7 @@ function TaskForm({
                   },
                   ...DAYS.map((day) => ({
                     id: String(day.index),
-                    title: weekdayLabel(day.index, locale),
+                    title: weekdayShortLabel(day.index, locale),
                     attributes: { keepsMenuPresented: true },
                     state: draft.schedule.weekdays.includes(day.index)
                       ? ("on" as const)

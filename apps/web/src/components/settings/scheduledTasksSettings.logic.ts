@@ -23,6 +23,7 @@ import {
   type WebhookFilterDraft,
 } from "@onicode/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@onicode/client-runtime/scheduled-task-time-zone";
+import { weekdayShortLabel as sharedWeekdayShortLabel } from "@onicode/client-runtime/weekday-label";
 import type { TimestampFormat } from "@onicode/contracts/settings";
 import { msg, type Msg } from "gt-react";
 
@@ -45,10 +46,7 @@ export function weekdayShortLabel(
   day: number,
   locale: string | undefined = getFormattingLocale(),
 ): string {
-  // 2024-01-07 was a Sunday.
-  return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
-    new Date(Date.UTC(2024, 0, 7 + day)),
-  );
+  return sharedWeekdayShortLabel(day, locale);
 }
 
 export function scheduleLabel(
