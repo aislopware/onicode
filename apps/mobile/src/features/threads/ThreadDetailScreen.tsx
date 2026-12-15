@@ -1136,6 +1136,8 @@ function ThreadDetailBody(
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
+  const pinnedTasksRef =
+    !props.draftMode && !composerSlotHidden ? props.selectedThreadDetailRef : null;
   const pendingMessageEditBlocked =
     composerSlotHidden ||
     queuedRunEditBlockedReason(
@@ -1723,7 +1725,7 @@ function ThreadDetailBody(
                     workspaceRoot={props.threadCwd}
                     feed={props.selectedThreadFeed}
                     childThreadInputs={childThreadInputs}
-                    pinnedTaskPlanId={composerSlotHidden ? null : pinnedTaskPlanId}
+                    pinnedTaskPlanId={pinnedTasksRef !== null ? pinnedTaskPlanId : null}
                     onOpenAgents={
                       hasSubagents
                         ? () => {
@@ -1966,9 +1968,7 @@ function ThreadDetailBody(
                         threadId={props.selectedThread.id}
                       />
                     )}
-                    {props.draftMode || props.selectedThreadDetailRef === null ? null : (
-                      <ThreadTasksRow threadRef={props.selectedThreadDetailRef} />
-                    )}
+                    {pinnedTasksRef !== null ? <ThreadTasksRow threadRef={pinnedTasksRef} /> : null}
                     {props.feedbackSubmissions.map((submission) => (
                       <ComposerFeedback
                         key={submission.id}
