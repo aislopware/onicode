@@ -1107,6 +1107,7 @@ const eligibleTurnItemPredicate = (
           ELSE 0
         END
       WHEN ${col("type")} IN ('user_message', 'assistant_message')
+        AND json_valid(${col("payload_json")})
         THEN CASE
           WHEN json_type(${col("payload_json")}, '$.attachments') = 'array'
             AND json_array_length(${col("payload_json")}, '$.attachments') > 0

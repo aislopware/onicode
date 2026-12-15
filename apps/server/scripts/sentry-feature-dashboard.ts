@@ -314,6 +314,12 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   widget("Cold storage hydrate latency", FeatureMetrics.storageColdHydrateMs, ["table"]),
   widget("Storage bytes reclaimed", FeatureMetrics.storageReclaimedBytes, ["trigger"]),
   widget(
+    "Storage reclaim blocked",
+    FeatureMetrics.storageReclaimBlocked,
+    ["reason", "trigger"],
+    "categorical_bar",
+  ),
+  widget(
     "Antigravity session GC families",
     FeatureMetrics.storageAgyGcFamilies,
     ["outcome", "reason"],

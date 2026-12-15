@@ -485,8 +485,12 @@ it.effect(
         yield* reclaim;
         // Immediate repeat inside the 6-hour throttle window still annotates the span without re-emitting.
         yield* reclaim;
+        assert.lengthOf(sentCounts, 1);
+        // Advancing 5 hours keeps the 6-hour throttle active even across background 1-minute ticks.
+        yield* TestClock.adjust("5 hours");
+        assert.lengthOf(sentCounts, 1);
         // Advancing past 6 hours allows the scheduled metric to report again.
-        yield* TestClock.adjust("6 hours");
+        yield* TestClock.adjust("2 hours");
         yield* reclaim;
       }).pipe(
         Effect.provide(DatabaseStorage.layer),
@@ -495,9 +499,12 @@ it.effect(
 
       // Freelist remains intact because online VACUUM must never run automatically.
       assert.strictEqual(yield* freePages, beforeFree);
-      assert.strictEqual(spans[0]?.attributes.get("db.reclaim_blocked_reason"), "auto_vacuum_none");
-      assert.strictEqual(spans[0]?.attributes.get("db.reclaimable_bytes"), beforeFree * pageSize);
-      assert.strictEqual(spans[0]?.attributes.get("db.reclaimed_bytes"), 0);
+      assert.lengthOf(spans, 3);
+      for (const span of [spans[0], spans[1], spans[2]]) {
+        assert.strictEqual(span?.attributes.get("db.reclaim_blocked_reason"), "auto_vacuum_none");
+        assert.strictEqual(span?.attributes.get("db.reclaimable_bytes"), beforeFree * pageSize);
+        assert.strictEqual(span?.attributes.get("db.reclaimed_bytes"), 0);
+      }
       assert.deepStrictEqual(sentCounts, [
         {
           name: "storage.reclaim_blocked",

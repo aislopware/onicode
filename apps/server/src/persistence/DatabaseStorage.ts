@@ -318,6 +318,7 @@ const make = Effect.gen(function* () {
       result.compactedColdNodeCount > 0 ||
       result.deletedOrphanColdChunkCount > 0 ||
       result.deletedEventCount > 0 ||
+      result.deletedReceiptCount > 0 ||
       result.purgedRowCount > 0
     ) {
       yield* reclaimWithTrigger("backfill");
