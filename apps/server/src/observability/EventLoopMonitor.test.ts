@@ -24,14 +24,14 @@ vi.mock("node:os", async (importOriginal) => ({
   cpus: () => Array.from({ length: 8 }, () => ({ model: "test", speed: 1, times: {} })),
 }));
 
-// Node reports a stall of S as a gap of up to S + 1 s, the histogram resolution.
+// Lag is measured directly in milliseconds past the 1 s lag timer.
 const makeReadings = (
   overrides: Partial<EventLoopMonitor.EventLoopReadings> = {},
 ): EventLoopMonitor.EventLoopReadings => {
   const windowStartMs = overrides.windowStartMs ?? 0;
   const elapsedMs = overrides.elapsedMs ?? 30_000;
   return {
-    delayMaxNs: 1_100 * 1e6,
+    delayMaxMs: 100,
     activeMs: 50,
     utilization: 0.05,
     usage: {
@@ -416,7 +416,7 @@ describe("EventLoopMonitor", () => {
         const queue: Array<EventLoopMonitor.EventLoopReadings> = [
           makeReadings({ windowStartMs: 0, windowEndMs: 107_405, elapsedMs: 30_000 }),
           makeReadings({
-            delayMaxNs: 4_200 * 1e6,
+            delayMaxMs: 3_200,
             activeMs: 4_200,
             utilization: 0.85,
             usage: {
@@ -516,7 +516,7 @@ describe("EventLoopMonitor", () => {
         const queue: Array<EventLoopMonitor.EventLoopReadings> = [
           makeReadings({ windowStartMs: 0, windowEndMs: 50_000, elapsedMs: 30_000 }),
           makeReadings({
-            delayMaxNs: 91_900 * 1e6,
+            delayMaxMs: 90_900,
             activeMs: 91_900,
             utilization: 0.99,
             usage: {
@@ -628,7 +628,7 @@ describe("EventLoopMonitor", () => {
         const queue: Array<EventLoopMonitor.EventLoopReadings> = [
           makeReadings({ windowStartMs: 0, windowEndMs: 0, elapsedMs: 30_000 }),
           makeReadings({
-            delayMaxNs: 6_000 * 1e6,
+            delayMaxMs: 5_000,
             activeMs: 6_000,
             utilization: 0.3,
             usage: {
@@ -711,7 +711,7 @@ describe("EventLoopMonitor", () => {
         const queue: Array<EventLoopMonitor.EventLoopReadings> = [
           makeReadings({ windowStartMs: 0, windowEndMs: 0, elapsedMs: 30_000 }),
           makeReadings({
-            delayMaxNs: 6_000 * 1e6,
+            delayMaxMs: 5_000,
             activeMs: 6_000,
             utilization: 0.4,
             usage: {
@@ -796,7 +796,7 @@ describe("EventLoopMonitor", () => {
                 return makeReadings({ windowStartMs: 0, windowEndMs: 10_000, elapsedMs: 10_000 });
               }
               const readings = makeReadings({
-                delayMaxNs: 5_000 * 1e6,
+                delayMaxMs: 4_000,
                 activeMs: 5_000,
                 windowStartMs: 10_000,
                 windowEndMs: 40_000,
@@ -872,7 +872,7 @@ describe("EventLoopMonitor", () => {
           makeReadings({ windowStartMs: 0, windowEndMs: 5_010, elapsedMs: 5_010 }),
           // Next stall window starts at 5010 ms and experiences a 5 s off-CPU stall.
           makeReadings({
-            delayMaxNs: 6_000 * 1e6,
+            delayMaxMs: 5_000,
             activeMs: 6_000,
             usage: {
               userCPUTime: 80_000,
@@ -944,4 +944,16 @@ describe("EventLoopMonitor", () => {
         assert.isFalse(suspects.some((entry) => entry.startsWith("PriorWindow.jsBlocker")));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("makeLagTracker", () => {
+  it("reports a stall that starts right after an on-demand sample", () => {
+    const lag = EventLoopMonitor.makeLagTracker(1_000, 0);
+    for (let now = 1_000; now <= 20_000; now += 1_000) lag.tick(now);
+    // A connecting client samples, then the loop blocks until the scheduled sample runs.
+    assert.strictEqual(lag.take(20_000), 0);
+    assert.strictEqual(lag.take(35_200), 14_200);
+    lag.tick(35_210);
+    assert.strictEqual(lag.take(36_000), 0);
+  });
 });
